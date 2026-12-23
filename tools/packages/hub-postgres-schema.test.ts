@@ -35,9 +35,11 @@ interface Table {
 type Tables = Record<string, Table>;
 
 /** An index as both engines would write it, without what only one of them
- * prints, so that its expressions and its condition are compared too. */
-const plainIndex = (definition: string) =>
-  definition
+ * prints, so that its expressions and its condition are compared too. Brackets
+ * go, so a condition that needs them, one with OR, isn't comparable here. */
+const plainIndex = (definition: string) => {
+  expect(definition).not.toMatch(/\bOR\b/i);
+  return definition
     .replaceAll(
       /hub_json_key\((\w+), ?'\{([\w,]+)\}'(?:::text\[\])?\)/g,
       (_all, body, path) =>
@@ -46,8 +48,8 @@ const plainIndex = (definition: string) =>
     .replaceAll(/(\w+) IS JSON/g, "json_valid($1)")
     .replaceAll("IS DISTINCT FROM", "IS NOT")
     .replaceAll("~~*", "LIKE")
-    .replaceAll(/::text|USING btree|ELSE NULL::bytea|public\.|[\s()]/g, "")
-    .toLowerCase();
+    .replaceAll(/::text|USING btree|ELSE NULL::bytea|public\.|[\s()]/g, "");
+};
 
 const sorted = (values: Iterable<string>) => [...values].sort();
 

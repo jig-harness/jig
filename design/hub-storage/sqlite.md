@@ -57,7 +57,9 @@ Two differences hold for every step. An `INTEGER` column is a `BIGINT`, because
 PostgreSQL's `INTEGER` ends at 32 bits. An index over a text in a stored
 document holds a digest of it, `hub_json_key`, because PostgreSQL limits the
 size of an index entry and can't decode every document that SQLite takes. Look
-such a text up with `hub_text_key`.
+such a text up with `hub_text_key`. A text with U+0000 or half a surrogate pair
+in it keeps its row and its place in the index, but PostgreSQL has no such text
+to look up with. The Hub's identifiers can't hold either.
 
 ### Waiting for PostgreSQL
 

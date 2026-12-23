@@ -277,7 +277,7 @@ export interface PostgresMigration {
   readonly beforeCommit?: (tx: TransactionSQL) => Promise<void>;
   /** The version to stop at. A released Hub takes the current one. */
   readonly target?: number;
-  /** Ends the wait. Without one, the wait ends after a minute. */
+  /** Ends the wait early. It ends after a minute in any case. */
   readonly signal?: AbortSignal;
 }
 
@@ -291,7 +291,7 @@ export async function migratePostgresHub(
   {
     beforeCommit,
     target = HUB_SCHEMA_VERSION,
-    signal = AbortSignal.timeout(60_000),
+    signal: early,
   }: PostgresMigration = {},
 ): Promise<void> {
   const steps = postgresSteps();
@@ -300,6 +300,8 @@ export async function migratePostgresHub(
       "invalid-input",
       `no Hub schema version ${target}`,
     );
+  const limit = AbortSignal.timeout(60_000);
+  const signal = early ? AbortSignal.any([early, limit]) : limit;
   signal.throwIfAborted();
   const connection = await sql.reserve({ signal });
   const ended = Promise.withResolvers<never>();
@@ -308,6 +310,8 @@ export async function migratePostgresHub(
     void connection.close({ timeout: 0 }).catch(() => undefined);
   };
   signal.addEventListener("abort", end, { once: true });
+  // An abort while the connection was opened has no event for this listener.
+  if (signal.aborted) end();
   const work = connection.begin(async (tx) => {
     // Two programs that provision one database take turns.
     await tx`SELECT pg_advisory_xact_lock(hashtext('jig-hub-schema'))`;
