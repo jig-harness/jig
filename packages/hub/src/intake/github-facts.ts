@@ -439,6 +439,18 @@ export function commitStatus(status: Json) {
   };
 }
 
+/** Every check of a commit, or undefined when one answer does not hold them
+ * all. GitHub answers null for a commit that has none. */
+export function checksOf(commit: Json): readonly unknown[] | undefined {
+  if (commit.statusCheckRollup === null) return [];
+  const contexts = members(
+    object(commit.statusCheckRollup)?.contexts,
+    (check) => check,
+    100,
+  );
+  return contexts.complete ? contexts.values : undefined;
+}
+
 /**
  * The complete current check set of a commit, or undefined when the contract
  * cannot carry every check: leaving one out would state a smaller set.
