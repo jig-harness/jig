@@ -302,7 +302,7 @@ export function reviewedBranchOf(
   };
 }
 
-/** The configuration file one commit of one branch holds; `null` when it has none. */
+/** The file one commit of one branch holds; `null` when it has none. */
 export interface BranchPolicy {
   branch: string;
   commit: string;
@@ -310,12 +310,13 @@ export interface BranchPolicy {
 }
 
 /**
- * Pull request `pr`'s policy: the configuration of the branch it merges
- * into, never its head's. A pull request chooses its own base, so a base
- * other than the default branch counts only when the forge requires a pull
- * request for changes into it (`requiresPullRequest`). A base the forge
- * leaves open to direct pushes, such as a stacked layer's branch, gives way
- * to the default branch's policy.
+ * Pull request `pr`'s policy: the file at `path` (`.config/jig.yaml` by
+ * default) on the branch it merges into, never its head's. A pull request
+ * chooses its own base, so a base other than the
+ * default branch counts only when the forge requires a pull request for
+ * changes into it (`requiresPullRequest`). A base the forge leaves open to
+ * direct pushes, such as a stacked layer's branch, gives way to the default
+ * branch's policy.
  *
  * The base is read once and the policy at one commit, then the base is read
  * again: a pull request retargeted meanwhile is refused, so the caller never
@@ -325,6 +326,7 @@ export interface BranchPolicy {
 export async function pullPolicy(
   repo: ForgeRepo,
   pr: number,
+  path: string = OVERLAY_RELPATH,
 ): Promise<Outcome<BranchPolicy, "unreadable">> {
   const base = await pullBase(repo, pr);
   if (!base.ok) return base;
@@ -336,6 +338,7 @@ export async function pullPolicy(
   const policy = await branchPolicy(
     repo,
     own.value ? base.value : repo.defaultBranch,
+    path,
   );
   if (!policy.ok) return policy;
   const now = await pullBase(repo, pr);
@@ -348,17 +351,18 @@ export async function pullPolicy(
 }
 
 /**
- * The repository's configuration file as `branch` holds it on the forge at
- * its tip, never a checkout's copy. The branch is resolved to a commit
- * first, so a missing file is told apart from a missing branch.
+ * The file at `path` (`.config/jig.yaml` by default) as `branch` holds it
+ * on the forge at its tip, never a checkout's copy. The branch is resolved
+ * to a commit first, so a missing file is told apart from a missing branch.
  */
 export async function branchPolicy(
   repo: ForgeRepo,
   branch: string,
+  path: string = OVERLAY_RELPATH,
 ): Promise<Outcome<BranchPolicy, "unreadable">> {
   const commit = await branchCommit(repo, branch);
   if (!commit.ok) return commit;
-  const config = await fileAt(repo, commit.value, OVERLAY_RELPATH);
+  const config = await fileAt(repo, commit.value, path);
   return config.ok
     ? ok({ branch, commit: commit.value, config: config.value })
     : config;

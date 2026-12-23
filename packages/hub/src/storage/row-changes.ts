@@ -1,4 +1,12 @@
 import type { Database } from "bun:sqlite";
+import { parseSettledMetadata } from "./chat-journal-codec.ts";
+import {
+  ACTION_DESTINATION_PREFIX,
+  CHAT_LINK_FAMILY,
+  CHAT_LINK_OBJECT_PREFIX,
+  chatLinkObject,
+  isHashedChatLinkEntity,
+} from "./chat-row-keys.ts";
 import { HubStorageError } from "./connection.ts";
 import {
   canonicalJson,
@@ -23,6 +31,7 @@ const tables = [
   "exclusive_target",
   "control_request",
   "event_record",
+  "pending_delivery",
   "source_fence",
   "invalidation",
   "work_input",
@@ -89,8 +98,91 @@ function quote(name: string) {
   return `"${name.replaceAll('"', '""')}"`;
 }
 
-function rowJson(columns: readonly Column[], source = "") {
-  return `json_array(${columns.map(({ name }) => `${source}${quote(name)}`).join(",")})`;
+function rowJson(
+  columns: readonly Column[],
+  expression: (name: string) => string = quote,
+) {
+  return `json_array(${columns.map(({ name }) => expression(name)).join(",")})`;
+}
+
+const REDACTED_RECEIPT_PREFIX = "legacy-inline:";
+
+function legacyReceiptImage(receipt: string | null): string | null {
+  if (receipt === null) return null;
+  const metadata = parseSettledMetadata(receipt);
+  // Only an evidence pointer stays; an unparseable receipt keeps no content.
+  if (metadata === undefined) return `${REDACTED_RECEIPT_PREFIX}unreadable`;
+  return metadata.evidenceRev === undefined
+    ? `${REDACTED_RECEIPT_PREFIX}${metadata.status}`
+    : receipt;
+}
+
+function isLegacyLink(source: string) {
+  return `${source}family='${CHAT_LINK_FAMILY}'
+    AND ${source}entity NOT GLOB '${CHAT_LINK_OBJECT_PREFIX}*'`;
+}
+
+function legacyLinkLocator(source: string) {
+  return `CASE WHEN ${isLegacyLink(source)} THEN chat_link_object(${source}entity) END`;
+}
+
+/** Project legacy chat before-images onto their locators and non-personal
+ * metadata. Keep the receipt status while dropping the entire inline payload. */
+function beforeImage(table: string, columns: readonly Column[], source = "") {
+  return rowJson(columns, (name) => {
+    const cell = `${source}${quote(name)}`;
+    if (table === "event_record") {
+      if (name === "entity")
+        return `coalesce(${legacyLinkLocator(source)},${cell})`;
+      if (name === "binding" || name === "body") {
+        return `CASE WHEN ${isLegacyLink(source)} THEN NULL ELSE ${cell} END`;
+      }
+    }
+    if (table === "pending_delivery" && name === "receipt") {
+      return `CASE WHEN ${source}destination GLOB '${ACTION_DESTINATION_PREFIX}*'
+        THEN chat_receipt_image(${cell}) ELSE ${cell} END`;
+    }
+    return cell;
+  });
+}
+
+type BeforeProjection = "legacy-link" | "legacy-receipt";
+
+function beforeProjection(
+  table: string,
+  columns: readonly Column[],
+  before: readonly Cell[] | null,
+  after: readonly Cell[] | null,
+): BeforeProjection | undefined {
+  const cell = (name: string) =>
+    before?.[columns.findIndex((column) => column.name === name)];
+  if (table === "event_record" && cell("binding") === null) {
+    // Binding and body are required in stored rows. Null marks a before-image
+    // whose identifying key was replaced by the opaque replay locator.
+    const entity = cell("entity");
+    if (
+      cell("p") !== "directory" ||
+      cell("family") !== CHAT_LINK_FAMILY ||
+      typeof entity !== "string" ||
+      !isHashedChatLinkEntity(entity) ||
+      cell("body") !== null ||
+      after !== null
+    )
+      invalidChange();
+    return "legacy-link";
+  }
+  if (table === "pending_delivery") {
+    const receipt = cell("receipt");
+    const destination = cell("destination");
+    if (
+      typeof destination === "string" &&
+      destination.startsWith(ACTION_DESTINATION_PREFIX) &&
+      typeof receipt === "string" &&
+      receipt.startsWith(REDACTED_RECEIPT_PREFIX)
+    )
+      return "legacy-receipt";
+  }
+  return undefined;
 }
 
 function invalidChange(): never {
@@ -140,6 +232,12 @@ function isRowChange(value: unknown): value is RowChange {
 }
 
 export function recoveryRows(sqlite: Database) {
+  sqlite.function("chat_link_object", { deterministic: true }, chatLinkObject);
+  sqlite.function(
+    "chat_receipt_image",
+    { deterministic: true },
+    legacyReceiptImage,
+  );
   const schemas = new Map<string, readonly Column[]>(
     tables.map((table) => [
       table,
@@ -216,19 +314,34 @@ export function recoveryRows(sqlite: Database) {
         invalidChange();
       return [{ name, value }];
     });
-    return { columns, beforeRow, afterRow, before, after, key };
+    const projection = beforeProjection(table, columns, before, after);
+    return { columns, beforeRow, afterRow, before, after, key, projection };
   }
 
   function apply(partition: string, change: RowChange) {
     const decoded = decode(partition, change);
-    const { columns, beforeRow, afterRow, before, after, key } = decoded;
+    const { columns, beforeRow, afterRow, before, after, key, projection } =
+      decoded;
     const table = quote(change.table_name);
-    const where = key.map(({ name }) => `${quote(name)}=?`).join(" AND ");
+    const where = key
+      .map(({ name }) =>
+        projection === "legacy-link" && name === "entity"
+          ? `(${legacyLinkLocator("")})=?`
+          : `${quote(name)}=?`,
+      )
+      .join(" AND ");
     const args = key.map(({ value }) => value);
     const select = sqlite.query<{ body: string }, Cell[]>(
       `SELECT ${rowJson(columns)} AS body FROM ${table} WHERE ${where}`,
     );
-    if ((select.get(...args)?.body ?? null) !== beforeRow) invalidChange();
+    const selectBefore =
+      projection !== undefined
+        ? sqlite.query<{ body: string }, Cell[]>(
+            `SELECT ${beforeImage(change.table_name, columns)} AS body FROM ${table} WHERE ${where}`,
+          )
+        : select;
+    if ((selectBefore.get(...args)?.body ?? null) !== beforeRow)
+      invalidChange();
     if (after === null) {
       sqlite.run(`DELETE FROM ${table} WHERE ${where}`, args);
     } else if (before === null) {
@@ -286,8 +399,11 @@ export function recoveryRows(sqlite: Database) {
       for (const [table, columns] of schemas) {
         for (const action of ["INSERT", "UPDATE", "DELETE"]) {
           const before =
-            action === "INSERT" ? "NULL" : rowJson(columns, "OLD.");
-          const after = action === "DELETE" ? "NULL" : rowJson(columns, "NEW.");
+            action === "INSERT" ? "NULL" : beforeImage(table, columns, "OLD.");
+          const after =
+            action === "DELETE"
+              ? "NULL"
+              : rowJson(columns, (name) => `NEW.${quote(name)}`);
           sqlite.exec(`CREATE TEMP TRIGGER ${quote(`redo_${table}_${action}`)}
             AFTER ${action} ON main.${quote(table)} BEGIN
               INSERT INTO recovery_changes VALUES ('${table}',${before},${after});

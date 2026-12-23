@@ -136,6 +136,7 @@ export type {
 export type { RequestReason } from "./request-reason.ts";
 export type {
   StoredViewerRequest,
+  StoredWorkAttribution,
   ViewerReplayRecord,
   ViewerWorkAction,
   ViewerWorkDecision,

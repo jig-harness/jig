@@ -17,12 +17,13 @@ import {
   delegate,
   FORK,
   manualClock,
-  refused,
   REPO,
   REPO_PATH,
-  seededStore,
-  service,
+  refused,
   START_MS,
+  seededStore,
+  seededTrackerStore,
+  service,
   TRACKER,
 } from "./fixtures.ts";
 
@@ -36,7 +37,10 @@ const TEAM_BINDING = {
 /** What another registry holds after `hub-a` bound, removed and bound again. */
 async function kept(subject: SourceSubject): Promise<SourceHistory> {
   const clock = manualClock();
-  const bindings = service(await seededStore(), clock);
+  const bindings = service(
+    await (subject.kind === "tracker" ? seededTrackerStore() : seededStore()),
+    clock,
+  );
   const bind = () =>
     bindings.activate(subject, {
       instanceId: "hub-a",
@@ -56,7 +60,7 @@ async function kept(subject: SourceSubject): Promise<SourceHistory> {
   const records = await bindings.history(subject);
   if (isRefusal(records)) throw new Error(records.reason);
   expect(records.map(({ authorityGeneration }) => authorityGeneration)).toEqual(
-    [1, 2, 3],
+    subject.kind === "tracker" ? [0, 1, 2, 3] : [1, 2, 3],
   );
   return { subject, records };
 }
@@ -89,7 +93,7 @@ test("every version of every source lands with one branch update", async () => {
   const histories = [await kept(REPO), await kept(TRACKER)];
   const bindings = service(counted, manualClock(START_MS + 1_000));
 
-  expect(await bindings.extend(histories)).toEqual({ added: 6 });
+  expect(await bindings.extend(histories)).toEqual({ added: 7 });
   expect(updates).toBe(1);
   for (const { subject } of histories)
     expect(await bindings.verify(subject)).toMatchObject({

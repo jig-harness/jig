@@ -1,3 +1,4 @@
+import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // Scope: taking over the open pull requests of the authors that the
 // configuration lists, once they need work. The storage decides, with the same
 // checks as for one that a person names. A healthy one stays as it is.
@@ -144,12 +145,14 @@ export function startAdoptions(
     let seen: number | undefined;
     let dueAtMs = 0;
     while (!signal.aborted) {
-      const decisions = storage.decisions();
-      if (decisions !== seen || dueAtMs <= clock.wallMs()) {
-        seen = decisions;
-        dueAtMs = clock.wallMs() + AGAIN_MS;
-        await look(signal).catch(onDefect);
-      }
+      await observeLoopPass("adoptions", async () => {
+        const decisions = storage.decisions();
+        if (decisions !== seen || dueAtMs <= clock.wallMs()) {
+          seen = decisions;
+          dueAtMs = clock.wallMs() + AGAIN_MS;
+          await look(signal).catch(onDefect);
+        }
+      });
       await clock.sleep(LOOK_MS, signal);
     }
   }

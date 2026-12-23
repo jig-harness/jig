@@ -28,6 +28,7 @@ import { horizons } from "./periods.ts";
 import {
   closedTimeOf,
   commentsByRound,
+  currentlyOpenComments,
   findingTimesOf,
   type ForgeStep,
   inSpan,
@@ -57,6 +58,7 @@ export interface RowRounds {
   readonly keptFromMs?: number;
   /** Of the newest rounds, oldest first. */
   readonly newComments: readonly RowCount[];
+  readonly openComments: readonly RowCount[];
   /** Over all rounds. Withheld as soon as one of them is. */
   readonly comments: RowCount;
   /** Some rounds are unread or no longer kept, so there may be more. */
@@ -258,7 +260,11 @@ interface PullReads {
 function countsOf(
   spans: readonly RoundSpan[],
   { reviews, failedReadMs, hiddenAs }: PullReads,
-): readonly { readonly comments: RowCount; readonly threads: RowCount }[] {
+): readonly {
+  readonly comments: RowCount;
+  readonly threads: RowCount;
+  readonly open: RowCount;
+}[] {
   const of = (source: string) => reviews.filter((row) => row.source === source);
   const pages = pagesUntil(
     reviewPagesOf(of("forge-review-page")),
@@ -267,22 +273,25 @@ function countsOf(
   );
   const threads = threadsOf(of("forge-thread"));
   const commentsOf = commentsByRound(threads, spans);
+  const current = currentlyOpenComments(pages, threads);
   const findings = findingTimesOf(of("forge-finding"));
   const said = (measure: ReturnType<typeof reviewMeasures>["newComments"]) =>
     measure.kind === "measured" ? measure.count : "absent";
   return spans.map((span) => {
     const state = hiddenAs(span);
-    if (state) return { comments: state, threads: state };
+    if (state) return { comments: state, threads: state, open: state };
     const read = reviewMeasures(
       span,
       pages,
       threads,
       commentsOf(span),
       findings,
+      current,
     );
     return {
       comments: said(read.newComments),
       threads: said(read.openThreads),
+      open: said(read.openComments),
     };
   });
 }
@@ -309,6 +318,7 @@ function seriesOf(
     count: rounds.length,
     ...(isTrimmed ? { keptFromMs: oldest.startedAtMs } : {}),
     newComments: counts.slice(-MAX_ROW_ROUNDS),
+    openComments: rounds.slice(-MAX_ROW_ROUNDS).map(({ open }) => open),
     comments,
     ...(isPartial ? { isPartial } : {}),
     openThreads: rounds[last]?.threads ?? "absent",

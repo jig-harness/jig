@@ -75,7 +75,15 @@ The command records its verdict in the drive state. The `hold` operation of
 `drive-state.ts` refuses an accepted hold without that key's accepting verdict for the current
 round (exit 2). A `--round` calculation records nothing. Crash recovery may
 record an existing reply with `--unconfirmed` at round -1; it cannot be
-stamped or released until a live re-hold passes the ladder check.
+stamped or released until a live re-hold passes the ladder check. The ladder
+reads `.config/review-triage.yaml` from a trusted policy branch, never from the
+checkout under review: the driver's snapshot (`$DRIVE_PR_POLICY_BOUND` for a
+stacked pull request, else `$DRIVE_PR_POLICY_BASE`), or outside a driver
+snapshot the forge's tip (the pull request's base branch when it is the default
+branch or requires a pull request for changes, otherwise the default branch).
+A driver pass never reads the working tree (`--local` is refused there); an
+unidentified pull request or unreadable policy source leaves it off and reports
+the anomaly.
 
 `--tier` is the finding's rank in the rubric's
 [Priorities](../../resolve-review-comments/references/triage-rubric.md#priorities):

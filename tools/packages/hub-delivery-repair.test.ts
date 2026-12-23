@@ -2,6 +2,8 @@
 // out of order, without a readable form, or with an ID above 2^53, and full
 // reads of the repository that have to stay rare.
 import { expect, test } from "bun:test";
+import { setImmediate } from "node:timers/promises";
+import { enableLoopStalls } from "../../packages/hub/src/adapters/loop-stalls.ts";
 import { createDeliveryLog } from "../../packages/hub/src/adapters/sources/delivery-log.ts";
 import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
 import { startDeliveryRepair } from "../../packages/hub/src/intake/delivery-repair.ts";
@@ -27,7 +29,10 @@ interface Entry {
 
 /** Run the repair over a fixed log. Its waits end at once, but time stands
  * still until `pass` moves it. */
-function repairOver(entries: () => readonly Entry[]) {
+function repairOver(
+  entries: () => readonly Entry[],
+  readAttempt = () => undefined,
+) {
   const system = createSystemClock();
   const startedAtMs = system.wallMs();
   let elapsedMs = 0;
@@ -89,7 +94,10 @@ function repairOver(entries: () => readonly Entry[]) {
       through = at;
       return { ok: true };
     },
-    lastAttempt: () => ({ count: 0, sentAt: 0 }),
+    lastAttempt: () => {
+      readAttempt();
+      return { count: 0, sentAt: 0 };
+    },
     reserveAttempt: async () => true,
     async scanRepository() {
       scans += 1;
@@ -165,4 +173,22 @@ test("deliveries that stay refused cause one full read an hour", async () => {
   await repair.pass();
   expect(repair.scans()).toBe(2);
   expect(repair.behindMs()).toBeLessThan(MINUTE_MS);
+});
+
+test("delivery repair measures synchronous retry selection after the log answers", async () => {
+  let time = 0;
+  using monitor = enableLoopStalls({ emit: () => undefined, now: () => time });
+  await using repair = repairOver(
+    () => [{ id: "1", minutesAgo: 20, status: 503 }],
+    () => {
+      time += 125;
+    },
+  );
+  await repair.settled();
+  await setImmediate();
+  expect(monitor.worst()).toMatchObject({
+    name: "source-delivery-repair",
+    milliseconds: 125,
+  });
+  expect(repair.retried).toEqual(["1"]);
 });

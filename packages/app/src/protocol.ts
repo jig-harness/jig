@@ -15,6 +15,11 @@ import {
   type HealthDeliveriesRequest,
 } from "@jig/protocol/delivered-usage";
 import {
+  HEALTH_STALL_ROUTE,
+  type HealthStallReply,
+  type HealthStallRequest,
+} from "@jig/protocol/health-stall";
+import {
   HEALTH_TOTALS_ROUTE,
   type HealthTotalsReply,
   type HealthTotalsRequest,
@@ -32,6 +37,7 @@ import {
 } from "@jig/protocol/priorities-status";
 import {
   WORK_ROUNDS_ROUTE,
+  OPEN_COMMENTS_HEADER,
   ROUND_READS_HEADER,
   type WorkRoundsReply,
   type WorkRoundsRequest,
@@ -64,6 +70,10 @@ export type ViewerCalls = BrowserCalls & {
   "health.deliveries": {
     request: HealthDeliveriesRequest;
     reply: HealthDeliveriesReply | ErrorEnvelope;
+  };
+  "health.stall": {
+    request: HealthStallRequest;
+    reply: HealthStallReply | ErrorEnvelope;
   };
   "health.use": {
     request: HealthUseRequest;
@@ -106,6 +116,7 @@ type Route =
   | "rollout.status"
   | "health.totals"
   | "health.deliveries"
+  | "health.stall"
   | "health.use"
   | "work.rounds"
   | "priorities.status"
@@ -154,6 +165,7 @@ const limits: Record<
   "rollout.status": [5_000, 1_048_576],
   "health.totals": [5_000, 1_048_576],
   "health.deliveries": [5_000, 1_048_576],
+  "health.stall": [5_000, 4_096],
   "health.use": [5_000, 1_048_576],
   "work.rounds": [5_000, 1_048_576],
   "priorities.status": [5_000, MAX_PRIORITIES_STATUS_BYTES],
@@ -283,6 +295,7 @@ function withExtensions({
       [ROLLOUT_STATUS_ROUTE.name]: extend(ROLLOUT_STATUS_ROUTE),
       [HEALTH_TOTALS_ROUTE.name]: extend(HEALTH_TOTALS_ROUTE),
       [HEALTH_DELIVERIES_ROUTE.name]: extend(HEALTH_DELIVERIES_ROUTE),
+      [HEALTH_STALL_ROUTE.name]: extend(HEALTH_STALL_ROUTE),
       [HEALTH_USE_ROUTE.name]: extend(HEALTH_USE_ROUTE),
       [WORK_ROUNDS_ROUTE.name]: extend(WORK_ROUNDS_ROUTE),
       [PRIORITIES_STATUS_ROUTE.name]: extend(PRIORITIES_STATUS_ROUTE),
@@ -343,6 +356,8 @@ export class ViewerProtocol {
       "x-jig-work-attempt-contact": "1",
       "x-jig-merge-wait-reason": "1",
       [ROUND_READS_HEADER]: "1",
+      [OPEN_COMMENTS_HEADER]: "1",
+      "x-jig-partial-machine-metrics": "1",
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });

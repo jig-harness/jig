@@ -30,6 +30,7 @@ import {
   repositorySubject,
   reviewEvent,
   SECRETS,
+  seedTrackerUnmanaged,
   TEAM,
   TEAM_SUBJECT,
   WORKSPACE,
@@ -575,6 +576,7 @@ describe("scope", () => {
 
   test("an issue that changed teams is read again in both", async () => {
     await using hub = await openIntake();
+    await seedTrackerUnmanaged(hub.registry, WORKSPACE, "team-2");
     await hub.bindings.activate(
       {
         kind: "tracker",
@@ -595,6 +597,7 @@ describe("scope", () => {
 
   test("an issue that left for a team of another Hub is read again here", async () => {
     await using hub = await openIntake();
+    await seedTrackerUnmanaged(hub.registry, WORKSPACE, "team-2");
     expect(replied(await hub.send("linear", movedIssue)).status).toBe(200);
     expect(asked(hub.db)).toEqual([issueTarget(TEAM, "issue-42")]);
   });
@@ -653,6 +656,7 @@ describe("scope", () => {
   test("a tracker event without a team is refused outside the served teams", async () => {
     await using hub = await openIntake();
     know(hub.storage, "team-2");
+    await seedTrackerUnmanaged(hub.registry, WORKSPACE, "team-2");
     expect(replied(await hub.send("linear", attachment))).toEqual({
       status: 401,
       result: "unauthorized",

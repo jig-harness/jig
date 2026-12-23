@@ -4,6 +4,7 @@ import {
   type FleetOptions,
 } from "../../packages/hub/src/adapters/viewer/host-capacity.ts";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
+import { hostCapacityFields } from "../../packages/hub/src/server/reply.ts";
 import {
   enrollmentScratch,
   openHost,
@@ -499,4 +500,52 @@ test("a host's last day is in Health and in its capacity, and is read once a min
   expect(
     (listed.payload as unknown as { items: object[] }).items[0],
   ).not.toHaveProperty("metrics24h");
+});
+
+test("partial machine metrics are sent only to readers that opt in", () => {
+  const full = {
+    hostId: "a".repeat(32),
+    metrics24h: {
+      completedAttempts: 1,
+      failedAttempts: 1,
+      abortedAttempts: 0,
+      medianAttemptDurationMs: 2000,
+      slotUtilizationPct: 20,
+    },
+  };
+  const partial = {
+    ...full,
+    hostId: "b".repeat(32),
+    metrics24h: {
+      ...full.metrics24h,
+      medianAttemptDurationMs: null,
+    },
+  };
+  const hosts = [full, partial];
+  for (const [kind, payload, expected] of [
+    [
+      "host.capacity",
+      { items: hosts },
+      { items: [full, { hostId: partial.hostId }] },
+    ],
+    [
+      "viewer.snapshot",
+      { health: { hosts } },
+      { health: { hosts: [full, { hostId: partial.hostId }] } },
+    ],
+    [
+      "viewer.batch",
+      { healthDelta: { hosts } },
+      { healthDelta: { hosts: [full, { hostId: partial.hostId }] } },
+    ],
+  ] as const) {
+    const reply = { status: 200, message: { kind, payload } };
+    expect(hostCapacityFields(reply, { partialHostMetrics: true })).toEqual(
+      reply,
+    );
+    expect(hostCapacityFields(reply, {})).toEqual({
+      status: 200,
+      message: { kind, payload: expected },
+    });
+  }
 });

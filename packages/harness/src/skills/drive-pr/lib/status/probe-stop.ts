@@ -9,7 +9,7 @@ import {
 import { terminal } from "./terminal-states.ts";
 
 const PREFIX = "drive.ts: status probe stopped: ";
-const REASON_LIMIT = 512;
+export const PROBE_STOP_REASON_MAX = 512;
 const FAILURE_KINDS = ["read", "quota", "tool"] as const;
 export const LIVENESS_READ_FAILED = "LIVENESS_READ_FAILED";
 export const TAKEOVER_DOCTOR_READ_FAILED = "TAKEOVER_DOCTOR_READ_FAILED";
@@ -22,7 +22,7 @@ const PROBE_STOP_SHAPE = s.object({
   state: s.string({ pattern: "^[A-Z][A-Z0-9_]*$", maxLength: 64 }),
   reason: s.string({
     minLength: 1,
-    maxLength: REASON_LIMIT,
+    maxLength: PROBE_STOP_REASON_MAX,
     pattern: "^[^\\r\\n]+$",
   }),
   failure: s.optional(s.enum(FAILURE_KINDS)),
@@ -54,9 +54,9 @@ function safeReason(reason: string): string {
   const text = redactReportText(reason)
     .replace(/[\s\p{Cc}]+/gu, " ")
     .trim();
-  return text.length <= REASON_LIMIT
+  return text.length <= PROBE_STOP_REASON_MAX
     ? text
-    : `${text.slice(0, REASON_LIMIT - 1)}…`;
+    : `${text.slice(0, PROBE_STOP_REASON_MAX - 1)}…`;
 }
 
 /**

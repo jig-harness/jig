@@ -45,6 +45,7 @@ import {
 export const WORK_ROUNDS_PATH = "/feed/work/rounds";
 export const MAX_WORK_ROUNDS = 500;
 export const ROUND_READS_HEADER = "x-jig-round-reads";
+export const OPEN_COMMENTS_HEADER = "x-jig-review-open-comments";
 
 const id = text(IDENTIFIER_PATTERN);
 const digest = text(DIGEST_PATTERN);
@@ -108,7 +109,7 @@ const WORK_ROUND = closed(
     failures: roundMeasuredCount,
     conflicts: roundMeasuredCount,
   },
-  { readLater: literal(true) },
+  { readLater: literal(true), openComments: roundMeasuredCount },
 );
 export type WorkRound = ReadShape<typeof WORK_ROUND>;
 

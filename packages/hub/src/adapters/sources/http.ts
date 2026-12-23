@@ -1,3 +1,4 @@
+import { countLoopRead, measureLoopWork } from "../loop-stalls.ts";
 // Scope: one HTTP request to a source and what its answer means to the
 // governed call (ADR-0021). A credential goes to the one address the Hub was
 // built with: no redirect is followed and certificates are always checked.
@@ -185,7 +186,10 @@ async function textOf({ body }: Response): Promise<string | undefined> {
   for await (const chunk of body) {
     bytes += chunk.byteLength;
     if (bytes > MAX_ANSWER_BYTES) return undefined;
-    text += decoder.decode(chunk, { stream: true });
+    text += measureLoopWork(() => {
+      countLoopRead(0, chunk.byteLength);
+      return decoder.decode(chunk, { stream: true });
+    });
   }
   return text + decoder.decode();
 }
@@ -235,7 +239,9 @@ async function readAnswer(
   if (text === undefined) return refused("invalid-reply");
   let body: unknown;
   try {
-    body = JSON.parse(text, request.exactNumbers && exactNumber);
+    body = measureLoopWork(() =>
+      JSON.parse(text, request.exactNumbers && exactNumber),
+    );
   } catch {
     return refused("invalid-reply");
   }
