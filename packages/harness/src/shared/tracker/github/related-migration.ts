@@ -165,6 +165,22 @@ async function verifiedTargets(
   };
 }
 
+/** One skipped entry per distinct target of a comment whose author is not trusted. */
+function skippedOf(
+  client: Client,
+  key: string,
+  comment: string,
+  targets: string[],
+  reason: NonNullable<TargetDecision["skip"]>,
+): RelationMigration["skipped"] {
+  return [...new Set(targets)].map((target) => ({
+    issue: key,
+    related: keyOf(client.ref(target), client.home),
+    comment,
+    reason,
+  }));
+}
+
 /** The keys an issue already has a native related link to. */
 function nativeLinks(
   issue: Record<string, unknown>,
@@ -298,6 +314,24 @@ export async function migrateRelations(
     }
   }
 
+  /** Link each target of a trusted comment, then mark the comment for the links now native. */
+  async function convert(
+    issue: Record<string, unknown>,
+    key: string,
+    c: LegacyComment,
+    targets: string[],
+    native: string[],
+  ): Promise<void> {
+    const done: Array<{ target: string; related: string }> = [];
+    for (const target of new Set(targets)) {
+      const otherKey = keyOf(client.ref(target), home);
+      const why = await link(issue, key, otherKey, native);
+      if (why === null) done.push({ target, related: otherKey });
+      else report.unresolved.push({ issue: key, related: otherKey, why });
+    }
+    await supersede(c, key, done);
+  }
+
   for (const node of nodes) {
     const issue = record(node, "issue");
     const ref: IssueRef = { ...home, number: Number(issue.number) };
@@ -308,25 +342,13 @@ export async function migrateRelations(
       const decision = await verifiedTargets(c, trust, signal);
       if (decision.targets.length === 0) continue;
       if (decision.skip !== undefined) {
-        for (const target of new Set(decision.targets)) {
-          report.skipped.push({
-            issue: key,
-            related: keyOf(client.ref(target), home),
-            comment: c.id,
-            reason: decision.skip,
-          });
-        }
+        report.skipped.push(
+          ...skippedOf(client, key, c.id, decision.targets, decision.skip),
+        );
         continue;
       }
       native ??= nativeLinks(issue, key, home);
-      const done: Array<{ target: string; related: string }> = [];
-      for (const target of new Set(decision.targets)) {
-        const otherKey = keyOf(client.ref(target), home);
-        const why = await link(issue, key, otherKey, native);
-        if (why === null) done.push({ target, related: otherKey });
-        else report.unresolved.push({ issue: key, related: otherKey, why });
-      }
-      await supersede(c, key, done);
+      await convert(issue, key, c, decision.targets, native);
     }
   }
   return report;
