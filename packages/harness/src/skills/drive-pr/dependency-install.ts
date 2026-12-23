@@ -255,7 +255,8 @@ function javascriptInput(name: string): boolean {
 function candidatesForInput(
   root: string,
   path: string,
-  tracked: Set<string>,
+  tracked: ReadonlySet<string>,
+  held: ReadonlySet<string>,
   managersIn: (dir: string) => Candidate[],
   workspaceLockfileIn: (dir: string) => string | undefined,
 ): { dir: string; candidates: Candidate[] } | null {
@@ -267,6 +268,7 @@ function candidatesForInput(
     posix.dirname(path),
     tracked,
     workspaceLockfileIn,
+    held,
   );
   if (owner === null) return matchingManagers(managersIn, path);
   return {
@@ -306,6 +308,9 @@ async function installCandidates(
   const tracked = pathList(await gitOutput(root, ["ls-files", "-z", "--"]));
   const locks = trackedLockfiles(tracked);
   const trackedSet = new Set(tracked);
+  // A member's manifest may have been deleted by the merge; the paths the
+  // merge changed still show that the member held one.
+  const held = new Set([...trackedSet, ...changed]);
   const managersIn = cachedManagers(root, locks);
   const workspaceLockfileIn = (dir: string): string | undefined =>
     managersIn(dir).find((candidate) => candidate.manifests === JS_MANIFESTS)
@@ -317,6 +322,7 @@ async function installCandidates(
       root,
       path,
       trackedSet,
+      held,
       managersIn,
       workspaceLockfileIn,
     );

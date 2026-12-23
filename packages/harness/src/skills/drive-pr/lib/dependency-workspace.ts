@@ -1,31 +1,45 @@
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
-import { join, posix, sep } from "node:path";
+import { lstatSync, readFileSync, statSync } from "node:fs";
+import { join, posix } from "node:path";
 import { isMapping } from "../../../../../../plugin/shared/config-layers.ts";
 import { JigError } from "../../../../../../plugin/shared/errors.ts";
 import { load } from "../../../../../../plugin/shared/yaml.ts";
 
+function unreadable(path: string, error: unknown): JigError {
+  return new JigError(
+    "git-failed",
+    `cannot read workspace input ${path}: ${
+      error instanceof Error ? error.message : String(error)
+    }`,
+    { cause: error },
+  );
+}
+
 function trackedFile(
   root: string,
   path: string,
-  tracked: Set<string>,
+  tracked: ReadonlySet<string>,
 ): string | null {
   if (!tracked.has(path)) return null;
   const absolute = join(root, path);
   try {
-    if (!lstatSync(absolute).isFile() || realpathSync(absolute) !== absolute)
-      return null;
+    if (!statSync(absolute).isFile())
+      throw new JigError(
+        "git-failed",
+        `workspace input ${path} is not a regular file`,
+      );
     return readFileSync(absolute, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new JigError(
-      "git-failed",
-      `cannot read workspace input ${path}: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-      {
-        cause: error,
-      },
-    );
+    if (error instanceof JigError) throw error;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      // A removed declaration is absent; a symlink with no target is unreadable.
+      try {
+        lstatSync(absolute);
+      } catch (inspect) {
+        if ((inspect as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw unreadable(path, inspect);
+      }
+    }
+    throw unreadable(path, error);
   }
 }
 
@@ -44,7 +58,7 @@ function stringPatterns(value: unknown, path: string, field: string): string[] {
 function pnpmPatterns(
   root: string,
   dir: string,
-  tracked: Set<string>,
+  tracked: ReadonlySet<string>,
 ): string[] {
   const path = posix.join(dir, "pnpm-workspace.yaml");
   const content = trackedFile(root, path, tracked);
@@ -57,14 +71,20 @@ function pnpmPatterns(
       cause: error,
     });
   }
-  if (!isMapping(workspace) || workspace.packages === undefined) return [];
+  if (workspace === undefined) return [];
+  if (!isMapping(workspace))
+    throw new JigError(
+      "config-invalid",
+      `${path} must be a mapping of pnpm workspace settings`,
+    );
+  if (workspace.packages === undefined) return [];
   return stringPatterns(workspace.packages, path, "packages");
 }
 
 function packagePatterns(
   root: string,
   dir: string,
-  tracked: Set<string>,
+  tracked: ReadonlySet<string>,
 ): string[] {
   const path = posix.join(dir, "package.json");
   const content = trackedFile(root, path, tracked);
@@ -80,20 +100,24 @@ function packagePatterns(
     );
   }
   if (!isMapping(manifest)) return [];
+  if (manifest.workspaces === undefined) return [];
   const workspaces = Array.isArray(manifest.workspaces)
     ? manifest.workspaces
     : isMapping(manifest.workspaces)
       ? manifest.workspaces.packages
       : undefined;
-  return workspaces === undefined
-    ? []
-    : stringPatterns(workspaces, path, "workspaces");
+  if (workspaces === undefined)
+    throw new JigError(
+      "config-invalid",
+      `${path} workspaces must be an array of strings or an object with a packages array`,
+    );
+  return stringPatterns(workspaces, path, "workspaces");
 }
 
 function patterns(
   root: string,
   dir: string,
-  tracked: Set<string>,
+  tracked: ReadonlySet<string>,
   lockfile: string,
 ): string[] {
   return lockfile === "pnpm-lock.yaml"
@@ -101,35 +125,60 @@ function patterns(
     : packagePatterns(root, dir, tracked);
 }
 
+function segmentMatches(pattern: string, part: string): boolean {
+  if (part.startsWith(".") && !pattern.startsWith(".")) return false;
+  return new Bun.Glob(pattern).match(part);
+}
+
+function pathMatches(relative: string, pattern: string): boolean {
+  const patternParts = pattern
+    .split("/")
+    .filter((part) => part !== "" && part !== ".");
+  const pathParts = relative
+    .split("/")
+    .filter((part) => part !== "" && part !== ".");
+  const memo = new Map<string, boolean>();
+  const match = (i: number, j: number): boolean => {
+    const key = `${i}:${j}`;
+    const known = memo.get(key);
+    if (known !== undefined) return known;
+    let result: boolean;
+    if (i === patternParts.length) result = j === pathParts.length;
+    else {
+      const p = patternParts[i] as string;
+      if (p === "**") {
+        result =
+          match(i + 1, j) ||
+          (j < pathParts.length &&
+            !(pathParts[j] as string).startsWith(".") &&
+            match(i, j + 1));
+      } else if (j >= pathParts.length) result = false;
+      else
+        result =
+          segmentMatches(p, pathParts[j] as string) && match(i + 1, j + 1);
+    }
+    memo.set(key, result);
+    return result;
+  };
+  return match(0, 0);
+}
+
 function matchesMember(
-  root: string,
   relative: string,
   pattern: string,
-  pnpm: boolean,
+  held: ReadonlySet<string>,
 ): boolean {
   const normalized = posix.normalize(pattern).replace(/\/$/, "");
-  const manifest = posix.join(relative, "package.json");
-  const glob = new Bun.Glob(`${normalized}/package.json`);
-  if (!glob.match(manifest)) return false;
-  if (!pnpm || !relative.split("/").some((part) => part.startsWith(".")))
-    return true;
-
-  // Bun's filesystem glob skips implicit dot-directory matches.
-  const files = glob.scanSync({
-    cwd: root,
-    dot: false,
-  });
-  for (const file of files) {
-    if (file.split(sep).join("/") === manifest) return true;
-  }
-  return false;
+  if (!pathMatches(relative, normalized)) return false;
+  return held.has(posix.join(relative, "package.json"));
 }
 
 export function workspaceOwner(
   root: string,
   member: string,
-  tracked: Set<string>,
+  tracked: ReadonlySet<string>,
   lockfileIn: (dir: string) => string | undefined,
+  held: ReadonlySet<string> = tracked,
 ): string | null {
   let dir = posix.dirname(member);
   while (dir !== member) {
@@ -138,12 +187,7 @@ export function workspaceOwner(
       const relative = posix.relative(dir, member);
       const entries = patterns(root, dir, tracked, lockfile);
       const matches = (pattern: string) =>
-        matchesMember(
-          join(root, dir),
-          relative,
-          pattern,
-          lockfile === "pnpm-lock.yaml",
-        );
+        matchesMember(relative, pattern, held);
       if (
         entries.some((p) => !p.startsWith("!") && matches(p)) &&
         !entries.some((p) => p.startsWith("!") && matches(p.slice(1)))

@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -248,6 +249,100 @@ it("keeps a hidden package independent under a pnpm wildcard", () => {
   ]);
 });
 
+for (const [pattern, member] of [
+  ["packages:\n  - 'tools/.hidden'\n", "tools/.hidden"],
+  ["packages:\n  - '.hidden/*'\n", ".hidden/pkg"],
+] as const)
+  it(`keeps an explicitly included hidden member owned after its manifest is deleted (${member})`, () => {
+    const cwd = workspaceFixture(pattern);
+    addWorkspacePackage(cwd, member, "hidden package");
+    const before = git(cwd, ["rev-parse", "HEAD"]);
+    git(cwd, ["switch", "-qc", "base"]);
+    rmSync(join(cwd, member, "package.json"));
+    git(cwd, ["add", "-A"]);
+    git(cwd, ["commit", "-qm", "remove hidden member manifest"]);
+    git(cwd, ["switch", "-q", "topic"]);
+    expectInstalls(cwd, before, [
+      { command: "bun -e 0 -- pnpm", cwd: ".", exitCode: 0 },
+    ]);
+  });
+
+it("does not grant workspace membership to a path that never held a manifest", () => {
+  const cwd = workspaceFixture("packages:\n  - 'tools/*'\n");
+  const before = git(cwd, ["rev-parse", "HEAD"]);
+  git(cwd, ["switch", "-qc", "base"]);
+  mkdirSync(join(cwd, "tools/never"), { recursive: true });
+  writeFileSync(join(cwd, "tools/never/bun.lock"), "lock");
+  git(cwd, ["add", "-A"]);
+  git(cwd, ["commit", "-qm", "add a lockfile without a manifest"]);
+  git(cwd, ["switch", "-q", "topic"]);
+  expectInstalls(cwd, before, [
+    { command: "bun -e 0 -- bun", cwd: "tools/never", exitCode: 0 },
+  ]);
+});
+
+for (const declaration of ["package.json", "pnpm-workspace.yaml"] as const)
+  it.skipIf(
+    skipsOnWindows(
+      "file-system",
+      "git tracks symlinks only where the file system supports them",
+    ),
+  )(`resolves a tracked symlinked ${declaration}`, () => {
+    const cwd =
+      declaration === "package.json"
+        ? workspaceFixture("", '{"workspaces":["tools/*"]}')
+        : workspaceFixture("packages:\n  - 'tools/*'\n");
+    const target =
+      declaration === "package.json" ? "workspace.json" : "workspace.yaml";
+    const contents =
+      declaration === "package.json"
+        ? '{"workspaces":["tools/*"]}'
+        : "packages:\n  - 'tools/*'\n";
+    rmSync(join(cwd, declaration));
+    writeFileSync(join(cwd, target), contents);
+    symlinkSync(target, join(cwd, declaration));
+    git(cwd, ["add", "-A"]);
+    git(cwd, ["commit", "-qm", `symlink ${declaration}`]);
+    const before = baseChange(
+      cwd,
+      "tools/subpkg/package.json",
+      '{"name":"changed"}',
+    );
+    expectInstalls(cwd, before, [
+      {
+        command:
+          declaration === "package.json"
+            ? "bun -e 0 -- yarn"
+            : "bun -e 0 -- pnpm",
+        cwd: ".",
+        exitCode: 0,
+      },
+    ]);
+  });
+
+it.skipIf(
+  skipsOnWindows(
+    "file-system",
+    "git tracks symlinks only where the file system supports them",
+  ),
+)("reports a symlinked workspace declaration whose target is missing", () => {
+  const cwd = workspaceFixture("", '{"workspaces":["tools/*"]}');
+  rmSync(join(cwd, "package.json"));
+  symlinkSync("missing-workspace.json", join(cwd, "package.json"));
+  git(cwd, ["add", "-A"]);
+  git(cwd, ["commit", "-qm", "broken workspace declaration"]);
+  const before = baseChange(
+    cwd,
+    "tools/subpkg/package.json",
+    '{"name":"changed"}',
+  );
+  git(cwd, ["merge", "-q", "--no-ff", "base"]);
+  expect(refresh(cwd, ["--before", before], 2)).toMatchObject({
+    outcome: "error",
+    reason: expect.stringContaining("cannot read workspace input package.json"),
+  });
+});
+
 it("uses pnpm workspace declarations in preference to package.json", () => {
   const cwd = workspaceFixture(
     "packages:\n  - 'other/*'\n",
@@ -276,6 +371,26 @@ it("rejects malformed workspace declarations instead of installing nested packag
     reason: expect.stringContaining("packages must be an array of strings"),
   });
 });
+
+for (const [description, manifest] of [
+  ["a string", '{"workspaces":"tools/*"}'],
+  ["an empty object", '{"workspaces":{}}'],
+  ["null", '{"workspaces":null}'],
+  ["a null package list", '{"workspaces":{"packages":null}}'],
+] as const)
+  it(`rejects package.json with ${description} for workspaces`, () => {
+    const cwd = workspaceFixture("", manifest);
+    const before = baseChange(
+      cwd,
+      "tools/subpkg/package.json",
+      '{"name":"changed"}',
+    );
+    git(cwd, ["merge", "-q", "--no-ff", "base"]);
+    expect(refresh(cwd, ["--before", before], 2)).toMatchObject({
+      outcome: "error",
+      reason: expect.stringContaining("workspaces"),
+    });
+  });
 
 it("reports JSON parser diagnostics for malformed workspace manifests", () => {
   const cwd = workspaceFixture("", "{");
