@@ -6,8 +6,9 @@
  *
  * Only a comment whose author can write to the repository is read as a
  * record, as the author's effective repository permission is verified;
- * GitHub's author association alone is not enough, and an author whose
- * permission cannot be verified is withheld. The signed-in credential's own
+ * GitHub's author association alone is not enough. A lookup GitHub cannot
+ * answer fails the read; an author GitHub answers for but cannot vouch for
+ * (an app's bot) is withheld. The signed-in credential's own
  * comments are trusted without that lookup. An event-shaped comment by
  * anyone else is ignored, and `diagnose` reports it.
  */
@@ -29,7 +30,6 @@ import {
   parseEvent,
   type ReflectionEvent,
 } from "../../../../shared/reflection/events.ts";
-import { diskPermissionStore } from "../../../../shared/permission-cache.ts";
 import { collaboratorPermission } from "../../../../shared/tracker/github/assigner.ts";
 import {
   type RepositoryAuthorTrust,
@@ -249,28 +249,48 @@ function issueOf(node: unknown, trusted: boolean): IssueRead {
 }
 
 /**
- * Whether an author can write to the repository, verified through the
- * store's governed transport; answers are shared per login for the read and
- * kept between reads where the host's credential cache applies.
+ * Whether an author can write to the repository, read afresh for each read
+ * of the store and shared per login within it: no permission is kept
+ * between reads, so a revoked writer's records stop counting at the next
+ * read. Each lookup goes through the client's read retries; one GitHub
+ * could not answer even then fails the read, as any incomplete read does,
+ * rather than withholding the author's records from a listing that
+ * `append` and `list` rely on being whole. A permission GitHub answered
+ * but cannot vouch for (an app's bot) is withheld, and `diagnose` shows it.
  */
 function storeTrust(
   client: GitHubClient,
   repo: Repository,
 ): RepositoryAuthorTrust {
-  return repositoryAuthorTrust(repo.nameWithOwner, {
-    permissionStore: process.env.JIG_GITHUB_GRAPHQL_URL?.trim()
-      ? null
-      : diskPermissionStore(),
-    readPermission: (_repo, login, options) =>
-      collaboratorPermission(
-        {
-          home: { owner: repo.owner, name: repo.name },
-          transport: client.transport,
-        },
-        login,
-        options.signal,
-      ),
+  let unavailable: GitHubApiError | null = null;
+  const trust = repositoryAuthorTrust(repo.nameWithOwner, {
+    permissionStore: null,
+    readPermission: async (_repo, login, options) => {
+      try {
+        return await collaboratorPermission(
+          {
+            home: { owner: repo.owner, name: repo.name },
+            transport: (query, variables) => client.read(query, variables),
+          },
+          login,
+          options.signal,
+        );
+      } catch (error) {
+        if (error instanceof GitHubApiError && error.unavailable)
+          unavailable ??= error;
+        throw error;
+      }
+    },
   });
+  return async (...args) => {
+    const writer = await trust(...args);
+    if (unavailable !== null)
+      throw new GitHubApiError(
+        `the repository permission of a record's author could not be read: ${unavailable.message}`,
+        { code: unavailable.code, until: unavailable.until },
+      );
+    return writer;
+  };
 }
 
 async function readIssue(
@@ -379,7 +399,10 @@ class AppendPlan {
 
   private holdCopy(copy: Copy, target: Target): void {
     this.stored.set(copy.text, copy);
-    if (copy.event.type === "finding") this.settle(copy.id, copy.text, target);
+    // An issue opened by someone who cannot write is no finding's home, so
+    // no decision is written to it either.
+    if (copy.event.type === "finding" && target.issue?.trusted === true)
+      this.settle(copy.id, copy.text, target);
   }
 
   /** A finding's home is the issue of its copy whose text sorts first. */

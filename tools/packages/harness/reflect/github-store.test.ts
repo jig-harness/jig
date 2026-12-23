@@ -287,6 +287,57 @@ describe("the GitHub store", () => {
     expect(await listed()).toEqual([eventText(a)]);
   });
 
+  it("does not write a decision to an issue a read-only member opened, even where a writer filed its finding", async () => {
+    fake.setPermission("org-member", "READ");
+    const planted = fake.addIssue(
+      "planted",
+      "",
+      "MEMBER",
+      ["jig-reflection"],
+      "org-member",
+    );
+    const a = sampleFinding(ID(1), "first");
+    fake.setPermission("maintainer", "WRITE");
+    fake.addComment(planted, storeComment([a]), "maintainer", "MEMBER");
+    const d = sampleDecision(ID(2), a.id, "not actionable");
+    await append([d]);
+    expect(planted.comments).toHaveLength(1);
+    expect(fake.issues).toHaveLength(2);
+    expect(await listed()).toEqual([eventText(a), eventText(d)]);
+  });
+
+  it("stops counting an author's records once their write permission is revoked", async () => {
+    const a = sampleFinding(ID(1), "first");
+    await append([a]);
+    const issue = fake.issues[0] as (typeof fake.issues)[number];
+    fake.setPermission("maintainer", "WRITE");
+    const b = sampleFinding(ID(2), "by a maintainer");
+    fake.addComment(issue, storeComment([b]), "maintainer", "MEMBER");
+    expect(await listed()).toEqual([eventText(a), eventText(b)]);
+    fake.setPermission("maintainer", "READ");
+    expect(await listed()).toEqual([eventText(a)]);
+  });
+
+  it("retries a permission lookup GitHub could not answer, and fails the read when it never does", async () => {
+    const a = sampleFinding(ID(1), "first");
+    await append([a]);
+    const issue = fake.issues[0] as (typeof fake.issues)[number];
+    fake.setPermission("maintainer", "WRITE");
+    const b = sampleFinding(ID(2), "by a maintainer");
+    fake.addComment(issue, storeComment([b]), "maintainer", "MEMBER");
+    fake.failNext("TrackerCollaborator", 503, "Service Unavailable");
+    expect(await listed()).toEqual([eventText(a), eventText(b)]);
+
+    for (let i = 0; i < 4; i++)
+      fake.failNext("TrackerCollaborator", 503, "Service Unavailable");
+    expectSpawnExit(spawnResult(await store("list")), EXIT.unavailable, "list");
+    for (let i = 0; i < 4; i++)
+      fake.failNext("TrackerCollaborator", 503, "Service Unavailable");
+    const r = await store("append", jsonl([b]));
+    expectSpawnExit(spawnResult(r), EXIT.unavailable, "append");
+    expect(issue.comments).toHaveLength(2);
+  }, 60_000);
+
   it("reads every page of issues and of each issue's comments", async () => {
     const events = [1, 2, 3, 4, 5].map((n) =>
       sampleFinding(ID(n), `finding ${n}`),

@@ -79,7 +79,7 @@ export interface ClientOptions {
 
 /** One run's connection to GitHub. */
 export class GitHubClient {
-  readonly transport: GitHubTransport;
+  private readonly transport: GitHubTransport;
   private readonly intervalMs: number;
   private lastWrite = 0;
   private waited = 0;

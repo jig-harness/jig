@@ -535,13 +535,18 @@ the command above).
   effective repository permission (an admin, maintainer or writer) before
   trusting the comment, since GitHub's author association alone can name a
   member or collaborator with read-only access. The signed-in account's own
-  comments are trusted without that lookup, and a permission that cannot be
-  verified is withheld like anyone else's. Anyone else's comment is ignored,
-  and `diagnose` reports it (`untrusted-record`, with the comment, its
-  author and the association) so a person sees it. The records of someone
-  who loses write access stop counting, and `diagnose` then shows them. An
+  comments are trusted without that lookup. A lookup is retried like any
+  read, and one GitHub still cannot answer fails the read, so no record is
+  dropped from a listing for want of an answer; a permission GitHub answers
+  but cannot vouch for (an app's bot) is withheld like anyone else's.
+  Anyone else's comment is ignored, and `diagnose` reports it
+  (`untrusted-record`, with the comment, its author and the association) so
+  a person sees it. Permissions are read afresh on every read of the store
+  and never kept between reads, so the records of someone who loses write
+  access stop counting at the next read, and `diagnose` then shows them. An
   issue opened by someone who cannot write is never the issue a change's
-  events go to.
+  events go to, decisions included, even when a writer filed a finding on
+  it.
 - **The title and description are a view.** They are recomputed from the
   events after every write, against the whole store's
   [computed state](#computed-state): the change's status (as the Notion
