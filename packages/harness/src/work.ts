@@ -41,6 +41,7 @@ import { newId, type Order, readIncoming, replyBody } from "./protocol.ts";
 import { ASKED_REPLY } from "./question.ts";
 import { keepRefusedHandIn, type RefusedHandIn } from "./refused-handin.ts";
 import { resetText } from "./codex-sign-in.ts";
+import type { ClaudeAccountRefusal } from "./claude-refusal.ts";
 import {
   errorName,
   EXIT,
@@ -309,18 +310,24 @@ function accountRefusal(
     if (reported !== undefined) return reported;
   }
   const account = TOOLS[tool].refusedWith?.(stdout, now());
-  if (account?.kind === "sign-in")
+  return account === undefined ? undefined : refusalOfAccount(tool, account);
+}
+
+/** The refusal for what the model's account did to a run, in fixed words. */
+function refusalOfAccount(
+  tool: ToolId,
+  account: ClaudeAccountRefusal,
+): Refusal {
+  if (account.kind === "sign-in")
     return refuse(
       "unauthorized",
       `the model's service refused the sign-in of ${tool} while the agent ran`,
     );
-  if (account?.kind === "limit")
-    return limitReached(
-      "budget-exhausted",
-      `the usage limit of ${tool} was reached while the agent ran; ${resetText(account.resetsAtMs)}`,
-      account.resetsAtMs,
-    );
-  return undefined;
+  return limitReached(
+    "budget-exhausted",
+    `the usage limit of ${tool} was reached while the agent ran; ${resetText(account.resetsAtMs)}`,
+    account.resetsAtMs,
+  );
 }
 
 /** An answer to the order, written and not yet sent. */
