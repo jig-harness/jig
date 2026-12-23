@@ -3,6 +3,7 @@
 ## Contents
 
 - [3. Triage and act](#3-triage-and-act)
+  - [The growth advisory](#the-growth-advisory)
   - [The structural-churn park](#the-structural-churn-park)
 - [4. Park what needs a human](#4-park-what-needs-a-human)
 
@@ -607,6 +608,42 @@ pushed head, and a fix that did not hold comes back as fresh unresolved work
 that `CONVERGED` cannot be declared over. That is a reviewer pass over the fix,
 not proof of one — silence has other causes — so the announcement says pass, not
 proof.
+
+#### The growth advisory
+
+**If step 1's report says `growthEscalationDue: true`, step back before
+patching.** State what the issue asked for, list what the change added
+since review began, and keep an addition only when a finding with stated
+grounds requires it. Remove or defer the rest through the deferral protocol
+(`/jig:resolve-review-comments`). The direct change that settles the issue
+is the fix; anything larger is a follow-up. The exception is a reachable
+crash, a security hole or data loss, which keeps its ordinary handling.
+The signal is advisory: it changes no drive state and no exit code, and the
+thresholds it uses live in the configuration (`drive.growth_rounds`,
+`drive.growth_ratio`, `drive.growth_floor_lines`), never restated here.
+Test lines are reported apart: a repair that adds its test is the wanted
+behaviour, and a change that only adds tests is no growth to step back
+from.
+
+**If step 1's report carries `sizeBudget.action: "return-under-or-park"`,
+bring the change back under the budget or park it.** Remove or defer the
+excess, so the change returns under `pull_requests.size_budget`, or park
+for a person under the `scope` class with the framed choice the
+structural-churn park offers — **Ship as is and defer the rest**, **Constrain
+the scope** (recommended), or **Continue driving**:
+
+**exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
+
+```bash
+bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/park-decision.json -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state park-budget [PR] --round N
+```
+
+The decision record on stdin is `sizeBudgetDecision`'s framed `parked-decision/v1`
+record for the crossing (`harness:skills/drive-pr/lib/state/budget-decision.ts`),
+which names the round's changed lines and the budget and offers the same
+three options. Carry out the chosen option in the next pass as the
+structural-churn park's options describe. With no budget configured,
+nothing changes.
 
 #### The structural-churn park
 

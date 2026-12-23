@@ -95,7 +95,7 @@ import {
   measureChange,
   type Uncounted,
   uncountedNote,
-} from "./lib/change-size.ts";
+} from "../../../../../plugin/shared/drive/change-size.ts";
 import { prDiffContext, type Signal } from "./lib/pr-diff-context.ts";
 import {
   type PlannedPrBody,

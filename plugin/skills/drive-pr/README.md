@@ -1243,6 +1243,44 @@ findings open; a pull request that conflicts with its base still stops
 repaired while the decision waits. The class is kept whatever `autonomy.park_classes` lists;
 `drive.churn_rounds: 0` turns the brake off.
 
+### Change growth and the size-budget recheck
+
+A review loop can grow a change far past the issue it answers: each round
+adds a little mechanism, a fix or its test, and no round looks wrong. The
+gate measures the change's **growth** each counting round: the authored
+changed lines and files at the round's head, by the size budget's counting
+rule, against the head at which the pull request became ready for review.
+Test lines are reported apart from other lines — a repair that adds its test
+is the wanted behaviour, and a change that only adds tests is no growth to
+step back from. A merge of the base leaves the net difference unchanged,
+and a conflict-repair round adds no growth. When a reviewer also reviews
+drafts, its first reviewed head is early work in progress and is not the
+baseline; the ready-for-review head is.
+
+The gate report carries the growth figures and an advisory signal,
+`growthEscalationDue`, like `structuralEscalationDue`: it raises when grown
+non-test lines cross the declared ratio and floor after the declared
+rounds, and it changes no drive state and no exit code. The pass then steps
+back before patching, as
+[the growth advisory](references/round-triage.md#the-growth-advisory)
+describes. A growth park on its own is not a third structural-churn brake
+kind in this release: the **growth replay**
+(`harness:skills/drive-pr/growth-replay.ts`) prints the distribution of
+growth over a window of past drives with its denominators and coverage,
+how it relates to rounds spent and to post-merge repair, with the
+thresholds declared first; whether growth becomes a brake kind is decided
+on that result and marked future until then.
+
+`pull_requests.size_budget` is rechecked each round, not only when the
+pull request is planned. Where a budget is set and the head has crossed it
+since the pull request opened, the report carries `sizeBudget` and the pass
+must bring the change back under the budget by removing or deferring, or
+park for a person under the `scope` class with the framed choice the
+structural-churn park already offers (ship and defer the rest, constrain
+the scope, or continue). Without a budget a drive behaves as before.
+The settings are `drive.growth_rounds`, `drive.growth_ratio` and
+`drive.growth_floor_lines` ([configuration reference](../../CONFIGURATION.md)).
+
 ### Recovering a stranded CI hold
 
 A stopped driver can leave the configured CI-hold label attached, so full CI

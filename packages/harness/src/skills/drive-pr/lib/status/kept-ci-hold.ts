@@ -34,6 +34,7 @@ export function unreadAdvisory<Drift>(drift: Drift | null) {
     escalationDue: null,
     escalationInvariant: null,
     fleetHealth: null,
+    growthFields: {},
   };
 }
 

@@ -311,6 +311,20 @@ PR-global claim about what it closed, verbatim, if one was recorded
 armed signal obliges, and what to do with its echoed claim, is in § 3; all
 three fields are advisory and none changes an exit code.
 
+The same report carries `growth` and `growthEscalationDue`: the change's
+authored changed lines and files at this round's head against the head at
+which the pull request became ready for review, by the size budget's own
+counting rule, with `other` and `test` lines reported apart. `growth` is
+`null` when not measured (a `--no-count` re-read, a head that is not a local
+commit, an unreadable timeline or state, or a failed diff), and
+`growthEscalationDue` is then `null` too. `growthEscalationDue` raises when
+grown non-test lines cross the configured ratio and floor after the
+configured number of rounds; like `structuralEscalationDue` it is advisory
+and changes no state and no exit code. `sizeBudget` carries the each-round
+recheck of `pull_requests.size_budget` (`budget`, `changedLines`,
+`openingLines`, `over`, `crossedSinceOpen`, `action`), or `null` when no
+budget is set or it is not measured. What each obliges is in § 3.
+
 `work.summaryHeldUndispatchedKeys` lists unaddressed summary findings whose
 holds carry no `verifiedSha` push stamp (`null` when not measured or unreadable).
 The reason names these as "held but not dispatched: re-hold to dispatch".

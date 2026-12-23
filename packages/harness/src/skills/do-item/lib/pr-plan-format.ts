@@ -1,5 +1,5 @@
 import type { OpenPlan } from "../pr-plan.ts";
-import { uncountedNote } from "./change-size.ts";
+import { uncountedNote } from "../../../../../../plugin/shared/drive/change-size.ts";
 import { formatPrBodyLines } from "./pr-instructions.ts";
 
 /** Stands for the URL `gh pr create` prints for the new pull request. */

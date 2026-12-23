@@ -20,6 +20,7 @@ import { admitAndFenceStore } from "./admit.ts";
 import { claimAdvisoryRepair } from "./advisory-repair.ts";
 import { type Args, parseArgs, usage } from "./args.ts";
 import { parkChurn } from "./churn-park.ts";
+import { parkBudget } from "./budget-park.ts";
 import { deadlineRetries, transportRetries } from "./deadline-retries.ts";
 import * as decisions from "./decisions.ts";
 import { recordEvent } from "./events.ts";
@@ -212,6 +213,14 @@ const COMMANDS = new Map<string, CommandHandler>([
     "park-churn",
     async (store, pr, a, _lease, env) => {
       const parked = await parkChurn(store, a);
+      await mirrorLedger(pr, store, env);
+      return parked;
+    },
+  ],
+  [
+    "park-budget",
+    async (store, pr, a, _lease, env) => {
+      const parked = await parkBudget(store, a);
       await mirrorLedger(pr, store, env);
       return parked;
     },
