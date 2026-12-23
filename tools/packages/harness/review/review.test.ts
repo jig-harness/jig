@@ -17,6 +17,7 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 import { requireUnshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { byPlatform } from "../../../../lib/test-helpers/windows-skip.ts";
 
+import { shellQuote } from "../../../../plugin/shared/cli.ts";
 import { currentMs } from "../../../../plugin/shared/time.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import {
@@ -615,14 +616,14 @@ test.skipIf(process.platform === "win32")(
     const marker = join(root, "planted-ran");
     writeFakeProgram(
       join(planted, "lsof"),
-      `#!/bin/sh\ntouch "${marker}"\nexit 1\n`,
+      `#!/bin/sh\ntouch ${shellQuote(marker)}\nexit 1\n`,
     );
     const trusted = mkdtempSync(join(dirname(root), "review tools "));
     roots.push(trusted);
     const checked = join(trusted, "holder-check");
     writeFakeProgram(
       join(trusted, "lsof"),
-      `#!/bin/sh\nprintf '%s\\n' "$@" > "${checked}"\nexit 1\n`,
+      `#!/bin/sh\nprintf '%s\\n' "$@" > ${shellQuote(checked)}\nexit 1\n`,
     );
     writeFakeProgram(
       join(trusted, "find"),
