@@ -106,7 +106,8 @@ export function parsePullDiff({
 }): WorkDiffPreview | undefined {
   const whole = truncated ? text.slice(0, text.lastIndexOf("\n") + 1) : text;
   if (whole && !whole.startsWith(HEADER)) return undefined;
-  const parts = whole.split(/(?=^diff --git )/m).filter(Boolean);
+  // Git ends records with LF. Other line separators can occur inside hunks.
+  const parts = whole.split(/(?<=\n)(?=diff --git )/).filter(Boolean);
   const files: File[] = [];
   let remaining = WORK_DIFF_LINES;
   for (const part of parts.slice(0, WORK_DIFF_FILES)) {

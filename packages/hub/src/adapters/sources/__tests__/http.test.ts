@@ -629,6 +629,15 @@ test("pull diff reads GitHub by stable repository ID and preserves names and sig
   });
 });
 
+test("pull diff keeps Unicode line separators inside the changed text", async () => {
+  const hunk = "@@ -0,0 +1 @@\n+before\u2028diff --git a/example b/example";
+  const { diff } = open(() => diffResponse(`diff --git a/a b/a\n${hunk}\n`));
+  expect(await diff()).toEqual({
+    files: [{ path: "a", binary: false, hunk }],
+    truncated: false,
+  });
+});
+
 test("pull diff bounds bytes, file count, and hunk lines separately", async () => {
   const first = "diff --git a/a b/a\n@@ -0,0 +1 @@\n+first\n";
   const cases = [
