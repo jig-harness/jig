@@ -41,6 +41,8 @@ export interface MergePolicy {
   readonly requiredChecks: readonly string[];
   readonly reviewerApp: string | null;
   readonly reviewerPattern: string | null;
+  readonly reviewerSilentPulls?: number;
+  readonly reviewerReviewsDrafts?: boolean;
   readonly reviewWitness: {
     readonly mode: "sticky" | "review_object";
     readonly logins: readonly string[];
@@ -62,6 +64,7 @@ export interface PullCheck {
   readonly required: boolean;
   readonly status: "pending" | "passed" | "failed";
   readonly startedAtMs: number | null;
+  readonly completedAtMs?: number;
   readonly reviewSkipped: boolean;
 }
 
@@ -114,6 +117,11 @@ export interface PullReadinessFacts {
   readonly mergeState: string | null;
   readonly threadsComplete: boolean;
   readonly reviewedHead: boolean;
+  /** Most recent review witness seen, including a report on a previous head. */
+  readonly reviewerReportedAtMs?: number;
+  readonly reviewerWitnessComplete?: boolean;
+  /** The managed base, as named by the repository's configured or default ref. */
+  readonly managedBase?: string;
   /** What the earlier dispatcher line recorded in the comments. Null when they
    * are too many to read, and absent for a pull request of the Hub's own. */
   readonly earlierLine?: EarlierLine | null;

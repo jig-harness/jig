@@ -11,6 +11,8 @@ import {
   rememberComparison,
   TREE_OPERATION,
 } from "./github-changed-files.ts";
+import { listItems } from "./github-inventory.ts";
+import { readReleaseInventory } from "./github-releases.ts";
 import { readRepositoryMergeability } from "./github-base-mergeability.ts";
 import { ok } from "../core/outcome.ts";
 import {
@@ -22,10 +24,7 @@ import {
 } from "./github-pull-batch.ts";
 import { object } from "../server/wire.ts";
 import { repoPartition, trackerPartition } from "../storage/records.ts";
-import type {
-  CoverageGapReason,
-  InventoryScope,
-} from "../storage/source-model.ts";
+import type { CoverageGapReason } from "../storage/source-model.ts";
 import {
   checksOf,
   commitFacts,
@@ -37,6 +36,7 @@ import {
   baseAt,
   createHoldLabelCache,
   issuePolicyRef,
+  managedBaseOf,
   locateHoldLabels,
   readBase,
   visibleRepository,
@@ -50,7 +50,7 @@ import { authorOf, readEarlierLine } from "./github-earlier-line.ts";
 import { hubMarkOf } from "./github-hub-mark.ts";
 import { readRepositoryIcon } from "./github-repo-icon.ts";
 import {
-  failedListedPriority,
+  failedListingField,
   issuePriority,
   issuePriorityError,
   listedIssue,
@@ -64,14 +64,10 @@ import {
 import {
   COMMIT_QUERY,
   ISSUE_QUERY,
-  ISSUES_QUERY,
   OPEN_ISSUES_QUERY,
-  OPEN_PULLS_QUERY,
   PULL_QUERY,
   PULL_COMPARISON_QUERY,
   PULL_READINESS_QUERY,
-  PULLS_QUERY,
-  REPAIR_ISSUES_QUERY,
 } from "./github-queries.ts";
 import {
   againstBaseTip,
@@ -99,7 +95,6 @@ import {
   withoutFailed,
 } from "./graphql.ts";
 import {
-  type InventoryAnswer,
   type PageRequest,
   type ReadOutcome,
   type SourcePage,
@@ -115,6 +110,7 @@ import {
   targetNamespace,
 } from "./targets.ts";
 import { commitSha, itemNumber, type Json } from "./values.ts";
+import { reviewerFacts } from "./github-review-witness.ts";
 
 export type {
   GithubReader,
@@ -132,6 +128,7 @@ type Found = {
   readonly item: Json;
   readonly repo: string;
   readonly partial: boolean;
+  readonly managedBase: string | undefined;
   readonly policy: unknown;
   readonly priority: number | null | undefined;
   readonly holdLabels: readonly string[] | null | undefined;
@@ -180,6 +177,7 @@ function locate(
           item,
           repo,
           partial: errors.length > 0,
+          managedBase: managedBaseOf(repository, enclosing),
           priority:
             field === "issue"
               ? readIssuePriority(enclosing, item, optional)
@@ -325,6 +323,12 @@ class PullRead {
             ...facts,
             pullReadiness: {
               ...this.#readiness,
+              ...reviewerFacts(
+                found.item,
+                this.timeline.nodes,
+                this.#readiness.policy?.reviewWitness,
+                found.managedBase,
+              ),
               points: reviewPoints(found.item, this.threads.nodes),
               threadsComplete:
                 !this.#multiplePages && this.#readiness.threadsComplete,
@@ -674,52 +678,8 @@ async function readTarget(
   }
 }
 
-const LISTS = {
-  pulls: { operation: "JigPulls", query: PULLS_QUERY, field: "pullRequests" },
-  issues: { operation: "JigIssues", query: ISSUES_QUERY, field: "issues" },
-} as const;
-
-const OPEN_LISTS = {
-  pulls: {
-    operation: "JigOpenPulls",
-    query: OPEN_PULLS_QUERY,
-    field: "pullRequests",
-  },
-  issues: {
-    operation: "JigRepairIssues",
-    query: REPAIR_ISSUES_QUERY,
-    field: "issues",
-  },
-} as const;
-
-async function listItems(
-  { pages, repository }: Session,
-  kind: InventoryScope["kind"],
-  cursor: string | null,
-  openOnly = false,
-): Promise<ReadOutcome<InventoryAnswer>> {
-  const { operation, query, field } = (openOnly ? OPEN_LISTS : LISTS)[kind];
-  const variables = { ...address(repository), cursor };
-  const answer = await pages.page({ operation, query, variables });
-  if (!answer.ok) return answer;
-  const enclosing = visibleRepository(answer.value, repository);
-  if (!enclosing) return unread("not-visible");
-  const list = enclosing[field];
-  const next = nextCursor(list);
-  const numbers = nodesOf(list)?.map((node) =>
-    itemNumber(object(node)?.number),
-  );
-  // A member this answer hides could be any item, so the page is not whole.
-  const whole =
-    answerErrors(answer.value).length === 0 && !numbers?.includes(undefined);
-  const { authorityGeneration } = answer.value;
-  return whole && numbers && next !== undefined
-    ? ok({ authorityGeneration, presentIds: numbers.map(String), next })
-    : unread("incomplete-read");
-}
-
 async function listOpenIssues(
-  { pages, repository, rememberHoldLabels, keepPriorities }: Session,
+  { forgeId, pages, repository, rememberHoldLabels, keepPriorities }: Session,
   cursor: string | null,
   onBase?: (base: ManagedBase) => void,
 ): Promise<ReadOutcome<ListedIssues>> {
@@ -749,21 +709,28 @@ async function listOpenIssues(
   if (base.ok) onBase?.({ ...base.value, ...withHolds });
   const nodes = nodesOf(enclosing.issues);
   const next = nextCursor(enclosing.issues);
-  const failed = new Set(errors.map(failedListedPriority));
+  const fields = errors
+    .filter((error) => !priorityPolicyError(error))
+    .map(failedListingField);
+  if (!fields.every((field) => field !== undefined))
+    return unread("incomplete-read");
+  const failed = Map.groupBy(fields, ({ index }) => index);
   const rank = issuePriority(
     errors.some(priorityPolicyError) ? null : enclosing.priorityPolicy,
   );
   const issues = nodes?.flatMap((node, index) =>
-    listedIssue(node, rank, failed.has(index)),
+    listedIssue(
+      node,
+      rank,
+      failed.get(index)?.map(({ field }) => field),
+      {
+        forgeId,
+        repositoryId: repository.repositoryId,
+      },
+    ),
   );
-  // A missing issue can look closed, but a missing priority leaves it visible.
-  return issues &&
-    issues.length === nodes?.length &&
-    next !== undefined &&
-    errors.every(
-      (error) =>
-        priorityPolicyError(error) || failedListedPriority(error) !== undefined,
-    )
+  // An unreadable issue can look closed. An unreadable field leaves it visible.
+  return issues && issues.length === nodes?.length && next !== undefined
     ? ok({ issues, next, ...withHolds })
     : unread("incomplete-read");
 }
@@ -811,12 +778,14 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     priority = false,
     delivery = false,
     additionalSubjects?: readonly ReturnType<typeof subject>[],
+    timeoutMs?: number,
   ) => ({
     forgeId,
     repository,
     pages: startRead(
       {
         ...options,
+        ...(timeoutMs === undefined ? {} : { timeoutMs }),
         ...(additionalSubjects ? { additionalSubjects } : {}),
         budgetKey: delivery
           ? options.deliveryBudgetKey
@@ -858,6 +827,34 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
   const priorities = createPrioritiesCache();
 
   return {
+    async releaseInventory(repositoryId, signal) {
+      const repository = byId.get(repositoryId);
+      if (!repository) return unread("outside-scope");
+      // Leave time for the administration socket to send its response.
+      const session = open(
+        repository,
+        signal,
+        undefined,
+        false,
+        false,
+        undefined,
+        25_000,
+      );
+      const base = await readBase(session, visibleRepository);
+      if (!base.ok) return base;
+      const observation = {
+        ...session,
+        markOf: async () => undefined,
+        isTakenOver: () => false,
+        comparisonFiles: false,
+      };
+      return await readReleaseInventory(
+        session.pages,
+        repository,
+        base.value,
+        (number) => readPull(observation, number, true),
+      );
+    },
     async followupThreads(repositoryId, number, mergeSha, signal) {
       const repository = byId.get(repositoryId);
       if (!repository) return undefined;
@@ -960,6 +957,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       const answer = await readBase(
         open(repository, signal, undefined, true),
         visibleRepository,
+        options.onManagedReviewer,
       );
       if (answer.ok) rememberBase(repository, answer.value);
       return answer;

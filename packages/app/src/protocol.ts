@@ -245,26 +245,33 @@ export class ViewerError extends Error {
 /** The Hub said no, or was never asked: it recorded nothing. */
 export class ViewerRefusal extends ViewerError {}
 
+/** No answer began: neither the gateway nor the Hub was heard from. A call that
+ * runs out of time is not one of these, since its answer may only be slow. */
+export class Unreachable extends TypeError {}
+
 export type ViewerTransport = (
   wire: Wire,
   headers: Headers,
   signal: AbortSignal,
 ) => Promise<Response>;
 
-function send(
+async function send(
   wire: Wire,
   headers: Headers,
   signal: AbortSignal,
 ): Promise<Response> {
-  return fetch(wire.path, {
+  const response = await fetch(wire.path, {
     method: wire.method,
     body: wire.body,
     credentials: "same-origin",
-    redirect: "error",
+    // "error" would make a gateway's sign-in redirect look like no network.
+    redirect: "manual",
     cache: "no-store",
     headers,
     signal,
   });
+  if (response.type === "opaqueredirect") throw new ViewerError("redirected");
+  return response;
 }
 
 export async function boundedBody(
@@ -433,6 +440,7 @@ export class ViewerProtocol {
       "x-jig-host-capacity-reason": "1",
       "x-jig-token-renewals": "1",
       "x-jig-webhook-refusals": "1",
+      "x-jig-reviewer-health": "1",
       "x-jig-work-ran-on": "1",
       "x-jig-work-rounds": "1",
       "x-jig-work-identity": "1",
@@ -462,7 +470,13 @@ export class ViewerProtocol {
       { versions: [1], capabilities },
       async (wire) => {
         asked = true;
-        const response = await this.#transport(wire, headers, deadline);
+        const response = await this.#transport(wire, headers, deadline).catch(
+          (error: unknown) => {
+            throw error instanceof TypeError
+              ? new Unreachable(error.message, { cause: error })
+              : error;
+          },
+        );
         status = response.status;
         answerHeaders = response.headers;
         return boundedBody(response, responseBytes);

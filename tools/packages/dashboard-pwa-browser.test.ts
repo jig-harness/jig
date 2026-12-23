@@ -21,8 +21,10 @@ import { prepareProtocol } from "./hub-server-install.ts";
 import { terms } from "./hub-viewer-requests.ts";
 import {
   FORGE,
+  HIDDEN,
   ISSUE,
   keepIssue,
+  SECRETS,
   storeRunningAttempts,
 } from "./hub-work-fixture.ts";
 
@@ -100,6 +102,17 @@ function storedWorkChoices(): Promise<boolean> {
       };
     };
   });
+}
+
+/** `waitForFunction` takes the promise of such a read for a yes, so ask here.
+ * The page writes what it keeps at most every 10 seconds. */
+async function untilStored(
+  page: Page,
+  stored: () => Promise<boolean>,
+): Promise<void> {
+  const by = Date.now() + 15_000;
+  while (Date.now() < by && !(await page.evaluate(stored))) await Bun.sleep(50);
+  expect(await page.evaluate(stored)).toBe(true);
 }
 
 async function phonePictures(page: Page) {
@@ -357,11 +370,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       }
 
       // Reopen the last confirmed view with no network at all.
-      const savedBy = Date.now() + 15_000;
-      while (Date.now() < savedBy && !(await page.evaluate(storedViewExists))) {
-        await Bun.sleep(50);
-      }
-      expect(await page.evaluate(storedViewExists)).toBe(true);
+      await untilStored(page, storedViewExists);
       await page.goto(`${proxy.origin}/#work`);
       await page.getByText("Fix the widget", { exact: true }).waitFor();
       const whose = page.getByRole("combobox", { name: "Whose work" });
@@ -372,17 +381,12 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       expect(
         await page.getByText("Teammate newest task", { exact: true }).count(),
       ).toBe(0);
-      const choicesSavedBy = Date.now() + 15_000;
-      while (
-        Date.now() < choicesSavedBy &&
-        !(await page.evaluate(storedWorkChoices))
-      ) {
-        await Bun.sleep(50);
-      }
-      expect(await page.evaluate(storedWorkChoices)).toBe(true);
+      await untilStored(page, storedWorkChoices);
       await page.goto("about:blank");
       await page.setViewportSize({ width: 390, height: 844 });
       await context.setOffline(true);
+      // Chromium may still call itself online here, as it does on an interface
+      // that is up with nothing behind it. The page has to find out by asking.
       const connectionWakes = Bun.sleep(4_000);
       const saved = await page.goto(`${proxy.origin}/`, {
         waitUntil: "domcontentloaded",
@@ -581,6 +585,144 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       await context.close();
       stack.close();
       await stack.stopHub();
+      proxy.close();
+    }
+  },
+  90_000,
+);
+
+test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
+  "Chromium waits for the gateway viewer before showing saved Work",
+  async () => {
+    await prepareProtocol();
+    using scratch = enrollmentScratch({ realTime: true });
+    const dir = join(scratch.directory, "relay");
+    const { digest } = await buildPackage(ROOT, "packages/app", dir);
+    let assetsSocket = "";
+    let feedSocket = "";
+    let gatewayViewer = "alice@example.com";
+    const proxy = await openServeProxy(
+      () => assetsSocket,
+      () => feedSocket,
+      () => true,
+      undefined,
+      {
+        gatewayViewer: () => gatewayViewer,
+        responseDelay: (path, headers) =>
+          path === "/feed/hello" &&
+          headers["tailscale-user-login"] === "bob@example.com"
+            ? 4_000
+            : 0,
+      },
+    );
+    try {
+      const stack = await openRelayStack(
+        scratch,
+        proxy.origin,
+        loadRelay(dir, digest),
+        false,
+      );
+      try {
+        assetsSocket = stack.assets.socketPath;
+        feedSocket = stack.feed.socketPath;
+        await stack.hub.admin.allowViewer({
+          ...terms,
+          workIdentities: [{ source: FORGE, id: "person-1" }],
+        });
+        await stack.hub.admin.allowViewer({
+          ...terms,
+          viewer: "front:bob@example.com",
+          repositories: [SECRETS.repoId],
+        });
+        const now = scratch.clock.now();
+        await keepIssue(stack.hub, ISSUE, now, {
+          title: "Fix the widget",
+          assignee: "person-1",
+          workflowState: "in-progress",
+        });
+        await keepIssue(stack.hub, `issue:${FORGE}:1001:99`, now + 1, {
+          title: "Teammate newest task",
+          assignee: "other",
+          workflowState: "in-progress",
+        });
+        await keepIssue(stack.hub, HIDDEN, now + 2, {
+          title: "Bob’s work",
+          assignee: "person-2",
+          workflowState: "in-progress",
+        });
+        storeRunningAttempts(
+          stack.hub,
+          [ISSUE, `issue:${FORGE}:1001:99`, HIDDEN],
+          now,
+        );
+
+        await using browser = await chromium.launch(browserLaunchOptions());
+        const context = await browser.newContext({
+          viewport: { width: 390, height: 844 },
+          serviceWorkers: "block",
+        });
+        const page = await context.newPage();
+        const address = `${proxy.origin}/#work`;
+        const priorTitles = ["Fix the widget", "Teammate newest task"];
+        const priorRows = page.getByText(/Fix the widget|Teammate newest task/);
+
+        await page.goto(address);
+        await page.getByText("Fix the widget", { exact: true }).waitFor();
+        const whose = page.getByRole("combobox", { name: "Whose work" });
+        await whose.selectOption("Everyone");
+        await page.getByText("Teammate newest task", { exact: true }).waitFor();
+        await whose.selectOption("Mine");
+        await untilStored(page, storedViewExists);
+        await untilStored(page, storedWorkChoices);
+        await page.goto("about:blank");
+
+        gatewayViewer = "bob@example.com";
+        await page.addInitScript((titles) => {
+          // The records also hold what came and went before this callback.
+          new window.MutationObserver((records) => {
+            const texts = records.flatMap((record) => [
+              record.oldValue,
+              record.target.nodeValue,
+              ...[...record.addedNodes, ...record.removedNodes].map(
+                (node) => node.textContent,
+              ),
+            ]);
+            if (titles.some((title) => texts.some((t) => t?.includes(title))))
+              document.documentElement.dataset.priorWorkShown = "yes";
+          }).observe(document, {
+            subtree: true,
+            childList: true,
+            characterData: true,
+            characterDataOldValue: true,
+          });
+        }, priorTitles);
+        const priorShown = () =>
+          page.locator("html").getAttribute("data-prior-work-shown");
+        const isHello = (request: { url(): string }) =>
+          new URL(request.url()).pathname === "/feed/hello";
+        let bobAnswered = false;
+        page.on("response", (response) => {
+          bobAnswered ||= isHello(response);
+        });
+        const hello = page.waitForRequest(isHello);
+        await page.goto(address, { waitUntil: "domcontentloaded" });
+        await hello;
+        await page.getByText(/^Connecting(?: · as of .+)?$/).waitFor();
+        expect(await priorRows.count()).toBe(0);
+        await page.getByText("Waiting for Jig.", { exact: true }).waitFor();
+        // Alice's list is still there to be shown, and never was.
+        expect(await page.evaluate(storedWorkChoices)).toBe(true);
+        expect(await priorShown()).toBeNull();
+        expect(bobAnswered).toBe(false);
+        await page.getByText("Live", { exact: true }).waitFor();
+        await page.getByText("Bob’s work", { exact: true }).first().waitFor();
+        expect(await priorRows.count()).toBe(0);
+        expect(await priorShown()).toBeNull();
+      } finally {
+        stack.close();
+        await stack.stopHub();
+      }
+    } finally {
       proxy.close();
     }
   },

@@ -27,19 +27,7 @@ import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 import { issueTarget } from "../../packages/hub/src/intake/index.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
-import {
-  attemptOnHub,
-  opened,
-  pullRequest,
-  push,
-  pushed,
-} from "./hub-effects-fixture.ts";
-import {
-  FORGE,
-  OWNER_ID,
-  REPO_ID,
-  REPO_PARTITION,
-} from "./hub-intake-fixture.ts";
+import { FORGE, OWNER_ID, REPO_ID } from "./hub-intake-fixture.ts";
 import {
   list,
   openReads,
@@ -48,6 +36,8 @@ import {
   REFRESHED,
   success,
 } from "./hub-read-fixture.ts";
+
+import { pullOnHub } from "./hub-rounds-fixture.ts";
 
 export const REPO = "example-owner/sample";
 export const GITHUB_FORGE = "github.com";
@@ -63,7 +53,11 @@ function git(cwd: string, ...args: string[]): string {
   return ran.stdout.toString().trim();
 }
 
-export function makeRepo(jigYaml?: string) {
+export function makeRepo(
+  jigYaml?: string,
+  prFiles: Readonly<Record<string, string>> = { "README.md": "branch\n" },
+  baseOnlyFiles?: Readonly<Record<string, string>>,
+) {
   const dir = mkdtempSync(join(tmpdir(), "jig-hold-rounds-repo-"));
   const bare = join(dir, "bare.git");
   const clone = join(dir, "clone");
@@ -78,17 +72,24 @@ export function makeRepo(jigYaml?: string) {
   }
   git(clone, "add", ".");
   git(clone, "commit", "--quiet", "-m", "base");
-  const baseSha = git(clone, "rev-parse", "HEAD");
   git(clone, "push", "--quiet", "origin", "HEAD:refs/heads/main");
 
   git(clone, "checkout", "--quiet", "-b", "topic");
-  writeFileSync(join(clone, "README.md"), "branch\n");
+  for (const [path, text] of Object.entries(prFiles))
+    writeFileSync(join(clone, path), text);
   git(clone, "add", ".");
   git(clone, "commit", "--quiet", "-m", "branch");
   const headSha = git(clone, "rev-parse", "HEAD");
   git(clone, "push", "--quiet", "origin", "HEAD:refs/heads/topic");
 
   git(clone, "checkout", "--quiet", "main");
+  if (baseOnlyFiles) {
+    for (const [path, text] of Object.entries(baseOnlyFiles))
+      writeFileSync(join(clone, path), text);
+    git(clone, "add", ".");
+    git(clone, "commit", "--quiet", "-m", "advance base");
+  }
+  const baseSha = git(clone, "rev-parse", "HEAD");
   git(clone, "merge", "--quiet", "--no-ff", "-m", "merge pr", "topic");
   const mergeSha = git(clone, "rev-parse", "HEAD");
   git(clone, "push", "--quiet", "origin", "HEAD:refs/heads/main");
@@ -250,9 +251,7 @@ function makeHostConfig(
   clone: string,
   gh: string,
   harness: string,
-  /** The host's one runner, in place of `execution`; the repositories it
-   * names join the host's. */
-  runner?: Runner,
+  runners?: readonly Runner[],
 ) {
   const state = join(dir, "state");
   const execution = {
@@ -270,56 +269,54 @@ function makeHostConfig(
       packageDigest: `sha256:${"a".repeat(64)}`,
     },
     repositories: Object.fromEntries(
-      [REPO, ...(runner?.repositories ?? [])].map((name) => [name, clone]),
+      [
+        REPO,
+        ...(runners?.flatMap((runner) => runner.repositories ?? []) ?? []),
+      ].map((name) => [name, clone]),
     ),
-    ...(runner
-      ? { runners: [{ slots: 1, ...execution, ...runner }] }
+    ...(runners
+      ? {
+          runners: runners.map((runner) => ({
+            slots: 1,
+            ...execution,
+            ...runner,
+          })),
+        }
       : { execution }),
     git: unshimmedGit(),
     gh,
   });
 }
 
-type Runner = { name: string; kind: string; repositories?: string[] };
+type Runner = {
+  name: string;
+  kind: string;
+  repositories?: string[];
+  tiers?: string[];
+};
 
 export async function openPullWorld(
-  options: { jigYaml?: string; requestRefresh?: boolean; runner?: Runner } = {},
+  options: {
+    jigYaml?: string;
+    requestRefresh?: boolean;
+    runners?: readonly Runner[];
+    prFiles?: Readonly<Record<string, string>>;
+    baseOnlyFiles?: Readonly<Record<string, string>>;
+  } = {},
 ) {
-  const repo = makeRepo(options.jigYaml ?? JIG_YAML);
+  const repo = makeRepo(
+    options.jigYaml ?? JIG_YAML,
+    options.prFiles,
+    options.baseOnlyFiles,
+  );
+  const baseConfig =
+    options.baseOnlyFiles?.[".config/jig.yaml"] ?? options.jigYaml ?? JIG_YAML;
   const workDir = mkdtempSync(join(tmpdir(), "jig-hold-rounds-host-"));
   const gh = makeGh(workDir);
   const harness = makeHarness(workDir, options.requestRefresh ?? false);
-  const on = await attemptOnHub({
-    repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],
-    workId: ISSUE,
-    forge: { sourceInstanceId: FORGE, repositoryId: String(REPO_ID) },
-  });
-  const { hub, scratch, lease, enrollment } = on;
+  const on = await pullOnHub(ISSUE);
+  const { hub, scratch, enrollment } = on;
   const store = hub.hub;
-  const ledger = on.open();
-  for (const [effect, proof] of [
-    [{ ...push, target: { ...push.target, repo: REPO } }, pushed],
-    [
-      { ...pullRequest, target: { ...pullRequest.target, repo: REPO } },
-      { ...opened, pullRequest: { ...opened.pullRequest, repo: REPO } },
-    ],
-  ] as const)
-    expect(
-      await ledger.perform(lease, effect, async () => ({ applied: proof })),
-    ).toMatchObject({ state: "applied" });
-  expect(
-    await store.releaseLease({
-      ...lease,
-      hostId: enrollment.hostId,
-      authorityGeneration: 1,
-      reason: "completed",
-      nowMs: scratch.clock.now(),
-      id: "rel-init",
-      idempotencyKey: "rel-init",
-    }),
-  ).toMatchObject({ ok: true });
-
-  await store.addPartition(REPO_PARTITION);
   await store.addPartition(GITHUB_TRACKER);
   const reads = await openReads({ storage: store, nowMs: scratch.clock.now });
   const readPull = async (more: Record<string, unknown> = {}) => {
@@ -357,7 +354,7 @@ export async function openPullWorld(
                   object: {
                     __typename: "Blob",
                     oid: "e".repeat(40),
-                    text: options.jigYaml ?? JIG_YAML,
+                    text: baseConfig,
                     isTruncated: false,
                   },
                 },
@@ -403,20 +400,20 @@ export async function openPullWorld(
     // A real issue read carries the base branch's `.config/jig.yaml` too.
     await store.recordRepoHoldLabels(
       String(REPO_ID),
-      parseHoldLabels(options.jigYaml ?? JIG_YAML) ?? null,
+      parseHoldLabels(baseConfig) ?? null,
       nowMs,
     );
   };
 
   const events: { event: string; details?: object }[] = [];
-  let launches = 0;
+  const launchTargets: Parameters<LaunchLedger["perform"]>[1]["target"][] = [];
   let finished = 0;
   const config = makeHostConfig(
     workDir,
     repo.clone,
     gh.gh,
     harness.script,
-    options.runner,
+    options.runners,
   );
   const clock = { now: () => scratch.clock.now(), sleep };
   const hubClient = hostHub(on.host.state, clock);
@@ -440,10 +437,10 @@ export async function openPullWorld(
     join(config.state, "slot.json"),
   );
   const launchLedger: LaunchLedger = {
-    async perform(_lease, _effect, handOver, beforeHandOver, beforeReserve) {
+    async perform(_lease, effect, handOver, beforeHandOver, beforeReserve) {
       await beforeReserve?.();
       await beforeHandOver?.();
-      launches += 1;
+      launchTargets.push(effect.target);
       const result = await handOver();
       return "applied" in result ? { state: "running" } : { state: "refused" };
     },
@@ -498,12 +495,14 @@ export async function openPullWorld(
     store,
     scratch,
     attempts,
+    seats,
     events,
     readPull,
     readIssueOnHub,
     hostTerm,
     nextOffer,
-    launches: () => launches,
+    launches: () => launchTargets.length,
+    launchTargets,
     finished: () => finished,
     async [Symbol.asyncDispose]() {
       shutdown.abort();

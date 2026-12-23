@@ -1,3 +1,4 @@
+import { reviewerHealthOperations } from "./reviewer-health.ts";
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { baseMergeabilityOperations } from "./base-mergeability.ts";
 import { mergePublisherOperations } from "./merge-publisher.ts";
@@ -578,7 +579,12 @@ export async function recoverHubStorage(
   const held = heldSources(fence.recoveryEpoch, config.registrySources);
   const mutate: Mutate<Promise<Decision>> = writer.mutate;
   // A recovered Hub claims by request key, so the unkeyed claim is left out.
-  const { claimWork: _unkeyed, ...work } = workOperations(read, mutate, now);
+  const { claimWork: _unkeyed, ...work } = workOperations(
+    read,
+    mutate,
+    now,
+    config.repositories,
+  );
   // Object.assign keeps its types up to three sources, so combine in groups.
   const directory = directoryOperations(read, mutate, now);
   const intake = Object.assign(
@@ -609,7 +615,11 @@ export async function recoverHubStorage(
         sourceListingOperations(read),
         linearListingOperations(read, mutate),
       ),
-      Object.assign(sourceGapOperations(read), pullReadinessOperations(read)),
+      Object.assign(
+        sourceGapOperations(read),
+        pullReadinessOperations(read),
+        reviewerHealthOperations(read, writer.mutate, now),
+      ),
     ),
     Object.assign(
       inventoryOperations(read, mutate),
@@ -625,7 +635,7 @@ export async function recoverHubStorage(
   const decisions = Object.assign(
     work,
     Object.assign(
-      claimOperations(writer.mutate, now, held),
+      claimOperations(writer.mutate, now, held, config.repositories),
       offerOperations(writer.mutate, read, now, held),
       resultOperations(writer.mutate, now),
       Object.assign(

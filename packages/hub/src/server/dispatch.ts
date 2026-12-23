@@ -53,6 +53,7 @@ import {
   attemptDeclineFields,
   withoutTokenRenewals,
   withoutWebhookRefusals,
+  withoutReviewerHealth,
   viewerRowFields,
   withoutWorkRanOn,
 } from "./reply.ts";
@@ -159,7 +160,10 @@ async function authenticate(
  * that asks for them. */
 function withHealthOptIns(request: HubRequest, reply: HubReply): HubReply {
   const renewals = request.tokenRenewals ? reply : withoutTokenRenewals(reply);
-  return request.webhookRefusals ? renewals : withoutWebhookRefusals(renewals);
+  const webhooks = request.webhookRefusals
+    ? renewals
+    : withoutWebhookRefusals(renewals);
+  return request.reviewerHealth ? webhooks : withoutReviewerHealth(webhooks);
 }
 
 /** A request body as its listener reads it. A webhook must have one, and a
@@ -514,6 +518,7 @@ async function authenticateRequest(
     hubQuestions: headers.get("x-jig-hub-questions") === "1",
     tokenRenewals: headers.get("x-jig-token-renewals") === "1",
     webhookRefusals: headers.get("x-jig-webhook-refusals") === "1",
+    reviewerHealth: headers.get("x-jig-reviewer-health") === "1",
     accountReasons: headers.get("x-jig-account-reasons") === "1",
     accountDetails: headers.get("x-jig-account-details") === "1",
     askMergeAgain: headers.get("x-jig-merge-ask-again") === "1",

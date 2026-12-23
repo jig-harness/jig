@@ -90,6 +90,7 @@ export async function openServeProxy(
       headers: Readonly<Record<string, string>>,
     ) => number;
     readonly omitBuildHeader?: () => boolean;
+    readonly gatewayViewer?: () => string;
   } = {},
 ) {
   const feedSockets = new Set<{ destroy(): void }>();
@@ -124,7 +125,8 @@ export async function openServeProxy(
     }
     trackFeed(isFeed, incoming.socket, reply);
     headers["x-forwarded-host"] = incoming.headers.host ?? "";
-    headers["tailscale-user-login"] = "alice@example.com";
+    headers["tailscale-user-login"] =
+      options.gatewayViewer?.() ?? "alice@example.com";
     const out = httpRequest(
       {
         socketPath: targetSocket,
