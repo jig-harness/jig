@@ -610,12 +610,23 @@ test.skipIf(process.platform === "win32")(
     const root = fixture();
     const first = setup(root, "kept.ts");
     expireSession(first);
-    const bin = join(root, "bin");
-    mkdirSync(bin);
+    const planted = join(root, "bin");
+    mkdirSync(planted);
     const marker = join(root, "planted-ran");
     writeFakeProgram(
-      join(bin, "lsof"),
+      join(planted, "lsof"),
       `#!/bin/sh\ntouch "${marker}"\nexit 1\n`,
+    );
+    const trusted = mkdtempSync(join(dirname(root), "review tools "));
+    roots.push(trusted);
+    const checked = join(trusted, "holder-check");
+    writeFakeProgram(
+      join(trusted, "lsof"),
+      `#!/bin/sh\nprintf '%s\\n' "$@" > "${checked}"\nexit 1\n`,
+    );
+    writeFakeProgram(
+      join(trusted, "find"),
+      "#!/bin/sh\nprintf '/proc/%s\\t/\\n' \"$$\"\n",
     );
     const result = run(
       root,
@@ -623,12 +634,15 @@ test.skipIf(process.platform === "win32")(
       [...launch, "setup", "--files", "kept.ts"],
       {
         ...process.env,
-        PATH: [bin, process.env.PATH ?? ""].join(delimiter),
+        PATH: [planted, trusted, process.env.PATH ?? ""].join(delimiter),
       },
     );
     expectSpawnExit(result, 0);
     sessions.push(JSON.parse(result.stdout).session);
     expect(existsSync(marker)).toBe(false);
+    const checkedArgs = readFileSync(checked, "utf8").split("\n");
+    expect(checkedArgs).toContain("+D");
+    expect(checkedArgs).toContain(dirname(first.session));
     expect(existsSync(first.baseTree)).toBe(false);
   },
 );
