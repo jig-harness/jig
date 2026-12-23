@@ -763,7 +763,8 @@ tree, and attaches nothing.
 clone's primary checkout, the tree that already holds the PR, else a new one
 created with git's `worktree add --detach` under the first root
 `gc.worktree_roots` names, once the drive's remote is confirmed as the PR's
-repository.
+repository. Creation refuses a destination at or beneath a root in
+`gc.inactive_worktree_roots`.
 A tree it creates is recorded as the PR's at once, so an attach there that
 fails or is interrupted is retried in the same tree. Resource collection's
 `worktrees` kind reads a detached tree's record to find its PR, and reports

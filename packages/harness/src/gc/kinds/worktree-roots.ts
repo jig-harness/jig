@@ -5,7 +5,10 @@
  * wherever it sits, so verifier authorization excludes all of them.
  */
 import { realpathSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { isMapping } from "../../../../../plugin/shared/config-layers.ts";
+import { attempt } from "../../../../../plugin/shared/outcome.ts";
+import type { Resource } from "../types.ts";
 import { processWorktreeRoot } from "../../shared/process-worktree-owner.ts";
 
 /** Where Claude Code's agent tool makes a worktree for each isolated subagent. */
@@ -56,4 +59,39 @@ export function checkoutExclusions(
       ...worktrees.map(canonicalRoot),
     ]),
   ];
+}
+
+/** A descendant, excluding the root itself. */
+export function within(path: string, root: string): boolean {
+  const rel = relative(root, path);
+  return (
+    rel !== "" &&
+    rel !== ".." &&
+    !rel.startsWith(`..${sep}`) &&
+    !isAbsolute(rel)
+  );
+}
+
+/** The opt-in covers plain worktrees beneath the physical approved root. */
+export function inactiveWorktree(
+  resource: Resource,
+  roots: readonly string[],
+): boolean {
+  if (
+    roots.length === 0 ||
+    !isMapping(resource.details) ||
+    (resource.details.runtime !== undefined &&
+      resource.details.runtime !== "none") ||
+    resource.details.claim !== undefined
+  )
+    return false;
+  const path = attempt("unreadable", "worktree path", () =>
+    realpathSync.native(resource.id),
+  );
+  return (
+    path.ok &&
+    path.value === resource.id &&
+    // The declared roots are lexical; the checkout's path is physical.
+    roots.some((root) => within(path.value, canonicalRoot(root)))
+  );
 }

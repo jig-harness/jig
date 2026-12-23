@@ -45,6 +45,22 @@ export interface CollectionKind {
   }>;
   describe(resource: Resource): string;
   exclusive<T>(body: () => Promise<T>): Promise<T>;
+  /**
+   * In a collecting run, maintenance of a resource the run keeps: called
+   * under `exclusive` for a proof that is not collected, it rechecks its own
+   * evidence and returns what it did for the receipt line, or null when it
+   * did nothing.
+   */
+  tidy?(resource: Resource, proof: Proof): Promise<Tidied | null>;
+  /** What the kind measured across the run, recorded on its receipt entry. */
+  summary?(): unknown;
+}
+/** What a kind's maintenance of a kept resource did. */
+export interface Tidied {
+  /** Merged into the receipt line's `details`. */
+  details: unknown;
+  /** The maintenance itself failed: the run ends nonzero with this reason. */
+  failure?: string;
 }
 export interface ReceiptLine {
   kind: KindName;
@@ -82,6 +98,8 @@ export interface KindRecord {
   declaration: string;
   status?: "run" | "failed";
   reason?: string;
+  /** What the kind measured across the run (`summary`), such as the space kept worktrees hold. */
+  space?: unknown;
 }
 /** A run's failure as its receipt records it: a stable code and its reason. */
 export interface RunFailure {
