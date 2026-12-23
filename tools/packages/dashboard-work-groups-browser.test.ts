@@ -380,18 +380,17 @@ test("phone Work filters share a row with full-size touch targets", async () => 
       faults.push(
         `${width} px: scope ${mine.height}px, repository ${repository.height}px`,
       );
-    if (width === 390) {
+    if (width === 390)
       console.log(
         `390 px first Work row top: ${(await first.boundingBox())?.y}`,
       );
-      if (screenshots)
-        await filterPictures(
-          page,
-          screenshots,
-          webkitPath ? "webkit" : "chromium",
-          "390",
-        );
-    }
+    if (screenshots)
+      await filterPictures(
+        page,
+        screenshots,
+        webkitPath ? "webkit" : "chromium",
+        String(width),
+      );
   }
   // Exercise the native-select fallback even in engines with customizable selects.
   await page.evaluate(() => {
@@ -425,10 +424,21 @@ test("phone Work filters share a row with full-size touch targets", async () => 
   expect(await order.isVisible()).toBe(true);
   await order.selectOption("2");
   await filters.click();
+  // The closed bar shows that the hidden order is not the usual one.
+  const badge = filters.locator(".facet-count");
+  expect(await badge.textContent()).toBe("1");
   await page.setViewportSize({ width: 1440, height: 900 });
   expect(await order.isVisible()).toBe(true);
   expect(await order.inputValue()).toBe("2");
+  expect(await badge.textContent()).toBe("");
   await page.setViewportSize({ width: 390, height: 850 });
+  await page.waitForFunction(
+    () =>
+      (globalThis as unknown as Window).document.querySelector(".facet-count")
+        ?.textContent === "1",
+    undefined,
+    { timeout },
+  );
   await repo.selectOption(longRepo);
   await page.evaluate(() => {
     const { document } = globalThis as unknown as Window;
@@ -450,15 +460,14 @@ test("phone Work filters share a row with full-size touch targets", async () => 
     expect(Math.abs(mine.y - repository.y)).toBeLessThan(1);
     expect(repository.x + repository.width).toBeLessThanOrEqual(width);
     expect(mine.height).toBeGreaterThanOrEqual(44);
-  }
-  if (screenshots) {
-    await page.setViewportSize({ width: 390, height: 900 });
-    await filterPictures(
-      page,
-      screenshots,
-      webkitPath ? "webkit" : "chromium",
-      "390-long-200",
-    );
+    expect(repository.height).toBeGreaterThanOrEqual(44);
+    if (screenshots)
+      await filterPictures(
+        page,
+        screenshots,
+        webkitPath ? "webkit" : "chromium",
+        `${width}-long-200`,
+      );
   }
   const breakpointFaults = await filterFocusAcrossBreakpoint(page);
   await hub.admin.allowViewer(terms);
