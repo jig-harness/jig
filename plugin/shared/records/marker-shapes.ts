@@ -34,25 +34,60 @@ export const CLAIM_OUTCOME_PAYLOAD_SHAPE = s.object({
 
 /** The destination of a move out of an epic, as the move record writes it. */
 const PLAN_EPIC_MOVE_TARGET_SHAPE = s.union([
-  s.object({ epic: s.string() }),
-  s.object({
-    newEpic: s.object({
-      title: s.string(),
-      type: s.optional(s.string()),
-    }),
-  }),
-  s.object({ backlog: s.literal(true) }),
+  s.object(
+    { epic: s.string({ minLength: 1 }) },
+    { additionalProperties: false },
+  ),
+  s.object(
+    {
+      newEpic: s.object(
+        {
+          title: s.string({ minLength: 1 }),
+          type: s.optional(s.string({ minLength: 1 })),
+        },
+        { additionalProperties: false },
+      ),
+    },
+    { additionalProperties: false },
+  ),
+  s.object({ backlog: s.literal(true) }, { additionalProperties: false }),
 ]);
 
+/** The standing record marker of an approved move out of an epic. */
+const PLAN_EPIC_MOVE_STANDING_SHAPE = s.object(
+  {
+    token: s.string({ minLength: 1 }),
+    issue: s.string({ minLength: 1 }),
+    digest: s.string({ minLength: 1 }),
+    to: PLAN_EPIC_MOVE_TARGET_SHAPE,
+  },
+  { additionalProperties: false },
+);
+
+/** The marker recording the follow-up epic filed for a move. */
+const PLAN_EPIC_MOVE_DESTINATION_SHAPE = s.object(
+  {
+    token: s.string({ minLength: 1 }),
+    destination: s.string({ minLength: 1 }),
+  },
+  { additionalProperties: false },
+);
+
+/** The marker withdrawing a move record after the move was refused before reparenting. */
+const PLAN_EPIC_MOVE_RETRACTED_SHAPE = s.object(
+  {
+    token: s.string({ minLength: 1 }),
+    retracted: s.literal(true),
+  },
+  { additionalProperties: false },
+);
+
 /** The record, destination and retraction markers of a move out of an epic. */
-export const PLAN_EPIC_MOVE_RECORD_SHAPE = s.object({
-  token: s.string(),
-  issue: s.optional(s.string()),
-  digest: s.optional(s.string()),
-  to: s.optional(PLAN_EPIC_MOVE_TARGET_SHAPE),
-  destination: s.optional(s.string()),
-  retracted: s.optional(s.literal(true)),
-});
+export const PLAN_EPIC_MOVE_RECORD_SHAPE = s.union([
+  PLAN_EPIC_MOVE_STANDING_SHAPE,
+  PLAN_EPIC_MOVE_DESTINATION_SHAPE,
+  PLAN_EPIC_MOVE_RETRACTED_SHAPE,
+]);
 
 /** The attachment header fields its reader uses; other metadata is checked when the file is read. */
 export const ATTACHMENT_MARKER_SHAPE = s.object({

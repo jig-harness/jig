@@ -291,15 +291,59 @@ const flag =
  * the entry, or null. A malformed `pattern` throws the regular expression's
  * own error.
  */
+const UNION_FIELD_KEYS = new Set([
+  "one_of",
+  "read_by",
+  "repository_only",
+  "user_only",
+  "default",
+  "nullable",
+  "deprecated",
+  "since",
+]);
+/** Field types whose config-fit checks dispatch on `field.type`, so a field-level `one_of` cannot carry them. */
+const FIT_DISPATCHED_TYPES: ReadonlySet<FieldType> = new Set([
+  "command",
+  "path",
+  "list",
+]);
+
+function unionAlternativeProblem(spec: unknown): string | null {
+  if (typeof spec === "string")
+    return FIT_DISPATCHED_TYPES.has(spec as FieldType)
+      ? `one_of cannot include ${spec} on a field`
+      : null;
+  if (!isRecord(spec)) return null;
+  if (Object.hasOwn(spec, "one_of") && Array.isArray(spec.one_of))
+    return (
+      spec.one_of.map(unionAlternativeProblem).find((p) => p !== null) ?? null
+    );
+  if (spec.nullable !== undefined)
+    return "nullable belongs on the one_of field, not an alternative";
+  return typeof spec.type === "string" &&
+    FIT_DISPATCHED_TYPES.has(spec.type as FieldType)
+    ? `one_of cannot include ${spec.type} on a field`
+    : null;
+}
+
+function unionFieldProblem(entry: Entry): string | null {
+  const alts = entry.one_of;
+  if (
+    entry.type !== undefined ||
+    !Array.isArray(alts) ||
+    alts.length === 0 ||
+    !alts.every(validSpec)
+  )
+    return "one_of must list types";
+  const badKey = Object.keys(entry).find((k) => !UNION_FIELD_KEYS.has(k));
+  if (badKey !== undefined) return `${badKey} does not apply to a one_of field`;
+  return alts.map(unionAlternativeProblem).find((p) => p !== null) ?? null;
+}
+
 const ENTRY_CHECKS: ((entry: Entry) => string | null)[] = [
   (e) =>
     e.one_of !== undefined
-      ? e.type === undefined &&
-        Array.isArray(e.one_of) &&
-        e.one_of.length > 0 &&
-        e.one_of.every(validSpec)
-        ? null
-        : "one_of must list types"
+      ? unionFieldProblem(e)
       : isType(e.type)
         ? null
         : "unknown type",
@@ -362,7 +406,7 @@ const ENTRY_CHECKS: ((entry: Entry) => string | null)[] = [
       ? "a field is repository_only or user_only, not both"
       : null,
   (e) =>
-    e.default !== undefined && entrySpecProblem(e.default, e) !== null
+    e.default !== undefined && fieldSpecProblem(e.default, e) !== null
       ? "default must be a value the field accepts"
       : null,
   flag("nullable"),
@@ -731,6 +775,7 @@ function mapProblem(value: unknown, field?: Field): string | null {
     if (lens) return lens;
   }
   for (const [key, entry] of Object.entries(value)) {
+    if (key.trim() === "") return "has a blank key";
     if (field?.keys && !field.keys.includes(key))
       return `has unknown key ${key} (known: ${field.keys.join(", ")})`;
     const problem = mapValueProblem(entry, field?.values_type ?? "string", key);
@@ -768,13 +813,10 @@ function typeProblem(
 
 /** What is wrong with a value of a field entry or a parsed field, or null. */
 function fieldSpecProblem(value: unknown, field: Field | Entry): string | null {
+  if (value === null && field.nullable === true) return null;
   if (field.one_of !== undefined)
     return specProblem(value, { one_of: field.one_of as TypeSpec[] });
   return typeProblem(value, field.type as FieldType, field as Field);
-}
-
-function entrySpecProblem(value: unknown, entry: Entry): string | null {
-  return fieldSpecProblem(value, entry);
 }
 
 /** What the walk over a configuration knows about the schema. */

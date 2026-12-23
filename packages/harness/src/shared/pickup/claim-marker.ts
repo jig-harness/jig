@@ -84,6 +84,11 @@ const OUTCOME_DATA = "jig-claim-outcome";
 
 export type ClaimOutcome = (typeof CLAIM_OUTCOMES)[number];
 
+/** Whether a claim outcome ends the attempt so its marker holds nothing. */
+export function isTerminalClaimOutcome(outcome: ClaimOutcome): boolean {
+  return outcome === "released" || outcome === "unresolved";
+}
+
 export interface ClaimOutcomeFacts {
   /** The attempt the outcome is of, as its marker names it. */
   attempt: string;

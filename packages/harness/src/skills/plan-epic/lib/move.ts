@@ -31,10 +31,11 @@ import {
 } from "./model.ts";
 import { followUpTypeOf } from "./plan-moves.ts";
 import {
+  destinationState,
   markerLine,
   movesMarkers,
-  recordedDestination,
-  recordStands,
+  recordState,
+  type TimedMoveMarker,
 } from "./move-record.ts";
 import { isNotStarted } from "./scope.ts";
 import type { PlanEpicScope } from "./settings.ts";
@@ -135,7 +136,7 @@ export async function assertNotStarted(
 }
 
 /** The record the original epic keeps of an approved move being carried out: a marker a rerun reads, and a sentence a person reads. */
-function recordBody(snap: Snapshot, o: MoveOp, run: MoveRun): string {
+export function recordBody(snap: Snapshot, o: MoveOp, run: MoveRun): string {
   const token = moveToken(snap.epic.identifier, o.issue, o.to);
   return [
     markerLine({ issue: o.issue, digest: run.digest, to: o.to, token }),
@@ -148,7 +149,7 @@ function recordBody(snap: Snapshot, o: MoveOp, run: MoveRun): string {
 }
 
 /** The comment that withdraws the record when the move was refused after it was posted. */
-function retractionBody(snap: Snapshot, o: MoveOp, why: string): string {
+export function retractionBody(snap: Snapshot, o: MoveOp, why: string): string {
   const token = moveToken(snap.epic.identifier, o.issue, o.to);
   return [
     markerLine({ token, retracted: true }),
@@ -157,7 +158,11 @@ function retractionBody(snap: Snapshot, o: MoveOp, why: string): string {
 }
 
 /** The comment that records the follow-up epic a move filed, so a rerun finds it first. */
-function destinationBody(epic: string, token: string, filed: string): string {
+export function destinationBody(
+  epic: string,
+  token: string,
+  filed: string,
+): string {
   return [
     markerLine({ token, destination: filed }),
     `The follow-up epic for this move out of ${epic} is ${filed} (${token}).`,
@@ -189,6 +194,42 @@ function followUpDescription(
   ].join("\n");
 }
 
+type LoadedIssue = Awaited<ReturnType<PlanTracker["getIssue"]>>;
+
+/** Whether a loaded issue carries the epic type, label, and exact move reference line. */
+function hasRecordedReference(
+  issue: LoadedIssue,
+  snap: Snapshot,
+  token: string,
+): boolean {
+  return (
+    issue?.isEpic === true &&
+    issue.labels.includes(snap.settings.epicLabel) &&
+    issue.description
+      .split("\n")
+      .includes(followUpReference(snap.epic.identifier, token))
+  );
+}
+
+/** Why an already-recorded destination cannot be reused, or `null` when it is still a valid epic carrying the move reference. */
+function whyRecordedInvalid(
+  issue: LoadedIssue,
+  snap: Snapshot,
+  token: string,
+): string | null {
+  if (issue === null) return "cannot be read";
+  if (issue.isEpic !== true) return "is not an epic";
+  if (!issue.labels.includes(snap.settings.epicLabel))
+    return `lacks label ${snap.settings.epicLabel}`;
+  if (
+    !issue.description
+      .split("\n")
+      .includes(followUpReference(snap.epic.identifier, token))
+  )
+    return "lacks the move reference line";
+  return null;
+}
+
 /** Whether `key` is the follow-up epic the move filed: an epic label, the planner's opening and the reference line, not just the token a comment prints. */
 async function filedFor(
   tracker: PlanTracker,
@@ -200,10 +241,8 @@ async function filedFor(
   if (key === epic) return false;
   const issue = await tracker.getIssue(key);
   return (
-    issue?.isEpic === true &&
-    issue.labels.includes(snap.settings.epicLabel) &&
-    issue.description.startsWith(followUpOpening(epic)) &&
-    issue.description.split("\n").includes(followUpReference(epic, token))
+    hasRecordedReference(issue, snap, token) &&
+    issue?.description.startsWith(followUpOpening(epic)) === true
   );
 }
 
@@ -214,9 +253,21 @@ async function findFollowUp(
   token: string,
   recorded: string | null,
 ): Promise<string | null> {
-  if (recorded !== null && (await filedFor(tracker, recorded, snap, token)))
+  const epic = snap.epic.identifier;
+  if (recorded !== null) {
+    if (recorded === epic)
+      throw new MoveRefusedError(
+        `recorded destination ${recorded} for move ${token} is the original epic itself; refusing to adopt it or file a duplicate`,
+      );
+    const issue = await tracker.getIssue(recorded);
+    const why = whyRecordedInvalid(issue, snap, token);
+    if (why !== null)
+      throw new MoveRefusedError(
+        `recorded destination ${recorded} for move ${token} ${why}; refusing to file a duplicate epic`,
+      );
     return recorded;
-  for (const r of await tracker.listRelations(snap.epic.identifier))
+  }
+  for (const r of await tracker.listRelations(epic))
     if (r.type === "related" && (await filedFor(tracker, r.issue, snap, token)))
       return r.issue;
   const hits = await tracker.searchIssues(token, { includeClosed: true });
@@ -255,7 +306,7 @@ async function followUpEpic(
   tracker: PlanTracker,
   snap: Snapshot,
   o: MoveOp,
-  markers: ReturnType<typeof movesMarkers>,
+  recorded: string | null,
 ): Promise<string> {
   const epic = snap.epic.identifier;
   if ("epic" in o.to) {
@@ -264,12 +315,7 @@ async function followUpEpic(
   }
   if (!("newEpic" in o.to)) throw new MoveRefusedError(`${o.issue}: no epic`);
   const token = moveToken(epic, o.issue, o.to);
-  const found = await findFollowUp(
-    tracker,
-    snap,
-    token,
-    recordedDestination(markers),
-  );
+  const found = await findFollowUp(tracker, snap, token, recorded);
   if (found !== null) {
     // A destination an earlier run found may have closed, been assigned or started since.
     await openFollowUp(tracker, found, o.issue);
@@ -306,6 +352,25 @@ async function relateOnce(
  * posted withdraws the record with a marked comment, so it does not claim a
  * move that will not happen.
  */
+function resolveMarkers(
+  markers: readonly TimedMoveMarker[],
+  issue: string,
+): {
+  rec: Exclude<ReturnType<typeof recordState>, { kind: "ambiguous" }>;
+  recorded: string | null;
+} {
+  const rec = recordState(markers);
+  if (rec.kind === "ambiguous")
+    throw new MoveRefusedError(`${issue}: ${rec.reason}`);
+  const dest = destinationState(markers);
+  if (dest.kind === "ambiguous")
+    throw new MoveRefusedError(`${issue}: ${dest.reason}`);
+  return {
+    rec,
+    recorded: dest.kind === "destination" ? dest.destination : null,
+  };
+}
+
 export async function runMove(
   tracker: PlanTracker,
   snap: Snapshot,
@@ -317,16 +382,23 @@ export async function runMove(
   await assertNotStarted(tracker, o.issue, run);
   const token = moveToken(epic, o.issue, o.to);
   let markers = movesMarkers(await tracker.listComments(epic), token);
-  if (!recordStands(markers, run.digest)) {
+  const before = resolveMarkers(markers, o.issue);
+  let recorded = before.recorded;
+  if (before.rec.kind !== "standing" || before.rec.digest !== run.digest) {
     await tracker.postComment(epic, recordBody(snap, o, run));
+    // Mark written as soon as the record comment succeeds, so a failed re-read
+    // below still records the row in the partial-write report.
+    landed();
     // Read again after the record is posted, so a destination marker already
     // recorded on the epic is seen.
     markers = movesMarkers(await tracker.listComments(epic), token);
+    recorded = resolveMarkers(markers, o.issue).recorded;
+  } else {
+    landed();
   }
-  landed();
   try {
     const destination =
-      "backlog" in o.to ? null : await followUpEpic(tracker, snap, o, markers);
+      "backlog" in o.to ? null : await followUpEpic(tracker, snap, o, recorded);
     if (destination !== null) await relateOnce(tracker, destination, epic);
     await relateOnce(tracker, o.issue, epic);
     // One more look before the write that moves the child.

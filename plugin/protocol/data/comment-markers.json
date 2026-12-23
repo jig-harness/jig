@@ -5752,70 +5752,103 @@
       ]
     },
     "plan-epic-move-record": {
-      "type": "object",
-      "properties": {
-        "token": {
-          "type": "string"
-        },
-        "issue": {
-          "type": "string"
-        },
-        "digest": {
-          "type": "string"
-        },
-        "to": {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "epic": {
-                  "type": "string"
-                }
-              },
-              "required": ["epic"],
-              "additionalProperties": true
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string",
+              "minLength": 1
             },
-            {
-              "type": "object",
-              "properties": {
-                "newEpic": {
+            "issue": {
+              "type": "string",
+              "minLength": 1
+            },
+            "digest": {
+              "type": "string",
+              "minLength": 1
+            },
+            "to": {
+              "anyOf": [
+                {
                   "type": "object",
                   "properties": {
-                    "title": {
-                      "type": "string"
-                    },
-                    "type": {
-                      "type": "string"
+                    "epic": {
+                      "type": "string",
+                      "minLength": 1
                     }
                   },
-                  "required": ["title"],
-                  "additionalProperties": true
+                  "required": ["epic"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "newEpic": {
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "type": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": ["title"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["newEpic"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "backlog": {
+                      "const": true
+                    }
+                  },
+                  "required": ["backlog"],
+                  "additionalProperties": false
                 }
-              },
-              "required": ["newEpic"],
-              "additionalProperties": true
-            },
-            {
-              "type": "object",
-              "properties": {
-                "backlog": {
-                  "const": true
-                }
-              },
-              "required": ["backlog"],
-              "additionalProperties": true
+              ]
             }
-          ]
+          },
+          "required": ["token", "issue", "digest", "to"],
+          "additionalProperties": false
         },
-        "destination": {
-          "type": "string"
+        {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string",
+              "minLength": 1
+            },
+            "destination": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": ["token", "destination"],
+          "additionalProperties": false
         },
-        "retracted": {
-          "const": true
+        {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string",
+              "minLength": 1
+            },
+            "retracted": {
+              "const": true
+            }
+          },
+          "required": ["token", "retracted"],
+          "additionalProperties": false
         }
-      },
-      "required": ["token"],
-      "additionalProperties": true
+      ]
     }
   }
 }

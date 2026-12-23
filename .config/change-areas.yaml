@@ -1120,6 +1120,7 @@ areas:
           - "plugin/protocol/needs-and-answers.md"
           - "plugin/protocol/data/needs-and-answers.json"
           - "plugin/protocol/schemas/parked-decision.json"
+          - "plugin/protocol/schemas/plan-epic-move-record.json"
         source:
           - "tools/protocol/**"
           - "biome.json"

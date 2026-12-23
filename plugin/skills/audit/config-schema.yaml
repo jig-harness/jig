@@ -15,7 +15,8 @@
 #   values    enum: the allowed values, also in a nested type spec of an
 #             enum (a list's `items`); integer: words allowed besides a number
 #   one_of    type spec: alternatives, one of which must accept the value; on a
-#             field it replaces type
+#             field it replaces type (no command, path or list alternatives, no
+#             per-alternative nullable, and no outer type-specific options)
 #   min       integer, number: the least allowed number
 #   max       integer, number: the greatest allowed number
 #   excluded  integer: whole numbers inside min..max that are refused
@@ -243,6 +244,7 @@ null_refused:
   - pull_requests
   - pull_requests.publish
   - pull_requests.publish.protected_paths
+  - plan_epic.scope.follow_up_type
 
 # Sections a skill refuses outright, with what to do instead.
 refused:

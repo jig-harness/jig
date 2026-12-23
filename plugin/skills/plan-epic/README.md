@@ -95,7 +95,8 @@ in the order the relations and the block allow. The stage is described in
   dispatcher holds it until the epic is planned again.
 - **Work the epic's scope does not need** ([ADR-0031](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
   `lint` and `propose` list a not-started child that carries a mechanical sign
-  (its priority is below what the rule gives the epic's children, or it waits on
+  (its live priority is set and both its live and rule-derived priorities are
+  below the rule's baseline for the epic's children, or it waits on
   an unfinished issue outside the epic) as a [scope candidate](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#scope-candidate). Whether the epic's
   goal is met without it is the session's judgment. A move to a [follow-up epic](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#follow-up-epic)
   (or the backlog) is always an approval row, never applied on a rule alone, and

@@ -12,9 +12,11 @@ import {
 import { baseBranch } from "../../../../../../plugin/shared/drive/overlay.ts";
 import { prPolicy } from "../../../../../../plugin/shared/drive/pr-policy.ts";
 import {
+  isTerminalClaimOutcome,
   readClaimMarker,
   readClaimOutcome,
 } from "../../../shared/pickup/claim-marker.ts";
+import { UNKNOWN_ASSOCIATION } from "../../../../../../plugin/shared/tracker/comment-port.ts";
 import { readLinkedPr } from "../../../shared/pickup/linked-pr.ts";
 import { trackerConfigFrom } from "../../../../../../plugin/shared/tracker/config.ts";
 import {
@@ -38,27 +40,49 @@ import { forgeReads } from "../../../shared/pickup/forge-reads.ts";
  */
 export type StartEvidence = (key: string) => Promise<string | null>;
 
+/** What the comments say about a claim marker on the child. */
+export type ClaimStatus = "none" | "live" | "indeterminate";
+
+function unverifiedComment(c: IssueComment): boolean {
+  return (
+    c.self !== true &&
+    (c.authorAssociation === undefined ||
+      c.authorAssociation === "" ||
+      c.authorAssociation === UNKNOWN_ASSOCIATION)
+  );
+}
+
 /**
- * Whether the comments hold a claim marker no outcome released. A claim that
- * recorded `claimed` or `unresolved`, or has no outcome yet, is live; only a
- * released one is over. Both a claim and the outcome that releases it count
- * only from the planner's credential or a trusted author, so an untrusted
- * comment can neither free a live claim nor hold a child indefinitely.
+ * Whether the comments hold a claim marker no terminal outcome (`released` or
+ * `unresolved`, matching `claim-token.ts`) ended. Both a claim and the outcome
+ * that ends it count only from the planner's credential or a trusted author.
+ * A verified non-writer's comment is ignored, while an unended claim-shaped
+ * comment whose authorship cannot be verified yields `indeterminate` so the
+ * planner does not proceed as though no claim exists.
  */
-export function liveClaim(comments: readonly IssueComment[]): boolean {
-  const released = new Set<string>();
+export function claimStatus(comments: readonly IssueComment[]): ClaimStatus {
+  const ended = new Set<string>();
   for (const c of comments) {
     // Only the planner's credential or a trusted author can end a claim; a
     // marker-shaped outcome from anyone else must not free a live one.
     if (!trustedComment(c)) continue;
     const outcome = readClaimOutcome(c.body);
-    if (outcome?.outcome === "released") released.add(outcome.attempt);
+    if (outcome !== null && isTerminalClaimOutcome(outcome.outcome))
+      ended.add(outcome.attempt);
   }
-  return comments.some((c) => {
-    if (!trustedComment(c)) return false;
+  let sawIndeterminate = false;
+  for (const c of comments) {
     const marker = readClaimMarker(c.body);
-    return marker !== null && !released.has(marker.attempt ?? "");
-  });
+    if (marker === null || ended.has(marker.attempt ?? "")) continue;
+    if (trustedComment(c)) return "live";
+    if (unverifiedComment(c)) sawIndeterminate = true;
+  }
+  return sawIndeterminate ? "indeterminate" : "none";
+}
+
+/** Whether a verified live claim marker holds the child. */
+export function liveClaim(comments: readonly IssueComment[]): boolean {
+  return claimStatus(comments) === "live";
 }
 
 /** The reading of the item's pull requests as a reason, or `null` when none is open or merged. */
@@ -98,8 +122,10 @@ export function defaultStartEvidence(
 ): StartEvidence {
   return async (key) => {
     const tracker = open();
-    if (liveClaim(await tracker.listComments(key)))
-      return "a live claim marker is on it";
+    const status = claimStatus(await tracker.listComments(key));
+    if (status === "live") return "a live claim marker is on it";
+    if (status === "indeterminate")
+      return "a claim marker is on it whose author cannot be verified";
     return linkedPullRequest(tracker, key);
   };
 }
