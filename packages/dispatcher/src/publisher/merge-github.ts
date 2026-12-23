@@ -98,9 +98,14 @@ const waiting = (code: MergeWaitCode, reason?: string): Inspection => ({
 const branchPath = (name: string) =>
   name.split("/").map(encodeURIComponent).join("/");
 const BYTES = 1024 * 1024;
+// The recheck carries up to 19 pages in one answer, like the Hub reader.
+const CHECK_REPLAY_BYTES = 16 * BYTES;
 const RULES_PAGE = 100;
 
-async function responseBody(response: Response): Promise<unknown> {
+async function responseBody(
+  response: Response,
+  maxBytes: number,
+): Promise<unknown> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   if (!response.body) return undefined;
@@ -110,7 +115,7 @@ async function responseBody(response: Response): Promise<unknown> {
       const part = await reader.read();
       if (part.done) break;
       size += part.value.byteLength;
-      if (size > BYTES) {
+      if (size > maxBytes) {
         await reader.cancel();
         return undefined;
       }
@@ -128,6 +133,7 @@ function githubRequest(options: Github, repo: string) {
     method = "GET",
     data?: object,
     cancellation?: AbortSignal,
+    maxBytes = BYTES,
   ): Promise<Answer> => {
     try {
       const response = await (options.fetch ?? fetch)(url, {
@@ -149,7 +155,7 @@ function githubRequest(options: Github, repo: string) {
       if (!response.ok) await response.body?.cancel();
       return {
         status: response.status,
-        body: response.ok ? await responseBody(response) : undefined,
+        body: response.ok ? await responseBody(response, maxBytes) : undefined,
       };
     } catch {
       return { status: 0, body: undefined };
@@ -304,6 +310,7 @@ type MergePage = NonNullable<ReturnType<typeof mergePage>>;
 type RequestMergePage = (
   variables: Readonly<Record<string, unknown>>,
   query: string,
+  maxBytes?: number,
 ) => Promise<Answer>;
 
 async function recheckMergePages(
@@ -316,7 +323,11 @@ async function recheckMergePages(
   if (pages.length < 2) return true;
   if (requests >= MAX_PULL_READ_REQUESTS) return false;
   const replay = pullCheckReplay(first.pull, pages);
-  const answer = await request(replay.variables, replay.query);
+  const answer = await request(
+    replay.variables,
+    replay.query,
+    CHECK_REPLAY_BYTES,
+  );
   const later = mergePage(answer.body);
   return (
     answer.status === 200 &&
@@ -842,6 +853,7 @@ export function mergeGithub(options: Github) {
       const requestPage = (
         variables: Readonly<Record<string, unknown>>,
         query: string,
+        maxBytes?: number,
       ) =>
         request(
           graphql,
@@ -851,6 +863,7 @@ export function mergeGithub(options: Github) {
             variables: { owner, name, number: target.prNumber, ...variables },
           },
           signal,
+          maxBytes,
         );
       const answer = await requestPage({}, MERGE_SEND_QUERY);
       if (answer.status !== 200) return waiting("github-unread");

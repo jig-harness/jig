@@ -3168,9 +3168,10 @@ error and the leading codes of a refusal.
   can stay open in the Hub until a complete listing finds it missing and a
   direct read confirms the closure.
 - Managed pull readiness reads checks and review threads past their first 100
-  within a 20-request budget. That budget includes a single recheck of the
-  gathered check pages when checks span multiple pages. If the recheck
-  disagrees or a required page cannot be read, readiness stays unknown.
+  in at most 20 page reads, including a recheck when checks span multiple
+  pages. Transport retries also count against the source request budget. If
+  the check results disagree across reads or a required page cannot be read,
+  readiness stays unknown.
   Standalone commit reads still take the first 100 checks. If there are more,
   or a check has an unknown state, the Hub leaves the commit's CI state
   unknown and reads it again every hour.

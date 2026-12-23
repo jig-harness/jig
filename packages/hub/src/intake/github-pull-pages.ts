@@ -61,9 +61,9 @@ const targetOf = (side: unknown) => object(object(side)?.target);
 const contextsOf = (side: unknown) =>
   object(targetOf(side)?.statusCheckRollup)?.contexts;
 
-function firstHeadPage(pull: Json) {
-  const target = targetOf(pull.headRef);
-  const contexts = object(contextsOf(pull.headRef));
+function firstCheckPage(ref: unknown) {
+  const target = targetOf(ref);
+  const contexts = object(contextsOf(ref));
   return JSON.stringify([
     target?.statusCheckRollup === null,
     checkPageEvidence(contexts),
@@ -130,7 +130,7 @@ export class PullRead<F extends PullPageFound> {
   #first: F | undefined;
   #compared: string | undefined;
   #core: string | undefined;
-  #firstHead: string | undefined;
+  #baseChanged = false;
   #headFailed: boolean | undefined;
   #partial = false;
   #lastThreads: Json | undefined;
@@ -158,24 +158,38 @@ export class PullRead<F extends PullPageFound> {
     const core = readinessSnapshot(pull, policy);
     this.#core ??= core;
     if (core !== this.#core) return false;
-    if (cursors.checks) return true;
+    const first = this.#first?.item;
+    if (!first) return true;
+    if (!cursors.baseChecks)
+      this.#baseChanged ||=
+        firstCheckPage(pull.baseChecksRef) !==
+        firstCheckPage(first.baseChecksRef);
     // A repeated first page still has to describe the same checks.
-    const head = firstHeadPage(pull);
-    this.#firstHead ??= head;
-    return head === this.#firstHead;
+    return (
+      !!cursors.checks ||
+      firstCheckPage(pull.headRef) === firstCheckPage(first.headRef)
+    );
   }
 
-  #manageChecks(pull: Json, cursors: PageCursors, first: boolean): boolean {
+  #manageChecks(
+    pull: Json,
+    cursors: PageCursors,
+    first: boolean,
+  ): CoverageGapReason | undefined {
     if (
       (first || cursors.checks) &&
       !this.#head.take(pull.headRef, cursors.checks ?? null)
     )
-      return false;
+      return "incomplete-read";
     if (first || cursors.baseChecks)
       this.#base.take(pull.baseChecksRef, cursors.baseChecks ?? null);
-    return (
-      !this.#base.unread || !!this.#head.cursor || !this.#headFailedCheck()
-    );
+    if (
+      (!this.#base.unread && !this.#baseChanged) ||
+      this.#head.cursor ||
+      !this.#headFailedCheck()
+    )
+      return undefined;
+    return this.#base.unread ? "incomplete-read" : "source-moved";
   }
 
   /** Take the connections advanced by this request. Completed lists can be
@@ -198,9 +212,7 @@ export class PullRead<F extends PullPageFound> {
       this.#lastThreads = object(pull.reviewThreads);
     }
     if (!this.#timeline.add(pull.timelineItems)) return "incomplete-read";
-    if (this.#managed && !this.#manageChecks(pull, cursors, first))
-      return "incomplete-read";
-    return undefined;
+    return this.#managed ? this.#manageChecks(pull, cursors, first) : undefined;
   }
 
   #combined(): Json {
