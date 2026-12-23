@@ -268,15 +268,22 @@ export function readTotals(
       boundary.some((id) => ambiguous.has(id)) ? "mixed" : sight.of(boundary),
   };
   const totals = partitionsOf(tx, kind)
-    .filter(
-      (partition) =>
-        !partition.startsWith("repo:") || sight.seesPartition(partition),
-    )
-    .flatMap((partition) =>
-      isDay
+    .flatMap((partition) => {
+      const hidden =
+        partition.startsWith("repo:") && !sight.seesPartition(partition);
+      if (hidden && ofRepository(partition).some((id) => ambiguous.has(id)))
+        return [];
+      const values = isDay
         ? ofDay(tx, partition, startMs, kind)
-        : ofMonth(tx, partition, startMs, nowMs, kind),
-    )
+        : ofMonth(tx, partition, startMs, nowMs, kind);
+      // A mixed total can withhold an incomplete answer for an authorized
+      // repository. A hidden partition can never contribute a measured total.
+      return hidden
+        ? values.filter(
+            ({ boundary }) => sight.of(boundaryOf(boundary)) === "mixed",
+          )
+        : values;
+    })
     .filter(
       (total) => total.measure === measure && saysSomething(totalSight, total),
     )

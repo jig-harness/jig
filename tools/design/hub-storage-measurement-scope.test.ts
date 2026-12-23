@@ -290,6 +290,30 @@ test("a stored mixed total from an unauthorized forge partition is excluded", as
   ]);
 });
 
+test("a native merge tied to hidden work withholds a partial cycle-time total", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  for (const [partition, boundary, value] of [
+    [BETA.pull.partition, [BETA.repositoryId], 30],
+    [ALPHA.pull.partition, [ALPHA.repositoryId, BETA.repositoryId], 90],
+  ] as const) {
+    f.db.run(
+      `INSERT INTO period_summary
+        (p,binding,resolution,start_ms,measure,definition,dimensions,revision,stats)
+        VALUES (?,?,'day',?,'cycle-time-ms','merge/1','{}',1,?)`,
+      [
+        partition,
+        JSON.stringify(boundary),
+        DAY_ONE,
+        encodeStats(ofValue(value)),
+      ],
+    );
+  }
+  const reader = withForgeBindings(await m.grantReader([BETA.repo]));
+  expect(figures(m, reader, "cycle-time-ms")).toEqual([{ kind: "withheld" }]);
+});
+
 test("a grant that ended, or that does not cover work, reads nothing", async () => {
   using f = recoveryFixture();
   const { m } = await twoRepositories(f);
