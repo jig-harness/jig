@@ -37,12 +37,11 @@
 
 .work-search input::-webkit-search-cancel-button { appearance: none; }
 .work-search-value { display: none; }
-.work-search[data-active]:is(:not(:focus-within), [data-closed]) input {
+.work-search[data-active]:not(:focus-within) input {
   color: transparent;
-  caret-color: transparent;
 }
 
-.work-search[data-active]:is(:not(:focus-within), [data-closed]) .work-search-value {
+.work-search[data-active]:not(:focus-within) .work-search-value {
   position: absolute;
   inset-inline: 34px 44px;
   inset-block-start: 50%;

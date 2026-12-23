@@ -386,10 +386,12 @@ test("phone Work filters share a row with full-size touch targets", async () => 
       faults.push(
         `${width} px: scope ${mine.height}px, repository ${repository.height}px`,
       );
-    if (width === 390)
+    if (width === 390) {
+      await checkFirstRowPosition(page, 174);
       console.log(
         `390 px first Work row top: ${(await first.boundingBox())?.y}`,
       );
+    }
     if (screenshots)
       await filterPictures(
         page,
@@ -542,6 +544,7 @@ async function checkDesktopSearch(
     if (!closed || before.some((box) => !box || Math.abs(box.y - closed.y) > 2))
       faults.push(`${width} px: the filters are on separate rows`);
     if (width === 1024) {
+      await checkFirstRowPosition(page, 156);
       console.log(
         `1024 px first Work row top: ${(await page.locator(".work-row").first().boundingBox())?.y}`,
       );
@@ -610,6 +613,14 @@ async function checkDesktopSearch(
   return faults;
 }
 
+async function checkFirstRowPosition(page: Page, maxOffset: number) {
+  const bar = await page.locator(".query-bar").boundingBox();
+  const row = await page.locator(".work-row").first().boundingBox();
+  if (!bar || !row) throw new Error("Missing the Work bar or first row");
+  // Allow font metric differences without allowing another filter row.
+  expect(row.y - bar.y).toBeLessThanOrEqual(maxOffset);
+}
+
 async function checkPhoneSearch(
   page: Page,
   screenshots: string | undefined,
@@ -632,6 +643,13 @@ async function checkPhoneSearch(
   expect(await search.inputValue()).toBe("Work to review");
   expect(await field.boundingBox()).toEqual(closed);
   expect(await filters.boundingBox()).toEqual(button);
+  expect(
+    await search.evaluate((el) => {
+      const style = (globalThis as unknown as Window).getComputedStyle(el);
+      return el.matches(":focus") && style.caretColor !== "rgba(0, 0, 0, 0)";
+    }),
+  ).toBe(true);
+  await filters.focus();
   expect(await page.locator(".work-search-value").isVisible()).toBe(true);
   if (screenshots)
     await filterPictures(page, screenshots, engine, "390-active");
