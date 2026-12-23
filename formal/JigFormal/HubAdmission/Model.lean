@@ -43,12 +43,14 @@ settles an absent external write only.
   refused result reports a real handoff, a burn attestation reports a
   journal that never started a handoff, a runtime fence really bars any
   later start, and a verified sender exclusion bars a later start or send.
-  A verified destination exclusion establishes that the destination shows
-  no commit by this invocation and no in-flight request can still commit.
-  Authoritative absence reports an external write that never committed at
-  the destination, and the hub refuses it once a recorded launch
-  contradicts that. The model reads those facts from the host's journal,
-  fence and exclusion state instead of from signatures.
+  A verified destination exclusion really fences the destination against
+  this invocation; on its own it shows neither that no commit landed nor
+  that no in-flight request can still commit. Authoritative invocation
+  outcome evidence establishes both of those facts for an external write,
+  which is why an absent settlement needs it alongside the exclusion, and
+  the hub refuses it once a recorded launch contradicts it. The model reads
+  those facts from the host's journal, fence and exclusion state instead of
+  from signatures.
 - Requests are authenticated, so a request names the host, incarnation,
   lease and reservation it was issued for.
 - Invocation identifiers are fresh: a caller never presents an invocation
@@ -263,11 +265,12 @@ inductive Event where
   /-- The hub verifies a sender exclusion: the invocation's sender can no
       longer start or send. -/
   | senderExclude (r inv : Nat)
-  /-- The hub verifies a destination exclusion: the destination shows no
-      commit by this invocation and none of its requests can still commit. -/
+  /-- The hub verifies a destination exclusion: a fence at the destination
+      against this invocation. Absence also needs authoritative outcome
+      evidence. -/
   | destinationExclude (r inv : Nat)
   /-- Authoritative invocation outcome evidence: the target invocation never
-      committed at the destination. -/
+      committed at the destination and no request of it can still commit. -/
   | confirmAuthoritativeAbsent (r inv : Nat)
   /-- Authoritative application evidence for an administrator's applied
       decision. -/
@@ -364,10 +367,12 @@ structure State where
   fenced : Nat → Bool
   /-- A verified sender exclusion bars the sender. -/
   senderExcluded : Nat → Bool
-  /-- The destination shows no commit by this invocation and none can still land. -/
+  /-- A verified destination exclusion fences the destination against the
+      invocation; absence also needs authoritative outcome evidence. -/
   destinationExcluded : Nat → Bool
   /-- Authoritative invocation outcome evidence: the invocation never
-      committed at the destination (OP-EFF-04 `confirmed-absent`). -/
+      committed at the destination and no request of it can still commit
+      (OP-EFF-04 `confirmed-absent`). -/
   authoritativeAbsent : Nat → Bool
   /-- Authoritative application evidence for an administrator's applied
       decision. -/
