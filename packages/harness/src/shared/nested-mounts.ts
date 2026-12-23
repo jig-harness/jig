@@ -31,7 +31,8 @@ export type SetAside = readonly NestedMounts[] | { unknown: string };
 /**
  * Prints the first five fields of each `mountinfo` line of the probe itself
  * and of every pid argument, each section closed by a return code (`0` read,
- * `1` exited, `2` unreadable without proof of exit). Run as
+ * `1` exited, or every thread exiting after its mount table closed, `2`
+ * unreadable without proof of exit). Run as
  * `sh -c <probe> mounts <pid>...`.
  */
 const MOUNT_PROBE = `read_mounts() {
@@ -65,10 +66,36 @@ lone_zombie() {
   # A zombie leader can still have live threads that hold the mounts.
   [ "$state" = Z ] && [ "$threads" = 1 ]
 }
+all_exiting() {
+  # Every thread has begun to exit (PF_EXITING, 0x4 in the flags field of
+  # its stat). The kernel releases a thread's files and working directory
+  # before it closes the mount table, so a process whose mount table no
+  # longer opens and whose every thread is exiting holds nothing, though it
+  # is not a zombie yet (a sandbox's process waiting for its namespace to
+  # empty, say). A thread gone since the listing is passed over; one whose
+  # stat cannot be read proves nothing.
+  seen=
+  for stat in "/proc/$1/task/"*/stat; do
+    line=
+    { read -r line; } 2>/dev/null < "$stat" || line=
+    if [ -z "$line" ]; then
+      [ -e "$stat" ] && return 1
+      continue
+    fi
+    set -f
+    set -- \${line##*) }
+    set +f
+    case "\${7:-}" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$(( $7 & 4 ))" -ne 0 ] || return 1
+    seen=1
+  done
+  [ -n "$seen" ]
+}
 exited() {
-  # kill -0 succeeds for zombies. Read the status after each PID check,
-  # and give a process exiting during the first pair one more inspection.
-  pid_gone "$1" || lone_zombie "$1" ||
+  # kill -0 succeeds for zombies and exiting processes. Read the status after
+  # each PID check, and give a process exiting during the first pair one more
+  # inspection.
+  pid_gone "$1" || lone_zombie "$1" || all_exiting "$1" ||
     pid_gone "$1" || lone_zombie "$1"
 }
 printf '==self==\\n'

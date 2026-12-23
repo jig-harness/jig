@@ -473,36 +473,94 @@ ${probe}`;
   15_000,
 );
 
-test.skipIf(process.platform !== "linux")(
-  "an unreadable mount table still blocks collection for a zombie leader with live threads",
-  () => {
-    const proc = mkdtempSync(join(tmpdir(), "mount-probe-proc-"));
-    const pid = String(process.pid);
-    try {
-      const entry = join(proc, pid);
-      mkdirSync(entry);
-      writeFileSync(join(entry, "status"), "State:\tZ (zombie)\nThreads:\t2\n");
-      // Give the probe a snapshot of the target's proc entries. The mount
-      // table cannot be opened, and the real PID still answers kill -0.
-      const argv = mountsArgv([pid]);
-      argv[2] = String(argv[2]).replaceAll('"/proc/$', '"$TEST_PROC/$');
-      const read = Bun.spawnSync(argv, {
-        cwd: "/",
-        env: { ...process.env, TEST_PROC: proc },
-      });
-      const nested = readNestedMounts(
+/**
+ * Runs the mount probe on a snapshot of the target's proc entries: `status`,
+ * and each thread's `task/<tid>/stat`. The mount table cannot be opened, and
+ * the real PID still answers kill -0.
+ */
+function probeSnapshot(status: string, threads: Record<string, string> = {}) {
+  const proc = mkdtempSync(join(tmpdir(), "mount-probe-proc-"));
+  const pid = String(process.pid);
+  try {
+    const entry = join(proc, pid);
+    mkdirSync(entry);
+    writeFileSync(join(entry, "status"), status);
+    for (const [tid, stat] of Object.entries(threads)) {
+      mkdirSync(join(entry, "task", tid), { recursive: true });
+      writeFileSync(join(entry, "task", tid, "stat"), stat);
+    }
+    const argv = mountsArgv([pid]);
+    argv[2] = String(argv[2]).replaceAll('"/proc/$', '"$TEST_PROC/$');
+    const read = Bun.spawnSync(argv, {
+      cwd: "/",
+      env: { ...process.env, TEST_PROC: proc },
+    });
+    return {
+      pid,
+      nested: readNestedMounts(
         [pid],
         result(
           read.exitCode ?? 1,
           read.stdout.toString(),
           read.stderr.toString(),
         ),
-      );
-      expect("unknown" in nested && nested.unknown).toBe(
-        `process ${pid}'s working directory and mounts cannot be read`,
-      );
-    } finally {
-      rmSync(proc, { recursive: true, force: true });
-    }
+      ),
+    };
+  } finally {
+    rmSync(proc, { recursive: true, force: true });
+  }
+}
+
+/** A thread's stat line in state `state` with `flags`; the command name holds ") " as a program may name itself. */
+const threadStat = (tid: string, state: string, flags: number): string =>
+  `${tid} (a) b) ${state} 1 1 1 0 -1 ${flags} 0 0 0 0 0 0 0 0 20 0 1 0 1 1 1\n`;
+/** PF_EXITING, set on a thread once it begins to exit. */
+const EXITING = 0x4;
+const RUNNING_FLAGS = 0x400100;
+
+test.skipIf(process.platform !== "linux")(
+  "an unreadable mount table still blocks collection for a zombie leader with live threads",
+  () => {
+    const { pid, nested } = probeSnapshot("State:\tZ (zombie)\nThreads:\t2\n");
+    expect("unknown" in nested && nested.unknown).toBe(
+      `process ${pid}'s working directory and mounts cannot be read`,
+    );
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "a process whose every thread is exiting after its mount table closed is passed over",
+  () => {
+    // A sandboxed process ending: its files, working directory and mount
+    // table are released while it still runs, before it becomes a zombie.
+    const { nested } = probeSnapshot("State:\tD (disk sleep)\nThreads:\t2\n", {
+      "100": threadStat("100", "D", RUNNING_FLAGS | EXITING),
+      "101": threadStat("101", "R", RUNNING_FLAGS | EXITING),
+    });
+    expect(nested).toMatchObject({ processes: [] });
+  },
+);
+
+test.skipIf(process.platform !== "linux").each([
+  [
+    "a leader exiting while another thread runs",
+    {
+      "100": threadStat("100", "R", RUNNING_FLAGS | EXITING),
+      "101": threadStat("101", "S", RUNNING_FLAGS),
+    },
+  ],
+  ["a live process", { "100": threadStat("100", "R", RUNNING_FLAGS) }],
+  ["a process whose threads cannot be listed", {}],
+  ["a thread whose stat does not parse", { "100": "100 (a) R\n" }],
+] as const)(
+  "an unreadable mount table still blocks collection for %s",
+  (_name, threads) => {
+    const { pid, nested } = probeSnapshot(
+      "State:\tR (running)\nThreads:\t2\n",
+      threads,
+    );
+    expect("unknown" in nested && nested.unknown).toBe(
+      `process ${pid}'s working directory and mounts cannot be read`,
+    );
   },
 );
