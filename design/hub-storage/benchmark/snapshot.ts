@@ -4,6 +4,14 @@ import type { Store } from "./store.ts";
 
 const snapshotLifeMs = 2500;
 
+/** The two-tick test ages snapshots by the schedule. Journal windows and
+ * latency measurements still use the real clocks. */
+export function snapshotTime(scheduledAt: number): number {
+  return process.env.JIG_BENCHMARK_TEST_CLOCK === "1"
+    ? scheduledAt
+    : Date.now();
+}
+
 export function currentGrant(
   store: Store,
   subject: string,
@@ -29,6 +37,7 @@ export function publish(
   viewer: number,
   view: View,
   tick: number,
+  now: () => number = Date.now,
 ): { snapshot: Snapshot; position: number } | undefined {
   return store.transaction(true, (r) => {
     const found = currentGrant(store, `u${viewer}`);
@@ -51,7 +60,7 @@ export function publish(
         view,
         watermark,
         String(position),
-        Date.now() + snapshotLifeMs,
+        now() + snapshotLifeMs,
       ],
     );
     store.layout.publish(r, snapshot);
