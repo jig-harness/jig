@@ -108,6 +108,39 @@ describe("a push held by a mailbox hold-push directive", () => {
     expect(lockRow(stateDir, "pr-drive-999")).toBeNull();
   }, 30_000);
 
+  it("stops what a held pass left running before the round runs again", async () => {
+    const { dir, stateDir } = writeFixture({
+      threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
+    });
+    const passScript = [
+      'F="$DRIVE_PR_FIXTURES"',
+      'if [ ! -e "$F/pass-runs" ]; then',
+      '  echo run > "$F/pass-runs"',
+      `  setsid sh -c 'echo $$ > "$0"; exec sleep 60' "$F/bg-pid" </dev/null >/dev/null 2>&1 &`,
+      '  i=0; while [ ! -s "$F/bg-pid" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done',
+      '  echo "pass for 999: RAN_TH""E_PASS" >&2',
+      "  exit 17",
+      "fi",
+      'if kill -0 "$(cat "$F/bg-pid")" 2>/dev/null; then echo alive > "$F/bg-state"; else echo gone > "$F/bg-state"; fi',
+      "exit 1",
+    ].join("\n");
+    const r = await runDriveIn(
+      dir,
+      stateDir,
+      ["--no-head-sync", "--", "sh", "-c", passScript],
+      undefined,
+      { env: { DRIVE_PR_MAILBOX_DIR: join(dir, "mailbox") } },
+    );
+    const pid = Number(readFileSync(join(dir, "bg-pid"), "utf8").trim());
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already stopped by the driver.
+    }
+    expect(r.stderr).toContain("hold already cleared — re-running the round");
+    expect(readFileSync(join(dir, "bg-state"), "utf8").trim()).toBe("gone");
+  }, 30_000);
+
   it("ends a held push's wait with PUSH_HOLD_TIMEOUT, not the pause or stop codes", async () => {
     const { dir, stateDir } = writeFixture({
       threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
