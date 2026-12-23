@@ -17,7 +17,7 @@ import {
   roundsLike,
 } from "../drives/round.ts";
 import { type SQL, sql } from "drizzle-orm/sql";
-import { first, type Queries } from "./connection.ts";
+import { first, type Queries, storedInteger } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { holdsWork } from "./lapse.ts";
 import {
@@ -28,7 +28,11 @@ import {
   opensPull,
   opensPullInRepo,
 } from "./publication.ts";
-import { pullJudgment, readinessFacts } from "./pull-readiness.ts";
+import {
+  pullJudgment,
+  readinessFacts,
+  wasSeenStoppedSince,
+} from "./pull-readiness.ts";
 import { failedCommitChecks } from "./source-checks.ts";
 import {
   earlierLineHold,
@@ -44,7 +48,7 @@ import {
   SOURCE_INELIGIBLE_COOLDOWN_MS,
 } from "./repo-hold-labels.ts";
 import { sourceItemOperations } from "./source-items.ts";
-import type { SourceItemView } from "./source-model.ts";
+import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { sourceItemOf } from "./work-id.ts";
 
 /** An effect that may still act, or whose end only a person can say. */
@@ -67,7 +71,8 @@ const FREE_UNSTARTED_ROUNDS = 3;
 
 /** The rounds that count. A release before its agent started is free, unless
  * it belongs to a run of such releases that grew too long. One because GitHub
- * showed the pull held or closed has its own pause and is always free. */
+ * showed the pull held or closed never counts here: `refusedAtSource` bounds
+ * those by themselves. */
 function countedRounds(
   rounds: readonly EarlierRound[],
 ): readonly EarlierRound[] {
@@ -90,8 +95,30 @@ function countedRounds(
   return counted;
 }
 
+/** How many rounds in a row a host may refuse because GitHub showed it the
+ * pull held or closed while the Hub's own reads did not. */
+const MAX_SOURCE_REFUSALS = 3;
+
+/** Whether hosts keep refusing this head for a hold or an end that the Hub
+ * does not see. The Hub agrees with them once a read of its own shows the pull
+ * held or closed, and an agent that started shows that a host saw neither: the
+ * count begins again after both, so a hold that ended keeps nothing back. */
+function refusedAtSource(
+  db: Queries,
+  ref: SourceItemRef,
+  rounds: readonly EarlierRound[],
+  headSha: string,
+): boolean {
+  const refusals = rounds
+    .slice(rounds.findLastIndex((round) => !round.releasedBeforeStart) + 1)
+    .filter(({ ineligible, round }) => ineligible && round.headSha === headSha);
+  const earliest = refusals.at(-MAX_SOURCE_REFUSALS);
+  return !!earliest && !wasSeenStoppedSince(db, ref, earliest.grantedAtMs);
+}
+
 interface EarlierRound {
   readonly attempt: number;
+  readonly grantedAtMs: number;
   readonly round: DriveRound;
   readonly unrelatedChecks: readonly string[];
   readonly comparisonRefused: boolean;
@@ -117,13 +144,14 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
   return db
     .all<{
       attempt_no: bigint;
+      granted_ms: bigint;
       round: string;
       moved: bigint | null;
       unrelated: string | null;
       unstarted: bigint;
       ineligible: bigint;
     }>(
-      sql`SELECT r.attempt_no,json_extract(o.payload,'$.round') AS round,
+      sql`SELECT r.attempt_no,a.granted_ms,json_extract(o.payload,'$.round') AS round,
         json_extract(a.proposal,'$.roundComparisonMoved') AS moved,
         json_extract(a.proposal,'$.unrelatedChecks') AS unrelated,
         (a.terminal LIKE 'released:%' AND a.terminal<>'released:completed'
@@ -139,13 +167,14 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
         WHERE r.p='work' AND r.work_id=${workId} AND json_extract(o.payload,'$.round') IS NOT NULL
         ORDER BY r.attempt_no`,
     )
-    .map(({ attempt_no, round, moved, unrelated, unstarted, ineligible }) => ({
-      attempt: Number(attempt_no),
-      round: parseStoredJson(round) as DriveRound,
-      unrelatedChecks: storedUnrelatedChecks(unrelated),
-      comparisonRefused: Number(moved) === 1,
-      releasedBeforeStart: unstarted === 1n,
-      ineligible: unstarted === 1n && ineligible === 1n,
+    .map((row) => ({
+      attempt: Number(row.attempt_no),
+      grantedAtMs: storedInteger(row.granted_ms, "attempt.granted_ms"),
+      round: parseStoredJson(row.round) as DriveRound,
+      unrelatedChecks: storedUnrelatedChecks(row.unrelated),
+      comparisonRefused: Number(row.moved) === 1,
+      releasedBeforeStart: row.unstarted === 1n,
+      ineligible: row.unstarted === 1n && row.ineligible === 1n,
     }));
 }
 
@@ -398,7 +427,7 @@ export function roundState(
     answered: answeredPoints(db, workId),
     rounds: bound,
   };
-  const decision = nextRound(facts);
+  const next = nextRound(facts);
   const refused = counted.some(
     ({ comparisonRefused, round }) =>
       comparisonRefused &&
@@ -406,16 +435,19 @@ export function roundState(
       round.baseSha === pull.baseSha &&
       (round.baseBranch === undefined || round.baseBranch === pull.baseBranch),
   );
+  let decision = next;
+  if (next.kind === "round") {
+    if (refused) decision = { kind: "wait", reason: "comparison-refused" };
+    else if (refusedAtSource(db, ref, rounds, headSha))
+      decision = { kind: "person", reason: "refused-at-source" };
+  }
   const task = counted.at(-1)?.round.task;
   const newest = task && { task, number: roundsLike(task, bound) };
   return {
     ref,
     rounds: rounds.length,
     ...reviewPermissionFields(read, readiness, nowMs),
-    decision:
-      refused && decision.kind === "round"
-        ? ({ kind: "wait", reason: "comparison-refused" } as const)
-        : decision,
+    decision,
     inRepair: inRepair(facts, decision),
     ...(newest ? { newest } : {}),
   };

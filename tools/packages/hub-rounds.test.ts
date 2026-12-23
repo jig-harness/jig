@@ -22,6 +22,7 @@ import {
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import { hostChoice } from "../../packages/hub/src/program/host-choice.ts";
 import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
+import { SOURCE_INELIGIBLE_COOLDOWN_MS } from "../../packages/hub/src/storage/repo-hold-labels.ts";
 import type {
   ViewerBatchReply,
   ViewerSnapshotReply,
@@ -398,6 +399,74 @@ test("rounds released before their agent started reach a person once three come 
   await releaseBeforeStart(on, "refused-before-launch");
   await on.read({ "thread-1": 1 }, readAtHead(head));
   expect(on.due()).toEqual([]);
+});
+
+/** Let a host refuse the round for a hold that each read of the Hub misses. */
+async function refuseAtSource(
+  on: Awaited<ReturnType<typeof pullOnHub>>,
+  head: string,
+  times: number,
+) {
+  for (let tries = 0; tries < times; tries++) {
+    expect(on.due()).toEqual([ROUND]);
+    await releaseBeforeStart(on, "source-ineligible");
+    await on.read({ "thread-1": 1 }, readAtHead(head));
+  }
+}
+
+const repairDecision = (on: Awaited<ReturnType<typeof pullOnHub>>) =>
+  on.hub.hub.workItem(ROUND, [String(REPO_ID)])?.repair?.decision;
+
+test("a pull request that hosts keep finding held while the Hub does not reaches a person, until a new commit", async () => {
+  await using on = await pullOnHub();
+  const head = "b".repeat(40);
+  await on.read({ "thread-1": 1 }, readAtHead(head));
+  await refuseAtSource(on, head, 3);
+  expect(on.due()).toEqual([]);
+  expect(repairDecision(on)).toEqual({
+    kind: "person",
+    reason: "refused-at-source",
+  });
+  // Neither time nor another read that misses the hold offers it again.
+  on.scratch.advance(SOURCE_INELIGIBLE_COOLDOWN_MS);
+  await on.read({ "thread-1": 1 }, readAtHead(head));
+  expect(on.due()).toEqual([]);
+
+  const next = "c".repeat(40);
+  await on.read({ "thread-1": 1 }, readAtHead(next));
+  await refuseAtSource(on, next, 3);
+  expect(on.due()).toEqual([]);
+});
+
+test.each([
+  ["held", { labels: list([{ name: "jig:hold" }]) }],
+  ["closed", { state: "CLOSED" }],
+])(
+  "a pull request that the Hub itself saw %s gets its rounds back once that ends",
+  async (_name, stopped) => {
+    await using on = await pullOnHub();
+    const head = "b".repeat(40);
+    await on.read({ "thread-1": 1 }, readAtHead(head));
+    await refuseAtSource(on, head, 3);
+    expect(on.due()).toEqual([]);
+    await on.read({ "thread-1": 1 }, { ...readAtHead(head), ...stopped });
+    expect(on.due()).toEqual([]);
+    await on.read({ "thread-1": 1 }, readAtHead(head));
+    // The refusals from before are settled: it takes three new ones.
+    await refuseAtSource(on, head, 3);
+    expect(on.due()).toEqual([]);
+  },
+);
+
+test("a round that started ends the count of refusals before it", async () => {
+  await using on = await pullOnHub();
+  const head = "b".repeat(40);
+  await on.read({ "thread-1": 1 }, readAtHead(head));
+  await refuseAtSource(on, head, 2);
+  await startRound(on);
+  await on.read({ "thread-1": 1 }, readAtHead(head));
+  await refuseAtSource(on, head, 2);
+  expect(on.due()).toEqual([ROUND]);
 });
 
 async function startRound(on: Awaited<ReturnType<typeof pullOnHub>>) {

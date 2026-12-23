@@ -86,6 +86,8 @@ const ROUND_WAITS: Record<
     "Jig waits, because an earlier Jig release may still work on this pull request.",
   "no-progress":
     "Two repair rounds in a row left the commit as it was, so a person takes over.",
+  "refused-at-source":
+    "Hosts keep finding this pull request held or closed on GitHub, but the Hub does not, so a person takes over. To go on, push a commit, or set a hold label until the Hub shows it and take it off.",
 };
 
 /** Why a pull request gets no repair round now, although something asks for

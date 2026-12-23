@@ -21,7 +21,11 @@ import {
   openedPullEffect,
   openedPullNumber,
 } from "./publication.ts";
-import { settlePull, unsettledMerge } from "./pull-settlement.ts";
+import {
+  SETTLEMENT_FAMILY,
+  settlePull,
+  unsettledMerge,
+} from "./pull-settlement.ts";
 import {
   authoredNumbers,
   takenNumbers,
@@ -30,6 +34,7 @@ import {
 import { appendEvent, decidingRevision, latestEvent } from "./source-events.ts";
 import { pullItem } from "./source-facts.ts";
 import type {
+  SourceItemRef,
   SourceItemView,
   SourceTarget,
   TrustedReadCommit,
@@ -308,6 +313,22 @@ export function comparisonEnd(
         AND json_extract(body,'$.evidenceRevision')>${evidenceRevision})
       WHERE reason IS NOT NULL ORDER BY revision LIMIT 1`,
     )?.reason ?? undefined
+  );
+}
+
+/** Whether a read of the Hub's own after `sinceMs` saw the pull held by a
+ * label, or saw it close or reopen. */
+export function wasSeenStoppedSince(
+  db: Queries,
+  { partition, item }: SourceItemRef,
+  sinceMs: number,
+): boolean {
+  return !!first(
+    db,
+    sql`SELECT 1 FROM event_record WHERE p=${partition} AND entity=${item}
+      AND occurred_ms>${sinceMs} AND (family=${SETTLEMENT_FAMILY} OR (family=${FAMILY}
+        AND EXISTS (SELECT 1 FROM json_each(body,'$.verdict.reasons') WHERE value='hold')))
+      LIMIT 1`,
   );
 }
 
