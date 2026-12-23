@@ -240,6 +240,8 @@ export interface ClaimRecord {
   state?: string;
   /** Revisions from mutation responses, saved before the ledger reports them. */
   receipts?: Partial<Record<keyof ClaimedFields, number>>;
+  /** The issue changed after the state write, before the assignment. */
+  stateChangedSinceReceipt?: true;
   /** The last revision in older slots, which did not distinguish reads. */
   revision?: number;
 }
@@ -273,6 +275,7 @@ export function writtenClaim(
     observed ||= record.claimed?.[field] !== record.before?.[field];
     if (receipt) receipts[field] = Math.max(receipts[field] ?? 0, revision);
   }
+  if (record.stateChangedSinceReceipt) delete receipts.stateId;
   const { stateId: stateRevision, assigneeId: assigneeRevision } = receipts;
   if (stateRevision === undefined && assigneeRevision === undefined)
     return observed ? "unconfirmed" : undefined;
@@ -550,8 +553,18 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
             client.applyAssign(
               work.teamId,
               work.itemId,
-              assignee.id,
-              (shown) => refusal(shown, true),
+              assignee,
+              (shown) => {
+                const stateRevision = record.receipts?.stateId;
+                if (
+                  stateRevision !== undefined &&
+                  shown.updatedAtMs !== stateRevision
+                ) {
+                  record.stateChangedSinceReceipt = true;
+                  save();
+                }
+                return refusal(shown, true);
+              },
               signal,
             ),
           ),

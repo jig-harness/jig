@@ -839,12 +839,15 @@ export function linearClient(
     async applyAssign(
       teamId: string,
       itemId: string,
-      configured: string,
+      assignee: string | { readonly id: string },
       refusal?: (read: ReadLinearIssue) => string | undefined,
       signal?: AbortSignal,
     ): Promise<LinearClaimWrite> {
       const read = await readBeforeWrite(teamId, itemId, refusal, signal);
-      const target = await resolveAssigneeDetails(read, configured, signal);
+      const target =
+        typeof assignee === "string"
+          ? await resolveAssigneeDetails(read, assignee, signal)
+          : assignee;
       if (read.assigneeId === target.id)
         return { revision: read.updatedAtMs, alreadySet: true };
       return await mutate(
@@ -869,16 +872,23 @@ export function linearClient(
       mayWrite: () => boolean | Promise<boolean>,
       mayStillWrite: () => boolean = () => true,
     ): Promise<"undone" | ReadLinearIssue> {
-      const { stateId, assigneeId } = before;
+      const input = {
+        ...(claimed.stateId !== undefined && { stateId: before.stateId }),
+        ...(claimed.assigneeId !== undefined && {
+          assigneeId: before.assigneeId,
+        }),
+      };
       const compare = (read: ReadLinearIssue) => {
-        if (
-          read.stateId === before.stateId &&
-          read.assigneeId === before.assigneeId
-        )
+        const stateAlreadyRestored =
+          input.stateId === undefined || read.stateId === input.stateId;
+        const assigneeAlreadyRestored =
+          input.assigneeId === undefined ||
+          read.assigneeId === input.assigneeId;
+        if (stateAlreadyRestored && assigneeAlreadyRestored)
           return "undone" as const;
         const isOurs =
-          [stateId, claimed.stateId].includes(read.stateId) &&
-          [assigneeId, claimed.assigneeId].includes(read.assigneeId);
+          (stateAlreadyRestored || read.stateId === claimed.stateId) &&
+          (assigneeAlreadyRestored || read.assigneeId === claimed.assigneeId);
         return !isOurs || read.updatedAtMs !== revision ? read : undefined;
       };
       const first = compare(
@@ -915,13 +925,7 @@ export function linearClient(
         throw new ProgramFailed("The attempt no longer holds the issue");
       const written = await mutate(
         UNDO_MUTATION,
-        {
-          id: itemId,
-          input: {
-            ...(claimed.stateId !== undefined && { stateId }),
-            ...(claimed.assigneeId !== undefined && { assigneeId }),
-          },
-        },
+        { id: itemId, input },
         "issueUpdate",
         "issue",
       );

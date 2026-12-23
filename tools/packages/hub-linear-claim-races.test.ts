@@ -414,6 +414,20 @@ test("a claim whose answer was lost leaves the claimant that a person assigned b
   expect(logged(world, "claim-left")).toBe(true);
 }, 40_000);
 
+async function restartClaimHost(world: ClaimWorld) {
+  const stop = new AbortController();
+  const next = runHost(
+    { ...world.host.ports, takeOver: world.host.takeOver },
+    stop.signal,
+  );
+  try {
+    await until(() => released(world) !== undefined);
+  } finally {
+    stop.abort();
+    await next;
+  }
+}
+
 test.each([
   ["a lost state response", "JigLinearUpdateState", null],
   ["a lost assignment response", "JigLinearAssign", VIEWER_A],
@@ -449,22 +463,45 @@ test.each([
       });
       await ports.linear?.claim(offer, grant, killed.signal, record, save);
     }
-    const stop = new AbortController();
-    const next = runHost(
-      { ...ports, takeOver: world.host.takeOver },
-      stop.signal,
-    );
-    try {
-      await until(() => released(world) !== undefined);
-    } finally {
-      stop.abort();
-      await next;
-    }
+    await restartClaimHost(world);
     expect(world.issue).toMatchObject({ state: PROGRESS, assignee, updatedAt });
     expect(logged(world, "claim-left")).toBe(true);
   },
   40_000,
 );
+
+test("claim recovery preserves a matching state edit between its two writes", async () => {
+  await using world = await openClaimWorld();
+  const { ports } = world.host;
+  const { offer, grant } = await world.host.claimNewest();
+  const slot = ports.slots.open();
+  const record: ClaimRecord = {};
+  const save = () =>
+    slot.write({ phase: "granted", offer, grant, claim: record });
+  after(world, "claim-state", () => {
+    // A person moves the issue away and back before the assignment is sent.
+    Object.assign(world.issue, {
+      state: TODO,
+      updatedAt: "2026-12-20T10:00:01.100Z",
+    });
+    Object.assign(world.issue, {
+      state: PROGRESS,
+      updatedAt: "2026-12-20T10:00:01.200Z",
+    });
+  });
+  await ports.linear?.claim(
+    offer,
+    grant,
+    new AbortController().signal,
+    record,
+    save,
+  );
+  expect(world.issue).toMatchObject({ state: PROGRESS, assignee: VIEWER_A });
+  await restartClaimHost(world);
+  expect(world.issue).toMatchObject({ state: PROGRESS, assignee: null });
+  expect(world.linear.mutations.stateUpdates).toBe(1);
+  expect(world.linear.mutations.assignUpdates).toBe(2);
+}, 40_000);
 
 test.each([
   ["state", { state: { id: "st-review", name: "In Review", type: "started" } }],
