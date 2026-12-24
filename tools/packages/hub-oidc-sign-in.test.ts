@@ -320,6 +320,42 @@ test("when the old session cannot be ended, no new one stays open", async () => 
   expect(openSessions(hub.config.databasePath)).toBe(1);
 });
 
+test("a browser that leaves before the answer gets no session opened", async () => {
+  using scratch = enrollmentScratch();
+  const provider = await signInProvider();
+  await using hub = await open(scratch, provider);
+  const browser = newBrowser(hub);
+  const path = provider.agree(await browser.login());
+  const asked = Promise.withResolvers<void>();
+  const left = Promise.withResolvers<void>();
+  provider.state.override = async () => {
+    // The answer to the request made now, held until the browser is gone.
+    const answer = await provider.usual();
+    if (provider.state.sent.at(-1)?.form) {
+      asked.resolve();
+      await left.promise;
+    }
+    return answer;
+  };
+  const leaving = new AbortController();
+  const gone = fetch(`${hub.listeners.auth?.origin}${path}`, {
+    signal: leaving.signal,
+    headers: {
+      Cookie: `__Host-jig_flow=${browser.jar.get("__Host-jig_flow")}`,
+    },
+  }).catch((error: Error) => error.name);
+  await asked.promise;
+  leaving.abort();
+  expect(await gone).toBe("AbortError");
+  // Requests the Hub answers after the browser left, so it has seen that.
+  for (let request = 0; request < 3; request += 1)
+    await newBrowser(hub).get("/auth/me");
+  provider.state.override = provider.usual;
+  left.resolve();
+  await newBrowser(hub).signIn(provider);
+  expect(openSessions(hub.config.databasePath)).toBe(1);
+});
+
 test("a callback with an error shows the Hub's page and none of the provider's words", async () => {
   using scratch = enrollmentScratch();
   const provider = await signInProvider();
