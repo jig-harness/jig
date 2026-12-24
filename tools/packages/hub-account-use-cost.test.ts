@@ -14,6 +14,7 @@ import {
   type Launch,
   launchesQuery,
   periodOf,
+  STATUS_PIECE,
 } from "../../packages/hub/src/storage/account-use.ts";
 import { healthUseHandler } from "../../packages/hub/src/viewer/health-use.ts";
 import { attemptOnHub } from "./hub-effects-fixture.ts";
@@ -36,7 +37,7 @@ function counted(db: ReturnType<typeof drizzle>) {
         const statement = text(query);
         const key =
           statement.includes("'host-status'") &&
-          statement.includes("o.sequence")
+          statement.includes("AS sequence")
             ? "status"
             : "other";
         rows.set(key, (rows.get(key) ?? 0) + found.length);
@@ -173,11 +174,13 @@ test("pages asking at once share one read, done in pieces with the loop free bet
   };
   const hub = {
     ready: async () => true,
-    *accountUsePieces(): Generator<void, AccountUse> {
+    async readAccountUse(): Promise<AccountUse> {
       started += 1;
       for (let piece = 1; piece <= 3; piece++) {
         order.push(`piece ${piece}`);
-        yield;
+        await new Promise<void>((resolve) => {
+          setImmediate(resolve);
+        });
       }
       return use;
     },
@@ -211,6 +214,124 @@ test("pages asking at once share one read, done in pieces with the loop free bet
   expect(order.indexOf("other work")).toBeLessThan(order.length - 1);
   await request("three");
   expect(started).toBe(1);
+});
+
+test("a page that leaves stops waiting while another page keeps the one shared read", async () => {
+  let started = 0;
+  let aborted = 0;
+  const reading = Promise.withResolvers<AccountUse>();
+  const access = {
+    fleetScope: "all",
+    repositories: [],
+    visibleHostIds: [],
+    grantRevision: 1,
+    grantExpiresAtMs: 2 * DAY,
+    scopeDigest: "digest",
+  };
+  const { "health.use": ask } = healthUseHandler({
+    hub: {
+      ready: async () => true,
+      readAccountUse(
+        _nowMs: number,
+        signal?: AbortSignal,
+      ): Promise<AccountUse> {
+        started += 1;
+        return new Promise((resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => {
+              aborted += 1;
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+          reading.promise.then(resolve, reject);
+        });
+      },
+    },
+    viewers: { verifyAccess: () => ({ ok: true, value: access }) },
+    repositories: [],
+    now: () => DAY,
+  } as unknown as Parameters<typeof healthUseHandler>[0]);
+  const request = (id: string, signal: AbortSignal) =>
+    ask({
+      principal: { session: { access } },
+      message: { id },
+      signal,
+    } as unknown as Parameters<typeof ask>[0]);
+  const gone = new AbortController();
+  const kept = new AbortController();
+  const first = request("one", gone.signal);
+  const second = request("two", kept.signal);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  gone.abort(new Error("gone"));
+  await expect(first).rejects.toThrow("gone");
+  expect(started).toBe(1);
+  expect(aborted).toBe(0);
+  reading.resolve({ hosts: [], waitingForHost: 0, waitingForApproval: 0 });
+  expect((await second).status).toBe(200);
+  expect(aborted).toBe(0);
+});
+
+test("the shared read ends when its last page leaves, so the next page starts another", async () => {
+  let started = 0;
+  let aborted = 0;
+  const access = {
+    fleetScope: "all",
+    repositories: [],
+    visibleHostIds: [],
+    grantRevision: 1,
+    grantExpiresAtMs: 2 * DAY,
+    scopeDigest: "digest",
+  };
+  const { "health.use": ask } = healthUseHandler({
+    hub: {
+      ready: async () => true,
+      readAccountUse(
+        _nowMs: number,
+        signal?: AbortSignal,
+      ): Promise<AccountUse> {
+        started += 1;
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => {
+              aborted += 1;
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+        });
+      },
+    },
+    viewers: { verifyAccess: () => ({ ok: true, value: access }) },
+    repositories: [],
+    now: () => DAY,
+  } as unknown as Parameters<typeof healthUseHandler>[0]);
+  const request = (id: string, signal: AbortSignal) =>
+    ask({
+      principal: { session: { access } },
+      message: { id },
+      signal,
+    } as unknown as Parameters<typeof ask>[0]);
+  const one = new AbortController();
+  const two = new AbortController();
+  const first = request("one", one.signal);
+  const second = request("two", two.signal);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  one.abort(new Error("one"));
+  await expect(first).rejects.toThrow("one");
+  expect(aborted).toBe(0);
+  two.abort(new Error("two"));
+  await expect(second).rejects.toThrow("two");
+  expect(aborted).toBe(1);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const next = new AbortController();
+  const third = request("three", next.signal);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(started).toBe(2);
+  next.abort(new Error("three"));
+  await expect(third).rejects.toThrow("three");
 });
 
 test("launches are read a bounded run of effect records at a time, matching or not", async () => {
@@ -249,8 +370,8 @@ test("launches are read a bounded run of effect records at a time, matching or n
   let count = 1;
   let piece = pieces.next();
   for (; !piece.done; piece = pieces.next()) count += 1;
-  // Three runs of effect records, one host, then the waiting work.
-  expect(count).toBe(5);
+  // Three runs of effect records, launch grouping, host launch passes, and waiting work.
+  expect(count).toBe(8);
   expect(
     piece.value.hosts.reduce((sum, { week }) => sum + week.launches, 0),
   ).toBe(total - reserved);
@@ -269,8 +390,10 @@ test("a read that let other work run gives nothing to a viewer whose grant ended
   const { "health.use": ask } = healthUseHandler({
     hub: {
       ready: async () => true,
-      *accountUsePieces(): Generator<void, AccountUse> {
-        yield;
+      async readAccountUse(): Promise<AccountUse> {
+        await new Promise<void>((resolve) => {
+          setImmediate(resolve);
+        });
         return { hosts: [], waitingForHost: 0, waitingForApproval: 0 };
       },
     },
@@ -291,4 +414,190 @@ test("a read that let other work run gives nothing to a viewer whose grant ended
     } as unknown as Parameters<typeof ask>[0]),
   ).rejects.toThrow();
   expect(checks).toBe(2);
+});
+
+test("a launch and a report that arrive during a read stay out of that read", async () => {
+  await using setup = await attemptOnHub();
+  const { hub, lease, enrollment, scratch } = setup;
+  const nowMs = scratch.clock.now();
+  using db = new Database(hub.config.databasePath, { readwrite: true });
+  db.run(
+    `INSERT INTO effect(p,reservation,work_id,attempt_no,effect_kind,target_body,digest,expires_ms,status,evidence)
+    VALUES ('work','during-read',?,?,'launch','{}','digest',?,'reserved','{}')`,
+    [lease.workId, lease.attempt, nowMs + HOUR],
+  );
+  const reader = drizzle(new Database(hub.config.databasePath));
+  const pieces = accountUseOperations(reader).accountUsePieces(nowMs);
+  let step = pieces.next();
+  expect(step.done).toBe(false);
+  // The read yields after the launches; now the reservation is consumed and a
+  // status report arrives.
+  db.run(
+    `UPDATE effect SET status='running',invocation=?,consumed_ms=?,evidence=?
+    WHERE p='work' AND reservation='during-read'`,
+    [
+      "8".repeat(32),
+      nowMs - MINUTE,
+      JSON.stringify({ startedAtMs: nowMs - MINUTE }),
+    ],
+  );
+  db.run(
+    `INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,host_id,details)
+    VALUES (?,'host-status',?,1,?,?,?,'complete',?,?)`,
+    [
+      `host:${enrollment.hostId}`,
+      enrollment.incarnation,
+      enrollment.incarnation,
+      nowMs,
+      nowMs,
+      enrollment.hostId,
+      JSON.stringify({
+        payload: { totalSlots: 4, activeAttempts: 1, availableSlots: 3 },
+      }),
+    ],
+  );
+  while (!step.done) step = pieces.next();
+  expect(step.value.hosts).toHaveLength(1);
+  expect(step.value.hosts[0]).toMatchObject({
+    busyNow: null,
+    reportedAtMs: null,
+    day: { launches: 0 },
+    week: { launches: 0 },
+  });
+});
+
+test("a retry that starts between launch pieces is not counted beside the attempt it replaces", async () => {
+  await using setup = await attemptOnHub();
+  const { hub, lease, enrollment, scratch } = setup;
+  const nowMs = scratch.clock.now();
+  const startMs = nowMs - 10 * MINUTE;
+  using db = new Database(hub.config.databasePath, { readwrite: true });
+  db.run(
+    `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
+    VALUES ('work','first-launch',?,?,?,'launch','{}','digest',?,'running',?,?)`,
+    [
+      lease.workId,
+      lease.attempt,
+      "9".repeat(32),
+      nowMs + HOUR,
+      JSON.stringify({ startedAtMs: startMs }),
+      startMs,
+    ],
+  );
+  // Keep the first piece from reaching the end of the effect records.
+  const filler = db.prepare(`INSERT INTO effect
+    (p,reservation,work_id,attempt_no,effect_kind,target_body,digest,expires_ms,status,evidence)
+    VALUES ('work',?,?,?,'git.push','{}','digest',?,'reserved','{}')`);
+  db.transaction(() => {
+    for (let index = 0; index < EFFECT_PIECE; index++)
+      filler.run(`filler-${index}`, lease.workId, lease.attempt, nowMs + HOUR);
+  })();
+  const reader = drizzle(new Database(hub.config.databasePath));
+  const pieces = accountUseOperations(reader).accountUsePieces(nowMs);
+  let step = pieces.next();
+  expect(step.done).toBe(false);
+  // During the yield the old attempt ends and a retry launches.
+  db.run(
+    `UPDATE attempt SET terminal='failed' WHERE p='work' AND work_id=? AND attempt_no=?`,
+    [lease.workId, lease.attempt],
+  );
+  db.run(
+    `INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,terminal,granted_ms)
+    VALUES ('work',?,?,?,?,?,?,?,NULL,?)`,
+    [
+      lease.workId,
+      lease.attempt + 1,
+      enrollment.hostId,
+      enrollment.incarnation,
+      2,
+      `retry-${lease.attempt}`,
+      nowMs + HOUR,
+      startMs + MINUTE,
+    ],
+  );
+  db.run(
+    `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
+    VALUES ('work','retry-launch',?,?,?,'launch','{}','digest',?,'running',?,?)`,
+    [
+      lease.workId,
+      lease.attempt + 1,
+      "a".repeat(32),
+      nowMs + HOUR,
+      JSON.stringify({ startedAtMs: startMs + MINUTE }),
+      startMs + MINUTE,
+    ],
+  );
+  while (!step.done) step = pieces.next();
+  expect(step.value.hosts[0]).toMatchObject({
+    day: { launches: 1 },
+    week: { launches: 1 },
+  });
+});
+
+test("one host's reports are read in bounded pieces", async () => {
+  await using setup = await attemptOnHub();
+  const { hub, enrollment, scratch } = setup;
+  const nowMs = scratch.clock.now();
+  const total = 2 * STATUS_PIECE + 300;
+  {
+    using db = new Database(hub.config.databasePath, { readwrite: true });
+    const insert = db.prepare(`INSERT INTO observation
+      (p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,host_id,details)
+      VALUES (?,'host-status',?,?,?,?,?,'complete',?,?)`);
+    db.transaction(() => {
+      for (let index = 0; index < total; index++) {
+        const at = nowMs - 4 * DAY + index * MINUTE;
+        insert.run(
+          `host:${enrollment.hostId}`,
+          enrollment.incarnation,
+          index + 1,
+          enrollment.incarnation,
+          at,
+          at,
+          enrollment.hostId,
+          JSON.stringify({
+            payload: {
+              totalSlots: 4,
+              activeAttempts: 1,
+              availableSlots: 3,
+            },
+          }),
+        );
+      }
+    })();
+  }
+  const reader = drizzle(new Database(hub.config.databasePath));
+  const raw = counted(reader);
+  let statusRows = 0;
+  let statusReads = 0;
+  let pieceRows = 0;
+  let maxPieceRows = 0;
+  const text = (query: SQL) =>
+    (
+      reader as unknown as { dialect: { sqlToQuery(q: SQL): { sql: string } } }
+    ).dialect.sqlToQuery(query).sql;
+  const read = {
+    all<T>(query: SQL): T[] {
+      const found = raw.read.all<T>(query);
+      if (
+        text(query).includes("'host-status'") &&
+        text(query).includes("AS sequence")
+      ) {
+        statusRows += found.length;
+        statusReads += 1;
+        pieceRows += found.length;
+      }
+      return found;
+    },
+    run: raw.read.run,
+  } as Parameters<typeof accountUseOperations>[0];
+  const pieces = accountUseOperations(read).accountUsePieces(nowMs);
+  for (let step = pieces.next(); !step.done; step = pieces.next()) {
+    maxPieceRows = Math.max(maxPieceRows, pieceRows);
+    pieceRows = 0;
+  }
+  maxPieceRows = Math.max(maxPieceRows, pieceRows);
+  expect(statusRows).toBe(total);
+  expect(maxPieceRows).toBeLessThanOrEqual(STATUS_PIECE);
+  expect(statusReads).toBeGreaterThanOrEqual(Math.ceil(total / STATUS_PIECE));
 });
