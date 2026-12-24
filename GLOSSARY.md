@@ -4911,9 +4911,6 @@ make, use the entry's term instead.
 - **CSS (Cascading Style Sheets)** — the language a web page's look is
   written in: layout, colors, type, and animation, kept apart from the
   page's content.
-- **Bleed** — a picture that runs past the edge of the page or window
-  instead of stopping at its column, a term taken from print
-  ([design/website.md](design/website.md)).
 - **GLB** — the binary form of glTF, the standard file format for
   three-dimensional models on the web: one file holding a model's parts,
   their placement, their materials and its animations, which a browser can

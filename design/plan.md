@@ -1078,26 +1078,27 @@ how it works and what is left. Done when:
 - the adoption page shows an audit sheet of Jig's own audit, with a direct
   link from the home page.
 
-### 52. Present Jig in two steps: in your session, and with a hub
+### 52. Present Jig from issue to merge, in your session and with a hub
 
 A reader should learn in one screen what Jig does for a team and who
-merges. The site tells it in two steps: in your session, where a person
+merges. The site tells how a team runs it: in your session, where a person
 starts an agent and no server runs, and with a hub, a server the team runs
 that hands out the work. [The website design](website.md#the-message-the-delivery-line)
 holds the contract: the message, the [site map](website.md#the-site-map), the
 rules every page follows and the [build order](website.md#the-new-site-item-52).
 The [epic](https://github.com/jig-harness/jig/issues/1019) holds the work.
 
-- **Wave 1:** home, the menu and Docs
-  ([#1067](https://github.com/jig-harness/jig/issues/1067)), Architecture
-  ([#4953](https://github.com/jig-harness/jig/issues/4953)) and the Dashboard
-  page ([#4954](https://github.com/jig-harness/jig/issues/4954)).
-- **Wave 2:** the Dashboard's demo and Today, Models and learning, Security,
-  and Why Jig.
+- **Published together:** home, the menu and Docs
+  ([#1067](https://github.com/jig-harness/jig/issues/1067)), How it works with
+  Architecture ([#4953](https://github.com/jig-harness/jig/issues/4953)), the
+  Dashboard page with its demo
+  ([#4954](https://github.com/jig-harness/jig/issues/4954)), and Adopt and the
+  reference pages in the same look.
+- **Later:** Models and learning, Security, and Why Jig.
 
-A maintainer sees each page on a preview and confirms it by merging it.
+A maintainer sees the whole site on a preview and confirms it by merging.
 
-Done when waves 1 and 2 are live.
+Done when all these pages are live.
 
 ### 38. One look for Jig's pages
 

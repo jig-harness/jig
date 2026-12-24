@@ -2,18 +2,26 @@
 
 **Accepted design.** Open [index.html](index.html) from a local checkout
 in a browser. Keep this directory together. The example runs without a build
-or a server. Links marked ↗ open the public website or source online. The
-[website design](../../website.md) decides the copy, the pages and their
-publication wherever it differs from this prototype.
+or a server. Links marked ↗ open the public website or source online.
 
-## One change
+The prototype is the standard for the site's look and motion. The
+[website design](../../website.md#the-accepted-design) decides everything else:
+the copy, the pages, their publication, and what a control may do. A page
+does not copy the prototype's controls, which replace text around a figure,
+scroll the page or lead away from it. The site has
+[its own rules](../../website.md#controls).
+
+## The prototype's example
+
+The example below belongs to this prototype. The site does not tell it: its
+[home page](../../website.md#the-home-page) explains the steps themselves.
 
 Choose **Follow one change**. A comma in a contact's name breaks a
 comma-separated values (CSV) export. Follow the broken row through a repair,
 then choose whether to merge the example. Those choices affect only the
 story. A new revision needs its own checks and review.
 
-| Home frame | Full line in the [station map](atlas.html) | What to inspect |
+| Frame of the example | Full line in the [station map](atlas.html) | What to inspect |
 |---|---|---|
 | Issue | Pick up | The written requirement and the queue before work starts |
 | Build | Build and Open | A new pull request and its first revision |
