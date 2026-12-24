@@ -252,6 +252,50 @@ function issueReply(
   });
 }
 
+const LISTING_OPERATIONS = {
+  JigLinearOpenIssues: "openIssue",
+  JigLinearMarkedIssues: "marked",
+  JigLinearChangedIssues: "changed",
+  JigLinearIssues: "inventory",
+} as const;
+
+/**
+ * Whether a reply is a successful GraphQL answer: data and no errors, and for
+ * a listing also its issues connection (the Hub refuses a listing reply
+ * without one and lists again, so it is no page).
+ */
+async function carriesData(reply: Response, operation: string) {
+  if (!reply.ok) return false;
+  const body: unknown = await reply
+    .clone()
+    .json()
+    .catch(() => undefined);
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    !("data" in body) ||
+    body.data === null ||
+    "errors" in body
+  )
+    return false;
+  if (!(operation in LISTING_OPERATIONS)) return true;
+  const { team } = body.data as {
+    team?: { issues?: { nodes?: unknown } } | null;
+  };
+  return Array.isArray(team?.issues?.nodes);
+}
+
+/** Count listing requests per operation. */
+function listingCounts(records: readonly LinearRequest[]) {
+  const counts = { openIssue: 0, marked: 0, changed: 0, inventory: 0 };
+  for (const { operation } of records) {
+    const key =
+      LISTING_OPERATIONS[operation as keyof typeof LISTING_OPERATIONS];
+    if (key) counts[key] += 1;
+  }
+  return counts;
+}
+
 /** A real loopback HTTP stand-in for Linear's GraphQL API. */
 export function startStandInLinear(
   options: {
@@ -262,6 +306,7 @@ export function startStandInLinear(
 ) {
   const issues = new Map<string, StandInIssue>();
   const requests: LinearRequest[] = [];
+  const answered: LinearRequest[] = [];
   const pageSize = options.pageSize ?? 50;
   let expectedAuth = options.expectedAuth ?? (() => LINEAR_PERSONAL_KEY);
 
@@ -326,14 +371,19 @@ export function startStandInLinear(
       }
 
       const answer = () => answerOperation(operation, variables, query);
-      return (await options.override?.(recorded, answer)) ?? answer();
+      const reply = (await options.override?.(recorded, answer)) ?? answer();
+      if (await carriesData(reply, operation)) answered.push(recorded);
+      return reply;
     },
   });
 
   return {
     url: server.url.href,
     issues,
+    /** Every request received, in order, including refused and failed ones. */
     requests,
+    /** The requests answered with data and no GraphQL errors. */
+    answered,
     setExpectedAuth(fn: () => string) {
       expectedAuth = fn;
     },
@@ -517,11 +567,31 @@ export async function openLinearHub(
     }
   };
 
-  async function waitForNetworkQuiet(idleTicks = 15, maxTicks = 1_500) {
+  // The wall-clock work of `pass`: fake-clock steps, waits for the network to
+  // settle, and the 10 ms ticks those waits slept.
+  const work = { steps: 0, settles: 0, ticks: 0 };
+  const deadlinePassed = (elapsed: number) =>
+    new HubFixtureError(
+      `wall-clock deadline passed after ${elapsed}ms of fake time; work=${JSON.stringify(work)}; listing=${JSON.stringify(listingProgress())}`,
+    );
+  // A settle can last its 1,500 ticks and more on a slow host, so a wall-clock
+  // deadline is checked on every tick, not only between fake-clock steps.
+  async function waitForNetworkQuiet(
+    deadline: { untilMs?: number | undefined; elapsed: number },
+    idleTicks = 15,
+    maxTicks = 1_500,
+  ) {
+    work.settles += 1;
     let seen = activity();
     let quietTicks = 0;
     for (let tick = 0; tick < maxTicks; tick += 1) {
       await Bun.sleep(10);
+      work.ticks += 1;
+      if (
+        deadline.untilMs !== undefined &&
+        performance.now() > deadline.untilMs
+      )
+        throw deadlinePassed(deadline.elapsed);
       if (inFlight > 0 || activity() !== seen) {
         seen = activity();
         quietTicks = 0;
@@ -556,6 +626,44 @@ export async function openLinearHub(
 
   const feed = feedOf(host, hub, scratch);
 
+  /**
+   * How far the Linear listing got, for a deadline that expires: requests
+   * sent and pages answered per listing operation, the cursor of the last
+   * answered open-issue page, and the positions the Hub saved. A saved cursor
+   * of null is reported as is: it ends a listing and also restarts one.
+   */
+  function listingProgress() {
+    const lastOpen = linearServer.answered.findLast(
+      ({ operation }) => operation === "JigLinearOpenIssues",
+    );
+    const { backfill, changes } = hub.hub.linearListingProgress(
+      LINEAR_PARTITION,
+      TEAM,
+    );
+    return {
+      requests: listingCounts(linearServer.requests),
+      pages: listingCounts(linearServer.answered),
+      lastOpenCursor:
+        typeof lastOpen?.variables.cursor === "string"
+          ? lastOpen.variables.cursor
+          : null,
+      savedBackfill: backfill
+        ? {
+            cursor: backfill.cursor,
+            since: backfill.since,
+            presentIds: backfill.presentIds.length,
+          }
+        : null,
+      savedChanges: changes
+        ? {
+            cursor: changes.cursor,
+            sinceMs: changes.sinceMs,
+            throughMs: changes.throughMs,
+          }
+        : null,
+    };
+  }
+
   return {
     linearServer,
     apis,
@@ -569,20 +677,35 @@ export async function openLinearHub(
     parsed,
     feed,
     tokenFile: rawSources.linear.tokenFile,
-    async pass(check: () => boolean, limitMs = 60_000) {
-      await waitForNetworkQuiet();
+    /** The wall-clock work every `pass` so far has done. */
+    work: () => ({ ...work }),
+    /**
+     * Step the fake clock a second at a time until `check` holds, for at most
+     * `limitMs` of fake time and, when `untilMs` is given, until that
+     * `performance.now()` instant of wall time. Either deadline throws with
+     * how far the Linear listing got.
+     */
+    async pass(
+      check: () => boolean,
+      limitMs = 60_000,
+      { untilMs }: { untilMs?: number } = {},
+    ) {
+      await waitForNetworkQuiet({ untilMs, elapsed: 0 });
       for (let elapsed = 0; elapsed < limitMs; elapsed += 1_000) {
         if (check()) return elapsed;
+        if (untilMs !== undefined && performance.now() > untilMs)
+          throw deadlinePassed(elapsed);
         const before = activity();
+        work.steps += 1;
         await clock.advance(1_000);
         await Bun.sleep(0);
         if (inFlight > 0 || activity() !== before) {
-          await waitForNetworkQuiet();
+          await waitForNetworkQuiet({ untilMs, elapsed: elapsed + 1_000 });
         }
       }
       if (check()) return limitMs;
       throw new HubFixtureError(
-        `condition not met after ${limitMs}ms; defects=${JSON.stringify(defects)}`,
+        `condition not met after ${limitMs}ms; defects=${JSON.stringify(defects)}; listing=${JSON.stringify(listingProgress())}`,
       );
     },
     async [Symbol.asyncDispose]() {

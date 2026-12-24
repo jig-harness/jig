@@ -54,6 +54,8 @@ export interface OidcRequest {
     readonly body: string;
     readonly authorization: string;
   };
+  /** Ends when nobody waits for the answer any more. */
+  readonly signal?: AbortSignal | undefined;
 }
 
 export interface RawOidcRequest extends OidcRequest {
@@ -252,6 +254,11 @@ export function createOidcTransport(
     },
   };
   const cancellation = stopping ? { signal: stopping } : {};
+  /** A caller that leaves ends its own call. That opens no breaker. */
+  const cancelledWith = (signal: AbortSignal | undefined) =>
+    signal
+      ? { signal: stopping ? AbortSignal.any([stopping, signal]) : signal }
+      : cancellation;
 
   /** Check the host, look its address up, pin it and send once. */
   async function sendPinned(
@@ -299,7 +306,7 @@ export function createOidcTransport(
       requestId: randomUUID(),
       deadline: startDeadline(clock, {
         allowancesMs: [CALL_DEADLINE_MS],
-        ...cancellation,
+        ...cancelledWith(request.signal),
       }),
       send: ({ deadline }) => send(request, deadline),
     });
