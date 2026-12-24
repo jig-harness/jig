@@ -52,15 +52,15 @@
  *      Nothing was pushed. Not a terminal state of the drive: the code is
  *      the drive's numbering's `PUSH_HELD` entry
  *      (`lib/status/terminal-states.ts`), held there so that no exit of
- *      `drive.ts` or `drive-status.ts` can take it, and
- *      this is a LOCAL, recoverable refusal a mailbox `resume
- *      --target hold-push` clears, not a drive-ending state —
- *      `finish-round.ts` does not special-case it and reports it through
- *      the generic PUSH_FAILED path, which is the right fallback for a
- *      refusal this benign. Raised on either side of the push: before it
- *      starts, and — when the pre-push hook chain aborted it because a hold
- *      landed DURING validation (`push-hold-recheck.ts`, the chain's last
- *      step) — afterwards, mapped from the failed push
+ *      `drive.ts` or `drive-status.ts` can take it. `finish-round.ts`
+ *      reports it as `PUSH_HELD` rather than `PUSH_FAILED`; the driver
+ *      waits for the hold's `resume --target hold-push` (bounded by
+ *      `$DRIVE_PR_PAUSE_MAX_SEC`) and re-runs the round, ending with
+ *      `PUSH_HOLD_TIMEOUT` only if the wait expires. Raised on either side
+ *      of the push: before it starts, and — when the pre-push hook chain
+ *      aborted it because a hold landed DURING validation
+ *      (`push-hold-recheck.ts`, the chain's last step) — afterwards, mapped
+ *      from the failed push
  *
  * The publication proof (`OP-ID-11`) runs before `git push` starts; the
  * pre-push chain can then run for tens of minutes. The chain's last step,

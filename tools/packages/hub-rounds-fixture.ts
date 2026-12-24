@@ -102,6 +102,17 @@ export const checked = (conclusion: string) => ({
   },
 });
 
+/** A read whose head is `head`, with the failed check of `checked`. */
+export const readAtHead = (head: string) => ({
+  headRefOid: head,
+  headRef: {
+    target: {
+      oid: head,
+      statusCheckRollup: checked("FAILURE").headRef.target.statusCheckRollup,
+    },
+  },
+});
+
 export function openingEffects(repo: string) {
   return [
     [{ ...push, target: { ...push.target, repo } }, pushed],

@@ -333,4 +333,57 @@ describe("hook-running commands carry a deadline", () => {
       "a fix that changes committed content runs the complete validation plan and every applicable `do_item.gates` approval on the repair before its commit, as the skill's commit step requires, then repeats the pre-PR review",
     );
   });
+
+  test("do-item scopes the pre-push hook stop rule to dispatched passes", () => {
+    const text = readFileSync(
+      join(PLUGIN, "skills/do-item/references/review-and-arm.md"),
+      "utf8",
+    ).replace(/\s+/g, " ");
+    // The procedure for a hook that ran and failed, which the lock-wait
+    // paragraph before it does not share.
+    const start = text.indexOf("When the hook ran and failed");
+    const end = text.indexOf("Repository hooks are mandatory", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const procedure = text.slice(start, end);
+
+    // The unrelated-error and related-error branches both hand the decision
+    // to push again to the one retry rule.
+    const branch = (from: string, to: string) => {
+      const at = procedure.indexOf(from);
+      expect(at).toBeGreaterThan(-1);
+      return procedure.slice(at, procedure.indexOf(to, at));
+    };
+    for (const step of [
+      branch(
+        "3. **judgment** — If only unrelated errors remain",
+        "4. **judgment**",
+      ),
+      branch("4. **judgment** — If any error is related", "5. **judgment**"),
+    ])
+      expect(step).toContain(
+        "the retry rule below decides whether to push again.",
+      );
+
+    expect(procedure).toContain(
+      "After an early hook refusal on a dispatched pass, continue with validation, fix what it finds, and push after it within the pass's validation bound",
+    );
+    expect(procedure).toContain(
+      "An interactive session with no dispatch deadline reports the blocker. It may push again when the user asks or the failure clears, after any repair that changes committed content returns through the validation plan and pre-PR review in step 4.",
+    );
+
+    // A dispatched pass has no person to ask; an interactive session has the
+    // user. Pinning every sentence that speaks of stopping or of not pushing
+    // makes a stop rule added to any step fail here, scoped or not.
+    const stops = procedure
+      .split(/(?<=\.) /)
+      .filter((sentence) =>
+        /\bstop(s|ped|ping)?\b|\bwithout pushing\b|\b(not|never) push\b/i.test(
+          sentence,
+        ),
+      );
+    expect(stops).toEqual([
+      "- When the final push's hook fails on a dispatched pass, a repair that changes no committed content, an unrelated failure, or a second final-hook failure stops the pass without pushing again and records `failed`.",
+    ]);
+  });
 });

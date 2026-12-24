@@ -1,0 +1,38 @@
+---
+// Pauses and plays the one figure it stands in: the figure's script finds it
+// by `data-run`, labels it, and sets `halted` on the figure while it waits.
+---
+
+<button type="button" class="run" data-run aria-label="Pause motion" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path class="to-pause" d="M6 4h4v16H6zM14 4h4v16h-4z" /><path class="to-play" d="M7 3.5v17L20.5 12Z" /></svg></button>
+
+<style>
+  .run {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: var(--tap);
+    height: var(--tap);
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: 50%;
+    background: none;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .run:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  svg {
+    width: 15px;
+    height: 15px;
+    fill: currentColor;
+  }
+  .to-play,
+  :global(.halted) .to-pause {
+    display: none;
+  }
+  :global(.halted) .to-play {
+    display: inline;
+  }
+</style>

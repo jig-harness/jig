@@ -26,7 +26,7 @@
       "required": ["name", "usedPercent", "resetsAtMs", "reservePercent"],
       "properties": {
         "name": {
-          "enum": ["short", "weekly"],
+          "enum": ["short", "weekly", "monthly"],
           "type": "string"
         },
         "group": {
@@ -50,6 +50,11 @@
         },
         "resetsAtMs": {
           "$ref": "#/$defs/nullableEpochMs"
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
         },
         "reservePercent": {
           "oneOf": [
@@ -1195,6 +1200,10 @@
         "review-needed",
         "dependency-blocked"
       ],
+      "type": "string"
+    },
+    "weightedLane": {
+      "enum": ["core", "tactical", "peripheral", "bug-other"],
       "type": "string"
     },
     "mergeReadiness": {

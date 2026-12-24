@@ -31,6 +31,8 @@ import {
   dayTotals,
   definitionOf,
   monthTotals,
+  type Move,
+  movedTotals,
   storedDays,
   storedTotals,
   type Total,
@@ -75,6 +77,9 @@ export interface Change {
   readonly atMs: number;
   /** The canonical list of the repositories it tells something about. */
   readonly boundary: string;
+  /** The fact as it counted before and as it counts now, where both are known.
+   * Without it the whole day is worked out again. */
+  readonly move?: Move;
 }
 
 export const changeOf = (
@@ -179,13 +184,19 @@ function settleDay(
   startMs: number,
   nowMs: number,
   concern?: Concern,
+  totals: ReadonlyMap<string, Total> = dayTotals(
+    tx,
+    partition,
+    startMs,
+    concern?.kinds,
+  ),
 ) {
   const trimmed = trimmedOf(tx, partition, startMs);
   const isOld = startMs < horizons(nowMs).evidenceMs;
   reconcile(
     tx,
     { partition, resolution: "day", startMs },
-    dayTotals(tx, partition, startMs),
+    totals,
     ({ kind, boundary, stats }, before) => {
       if (isPurged(tx, boundaryOf(boundary), startMs)) return "withdrawn";
       // Evidence of an old day may be gone, so fewer figures are not trusted.
@@ -199,6 +210,26 @@ function settleDay(
     nowMs,
     concern,
   );
+}
+
+/** Late work proof changes only merge figures. The merge rows have already
+ * been counted, so reconciling them need not read checks or other evidence. */
+export function settleMergeDay(
+  tx: Queries,
+  partition: string,
+  day: number,
+  nowMs: number,
+  totals: ReadonlyMap<string, Total>,
+  boundaries: readonly string[],
+) {
+  const concern: Concern = {
+    kinds: new Set(["merge"]),
+    boundaries: new Set(boundaries),
+  };
+  settleDay(tx, partition, day, nowMs, concern, totals);
+  const month = monthOf(day);
+  if (month < progressOf(tx, partition).monthMs)
+    settleMonth(tx, partition, month, nowMs, concern);
 }
 
 export function settleMonth(
@@ -223,6 +254,23 @@ export function settleMonth(
   );
 }
 
+/** The totals of a stored day after these changes, without reading its other
+ * facts. An old day may have lost some, which only reading them shows. */
+function totalsAfter(
+  tx: Queries,
+  partition: string,
+  day: number,
+  kinds: ReadonlySet<MeasuredKind>,
+  changes: readonly Change[],
+  nowMs: number,
+) {
+  if (day < horizons(nowMs).evidenceMs) return undefined;
+  const moves = changes.flatMap(({ move }) => (move ? [move] : []));
+  return moves.length === changes.length
+    ? movedTotals(tx, partition, day, kinds, moves)
+    : undefined;
+}
+
 /** Evidence of these kinds changed in these places. Bring every stored period it
  * is counted in up to date. A day that is not stored yet needs nothing. */
 export function evidenceChanged(
@@ -236,14 +284,22 @@ export function evidenceChanged(
   const { dailyMs } = horizons(nowMs);
   const days = Map.groupBy(changes, ({ atMs }) => dayOf(atMs));
   const months = new Map<number, Concern>();
+  const concerned = new Set(kinds);
   for (const [day, changed] of days) {
     if (day >= dayMs || day < dailyMs) continue;
     const boundaries = new Set(changed.map(({ boundary }) => boundary));
-    settleDay(tx, partition, day, nowMs, { kinds: new Set(kinds), boundaries });
+    settleDay(
+      tx,
+      partition,
+      day,
+      nowMs,
+      { kinds: concerned, boundaries },
+      totalsAfter(tx, partition, day, concerned, changed, nowMs),
+    );
     const month = monthOf(day);
     const held = months.get(month)?.boundaries ?? [];
     months.set(month, {
-      kinds: new Set(kinds),
+      kinds: concerned,
       boundaries: new Set([...held, ...boundaries]),
     });
   }

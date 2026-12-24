@@ -1,6 +1,7 @@
 // Scope: the record that an owner handed a pull request over to this Hub, which
 // no attempt of it opened. From then on it counts as the Hub's own. An older
 // Hub does not read the record and leaves the pull request alone.
+import { once } from "./item-facts.ts";
 import { type SQL, sql } from "drizzle-orm/sql";
 import type { PullReadinessFacts } from "../core/pull-readiness.ts";
 import { isDriven } from "@jig/protocol/earlier-line";
@@ -10,7 +11,8 @@ import { itemLinks } from "./source-links.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
-const FAMILY = "pull-takeover";
+export const TAKEOVER_FAMILY = "pull-takeover";
+const FAMILY = TAKEOVER_FAMILY;
 
 /** What was handed over, as it was then. */
 export interface Takeover {
@@ -57,30 +59,64 @@ export const takenNumbers = (partition: string) =>
 
 /** The pull requests that were taken over for this work, in any repository. A
  * corrected record names other work, so only the newest of each one counts. */
-export function takenFor(db: Queries, issue: string): readonly TakenPull[] {
-  return takenWhere(db, sql`e.binding=${issue}`);
-}
+export const takenFor = (db: Queries, issue: string): readonly TakenPull[] =>
+  takenRowsFor(db, issue).flatMap(takenPull);
 
-export type TakenPull = Takeover & { readonly pullId: string };
+/** The same pull requests by their work ID, also those with a damaged record. */
+export const takenPullIds = (db: Queries, issue: string): readonly string[] =>
+  takenRowsFor(db, issue).flatMap(
+    ({ p: partition, entity: item }) => workIdOf({ partition, item }) ?? [],
+  );
+
+export type TakenPull = Takeover & {
+  readonly pullId: string;
+  /** The work that its record is found by. */
+  readonly binding: string;
+};
 
 /** Every pull request that was taken over, in one read. */
 export const allTaken = (db: Queries): readonly TakenPull[] =>
-  takenWhere(db, sql`1`);
+  allTakenRows(db).flatMap(takenPull);
 
-function takenWhere(db: Queries, condition: SQL): readonly TakenPull[] {
-  return db
-    .all<{ p: string; entity: string; body: string }>(
-      sql`SELECT e.p,e.entity,e.body FROM partition_head AS h CROSS JOIN event_record AS e
-        WHERE h.p>='repo:' AND h.p<'repo;' AND e.p=h.p AND e.family=${FAMILY} AND ${condition}
-          AND e.revision=(SELECT MAX(n.revision) FROM event_record AS n
-            WHERE n.p=e.p AND n.family=e.family AND n.entity=e.entity)
-        ORDER BY e.p,e.entity`,
-    )
-    .flatMap(({ p: partition, entity: item, body }) => {
-      const pullId = workIdOf({ partition, item });
-      return pullId ? [{ ...takeoverIn(eventBody(body)), pullId }] : [];
-    });
+interface TakenRow {
+  readonly p: string;
+  readonly entity: string;
+  readonly binding: string;
+  readonly body: string;
 }
+
+const takenPull = ({
+  p: partition,
+  entity: item,
+  binding,
+  body,
+}: TakenRow): readonly TakenPull[] => {
+  const pullId = workIdOf({ partition, item });
+  return pullId ? [{ ...takeoverIn(eventBody(body)), pullId, binding }] : [];
+};
+
+/** A pinned reader keeps the rows and not what they say, so a damaged one
+ * fails the work that needs it and no other. */
+const allTakenRows = (db: Queries) =>
+  once(db, [FAMILY], () => takenRows(db, sql`1`));
+
+function takenRowsFor(db: Queries, issue: string): readonly TakenRow[] {
+  if (!db.pinned) return takenRows(db, sql`e.binding=${issue}`);
+  return (
+    once(db, [FAMILY, "by work"], () =>
+      Map.groupBy(allTakenRows(db), ({ binding }) => binding),
+    ).get(issue) ?? []
+  );
+}
+
+const takenRows = (db: Queries, condition: SQL): readonly TakenRow[] =>
+  db.all<TakenRow>(
+    sql`SELECT e.p,e.entity,e.binding,e.body FROM partition_head AS h CROSS JOIN event_record AS e
+      WHERE h.p>='repo:' AND h.p<'repo;' AND e.p=h.p AND e.family=${FAMILY} AND ${condition}
+        AND e.revision=(SELECT MAX(n.revision) FROM event_record AS n
+          WHERE n.p=e.p AND n.family=e.family AND n.entity=e.entity)
+      ORDER BY e.p,e.entity`,
+  );
 
 /** All pull requests that were ever taken over and the work named for them, in
  * one read. */

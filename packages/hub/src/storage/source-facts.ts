@@ -51,8 +51,22 @@ export const FACT_COLUMNS = [
 export type FactColumn = (typeof FACT_COLUMNS)[number];
 export type FactColumns = Record<FactColumn, Cell>;
 
+export const EPIC_SUMMARY_FACET = "epic-work-summary";
+export const EPIC_COMPLETE_FACET = "epic-work-complete";
+export const EPIC_CHILD_FACET = "epic-work-child";
+export const EPIC_RETRY_FACET = "epic-work-retry";
+export const ISSUE_TYPE_FACET = "issue-type";
+export const ISSUE_TYPE_UNREAD_FACET = "issue-type-unread";
+
 export type ItemFacet =
   | "issue-label"
+  | "issue-parent"
+  | typeof EPIC_CHILD_FACET
+  | typeof EPIC_SUMMARY_FACET
+  | typeof EPIC_COMPLETE_FACET
+  | typeof EPIC_RETRY_FACET
+  | typeof ISSUE_TYPE_FACET
+  | typeof ISSUE_TYPE_UNREAD_FACET
   | "pull-label"
   | "requested-reviewer"
   | "assignee";
@@ -148,6 +162,29 @@ function field(
   };
 }
 
+/** A qualified parent displaces the local number. Keep both representations
+ * under one deciding revision, including when a later read clears the parent. */
+function parentFacts(
+  o: TrackerObservation,
+  coverage: SourceCoverage,
+): FactFamily {
+  const { parentIssueId, parentIssueRef, sourceRevision } = o;
+  return {
+    ...field(
+      coverage,
+      "parentIssueId",
+      parentIssueRef === undefined ? parentIssueId : null,
+      "parent_id",
+    ),
+    facet: {
+      name: "issue-parent",
+      values: parentIssueRef
+        ? [`${sourceRevision}:${canonicalJson(parentIssueRef)}`]
+        : [],
+    },
+  };
+}
+
 /** A family is reported when the source supplied any of its fields. */
 function reported(families: readonly FactFamily[]): readonly FactFamily[] {
   return families.filter(({ fields }) =>
@@ -162,7 +199,7 @@ export const readsClosed = (details: SQL) =>
     OR json_extract(${details},'$.observation.closedAtMs') IS NOT NULL
     OR json_extract(${details},'$.observation.workflowState') IN ('done','cancelled'))`;
 
-export function trackerFacts(
+export function trackerFactFamilies(
   o: TrackerObservation,
   source: FactSource,
 ): readonly FactFamily[] {
@@ -182,7 +219,7 @@ export function trackerFacts(
     field(coverage, "title", o.title, "title"),
     field(coverage, "priority", o.priority, "priority"),
     field(coverage, "epicId", o.epicId, "epic_id"),
-    field(coverage, "parentIssueId", o.parentIssueId, "parent_id"),
+    parentFacts(o, coverage),
     field(coverage, "assignee", o.assignee, "assignee"),
     field(
       coverage,
@@ -332,7 +369,7 @@ export function forgeFacts(
 export function reportedFamilies(input: SourceObservation): readonly string[] {
   switch (input.kind) {
     case "tracker":
-      return trackerFacts(input.observation, input).map((f) => f.family);
+      return trackerFactFamilies(input.observation, input).map((f) => f.family);
     case "forge":
       return forgeFacts(input.observation, input).map((f) => f.family);
     case "ci":

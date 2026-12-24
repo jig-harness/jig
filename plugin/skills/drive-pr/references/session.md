@@ -168,7 +168,7 @@ common while a drive runs: the drive locks exclude other
 weekly wall could park a pass that failed for its own reasons, its short wall
 could sleep the drive for hours, and — the Codex case — its later healthy
 telemetry could clear the failed pass's real wall. So `drive.ts` binds the
-evidence immediately before the spawn:
+evidence before the spawn:
 
 - `snapshotQuotaSessions()` records every session file its walk reaches — the
   Claude adapter's `candidateFiles()` walks through
@@ -184,7 +184,12 @@ evidence immediately before the spawn:
   (cause `unknown`), since "no wall found" was then not a finding; that
   Claude scan's part of that warning is withheld when the by-name lookup read
   the pass's session whole, because the pass's own transcript was then
-  checked; another adapter's truncated scan (Codex) still raises its own.
+  checked. The pre-spawn walk runs before the final check of the mailbox and claims.
+  A review pass is charged only after that check. For a resumed session
+  or a transcript that may predate the pass, a wall counts only if its
+  timestamp is later than the spawn millisecond. An ambiguous wall leaves
+  the pass as an ordinary failure. Another adapter's truncated scan (Codex)
+  still raises its own warning.
   Subagent records carry the parent
   session id and use the same exact-id correlation below. Both vendors
   create a session's file when the session starts, so anything
@@ -521,6 +526,10 @@ check exists only where the repository wires it in: its hook manager runs
 command, and the hooks are installed in the clone. The script exits before
 reading the mailbox when `$DRIVE_PR_HOLD_RECHECK_PR` is unset (a push nobody
 wrapped). It is unarmed for a push not made through `guarded-push.ts`.
+After a pass's push is refused, the driver waits for the
+`hold-push` to clear — the same bounded wait a mailbox `pause` gets
+(`$DRIVE_PR_PAUSE_MAX_SEC`) — then re-runs the round instead of stopping;
+past that bound it exits `27` ([`PUSH_HOLD_TIMEOUT`](../../../protocol/drive-exits.md)).
 A hold stays in force until a matching
 `resume --target hold-push` clears it:
 

@@ -6,6 +6,7 @@ import {
   CHAT_LINK_OBJECT_PREFIX,
   chatLinkObject,
   isHashedChatLinkEntity,
+  REDACTED_RECEIPT_PREFIX,
 } from "./chat-row-keys.ts";
 import { HubStorageError } from "./connection.ts";
 import {
@@ -15,9 +16,9 @@ import {
   revokedEvidence,
 } from "./records.ts";
 
-// Version 1 of the SQLite redo format covers the durable tables written by
+// Version 1 of the redo format, the same on both engines, covers the durable tables written by
 // these storage operations. It contains values and prior rows, never SQL.
-const tables = [
+export const RECORDED_TABLES = [
   "access_revision",
   "propagation",
   "credential",
@@ -67,17 +68,35 @@ const tables = [
   "rollout_audit",
 ] as const;
 
+// The schema's own triggers keep `head_change` from the observations above. An
+// entry leaves it out, because replaying those rows makes it again.
+const HEAD_CHANGE_KEY = "p,binding,observed_ms,revision,event_id";
+
+/** A kept change that its reads don't tell of, or tell of otherwise. It finds
+ * each row that something else than the triggers wrote or took away. They never
+ * update one, so an update counts as a write that nobody recorded. */
+const STRAY_HEAD_CHANGE = `SELECT 1 FROM temp.recovery_kept AS k
+  LEFT JOIN main.head_change AS c USING (${HEAD_CHANGE_KEY})
+  LEFT JOIN main.forge_head AS f USING (${HEAD_CHANGE_KEY})
+  WHERE (c.head,c.state,c.closed_ms) IS NOT (
+    SELECT f.head,f.state,f.closed_ms WHERE f.state IN ('closed','merged') OR f.head IS NOT (
+      SELECT e.head FROM main.forge_head AS e WHERE e.p=k.p AND e.binding=k.binding
+        AND (e.observed_ms,e.revision,e.event_id)<(k.observed_ms,k.revision,k.event_id)
+      ORDER BY e.observed_ms DESC,e.revision DESC,e.event_id DESC LIMIT 1))
+  LIMIT 1`;
+
 /** How many columns a later schema version added at the end of a table. An entry
  * from before it has rows without them, which read as null. */
 const added: Readonly<Record<string, number>> = {
   observation: 1,
   charge: 1,
   source_item: 1,
+  trimmed_evidence: 1,
 };
 
-type Cell = string | number | null;
+export type Cell = string | number | null;
 
-interface RowChange {
+export interface RowChange {
   readonly table_name: string;
   readonly before_row: string | null;
   readonly after_row: string | null;
@@ -93,9 +112,17 @@ export interface RowWrite {
   readonly after: StoredCells | null;
 }
 
-interface Column {
+export interface Column {
   readonly name: string;
   readonly pk: bigint;
+}
+
+/** The engine whose rows are recorded and written back. */
+export interface RecordedRows {
+  /** The columns of a table, in the order in which an entry has them. */
+  columns(table: string): readonly Column[];
+  first(text: string, args: readonly Cell[]): unknown;
+  run(text: string, args: readonly Cell[]): void;
 }
 
 function quote(name: string) {
@@ -109,8 +136,6 @@ function rowJson(
   return `json_array(${columns.map(({ name }) => expression(name)).join(",")})`;
 }
 
-const REDACTED_RECEIPT_PREFIX = "legacy-inline:";
-
 function legacyReceiptImage(receipt: string | null): string | null {
   if (receipt === null) return null;
   const metadata = parseSettledMetadata(receipt);
@@ -121,9 +146,12 @@ function legacyReceiptImage(receipt: string | null): string | null {
     : receipt;
 }
 
+const notStarting = (text: string, prefix: string) =>
+  `substr(${text},1,${prefix.length})<>'${prefix}'`;
+
 function isLegacyLink(source: string) {
   return `${source}family='${CHAT_LINK_FAMILY}'
-    AND ${source}entity NOT GLOB '${CHAT_LINK_OBJECT_PREFIX}*'`;
+    AND ${notStarting(`${source}entity`, CHAT_LINK_OBJECT_PREFIX)}`;
 }
 
 function legacyLinkLocator(source: string) {
@@ -143,8 +171,8 @@ function beforeImage(table: string, columns: readonly Column[], source = "") {
       }
     }
     if (table === "pending_delivery" && name === "receipt") {
-      return `CASE WHEN ${source}destination GLOB '${ACTION_DESTINATION_PREFIX}*'
-        THEN chat_receipt_image(${cell}) ELSE ${cell} END`;
+      return `CASE WHEN ${notStarting(`${source}destination`, ACTION_DESTINATION_PREFIX)}
+        THEN ${cell} ELSE chat_receipt_image(${cell}) END`;
     }
     return cell;
   });
@@ -235,28 +263,14 @@ function isRowChange(value: unknown): value is RowChange {
   );
 }
 
-export function recoveryRows(sqlite: Database) {
-  sqlite.function("chat_link_object", { deterministic: true }, chatLinkObject);
-  sqlite.function(
-    "chat_receipt_image",
-    { deterministic: true },
-    legacyReceiptImage,
-  );
-  const schemas = new Map<string, readonly Column[]>(
-    tables.map((table) => [
-      table,
-      sqlite
-        .query<Column, [string]>(
-          "SELECT name,pk FROM pragma_table_info(?) ORDER BY cid",
-        )
-        .all(table),
-    ]),
-  );
+const REVOKED_HOLDER = `SELECT 1 FROM attempt AS a JOIN access_revision AS g
+  ON g.p='directory' AND g.subject=a.host_id AND g.enabled=0
+  WHERE a.p='work' AND a.work_id=? AND a.attempt_no=?`;
 
-  const revokedHolder = sqlite.query<unknown, Cell[]>(
-    `SELECT 1 FROM attempt AS a JOIN access_revision AS g
-      ON g.p='directory' AND g.subject=a.host_id AND g.enabled=0
-      WHERE a.p='work' AND a.work_id=? AND a.attempt_no=?`,
+/** Reads, writes back and seals the rows of recovery entries. */
+export function rowCodec(rows: RecordedRows) {
+  const schemas = new Map<string, readonly Column[]>(
+    RECORDED_TABLES.map((table) => [table, rows.columns(table)]),
   );
 
   /** The one write of a directory entry to another partition: a revocation
@@ -275,7 +289,7 @@ export function recoveryRows(sqlite: Database) {
       p !== "work" ||
       !OPEN_EFFECT.some((open) => open === status) ||
       typeof evidence !== "string" ||
-      !revokedHolder.get(work_id ?? null, attempt_no ?? null)
+      !rows.first(REVOKED_HOLDER, [work_id ?? null, attempt_no ?? null])
     )
       return false;
     const escalated: StoredCells = {
@@ -335,32 +349,31 @@ export function recoveryRows(sqlite: Database) {
       )
       .join(" AND ");
     const args = key.map(({ value }) => value);
-    const select = sqlite.query<{ body: string }, Cell[]>(
-      `SELECT ${rowJson(columns)} AS body FROM ${table} WHERE ${where}`,
-    );
-    const selectBefore =
-      projection !== undefined
-        ? sqlite.query<{ body: string }, Cell[]>(
-            `SELECT ${beforeImage(change.table_name, columns)} AS body FROM ${table} WHERE ${where}`,
-          )
-        : select;
-    if ((selectBefore.get(...args)?.body ?? null) !== beforeRow)
-      invalidChange();
+    const stored = (image: string) =>
+      (
+        rows.first(
+          `SELECT ${image} AS body FROM ${table} WHERE ${where}`,
+          args,
+        ) as { body: string } | undefined | null
+      )?.body ?? null;
+    const image = rowJson(columns);
+    const prior = projection ? beforeImage(change.table_name, columns) : image;
+    if (stored(prior) !== beforeRow) invalidChange();
     if (after === null) {
-      sqlite.run(`DELETE FROM ${table} WHERE ${where}`, args);
+      rows.run(`DELETE FROM ${table} WHERE ${where}`, args);
     } else if (before === null) {
-      sqlite.run(
-        `INSERT INTO ${table} VALUES (${columns.map(() => "?").join(",")})`,
+      rows.run(
+        `INSERT INTO ${table} (${columns.map(({ name }) => quote(name)).join(",")}) VALUES (${columns.map(() => "?").join(",")})`,
         after,
       );
     } else {
       const set = columns.map(({ name }) => `${quote(name)}=?`).join(",");
-      sqlite.run(`UPDATE ${table} SET ${set} WHERE ${where}`, [
+      rows.run(`UPDATE ${table} SET ${set} WHERE ${where}`, [
         ...after,
         ...args,
       ]);
     }
-    if ((select.get(...args)?.body ?? null) !== afterRow) invalidChange();
+    if (stored(image) !== afterRow) invalidChange();
   }
 
   function decodeAll(payload: Uint8Array): readonly RowChange[] {
@@ -377,6 +390,21 @@ export function recoveryRows(sqlite: Database) {
   }
 
   return {
+    schemas,
+    /** The payload for the rows that a decision wrote. Each of them counts once
+     * for the row itself and once for its record. Refuse an unrecorded write
+     * before attempting the append, along with any change that replay would
+     * reject. */
+    encode(
+      partition: string,
+      changes: readonly RowChange[],
+      counted: bigint,
+    ): Uint8Array {
+      if (!changes.length || counted !== BigInt(changes.length) * 2n)
+        invalidChange();
+      for (const change of changes) decode(partition, change);
+      return new TextEncoder().encode(canonicalJson(changes));
+    },
     apply(partition: string, payload: Uint8Array) {
       for (const change of decodeAll(payload)) apply(partition, change);
     },
@@ -396,6 +424,32 @@ export function recoveryRows(sqlite: Database) {
         };
       });
     },
+  };
+}
+
+export function recoveryRows(sqlite: Database) {
+  sqlite.function("chat_link_object", { deterministic: true }, chatLinkObject);
+  sqlite.function(
+    "chat_receipt_image",
+    { deterministic: true },
+    legacyReceiptImage,
+  );
+  const { schemas, encode, apply, writes } = rowCodec({
+    columns: (table) =>
+      sqlite
+        .query<Column, [string]>(
+          "SELECT name,pk FROM pragma_table_info(?) ORDER BY cid",
+        )
+        .all(table),
+    first: (text, args) => sqlite.query<unknown, Cell[]>(text).get(...args),
+    run: (text, args) => void sqlite.query<unknown, Cell[]>(text).run(...args),
+  });
+
+  return {
+    apply,
+    writes,
+    columns: (table: string) =>
+      (schemas.get(table) ?? []).map(({ name }) => name),
     capture() {
       sqlite.exec(
         "CREATE TEMP TABLE recovery_changes (table_name TEXT, before_row TEXT, after_row TEXT)",
@@ -414,6 +468,19 @@ export function recoveryRows(sqlite: Database) {
             END`);
         }
       }
+      sqlite.exec(`CREATE TEMP TABLE recovery_kept (${HEAD_CHANGE_KEY})`);
+      for (const [action, row] of [
+        ["INSERT", "NEW"],
+        ["DELETE", "OLD"],
+      ])
+        sqlite.exec(`CREATE TEMP TRIGGER kept_head_change_${action}
+          AFTER ${action} ON main.head_change BEGIN
+            INSERT INTO recovery_kept VALUES (${HEAD_CHANGE_KEY.replaceAll(/\w+/g, `${row}.$&`)});
+          END`);
+      const stray = sqlite.query(STRAY_HEAD_CHANGE);
+      const kept = sqlite.query<{ count: bigint }, []>(
+        "SELECT count(*) AS count FROM recovery_kept",
+      );
       const total = sqlite.query<{ count: bigint }, []>(
         "SELECT total_changes() AS count",
       );
@@ -425,20 +492,21 @@ export function recoveryRows(sqlite: Database) {
       }
       return (partition: string) => {
         sqlite.run("DELETE FROM recovery_changes");
+        sqlite.run("DELETE FROM recovery_kept");
         const before = count();
-        return () => {
+        /** `discarded` counts the changes a rolled-back savepoint undid:
+         * total_changes keeps them, the capture table does not. */
+        return (discarded = 0n) => {
           const changes = snapshot.all();
-          // Each represented write increments total_changes once for the real
-          // row and once for its capture trigger. Refuse an uncaptured write
-          // before attempting the append, along with any change that replay
-          // would reject.
-          if (
-            !changes.length ||
-            count() - before !== BigInt(changes.length) * 2n
-          )
-            invalidChange();
-          for (const change of changes) decode(partition, change);
-          return new TextEncoder().encode(canonicalJson(changes));
+          if (stray.get()) invalidChange();
+          // The rows that the schema's triggers keep count twice as well: once
+          // themselves and once for the trigger that counts them here.
+          const derived = (kept.get()?.count ?? 0n) * 2n;
+          return encode(
+            partition,
+            changes,
+            count() - before - discarded - derived,
+          );
         };
       };
     },

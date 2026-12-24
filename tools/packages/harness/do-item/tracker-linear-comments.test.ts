@@ -227,6 +227,7 @@ describe("Linear adapter: commenting on references", () => {
             children: page,
             labels: page,
             archivedAt,
+            completedAt: "2026-01-14T00:00:00Z",
           },
         };
       },
@@ -243,10 +244,11 @@ describe("Linear adapter: commenting on references", () => {
     expect(issue && issueResult(issue).archivedAt).toBe(archivedAt);
   });
 
-  it("reads only archive status before a reference comment", async () => {
+  it("reads only the archive and completion times before a reference comment", async () => {
     const { t, queries } = reference("2026-01-15T00:00:00Z");
     expect(await t.archiveStatus?.("ENG-1")).toEqual({
       archivedAt: "2026-01-15T00:00:00Z",
+      completedAt: "2026-01-14T00:00:00Z",
     });
     expect(queries).toHaveLength(1);
     expect(queries[0]).toContain("TrackerIssueArchiveStatus");

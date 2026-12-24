@@ -354,6 +354,48 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     expect(ran.stderr).toContain("antigravity could not reach its sign-in");
   }, 60_000);
 
+  test("a hung version check refuses the managed pickup as a tool startup failure", async () => {
+    const program = join(suite.agentDir, "hung-version");
+    writeFileSync(program, "#!/bin/sh\nexec /bin/sleep 30\n", { mode: 0o700 });
+    const release = releaseWith(suite, "hung-version", (manifest) => ({
+      ...manifest,
+      tools: [...manifest.tools, lockedTool("antigravity", suite.pluginRoot)],
+    }));
+    const harness = await installInto(
+      { ...suite, isolatedAgent: program },
+      "hung-version",
+      release,
+      { tools: ["antigravity"] },
+    );
+    expectSpawnExit(harness.ran, 0, "install the unresponsive tool fixture");
+    const attempt = newAttempt(suite, "hung-version");
+    const priorEvents = suite.model.log.length;
+    const session = new Dispatcher(suite, harness, attempt.root, runnerEnv());
+    await session.send(handshake(harness, true));
+    expect((await session.next())?.kind).toBe("harness.handshake");
+    const sent = pickup(attempt);
+    await session.send({
+      ...sent,
+      payload: {
+        ...sent.payload,
+        execution: {
+          ...execution(),
+          procedure: "do-item",
+          deadlineAtMs: Date.now() + 13_000,
+        },
+      },
+    });
+    const answer = await session.next();
+    const ran = await session.ended();
+    expectSpawnExit(ran, 1, "the hung version check");
+    expect(answer).toMatchObject({
+      kind: "worker.refused",
+      payload: { toolUnavailable: true },
+    });
+    expect(ran.stderr).not.toContain("antigravity could not reach its sign-in");
+    expect(suite.model.log).toHaveLength(priorEvents);
+  }, 35_000);
+
   test("asks again whether it is signed in when the client did not say in time", async () => {
     const slow = signedIn("slow");
     writeFileSync(join(slow, SLOW_ONCE), "");

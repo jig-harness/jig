@@ -1,0 +1,29 @@
+---
+// A picture taken once per theme: the page shows the one of its theme, and
+// the browser loads no other. Files are `<src>-dark.webp` and `-light.webp`.
+interface Props {
+  src: string;
+  alt: string;
+  width: number;
+  height: number;
+}
+const { src, ...rest } = Astro.props;
+---
+
+<img class="dark" src={`${src}-dark.webp`} loading="lazy" decoding="async" {...rest} />
+<img class="light" src={`${src}-light.webp`} loading="lazy" decoding="async" {...rest} />
+
+<style>
+  img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .light,
+  :global([data-theme="light"]) .dark {
+    display: none;
+  }
+  :global([data-theme="light"]) .light {
+    display: block;
+  }
+</style>

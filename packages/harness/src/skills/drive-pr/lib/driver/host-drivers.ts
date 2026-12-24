@@ -18,7 +18,6 @@
  * (as a driver's own environment does) is read as the root above it.
  */
 import { isAbsolute, join, resolve } from "node:path";
-import { homedir } from "node:os";
 import {
   attempt,
   failed,
@@ -27,6 +26,7 @@ import {
 } from "../../../../../../../plugin/shared/outcome.ts";
 import { openReadOnly } from "../../../../../../../plugin/shared/records/db.ts";
 import { currentMs, parseMs } from "../../../../../../../plugin/shared/time.ts";
+import { jigStatePath } from "../../../../../../../plugin/shared/jig-home.ts";
 import { heartbeatStaleMs, samePidNamespace } from "../claim.ts";
 import type { HarnessName } from "../../../../../../../plugin/shared/agent-harness/index.ts";
 import { databaseRoot, dbPathFor, MIGRATIONS } from "../state/db.ts";
@@ -65,7 +65,7 @@ function stateRoot(): Outcome<string, "unreadable"> {
       );
     return ok(resolve(override));
   }
-  return ok(join(homedir(), ".local", "state", "jig", "drive-pr"));
+  return ok(jigStatePath("drive-pr"));
 }
 
 /** The live pull-request drivers in the database under `root` (the host's state root by default). */

@@ -5,9 +5,16 @@
  */
 import { afterAll, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectSpawnExited } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   Git,
   ReplayError,
@@ -18,6 +25,7 @@ import {
   firstParents,
   integrationRef,
   unavailable,
+  writeWhole,
 } from "../../../../packages/harness/src/skills/resolve-conflicts/lib/rates-run.ts";
 import type { CohortPr } from "../../../../packages/harness/src/skills/resolve-conflicts/lib/cohort.ts";
 
@@ -71,6 +79,16 @@ describe("the first-parent walk", () => {
       firstParents(repo, "refs/heads/main", null, null).map((c) => c.commit),
     ).toEqual([recent, old]);
   });
+
+  it("preserves line breaks and field separators in a commit message", () => {
+    const message =
+      "Start here\nContinue here\n\nA body with a field separator \x1f inside.";
+    git(["checkout", "-q", "-b", "multiline", recent]);
+    git(["commit", "-q", "--allow-empty", "-m", message]);
+    const [walked] = firstParents(repo, "refs/heads/multiline", null, null);
+    expect(walked?.message).toBe(message);
+    git(["checkout", "-q", "main"]);
+  });
 });
 
 describe("the first-parent walk over an early-epoch window", () => {
@@ -95,6 +113,34 @@ describe("the first-parent walk over dates that run backwards", () => {
     const since = Date.parse("2026-11-01T00:00:00Z") / 1000;
     const walked = firstParents(repo, "refs/heads/skew", since, null);
     expect(walked.map((c) => c.commit)).toEqual([tip, recent]);
+  });
+});
+
+describe("writing a file whole", () => {
+  it("removes only abandoned temporary files for this destination", async () => {
+    const child = Bun.spawn([process.execPath, "-e", ""], {
+      cwd: dir,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    await expectSpawnExited(child, 0, "temporary file owner");
+    const path = join(dir, "rates.json");
+    const temporary = (destination: string, pid: number) =>
+      `${destination}.jig-rates-${encodeURIComponent(hostname())}.${pid}.${crypto.randomUUID()}.tmp`;
+    const abandoned = temporary(path, child.pid);
+    const active = temporary(path, process.pid);
+    const unrelated = temporary(`${path}.next`, child.pid);
+    const unowned = `${path}.${crypto.randomUUID()}.tmp`;
+    const foreign = abandoned.replace(".jig-rates-", ".jig-rates-other-");
+    for (const candidate of [abandoned, active, unrelated, unowned, foreign])
+      writeFileSync(candidate, "half");
+    writeWhole(path, "whole\n");
+    expect(existsSync(abandoned)).toBe(false);
+    expect(readFileSync(active, "utf8")).toBe("half");
+    expect(readFileSync(unrelated, "utf8")).toBe("half");
+    expect(readFileSync(unowned, "utf8")).toBe("half");
+    expect(readFileSync(foreign, "utf8")).toBe("half");
+    expect(readFileSync(path, "utf8")).toBe("whole\n");
   });
 });
 

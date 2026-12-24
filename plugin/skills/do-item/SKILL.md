@@ -280,6 +280,12 @@ pre-flight.
    Stop and report on exit `3` (refusal) or `4` (stand-down); handle lock
    contention (`12`), transport retry (`6`), or rate limit (`5`) as documented
    in [references/claim-and-delegation.md § Claim protocol and exits](references/claim-and-delegation.md#claim-protocol-and-exits).
+   The command refuses if no default branch can be read, or if the working
+   tree's tracker settings for the issue's repository or site, states,
+   labels or relations differ from its claim policy snapshot, or if a GitHub
+   key names another repository's issue. In a clone with several remotes, the
+   operator sets the local Git configuration key `jig.policyRemote` to the
+   trusted remote's name.
    Only when a person explicitly confirms clearing an `"overridable": true`
    blocker refusal in an interactive session, write their exact words to a
    file and re-run with `--override-blockers-file "<reason-file>"`
@@ -319,7 +325,7 @@ pre-flight.
      [Pull-request policy](#pull-request-policy). Never edit installed
      dependencies under `node_modules` or package caches.
    - After reading the target code, write `.context/scratch/footprint-paths.txt`
-     and record the pickup footprint:
+     and record the pickup footprint with the current holder:
 
      ```bash
      bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item write-footprint "<KEY>" --source pickup --paths .context/scratch/footprint-paths.txt
@@ -364,7 +370,8 @@ pre-flight.
      `## Out-of-tree follow-ups` section (explicit `_None — merging this PR
      completes the issue._` if none; see
      [references/review-and-arm.md § Out-of-tree follow-ups and epic carve-outs](references/review-and-arm.md#out-of-tree-follow-ups-and-epic-carve-outs)
-     for planned GitHub epic carve-outs and `manual-ops` checklists).
+     for planned GitHub epic carve-outs, `manual-ops` checklists, and the warning
+     never to put a closing keyword before another issue's reference in prose).
    - Update Orca's board (`bun "${CLAUDE_SKILL_DIR}/../../shared/orca-board.ts" in-review --pr <PR>`).
      If `do-item tracker`'s `states` maps `pr_open`, post the tracker comment opening
      with `<!-- do-item-pr: <PR URL> -->` and transition the item to
@@ -372,25 +379,15 @@ pre-flight.
      release it with `do-item release-implementer-worktree`.
 
 6. **exact** — **Capture intent chain and arm the drive**:
-   Capture Step 3.5's `pickupId` with `capture-intent-chain.ts`, then run
-   drive-pr's arm script (add `--mode print` if an uncleared `hitl` checkpoint
-   remains):
+   Capture Step 3.5's `pickupId` with `capture-intent-chain.ts`. Run the
+   shared arm procedure below in the foreground and report the command, model,
+   permission mode, status and verified observability handles in the status
+   message and tracker comment. Follow the dispatch handoff where it applies.
 
-   ```bash
-   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr arm-drive <PR>
-   ```
-
-   Always emit `command`, model, permission mode, and verified observability
-   handles (`handles.list`, `handles.stop`, verified driver log path) in the
-   status message and tracker comment. Act on `status` (`armed`,
-   `already-live`, `unconfirmed`, `spawn`, `print`, `failed`), checking a
-   spawned drive once a few seconds later:
-   - Exit `11` on the **per-PR** lock → already driven; report holder/doctor
-     verdict (or `--take-over` only if `WEDGED`), never retry.
-   - Exit `11` on the **worktree** lock → read diagnostics (same PR = already
-     armed; different PR = tree busy; legacy claim = report ambiguity).
-   - Exit `0` → the drive already reached a terminal state within the window:
-     report its outcome rather than assuming it is running.
+   - Exit `11` on the **per-PR** lock → report the existing driver.
+   - Exit `11` on the **worktree** lock → report the holder and which PR it drives.
+   - Exit `0` → the drive already reached a terminal state if the arm reports
+     `finished`. Report the outcome.
 
    Full arm procedure, status handling, observability handles, post-merge
    status rule (`--post-merge`, `do_item.post_merge_state`), and `manual-ops`

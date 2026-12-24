@@ -5,6 +5,7 @@ import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import type { RecoveryCheckpoint } from "../recovery-log/port.ts";
 import type { RefusalCode, WebhookCheck } from "./refusal.ts";
 import type { Failure, Outcome } from "./outcome.ts";
+import type { WebhookSource } from "./webhook-events.ts";
 
 type Awaitable<T> = T | Promise<T>;
 
@@ -91,7 +92,7 @@ export interface ViewerPrincipal {
   readonly session?: ViewerSession;
 }
 
-export type WebhookSource = "github" | "linear";
+export type { WebhookSource };
 
 /** One refused webhook request, without its contents. `event` is the known
  * kind the source's unsigned event header names, `other` or `unknown`. */
@@ -118,7 +119,9 @@ export type HubPrincipal =
       readonly session?: ViewerSession;
     }
   | { readonly kind: "webhook"; readonly source: WebhookSource }
-  | { readonly kind: "challenge" };
+  | { readonly kind: "challenge" }
+  /** A browser on a sign-in route, before anybody knows whose it is. */
+  | { readonly kind: "anonymous" };
 
 export interface HubRequestDeadline {
   /** Absolute deadline in epoch milliseconds for the whole request. */
@@ -213,11 +216,15 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly workRunFacts?: boolean;
   readonly workAttemptContact?: boolean;
   readonly attemptDecline?: boolean;
+  readonly pausedLane?: boolean;
+  readonly followupWrites?: boolean;
   readonly roundReads?: boolean;
   readonly reviewOpenComments?: boolean;
   readonly partialHostMetrics?: boolean;
   readonly workRounds?: boolean;
+  readonly workChangeAreas?: boolean;
   readonly workIdentity?: boolean;
+  readonly workParentRef?: boolean;
   readonly workOutside?: boolean;
   readonly activeWork?: boolean;
   /** The client takes a whole Inbox in place of the one it has. */
@@ -226,17 +233,26 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly hostCapacityReason?: boolean;
   readonly accountReasons?: boolean;
   readonly accountDetails?: boolean;
+  readonly accountWindowDuration?: boolean;
   readonly workRanOn?: boolean;
   readonly hubQuestions?: boolean;
   readonly tokenRenewals?: boolean;
   /** Asks for the refused webhooks of the last hour in Health. */
   readonly webhookRefusals?: boolean;
+  readonly reviewerHealth?: boolean;
   readonly mergeWaitReason?: boolean;
+  /** Asks for the failed checks and unread facts a merge control names. */
+  readonly mergeBlockers?: boolean;
   readonly askMergeAgain?: boolean;
   /** Asks for the names that a press brings back, so that it acts on what was
    * shown. */
   readonly shownOccurrence?: boolean;
   readonly query: string;
+  /** On a sign-in route only: the browser's own cookies, unchecked. */
+  readonly cookies?: {
+    readonly flow?: string | undefined;
+    readonly session?: string | undefined;
+  };
   readonly recoveryEpoch: number;
   /** The delivery ID a webhook source put in a header. No signature covers it,
    * so it only helps to find a delivery and never identifies one. */
@@ -264,6 +280,13 @@ export interface HubReply {
   readonly linearPickupLabel?: "confirmed" | "unconfirmed";
   /** Tell the browser to drop its session cookie. */
   readonly clearSession?: true;
+  /** A page or a redirect for the browser, sent as it is and in place of the
+   * message. */
+  readonly page?: {
+    readonly headers: Readonly<Record<string, string>>;
+    readonly cookies: readonly string[];
+    readonly body: string;
+  };
 }
 
 export type HubHandler = (request: HubRequest) => Awaitable<HubReply>;
@@ -274,6 +297,7 @@ export type HubHandlers = Partial<
 /** Capacities for authenticated execution lanes, and the busy retry delay. */
 export interface HubLanes {
   readonly normal?: number;
+  readonly feed?: number;
   readonly viewer?: number;
   readonly renew?: number;
   readonly ack?: number;
@@ -281,6 +305,7 @@ export interface HubLanes {
   readonly result?: number;
   readonly challenge?: number;
   readonly webhooks?: number;
+  readonly signIn?: number;
   readonly retryMs?: number;
 }
 
@@ -308,6 +333,7 @@ export interface HubOptions {
   /** Fence host reply signing with the recovered authority for this instance. */
   readonly authority?: Pick<
     RecoveredHubStorage,
+    | "claimOwnerLive"
     | "fence"
     | "quarantine"
     | "ready"

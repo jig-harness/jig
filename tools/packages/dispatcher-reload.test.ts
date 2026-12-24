@@ -10,6 +10,7 @@ import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
 import { reloadedRunners } from "../../packages/dispatcher/src/host/runner-reload.ts";
 import { openRunners } from "../../packages/dispatcher/src/host/runners.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
+import { atMost } from "../../packages/dispatcher/src/turns.ts";
 import { hostChoice } from "../../packages/hub/src/program/host-choice.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
@@ -55,8 +56,15 @@ test("reloading a runner routes the next offer while the first attempt runs to c
 
   const samples: StatusPayload[] = [];
   const reload = new EventTarget();
+  // A reload keeps the host's line of workspace preparations.
+  const turns = atMost(1);
+  let prepared = 0;
   const ports = {
     ...host.ports,
+    preparing: (signal: AbortSignal) => {
+      prepared += 1;
+      return turns(signal);
+    },
     hub: {
       ...host.hub,
       status: async (sample: StatusPayload) => {
@@ -149,6 +157,7 @@ test("reloading a runner routes the next offer while the first attempt runs to c
         /Chose second for pickup.*first does not serve pickup/,
       ),
     });
+    expect(prepared).toBe(2);
     writeFileSync(gate, "");
     const released = await eventually(
       "normal release of the first pickup",

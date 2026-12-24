@@ -1,4 +1,5 @@
 import { RequestRefusal } from "./refusal.ts";
+import { isSignInRoute } from "./routes.ts";
 import { HubStartupError, isNonNegativeInteger } from "./startup.ts";
 import type { HubLanes, HubListener } from "./types.ts";
 
@@ -6,6 +7,9 @@ export type Lane = Exclude<keyof HubLanes, "retryMs">;
 
 const DEFAULT_CAPACITY: Record<Lane, number> = {
   normal: 32,
+  // A host's feed poll is held for up to 30 seconds. In a lane of its own, the
+  // polls of a whole Team leave claims and reads their places.
+  feed: 128,
   // A viewer's poll is held for up to 30 seconds. Its own lane keeps it from
   // taking a place that a host needs.
   viewer: 128,
@@ -15,10 +19,14 @@ const DEFAULT_CAPACITY: Record<Lane, number> = {
   result: 8,
   challenge: 4,
   webhooks: 4,
+  // Anybody who reaches the page can sign in, and a slow provider holds them
+  // here. They never take the place of a viewer who is signed in.
+  signIn: 32,
 };
 
 export const REQUEST_DEADLINE_MS: Record<Lane, number> = {
   normal: 40_000,
+  feed: 40_000,
   viewer: 40_000,
   renew: 2_000,
   ack: 2_000,
@@ -26,6 +34,7 @@ export const REQUEST_DEADLINE_MS: Record<Lane, number> = {
   result: 5_000,
   challenge: 2_000,
   webhooks: 45_000,
+  signIn: 40_000,
 };
 
 export function laneFor(
@@ -34,10 +43,12 @@ export function laneFor(
   challenge: boolean,
 ): Lane {
   if (listener === "webhooks") return "webhooks";
+  if (isSignInRoute(listener, path)) return "signIn";
   if (listener !== "host") return "viewer";
   if (challenge) return "challenge";
   if (path === "/v1/lease/renew" || path === "/v1/lease/release")
     return "renew";
+  if (path === "/v1/feed") return "feed";
   if (path === "/v1/ack") return "ack";
   if (path === "/v1/work/result") return "result";
   return path.startsWith("/v1/effect/") ? "effect" : "normal";

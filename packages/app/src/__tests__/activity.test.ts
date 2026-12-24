@@ -639,6 +639,40 @@ test("selecting a different item follows its epic and respects a manual pick", a
   }
 });
 
+test("Work follows a parent in another repository despite an equal local number", async () => {
+  const across = (number: number, title: string) =>
+    issue(number, title, {
+      workId: `issue:github.com:2002:${number}`,
+      repoId: "example/web",
+      issueRef: { ...ref(number), namespace: "2002" },
+    });
+  const parent = across(1, "Web access");
+  const child = issue(11, "Integrate access", {
+    parentIssueRef: { ...ref(1), namespace: "2002" },
+  });
+  const done = {
+    ...across(12, "Shipped access"),
+    parentIssueId: "1",
+    state: "closed" as const,
+    workflowState: "done" as const,
+  };
+  const state = stateOf([epic, part(2), part(3), parent, child]);
+  const { view, said } = open(state, () => ({ items: [done] }));
+  try {
+    expect(said(".epic-name")).toEqual(["Account access"]);
+    view.update(state, child.workId);
+    expect(said(".epic-name")).toEqual(["Web access"]);
+    await until(() => said(".epic-open .epic-part")[0] === "1/2 done");
+    view.pickEpic();
+    view.root.querySelector<HTMLElement>(".epic-list li")?.click();
+    expect(said(".epic-name")).toEqual(["Account access"]);
+    view.update({ ...state, now: NOW + 1000 }, child.workId);
+    expect(said(".epic-name")).toEqual(["Account access"]);
+  } finally {
+    view.dispose();
+  }
+});
+
 test("each machine shows attempts and slot use, and timestamps missing figures", () => {
   const { view, said } = open(
     stateOf(
@@ -803,7 +837,10 @@ test("every figure of the last day says what it is, in one place, and the legend
         ),
       ],
     ]);
-    expect(popover(view)?.getAttribute("aria-hidden")).toBe("true");
+    // The figure says it to a screen reader; the popover's words do not.
+    expect(popover(view)?.firstElementChild?.getAttribute("aria-hidden")).toBe(
+      "true",
+    );
     // Each is a control a finger, a key or a pointer can reach.
     expect(figures(view).every((figure) => figure.tagName === "BUTTON")).toBe(
       true,
@@ -821,7 +858,7 @@ test("focus opens the one popover with the figure's words, keys move it, Escape 
     const all = figures(view);
     const label = (index: number) =>
       all[index]?.getAttribute("aria-label") ?? "";
-    const says = () => popover(view)?.textContent ?? "";
+    const says = () => popover(view)?.firstElementChild?.textContent ?? "";
     const stops = () =>
       all.flatMap((figure, index) => (figure.tabIndex === 0 ? [index] : []));
     expect(stops()).toEqual([0]);

@@ -150,6 +150,35 @@ test("Work keeps the active keyset page across health updates and rereads unknow
   }
 });
 
+test("Work retries a list read interrupted by page suspension", async () => {
+  const fixture = setup();
+  const read = spyOn(fixture.viewer, "list").mockImplementationOnce(
+    (_query, signal) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+      }),
+  );
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  try {
+    const signal = read.mock.calls[0]?.[1];
+    expect(signal?.aborted).toBe(false);
+    work.suspend();
+    expect(signal?.aborted).toBe(true);
+    work.update(
+      { ...fixture.state, phase: "offline", current: false },
+      undefined,
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+    work.update(fixture.state, undefined);
+    expect(read).toHaveBeenCalledTimes(2);
+    await until(() => work.root.textContent?.includes(first.title));
+  } finally {
+    work.dispose();
+  }
+});
+
 test("Work shows recently done list results outside the committed roster", async () => {
   const done: ViewerRowUpdate = {
     workId: "w9",

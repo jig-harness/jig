@@ -106,6 +106,8 @@ interface Pull {
   readonly mergeCommitSha?: string;
   readonly mergedAt?: string;
   readonly commits?: number;
+  /** The pull request's labels, which a round reads again before it writes. */
+  labels?: { name: string }[];
   readonly files?: readonly (
     | string
     | { readonly filename: string; readonly previous_filename?: string }
@@ -174,6 +176,7 @@ function scriptedForge(headOf: (branch: string) => string) {
       repo: { full_name: script.name },
     },
     base: { ref: pull.base, sha: pull.recordedBase ?? headOf(pull.base) },
+    labels: pull.labels ?? [],
   });
   async function handleGraphql(request: Request) {
     const { query, variables } = (await request.json()) as {
@@ -302,7 +305,8 @@ function scriptedForge(headOf: (branch: string) => string) {
       if (asked.state) found.state = asked.state;
       found.updated_at = nextIso();
     }
-    return Response.json(found);
+    // GitHub always shows an issue's labels, an empty list where it has none.
+    return Response.json({ labels: [], ...found });
   }
 
   function handlePullFiles(

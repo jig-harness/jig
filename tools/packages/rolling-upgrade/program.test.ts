@@ -70,8 +70,8 @@ function opened({ config, cwd, run }: Program) {
         .values()[0]?.[0],
     };
   };
-  const goBack = (error?: string) =>
-    run("provision", overrides, error, ["--schema", "7"]);
+  const goBack = (error?: string, version = 7) =>
+    run("provision", overrides, error, ["--schema", String(version)]);
   return { overrides, rollout, put, sign, schema, goBack, freshness };
 }
 
@@ -211,10 +211,11 @@ test("an operator signs, brings, starts and ends a rollout from the command line
       { overrides: { ...overrides, rollout } },
     );
     goBack("has recorded a rollout");
+    goBack(undefined, 12);
   });
 }, 90_000);
 
-test("a database without a rollout goes back to schema 7 and forward again", async () => {
+test("a database without a rollout goes back to schema 12, to schema 7 and forward again", async () => {
   await withProgram(async (program) => {
     const { run, serve, enrollment, clock } = program;
     const { overrides, schema, goBack } = opened(program);
@@ -227,10 +228,15 @@ test("a database without a rollout goes back to schema 7 and forward again", asy
         clock.set(0);
         ({ hostId } = await enrollment(host).join());
         goBack("storage-unavailable");
+        goBack("storage-unavailable", 12);
       },
       { overrides },
     );
-    run("provision", overrides, "invalid-configuration", ["--schema", "6"]);
+    goBack("invalid-configuration", 6);
+    goBack(undefined, 12);
+    expect(schema()).toEqual({ version: 12, tables: 8 });
+    run("start", overrides, "storage-unavailable");
+    run("provision", overrides);
     goBack();
     expect(schema()).toEqual({ version: 7, tables: 0 });
     // A Hub of this release does not serve it until it is provisioned again.
@@ -242,6 +248,58 @@ test("a database without a rollout goes back to schema 7 and forward again", asy
         expect(await enrollment(host).administer(["hosts"])).toMatchObject([
           { hostId, status: "active" },
         ]);
+      },
+      { overrides },
+    );
+  });
+}, 90_000);
+
+test("schema return preserves an unapplied Push seed boundary", async () => {
+  await withProgram(async (program) => {
+    const { config, run } = program;
+    const { overrides, schema, goBack } = opened(program);
+    run("provision", overrides);
+    const seed = () => {
+      using db = new Database(config.databasePath);
+      return db.query("SELECT serial, at_ms FROM push_seed_boundary").get();
+    };
+    {
+      using db = new Database(config.databasePath);
+      db.run("INSERT INTO push_seed_boundary VALUES (1, 23, 1000)");
+    }
+    goBack("unapplied Push seed");
+    expect(schema().version).toBe(HUB_SCHEMA_VERSION);
+    expect(seed()).toEqual({ serial: 23, at_ms: 1000 });
+  });
+}, 90_000);
+
+test("the installed Hub captures its first Push boundary before accepting work", async () => {
+  await withProgram(async (program) => {
+    const { cwd, run, serve, clock, enrollment } = program;
+    const { overrides } = opened(program);
+    run("provision", overrides);
+    run("push-init", overrides);
+    clock.set(-360_000);
+    const preload = join(cwd, "fail-push-capture.ts");
+    writeFileSync(
+      preload,
+      `
+      import { Database } from "bun:sqlite";
+      const prepare = Database.prototype.prepare;
+      Database.prototype.prepare = function (statement, ...args) {
+        if (statement.includes("INSERT INTO push_seed_boundary"))
+          throw new Error("seed write failed");
+        return prepare.call(this, statement, ...args);
+      };
+    `,
+    );
+    await expect(
+      serve(async () => undefined, { overrides, preload }),
+    ).rejects.toThrow("recovery-unavailable");
+    await serve(
+      async ({ host }) => {
+        clock.set(0);
+        expect((await enrollment(host).join()).hostId).toBeTruthy();
       },
       { overrides },
     );

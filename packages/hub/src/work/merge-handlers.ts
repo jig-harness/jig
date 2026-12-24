@@ -1,3 +1,4 @@
+import { holdsOn } from "../core/viewer/access.ts";
 import type { MergeControl, MergeShowRequest } from "@jig/protocol/contract";
 import type { IdentityContext } from "../identity/context.ts";
 import { reply } from "../identity/joins.ts";
@@ -38,6 +39,20 @@ function scopeFor(request: HubRequest, options: MergeOptions) {
 /** A page from before the reason existed refuses a reply that has it. */
 const withoutReason = (item: MergeControl): MergeControl =>
   item.wish ? { ...item, wish: withoutWait(item.wish) } : item;
+
+/** A page from before the names existed refuses a reply that has them. */
+const withoutBlockers = ({
+  failedChecks: _checks,
+  unread: _unread,
+  ...item
+}: MergeControl): MergeControl => item;
+
+function forPage(request: HubRequest, items: readonly MergeControl[]) {
+  return items.map((item) => {
+    const reasoned = request.mergeWaitReason ? item : withoutReason(item);
+    return request.mergeBlockers ? reasoned : withoutBlockers(reasoned);
+  });
+}
 
 function refusal(code: string): RequestRefusal {
   switch (code) {
@@ -99,16 +114,16 @@ export function mergeHandlers(
       const shown = hub.showMergeWishes(message.payload.workIds, scope);
       await checkAuthority(hub, request.signal);
       viewerValue(verifyAccess(scope.access));
-      const again =
-        request.askMergeAgain === true &&
-        scope.access.capabilities.includes("work.merge");
       for (const { repoId, prNumber } of shown.items)
-        options.looked?.(repoId, prNumber, again);
+        options.looked?.(
+          repoId,
+          prNumber,
+          request.askMergeAgain === true &&
+            holdsOn(scope.access, "work.merge", repoId),
+        );
       return reply(context, message, "merge.status", {
         ...shown,
-        ...(request.mergeWaitReason
-          ? {}
-          : { items: shown.items.map(withoutReason) }),
+        items: forPage(request, shown.items),
         ...grant(scope.access),
       });
     },

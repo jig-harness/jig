@@ -2,8 +2,19 @@
 // 2 of the TypeBox declaration of design/hub-protocol/schemas/viewer.schema.json.
 import { Type } from "typebox";
 import { BoundedCode, OneOf } from "../portable.ts";
+import { endedAttempts } from "./viewer-ended.ts";
 
 export const viewerPart2 = {
+  followupWrites: Type.Array(
+    Type.Object(
+      {
+        what: Type.String({ minLength: 1, maxLength: 128 }),
+        url: Type.String({ minLength: 1, maxLength: 1024 }),
+      },
+      { additionalProperties: false },
+    ),
+    { minItems: 1, maxItems: 8 },
+  ),
   workListSortSpec: Type.Object(
     {
       field: Type.Enum(
@@ -67,6 +78,7 @@ export const viewerPart2 = {
             maxItems: 200,
           }),
           page: Type.Ref("common.schema.json#/$defs/pageInfo"),
+          endedAttempts,
           // Counts open work in the three choices. A search also counts
           // matching rows outside those choices for older pages. A page opting
           // into tracker progress gets its separate count, incl. on a search.

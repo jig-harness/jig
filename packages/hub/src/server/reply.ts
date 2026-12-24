@@ -79,6 +79,10 @@ export function viewerRowFields(
     workAttemptContact,
     reviewOpenComments,
     workIdentity,
+    workParentRef,
+    pausedLane,
+    followupWrites,
+    workChangeAreas,
   }: Pick<
     HubRequest,
     | "workTiming"
@@ -86,6 +90,10 @@ export function viewerRowFields(
     | "workAttemptContact"
     | "reviewOpenComments"
     | "workIdentity"
+    | "workParentRef"
+    | "pausedLane"
+    | "followupWrites"
+    | "workChangeAreas"
   >,
 ): HubReply {
   if (
@@ -93,7 +101,11 @@ export function viewerRowFields(
     workRunFacts &&
     workAttemptContact &&
     reviewOpenComments &&
-    workIdentity
+    workIdentity &&
+    workParentRef &&
+    pausedLane &&
+    followupWrites &&
+    workChangeAreas
   )
     return reply;
   const message = object(reply.message);
@@ -105,6 +117,10 @@ export function viewerRowFields(
     const row = object(value);
     if (!row) return value;
     const fields = { ...row };
+    if (!pausedLane) delete fields.pausedLane;
+    if (!followupWrites) delete fields.followupWrites;
+    if (!workChangeAreas) delete fields.changeAreas;
+    if (!workParentRef) delete fields.parentIssueRef;
     if (!workIdentity) {
       delete fields.assigneeId;
       delete fields.assignees;
@@ -192,13 +208,28 @@ export function hostCapacityFields(
   };
 }
 
+function accountWindows(
+  value: unknown,
+  withDetails: boolean,
+  withDuration: boolean,
+) {
+  if (!Array.isArray(value)) return value;
+  const windows = withDetails
+    ? value
+    : value
+        .filter((window: unknown) => !object(window)?.group)
+        .map(without("applies"));
+  return withDuration ? windows : windows.map(without("durationMs"));
+}
+
 /** Older viewers use a closed schema for the accounts in Health. */
 export function accountFields(
   reply: HubReply,
   withReasons: boolean,
   withDetails: boolean,
+  withDuration: boolean,
 ): HubReply {
-  if (withReasons && withDetails) return reply;
+  if (withReasons && withDetails && withDuration) return reply;
   const message = object(reply.message);
   const payload = object(message?.payload);
   const section =
@@ -216,12 +247,7 @@ export function accountFields(
       const { noReading, models, windows, ...rest } = account;
       return {
         ...rest,
-        windows:
-          !withDetails && Array.isArray(windows)
-            ? windows
-                .filter((value: unknown) => !object(value)?.group)
-                .map(without("applies"))
-            : windows,
+        windows: accountWindows(windows, withDetails, withDuration),
         ...(withReasons && noReading ? { noReading } : {}),
         ...(withDetails && models ? { models } : {}),
       };
@@ -374,6 +400,12 @@ export const withoutTokenRenewals = (reply: HubReply) =>
 export const withoutWebhookRefusals = (reply: HubReply) =>
   withoutHealthField(reply, "webhookRefusals");
 
+export const withoutReviewerHealth = (reply: HubReply) =>
+  withoutHealthField(
+    withoutHealthField(reply, "reviewers"),
+    "reviewersOmitted",
+  );
+
 export function checkReply(
   reply: HubReply,
   route: ListenerRoute,
@@ -410,6 +442,7 @@ export function frameReply(
   reply: HubReply,
   permitSigning = true,
 ): ReplyFrame {
+  if (reply.page) return pageFrame(reply.status, reply.page);
   const bytes =
     correlation.method === "HEAD"
       ? Buffer.alloc(0)
@@ -423,6 +456,8 @@ export function frameReply(
     }),
     bytes,
   };
+  // The address of a sign-in's answer carries its code.
+  if (listener === "auth") frame.headers.set("Referrer-Policy", "no-referrer");
   if (reply.activeWork) frame.headers.set(ACTIVE_WORK_HEADER, reply.activeWork);
   if (replyKind(reply.message).kind === "viewer.hello") {
     frame.headers.set(ACTIVE_WORK_HEADER, "1");
@@ -440,6 +475,19 @@ export function frameReply(
   return listener === "host" && permitSigning
     ? signFrame(context, correlation, frame, replyKind(reply.message))
     : frame;
+}
+
+function pageFrame(
+  status: number,
+  { headers, cookies, body }: NonNullable<HubReply["page"]>,
+): ReplyFrame {
+  const bytes = Buffer.from(body, "utf8");
+  const sent = new Headers({
+    ...headers,
+    "Content-Length": String(bytes.length),
+  });
+  for (const cookie of cookies) sent.append("Set-Cookie", cookie);
+  return { status, headers: sent, bytes };
 }
 
 function replyKind(value: unknown) {
@@ -641,7 +689,10 @@ export async function guardHostFrame(
   const late = () =>
     correlation.deadlineAtMs !== undefined &&
     context.now() >= correlation.deadlineAtMs;
-  const lapsed = () => claim && context.now() >= claim.payload.leaseExpiresAtMs;
+  const lapsed = () =>
+    claim &&
+    (context.now() >= claim.payload.leaseExpiresAtMs ||
+      !authority.claimOwnerLive(claim.payload));
   let refused: RefusalCode | undefined;
   function render() {
     if (late()) refused = "deadline-passed";

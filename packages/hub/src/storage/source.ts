@@ -1,3 +1,4 @@
+import { epicWorkDelivery } from "./source-epic-work.ts";
 import { addInvalidation } from "./source-fence.ts";
 import {
   type CiObservation,
@@ -596,7 +597,8 @@ function stillAdmits(
   )
     return false;
   const kept = (raw: string, observation: Observed) => {
-    const copy: Observed = { ...observation };
+    const { parentIssueRef, ...copy } = observation;
+    if (parentIssueRef !== undefined) copy.parentIssueId = true;
     for (const fact of EDITABLE) if (fact in copy) copy[fact] = true;
     if (stateMoved !== undefined) {
       delete copy.state;
@@ -768,12 +770,14 @@ function commitObservation(
   addInvalidation(tx, partition, target, delta);
 }
 
-/** `commit` settles a recorded observation in the same decision. A trusted
- * read replaces it to commit several answers under one obligation. */
+/** `commit` settles a recorded observation in the same decision, and `count`
+ * its check run. A trusted read replaces both, to commit and count several
+ * answers at once. */
 export function sourceOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
   commit = commitObservation,
+  count = checkReported,
 ) {
   return {
     /** Every repository and tracker this Hub keeps, whoever reports it now. */
@@ -865,8 +869,7 @@ export function sourceOperations<Result>(
         if (prior !== "none") return unchanged;
         tx.run(sql`INSERT INTO observation (p,source,event_id,revision,binding,observed_ms,coverage,details)
           VALUES (${partition},${input.kind},${key},${sourceRevision},${target},${observedAtMs},${coverage},${body})`);
-        if (input.kind === "ci")
-          checkReported(tx, partition, key, observedAtMs);
+        if (input.kind === "ci") count(tx, partition, key, observedAtMs);
         if (approvalBody)
           tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
             VALUES (${partition},'approval',${key},${sourceRevision},${target},${observedAtMs},${approvalBody})`);
@@ -909,16 +912,18 @@ export function sourceOperations<Result>(
         }
         tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
           VALUES (${partition},'delivery',${identity},1,${target},${input.receivedAtMs},${body})`);
-        const delta = canonicalJson({
-          version: 1,
-          kind: "delivery",
-          entity: identity,
-        });
         if (input.baseMove)
           invalidateBase(tx, partition, input.baseMove, input.receivedAtMs);
-        if (!input.baseOnly)
+        if (!input.baseOnly) {
+          const delta = canonicalJson({
+            version: 1,
+            kind: "delivery",
+            entity: identity,
+            ...epicWorkDelivery(tx, { partition, target }),
+          });
           for (const due of [target, ...retireJudgments(tx, partition, target)])
             addInvalidation(tx, partition, due, delta);
+        }
         return changed;
       });
     },

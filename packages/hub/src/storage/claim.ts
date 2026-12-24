@@ -1,6 +1,9 @@
+import type { WorkGrantedReply } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
+  type ClaimKeyConfig,
+  type ListenerStorageConfig,
   first,
   HubStorageError,
   identifier,
@@ -12,6 +15,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import { checkDutyLease } from "./owner-leases.ts";
 import { decidedNow } from "./records.ts";
 import { retrySlotObstacle } from "./retry.ts";
 import {
@@ -27,6 +31,8 @@ import {
   type ClaimEvidence,
   decideWorkClaim,
   offeredScopeRefusal,
+  ownerDutyOfAttempt,
+  ownerDutyOfOffer,
   type WorkClaim,
 } from "./work.ts";
 
@@ -100,8 +106,11 @@ function replayClaim(tx: Queries, input: KeyedWorkClaim, outcome: unknown) {
   if (attempt.host_id !== input.hostId || attempt.boot !== input.boot)
     return grantStale;
   const expiresAtMs = storedInteger(attempt.expires_ms, "stored lease expiry");
-  if (Math.min(value.leaseExpiresAtMs, expiresAtMs) > input.nowMs)
-    return { ...unchanged, value };
+  if (Math.min(value.leaseExpiresAtMs, expiresAtMs) > input.nowMs) {
+    const duty = ownerDutyOfOffer(tx, input.offerId);
+    const ownership = checkDutyLease(tx, input, duty, input);
+    return ownership.ok ? { ...unchanged, value } : ownership;
+  }
   if (expiresAtMs > input.nowMs || attempt.proposal !== null)
     return conflict("lease-expired");
 
@@ -143,10 +152,31 @@ function endOfferForProviderPolicy(
 
 export function claimOperations(
   mutate: RecoveryMutation,
+  read: Queries,
   now: () => number,
   held: HeldSources,
+  {
+    repositories = [],
+    sourceInstanceClaimKeys: namesSource,
+  }: ClaimKeyConfig & Pick<ListenerStorageConfig, "repositories"> = {},
 ) {
   return {
+    /** Called under the reply's signing fence, after the claim has committed. */
+    claimOwnerLive(claim: WorkGrantedReply["payload"]) {
+      const duty = ownerDutyOfAttempt(read, claim.workId, claim.attempt);
+      const ownerTarget = "dutyKind" in claim.target;
+      if (!duty) return !ownerTarget;
+      return (
+        ownerTarget &&
+        checkDutyLease(
+          read,
+          { ...claim, boot: claim.incarnation, nowMs: now() },
+          duty,
+          duty,
+        ).ok
+      );
+    },
+
     async claimWork(request: KeyedWorkClaim, providerRefusal?: string) {
       const {
         workId,
@@ -157,6 +187,8 @@ export function claimOperations(
         evaluationGeneration,
         leaseId,
         expiresAtMs,
+        ownerLeaseId,
+        ownerGeneration,
       } = request;
       [workId, offerId, leaseId].forEach(identifier);
       safeInteger(authorityGeneration, "claim authority generation", 1);
@@ -174,6 +206,8 @@ export function claimOperations(
           expectedEvidenceRevision,
           evaluationGeneration,
           grantRevision,
+          ...(ownerLeaseId === undefined ? {} : { ownerLeaseId }),
+          ...(ownerGeneration === undefined ? {} : { ownerGeneration }),
         },
         receivedAtMs,
       );
@@ -185,15 +219,23 @@ export function claimOperations(
           const { nowMs } = input;
           const checked = checkWorkReplay(tx, input, identity, "start");
           if (!checked.ok) return checked;
-          const scope = offeredScopeRefusal(tx, input);
-          if (scope) return scope;
           if (checked.replay.kind === "prior")
             return replayClaim(tx, input, checked.replay.outcome);
-          if (providerRefusal !== undefined)
+          const scope = offeredScopeRefusal(tx, input, repositories);
+          if (scope) return scope;
+          if (providerRefusal !== undefined) {
+            const ownership = checkDutyLease(
+              tx,
+              input,
+              ownerDutyOfOffer(tx, input.offerId),
+              input,
+            );
+            if (!ownership.ok) return ownership;
             return endOfferForProviderPolicy(tx, input, providerRefusal);
+          }
           if (expiresAtMs <= nowMs) return refuse("lease-unavailable");
           if (retrySlotObstacle(tx, workId)) return refuse("work-unavailable");
-          const decided = decideWorkClaim(tx, input, held);
+          const decided = decideWorkClaim(tx, input, held, namesSource);
           if (!decided.ok) return decided;
           const value: WorkClaimReceipt = {
             workId,

@@ -23,6 +23,8 @@ interface TrackingState {
   trusted: boolean;
   started: boolean;
   startupEnv: Readonly<NodeJS.ProcessEnv>;
+  /** Preload-scoped variables a child keeps unless it names its own. */
+  childEnv: Record<string, string | undefined>;
   opaqueEdges: Map<string, FixtureMembership>;
 }
 const key = Symbol.for("jig.test-fixture-tracking");
@@ -37,10 +39,51 @@ const state = globals[key] ?? {
   trusted: false,
   started: false,
   startupEnv: Object.freeze({ ...process.env }),
+  childEnv: {},
   opaqueEdges: new Map<string, FixtureMembership>(),
 };
 state.opaqueEdges ??= new Map<string, FixtureMembership>();
+state.childEnv ??= {};
 globals[key] = state;
+
+/** Variables a preload scoped that every later child inherits unless its test names its own. */
+export function setChildEnv(env: Record<string, string | undefined>): void {
+  state.childEnv = { ...env };
+}
+
+/** The home-var that makes a scoped variable apply only while the child keeps the preload's home. */
+const SCOPED_HOME_VARS: ReadonlyArray<readonly [string, string]> = [
+  ["JIG_STATE_DIR", "JIG_STATE_DIR_HOME"],
+  ["JIG_DEFAULT_LEDGER_PATH", "JIG_DEFAULT_LEDGER_PATH_HOME"],
+];
+
+function childEnvironment(
+  explicit: Readonly<Record<string, string | undefined>> | undefined,
+): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {
+    ...(explicit ?? state.startupEnv),
+  };
+  for (const [name, value] of Object.entries(state.childEnv)) {
+    if (value === undefined) continue;
+    if (env[name] === undefined || explicit === undefined) env[name] = value;
+  }
+  if (explicit !== undefined) {
+    for (const [name, homeName] of SCOPED_HOME_VARS) {
+      const own = explicit[name];
+      if (
+        own === undefined ||
+        own.trim() === "" ||
+        own === state.childEnv[name] ||
+        Object.hasOwn(explicit, homeName)
+      )
+        continue;
+      // The test named this child's state directory itself, so the home witness
+      // the preload scoped does not suppress it.
+      delete env[homeName];
+    }
+  }
+  return env;
+}
 function inherited(): FixtureMembership | undefined {
   const registry = process.env[FIXTURE_REGISTRY_ENV];
   const node = process.env[FIXTURE_NODE_ENV];
@@ -191,7 +234,7 @@ function install(): void {
       // their own launches registered.
       const effective = {
         ...launch.options,
-        env: { ...(launch.options.env ?? state.startupEnv) },
+        env: childEnvironment(launch.options.env),
       };
       // Lock/identity probes are observers, never fixture programs. They run
       // before launch and cannot recursively acquire membership of themselves.

@@ -162,10 +162,13 @@ describe("hosts-4 view visibility for users and administrators", () => {
     expect(sentHeaders?.get("x-jig-work-run-facts")).toBe("1");
     expect(sentHeaders?.get("x-jig-work-attempt-contact")).toBe("1");
     expect(sentHeaders?.get("x-jig-attempt-decline")).toBe("1");
+    expect(sentHeaders?.get("x-jig-paused-lane")).toBe("1");
+    expect(sentHeaders?.get("x-jig-followup-writes")).toBe("1");
     expect(sentHeaders?.get("x-jig-work-rounds")).toBe("1");
     expect(sentHeaders?.get("x-jig-shown-occurrence")).toBe("1");
     expect(sentHeaders?.get("x-jig-inbox-replaced")).toBe("1");
     expect(sentHeaders?.get("x-jig-merge-wait-reason")).toBe("1");
+    expect(sentHeaders?.get("x-jig-merge-blockers")).toBe("1");
     expect(sentHeaders?.get("x-jig-round-reads")).toBe("1");
   });
 

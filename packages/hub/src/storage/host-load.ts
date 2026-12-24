@@ -12,7 +12,10 @@ import {
   safeInteger,
   storedInteger,
 } from "./connection.ts";
-import type { StoredEnrollment } from "./enrollment-records.ts";
+import {
+  readEnrollments,
+  type StoredEnrollment,
+} from "./enrollment-records.ts";
 import {
   HOST_STAGES,
   type HostStage,
@@ -23,6 +26,8 @@ import { declinedHosts } from "./offer-declines.ts";
 import { claimable, type PendingOffer } from "./offers.ts";
 import { opensPull } from "./publication.ts";
 import { hostGrantMatches, hostPartition, parseStoredJson } from "./records.ts";
+import { repoProviderPolicy } from "./repo-provider-policy.ts";
+import { RELEASED_BEFORE_START } from "./unstarted.ts";
 
 export interface HostLoad {
   /** The host has connected with its present grant, so it may claim. */
@@ -56,6 +61,77 @@ type Host = Pick<
 type StatusSample = HostStatusRequest["payload"];
 
 const PRESENT_MS = 120_000;
+
+/** A dispatcher asks for its feed at least every 30 seconds. */
+export const recentHostFeed = (askedAtMs: number | undefined, nowMs: number) =>
+  (askedAtMs ?? -Infinity) > nowMs - PRESENT_MS;
+
+export type RepairServing = (
+  db: Queries,
+  repo: string,
+  stage: HostStage | undefined,
+  nowMs: number,
+) => boolean;
+
+export type RepairHostsChanged = (
+  fromMs: number,
+  toMs: number,
+) => ReadonlySet<string>;
+
+export interface RepairPresence {
+  readonly serves: RepairServing;
+  readonly changedHosts: RepairHostsChanged;
+}
+
+export type RepairContact = Pick<
+  ReturnType<typeof hostLoadOperations>,
+  "feedAskedAt" | "takesOverPulls" | "repairHostsChanged"
+>;
+
+/** A taken-over pull needs a recent feed from a host with a current grant and
+ * the capability to carry it on. A temporarily full host can still serve it. */
+export function repairPresence(contact: RepairContact): RepairPresence {
+  return {
+    serves: (db, repo, stage, nowMs) => {
+      const allowed = repoProviderPolicy(db, repo);
+      if (allowed === "unread") return false;
+      return readEnrollments(db).some(
+        (host) =>
+          host.role === "dispatcher" &&
+          host.status === "active" &&
+          host.scope.repositories.includes(repo.toLowerCase()) &&
+          recentHostFeed(contact.feedAskedAt(host.hostId), nowMs) &&
+          contact.takesOverPulls(host.hostId, host.grantRevision) &&
+          hostGrantMatches(db, "work", {
+            hostId: host.hostId,
+            boot: host.boot,
+            grantRevision: host.grantRevision,
+            nowMs,
+          }) &&
+          (stage === undefined ||
+            allowed === null ||
+            runsStage(db, host, repo, stage, allowed)),
+      );
+    },
+    changedHosts: contact.repairHostsChanged,
+  };
+}
+
+/** Whether the host's last status names a runner the policy allows for the
+ * repository and stage. A full host still serves the round; only its routes
+ * decide whether the scheduler can ever offer it. */
+function runsStage(
+  db: Queries,
+  host: Host,
+  repo: string,
+  stage: HostStage,
+  allowed: readonly string[],
+): boolean {
+  const route = latestStatus(db, host)?.payload.runnerProviderRoutes?.find(
+    (candidate) => candidate.repo.toLowerCase() === repo.toLowerCase(),
+  );
+  return route?.[stage].some((provider) => allowed.includes(provider)) ?? false;
+}
 
 /** The newest status of the host's present process. */
 function latestStatus(db: Queries, { hostId, boot }: Host) {
@@ -137,7 +213,21 @@ function loadOf(
 
 export function hostLoadOperations(read: Queries, now: () => number) {
   const askedAt = new Map<string, number>();
-  const takesOver = new Set<string>();
+  const takesOver = new Map<string, number>();
+  const repairListeners = new Set<() => void>();
+  const takeoverChangedAt = new Map<string, number>();
+  const repairHostsChanged: RepairHostsChanged = (fromMs, toMs) => {
+    const changed = new Set<string>();
+    for (const [hostId, changedAtMs] of takeoverChangedAt) {
+      const expiresAtMs = (askedAt.get(hostId) ?? -Infinity) + PRESENT_MS;
+      // A host can contact the Hub in the same millisecond as the viewer read.
+      const contacted = changedAtMs >= fromMs && changedAtMs <= toMs;
+      const expired =
+        takesOver.has(hostId) && expiresAtMs > fromMs && expiresAtMs <= toMs;
+      if (contacted || expired) changed.add(hostId);
+    }
+    return changed;
+  };
   const carries = new Set<string>();
   let announced = 0;
   return {
@@ -181,20 +271,40 @@ export function hostLoadOperations(read: Queries, now: () => number) {
       });
     },
 
-    /** The host of the work's latest attempt, or of the one that opened the
-     * pull request, which a round or follow-up of it prefers. */
+    /** The host of the work's latest attempt whose agent started, or of the
+     * one that opened the pull request, which a round or follow-up of it
+     * prefers. A host that gave the newest attempt back before its agent
+     * started is preferred by none, so it keeps no other host out. */
     lastHostOf: (workId: string): string | undefined =>
       readQuery(
         () =>
           first<{ host_id: string }>(
             read,
             sql`SELECT host_id FROM (
-                SELECT host_id,1 AS own,attempt_no FROM attempt
-                  WHERE p='work' AND work_id=${workId}
+                SELECT host_id,1 AS own,attempt_no FROM attempt AS a
+                  WHERE p='work' AND work_id=${workId} AND NOT ${RELEASED_BEFORE_START}
                 UNION ALL SELECT a.host_id,0,a.attempt_no FROM effect AS e
                   JOIN attempt AS a ON a.p=e.p AND a.work_id=e.work_id
                     AND a.attempt_no=e.attempt_no WHERE ${opensPull(read, workId)})
+              WHERE host_id IS NOT (SELECT a.host_id FROM attempt AS a
+                WHERE a.p='work' AND a.work_id=${workId} AND ${RELEASED_BEFORE_START}
+                  AND a.attempt_no=(SELECT max(attempt_no) FROM attempt
+                    WHERE p='work' AND work_id=${workId}))
               ORDER BY own DESC,attempt_no DESC LIMIT 1`,
+          )?.host_id,
+      ),
+
+    /** The host that gave the work's newest attempt back before its agent
+     * started, which the next offer of it tries last. */
+    unstartedHostOf: (workId: string): string | undefined =>
+      readQuery(
+        () =>
+          first<{ host_id: string }>(
+            read,
+            sql`SELECT a.host_id FROM attempt AS a
+              WHERE a.p='work' AND a.work_id=${workId} AND ${RELEASED_BEFORE_START}
+                AND a.attempt_no=(SELECT max(attempt_no) FROM attempt
+                  WHERE p='work' AND work_id=${workId})`,
           )?.host_id,
       ),
 
@@ -204,14 +314,27 @@ export function hostLoadOperations(read: Queries, now: () => number) {
       hostId: string,
       takesOverPulls = false,
       carriesQuestions = false,
+      grantRevision = 0,
     ): void {
-      if (!askedAt.has(hostId) || takesOver.has(hostId) !== takesOverPulls)
-        announced += 1;
-      askedAt.set(hostId, safeInteger(now(), "Hub clock"));
-      if (takesOverPulls) takesOver.add(hostId);
+      const nowMs = safeInteger(now(), "Hub clock");
+      const revision = takesOverPulls ? grantRevision : undefined;
+      const changed = takesOver.get(hostId) !== revision;
+      const wasPresent = recentHostFeed(askedAt.get(hostId), nowMs);
+      if (!wasPresent || changed) announced += 1;
+      askedAt.set(hostId, nowMs);
+      if (revision !== undefined) takesOver.set(hostId, revision);
       else takesOver.delete(hostId);
       if (carriesQuestions) carries.add(hostId);
       else carries.delete(hostId);
+      if (changed || (takesOverPulls && !wasPresent)) {
+        takeoverChangedAt.set(hostId, nowMs);
+        for (const wake of repairListeners) wake();
+      }
+    },
+
+    onRepairHostChange(wake: () => void): () => void {
+      repairListeners.add(wake);
+      return () => repairListeners.delete(wake);
     },
 
     /** Grows when a host first asks this running Hub for its feed, and when it
@@ -219,9 +342,13 @@ export function hostLoadOperations(read: Queries, now: () => number) {
      * work its host. */
     hostsAnnounced: (): number => announced,
 
+    /** Takeover service can change between two Work reads without a decision. */
+    repairHostsChanged,
+
     /** Whether the host said so in its last feed request. An older host cannot
      * read such an offer, and says nothing. */
-    takesOverPulls: (hostId: string): boolean => takesOver.has(hostId),
+    takesOverPulls: (hostId: string, grantRevision: number): boolean =>
+      takesOver.get(hostId) === grantRevision,
 
     /** Whether the host reads the answers of people, by its last request. */
     carriesQuestions: (hostId: string): boolean => carries.has(hostId),

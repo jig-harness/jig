@@ -558,6 +558,10 @@ export const claudeCode: AgentHarness = {
   label: "Claude Code",
   program: "claude",
   runtime: CLAUDE_CODE_RUNTIME,
+  runningSession: (env) =>
+    env.CLAUDE_CODE_SESSION_ID || env.CLAUDECODE
+      ? { session: env.CLAUDE_CODE_SESSION_ID || null }
+      : null,
   identify: () => ({
     name: NAME,
     label: "Claude Code",

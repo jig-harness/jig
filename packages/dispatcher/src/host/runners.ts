@@ -1,5 +1,5 @@
-// Scope: whether a runner can work now. One whose account has reached its limit
-// or whose sign-in failed is passed over until it may work again, so that no
+// Scope: whether a runner can work now. A runner whose tool could not start,
+// whose account reached its limit, or whose sign-in failed is passed over, so that no
 // attempt is spent on it. The reason goes to the log and to the Hub.
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -32,6 +32,7 @@ import {
 } from "./quotas.ts";
 import { runnerModelTier, scoutPickupRefusal } from "./runner-model.ts";
 import type { Refused } from "./slot.ts";
+import { openToolHolds, TOOL_RETRY_MS } from "./tool-holds.ts";
 
 /** How long a runner is passed over when nobody said until when. */
 const UNKNOWN_MS = DEFAULT_LIMIT_MS;
@@ -256,6 +257,13 @@ export function openRunners(options: RunnersOptions) {
     log,
   });
   const skips = new Map<string, Skip & { readonly stamp?: string }>();
+  const tools = openToolHolds(
+    config.harness.manifestDigest,
+    storage,
+    () => clock.now(),
+    log,
+    () => tell(),
+  );
   // An old offer can still reach its reserve after a reload. Holds are keyed
   // by reserve value so reloading away and back keeps an unexpired hold.
   const reserveSkips = new Map<string, Map<string, Skip>>();
@@ -371,6 +379,40 @@ export function openRunners(options: RunnersOptions) {
     tell();
   }
 
+  /** The spend cap, by runner, that the Hub named for a runner's account. */
+  const caps = new Map<string, { reason: string; untilMs: number }>();
+
+  /** Pass over the runner until the Hub may admit its launch, with every other
+   * that would get the same answer. A cap can price one model of its account and
+   * not another, so a runner on another model asks for itself. */
+  function spendCapped(
+    { name, account, model }: Runner,
+    reason: string,
+    retryMs = UNKNOWN_MS,
+  ) {
+    const untilMs = clock.now() + Math.max(retryMs, SHORTEST_MS);
+    for (const runner of config.runners) {
+      if (
+        runner.name !== name &&
+        (account === undefined ||
+          runner.account?.name !== account.name ||
+          runner.model !== model)
+      )
+        continue;
+      caps.set(runner.name, { reason, untilMs });
+      if ((skips.get(runner.name)?.untilMs ?? 0) < untilMs)
+        skip(runner, "limit", reason, untilMs);
+    }
+  }
+
+  /** What to say when a spend cap keeps back every one of `candidates`. */
+  function spendCapOn(candidates: readonly Runner[]): string | undefined {
+    const found = candidates.map(({ name }) => caps.get(name));
+    return found.every((cap) => cap && cap.untilMs > clock.now())
+      ? found[0]?.reason
+      : undefined;
+  }
+
   function expireSkip(runner: Runner, now: number): boolean {
     const skipped = skips.get(runner.name);
     if (!skipped) return false;
@@ -400,7 +442,9 @@ export function openRunners(options: RunnersOptions) {
   }
 
   const isUsable = (runner: Runner) =>
-    isLocallyUsable(runner) && !accountSkip(runner);
+    isLocallyUsable(runner) &&
+    tools.retryAt(runner.name) === undefined &&
+    !accountSkip(runner);
 
   /** Whether the runner's account has a wait learned after its launch was
    * admitted. An admitted launch clears the wait it was admitted with. */
@@ -667,10 +711,14 @@ export function openRunners(options: RunnersOptions) {
   }
 
   /** Whether to read the account when nothing starts on it. A sign-in that may
-   * not read its usage is asked once, and again when its file changes. */
+   * not read its usage is asked once, and again when its file changes. Other
+   * OpenCode plans than Go are read only to end a learned wait. */
   function canRefreshBudget(runner: Runner): boolean {
     if (runner.kind === "opencode")
-      return waits.get(accountOf(runner)).wait !== undefined;
+      return (
+        publishesLimit(runner) ||
+        waits.get(accountOf(runner)).wait !== undefined
+      );
     if (!canTrackBudget(runner)) return false;
     if (
       runner.quotaSource ||
@@ -712,8 +760,18 @@ export function openRunners(options: RunnersOptions) {
   const savedRefusal =
     (runner: Runner) =>
     (said: Extract<Answer, { kind: "refused" }>): Refused => {
-      const { code, reason, retryAtMs } = said;
+      const { code, reason, retryAtMs, toolUnavailable, installationTool } =
+        said;
       const at = clock.now();
+      if (toolUnavailable)
+        return {
+          code,
+          reason,
+          toolUnavailable,
+          runner: runner.name,
+          retryAtMs: at + TOOL_RETRY_MS,
+          ...(installationTool ? { installationTool } : {}),
+        };
       if (WHY[code] === "limit") {
         const windows = refusedWindows(
           runner,
@@ -742,6 +800,7 @@ export function openRunners(options: RunnersOptions) {
     };
 
   function learnSaved(saved: Refused) {
+    if (saved.toolUnavailable) return tools.learn(saved);
     if (saved.account) {
       const { key } = saved.account;
       if (!accounts.has(key)) return;
@@ -778,7 +837,8 @@ export function openRunners(options: RunnersOptions) {
   function learn(runner: Runner, answer: Answer, saved?: Refused) {
     if (answer.kind !== "refused") return;
     const why = WHY[answer.code];
-    if (why === "limit") learnSaved(saved ?? savedRefusal(runner)(answer));
+    if (answer.toolUnavailable || why === "limit")
+      learnSaved(saved ?? savedRefusal(runner)(answer));
     else if (why === "sign-in")
       skip(runner, why, answer.reason, answer.retryAtMs);
   }
@@ -816,17 +876,30 @@ export function openRunners(options: RunnersOptions) {
     /** When the account's weekly window resets, from its latest reading. */
     weeklyReset: (runner: Runner) =>
       isUnread(runner) ? undefined : budgets.weeklyReset(runner, clock.now()),
+    toolRetryAt: (runner: Runner) => tools.retryAt(runner.name),
+    toolHolds: () =>
+      tools.report(
+        new Set(
+          config.runners
+            .filter(({ weight }) => weight !== 0)
+            .map(({ name }) => name),
+        ),
+      ),
     canLaunch,
     accountWaiting,
+    spendCapped,
+    spendCapOn,
     skippedRunners,
     needsSkipCheck: () =>
       reported.size > 0 ||
       skips.size > 0 ||
+      tools.needsCheck() ||
       config.runners.some((runner) => reserveSkipFor(runner) !== undefined),
 
     /** Say of each runner whose time has come that it is back. The Hub offers
      * nothing to a host without one, so no offer would make it look. */
     lookAgain() {
+      tools.lookAgain();
       for (const runner of config.runners) canLaunch(runner);
     },
 
@@ -893,8 +966,11 @@ export type Runners = ReturnType<typeof openRunners>;
 export type AttemptRunners = Pick<
   Runners,
   | "isUsable"
+  | "toolRetryAt"
   | "canLaunch"
   | "accountWaiting"
+  | "spendCapped"
+  | "spendCapOn"
   | "capacityUntil"
   | "ready"
   | "learn"

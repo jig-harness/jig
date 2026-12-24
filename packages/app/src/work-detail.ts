@@ -44,9 +44,11 @@ import {
 } from "./record-presentation.ts";
 import { repoName } from "./repo.ts";
 import { hostHref, relayHref, type Route } from "./routes.ts";
+import { endedAtAddress, endedHref } from "./ended-filter.ts";
 import { outsideWorkHref, workGroupAtAddress } from "./work-groups.ts";
 import type { WorkActions } from "./work-actions.ts";
 import { type TimeFact, tick, timeFacts } from "./work-time.ts";
+import { WorkDiffSection } from "./work-diff.ts";
 import { WorkRoundsSection } from "./work-rounds-section.ts";
 
 import {
@@ -141,6 +143,23 @@ function elsewhere(
   return links;
 }
 
+/** What a follow-up wrote to the tracker, also when it then failed. */
+const trackerWrites = (
+  writes: NonNullable<ViewerRowUpdate["followupWrites"]>,
+) =>
+  h(
+    "div",
+    "followup-writes",
+    h("p", "muted reason", "The follow-up wrote to the tracker:"),
+    h(
+      "ul",
+      "",
+      ...writes.map(({ what, url }) =>
+        h("li", "", `${revealProse(what)} `, sourceLink(url, url)),
+      ),
+    ),
+  );
+
 function recordIntroduction(
   row: ViewerRowUpdate,
   route: Route,
@@ -172,6 +191,7 @@ function recordIntroduction(
     row.reason && reasonText(row.reason),
     row.attemptDecline &&
       h("p", "muted reason attempt-decline", revealProse(row.attemptDecline)),
+    row.followupWrites && trackerWrites(row.followupWrites),
     h(
       "p",
       "muted",
@@ -317,6 +337,7 @@ export class WorkDetail {
   readonly #actions: WorkActions;
   readonly #merge: MergeActions;
   readonly #rounds: WorkRoundsSection;
+  readonly #diff: WorkDiffSection;
   readonly #publication: PublicationReview;
   #show: Detail | undefined;
   #extra: { key: string; item?: Extra; message?: string } | undefined;
@@ -345,10 +366,12 @@ export class WorkDetail {
     this.#actions = actions;
     this.#merge = new MergeActions(viewer);
     this.#rounds = new WorkRoundsSection(viewer);
+    this.#diff = new WorkDiffSection(viewer);
     this.#publication = new PublicationReview(viewer);
     this.#body.tabIndex = -1;
     this.root.append(
       this.#body,
+      this.#diff.root,
       this.#publication.root,
       this.#rounds.root,
       this.#later,
@@ -474,6 +497,7 @@ export class WorkDetail {
     this.#actions.dispose();
     this.#merge.dispose();
     this.#rounds.dispose();
+    this.#diff.dispose();
     this.#publication.dispose();
   }
 
@@ -648,8 +672,10 @@ export class WorkDetail {
   #heading(): HTMLElement {
     const { section, workId, epicId } = this.#route;
     // These have an item open beside their list, and nothing to close.
-    const back =
-      section === "work" && workGroupAtAddress() === "outside"
+    const ended = section === "work" ? endedAtAddress() : undefined;
+    const back = ended
+      ? link("← These items", endedHref(ended), "detail-back")
+      : section === "work" && workGroupAtAddress() === "outside"
         ? link("← In progress outside Jig", outsideWorkHref(), "detail-back")
         : section === "work" || section === "merge"
           ? link(
@@ -777,6 +803,7 @@ export class WorkDetail {
           }
         : undefined,
     );
+    this.#diff.update(state, this.#route.section === "work" ? row : undefined);
     this.#rounds.update(
       state,
       row?.prNumber !== undefined ? row.workId : undefined,

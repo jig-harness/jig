@@ -33,6 +33,8 @@ const COMMANDS = [
   "take-back",
   "rollout",
   "model-performance",
+  "reviewer-health",
+  "releases",
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -98,9 +100,17 @@ const messages: Record<
 > = {
   joins: { takes: 0, message: () => ({ command: "joins" }) },
   hosts: { takes: 0, message: () => ({ command: "hosts" }) },
+  "reviewer-health": {
+    takes: 0,
+    message: () => ({ command: "reviewer-health" }),
+  },
   "model-performance": {
     takes: 0,
     message: () => ({ command: "model-performance" }),
+  },
+  releases: {
+    takes: 1,
+    message: (_values, [repository]) => ({ command: "releases", repository }),
   },
   approve: {
     takes: 1,
@@ -174,8 +184,8 @@ const messages: Record<
     }),
   },
   "bind-source": {
-    takes: [1, 2],
-    message(values, [verb = "", target]) {
+    takes: [1, 3],
+    message(values, [verb = "", target, repository]) {
       if ((verb === "list") !== (target === undefined))
         throw new Refusal(
           "invalid-configuration",
@@ -188,9 +198,16 @@ const messages: Record<
           undefined,
           "to-registry, and no other command, needs --registry-token with a token that may write to the registry",
         );
+      if (repository !== undefined && verb !== "bind")
+        throw new Refusal(
+          "invalid-configuration",
+          undefined,
+          "bind, and no other command, takes a repository after the team",
+        );
       return {
         command: `bind-source-${verb}`,
         target,
+        ...(repository === undefined ? {} : { repository }),
         withoutOutsideCheck: values["without-outside-check"],
       };
     },

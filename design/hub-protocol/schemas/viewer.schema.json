@@ -480,6 +480,9 @@
         "reviewRounds": {
           "$ref": "#/$defs/rowReviewRounds"
         },
+        "changeAreas": {
+          "$ref": "#/$defs/rowChangeAreas"
+        },
         "holds": {
           "type": "array",
           "items": {
@@ -507,10 +510,16 @@
           "minLength": 1,
           "maxLength": 256
         },
+        "pausedLane": {
+          "$ref": "common.schema.json#/$defs/weightedLane"
+        },
         "attemptDecline": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512
+        },
+        "followupWrites": {
+          "$ref": "#/$defs/followupWrites"
         },
         "checking": {
           "type": "boolean"
@@ -547,6 +556,9 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "parentIssueRef": {
+          "$ref": "common.schema.json#/$defs/issueDependencyRef"
         },
         "workflowState": {
           "$ref": "common.schema.json#/$defs/workflowState"
@@ -1722,6 +1734,53 @@
           },
           "additionalProperties": false
         },
+        "reviewersOmitted": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "reviewers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "repo",
+              "reviewer",
+              "waitingHeads",
+              "lastReportAtMs",
+              "silentSinceMs",
+              "recoveredAtMs"
+            ],
+            "properties": {
+              "repo": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "reviewer": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "waitingHeads": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "lastReportAtMs": {
+                "$ref": "common.schema.json#/$defs/nullableEpochMs"
+              },
+              "silentSinceMs": {
+                "$ref": "common.schema.json#/$defs/nullableEpochMs"
+              },
+              "recoveredAtMs": {
+                "$ref": "common.schema.json#/$defs/nullableEpochMs"
+              }
+            },
+            "additionalProperties": false
+          },
+          "maxItems": 64
+        },
         "escalatedEffects": {
           "type": "integer",
           "minimum": 0,
@@ -1945,6 +2004,15 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 64
+            },
+            "workFilters": {
+              "type": "array",
+              "items": {
+                "enum": ["endedOn"],
+                "type": "string"
+              },
+              "minItems": 1,
+              "maxItems": 8
             }
           },
           "additionalProperties": false
@@ -2288,6 +2356,20 @@
         "unclaimedOnly": {
           "type": "boolean"
         },
+        "endedOn": {
+          "type": "object",
+          "required": ["hostId", "outcome"],
+          "properties": {
+            "hostId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "outcome": {
+              "enum": ["completed", "failed", "aborted"],
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
         "issueKeys": {
           "type": "array",
           "items": {
@@ -2470,6 +2552,99 @@
       },
       "additionalProperties": false
     },
+    "rowAreaLines": {
+      "type": "object",
+      "required": ["area", "additions", "deletions", "highRisk"],
+      "properties": {
+        "area": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "additions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "deletions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "highRisk": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "rowChangeAreas": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "headSha",
+            "state",
+            "revision",
+            "areas",
+            "highRiskAdditions",
+            "highRiskDeletions"
+          ],
+          "properties": {
+            "headSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "state": {
+              "type": "string",
+              "const": "known"
+            },
+            "revision": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "areas": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/rowAreaLines"
+              },
+              "maxItems": 256
+            },
+            "highRiskAdditions": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "highRiskDeletions": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["headSha", "state", "reason"],
+          "properties": {
+            "headSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "state": {
+              "type": "string",
+              "const": "unknown"
+            },
+            "reason": {
+              "enum": [
+                "no-declaration",
+                "invalid-declaration",
+                "declaration-unread",
+                "files-unread"
+              ],
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
     "workHold": {
       "type": "object",
       "required": ["holdId", "kind", "placedBy"],
@@ -2493,6 +2668,28 @@
         }
       },
       "additionalProperties": false
+    },
+    "followupWrites": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["what", "url"],
+        "properties": {
+          "what": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 8
     },
     "workListSortSpec": {
       "type": "object",
@@ -2615,6 +2812,23 @@
             },
             "page": {
               "$ref": "common.schema.json#/$defs/pageInfo"
+            },
+            "endedAttempts": {
+              "type": "object",
+              "required": ["attempts", "items"],
+              "properties": {
+                "attempts": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "items": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "partial": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "additionalProperties": false
             },
             "groupCounts": {
               "type": "object",
@@ -3884,6 +4098,36 @@
               "additionalProperties": false
             }
           ]
+        },
+        "failedChecks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true
+        },
+        "unread": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "comparison",
+              "pull",
+              "checks",
+              "policy",
+              "threads",
+              "reviews",
+              "mergeability",
+              "branch-rules"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
         },
         "comparison": {
           "type": "object",

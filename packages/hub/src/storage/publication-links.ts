@@ -55,6 +55,9 @@ function pullIdOf(row: LinkRow): string | undefined {
  * its number. The same number may exist in several repositories. */
 export type PublicationLinks = ReadonlyMap<string, readonly Link[]>;
 
+/** The takeovers of the requested issues are sought by binding in each
+ * repository. Without statistics SQLite may instead build a temporary index
+ * over all records, reading every one of them, so the index is named. */
 export function* publicationLinks(
   readRows: WorkReadRows,
   workIds: readonly string[],
@@ -75,7 +78,7 @@ export function* publicationLinks(
       UNION ALL
       SELECT r.id,e.p,e.entity,e.family,e.revision,e.body
       FROM requested AS r CROSS JOIN partition_head AS h
-        CROSS JOIN event_record AS e
+        CROSS JOIN event_record AS e INDEXED BY by_binding
           ON e.p=h.p AND e.family='pull-takeover' AND e.binding=r.id
       WHERE r.kind='issue' AND h.p>='repo:' AND h.p<'repo;'
     ), taken AS (
@@ -91,9 +94,9 @@ export function* publicationLinks(
       SELECT e.work_id AS id,'issue' AS kind,e.effect_row
       FROM proven AS e WHERE e.work_id IN (SELECT id FROM requested WHERE kind='issue')
       UNION ALL
-      SELECT r.id,r.kind,e.effect_row
-      FROM proven AS e JOIN requested_pulls AS r ON r.number=e.number
-      WHERE ${opensPullInRepo(sql`r.forge`, sql`r.repo`)}
+      SELECT pull.id,pull.kind,e.effect_row
+      FROM proven AS e JOIN requested_pulls AS pull ON pull.number=e.number
+      WHERE ${opensPullInRepo(sql`pull.forge`, sql`pull.repo`)}
     ), opened AS (
       SELECT r.id AS requested_id,e.work_id,e.attempt_no,
         CASE WHEN r.kind='pull' THEN r.id END AS pull_id,${openedPullNumber} AS number,

@@ -12,6 +12,16 @@ import {
 } from "./facets.ts";
 import { eligibleWorkPage } from "./kept-work.ts";
 import { deviceNow } from "./wall-time.ts";
+import { endedSummary } from "./day-words.ts";
+import {
+  type EndedOn,
+  endedAtAddress,
+  endedEmpty,
+  leaveEndedAddress,
+  outcomeOf,
+  sameEnded,
+  slideAgain,
+} from "./ended-filter.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { type MergeStatus, mergeStatus } from "./merge-evidence.ts";
 import { candidate, Suggestions } from "./merge-order.ts";
@@ -119,6 +129,15 @@ export class WorkList {
   readonly #outside = button("In progress outside Jig");
   readonly #outsideBack = button("Back to Queue");
   #groupSupported: boolean | undefined;
+  /** The items of a figure of Last 24 hours, named by the address. */
+  #ended: EndedOn | undefined;
+  readonly #endedText = h("span", "work-ended-text");
+  readonly #endedChip = h(
+    "div",
+    "work-ended",
+    this.#endedText,
+    button("Show all work"),
+  );
   #groupCounts: ListPage["groupCounts"];
   #page: ListPage | undefined;
   #pageQuery: ListQuery | undefined;
@@ -128,6 +147,12 @@ export class WorkList {
   #state: LiveState;
   #askedAt = 0;
   #signal: AbortController | undefined;
+  readonly #slide = slideAgain(() => {
+    if (!this.#ended) return;
+    // A read in flight, or one that fails, leaves the next slide armed.
+    this.#slide(true);
+    if (!this.#signal) this.#request(true);
+  });
   #message: string | undefined;
   #selection: string | undefined;
   #default: string | undefined;
@@ -158,6 +183,11 @@ export class WorkList {
     this.#onPick = onPick;
     this.#onGroup = onGroup;
     if (section === "work") {
+      this.#ended = endedAtAddress();
+      this.#endedText.setAttribute("role", "status");
+      this.#endedChip
+        .querySelector("button")
+        ?.addEventListener("click", () => this.#leaveEnded());
       this.#group = workGroupAtAddress();
       rememberWorkGroup(this.#group, false);
       this.#groups = makeWorkGroups(
@@ -205,6 +235,7 @@ export class WorkList {
       "list-column",
       this.#facets.form,
       this.#groups?.root,
+      section === "work" && this.#endedChip,
       section === "work" && h("div", "work-outside", this.#outsideBack),
       this.#list,
       this.#navigation,
@@ -274,6 +305,7 @@ export class WorkList {
       !this.#signal &&
       onDemandReadDue(state, this.#askedAt) &&
       (this.#scope === "everyone" ||
+        this.#ended !== undefined ||
         this.#group === "outside" ||
         hasWorkSearch(filter) ||
         filter.includeRecentlyDone === true)
@@ -283,9 +315,23 @@ export class WorkList {
   restoreGroupFromAddress(): void {
     if (!this.#groups) return;
     const group = workGroupAtAddress();
+    const ended = endedAtAddress();
     rememberWorkGroup(group, false);
-    if (group === this.#group) return;
+    if (group === this.#group && sameEnded(ended, this.#ended)) return;
+    this.#ended = ended;
     this.#resetGroup(group);
+    // A read still in flight answers for the address before.
+    if (this.#signal) this.#request();
+  }
+
+  #leaveEnded(): void {
+    leaveEndedAddress();
+    this.#ended = undefined;
+    this.#selection = undefined;
+    this.#resetGroup(this.#group);
+    this.#request();
+    this.#onGroup?.();
+    this.#groups?.focus(this.#group);
   }
 
   #pickGroup(group: WorkGroup): void {
@@ -386,6 +432,13 @@ export class WorkList {
   dispose(): void {
     this.#facets.dispose();
     this.#cancelRead();
+    this.#slide(false);
+  }
+
+  /** Stop the read while the browser keeps this list and its filters. */
+  suspend(): void {
+    this.#needsRefresh ||= this.#signal !== undefined;
+    this.#cancelRead();
   }
 
   #cancelRead(): void {
@@ -419,9 +472,12 @@ export class WorkList {
       ? this.#query.filter
       : (({ hostIds: _hostIds, ...rest }) => rest)(this.#query.filter);
     const group =
-      this.#groups && this.#groupSupported !== false ? this.#group : undefined;
-    const filter: WorkListFilter =
-      this.#section === "merge" && !baseFilter.mergeReadiness
+      this.#groups && this.#groupSupported !== false && !this.#ended
+        ? this.#group
+        : undefined;
+    const filter: WorkListFilter = this.#ended
+      ? { endedOn: this.#ended }
+      : this.#section === "merge" && !baseFilter.mergeReadiness
         ? {
             ...baseFilter,
             mergeReadiness: [...queueReadiness],
@@ -533,6 +589,7 @@ export class WorkList {
     query: ListQuery,
     baseFilter: WorkListFilter,
   ): void {
+    this.#slide(!!this.#ended);
     // An answer to another question starts another order.
     if (this.#outdated) {
       this.#suggestions.forget();
@@ -597,7 +654,13 @@ export class WorkList {
   }
 
   #defaultPage(): boolean {
-    return this.#query === this.#start && this.#pages.index === 1;
+    return (
+      !this.#ended && this.#query === this.#start && this.#pages.index === 1
+    );
+  }
+
+  get #keepsClosed(): boolean {
+    return !!this.#ended || this.#query.filter.includeRecentlyDone === true;
   }
 
   #listedRow(result: ViewerRowUpdate, roster: Roster): ListedRow | undefined {
@@ -608,9 +671,9 @@ export class WorkList {
       ["done", "cancelled"].includes(result.workflowState ?? "");
     // The scoped list decides membership; the committed roster only supplies
     // the row whose evidence an action can use. A closed result outside the
-    // roster stays hidden until the query asks for recently done work.
-    if (!current && recentlyClosed && !this.#query.filter.includeRecentlyDone)
-      return undefined;
+    // roster stays hidden until the query asks for recently done work; a
+    // figure's items are those that ended, so it keeps them.
+    if (!current && recentlyClosed && !this.#keepsClosed) return undefined;
     const row =
       this.#section === "work" || this.#page?.readPosition
         ? result
@@ -725,6 +788,8 @@ export class WorkList {
   #emptyMessage(): string {
     if (this.#message) return this.#message;
     if (this.#signal) return "Loading work…";
+    const ended = this.#ended && endedEmpty(this.#page);
+    if (ended) return ended;
     const plain = this.#section === "work" && this.#page && this.#defaultPage();
     if (this.#groupSupported && plain) return emptyGroup[this.#group];
     if (this.#listed || plain) return "No open work in your repositories.";
@@ -809,7 +874,8 @@ export class WorkList {
         hosts,
         selected: this.#selected,
         repoIcons: this.#state.view?.repoIcons,
-        outside: this.#group === "outside",
+        outside: !this.#ended && this.#group === "outside",
+        ended: this.#ended,
       };
       const table = h(
         "ul",
@@ -853,7 +919,21 @@ export class WorkList {
     const outsideText = `In progress outside Jig (${outside?.toLocaleString() ?? "0"})`;
     if (this.#outside.textContent !== outsideText)
       this.#outside.textContent = outsideText;
-    this.#outsideBack.hidden = this.#group !== "outside";
+    this.#outsideBack.hidden = !!this.#ended || this.#group !== "outside";
+  }
+
+  /** Which figure the list shows, its counts once read, and the way back. */
+  #renderEnded(hosts: readonly { hostId: string; displayName: string }[]) {
+    const ended = this.#ended;
+    this.#endedChip.hidden = !ended;
+    if (!ended) return;
+    const machine =
+      hosts.find(({ hostId }) => hostId === ended.hostId)?.displayName ??
+      "a machine";
+    const counted = this.#signal ? undefined : this.#page?.endedAttempts;
+    const text = endedSummary(outcomeOf(ended), machine, counted);
+    if (this.#endedText.textContent !== text)
+      this.#endedText.textContent = text;
   }
 
   #render(): void {
@@ -866,11 +946,12 @@ export class WorkList {
       state,
     );
     const availableHosts = visibleHosts(state);
-    this.#facets.form.hidden = this.#listed;
+    this.#facets.form.hidden = this.#listed || !!this.#ended;
+    this.#renderEnded(availableHosts);
     this.#groups?.update(
       this.#group,
       this.#offlineWork ? this.#savedPage?.page.groupCounts : this.#groupCounts,
-      this.#listed || this.#groupSupported === false,
+      this.#listed || this.#groupSupported === false || !!this.#ended,
       this.#scope,
       this.#identified,
       (live && this.#groupSupported === true) || !!state.keptWork,

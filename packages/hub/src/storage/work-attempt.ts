@@ -1,11 +1,22 @@
 // Scope: the newest attempt of a Work row and what its host reported of it.
 import {
+  distinctWrites,
+  type FollowupWrite,
+  leadingWrites,
+} from "@jig/protocol/followup-writes";
+import { lacks } from "./item-facts.ts";
+import {
   publicationRefusals,
   UNKNOWN_PUBLICATION_REFUSAL,
 } from "@jig/protocol/publication-preview";
 import { sql } from "drizzle-orm/sql";
 import { ATTEMPT_CONTACT } from "./attempt-contact.ts";
-import { first, type Queries, storedInteger } from "./connection.ts";
+import {
+  first,
+  HubStorageError,
+  type Queries,
+  storedInteger,
+} from "./connection.ts";
 import {
   type AgentRun,
   agentRunOf,
@@ -13,6 +24,8 @@ import {
   publicationOf,
 } from "./publication.ts";
 import { ASKED, openQuestion, type StoredQuestion } from "./questions.ts";
+import { parseStoredJson } from "./records.ts";
+import { RELEASED_BEFORE_START } from "./unstarted.ts";
 
 export interface WorkAttempt {
   readonly number: number;
@@ -27,11 +40,16 @@ export interface WorkAttempt {
   readonly executionPlace?: string;
   readonly runnerChoice?: string;
   readonly refusal?: string;
+  /** Released before its agent started: no work was done. */
+  readonly releasedBeforeStart?: true;
   /** The decline the host reported for a failed attempt. */
   readonly attemptDecline?: string | null;
   /** Safe catalog refusal message from a Hub refusal hold (visible to any repository viewer). */
   readonly publicationRefusal?: string;
   readonly followupSummary?: string;
+  /** What the follow-ups of this pull request that this attempt's host ran
+   * wrote to the tracker. */
+  readonly followupWrites?: readonly FollowupWrite[];
   /** What it asked a person, while the answer is awaited. */
   readonly question?: {
     readonly occurrenceId: string;
@@ -51,7 +69,47 @@ export function refusalMessage(code: string | null): string {
   return UNKNOWN_PUBLICATION_REFUSAL;
 }
 
-export function newestAttempt(
+const unstartedField = (unstarted: bigint) =>
+  unstarted === 1n ? { releasedBeforeStart: true as const } : {};
+
+function writesField(stored: string | null) {
+  const lines = parseStoredJson(stored ?? "[]");
+  if (!Array.isArray(lines) || !lines.length) return {};
+  const followupWrites = distinctWrites(leadingWrites(lines.join("\n")));
+  return followupWrites.length ? { followupWrites } : {};
+}
+
+/** The newest attempt's grant time for each requested work ID, in input order.
+ * The primary key supplies each lookup and the times cross as one compact row. */
+export function latestGrantTimes(db: Queries, workIds: readonly string[]) {
+  const row = first<{ times: string }>(
+    db,
+    sql`SELECT json_group_array((SELECT granted_ms FROM attempt
+        WHERE p='work' AND work_id=requested.value
+        ORDER BY attempt_no DESC LIMIT 1) ORDER BY requested.key) AS times
+      FROM json_each(${JSON.stringify(workIds)}) AS requested`,
+  );
+  const times = parseStoredJson(row?.times);
+  if (
+    !Array.isArray(times) ||
+    !times.every(
+      (time): time is number | null =>
+        time === null || typeof time === "number",
+    )
+  )
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid stored attempt times",
+    );
+  return times;
+}
+
+export const newestAttempt = (db: Queries, workId: string, nowMs: number) =>
+  lacks(db, workId, "attempt")
+    ? undefined
+    : readNewestAttempt(db, workId, nowMs);
+
+function readNewestAttempt(
   db: Queries,
   workId: string,
   nowMs: number,
@@ -73,6 +131,8 @@ export function newestAttempt(
     host_refusal: string | null;
     attempt_decline: string | null;
     followup_summary: string | null;
+    followup_writes: string | null;
+    unstarted: bigint;
   }>(
     db,
     sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal,proposal,
@@ -99,6 +159,10 @@ export function newestAttempt(
           json_extract(a.proposal,'$.questionRefusal'),json_extract(a.proposal,'$.workerRefusal')) AS host_refusal,
         json_extract(a.proposal,'$.attemptDecline') AS attempt_decline,
         json_extract(a.proposal,'$.followupSummary') AS followup_summary,
+        (SELECT json_group_array(json_extract(w.proposal,'$.followupWrites') ORDER BY w.attempt_no)
+          FROM attempt AS w WHERE w.p=a.p AND w.work_id=a.work_id AND w.host_id=a.host_id
+            AND json_extract(w.proposal,'$.followupWrites') IS NOT NULL) AS followup_writes,
+        ${RELEASED_BEFORE_START} AS unstarted,
         (SELECT c.request_id FROM control_request AS c
           WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
           AND c.request_id LIKE 'refused:%'
@@ -153,11 +217,13 @@ export function newestAttempt(
       ...(executionPlace ? { executionPlace } : {}),
       ...(row.runner_choice == null ? {} : { runnerChoice: row.runner_choice }),
       ...(refusal ? { refusal } : {}),
+      ...unstartedField(row.unstarted),
       attemptDecline: row.attempt_decline,
       ...refusalHold,
       ...(row.followup_summary
         ? { followupSummary: row.followup_summary }
         : {}),
+      ...writesField(row.followup_writes),
       ...(question ? { question } : {}),
       ...(agentRun ? { agentRun } : {}),
       ...(publication ? { publication } : {}),

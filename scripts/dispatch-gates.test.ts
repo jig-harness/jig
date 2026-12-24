@@ -21,6 +21,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
@@ -82,9 +83,27 @@ const WARM_KILL_GRACE_MS = CLEANUP_BUDGET_MS + 5_000;
 const ORPHAN_BUDGET_MS = 10_000;
 
 const scratchDirs: string[] = [];
-afterAll(() => {
-  for (const dir of scratchDirs) rmSync(dir, { recursive: true, force: true });
+// Copies tests are done with go while later tests run: the teardown, bound by
+// the hook deadline, removes only what the last tests read and awaits the rest.
+const removals: Promise<void>[] = [];
+afterAll(async () => {
+  // All settle before a failure is thrown: the scope release races none.
+  const results = await Promise.allSettled([
+    ...scratchDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+    ...removals,
+  ]);
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed?.status === "rejected") throw failed.reason;
 });
+
+/** Starts removing `dir`, a scratch directory no test reads again. */
+function removeInBackground(dir: string): void {
+  const index = scratchDirs.indexOf(dir);
+  if (index !== -1) scratchDirs.splice(index, 1);
+  const removal = rm(dir, { recursive: true, force: true });
+  removal.catch(() => undefined); // The teardown reports it.
+  removals.push(removal);
+}
 
 function writeFixture(root: string, path: string, text: string): void {
   const file = join(root, path);
@@ -732,7 +751,8 @@ describe.skipIf(
         join(ws, "tools/quality/ratchet.jsonc"),
       );
       mkdirSync(join(ws, "scripts"), { recursive: true });
-      cpSync(join(repoRoot, "scripts/audit.ts"), join(ws, "scripts/audit.ts"));
+      for (const script of ["audit.ts", "generate-protocol.ts"])
+        cpSync(join(repoRoot, "scripts", script), join(ws, "scripts", script));
       symlinkSync(join(repoRoot, "modules"), join(ws, "modules"), "dir");
       writeFileSync(
         join(ws, ".git/info/exclude"),
@@ -757,7 +777,11 @@ describe.skipIf(
       deadline: "package runner's",
       budgetMs: 60_000,
       commandMs: 8_000,
-      reports: ["turbo did not finish within its time limit", STALL_MARK],
+      reports: [
+        "Error: warm scratch packages: expected exit 0, got 2\n",
+        "turbo did not finish within its time limit",
+        STALL_MARK,
+      ],
     },
     {
       deadline: "outer",
@@ -772,6 +796,14 @@ describe.skipIf(
       scratchDirs.push(copy.scratch);
       const pids = join(copy.scratch, "pids");
       writeFixture(copy.ws, "tools/packages/task.ts", stalledTask(pids));
+      // Start the stall as the protocol's generate task. Running the real
+      // generator first can spend the deadline before the stall begins.
+      const protocolManifest = join(copy.ws, "packages/protocol/package.json");
+      const protocol = JSON.parse(readFileSync(protocolManifest, "utf8")) as {
+        scripts: { generate: string };
+      };
+      protocol.scripts.generate = "bun ../../tools/packages/task.ts generate";
+      writeFileSync(protocolManifest, JSON.stringify(protocol));
       commitAll(copy.ws, "stall every package task");
 
       const failure = await warmPackages(copy.ws, budgetMs, {
@@ -781,22 +813,40 @@ describe.skipIf(
         () => "the warm-up passed",
         (error: unknown) => String(error),
       );
+      if (!existsSync(pids))
+        throw new Error(`Stalled task recorded no PIDs.\n${failure}`);
+      // The helper reaps the remaining pipe holders before reporting this.
+      expect(failure).not.toContain(
+        "output streams stayed open past drain grace",
+      );
       for (const report of reports) expect(failure).toContain(report);
 
-      const started = readFileSync(pids, "utf8").trim().split(/\s+/);
-      expect(started.length).toBeGreaterThanOrEqual(2);
+      const started = readFileSync(pids, "utf8")
+        .trim()
+        .split("\n")
+        .flatMap((record) => {
+          const pair = record.split(/\s+/).map(Number);
+          expect(pair).toHaveLength(2);
+          expect(
+            pair.every((pid) => Number.isSafeInteger(pid) && pid > 0),
+          ).toBe(true);
+          expect(new Set(pair).size).toBe(2);
+          return pair;
+        });
       const deadline = performance.now() + 5_000;
       let running = started;
       while (running.length > 0 && performance.now() < deadline) {
         const live = await Promise.all(
-          running.map(async (pid) => (await identityOf(Number(pid))) !== null),
+          running.map(async (pid) => (await identityOf(pid)) !== null),
         );
         running = running.filter((_, i) => live[i]);
         if (running.length > 0) await Bun.sleep(50);
       }
       expect(running).toEqual([]);
+      removeInBackground(copy.scratch);
     },
-    60_000,
+    // Let fixture setup, the longest watchdog and its cleanup all finish.
+    120_000,
   );
 
   test("dispatched run on a package change runs the package gate and fails on a dropped replay obligation in under 5 s", async () => {

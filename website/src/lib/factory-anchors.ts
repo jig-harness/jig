@@ -1,76 +1,104 @@
 /**
  * Where an earlier factory address lands now.
  *
- * Links into the factory exist outside this site (bookmarks, other
- * documents), so every anchor a factory page had and no longer renders, and
- * every page that was renamed, forwards to the page and anchor that hold the
- * same part now. The sets are closed: they are the anchors and pages the
- * earlier layouts had, which no longer change.
+ * Links into these pages exist outside this site (bookmarks, other
+ * documents), so every page that was folded into another forwards to the page
+ * that holds its subject, and so does every anchor the overview had. The
+ * sets are closed: they are the pages and anchors the earlier layouts had,
+ * which no longer change.
  */
 
-/** A factory page by its path under `/factory/` (`""` is the overview), and an anchor on it. */
-export interface Forward {
-  page: string;
-  anchor: string;
+/** FACTORY.md in full, under Docs: the exact rules behind the visitor pages. */
+export const REFERENCE = "/docs/how-it-works/";
+
+const DESIGN = `${REFERENCE}#deciding-what-to-build`;
+const STANDS_ON = `${REFERENCE}#what-it-stands-on`;
+const PROVIDES = `${REFERENCE}#what-jig-provides-to-build-it`;
+const LEARNING = `${REFERENCE}#the-loop-that-sharpens-it`;
+const STATIONS = "/factory/line/";
+
+/** Where a station is explained, by its id in FACTORY.md: the line's on their
+    page, the design stages in the reference. */
+export const stationHref = (id: string): string =>
+  id.startsWith("b") && id !== "band" ? `${STATIONS}#station-${id}` : DESIGN;
+
+/** The design stages' anchors, `station-a1` to `station-a5`, and their band. */
+const DESIGN_STAGES = ["a1", "a2", "a3", "a4", "a5", "band"];
+
+export interface MovedPage {
+  /** What the page was called. */
+  title: string;
+  /** Where its subject is now, and the name of that place. */
+  to: string;
+  name: string;
+  /** The page's own anchors that land elsewhere than `to`. An anchor that is
+      not named here is dropped. */
+  anchors: Readonly<Record<string, string>>;
 }
 
-/**
- * The overview's anchors that moved, by the factory page that renders each
- * now: the single page's sections that became pages of their own, and the
- * anchors the line's renaming moved.
- */
-const MOVED: Readonly<Record<string, readonly string[]>> = {
-  scaffolding: [
-    "scaffolding",
-    "scaffolding-many",
-    "provides",
-    "fitted",
-    "trk-cap",
-  ],
-  design: ["design"],
-  "learning-loop": ["flywheel"],
+/** The pages that lost their address under /factory/, by their old name. */
+export const MOVED_PAGES: Readonly<Record<string, MovedPage>> = {
+  execution: {
+    title: "The line",
+    to: STATIONS,
+    name: "The line",
+    anchors: {
+      execution: `${STATIONS}#line`,
+      line: `${STATIONS}#line`,
+      prloop: `${STATIONS}#before-the-merge`,
+      ...Object.fromEntries(
+        ["b1", "b2", "b3", "b4", "b5", "b6", "b7"].flatMap((id) => [
+          [`line-${id}`, `${STATIONS}#station-${id}`],
+          [`station-${id}`, `${STATIONS}#station-${id}`],
+        ]),
+      ),
+    },
+  },
+  design: {
+    title: "Deciding what to build",
+    to: DESIGN,
+    name: "Deciding what to build, in the reference",
+    anchors: {},
+  },
+  scaffolding: {
+    title: "What it stands on",
+    to: STANDS_ON,
+    name: "What it stands on, in the reference",
+    anchors: { provides: PROVIDES, fitted: PROVIDES, "trk-cap": PROVIDES },
+  },
+  "learning-loop": {
+    title: "The loop that sharpens it",
+    to: LEARNING,
+    name: "The loop that sharpens it, in the reference",
+    anchors: {},
+  },
 };
 
-/** Moved anchors that also changed their name: the old id, and where it lands. */
-const RENAMED: Readonly<Record<string, Forward>> = {
-  execution: { page: "line", anchor: "line" },
-  "execution-level": { page: "", anchor: "line-level" },
-};
-
-/** A scaffolding job's row anchor, `job-<id>`, which moved with the scaffolding section. */
-const MOVED_JOB_PAGE = "scaffolding";
-
-/**
- * Every moved anchor of the overview and where it is now. `jobIds` are the
- * scaffolding jobs, whose rows carry `job-<id>`. Built without a prototype,
- * so a fragment such as `#constructor` names nothing.
- */
-export function movedFactoryAnchors(
-  jobIds: readonly string[],
-): Record<string, Forward> {
-  const moved: Record<string, Forward> = Object.create(null);
-  for (const [page, ids] of Object.entries(MOVED)) {
-    for (const id of ids) moved[id] = { page, anchor: id };
-  }
-  for (const id of jobIds)
-    moved[`job-${id}`] = { page: MOVED_JOB_PAGE, anchor: `job-${id}` };
-  for (const [id, to] of Object.entries(RENAMED)) moved[id] = to;
-  return moved;
-}
-
-/**
- * Factory pages that were renamed: the old page, the page it is now, and the
- * old page's anchors that the new page renders under another name. Every
- * other anchor of the old page keeps its name on the new one.
- */
-export const RENAMED_PAGES: Readonly<
-  Record<string, { to: string; anchors: Readonly<Record<string, string>> }>
-> = {
-  execution: { to: "line", anchors: { execution: "line" } },
-};
-
-/** The address a forward goes to: `/factory/line/#line`. */
-export function forwardHref(to: Forward): string {
-  const page = to.page ? `${to.page}/` : "";
-  return `/factory/${page}#${encodeURIComponent(to.anchor)}`;
-}
+/** Every anchor the overview had, and the address that holds it now. Built
+    without a prototype, so a fragment such as `#constructor` names nothing. */
+export const MOVED_ANCHORS: Readonly<Record<string, string>> = Object.assign(
+  Object.create(null),
+  {
+    ...Object.fromEntries(Object.entries(MOVED_PAGES.execution?.anchors ?? {})),
+    "execution-level": `${STATIONS}#line`,
+    "line-level": `${STATIONS}#line`,
+    design: DESIGN,
+    "design-level": DESIGN,
+    ...Object.fromEntries(DESIGN_STAGES.map((id) => [`station-${id}`, DESIGN])),
+    levels: DESIGN,
+    "fx-cap": DESIGN,
+    "mx-cap": `${STATIONS}#line`,
+    scaffolding: STANDS_ON,
+    "scaffolding-many": STANDS_ON,
+    "job-context": STANDS_ON,
+    "job-verification": STANDS_ON,
+    "job-knowledge": STANDS_ON,
+    provides: PROVIDES,
+    fitted: PROVIDES,
+    "trk-cap": PROVIDES,
+    flywheel: LEARNING,
+    learning: LEARNING,
+    person: `${REFERENCE}#what-stays-with-a-person`,
+    platform: `${REFERENCE}#what-the-platform-supplies`,
+  },
+);

@@ -27,6 +27,7 @@ export {
   type LeftOpen,
 } from "./source-give-back.ts";
 export {
+  type ConfiguredRepository,
   type Decision,
   HubStorageError,
   type HubStorageErrorCode,
@@ -48,9 +49,9 @@ export type {
 } from "./source.ts";
 export * from "./source-model.ts";
 export { inventoryTarget } from "./inventory.ts";
+export type { OwnerLease } from "./owner-leases.ts";
 export type {
   ExclusiveTarget,
-  OwnerLease,
   WorkClaim,
   WorkControl,
   WorkOffer,
@@ -77,7 +78,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...pullReadinessOperations(db),
     ...inventoryOperations(db, mutate),
     ...hostOperations(mutate),
-    ...workOperations(db, mutate),
+    ...workOperations(db, mutate, undefined, config),
     breakerRecord,
     decideBreaker,
     grantOutbound,
@@ -89,7 +90,8 @@ export function openHubStorage(config: ListenerStorageConfig) {
 
 export type HubStorage = ReturnType<typeof openHubStorage>;
 
-export { type HubRecoveryOptions, rehearseRecovery } from "./recover.ts";
+export type { HubRecoveryOptions } from "./recover.ts";
+export { rehearseRecovery } from "./rehearsal.ts";
 export { recoverHubStorage, type RecoveredHubStorage } from "./recovered.ts";
 export type {
   ConnectorOutcome,
@@ -107,6 +109,10 @@ export type {
   OfferTerms,
   PickupRecord,
 } from "./offers.ts";
+export type {
+  InboxMessageTerms,
+  StoredInboxMessage,
+} from "./inbox-messages.ts";
 export type {
   OwnerPriorities,
   OwnerPrioritiesTerms,

@@ -3,6 +3,8 @@
 // Reads directly from the Hub's measurement store under the viewer's current
 // grant, preserving measured (including zero), absent, withheld, and withdrawn
 // states so unread rounds stay gaps and narrowed grants withhold at once.
+import { measurementReader } from "../adapters/viewer/measurement-reader.ts";
+import { repositoriesWith } from "../core/viewer/access.ts";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { WorkRoundsRequest } from "@jig/protocol/work-rounds";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
@@ -16,8 +18,12 @@ import type {
   MeasurementReader,
   RecoveredHubStorage,
 } from "../storage/index.ts";
-import { viewerSubject } from "../storage/viewers.ts";
+import { repoPartition } from "../storage/records.ts";
 import { checkAuthority } from "./recovery-authority.ts";
+
+export type SnapshotRoundRow = ViewerRowUpdate & {
+  readonly roundsVisibility?: string;
+};
 
 export interface WorkRoundsOptions {
   readonly hub: Pick<RecoveredHubStorage, "ready" | "workRounds">;
@@ -31,14 +37,18 @@ function readerOf(
   access: ViewerAccess,
   repositories: readonly BoundRepository[],
 ): MeasurementReader {
-  const allowed = new Set(access.repositories.map((r) => r.toLowerCase()));
-  return {
-    subject: viewerSubject(access.principalId),
-    grantRevision: access.grantRevision,
-    repositories: repositories.filter((repo) =>
-      allowed.has(repo.repoId.toLowerCase()),
-    ),
-  };
+  return measurementReader(access, readable(access, repositories));
+}
+
+/** The bound repositories whose work the viewer may read. */
+function readable(
+  access: ViewerAccess,
+  repositories: readonly BoundRepository[],
+) {
+  const allowed = new Set(
+    repositoriesWith(access, "work.read").map((name) => name.toLowerCase()),
+  );
+  return repositories.filter(({ repoId }) => allowed.has(repoId.toLowerCase()));
 }
 
 /** The same rows with the review rounds of their pull requests, read once for
@@ -49,16 +59,29 @@ export function withReviewRounds(
   repositories: readonly BoundRepository[],
   access: ViewerAccess,
   rows: readonly ViewerRowUpdate[],
-): ViewerRowUpdate[] {
+  forSnapshot = false,
+): SnapshotRoundRow[] {
   const names = new Map(
     repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
   );
+  const roundRepos = readable(access, repositories);
+  const isRoundPull = (workId: string, repoId: string) => {
+    const [, forge = "", id = ""] = workId.split(":");
+    return roundRepos.some(
+      (repo) =>
+        repo.repositoryId === id &&
+        repo.repoId === repoId &&
+        (!repo.workPartition ||
+          repo.workPartition === repoPartition(forge, id)),
+    );
+  };
   const found = hub.rowRounds(
     readerOf(access, repositories),
     rows
-      .filter(
-        ({ workId, linkedPulls }) =>
-          workId.startsWith("pull:") || linkedPulls?.length,
+      .filter(({ workId, repoId, linkedPulls }) =>
+        workId.startsWith("pull:")
+          ? isRoundPull(workId, repoId)
+          : Boolean(linkedPulls?.length),
       )
       .map(({ workId }) => workId),
   );
@@ -68,6 +91,7 @@ export function withReviewRounds(
     const {
       repositoryId,
       prNumber,
+      visibility,
       newComments,
       openComments,
       isPartial,
@@ -82,6 +106,7 @@ export function withReviewRounds(
     return isNamed
       ? {
           ...row,
+          ...(forSnapshot ? { roundsVisibility: visibility } : {}),
           reviewRounds: {
             ...facts,
             newComments: [...newComments],
@@ -91,6 +116,28 @@ export function withReviewRounds(
         }
       : row;
   });
+}
+
+/** Match the authorization of each copied series under the renewed grant. */
+export function snapshotRoundsStillVisible(
+  hub: Pick<RecoveredHubStorage, "rowRoundsVisibility">,
+  repositories: readonly BoundRepository[],
+  access: ViewerAccess,
+  rows: readonly SnapshotRoundRow[],
+): boolean {
+  const measured = rows.filter(
+    ({ reviewRounds }) => reviewRounds !== undefined,
+  );
+  if (measured.length === 0) return true;
+  const visibility = hub.rowRoundsVisibility(
+    readerOf(access, repositories),
+    measured.map(({ workId }) => workId),
+  );
+  return measured.every(
+    ({ workId, roundsVisibility }) =>
+      roundsVisibility !== undefined &&
+      visibility.get(workId) === roundsVisibility,
+  );
 }
 
 export function workRoundsHandler({

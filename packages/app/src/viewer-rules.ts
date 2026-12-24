@@ -6,7 +6,7 @@ import type {
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
 import type { KeptWork } from "./kept-work.ts";
-import { ViewerError } from "./protocol.ts";
+import { SNAPSHOT_TIMEOUT_MS, ViewerError } from "./protocol.ts";
 import type { CommittedView } from "./viewer-state.ts";
 
 type Authority = ViewerHelloReply["payload"];
@@ -20,6 +20,9 @@ export type Phase =
 export interface LiveState {
   readonly authority: Authority | undefined;
   readonly view: CommittedView | undefined;
+  /** Rows are here and not shown: the Hub has not yet confirmed that they are
+   * for whoever is signed in now. */
+  readonly withheld?: boolean;
   /** The rows are the ones this device kept, and the Hub has not yet said
    * what changed since. */
   readonly kept?: boolean;
@@ -34,7 +37,7 @@ export interface LiveState {
   readonly current: boolean;
   readonly phase: Phase;
   readonly problem: string | undefined;
-  /** Privacy-safe failure detail retained for operators, not the status text. */
+  /** Privacy-safe failure detail shown beside the status for operators. */
   readonly diagnostic: string | undefined;
   readonly now: number;
   readonly scopeEpoch: number;
@@ -66,6 +69,42 @@ export type ScopeStamp = Partial<
     "serverTimeMs" | "grantRevision" | "grantExpiresAtMs" | "scopeDigest"
   >
 >;
+/** The grant's end after a reply, or why the reply belongs to no current grant.
+ * A reply about a token carries no grant of its own. */
+export function stampedGrantUntil(
+  stamp: ScopeStamp,
+  authority: Authority | undefined,
+  grantUntil: number,
+): number {
+  const revision = stamp.grantRevision ?? authority?.grantRevision;
+  if (
+    !authority ||
+    revision === undefined ||
+    revision < authority.grantRevision
+  )
+    throw new ViewerError("superseded");
+  if (
+    revision !== authority.grantRevision ||
+    (stamp.scopeDigest !== undefined &&
+      stamp.scopeDigest !== authority.scopeDigest)
+  ) {
+    throw new ViewerError("grant-changed");
+  }
+  return Math.min(grantUntil, stamp.grantExpiresAtMs ?? grantUntil);
+}
+/** Whether the rows, Inbox, Health or icons differ from what is shown. */
+export function viewChanged(
+  view: CommittedView,
+  shown: CommittedView | undefined,
+): boolean {
+  return (
+    !shown ||
+    view.rows !== shown.rows ||
+    view.inbox !== shown.inbox ||
+    view.health !== shown.health ||
+    view.repoIcons !== shown.repoIcons
+  );
+}
 /** Pages one fresh Inbox read may take before the question counts as unread. */
 export const INBOX_PAGES_MAX = 10;
 // Health carries no rows, so a longer health snapshot is a fault in the reply.
@@ -130,13 +169,37 @@ export interface SnapshotLoad {
   readonly resumable: boolean;
   /** Rows asked of each page, halved for a link that cannot carry them. */
   size: number;
+  /** The most rows growth asks for: full size, or less below a page that was
+   * too large for the link's byte limit or missed its deadline right after
+   * growth. */
+  cap: number;
+  /** Whether `size` was reached by growth on the previous answered page. */
+  grew: boolean;
   /** Refusals in a row that the load waited out. */
   waits: number;
 }
 
+/** The most rows the contract lets one snapshot page carry. The Hub counts
+ * requests per person and minute, so small pages would spend that count on a
+ * few page loads of a long history. */
+const SNAPSHOT_ROWS = 200;
+
 /** The fewest rows that a slow first page is asked for with. Every later page
  * is as small, so fewer would turn one slow answer into hundreds of requests. */
 const FIRST_ROWS_MIN = 50;
+
+/** A page that answered within this share of its deadline leaves the link
+ * room for more rows; a slower one is not asked for more. */
+const WELL_WITHIN_SHARE = 4;
+
+/** The page sizes a load starts with. */
+export function fullPages(): Pick<SnapshotLoad, "size" | "cap" | "grew"> {
+  return {
+    size: SNAPSHOT_ROWS,
+    cap: SNAPSHOT_ROWS,
+    grew: false,
+  };
+}
 
 /** What a failed snapshot page asks of its load, if anything but its end. */
 export function pageFailure(
@@ -155,6 +218,36 @@ export function pageFailure(
   if (tooMuch) return size > least ? "smaller" : undefined;
   const busy = error instanceof ViewerError && busyText.has(error.code);
   return busy && resumable && cursor !== undefined ? "wait" : undefined;
+}
+
+/** Halves a page that was too large or too slow. A page over the link's byte
+ * limit, or a page that missed its deadline at a size reached by growth, also
+ * lowers the load's cap so growth does not swing back to a size that fails.
+ * Timeouts at the start size or halved sizes leave the cap alone so a load
+ * recovers to full-size pages after a stall. */
+export function pageSmaller(load: SnapshotLoad, error: unknown): void {
+  const tooLarge =
+    error instanceof ViewerError && error.code === "payload-too-large";
+  if (tooLarge || load.grew)
+    load.cap = Math.min(
+      load.cap,
+      load.size - Math.max(1, Math.floor(load.size / 4)),
+    );
+  load.size = Math.floor(load.size / 2);
+  load.grew = false;
+}
+
+/** Grows a page that answered well within its deadline. Doubling reaches
+ * full-size pages quickly once a link has recovered, and the cap keeps growth
+ * below a size that failed for the byte limit or timed out after growth. */
+export function pageAnswered(load: SnapshotLoad, tookMs: number): void {
+  load.grew = false;
+  if (tookMs > SNAPSHOT_TIMEOUT_MS / WELL_WITHIN_SHARE) return;
+  const next = Math.min(load.cap, load.size * 2);
+  if (next > load.size) {
+    load.size = next;
+    load.grew = true;
+  }
 }
 
 export const noInbox: CommittedView["inbox"] = new Map();

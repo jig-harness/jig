@@ -1,7 +1,9 @@
 // Scope: what the Hub lets one repair round do: exactly the push and the
 // replies it was offered for, once each, and nothing of another pull request.
 import { strict as assert } from "node:assert";
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { drizzle } from "drizzle-orm/bun-sqlite";
 import {
   createHarness,
   uniqueRequestId,
@@ -22,7 +24,9 @@ import {
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import { hostChoice } from "../../packages/hub/src/program/host-choice.ts";
 import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
+import { currentRoundComparison } from "../../packages/hub/src/storage/publication-round.ts";
 import { SOURCE_INELIGIBLE_COOLDOWN_MS } from "../../packages/hub/src/storage/repo-hold-labels.ts";
+import type { PublicationPreview } from "../../packages/protocol/src/contract/entry.ts";
 import type {
   ViewerBatchReply,
   ViewerSnapshotReply,
@@ -60,6 +64,7 @@ import {
   WRITERS,
   review,
   checked,
+  readAtHead,
   type Author,
   openingEffects,
   pullOnHub,
@@ -92,6 +97,12 @@ const moved = (expectedHeadSha: string | null) =>
       patchDigest: PATCH,
     },
   }) as const;
+const conflicting = { mergeable: "CONFLICTING" };
+const laterBase = {
+  ...conflicting,
+  baseRef: { target: { oid: "9".repeat(40), file: null } },
+  updatedAt: "2026-12-16T11:30:00Z",
+};
 
 test("Work counts only started repair rounds on a pull request the Hub opened", async () => {
   await using on = await pullOnHub();
@@ -325,16 +336,6 @@ test("a round needs a read after the one that the round before began from", asyn
   expect(on.due()).toEqual([ROUND]);
 });
 
-const readAtHead = (head: string) => ({
-  headRefOid: head,
-  headRef: {
-    target: {
-      oid: head,
-      statusCheckRollup: checked("FAILURE").headRef.target.statusCheckRollup,
-    },
-  },
-});
-
 async function releaseBeforeStart(
   on: Awaited<ReturnType<typeof pullOnHub>>,
   reason: string,
@@ -399,6 +400,17 @@ test("rounds released before their agent started reach a person once three come 
   await releaseBeforeStart(on, "refused-before-launch");
   await on.read({ "thread-1": 1 }, readAtHead(head));
   expect(on.due()).toEqual([]);
+});
+
+test("rounds that their agent's account had no budget for never count", async () => {
+  await using on = await pullOnHub();
+  const head = "b".repeat(40);
+  await on.read({ "thread-1": 1 }, readAtHead(head));
+  for (let tries = 0; tries < 4; tries++) {
+    await releaseBeforeStart(on, "runner-budget-exhausted");
+    await on.read({ "thread-1": 1 }, readAtHead(head));
+    expect(on.due()).toEqual([ROUND]);
+  }
 });
 
 /** Let a host refuse the round for a hold that each read of the Hub misses. */
@@ -656,22 +668,52 @@ test("a hold or stop of the issue, or a label, reaches the round that runs", asy
   }
 });
 
-test("a push lets a conflict round outlive its base only while it counts", async () => {
-  const conflicting = { mergeable: "CONFLICTING" };
-  const later = {
-    ...conflicting,
-    baseRef: { target: { oid: "9".repeat(40), file: null } },
-    updatedAt: "2026-12-16T11:30:00Z",
+// Dashboard approval and a decision-gated push both ask this of the preview;
+// the publisher rechecks that the newer base still contains the round's base.
+test("a review or conflict round preview still compares after its base advances", async () => {
+  await using on = await pullOnHub();
+  await on.read({ "thread-1": 1 });
+  expect(await on.offer()).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  const round = {
+    prNumber: 7,
+    headSha: HEAD,
+    baseSha: BASE,
+    baseBranch: "main",
+  } as NonNullable<PublicationPreview["round"]>;
+  const conflict = { ...round, conflict: { outside: [], files: [] } };
+  const compares = () => {
+    using sqlite = new Database(on.hub.config.databasePath, {
+      readonly: true,
+    });
+    return [round, conflict].map((each) =>
+      currentRoundComparison(drizzle(sqlite), lease.workId, each),
+    );
   };
+  expect(compares()).toEqual([true, true]);
+  const later = "9".repeat(40);
+  await on.read(
+    { "thread-1": 1 },
+    {
+      baseRefOid: later,
+      baseRef: { target: { oid: later, file: null } },
+      updatedAt: "2026-12-16T11:30:00Z",
+    },
+  );
+  expect(compares()).toEqual([true, true]);
+});
+
+test("a conflict round outlives its base, also with its push in flight", async () => {
   const refused = {
     kind: "git-lease-rejected",
     refusedAtMs: 1,
     reason: "stale info",
   } as const;
   const applied = { ...pushed, observedCommitSha: "7".repeat(40) };
-  for (const [ended, state, renewal] of [
-    [{ refused }, "refused", { stopReason: "round-over" }],
-    [{ applied }, "applied", { status: "renewed" }],
+  for (const [ended, state] of [
+    [{ refused }, "refused"],
+    [{ applied }, "applied"],
   ] as const) {
     await using on = await pullOnHub();
     await on.read({}, conflicting);
@@ -679,17 +721,17 @@ test("a push lets a conflict round outlive its base only while it counts", async
     const lease = await on.claim();
     assert(typeof lease === "object", String(lease));
     recordProposal(on.hub, lease);
+    await on.read({}, laterBase);
+    expect(await on.renew(lease)).toMatchObject({ status: "renewed" });
     expect(
       await on.ledger.perform(lease, moved(HEAD), async () => ended),
     ).toMatchObject({ state });
-    await on.read({}, later);
-    expect(await on.renew(lease)).toMatchObject(renewal);
+    expect(await on.renew(lease)).toMatchObject({ status: "renewed" });
   }
 });
 
-test("a conflict round stands only on the two commits it was offered for", async () => {
+test("a conflict round keeps its merge after a base advance and asks again while it conflicts", async () => {
   await using on = await pullOnHub();
-  const conflicting = { mergeable: "CONFLICTING" };
   await on.read({}, { ...checked("SUCCESS"), mergeable: "UNKNOWN" });
   expect(await on.offer()).toMatchObject({ code: "stale-evidence" });
   await on.read({ "thread-1": 1 }, conflicting);
@@ -703,23 +745,42 @@ test("a conflict round stands only on the two commits it was offered for", async
       code: "effect-forbidden",
     });
 
-  // Another base ends it, and the conflict with that one asks for a new round.
-  const later = {
+  // Another base does not end it, and the merge against the first base pushes.
+  await on.read({ "thread-1": 1 }, laterBase);
+  expect(await on.renew(lease)).toMatchObject({ status: "renewed" });
+  const pushedHead = "7".repeat(40);
+  const pushedRead = (more: object) => ({
     ...conflicting,
+    headRefOid: pushedHead,
+    baseRefOid: "9".repeat(40),
+    headRef: {
+      target: { oid: pushedHead, statusCheckRollup: { contexts: list([]) } },
+    },
     baseRef: { target: { oid: "9".repeat(40), file: null } },
-    updatedAt: "2026-12-16T11:30:00Z",
-  };
-  await on.read({ "thread-1": 1 }, later);
-  expect(await on.reserve(lease, moved(HEAD))).toMatchObject({
-    code: "stale-evidence",
+    ...more,
   });
+  const applied = { ...pushed, observedCommitSha: pushedHead };
+  expect(
+    await on.ledger.perform(lease, moved(HEAD), async () => ({
+      applied,
+    })),
+  ).toMatchObject({ state: "applied" });
   expect(await on.end(lease)).toMatchObject({ ok: true });
-  await on.read({ "thread-1": 1 }, later);
+
+  // A read showing the pushed head with another base starts the next round.
+  await on.read({}, pushedRead({ updatedAt: "2026-12-16T11:31:00Z" }));
   expect(await on.offer()).toMatchObject({ ok: true });
+  const second = await on.claim();
+  expect(second).toMatchObject({ attempt: 2 });
+  assert(typeof second === "object", String(second));
+  expect(await on.end(second)).toMatchObject({ ok: true });
 
   // A base that no longer conflicts leaves nothing to claim.
-  await on.read({}, { ...later, mergeable: "MERGEABLE" });
-  expect(await on.claim()).toBe("stale-evidence");
+  await on.read(
+    {},
+    pushedRead({ mergeable: "MERGEABLE", updatedAt: "2026-12-16T11:32:00Z" }),
+  );
+  expect(await on.offer()).toMatchObject({ code: "stale-evidence" });
   expect(on.due()).toEqual([]);
 });
 

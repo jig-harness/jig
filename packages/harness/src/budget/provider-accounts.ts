@@ -11,8 +11,8 @@
  */
 import type { MachineAccount } from "../shared/machine-file/config.ts";
 import {
-  dayPasses,
-  type ProviderPass,
+  dayStages,
+  type StageDay,
 } from "../shared/outbound/provider-budget.ts";
 import {
   capDay,
@@ -64,30 +64,29 @@ export interface ProviderAccountSpend {
   usage: UsageReading | null;
 }
 
-/** What one row counts on its day: its known cost, else its reservation; an unknown cost counts both its reservation and its reported part. */
-function counted(pass: ProviderPass): number {
-  if (pass.source === "unknown")
-    return pass.reservedMicros + (pass.costMicros ?? 0);
-  return pass.source === "reserved" || pass.costMicros === null
-    ? pass.reservedMicros
-    : pass.costMicros;
-}
-
-function stagesOf(passes: readonly ProviderPass[]): StageSpend[] {
+function stagesOf(rows: readonly StageDay[]): StageSpend[] {
   const by = new Map<string, StageSpend>();
-  for (const pass of passes) {
-    const known = by.get(pass.stage) ?? {
-      stage: pass.stage,
+  for (const row of rows) {
+    const known = by.get(row.stage) ?? {
+      stage: row.stage,
       passes: 0,
       micros: 0,
     };
-    known.passes += 1;
-    known.micros += counted(pass);
-    by.set(pass.stage, known);
+    known.passes += row.passes;
+    known.micros += row.usedMicros;
+    by.set(row.stage, known);
   }
   return [...by.values()].sort(
     (a, b) => b.micros - a.micros || a.stage.localeCompare(b.stage),
   );
+}
+
+/** The total of one field over `rows`. */
+function total(
+  rows: readonly StageDay[],
+  field: "passes" | "usedMicros" | "costMicros" | "overCeiling",
+): number {
+  return rows.reduce((sum, row) => sum + row[field], 0);
 }
 
 /** One account's day at `nowMs`. */
@@ -102,9 +101,14 @@ function accountSpend(
   const cap = account.provider.spendCap;
   const zone = cap?.timezone ?? "UTC";
   const day = capDay(nowMs, zone);
-  const passes = dayPasses(account.identity, day, path);
-  const ended = passes.filter((p) => p.source !== "reserved");
   const ceiling = cap?.perRun == null ? null : microsOf(cap.perRun);
+  const rows = dayStages(account.identity, day, ceiling, path);
+  const ended = rows.filter((r) => r.source !== "reserved");
+  const passesFrom = (source: StageDay["source"]) =>
+    total(
+      rows.filter((r) => r.source === source),
+      "passes",
+    );
   return {
     account: account.name,
     provider: account.provider.provider,
@@ -112,17 +116,14 @@ function accountSpend(
     day,
     zone,
     capMicros: cap === null ? null : microsOf(cap.daily),
-    usedMicros: passes.reduce((sum, p) => sum + counted(p), 0),
-    spentMicros: ended.reduce((sum, p) => sum + (p.costMicros ?? 0), 0),
-    passes: ended.length,
-    unknown: ended.filter((p) => p.source === "unknown").length,
-    estimated: ended.filter((p) => p.source === "priced").length,
-    running: passes.length - ended.length,
-    overCeiling:
-      ceiling === null
-        ? 0
-        : ended.filter((p) => (p.costMicros ?? 0) > ceiling).length,
-    stages: stagesOf(passes),
+    usedMicros: total(rows, "usedMicros"),
+    spentMicros: total(ended, "costMicros"),
+    passes: total(ended, "passes"),
+    unknown: passesFrom("unknown"),
+    estimated: passesFrom("priced"),
+    running: passesFrom("reserved"),
+    overCeiling: total(ended, "overCeiling"),
+    stages: stagesOf(rows),
     resetAt: isoFromMs(nextDayStartMs(nowMs, zone)),
     usage: readUsageReading(account, root),
   };

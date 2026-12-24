@@ -1793,10 +1793,18 @@ false "green":
   the same workflow on the head, started no earlier, has completed with a
   result: by start time, because a concurrency group can cancel the higher run
   id in favour of a lower one started in the same second; with a job that
-  ran, because a run that skipped everything has looked at nothing. A cancelled
-  job stays unknown when the replacing run reports its name as skipped, or
-  reports it only under its matrix's expanded names and any of them has no
-  result. A
+  ran (for a re-run, in its latest attempt, or carried from an earlier one
+  by a job that started no earlier than the cancelled run), because a run that skipped
+  everything has looked at nothing. A cancelled job stays unknown when the
+  replacing run reports its name as skipped without completing successfully,
+  when a partial re-run leaves out any known leg, including legs that have the
+  same name, or when it reports a plain name only under prefix-extending names
+  and any of them has no result. A successful replacing run's skip of an ordinary cancelled job
+  replaces it by exact name or by matching expanded legs of an unexpanded
+  matrix template, since that run left the job out by design; a failed,
+  cancelled or never-started replacing run does not, and timeout evidence and
+  post-request cancellations are preserved before a skip can retire the check.
+  A
   failed job in a cancelled run still counts as failing, regardless of when it
   started; when every failing check is such a job, with no failing commit
   status beside them, and at least one cancelled job still lacks a replacement,
@@ -1809,10 +1817,10 @@ false "green":
   `timeout-minutes` and the forge reports it `cancelled`; the annotation the
   runner leaves on its check run ("has exceeded the maximum execution time
   of 30 minutes", or "of 5m0s") is what tells it apart (`lib/job-timeout.ts`).
-  The recovery reads the annotations of each unreplaced cancelled job whose
-  check run carries any and whose workflow has no run still going on the
-  head (a queued re-run of it is waited for as any replacement is), page by page, once
-  per job and driver process, and keeps a
+  The recovery reads annotations once per job and driver process for each
+  unreplaced cancelled job with a positive or unknown annotation count.
+  It waits when the workflow still has a run going on the head, including
+  a queued re-run. It keeps a
   [timed-out job](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s
   workflow run out of the once-per-head recovery: not
   re-run, not counted, not parked `cancelled-ci`. Its answer names the job,
