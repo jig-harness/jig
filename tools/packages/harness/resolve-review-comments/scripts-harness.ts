@@ -390,7 +390,8 @@ case "$1 $2" in
         else
           cat > "$FIX/graphql-input-$((n + 1)).json"
         fi
-        echo "https://github.com/acme/widgets/pull/1#discussion_r1" ;;
+        echo "https://github.com/acme/widgets/pull/1#discussion_r1"
+        echo '{"id":"PRRC_'"$RANDOM$RANDOM"'","body":"posted"}' ;;
       *"resolveReviewThread"*|*"unresolveReviewThread"*)
         echo resolution >> "$FIX/thread-events.log"
         # resolve-thread.ts / unresolve-thread.ts pass the mutation through

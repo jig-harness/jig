@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Open a review thread with an agent's finding on one line of a pull request,
- * and mark the comment as the agent's own (`agent-mark.ts`), so that
+ * and leave its receipt on this machine (`agent-receipts.ts`), so that
  * resolve-thread.ts can tell it from a comment of the person whose login the
  * agent posts under. Prints the comment's URL.
  *
@@ -9,6 +9,8 @@
  *          --station <name> --run <id> --body-file finding.md
  *   --station  what opened it, for example the check that ran
  *   --run      which run of it, so a reader finds the evidence
+ * A hidden marker in the comment names both. It is for readers: what the
+ * resolver trusts is the receipt.
  */
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -19,15 +21,8 @@ import {
   writeCliStdout,
 } from "../../../../../plugin/shared/cli.ts";
 import { decodeJson, isRecord } from "../../../../../plugin/shared/guards.ts";
-import {
-  AGENT_COMMENT_MARKER,
-  isMarkName,
-} from "../../shared/review-threads/agent-mark.ts";
 import { ghOrExit, repoViewOrExit } from "../../shared/review-threads/gh.ts";
-import {
-  markComment,
-  postedComment,
-} from "../../shared/review-threads/mark-comment.ts";
+import { assertPostAllowed, recordPosted, replyGh } from "./reply-to-thread.ts";
 
 const LABEL = "open-thread";
 const USAGE =
@@ -52,6 +47,8 @@ function parsed(argv: string[]) {
   }
 }
 
+const AGENT_COMMENT_MARKER = "jig:agent-comment";
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/;
 const POSITIVE = /^[1-9]\d*$/;
 
 /** The option's value, refused with the usage unless `valid` holds for it. */
@@ -64,7 +61,7 @@ function required(
 
 function markName(value: string | undefined): string {
   const name = required(value);
-  return isMarkName(name)
+  return NAME.test(name)
     ? name
     : fail(
         2,
@@ -75,11 +72,6 @@ function markName(value: string | undefined): string {
 function findingText(file: string): string {
   const body = readFileSync(file, "utf8");
   if (body.trim() === "") fail(2, `${LABEL}: the finding is empty`);
-  if (body.includes(`<!-- ${AGENT_COMMENT_MARKER}`))
-    fail(
-      2,
-      `${LABEL}: the finding already holds a marker, which this script writes`,
-    );
   return body;
 }
 
@@ -118,7 +110,7 @@ async function openHead(repository: string, pr: string): Promise<string> {
 }
 
 export async function executeOpenThread(): Promise<number> {
-  const { pr, station, run, ...finding } = request(process.argv.slice(2));
+  const { pr, station, run, body, ...finding } = request(process.argv.slice(2));
   const repository = (
     await repoViewOrExit(LABEL, [
       "--json",
@@ -127,30 +119,38 @@ export async function executeOpenThread(): Promise<number> {
       '.owner.login + "/" + .name',
     ])
   ).trim();
+  // Read right before the write; the lease fence comes last, as for a reply.
   const head = await openHead(repository, pr);
-  const comment = postedComment(
-    LABEL,
-    await ghOrExit(
-      LABEL,
-      [
-        "api",
-        "-X",
-        "POST",
-        `repos/${repository}/pulls/${pr}/comments`,
-        "--input",
-        "-",
-        "-q",
-        "{node_id, id, html_url, body}",
-      ],
-      { stdin: JSON.stringify({ ...finding, commit_id: head }) },
-    ),
+  const r = await replyGh(
+    [
+      "api",
+      "-X",
+      "POST",
+      `repos/${repository}/pulls/${pr}/comments`,
+      "--input",
+      "-",
+      "-q",
+      ".html_url, ({id: .node_id, body} | tojson)",
+    ],
+    {
+      stdin: JSON.stringify({
+        ...finding,
+        body: `${body.trimEnd()}\n\n<!-- ${AGENT_COMMENT_MARKER} station=${station} run=${run} -->`,
+        commit_id: head,
+      }),
+      stderr: "inherit",
+      beforeStart: () => assertPostAllowed("open-thread.ts (drive lease)"),
+    },
   );
-  await markComment(LABEL, repository, comment, {
-    kind: "finding",
-    station,
-    run,
-  });
-  writeCliStdout(`${comment.url}\n`);
+  if (r.timedOut)
+    fail(
+      1,
+      `${LABEL}: gh api was killed by the GH_CALL_TIMEOUT deadline; look at the pull request before posting again`,
+    );
+  if (r.code !== 0) return r.code;
+  const [url = "", stored = ""] = r.stdout.split("\n");
+  writeCliStdout(`${url}\n`);
+  recordPosted(LABEL, url, stored, { kind: "finding" });
   return 0;
 }
 

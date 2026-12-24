@@ -2,24 +2,31 @@
 
 An agent and a person can post under one login, so a thread that login wrote
 alone counts as the person's. An agent that posts a finding of its own, for
-example an independent check, opens the thread with `open-thread`, which marks
-the comment as the agent's:
+example an independent check, opens the thread with `open-thread`:
 
 ```bash
 bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments open-thread <PR> --path <file> --line <n> --station <what-checked> --run <run-id> --body-file finding-001.md
 ```
 
-After the fix is pushed, answer with the commit's full SHA and the test that
-failed before it. The commit must change that test:
+Reply as in any other thread. An **accepted** reply written before the push
+does not close this one: once the fix is pushed, post a second answer with the
+commit's full SHA and the test that failed before it.
 
 ```bash
 bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments reply-to-thread <thread-node-id> --fix-commit <sha> --failing-test <path> --body-file reply-001.md
 ```
 
-Name only a test you saw fail without the fix. `resolve-thread` then resolves
-the thread if every comment that login wrote carries a marker that verifies and
-the commit is still on the pull request. Both markers are signed with a secret
-of this machine (`agent-comment-secret` in the Jig home), over the comment and
-its text, so run all three commands on one machine. A copied marker, an edited
-comment or a comment written any other way leaves the thread to a person: stop
-there and name the thread. Never add a marker by hand.
+Name only a test you saw fail without the fix. The commit must change that
+test, be on the pull request and descend from the commit the finding was
+written on. History rewritten since then breaks that link and leaves the thread
+to a person, so push the fix as a new commit.
+
+`open-thread` and `reply-to-thread` leave a receipt on this machine for each
+comment (`agent-comments/` in the Jig home). `resolve-thread` resolves the
+thread only if every comment that login wrote has a receipt and still has the
+text it was posted with, and the last one is such an answer. So run all three
+commands on one machine. The hidden marker `open-thread` adds is for readers
+and proves nothing.
+
+A comment a person wrote, an edited comment or one posted any other way leaves
+the thread to a person: stop there and name the thread.

@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -25,20 +26,22 @@ const REVIEWED = "a".repeat(40);
 const FIX = "b".repeat(40);
 const HEAD = "c".repeat(40);
 const ELSEWHERE = "d".repeat(40);
+/** Older than the finding, on a branch merged into the pull request after it. */
+const PARALLEL = "e".repeat(40);
 const TEST = "tests/guard.test.ts";
 
 interface Comment {
   id: string;
+  /** The thread it is in: 0 is `PRRT_x`, the one the tests answer and resolve. */
+  thread: number;
   number: number;
   login: string;
   body: string;
 }
 interface Forge {
   state: "open" | "closed";
-  /** The comments of the one thread, in order. */
   comments: Comment[];
   resolved: boolean;
-  failPatch?: boolean;
 }
 
 const FAKE_GH = `#!/usr/bin/env bun
@@ -60,12 +63,14 @@ const unhandled = () => {
 const input = () => JSON.parse(readFileSync(0, "utf8"));
 const url = (comment) =>
   "https://github.com/acme/widgets/pull/42#discussion_r" + comment.number;
-const add = (body) => {
+const add = (body, thread) => {
   const number = 100 + forge.comments.length;
-  const comment = { id: "PRRC_" + number, number, login: "operator", body: body.trimEnd() };
+  const comment = { id: "PRRC_" + number, thread, number, login: "operator", body: body.trimEnd() };
   forge.comments.push(comment);
   return comment;
 };
+const posted = (comment) =>
+  url(comment) + "\\n" + JSON.stringify({ id: comment.id, body: comment.body });
 const pullRequest = {
   headRefOid: "${HEAD}",
   repository: { nameWithOwner: "acme/widgets" },
@@ -78,12 +83,8 @@ if (args[1] === "graphql") {
   if (args.includes("--input")) {
     const { query, variables } = input();
     if (!query.includes("addPullRequestReviewThreadReply")) unhandled();
-    const comment = add(variables.body);
-    answer(
-      query.includes("databaseId")
-        ? { id: comment.id, databaseId: comment.number, url: url(comment), body: comment.body }
-        : url(comment),
-    );
+    const comment = add(variables.body, 0);
+    answer(posted(comment));
   }
   if (text.includes("resolveReviewThread")) {
     forge.resolved = true;
@@ -97,7 +98,7 @@ if (args[1] === "graphql") {
         id: "PRRT_x",
         pullRequest,
         comments: {
-          nodes: forge.comments.map(({ id, login, body }, minute) => ({
+          nodes: forge.comments.filter(({ thread }) => thread === 0).map(({ id, login, body }, minute) => ({
             id,
             body,
             author: { login },
@@ -113,20 +114,18 @@ if (args[1] === "graphql") {
 const path = args.find((arg) => arg.startsWith("repos/acme/widgets/"))?.slice(19) ?? unhandled();
 if (path === "pulls/42") answer({ state: forge.state, head: "${HEAD}" });
 if (path === "pulls/42/comments") {
-  const comment = add(input().body);
-  answer({ node_id: comment.id, id: comment.number, html_url: url(comment), body: comment.body });
+  const threads = new Set(forge.comments.map(({ thread }) => thread));
+  answer(posted(add(input().body, threads.size)));
 }
-const patched = /^pulls\\/comments\\/(\\d+)$/.exec(path)?.[1];
-if (patched !== undefined) {
-  if (forge.failPatch) process.exit(1);
-  const comment = forge.comments.find(({ number }) => number === Number(patched)) ?? unhandled();
-  comment.body = input().body;
-  answer(comment.body);
-}
-const order = ["${REVIEWED}", "${FIX}", "${HEAD}"];
-const [from, to] = /^compare\\/(\\w+)\\.\\.\\.(\\w+)/.exec(path)?.slice(1).map((sha) => order.indexOf(sha)) ?? [];
+const parents = {
+  "${FIX}": ["${REVIEWED}"],
+  "${HEAD}": ["${FIX}", "${PARALLEL}"],
+};
+const reaches = (from, to) =>
+  from === to || (parents[from] ?? []).some((parent) => reaches(parent, to));
+const [from, to] = /^compare\\/(\\w+)\\.\\.\\.(\\w+)/.exec(path)?.slice(1) ?? [];
 if (from !== undefined)
-  answer(from < 0 || to < 0 ? "diverged" : from === to ? "identical" : from < to ? "ahead" : "behind");
+  answer(from === to ? "identical" : reaches(to, from) ? "ahead" : reaches(from, to) ? "behind" : "diverged");
 if (/^commits\\/\\w+$/.test(path)) answer("src/guard.ts\\n${TEST}");
 unhandled();
 `;
@@ -170,7 +169,11 @@ function scene() {
   const run = (
     script: string,
     args: string[],
-    { input = "", home = join(dir, "jig") } = {},
+    {
+      input = "",
+      home = join(dir, "jig"),
+      env = {},
+    }: { input?: string; home?: string; env?: Record<string, string> } = {},
   ) => {
     const r = spawnSync(
       process.execPath,
@@ -185,6 +188,7 @@ function scene() {
           PATH: `${join(root, "bin")}${delimiter}${process.env.PATH}`,
           FAKE_FORGE: file,
           GH_CALL_TIMEOUT: "20",
+          ...env,
         },
         encoding: "utf8",
         input,
@@ -224,6 +228,7 @@ function scene() {
         const number = 900 + comments.length;
         comments.push({
           id: `PRRC_${number}`,
+          thread: 0,
           number,
           login: "operator",
           body,
@@ -240,7 +245,10 @@ function scene() {
   };
 }
 
-const NO_MARKER = "carries no marker of an agent on this machine";
+const NOT_ALL_AGENTS =
+  "no agent on this machine posted every comment in it as it stands now";
+
+const NO_PROOF = "does not name a fixing commit and a test";
 
 describe("a thread that only the resolving login wrote in", () => {
   it("is resolved when an agent opened it and answered it with proof", () => {
@@ -253,7 +261,7 @@ describe("a thread that only the resolving login wrote in", () => {
     expectSpawnExit(s.answer(), 0);
     const [finding, answer] = s.read().comments;
     expect(finding?.body).toMatch(
-      /^The guard is missing\.\n\n<!-- jig:agent-comment finding station=independent-check run=run-1 mac=[0-9a-f]{64} -->$/,
+      /^The guard is missing\.\n\n<!-- jig:agent-comment station=independent-check run=run-1 -->$/,
     );
     expect(answer?.body).toStartWith("**accepted** — added the guard.\n\n");
     expect(answer?.body).toContain(
@@ -263,10 +271,12 @@ describe("a thread that only the resolving login wrote in", () => {
     const r = s.run("resolve-thread", ["PRRT_x"]);
     expectSpawnExit(r, 0);
     expect(s.read().resolved).toBe(true);
+    const receipts = join(s.dir, "jig", "agent-comments");
+    const files = readdirSync(receipts);
+    expect(files).toHaveLength(2);
     if (process.platform !== "win32")
-      expect(
-        statSync(join(s.dir, "jig", "agent-comment-secret")).mode & 0o777,
-      ).toBe(0o600);
+      for (const file of files)
+        expect(statSync(join(receipts, file)).mode & 0o777).toBe(0o600);
   });
 
   it("still verifies when GitHub answers with CRLF line endings", () => {
@@ -284,7 +294,7 @@ describe("a thread that only the resolving login wrote in", () => {
     const s = scene();
     s.person("Please rename this.");
     expectSpawnExit(s.answer(), 0);
-    s.refuses(NO_MARKER);
+    s.refuses(NOT_ALL_AGENTS);
   });
 
   for (const place of ["between", "after"] as const)
@@ -294,37 +304,39 @@ describe("a thread that only the resolving login wrote in", () => {
       if (place === "between") s.person("I would rather keep it.");
       expectSpawnExit(s.answer(), 0);
       if (place === "after") s.person("I am not convinced.");
-      s.refuses(NO_MARKER);
+      s.refuses(NOT_ALL_AGENTS);
     });
 
   it("stays open when a person copied an agent's marker into their comment", () => {
-    const agent = scene();
-    expectSpawnExit(agent.open(), 0);
-    const [opened] = agent.read().comments;
+    const s = scene();
+    expectSpawnExit(s.open(), 0);
+    const [opened] = s.read().comments;
     const marker = opened?.body.split("\n").at(-1) ?? "";
+    expect(marker).toStartWith("<!-- jig:agent-comment ");
     // The marker under other words, and the agent's comment copied whole.
     for (const body of [
       `Please rename this.\n\n${marker}`,
       opened?.body ?? "",
     ]) {
-      agent.edit((forge) => {
+      s.edit((forge) => {
         forge.comments = [];
       });
-      agent.person(body);
-      expectSpawnExit(agent.answer(), 0);
-      agent.refuses(NO_MARKER);
+      s.person(body);
+      expectSpawnExit(s.answer(), 0);
+      s.refuses(NOT_ALL_AGENTS);
+      rmSync(join(s.dir, "jig"), { recursive: true });
+      expectSpawnExit(s.open(), 0);
     }
   });
 
-  it("stays open when a person typed a marker with a made-up signature", () => {
+  it("stays open when a receipt is cut short", () => {
     const s = scene();
     expectSpawnExit(s.open(), 0);
-    s.edit(({ comments }) => {
-      for (const comment of comments)
-        comment.body = comment.body.replace(/mac=\w+/, `mac=${"0".repeat(64)}`);
-    });
+    const receipts = join(s.dir, "jig", "agent-comments");
+    for (const file of readdirSync(receipts))
+      writeFileSync(join(receipts, file), '{"v":1');
     expectSpawnExit(s.answer(), 0);
-    s.refuses(NO_MARKER);
+    s.refuses(NOT_ALL_AGENTS);
   });
 
   it("stays open when a person edited the agent's comment", () => {
@@ -335,7 +347,7 @@ describe("a thread that only the resolving login wrote in", () => {
       const [finding] = comments;
       if (finding) finding.body = `Wait for me.\n${finding.body}`;
     });
-    s.refuses(NO_MARKER);
+    s.refuses(NOT_ALL_AGENTS);
   });
 
   it("stays open on a machine that did not write the markers", () => {
@@ -345,30 +357,39 @@ describe("a thread that only the resolving login wrote in", () => {
     const other = join(s.dir, "other-machine");
     const r = s.run("resolve-thread", ["PRRT_x"], { home: other });
     expectSpawnExit(r, 6);
-    expect(r.stderr).toContain(NO_MARKER);
+    expect(r.stderr).toContain(NOT_ALL_AGENTS);
     expect(s.read().resolved).toBe(false);
     expect(existsSync(other)).toBe(false);
   });
 
-  it("stays open without an answer, or with one that names no proof", () => {
+  it("is resolved by the proven answer after a reply that had no proof yet", () => {
     const s = scene();
+    const reply = () =>
+      expectSpawnExit(
+        s.run("reply-to-thread", ["PRRT_x"], {
+          input: "**accepted** — added the guard; not yet pushed.\n",
+        }),
+        0,
+      );
     expectSpawnExit(s.open(), 0);
-    s.refuses("does not name a fixing commit and a test");
-    expectSpawnExit(
-      s.run("reply-to-thread", ["PRRT_x"], {
-        input: "**accepted** — added the guard.\n",
-      }),
-      0,
-    );
-    s.refuses(NO_MARKER);
+    s.refuses(NO_PROOF);
+    reply();
+    s.refuses(NO_PROOF);
+    expectSpawnExit(s.answer(), 0);
+    // A reply after the proof reopens the question.
+    reply();
+    s.refuses(NO_PROOF);
+    expectSpawnExit(s.answer(), 0);
+    expectSpawnExit(s.run("resolve-thread", ["PRRT_x"]), 0);
   });
 
-  it("stays open when an agent's finding follows the answer", () => {
+  it("is judged apart from another thread the agent opened", () => {
     const s = scene();
     expectSpawnExit(s.open(), 0);
     expectSpawnExit(s.answer(), 0);
     expectSpawnExit(s.open(), 0);
-    s.refuses("does not name a fixing commit and a test");
+    expect(s.read().comments.map(({ thread }) => thread)).toEqual([0, 0, 1]);
+    expectSpawnExit(s.run("resolve-thread", ["PRRT_x"]), 0);
   });
 
   it("stays open when it opens with an answer", () => {
@@ -386,7 +407,7 @@ describe("a thread that only the resolving login wrote in", () => {
     const gh = join(root, "bin", "gh");
     const script = readFileSync(gh, "utf8");
     if (process.platform === "win32") return;
-    writeFileSync(gh, script.replace(`"${FIX}", "${HEAD}"]`, `"${HEAD}"]`));
+    writeFileSync(gh, script.replace(`["${FIX}", "${PARALLEL}"]`, "[]"));
     try {
       s.refuses("is not on the pull request's head");
     } finally {
@@ -403,7 +424,8 @@ describe("an answer whose proof GitHub does not confirm", () => {
       TEST,
       "is not on the pull request's head",
     ],
-    ["the reviewed commit", REVIEWED, TEST, "is not newer than the finding"],
+    ["the reviewed commit", REVIEWED, TEST, "does not descend from"],
+    ["an older commit merged later", PARALLEL, TEST, "does not descend from"],
     [
       "an untouched test",
       FIX,
@@ -443,15 +465,9 @@ describe("an answer whose proof GitHub does not confirm", () => {
 });
 
 describe("open-thread", () => {
-  it("refuses a closed pull request, a marker in the text and a bad name", () => {
+  it("refuses a closed pull request and a bad name", () => {
     const s = scene();
     expectSpawnExit(s.open("--run", "a b"), 2);
-    writeFileSync(
-      join(s.dir, "finding.md"),
-      "Text\n<!-- jig:agent-comment finding -->\n",
-    );
-    expectSpawnExit(s.open(), 2);
-    writeFileSync(join(s.dir, "finding.md"), "Text\n");
     s.edit((forge) => {
       forge.state = "closed";
     });
@@ -459,17 +475,34 @@ describe("open-thread", () => {
     expect(s.read().comments).toEqual([]);
   });
 
-  it("leaves a thread for a person when the marker could not be written", () => {
+  it("asks the drive lease fence right before it posts", () => {
     const s = scene();
-    s.edit((forge) => {
-      forge.failPatch = true;
-    });
-    expectSpawnExit(s.open(), 1);
+    const r = s.run(
+      "open-thread",
+      [
+        "42",
+        ...["--path", "src/guard.ts", "--line", "7"],
+        ...["--station", "check", "--run", "1"],
+        ...["--body-file", join(s.dir, "finding.md")],
+      ],
+      // A session that names no running process cannot pass the fence.
+      { env: { DRIVE_PR_SESSION: "not-a-pid" } },
+    );
+    expectSpawnExit(r, 2);
+    expect(r.stderr).toContain("DRIVE_PR_SESSION");
+    expect(s.read().comments).toEqual([]);
+  });
+
+  it("names the comment and leaves the thread for a person when no receipt could be left", () => {
+    const s = scene();
+    writeFileSync(join(s.dir, "jig"), "a file where the Jig home should be");
+    const r = s.open();
+    expectSpawnExit(r, 0);
+    expect(r.stdout).toContain("#discussion_r100");
+    expect(r.stderr).toContain("left no receipt");
     expect(s.read().comments).toHaveLength(1);
-    s.edit((forge) => {
-      forge.failPatch = false;
-    });
+    rmSync(join(s.dir, "jig"));
     expectSpawnExit(s.answer(), 0);
-    s.refuses(NO_MARKER);
+    s.refuses(NOT_ALL_AGENTS);
   });
 });

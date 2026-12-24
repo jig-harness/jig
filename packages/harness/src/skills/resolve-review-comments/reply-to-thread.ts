@@ -21,9 +21,10 @@ import {
  * Programmatic callers may supply the body on standard input instead.
  * --fix-commit <sha> --failing-test <path>, given together with an accepted
  * outcome, answer a finding an agent opened: the commit must be on the pull
- * request, newer than the finding, and change the test, which failed before
- * it. The reply shows both and carries the agent's marker (`agent-mark.ts`),
- * without which resolve-thread.ts refuses a thread only one login wrote in.
+ * request, descend from the one the finding was written on, and change the
+ * test, which failed before it. The reply shows both. Every reply leaves a
+ * receipt (`agent-receipts.ts`), by which resolve-thread.ts tells it from a
+ * person's comment under the same login.
  * File and standard-input bodies are read verbatim; the text never becomes
  * shell source. Outcome validation and the mutation fences apply equally.
  *
@@ -34,9 +35,11 @@ import {
 import { readFileSync } from "node:fs";
 import {
   fail,
+  printCliErr,
   readStdinAll,
   runMain,
 } from "../../../../../plugin/shared/cli.ts";
+import { decodeJson, isRecord } from "../../../../../plugin/shared/guards.ts";
 import {
   ghCallTimeoutSeconds,
   heldRun,
@@ -48,17 +51,14 @@ import { runSibling } from "../self.ts";
 import { traceGhRunner } from "../../../../../plugin/shared/trace.ts";
 import { realGhForAuthorizedCall } from "../../shared/review-threads/gh.ts";
 import {
-  AGENT_COMMENT_MARKER,
-  type AnswerMark,
-} from "../../shared/review-threads/agent-mark.ts";
+  type AgentComment,
+  type FixProof,
+  recordAgentComment,
+} from "../../shared/review-threads/agent-receipts.ts";
 import {
   proofRefusal,
   type ThreadPull,
 } from "../../shared/review-threads/agent-thread.ts";
-import {
-  markComment,
-  postedComment,
-} from "../../shared/review-threads/mark-comment.ts";
 import { readThreadPull } from "../../shared/review-threads/resolution-reply.ts";
 import { assertThreadPrOpen } from "../../shared/review-threads/thread-liveness.ts";
 
@@ -181,11 +181,13 @@ export function validateOutcomeBody(body: string): boolean {
  * liveness check, the `clear-lease` recovery — arrives verbatim rather than
  * summarised.
  */
-async function assertPostAllowed(): Promise<void> {
+export async function assertPostAllowed(
+  what = "reply-to-thread.ts (drive lease)",
+): Promise<void> {
   const r = await runSibling(
     "drive-pr",
     "assert-post-allowed",
-    ["--what", "reply-to-thread.ts (drive lease)"],
+    ["--what", what],
     // Comfortably ABOVE the fence's own inner deadlines — it makes up to two
     // `git` calls, each bounded by `$GIT_CALL_TIMEOUT` (30s default), so a
     // tighter bound here would fire first and replace the fence's specific
@@ -336,13 +338,6 @@ function validateReplyMarkers(body: string): void {
     );
   }
 
-  if (body.includes(`<!-- ${AGENT_COMMENT_MARKER}`)) {
-    fail(
-      2,
-      "reply-to-thread.ts: this body already holds an agent-comment marker, which only this script writes — refusing to post it.",
-    );
-  }
-
   // Same accident-class protection, unconditional: this script is the SOLE
   // producer of NO_OUTCOME_MARKER (appended below, never supplied by a
   // caller), so a body already ending in it has nothing legitimate to mean.
@@ -356,23 +351,20 @@ function validateReplyMarkers(body: string): void {
 }
 
 /** The answer a reply proves, or undefined for a reply that proves nothing. */
-function replyProof(
-  options: ReplyOptions,
-  body: string,
-): AnswerMark | undefined {
+function replyProof(options: ReplyOptions, body: string): FixProof | undefined {
   const { commit, test } = options;
   if (commit === undefined && test === undefined) return undefined;
   if (commit === undefined || test === undefined)
     fail(2, "--fix-commit and --failing-test go together");
   if (!options.requireOutcome || !body.startsWith("**accepted**"))
     fail(2, "--fix-commit and --failing-test need an **accepted** outcome");
-  return { kind: "answer", commit, test };
+  return { commit, test };
 }
 
 /** The pull request of a proven answer, once GitHub confirms the proof. */
 async function provenPull(
   threadId: string,
-  proof: AnswerMark,
+  proof: FixProof,
 ): Promise<ThreadPull> {
   const pull = await readThreadPull("reply-to-thread", threadId);
   const why = await proofRefusal("reply-to-thread", pull, proof);
@@ -380,14 +372,14 @@ async function provenPull(
   return pull;
 }
 
-const proofLine = (repository: string, { commit, test }: AnswerMark): string =>
+const proofLine = (repository: string, { commit, test }: FixProof): string =>
   `Fixed in [${commit.slice(0, 10)}](https://github.com/${repository}/commit/${commit}). This test failed before it: \`${test}\``;
 
 async function postReply(
   threadId: string,
   postBody: string,
-  fields = "url",
-): Promise<RunResult> {
+  comment: AgentComment,
+): Promise<number> {
   // The request document is built as JSON and delivered on stdin
   // (`--input -`), never through `gh api -f`/`-F`: `-f body=@-` sends the
   // LITERAL string "@-" (the `@file`/`@-` magic is `-F`-only), and `-F`
@@ -399,7 +391,8 @@ async function postReply(
   // line — the durable evidence `isLeftOpenThread` requires (see that
   // constant's own header, above).
   const request = JSON.stringify({
-    query: `mutation($threadId:ID!, $body:String!){ addPullRequestReviewThreadReply(input:{ pullRequestReviewThreadId:$threadId, body:$body }){ comment{ ${fields} } } }`,
+    query:
+      "mutation($threadId:ID!, $body:String!){ addPullRequestReviewThreadReply(input:{ pullRequestReviewThreadId:$threadId, body:$body }){ comment{ url id body } } }",
     variables: { threadId, body: postBody },
   });
 
@@ -418,9 +411,13 @@ async function postReply(
       "--input",
       "-",
       "-q",
-      `.data.addPullRequestReviewThreadReply.comment${fields === "url" ? ".url" : ""}`,
+      ".data.addPullRequestReviewThreadReply.comment | .url, ({id, body} | tojson)",
     ],
-    { stdin: request, stderr: "inherit", beforeStart: assertPostAllowed },
+    {
+      stdin: request,
+      stderr: "inherit",
+      beforeStart: () => assertPostAllowed(),
+    },
   );
   if (r.timedOut) {
     fail(
@@ -428,25 +425,42 @@ async function postReply(
       "reply-to-thread: gh api graphql killed by the GH_CALL_TIMEOUT deadline",
     );
   }
-  return r;
+  if (r.code !== 0) return r.code;
+  const [url = "", stored = ""] = r.stdout.split("\n");
+  process.stdout.write(`${url}\n`);
+  recordPosted("reply-to-thread", url, stored, comment);
+  return 0;
 }
 
-async function postProvenReply(
-  threadId: string,
-  body: string,
-  proof: AnswerMark,
-): Promise<number> {
-  const { repository } = await provenPull(threadId, proof);
-  const r = await postReply(
-    threadId,
-    `${body.trimEnd()}\n\n${proofLine(repository, proof)}`,
-    "id databaseId url body",
-  );
-  if (r.code !== 0) return r.code;
-  const comment = postedComment("reply-to-thread", r.stdout);
-  await markComment("reply-to-thread", repository, comment, proof);
-  process.stdout.write(`${comment.url}\n`);
-  return 0;
+/** Leave the receipt GitHub's answer allows, or say why there is none. */
+function leaveReceipt(stored: string, comment: AgentComment): string | null {
+  try {
+    const { id, body } = decodeJson(stored, isRecord, "the posted comment");
+    if (typeof id !== "string" || typeof body !== "string")
+      return "GitHub's answer names no comment ID and text";
+    recordAgentComment(id, body, comment);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/**
+ * Record a comment that is already on the pull request. A missing receipt only
+ * leaves the thread to a person, so it is said and never fails the post: a
+ * caller that saw a failure would post a second time.
+ */
+export function recordPosted(
+  label: string,
+  url: string,
+  stored: string,
+  comment: AgentComment,
+): void {
+  const why = leaveReceipt(stored, comment);
+  if (why !== null)
+    printCliErr(
+      `${label}: posted ${url}, but left no receipt for it (${why}). Do not post it again; if only this login writes in the thread, a person resolves it.`,
+    );
 }
 
 export async function main(): Promise<number> {
@@ -457,13 +471,19 @@ export async function main(): Promise<number> {
   validateReplyBody(body, options.requireOutcome);
   validateReplyMarkers(body);
   const proof = replyProof(options, body);
-  if (proof !== undefined) return postProvenReply(threadId, body, proof);
-  const r = await postReply(
+  if (proof !== undefined) {
+    const { repository } = await provenPull(threadId, proof);
+    return postReply(
+      threadId,
+      `${body.trimEnd()}\n\n${proofLine(repository, proof)}`,
+      { kind: "answer", ...proof },
+    );
+  }
+  return postReply(
     threadId,
     options.requireOutcome ? body : `${body}\n\n${NO_OUTCOME_MARKER}`,
+    { kind: "reply" },
   );
-  if (r.code === 0) process.stdout.write(r.stdout);
-  return r.code;
 }
 
 // Guarded so the test suite can import validateOutcomeBody without spawning

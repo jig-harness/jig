@@ -1,10 +1,10 @@
 /**
  * When a thread that only the resolving login wrote in may be resolved: every
- * comment in it is an agent's own (`agent-mark.ts`), it opens with a finding,
+ * comment in it is an agent's own (`agent-receipts.ts`), it opens with a finding,
  * and its last comment answers with a commit and a test that GitHub confirms.
  */
 import { fail } from "../../../../../plugin/shared/cli.ts";
-import { type AnswerMark, verifiedMark } from "./agent-mark.ts";
+import { agentComment, type FixProof } from "./agent-receipts.ts";
 import { ghOrExit } from "./gh.ts";
 import type { ResolutionComment } from "./resolution-follow-up.ts";
 
@@ -24,22 +24,24 @@ const comparison = (label: string, repo: string, from: string, to: string) =>
 
 /**
  * Why the fix does not prove the answer, or null when it does: the commit is on
- * the pull request, came after the commit the finding was written on, and
- * changed the test. That the test failed first is the answering agent's word,
- * which its marker signs.
+ * the pull request, descends from the commit the finding was written on, and
+ * changed the test. Only descent shows that the fix came after the finding: a
+ * parallel commit may be older, so history rewritten since the finding leaves
+ * the thread to a person. That the test failed first is the answering agent's
+ * word.
  */
 export async function proofRefusal(
   label: string,
   pull: ThreadPull,
-  proof: Pick<AnswerMark, "commit" | "test">,
+  proof: FixProof,
 ): Promise<string | null> {
   const { repository, head, reviewed } = pull;
   const toHead = await comparison(label, repository, proof.commit, head);
   if (toHead !== "ahead" && toHead !== "identical")
     return `commit ${proof.commit} is not on the pull request's head`;
   const since = await comparison(label, repository, reviewed, proof.commit);
-  if (since !== "ahead" && since !== "diverged")
-    return `commit ${proof.commit} is not newer than the finding`;
+  if (since !== "ahead")
+    return `commit ${proof.commit} does not descend from the commit the finding was written on`;
   const changed = await ghOrExit(label, [
     "api",
     "--paginate",
@@ -68,11 +70,13 @@ export async function assertAgentThread(
   const own = comments.filter(
     ({ author }) => author.toLowerCase() === viewer.toLowerCase(),
   );
-  const marks = own.map(({ id, body }) => verifiedMark(id, body));
-  if (marks.length === 0 || marks.includes(null))
-    refuse("a comment in it carries no marker of an agent on this machine");
-  if (marks[0]?.kind !== "finding") refuse("it does not open with a finding");
-  const answer = marks.at(-1);
+  const posted = own.map(({ id, body }) => agentComment(id, body));
+  if (posted.length === 0 || posted.includes(null))
+    refuse(
+      "no agent on this machine posted every comment in it as it stands now",
+    );
+  if (posted[0]?.kind !== "finding") refuse("it does not open with a finding");
+  const answer = posted.at(-1);
   if (answer?.kind !== "answer")
     return refuse("its last comment does not name a fixing commit and a test");
   if (pull === null)

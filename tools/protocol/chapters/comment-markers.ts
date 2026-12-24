@@ -149,8 +149,7 @@ export const MARKER_SCHEMAS = {
 export const NON_JSON_MARKERS: Readonly<Record<string, string>> = {
   "summary-answer": "A fingerprint in a marker line.",
   "thread-reply": "A marker at the end of a prose reply.",
-  "agent-review-comment":
-    "Facts and a signature on the last line of a prose comment.",
+  "agent-review-comment": "A station and a run in a marker line.",
   "deferred-section": "A prose section with space-separated entry attributes.",
   "ai-review-summary": "Reviewer prose and commit marker text.",
   "ai-review-round": "Reviewer round and backlog marker text.",

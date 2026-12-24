@@ -42,9 +42,9 @@ A thread that only the resolving login wrote in is refused too, because a
 person may have written it. The exception is a thread an agent opened with
 `open-thread.ts` and answered through `reply-to-thread.ts` with a fixing commit
 and the test that failed before it
-([how](references/agent-threads.md)). Both scripts sign the comments with a
-secret of the machine, and `resolve-thread.ts` checks the signatures and the
-commit.
+([how](references/agent-threads.md)). Both scripts leave a receipt on the
+machine for each comment they post, and `resolve-thread.ts` checks the receipts
+and the commit.
 
 With a configured reviewer, the review loop waits for its successful check
 and reviewed-commit marker on the current head before reporting convergence.
