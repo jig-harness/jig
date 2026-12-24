@@ -138,6 +138,36 @@ test("accounts at their limit show the hold in the summary", async () => {
   }
 });
 
+test("Accounts order the initial measured rows by highest applicable usage", async () => {
+  const view = setup({
+    fleetScope: "all",
+    health: {
+      accounts: [
+        {
+          ...subscription,
+          name: "Alpha",
+          readAtMs: NOW,
+          windows: subscription.windows.flatMap((window) => [
+            { ...window, usedPercent: 20 },
+            { ...window, name: "weekly", usedPercent: 99, applies: false },
+          ]),
+        },
+        { ...subscription, name: "Zeta", readAtMs: NOW },
+      ],
+    },
+  });
+  try {
+    await view.settled();
+    expect(
+      [...view.fleet.root.querySelectorAll(".budget-name")].map(
+        (name) => name.textContent,
+      ),
+    ).toEqual(["Zeta", "Alpha"]);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
 test("an account without a figure says why, and a figure says how old it is", async () => {
   const none = { ...gateway, limitUntilMs: null };
   const view = setup({

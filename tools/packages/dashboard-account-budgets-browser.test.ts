@@ -124,23 +124,24 @@ test("Jig Health puts accounts first at desktop and phone widths with a shared r
       ],
     ),
   );
-  const tell = signedBy(
-    host,
-    hub.pin,
-    scratch.clock,
-    "/v1/status",
-    frame("host.status", {
-      hostSampleSeq: 1,
-      sampledAtMs: nowMs,
-      totalSlots: 4,
-      availableSlots: 2,
-      activeAttempts: 0,
-      degraded: true,
-      accountBudgets: budgets(nowMs, untilMs),
-      quotaWaits: [{ workId: ISSUE, untilMs }],
-    }),
-  );
-  expect((await tell()).status).toBe(200);
+  const tell = (hostSampleSeq: number, waiting: boolean) =>
+    signedBy(
+      host,
+      hub.pin,
+      scratch.clock,
+      "/v1/status",
+      frame("host.status", {
+        hostSampleSeq,
+        sampledAtMs: scratch.clock.now(),
+        totalSlots: 4,
+        availableSlots: 2,
+        activeAttempts: 0,
+        degraded: true,
+        accountBudgets: budgets(nowMs, untilMs),
+        quotaWaits: waiting ? [{ workId: ISSUE, untilMs }] : [],
+      }),
+    )();
+  expect((await tell(1, true)).status).toBe(200);
   await using health = await openHealth(hub);
   const { page } = health;
   const list = page.locator(".budget-list");
@@ -246,4 +247,8 @@ test("Jig Health puts accounts first at desktop and phone widths with a shared r
     }
     await page.keyboard.press("Space");
   }
+
+  expect((await tell(2, false)).status).toBe(200);
+  await sign.waitFor({ state: "hidden", timeout: 8_000 });
+  expect(await rows.first().textContent()).toContain("Limit reached");
 }, 30_000);

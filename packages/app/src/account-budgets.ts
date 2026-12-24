@@ -336,6 +336,7 @@ type BudgetRow = {
   group: Group;
   key: string;
   windows: AccountPace[];
+  highestUsage: number;
   lead: AccountPace | undefined;
   heldUntil: number | null;
   gaps: readonly BudgetGap[];
@@ -447,6 +448,10 @@ function accountRows(
         key: `budget-${name}-${occurrence}-${group ?? "all"}`,
         group,
         windows,
+        highestUsage: Math.max(
+          -1,
+          ...configured.map(({ window }) => window.usedPercent ?? -1),
+        ),
         lead: leadingWindow(chartWindows, true),
         heldUntil: groupHold,
         gaps: budgetGaps(chartWindows, now, groupHold, referenceOnly),
@@ -613,6 +618,7 @@ export function paintAccountBudgets(
         Number(isLimited(b.account, now)) - Number(isLimited(a.account, now)) ||
         Number(a.account.noReading === "no-limit-published") -
           Number(b.account.noReading === "no-limit-published") ||
+        b.highestUsage - a.highestUsage ||
         Number(b.windows.length > 0) - Number(a.windows.length > 0) ||
         a.account.name.localeCompare(b.account.name),
     );
