@@ -247,14 +247,18 @@ WHEN (NEW.source='forge') EXECUTE FUNCTION keep_head_change();`,
 WHEN (OLD.source='forge') EXECUTE FUNCTION keep_head_change();`,
     },
     {
+      // Two rows compared as a whole print otherwise once a dump is restored,
+      // and the restored database would not be the Hub's any more.
       sqlite: sqliteTrigger(13, "forge_read_stable"),
       postgres: `${refuseHeadChange}
 ${refuseForgeRead}
 CREATE TRIGGER forge_read_stable
 BEFORE UPDATE OF p,source,event_id,revision,binding,observed_ms,details ON observation FOR EACH ROW
 WHEN ((OLD.source='forge' OR NEW.source='forge')
-  AND (OLD.p,OLD.source,OLD.event_id,OLD.revision,OLD.binding,OLD.observed_ms,OLD.details)
-    IS DISTINCT FROM (NEW.p,NEW.source,NEW.event_id,NEW.revision,NEW.binding,NEW.observed_ms,NEW.details))
+  AND (OLD.p IS DISTINCT FROM NEW.p OR OLD.source IS DISTINCT FROM NEW.source
+    OR OLD.event_id IS DISTINCT FROM NEW.event_id OR OLD.revision IS DISTINCT FROM NEW.revision
+    OR OLD.binding IS DISTINCT FROM NEW.binding OR OLD.observed_ms IS DISTINCT FROM NEW.observed_ms
+    OR OLD.details IS DISTINCT FROM NEW.details))
 EXECUTE FUNCTION refuse_forge_read();`,
     },
   ],
