@@ -56,6 +56,27 @@ const receipts = [
   '{"status":"done","evidenceRev":null}',
   '{"status":"done","evidenceDigest":"d"}',
   '{"status":"pending","status":"done"}',
+  // Escapes of what no PostgreSQL text can hold, and what only looks like one.
+  String.raw`{"status":"done","evidenceRev":3,"evidenceDigest":"\u0000"}`,
+  String.raw`{"status":"done","evidenceRev":3,"evidenceDigest":"\ud83d"}`,
+  String.raw`{"status":"done","refusalReason":"\\\u0000\uDE00 \\u0000"}`,
+  String.raw`{"status":"done\u0000"}`,
+  String.raw`{"\u0000status":"done"}`,
+  String.raw`{"status":"\u0064one"}`,
+  String.raw`{"status":"done","text":\u0000}`,
+  // JavaScript rounds a number before it looks whether it is a whole one.
+  ...[
+    "3.0000000000000001",
+    "9007199254740991",
+    "9007199254740992",
+    "9007199254740991.4",
+    "0.9999999999999999999",
+    "1e2",
+    "1e400",
+    "1e-400",
+    "1e999999",
+    "-3",
+  ].map((rev) => `{"status":"done","evidenceRev":${rev},"evidenceDigest":"d"}`),
 ];
 
 /** A table whose rows have a number needs its columns named. */

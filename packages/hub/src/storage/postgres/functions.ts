@@ -289,15 +289,20 @@ RETURN (SELECT '[' || string_agg(value::text,',' ORDER BY n) || ']' FROM json_ea
 CREATE FUNCTION chat_link_object(entity text) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
 RETURN '${CHAT_LINK_OBJECT_PREFIX}sha256:' || encode(sha256(convert_to(entity,'UTF8')),'hex');
 CREATE FUNCTION chat_receipt_image(receipt text) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE plpgsql AS $$
-DECLARE body json; status text; rev json; digest json;
+DECLARE own text; body json; status text; rev json; digest json; number float8;
 BEGIN
-  IF receipt IS JSON OBJECT THEN body := receipt::json; END IF;
+  -- An escape of what no text here can hold becomes another character. All that
+  -- counts is which word the status is and whether the digest is empty.
+  own := regexp_replace(receipt,'(?<!\\)((?:\\\\)*)\\u(?:0000|[dD][89a-fA-F][0-9a-fA-F]{2})','\1\\ufffd','g');
+  IF own IS JSON OBJECT THEN body := own::json; END IF;
   IF json_typeof(body->'status')='string' THEN status := body->>'status'; END IF;
   rev := body->'evidenceRev'; digest := body->'evidenceDigest';
   IF status IS NULL OR status NOT IN ('done','refused') THEN RETURN '${REDACTED_RECEIPT_PREFIX}unreadable'; END IF;
   IF rev IS NULL AND digest IS NULL THEN RETURN '${REDACTED_RECEIPT_PREFIX}' || status; END IF;
   IF json_typeof(rev)='number' AND json_typeof(digest)='string' AND digest #>> '{}'<>'' THEN
-    IF hub_integer(rev::jsonb)>0 THEN RETURN receipt; END IF;
+    -- The nearest number that JavaScript has, if it is a safe whole one.
+    IF pg_input_is_valid(rev::text,'float8') THEN number := rev::text::float8; END IF;
+    IF number>0 AND number<=9007199254740991 AND number=trunc(number) THEN RETURN receipt; END IF;
   END IF;
   RETURN '${REDACTED_RECEIPT_PREFIX}unreadable';
 END $$;
