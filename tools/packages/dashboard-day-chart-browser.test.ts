@@ -552,18 +552,21 @@ async function checkPendingEmpty(page: Page, fail: (message: string) => void) {
     fail("the empty pending item puts rounds after approval history");
 }
 
-/** Every pending item shows its approval history and its answered publication,
- * so nothing but the rounds is still to arrive. */
+/** Every item on the page shows its approval history and its answered
+ * publication, so nothing but the rounds is still to arrive. */
 const pendingSettled = (page: Page, when: string) =>
   page
     .waitForFunction(
-      () =>
-        (
-          globalThis as unknown as { publicationsRead(): number }
-        ).publicationsRead() === 3 &&
-        (globalThis as unknown as Window).document.querySelectorAll(
-          ".work-detail .detail-later h3",
-        ).length === 5,
+      () => {
+        const { document, publicationsRead } =
+          globalThis as unknown as Window & { publicationsRead(): number };
+        const count = (selector: string) =>
+          document.querySelectorAll(selector).length;
+        return (
+          publicationsRead() === count(".publication-review") &&
+          count(".detail-later h3") === count(".detail-later")
+        );
+      },
       undefined,
       { timeout: 10_000 },
     )
