@@ -52,9 +52,16 @@ a rename or a second clone keeps that ID:
    - **Each source has a `mode`.** Every source is in a registry then. Take
      those that are `managed`, with their `pinnedInstanceId` and
      `authorityGeneration`. Leave out one with a `drift` or an `archivedAt`
-     and repair it first. A repository and its tracker need the same
-     generation there, because the Hub refuses to publish across two. Leave out
-     the one that is behind.
+     and repair it first.
+
+   In either form, compare the generations of the bindings that a registry
+   keeps. A repository, its tracker, the enrollment on the host and the
+   repository's policy must all name the same Hub at the same generation, or
+   the Hub refuses to publish
+   ([the rule](../../packages/hub/src/core/source-bindings/README.md#operations)).
+   That holds for a repository that uses its own issues too. When one differs,
+   leave the repository's bindings out and repair it first. The comparison
+   below doesn't check this for you.
 
    For a tracker, also run `bind-source hub.json check` with the team and the
    repository. It only reads, and says when the binding is for another
