@@ -183,7 +183,19 @@ for (const { name, key, tracker } of issueReads) {
 }
 
 test("Jira close asks the check when the description is malformed", async () => {
-  for (const description of [false, 42, ["text"]]) {
+  for (const description of [
+    false,
+    42,
+    ["text"],
+    {},
+    { type: "paragraph", content: [] },
+    { type: "doc" },
+    { type: "doc", content: "text" },
+    { type: "doc", content: [{ text: "Done" }] },
+    { type: "doc", content: [{ type: "paragraph", content: {} }] },
+    { type: "doc", content: [{ type: "text", text: 42 }] },
+    { type: "doc", content: [{ type: "text", text: "a", marks: [{}] }] },
+  ]) {
     const unread = await checkClose(
       jiraRead({ description }),
       "ENG-5",
@@ -196,14 +208,18 @@ test("Jira close asks the check when the description is malformed", async () => 
 });
 
 test("Jira close skips the check for a readable ADF description", async () => {
-  const description = {
-    type: "doc",
-    version: 1,
-    content: [{ type: "paragraph", content: [{ type: "text", text: "Done" }] }],
-  };
-  expect(
-    await checkClose(jiraRead({ description }), "ENG-5", CHECKED, INCOMPLETE),
-  ).toEqual({ refused: null, asked: [] });
+  const text = { type: "text", text: "Done" };
+  const marked = { ...text, marks: [{ type: "link", attrs: { href: "u" } }] };
+  for (const content of [
+    [{ type: "paragraph", content: [text] }],
+    [{ type: "heading", attrs: { level: 2 }, content: [marked] }],
+    [],
+  ]) {
+    const description = { type: "doc", version: 1, content };
+    expect(
+      await checkClose(jiraRead({ description }), "ENG-5", CHECKED, INCOMPLETE),
+    ).toEqual({ refused: null, asked: [] });
+  }
 });
 
 test("Jira close asks the check when labels are missing", async () => {

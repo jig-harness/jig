@@ -275,10 +275,37 @@ function nameOf(v: unknown, where: string): string | null {
   return isRecord(v) ? str(v.name, `${where}.name`) : null;
 }
 
-/** Whether Jira showed a description: ADF, plain text, or null when it is
- * empty. An omitted field or a value of another shape was not shown. */
+/** Whether Jira showed a description: an ADF document, plain text, or null
+ * when it is empty. An omitted field or a value of another shape, an object
+ * that is not a well-formed ADF document included, was not shown. */
 function descriptionShown(v: unknown): boolean {
-  return v === null || typeof v === "string" || isRecord(v);
+  return v === null || typeof v === "string" || isAdfDocument(v);
+}
+
+/** A `doc` node whose content is a list, each node in it, at any depth, an
+ * object with a string `type` and, where it has them, a list as its
+ * `content`, a string as its `text`, an object as its `attrs` and a list of
+ * marks with a string `type`. */
+function isAdfDocument(v: unknown): boolean {
+  if (!isRecord(v) || v.type !== "doc" || !Array.isArray(v.content))
+    return false;
+  const pending: unknown[] = [...v.content];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (!isRecord(node) || typeof node.type !== "string") return false;
+    if (node.text !== undefined && typeof node.text !== "string") return false;
+    if (node.attrs !== undefined && !isRecord(node.attrs)) return false;
+    if (node.marks !== undefined) {
+      if (!Array.isArray(node.marks)) return false;
+      if (!node.marks.every((m) => isRecord(m) && typeof m.type === "string"))
+        return false;
+    }
+    if (node.content !== undefined) {
+      if (!Array.isArray(node.content)) return false;
+      pending.push(...node.content);
+    }
+  }
+  return true;
 }
 
 /**
@@ -301,13 +328,14 @@ export function parseIssue(
   const jiraLabels = labelsOf(f.labels, at("labels"));
   const asked = (id: string) =>
     requested.includes(id) || requested.includes("*all");
+  const shown = descriptionShown(f.description);
   return {
     id: String(raw.id ?? ""),
     key,
     url: `${site}/browse/${key}`,
     title: optStr(f.summary, at("summary")) ?? "",
-    description: adfToMarkdown(f.description),
-    ...(descriptionShown(f.description) ? {} : { descriptionIncomplete: true }),
+    description: shown ? adfToMarkdown(f.description) : "",
+    ...(shown ? {} : { descriptionIncomplete: true }),
     ...(f.labels == null ? { labelsIncomplete: true } : {}),
     status: statusOf(f.status, at("status")),
     resolution: nameOf(f.resolution, at("resolution")),
