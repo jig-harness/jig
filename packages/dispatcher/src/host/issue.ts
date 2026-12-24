@@ -5,14 +5,14 @@ import {
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
-import { ghCall } from "../gh-calls.ts";
-import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
+import { ghCall, type GhArgs } from "../gh-calls.ts";
+import { ProgramFailed, runGh, ToolFailed } from "./process.ts";
 
 /** How one issue read runs its `gh` call: plain, or with the answer's headers
  * (`--include`) for a follow-up that reads rate-limit headers. */
 export interface IssueReader {
   readonly includeHeaders?: boolean;
-  readonly run: (args: readonly string[]) => Promise<string>;
+  readonly run: (args: GhArgs) => Promise<string>;
 }
 
 /** The issue can no longer be launched on as the forge shows it now. */
@@ -121,7 +121,7 @@ export async function readIssue(
   limits: { signal: AbortSignal; timeoutMs: number },
   mayBePull = false,
   reader: IssueReader = {
-    run: (args) => runTool(gh, args, limits),
+    run: (args) => runGh(gh, args, limits),
   },
 ): Promise<{
   readonly issue: Issue;
@@ -178,7 +178,7 @@ export async function readIssueFields(
   itemId: string,
   limits: Parameters<typeof readIssue>[3],
 ): Promise<Readonly<Record<string, string>>> {
-  const output = await runTool(
+  const output = await runGh(
     gh,
     ghCall("issueFieldsRead", { repo, item: itemId }),
     limits,

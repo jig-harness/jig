@@ -5,6 +5,16 @@
 // out. The publisher's GitHub API client uses `fetch`, so it builds no `gh`
 // argument vector; a shape added for it belongs here too.
 
+const OF_PULL =
+  "pullRequest { number state labels(first: 64) { nodes { name } pageInfo { hasNextPage } } repository { nameWithOwner } }";
+const COMMENT = "author { login } body createdAt";
+
+/** The one GraphQL document the host sends: a round's review threads and
+ * reviews by their node ids. The wrapper admits this document and no other. */
+export const ROUND_THREADS_QUERY = `query JigRound($ids: [ID!]!) { nodes(ids: $ids) { id
+  ... on PullRequestReviewThread { ${OF_PULL} path line comments(first: 100) { nodes { ${COMMENT} } } }
+  ... on PullRequestReview { ${OF_PULL} ${COMMENT} } } }`;
+
 export const GH_CALLS = {
   /** An issue as the dispatcher sees it for a pickup or a takeover. */
   issueRead: ["api", "--method", "GET", "repos/<repo>/issues/<item>"],
@@ -56,7 +66,7 @@ export const GH_CALLS = {
     "api",
     "graphql",
     "-f",
-    "query=<query>",
+    `query=${ROUND_THREADS_QUERY}`,
     "-f",
     "ids[]=<thread>",
   ],
@@ -87,6 +97,13 @@ export const GH_CALLS = {
 } as const satisfies Record<string, readonly string[]>;
 
 export type GhCallName = keyof typeof GH_CALLS;
+
+declare const BUILT_BY_GH_CALL: unique symbol;
+
+/** A `gh` argument vector `ghCall` built from the table above. Only this
+ * module makes one, so the host's `runGh` cannot be handed a vector spelled
+ * out at a call site. */
+export type GhArgs = readonly string[] & { readonly [BUILT_BY_GH_CALL]: true };
 
 /** One placeholder's value, or several when the placeholder names a repeated
  * flag pair such as GraphQL's `-f ids[]=<thread>`. */
@@ -181,6 +198,10 @@ export function renderGhCall(
 }
 
 /** The `gh` arguments of `name` with its placeholders filled. */
-export function ghCall(name: GhCallName, values: GhCallValues): string[] {
-  return renderGhCall(GH_CALLS[name], values, name);
+export function ghCall(name: GhCallName, values: GhCallValues): GhArgs {
+  return renderGhCall(
+    GH_CALLS[name],
+    values,
+    name,
+  ) as readonly string[] as GhArgs;
 }

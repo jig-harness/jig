@@ -13,7 +13,7 @@ import type { HostConfig } from "./config.ts";
 import { hubUnreachable } from "./hub.ts";
 import { clip, CUT, IssueIneligible } from "./issue.ts";
 import { pause } from "./lease.ts";
-import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
+import { ProgramFailed, runGh, ToolFailed } from "./process.ts";
 import { logExcerpt, type JobLog } from "./round-log.ts";
 import type { Offer } from "./slot.ts";
 
@@ -50,13 +50,6 @@ const MAX_BYTES = 64 << 20;
 const MAX_COMMENTS = 50;
 const MAX_OTHER_JOBS = 3;
 const PATH = /^(?!.*\.\.)[A-Za-z0-9._/-]{1,256}$/;
-
-const OF_PULL =
-  "pullRequest { number state labels(first: 64) { nodes { name } pageInfo { hasNextPage } } repository { nameWithOwner } }";
-const COMMENT = "author { login } body createdAt";
-const QUERY = `query JigRound($ids: [ID!]!) { nodes(ids: $ids) { id
-  ... on PullRequestReviewThread { ${OF_PULL} path line comments(first: 100) { nodes { ${COMMENT} } } }
-  ... on PullRequestReview { ${OF_PULL} ${COMMENT} } } }`;
 
 const object = (value: unknown): Json =>
   typeof value === "object" && value !== null ? (value as Json) : {};
@@ -172,7 +165,7 @@ export function roundReader(
   holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
 ) {
   const call = (name: GhCallName, values: GhCallValues) =>
-    runTool(gh, ghCall(name, values), { ...limits, maxBytes: MAX_BYTES });
+    runGh(gh, ghCall(name, values), { ...limits, maxBytes: MAX_BYTES });
 
   /** One GitHub read for rounds that fetch no review threads (`ci.repair` and
    * `conflict.resolve`), refusing closed or held pull requests before launch. */
@@ -201,7 +194,6 @@ export function roundReader(
   async function threadsOf(asked: readonly Thread[], target: PullTarget) {
     if (!asked.length) return [];
     const printed = await call("roundThreadsRead", {
-      query: QUERY,
       thread: asked.map(({ threadId }) => threadId),
     });
     const { data } = object(JSON.parse(printed));

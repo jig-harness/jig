@@ -13,7 +13,7 @@ import type { HostHub } from "./hub.ts";
 import { linearWorkOf } from "./linear-claim.ts";
 import { marksOf } from "../publisher/marks.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
-import { ghCall, type GhCallValues } from "../gh-calls.ts";
+import { type GhArgs, ghCall, type GhCallValues } from "../gh-calls.ts";
 import type { HostConfig } from "./config.ts";
 import { clip, CUT, type Issue, IssueIneligible, readIssue } from "./issue.ts";
 import { ProgramFailed } from "./process.ts";
@@ -90,7 +90,7 @@ async function read(
   holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
   now: () => number = Date.now,
 ): Promise<Evidence> {
-  const print = (args: readonly string[]) => readGitHub(gh, args, limits, now);
+  const print = (args: GhArgs) => readGitHub(gh, args, limits, now);
   const ask = async (
     name:
       | "followupPullRead"

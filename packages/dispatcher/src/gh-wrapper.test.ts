@@ -1,21 +1,20 @@
 // Scope: every `gh` call shape the dispatcher can build is one the documented
-// host wrapper admits, and a call outside the one list is refused.
+// host wrapper admits, a call outside the one list is refused, and the host
+// runs `gh` only with a vector the list built.
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   GH_CALLS,
   ghCall,
+  ROUND_THREADS_QUERY,
   placeholdersOf,
   renderGhCall,
   type GhCallName,
   type GhCallValues,
 } from "./gh-calls.ts";
-import {
-  admissionProblem,
-  parseWrapperInvocation,
-  WRAPPER_LIMIT,
-} from "./gh-wrapper.ts";
+import { admissionProblem, ghWrapper, WRAPPER_LIMIT } from "./gh-wrapper.ts";
+import { runGh } from "./host/process.ts";
 
 const REPO = "example-owner/example-repo";
 
@@ -26,7 +25,6 @@ const VALUES: GhCallValues = {
   perPage: "100",
   page: "1",
   since: "2026-12-16T10:00:00Z",
-  query: "query JigRound($ids: [ID!]!) { nodes(ids: $ids) { id } }",
   thread: ["thread-1", "thread-2"],
   job: "99",
   run: "12",
@@ -94,11 +92,44 @@ test("a shape the call list lacks is refused, with the wrapper's limit", () => {
   ).toContain(WRAPPER_LIMIT);
 });
 
+test("a flag set is admitted only before the paths it is listed for", () => {
+  expect(
+    admissionProblem([
+      "api",
+      "--paginate",
+      "--slurp",
+      "repos/example-owner/example-repo/issues/1",
+    ]),
+  ).toContain(WRAPPER_LIMIT);
+  expect(
+    admissionProblem(["api", "repos/example-owner/example-repo/pulls/1"]),
+  ).toContain(WRAPPER_LIMIT);
+  expect(
+    admissionProblem([
+      "api",
+      "--allow-escape-sequences",
+      "repos/example-owner/example-repo/actions/jobs/9",
+    ]),
+  ).toContain(WRAPPER_LIMIT);
+});
+
+test("GraphQL is admitted only with the round's own query", () => {
+  const ids = ["-f", "ids[]=thread-1"];
+  for (const query of [
+    'mutation { deleteIssue(input: {issueId: "x"}) { clientMutationId } }',
+    "query JigRound($ids: [ID!]!) { nodes(ids: $ids) { id } }",
+    `${ROUND_THREADS_QUERY} `,
+  ])
+    expect(
+      admissionProblem(["api", "graphql", "-f", `query=${query}`, ...ids]),
+    ).toContain(WRAPPER_LIMIT);
+  const round = ghCall("roundThreadsRead", { thread: ["thread-1"] });
+  expect(round).toContain(`query=${ROUND_THREADS_QUERY}`);
+  expect(admissionProblem(round)).toBeUndefined();
+});
+
 test("a repeated GraphQL id is rendered as another flag pair", () => {
-  const args = renderGhCall(
-    ["api", "graphql", "-f", "query=<query>", "-f", "ids[]=<thread>"],
-    VALUES,
-  );
+  const args = renderGhCall(GH_CALLS.roundThreadsRead, VALUES);
   expect(args.slice(4)).toEqual([
     "-f",
     "ids[]=thread-1",
@@ -129,18 +160,11 @@ test("every template placeholder has a value in the test", () => {
       expect(Object.hasOwn(VALUES, placeholder)).toBe(true);
 });
 
-test("the wrapper invocation names the real gh by an absolute path", () => {
-  expect(parseWrapperInvocation(["/usr/bin/gh", "--", "api", "user"])).toEqual({
-    kind: "run",
-    realGh: "/usr/bin/gh",
-    args: ["api", "user"],
-  });
-  expect(parseWrapperInvocation(["gh", "--", "api", "user"])).toMatchObject({
-    kind: "refuse",
-  });
-  expect(parseWrapperInvocation(["/usr/bin/gh", "api", "user"])).toMatchObject({
-    kind: "refuse",
-  });
+test("the wrapper check answers by its exit status alone", () => {
+  const admitted = ghCall("issueRead", VALUES);
+  expect(ghWrapper(["--", ...admitted])).toBe(0);
+  expect(ghWrapper(["--", "api", "user"])).toBe(1);
+  expect(ghWrapper([...admitted])).toBe(2);
 });
 
 /** Every TypeScript source of the dispatcher package, tests excluded. */
@@ -161,10 +185,35 @@ function dispatcherSources(directory: string): string[] {
   return found;
 }
 
-test("dispatcher and publisher sources build no gh call outside the one list", () => {
-  const direct = /\[\s*["']api["']/;
-  const offenders = dispatcherSources(import.meta.dir)
-    .filter((file) => direct.test(readFileSync(file, "utf8")))
-    .map((file) => file.slice(import.meta.dir.length + 1));
-  expect(offenders).toEqual([]);
+/** The programs other than `gh` the dispatcher starts through `runTool`, by
+ * the expression a call site names them with. `gh` is run by `runGh` alone,
+ * which takes only a vector `ghCall` built; a new program is added here only
+ * once it is known not to be `gh`. */
+const NOT_GH = new Set(["program", "config.harness.program", "git"]);
+/** `runGh`'s own body, the one place `runTool` is handed `gh`. */
+const RUN_GH_BODY = "host/process.ts: runTool(gh";
+
+test("the host runs gh only through runGh, with a vector the one list built", () => {
+  const offenders: string[] = [];
+  for (const file of dispatcherSources(import.meta.dir)) {
+    const source = readFileSync(file, "utf8");
+    const at = file.slice(import.meta.dir.length + 1);
+    for (const call of source.matchAll(
+      /(?<!function )\brunTool\(\s*([^,()]+?)\s*,/g,
+    ))
+      if (!NOT_GH.has(call[1] ?? ""))
+        offenders.push(`${at}: runTool(${call[1]}`);
+    if (/\bas\s+GhArgs\b/.test(source)) offenders.push(`${at}: as GhArgs`);
+  }
+  expect(offenders.filter((one) => one !== RUN_GH_BODY)).toEqual([]);
+  expect(offenders).toContain(RUN_GH_BODY);
 });
+
+/** Never called: its body exists for the type checker, which refuses a vector
+ * spelled out at a call site. */
+export function handBuiltVectorIsRefusedByTheTypeChecker(
+  limits: Parameters<typeof runGh>[2],
+) {
+  // @ts-expect-error A gh vector must come from ghCall.
+  return runGh("gh", ["api", "user"], limits);
+}

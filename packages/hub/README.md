@@ -981,26 +981,32 @@ its forge. `state` must be the directory the host was enrolled with.
 
 A deployment may point the host's `gh` at a credential wrapper that supplies
 its read token and admits only the GitHub reads the dispatcher makes. The
-dispatcher program ships the admission half as `gh-wrapper`: run
-`main.js gh-wrapper <absolute path of the real gh> -- "$@"`. It admits only the
-argument vectors listed in
-[`packages/dispatcher/src/gh-calls.ts`](../dispatcher/src/gh-calls.ts) — the
-`gh api` REST read paths and `gh api graphql` with a query and thread ids —
-and refuses every other argument vector with
-`limited to configured GitHub reads`. Name the real `gh` by its absolute path
-so the wrapper never finds itself on `PATH`. A deployment's own wrapper that
-supplies the credential must apply the same admission rules; the host's checks
-refuse a release whose call shapes it would not admit before the release is
-installed.
+dispatcher program ships the admission check as `gh-wrapper`:
+`main.js gh-wrapper -- <gh arguments>` exits 0 when it admits the arguments
+and otherwise prints a refusal with `limited to configured GitHub reads` and
+exits 1. It admits only the argument vectors listed in
+[`packages/dispatcher/src/gh-calls.ts`](../dispatcher/src/gh-calls.ts): each
+`gh api` REST read with its own flags and paths, and `gh api graphql` with the
+host's one review-thread query and thread ids. The repository's tests run every
+call shape of that list through the check, so a change that builds a shape the
+check refuses fails its gates before it is released.
 
-With the programs at `/opt/jig/<commit>` and the real `gh` at `/usr/bin/gh`,
-the wrapper script named in `host.json`'s `gh` is:
+The wrapper script runs the check of the `main.js` the host's unit runs, so
+the rules always come from the running release, and then replaces itself with
+the real `gh` (`exec`, by absolute path). The process the host bounds and kills is then
+the `gh` that talks to GitHub. With that `main.js` at
+`/srv/jig/dispatcher/main.js` (use your own path) and the real `gh` at
+`/usr/bin/gh`, the script named in `host.json`'s `gh` is:
 
 ```sh
 #!/bin/sh
-exec /path/to/bun --no-env-file /opt/jig/<commit>/dispatcher/main.js \
-  gh-wrapper /usr/bin/gh -- "$@"
+bun --no-env-file --no-install /srv/jig/dispatcher/main.js \
+  gh-wrapper -- "$@" || exit 1
+exec /usr/bin/gh "$@"
 ```
+
+A wrapper with admission rules of its own is not checked by the host: keep it
+in step with `gh-calls.ts` by hand.
 
 The dispatcher and everything it starts run in one systemd user unit:
 

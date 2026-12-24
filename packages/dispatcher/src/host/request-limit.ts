@@ -5,7 +5,8 @@ import { retryAfterMs } from "../../../../plugin/shared/outbound/failure.ts";
 import { parseHttpDateMs } from "../../../../plugin/shared/time.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
 import type { Grant } from "./hub.ts";
-import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
+import type { GhArgs } from "../gh-calls.ts";
+import { ProgramFailed, runGh, ToolFailed } from "./process.ts";
 
 interface Limits {
   readonly signal: AbortSignal;
@@ -70,12 +71,12 @@ const isLimit = ({ exit }: ToolFailed) =>
  * limit lasts. */
 export async function readGitHub(
   gh: string,
-  args: readonly string[],
+  args: GhArgs,
   limits: Limits,
   now: () => number,
 ): Promise<string> {
   try {
-    return answerOf(await runTool(gh, args, limits)).body;
+    return answerOf(await runGh(gh, args, limits)).body;
   } catch (error) {
     if (!(error instanceof ToolFailed) || !isLimit(error)) throw error;
     const { headers } = answerOf(error.exit?.stdout ?? "");
