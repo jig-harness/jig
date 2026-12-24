@@ -76,6 +76,7 @@ test("words that read as a choice or name a framing are refused", () => {
     "Approve.",
     "choose include",
     "Choose **Wait**!",
+    "choose Include..",
     "keep it [aaaaaaaaaaaa] for now",
     "ship it [16b74bb8ddf6]",
   ])
@@ -87,6 +88,9 @@ test("words that read as a choice or name a framing are refused", () => {
   ])
     expect([text, fault(text)]).toEqual([text, undefined]);
   expect(fault("a\nb")).toBe("Use one line without control characters.");
+  // Stations cap the text after `answer <key>:`, its digest included.
+  expect(fault("y".repeat(485))).toBeUndefined();
+  expect(fault("y".repeat(486))).toBe("Use at most 500 characters.");
 });
 
 test("a note cannot add a line or a hidden marker", () => {

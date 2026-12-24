@@ -179,14 +179,20 @@ function choice(decision: ViewerDecision, optionId: string) {
   } as const;
 }
 
-/** Whether stations would read `text` as `approve` or `choose <option>`. */
+/** Names a retired `hold` option still answers to on some readers. */
+const HOLD_ALIASES = ["Leave it to me", "I'll handle it — hide this card"];
+
+/** Whether stations would read `text` as `approve` or `choose <option>`. As
+ * theirs, the named option is normalized once more after the form's. */
 function readsAsChoice(decision: ViewerDecision, text: string): boolean {
   const said = normalizeAnswer(text);
   if (said === "approve") return true;
   if (!said.startsWith("choose ")) return false;
-  const named = said.slice("choose ".length);
-  return decision.framing.call.options.some(
-    ({ name }) => normalizeAnswer(name) === named,
+  const named = normalizeAnswer(said.slice("choose ".length));
+  return decision.framing.call.options.some(({ id, name }) =>
+    [name, ...(id === "hold" ? HOLD_ALIASES : [])].some(
+      (spelling) => normalizeAnswer(spelling) === named,
+    ),
   );
 }
 
@@ -202,7 +208,10 @@ export function answerFault(
       return "These words choose an option. Pick that option instead.";
     if (DIGEST_CLAIM.test(normalizeAnswer(text)))
       return "Remove the bracketed digest: Jig adds the one you answer.";
-  } else if (!choice(decision, pick.optionId)) return "Choose an option first.";
+    // Stations cap what follows `answer <key>:`, the digest included.
+    return lineFault(`${text} [${decision.framingDigest}]`);
+  }
+  if (!choice(decision, pick.optionId)) return "Choose an option first.";
   return answerLines(decision, pick).map(lineFault).find(Boolean);
 }
 

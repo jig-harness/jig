@@ -177,15 +177,12 @@ function identityParts(identity: string): [string, string] | undefined {
   }
 }
 
-/** The record up to its choice; an answer in words has none, and its whole
- * record holds no words of the person's. */
+/** The record up to its choice, or whole for an answer in words: no words. */
 function answerRecord(write: string): string | undefined {
   const start = write.indexOf(RECORD_OPEN);
-  if (start < 0) return undefined;
   const choice = write.indexOf(RECORD_CHOICE, start);
-  if (choice >= 0) return write.slice(start, choice);
-  const end = write.indexOf(RECORD_CLOSE, start);
-  return end < 0 ? undefined : write.slice(start, end + 1);
+  const end = choice < 0 ? write.indexOf(RECORD_CLOSE, start) + 1 : choice;
+  return start < 0 || end < 1 ? undefined : write.slice(start, end);
 }
 
 function attemptPlace(attempt: PreparedWrite): Place | undefined {
