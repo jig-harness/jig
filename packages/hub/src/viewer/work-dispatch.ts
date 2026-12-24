@@ -397,8 +397,7 @@ export function workDispatchActions(
         source && dispatchTarget(message.payload.workId, source, hub);
       if (!source || !known) throw new RequestRefusal("not-found");
       const requireVisible = (repo: string) => {
-        if (!operatesOn(access, repo))
-          throw new RequestRefusal("not-found");
+        if (!operatesOn(access, repo)) throw new RequestRefusal("not-found");
       };
       // A repeated request for a routed issue is judged by the repository of its
       // dispatch, which the labels may have left since.

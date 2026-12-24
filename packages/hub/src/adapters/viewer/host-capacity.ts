@@ -122,10 +122,7 @@ function lastDay({
   now,
 }: Pick<FleetOptions, "storage" | "repositories" | "now">) {
   const kept = new Map<string, { atMs: number; metrics: Metrics | null }>();
-  return (
-    access: ViewerAccess,
-    hostId: string,
-  ): Metrics | null => {
+  return (access: ViewerAccess, hostId: string): Metrics | null => {
     const { principalId, grantRevision, scopeDigest } = access;
     const key = JSON.stringify([
       principalId,
@@ -183,8 +180,7 @@ export function createHostCapacity({
 
   function hosts(viewer: ViewerAccess, after = "", limit = MAX_HOSTS) {
     const fleet = fleetAccess(viewer);
-    if (!fleet)
-      return { items: [], total: 0, rest: [] };
+    if (!fleet) return { items: [], total: 0, rest: [] };
     const access: ViewerAccess = fleet;
     const nowMs = now();
     const allowed = new Set(access.visibleHostIds);

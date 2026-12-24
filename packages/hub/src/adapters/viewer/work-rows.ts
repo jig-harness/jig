@@ -1,4 +1,8 @@
-import { fleetScopeOn, hostsOn, repositoriesWith } from "../../core/viewer/access.ts";
+import {
+  fleetScopeOn,
+  hostsOn,
+  repositoriesWith,
+} from "../../core/viewer/access.ts";
 import { HubStorageError } from "../../storage/connection.ts";
 // Scope: one row of work as a viewer reads it, the same one in a list, a detail,
 // a snapshot and the feed. It shows a fact only when its source stated it, and

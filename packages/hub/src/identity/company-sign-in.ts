@@ -60,7 +60,10 @@ export function companySignIn(
     } catch (error) {
       // Only this code says that the person holds nothing here. A Hub that
       // cannot answer now is no reason to tell them so.
-      if (!(error instanceof RequestRefusal) || error.failure.code !== "grant-changed")
+      if (
+        !(error instanceof RequestRefusal) ||
+        error.failure.code !== "grant-changed"
+      )
         throw error;
       const reason = oidc.groupGrants.length
         ? (problem ?? "unmapped")

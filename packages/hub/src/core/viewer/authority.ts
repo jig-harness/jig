@@ -145,10 +145,7 @@ export async function effectiveScope(
   const held = intersect(asked.capabilities, grant.capabilities);
   const capabilities =
     grant.principalKind === "service" ? held.filter(serviceCapability) : held;
-  const fleetScope =
-    readsHosts(capabilities)
-      ? grant.fleetScope
-      : "none";
+  const fleetScope = readsHosts(capabilities) ? grant.fleetScope : "none";
   const teamIds = uniqueSorted(members.teamIds);
   const visibleHostIds =
     fleetScope === "none" ? [] : uniqueSorted(members.visibleHostIds);

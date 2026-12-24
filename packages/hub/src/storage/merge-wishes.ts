@@ -293,9 +293,7 @@ export function mergeWishOperations(
             const visible = wish
               ? holdsOn(caller.access, "work.merge", repoId)
               : withdraws(caller.access, repoId);
-            return visible
-              ? { ...unchanged, receipt }
-              : refuse("not-found");
+            return visible ? { ...unchanged, receipt } : refuse("not-found");
           }
           const scope = { ...caller, epoch, nowMs };
           const result =

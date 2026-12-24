@@ -109,9 +109,10 @@ export function joined(parts: readonly AccessPart[]): AccessPart {
 /** The access as the parts that show hosts give it, for a view of machines.
  * No repository of a part without hosts is in it. */
 export function fleetAccess<A extends HeldAccess>(access: A): A | undefined {
-  if (!readsFleet(access) || access.fleetScope === "none")
-    return undefined;
-  return access.parts ? only(access, ({ fleetScope }) => fleetScope !== "none") : access;
+  if (!readsFleet(access) || access.fleetScope === "none") return undefined;
+  return access.parts
+    ? only(access, ({ fleetScope }) => fleetScope !== "none")
+    : access;
 }
 
 /** The access as the parts that show the whole fleet give it. */
@@ -119,7 +120,9 @@ export function wholeFleetAccess<A extends HeldAccess>(
   access: A,
 ): A | undefined {
   if (!readsFleet(access) || access.fleetScope !== "all") return undefined;
-  return access.parts ? only(access, ({ fleetScope }) => fleetScope === "all") : access;
+  return access.parts
+    ? only(access, ({ fleetScope }) => fleetScope === "all")
+    : access;
 }
 
 function only<A extends HeldAccess>(

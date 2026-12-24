@@ -829,12 +829,7 @@ export function startPushDelivery(
     if (!sub) return;
 
     const nowMs = clock.wallMs();
-    const eligibility = checkViewerEligibility(
-      env,
-      sub,
-      frontTermMs,
-      nowMs,
-    );
+    const eligibility = checkViewerEligibility(env, sub, frontTermMs, nowMs);
     if (eligibility.kind === "invalid") {
       store.deleteById(sub.subscriptionId);
       return;
@@ -876,12 +871,7 @@ export function startPushDelivery(
       // Read again: the person may have renewed the device since the list.
       const sub = store.findById(subscriptionId);
       if (!sub) continue;
-      const eligibility = checkViewerEligibility(
-        env,
-        sub,
-        frontTermMs,
-        nowMs,
-      );
+      const eligibility = checkViewerEligibility(env, sub, frontTermMs, nowMs);
       if (eligibility.kind === "invalid") {
         store.deleteById(sub.subscriptionId);
         continue;

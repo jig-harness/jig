@@ -1,6 +1,10 @@
 // Scope: deduplicate operator-declared shared accounts and disclose only
 // wait times for work in the viewer's repositories.
-import { fleetScopeOn, type HeldAccess, wholeFleetAccess } from "../../core/viewer/access.ts";
+import {
+  fleetScopeOn,
+  type HeldAccess,
+  wholeFleetAccess,
+} from "../../core/viewer/access.ts";
 import type {
   AccountBudget,
   ViewerHealthSummary,
@@ -256,9 +260,7 @@ function visibleWait(
     wait: {
       items,
       repositories: sorted(waitingRepos),
-      ...(blockingAccounts.size
-        ? { accounts: sorted(blockingAccounts) }
-        : {}),
+      ...(blockingAccounts.size ? { accounts: sorted(blockingAccounts) } : {}),
     },
   };
 }

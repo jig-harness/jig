@@ -58,8 +58,9 @@ export type ViewerTerms = Omit<
 >;
 
 /** Whether the record holds terms of its own, given by `allow`. */
-export const hasTerms = ({ capabilities }: Pick<StoredViewer, "capabilities">) =>
-  capabilities.length > 0;
+export const hasTerms = ({
+  capabilities,
+}: Pick<StoredViewer, "capabilities">) => capabilities.length > 0;
 
 /** When the record itself ends, apart from the person's own terms. */
 const recordEnd = ({
@@ -350,8 +351,7 @@ export const sessionOpen = (
   principalId: string,
   sessionHash: string,
   nowMs: number,
-): boolean =>
-  openSession(tx, sessionHash, nowMs)?.principalId === principalId;
+): boolean => openSession(tx, sessionHash, nowMs)?.principalId === principalId;
 
 /** Why a request that was admitted on this proof no longer counts. */
 function endedProof(
