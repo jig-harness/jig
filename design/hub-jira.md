@@ -224,9 +224,9 @@ consented; `write:jira-work` covers assigning, transitions, comments, new
 issues and links. It would also allow deleting issues, so the account's
 project role must not. `offline_access` is what makes Atlassian give a refresh
 token. No `manage:` scope is asked for. A scope added later needs a new
-consent, so nothing widens by itself. One gap is known: a 3LO token has been
-seen to get an empty field list from Jira's create metadata, so the live proof
-of step 7 files an issue with one.
+consent, so nothing widens by itself. Jira's create metadata was read in full
+with a 3LO token that also had `read:issue-meta:jira`; no issue was created with
+one yet, so the live proof of step 7 files one with the scopes above alone.
 
 **Consent, once per app.** A command on the machine that keeps the credential
 (the Hub's for the read app, the dispatcher's for the write app) starts it:
@@ -254,7 +254,8 @@ of step 7 files an issue with one.
    write app's code without being able to use it.
 4. The command checks the result before it keeps anything: the token's sites
    (`accessible-resources`) must be exactly the configured one, with the
-   scopes above and no other; `myself` names the account, and the operator confirms
+   scopes above and no other (that list need not show `offline_access`; a
+   refresh token in the answer proves it); `myself` names the account, and the operator confirms
    that it is the one made for the Hub; its rights must not include
    administering the site, or reaching a project the Hub does not serve. The
    account ID that the read app's consent stores is the only one: a
@@ -328,7 +329,9 @@ One renewal:
 | The answer is lost | The same run sends the same refresh token once more, and the next runs go on every minute. Within the 10 minutes Atlassian answers it with a new pair. |
 | The process is killed before step 4 | The timer starts the next run within a minute. It finds the noted attempt and sends the same refresh token, well within the 10 minutes. |
 | The process is killed between the two writes of step 4 | The new refresh token is on disk, the access-token file is still the old one. The next run sees that they do not match and renews at once with the new refresh token. |
-| No answer for longer: an outage of Atlassian or the network | The runs go on every minute, slowing to one in ten minutes after the first ten. If Atlassian never got the request, the token is unused and still works. If it did, the token's successor is lost to us already, so trying costs nothing. |
+| No answer for longer: an outage of Atlassian or the network | The runs go on every minute, slowing to one in three minutes after the first ten. Never slower: an attempt whose answer is lost as the outage ends must be repeated within its 10 minutes. If Atlassian never got a request, the token is unused and still works. If it got one more than 10 minutes ago, the token's successor is lost already, so trying costs nothing. |
+| The new token cannot be written, as on a full disk | The note of step 3 is written first, so a disk that is full already stops the run before anything is sent, and the token stays unused. If only the write of step 4 fails, the next run sends the same token again, as after a kill. |
+| The answer to the exchange at consent is lost | Nothing was kept, and a code is not sent twice. The operator runs the command again. |
 | The machine restarts | The files are on disk, and the timer also runs at start. A restart costs the sign-in only when it lost an answer and then took more than 10 minutes, or when consent ended meanwhile, as after 90 days off. |
 | The Hub's database is restored | Nothing: the sign-in is not in the database or its [backup](../packages/hub/README.md), so a restore cannot put a used token back. |
 | The machine is lost, or its disk goes back to an old image | The old refresh token was used, so Atlassian refuses it. One new consent by the same account for each app whose files were there; the cursor and the claims go on. |
