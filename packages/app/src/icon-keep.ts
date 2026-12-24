@@ -16,11 +16,27 @@ export function iconStillKnown(atMs: number, nowMs: number): boolean {
   return age >= -CLOCK_SLACK_MS && age < ICON_KEEP_MS;
 }
 
+/** `next` showing `icons`, with the times of those the Hub does not name. */
+function showing(
+  next: CommittedView,
+  icons: ReadonlyMap<string, string>,
+  carried: ReadonlyMap<string, number>,
+): CommittedView {
+  const { repoIconsAt: _named, ...rest } = next;
+  return {
+    ...rest,
+    repoIcons: icons,
+    ...(carried.size > 0 ? { repoIconsAt: carried } : {}),
+  };
+}
+
 /**
  * `next` with the icons of `previous` that the Hub did not name in it, while
- * they are younger than a day. A batch without news carries the same map as
- * the view it followed: its icons keep their times. Every other map is an
- * answer of the Hub, named at `nowMs`.
+ * they are younger than a day. `repoIconsAt` dates only the icons carried so:
+ * one without a time is the Hub's own. A batch without news carries the same
+ * map as the view it followed: the Hub still names its own, and the carried
+ * ones age. Any other map is the Hub's whole answer, and an icon of its own
+ * that it leaves out was last named now.
  */
 export function withKnownIcons(
   next: CommittedView,
@@ -29,14 +45,23 @@ export function withKnownIcons(
 ): CommittedView {
   const before = previous?.repoIcons;
   const answered = next.repoIcons;
-  if (answered !== undefined && answered === before)
-    return { ...next, repoIconsAt: previous?.repoIconsAt ?? new Map() };
+  const carried = previous?.repoIconsAt ?? new Map<string, number>();
+  if (answered !== undefined && answered === before) {
+    const gone = [...carried].filter(([, at]) => !iconStillKnown(at, nowMs));
+    if (gone.length === 0) return showing(next, before, carried);
+    const icons = new Map(before);
+    const times = new Map(carried);
+    for (const [id] of gone) {
+      icons.delete(id);
+      times.delete(id);
+    }
+    return showing(next, icons, times);
+  }
   const icons = new Map(answered);
-  const times = new Map([...icons.keys()].map((id) => [id, nowMs]));
+  const times = new Map<string, number>();
   for (const [id, uri] of before ?? []) {
-    const at = previous?.repoIconsAt?.get(id);
-    if (icons.has(id) || at === undefined || !iconStillKnown(at, nowMs))
-      continue;
+    const at = carried.get(id) ?? nowMs;
+    if (icons.has(id) || !iconStillKnown(at, nowMs)) continue;
     icons.set(id, uri);
     times.set(id, at);
   }
@@ -46,5 +71,5 @@ export function withKnownIcons(
     before.size === icons.size &&
     [...icons].every(([id, uri]) => before.get(id) === uri);
   // The same icons as shown keep their map, so nothing is drawn again.
-  return { ...next, repoIcons: same ? before : icons, repoIconsAt: times };
+  return showing(next, same ? before : icons, times);
 }

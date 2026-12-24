@@ -46,8 +46,10 @@ test("an icon the Hub sends replaces the shown one at once and counts from now",
     "example/app": NEW_APP,
     "example/tool": TOOL,
   });
-  expect(next.repoIconsAt?.get("example/app")).toBe(NOW);
-  expect(next.repoIconsAt?.get("example/tool")).toBe(NOW - 60_000);
+  // The Hub's own icon has no time; the one it left out keeps its own.
+  expect(Object.fromEntries(next.repoIconsAt ?? [])).toEqual({
+    "example/tool": NOW - 60_000,
+  });
 });
 
 test("an icon the Hub has not named for a day is dropped", () => {
@@ -59,7 +61,7 @@ test("an icon the Hub has not named for a day is dropped", () => {
   expect([...(next.repoIcons?.keys() ?? [])]).toEqual(["example/tool"]);
 });
 
-test("a batch without news keeps the icons' times, and a first answer dates its own", () => {
+test("a batch without news keeps the icons' times, and a first answer's icons are the Hub's own", () => {
   const carried = shown.repoIcons ?? new Map<string, string>();
   const same = withKnownIcons(
     { ...view(), repoIcons: carried },
@@ -68,14 +70,36 @@ test("a batch without news keeps the icons' times, and a first answer dates its 
   );
   expect(same.repoIconsAt).toBe(shown.repoIconsAt);
   const first = withKnownIcons(view({ "example/app": APP }), undefined, NOW);
-  expect(Object.fromEntries(first.repoIconsAt ?? [])).toEqual({
-    "example/app": NOW,
-  });
+  expect(first.repoIcons?.get("example/app")).toBe(APP);
+  expect(first.repoIconsAt).toBeUndefined();
   const none = view();
   expect(withKnownIcons(none, undefined, NOW)).toBe(none);
 });
 
-test("an icon with no known time is not carried", () => {
-  const undated = view({ "example/app": APP });
-  expect(withKnownIcons(view({}), undated, NOW).repoIcons?.size).toBe(0);
+test("an icon of the Hub's own that an answer leaves out is carried from then", () => {
+  const own = view({ "example/app": APP });
+  const next = withKnownIcons(view({}), own, NOW);
+  expect(next.repoIcons?.get("example/app")).toBe(APP);
+  expect(next.repoIconsAt?.get("example/app")).toBe(NOW);
+  expect(
+    withKnownIcons(view({}), next, NOW + ICON_KEEP_MS).repoIcons?.size,
+  ).toBe(0);
+});
+
+test("in a page left open, a carried icon goes within a day while the Hub's own stay", () => {
+  // The Hub names the app's icon; the tool's it named last two hours ago.
+  let shownNow = withKnownIcons(
+    view({ "example/app": APP }),
+    view(
+      { "example/app": APP, "example/tool": TOOL },
+      { "example/tool": NOW - 2 * 3_600_000 },
+    ),
+    NOW,
+  );
+  // Then only batches without news, for two days.
+  for (let at = NOW; at <= NOW + 2 * ICON_KEEP_MS; at += 3_600_000) {
+    const answer = shownNow.repoIcons ?? new Map<string, string>();
+    shownNow = withKnownIcons({ ...view(), repoIcons: answer }, shownNow, at);
+  }
+  expect([...(shownNow.repoIcons?.keys() ?? [])]).toEqual(["example/app"]);
 });

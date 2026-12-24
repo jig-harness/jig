@@ -52,8 +52,8 @@ export interface KeptHead {
   readonly rowCount: number;
   readonly inbox: readonly ViewerInboxItem[];
   readonly health: ViewerHealthSummary;
-  /** Each icon with when the Hub last named it; a list kept before that
-   * time was kept names none, and its icons count from `confirmedAtMs`. */
+  /** The icons shown, each the Hub no longer names with when it last did
+   * (`withKnownIcons`); one without a time is the Hub's own. */
   readonly repoIcons?: readonly (
     | readonly [string, string]
     | readonly [string, string, number]
@@ -207,7 +207,7 @@ function newestFirst(a: ViewerRowUpdate, b: ViewerRowUpdate): number {
   );
 }
 
-/** The kept icons the Hub named within a day, with when it named each. */
+/** The kept icons: the Hub's own, and those it last named within a day. */
 function icons(head: KeptHead, now: number) {
   const raw = head.repoIcons;
   if (!Array.isArray(raw)) return undefined;
@@ -216,13 +216,14 @@ function icons(head: KeptHead, now: number) {
   for (const entry of raw) {
     if (!Array.isArray(entry)) continue;
     const [repoId, uri, named] = entry;
-    const at = Number.isSafeInteger(named) ? Number(named) : head.confirmedAtMs;
     if (typeof repoId !== "string" || !isRepoIconDataUrl(uri)) continue;
-    if (!iconStillKnown(at, now)) continue;
+    if (named !== undefined) {
+      if (!Number.isSafeInteger(named) || !iconStillKnown(named, now)) continue;
+      repoIconsAt.set(repoId, named);
+    }
     repoIcons.set(repoId, uri);
-    repoIconsAt.set(repoId, at);
   }
-  return { repoIcons, repoIconsAt };
+  return { repoIcons, ...(repoIconsAt.size > 0 ? { repoIconsAt } : {}) };
 }
 
 /** The kept list as a view, or undefined when it may not be shown. */
@@ -255,7 +256,8 @@ export function keptView(
   };
 }
 
-/** The icons with their times, whole milliseconds as a head holds them. */
+/** The icons, a carried one with its time in whole milliseconds as a head
+ * holds them. */
 function keptIcons(view: CommittedView): NonNullable<KeptHead["repoIcons"]> {
   return [...(view.repoIcons ?? [])].map(([repoId, uri]) => {
     const at = view.repoIconsAt?.get(repoId);

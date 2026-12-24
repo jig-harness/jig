@@ -529,7 +529,7 @@ test("a sign-out stops the other tabs and forgetting holds where the browser's s
   expect(keepingHere(storage)()).toBeUndefined();
 });
 
-test("kept icons come back with when the Hub named them, and none older than a day", async () => {
+test("kept icons come back, a carried one with its time and none carried for a day", async () => {
   const uri = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>', "utf8").toString("base64")}`;
   const db = memoryRecords();
   const first = store(db.records);
@@ -552,10 +552,12 @@ test("kept icons come back with when the Hub named them, and none older than a d
     "example/app": uri,
   });
   expect(kept?.view.repoIconsAt?.get("example/app")).toBe(NOW - 60_001);
-  // A list kept before icons had times dates them to its confirmation.
+  // An icon without a time, as an earlier release kept them all, is the
+  // Hub's own: shown whatever the list's age, until the Hub leaves it out.
   const head = db.head;
   if (!head) throw new Error("nothing kept");
   db.head = { ...head, repoIcons: [["example/app", uri]] };
-  const older = await store(db.records, NOW + 60_000).load();
-  expect(older?.view.repoIconsAt?.get("example/app")).toBe(NOW);
+  const older = await store(db.records, NOW + 3 * DAY).load();
+  expect(older?.view.repoIcons?.get("example/app")).toBe(uri);
+  expect(older?.view.repoIconsAt).toBeUndefined();
 });
