@@ -309,6 +309,6 @@ criteria:
       - "the lifecycle doc or review policy states the four grounds (where, what, when, so what) for a blocking finding, in these or equivalent words, whether a person or a tool reviews"
       - "it says that a finding which cannot say what breaks and how is a question, and that a design or maintainability concern is advisory unless it is a one-way door (a published interface, a stored format, a migration)"
       - "it says that a finding whose text is missing, truncated or unreadable keeps the severity it claims until someone reads it"
-      - "the written rule meets this criterion; mechanical needs a check that runs on every change and fails when a finding is treated as blocking without its grounds, and a report or record that only observes is advisory"
+      - "the written rule meets this criterion; mechanical needs a check that runs on every change and fails when a readable finding is treated as blocking without its grounds, while a finding whose text is missing, truncated or unreadable stays blocking until someone reads it and never fails that check, and a report or record that only observes is advisory"
       - "optional evidence, only where the repository runs the plugin's /jig:drive-pr: its round records, keyed ladder verdicts and loop-economy report hold grounds readings; a repository with another review process is never scored down for lacking them"
     since: next
