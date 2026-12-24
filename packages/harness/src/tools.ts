@@ -16,6 +16,7 @@ import {
   claudeAccountRefusal,
 } from "./claude-refusal.ts";
 import { MODEL_PORT } from "./model-gateway.ts";
+import { codexExecEffort } from "../../../plugin/shared/agent-harness/codex-effort.ts";
 import {
   OPENCODE_CONFIG_DIR,
   OPENCODE_MODEL_RE,
@@ -46,6 +47,8 @@ interface OrderLaunch {
   readonly guidance?: string | undefined;
   readonly settingsFile?: string | undefined;
   readonly timeoutSeconds?: number | undefined;
+  /** The managed client's version, for a tool whose command line depends on it; none keeps the spelling every supported version takes. */
+  readonly clientVersion?: string | undefined;
 }
 
 /** A skill's launch, with the person at the terminal or without. */
@@ -316,10 +319,10 @@ const TABLE = {
       launch.model,
       ...(launch.effort === undefined
         ? []
-        : [
-            "-c",
-            `model_reasoning_effort="${launch.effort === "max" ? "xhigh" : launch.effort}"`,
-          ]),
+        : codexExecEffort(
+            launch.effort === "max" ? "xhigh" : launch.effort,
+            launch.clientVersion,
+          )),
       "-",
     ],
     usage: (stdout, model) =>

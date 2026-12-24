@@ -92,6 +92,8 @@ export type Held =
       readonly reason: ReleaseReason;
       readonly retryAtMs?: number | undefined;
       readonly releasedAtMs?: number | undefined;
+      /** The Hub lapses this lease. The cleanup sweep makes no release call. */
+      readonly waitForLapse?: true;
     };
 
 /** Keep the claim and workspace with the launch. */

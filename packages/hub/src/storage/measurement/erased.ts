@@ -1,5 +1,6 @@
 // Scope: which measurements a purge has ended. A purge names one repository and
 // a time, and stands in the independent log, so a restored copy knows it too.
+import { once } from "../item-facts.ts";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "../connection.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
@@ -53,14 +54,16 @@ export function purgeNames(objectId: string): readonly string[] {
 
 /** The purges known now, read once for many facts. */
 export function purgeReader(tx: Queries) {
-  const purges = tx
-    .all<{ object_id: string; through_rev: bigint }>(
-      sql`SELECT object_id,through_rev FROM applied_purge WHERE ${MEASUREMENT_PURGE}`,
-    )
-    .map(({ object_id, through_rev }) => ({
-      names: purgeNames(object_id),
-      throughMs: Number(through_rev),
-    }));
+  const purges = once(tx, ["measurement-purges"], () =>
+    tx
+      .all<{ object_id: string; through_rev: bigint }>(
+        sql`SELECT object_id,through_rev FROM applied_purge WHERE ${MEASUREMENT_PURGE}`,
+      )
+      .map(({ object_id, through_rev }) => ({
+        names: purgeNames(object_id),
+        throughMs: Number(through_rev),
+      })),
+  );
   /** The purge that covers a fact, or the start of a period, at this time: the
    * last time whose measurements it ended. Undefined when none does. */
   return (boundary: Boundary, atMs: number): number | undefined => {

@@ -1,6 +1,7 @@
 // Scope: source items as work: each with its order, newest attempt, live offer
 // and the holds and stops in force. A read names the repositories it may see
 // first; an item outside them is found no more than one that does not exist.
+import { itemFacts, sourceKey, lacks } from "./item-facts.ts";
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
 import {
@@ -37,6 +38,7 @@ import {
   changeReader,
   sourceChangedAt,
 } from "./source-change.ts";
+import { prepareItems } from "./prepare-items.ts";
 import { type FailedRead, failedReadOf } from "./source-reads.ts";
 import type {
   SourceItemRef,
@@ -266,6 +268,7 @@ export function workItemOperations(
   const { sourceItem } = sourceItemOperations(db);
 
   function openOffer(workId: string, nowMs: number) {
+    if (lacks(db, workId, "offer")) return undefined;
     const row = first<{ expires_ms: bigint; host_id: string }>(
       db,
       sql`SELECT expires_ms,host_id FROM offer WHERE p='work' AND work_id=${workId}
@@ -296,6 +299,7 @@ export function workItemOperations(
   }
 
   function orderOf(workId: string) {
+    if (lacks(db, workId, "order")) return undefined;
     const row = first<{
       target: string;
       evidence_rev: bigint;
@@ -465,7 +469,11 @@ export function workItemOperations(
     workId: string,
     records: RecordedWork | undefined,
   ): Pick<WorkItem, "refusalHold"> {
-    if (records && !records.controlled(workId)) return {};
+    if (
+      (records && !records.controlled(workId)) ||
+      lacks(db, workId, "refusalHold")
+    )
+      return {};
     const row = first<{
       request_id: string;
       attempt_no: bigint | null;
@@ -492,6 +500,28 @@ export function workItemOperations(
         reason: refusalMessage(row.refusal),
       },
     };
+  }
+
+  /** Whether an item of these repositories is open, and when it changed. */
+  function findItem(
+    { partition, item }: SourceItemRef,
+    repositoryIds: readonly WorkRepository[],
+  ) {
+    const known = itemFacts(db)?.items.get(sourceKey(partition, item));
+    if (known?.isListed)
+      return workRepositoryContains(
+        repositoryIds,
+        partition,
+        known.row.repo as string | null,
+      )
+        ? known
+        : undefined;
+    const found = first<{ open: bigint }>(
+      db,
+      sql`SELECT ${isOpen} AS open FROM source_item AS i
+        WHERE i.p=${partition} AND i.item=${item} AND ${within(repositoryIds)}`,
+    );
+    return found && { ...found, changed: sourceChangedAt(db, partition, item) };
   }
 
   function load(
@@ -805,6 +835,8 @@ export function workItemOperations(
 
   return {
     prepareWorkItems,
+    /** Read what `workItem` and `linkedItems` ask for these items at once. */
+    prepareItems: (workIds: readonly string[]) => prepareItems(db, workIds),
     /** Group one repository's opening effects by pull ID so a reader of many
      * pull requests in that repository shares one lookup. */
     openedPullsIn(forge: string, repository: string) {
@@ -833,20 +865,13 @@ export function workItemOperations(
       const ref = sourceItemOf(workId);
       if (!ref) return undefined;
       return readQuery(() => {
-        const found = first<{ open: bigint }>(
-          db,
-          sql`SELECT ${isOpen} AS open FROM source_item AS i
-            WHERE i.p=${ref.partition} AND i.item=${ref.item} AND ${within(repositoryIds)}`,
-        );
+        const found = findItem(ref, repositoryIds);
         return (
           found &&
           load(
             workId,
             ref,
-            storedInteger(
-              sourceChangedAt(db, ref.partition, ref.item) ?? 0,
-              "item change",
-            ),
+            storedInteger(found.changed ?? 0, "item change"),
             found.open === 1n,
             undefined,
             undefined,

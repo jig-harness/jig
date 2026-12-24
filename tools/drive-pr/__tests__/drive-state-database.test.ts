@@ -77,7 +77,13 @@ function env(dir: string, extra: Record<string, string> = {}) {
       continue;
     out[k] = v;
   }
-  return { ...out, DRIVE_PR_STATE_DIR: dir, ...extra };
+  return {
+    ...out,
+    DRIVE_PR_STATE_DIR: dir,
+    DRIVE_PR_HANDOFF_DIR: join(dir, "handoff"),
+    DRIVE_PR_MAILBOX_DIR: join(dir, "mailbox"),
+    ...extra,
+  };
 }
 
 function run(dir: string, args: string[], extra: Record<string, string> = {}) {

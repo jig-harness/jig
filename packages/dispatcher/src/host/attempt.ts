@@ -45,16 +45,18 @@ import { type Issue, IssueIneligible } from "./issue.ts";
 import {
   type ClaimRecord,
   freeEnd,
-  isLinear,
+  trackerKind,
   retryLinearClaim,
 } from "./linear-claim.ts";
 import {
+  HubReadCancelled,
   keepLease,
   type KeptLease,
   mayStartLater,
   ReservationWaitEnded,
   pause,
   untilAnswered,
+  untilHubRead,
   untilRead,
 } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
@@ -259,7 +261,11 @@ export function hostAttempts(
     shutdown,
   );
 
-  const { release, cleanupOf } = attemptRelease(ports, workspaceOf, shutdown);
+  const { release, cleanupOf, leaveToLapse } = attemptRelease(
+    ports,
+    workspaceOf,
+    shutdown,
+  );
 
   const workflowOf = (offer: Offer): Workflow | undefined =>
     WORKFLOWS[offer.target.targetKind] ?? roundOf(offer)?.kind;
@@ -351,7 +357,8 @@ export function hostAttempts(
     slot: Slot,
   ): Assignment {
     const { itemId, baseSha, testPostgres } = target;
-    const linear = isLinear(grant.workId) ? ports.linear : undefined;
+    const linear =
+      trackerKind(grant.workId) === "linear" ? ports.linear : undefined;
     const record: ClaimRecord = {};
     const save = () => {
       const current = slot.read();
@@ -457,7 +464,7 @@ export function hostAttempts(
       read: readRoundEvidence(
         config,
         offer.repo,
-        () => hub.world(workId),
+        (signal) => hub.world(workId, false, { signal }),
         target,
         withHolds,
         READ_TRIES,
@@ -729,7 +736,12 @@ export function hostAttempts(
     const read = async (timeoutMs: number, isRunning = false) => {
       reads += 1;
       const name = String(reads);
-      const said = await assignment.read(signal, timeoutMs, isRunning);
+      const evidence = (bounded: AbortSignal) =>
+        assignment.read(bounded, timeoutMs, isRunning);
+      const said =
+        isRunning || offer.target.targetKind === "pickup"
+          ? await evidence(signal)
+          : await untilHubRead(evidence, signal);
       return workspace.freeze(name, offer, grant, said, clock.now());
     };
     const prevented = new ProgramFailed("The attempt can no longer launch");
@@ -832,7 +844,8 @@ export function hostAttempts(
     const kept = keepLease(hub, clock, grant, stop);
 
     async function run() {
-      let reason: ReleaseReason | undefined = "refused-before-launch";
+      let reason: ReleaseReason | "lease-lapsed" | undefined =
+        "refused-before-launch";
       let retryAtMs: number | undefined;
       {
         await using lease = kept;
@@ -840,7 +853,10 @@ export function hostAttempts(
           reason = await work(claimed, ledger, { signal, stop }, lease);
         } catch (error) {
           if (!(error instanceof ProgramFailed)) throw error;
-          const free = freeEnd(error);
+          const free =
+            error instanceof HubReadCancelled
+              ? error.releaseReason
+              : freeEnd(error);
           if (free)
             reason = signal.reason === "work-stopped" ? "stopped" : free;
           if (error instanceof RequestLimited)
@@ -851,10 +867,13 @@ export function hostAttempts(
           shutdown.removeEventListener("abort", onShutdown);
         }
       }
-      // The slot stays on disk, where the next process finds it.
-      if (reason) await release(slot, offer, grant, reason, true, retryAtMs);
-      else
+      if (reason === "lease-lapsed") await leaveToLapse(slot, offer, grant);
+      else if (reason)
+        await release(slot, offer, grant, reason, true, retryAtMs);
+      else {
+        // The slot stays on disk, where the next process finds it.
         log("left-waiting", { workId: grant.workId, attempt: grant.attempt });
+      }
       seat.leave();
     }
     return { renewNow: kept.renewNow, ended: run() };

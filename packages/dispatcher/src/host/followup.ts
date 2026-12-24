@@ -10,7 +10,7 @@ import {
 } from "@jig/protocol/hold-labels";
 import { FOLLOWUP_COMMENTS } from "@jig/protocol/snapshot-comments";
 import type { HostHub } from "./hub.ts";
-import { parseLinearWorkId } from "../publisher/linear.ts";
+import { linearWorkOf } from "./linear-claim.ts";
 import { marksOf } from "../publisher/marks.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import type { HostConfig } from "./config.ts";
@@ -100,7 +100,7 @@ async function read(
   const { head, base, merged, merge_commit_sha: merge, title, body } = pull;
   const { ref, sha: headSha } = object(head);
   const branch = text(ref);
-  const linear = issueWorkId ? parseLinearWorkId(issueWorkId) : undefined;
+  const linear = linearWorkOf(issueWorkId);
   if (linear) {
     if (
       merged !== true ||
