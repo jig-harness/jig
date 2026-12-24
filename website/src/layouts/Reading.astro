@@ -47,6 +47,7 @@ const trail = [
         <details class="list parts" data-list>
           <summary>On this page</summary>
           <nav class="list-body" data-list-body data-sections aria-label="On this page">
+            <span class="list-title" aria-hidden="true">On this page</span>
             {sections.map((s) => <a href={s.href}>{s.label}</a>)}
           </nav>
         </details>
@@ -139,12 +140,12 @@ const trail = [
     content-visibility: visible;
     display: block;
   }
-  .reading > .docs > summary {
+  .reading > .list > summary {
     display: none;
   }
-  .reading > .parts > summary {
+  .reading .list-title {
+    display: block;
     margin-bottom: 14px;
-    pointer-events: none;
     color: var(--accent);
     font: 500 12px/1.5 var(--mono);
     letter-spacing: 0.1em;
@@ -308,22 +309,20 @@ const trail = [
     .reading > .parts:not([open]) .list-body {
       display: none;
     }
+    .reading .list-title {
+      display: none;
+    }
     .reading > .parts > summary {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
       min-height: 46px;
-      margin: 0;
       padding: 0 16px;
-      pointer-events: auto;
       border: 1px solid var(--line);
       border-radius: 10px;
       background: var(--card);
-      color: var(--ink);
       font: 650 15px/1.3 var(--sans);
-      letter-spacing: 0;
-      text-transform: none;
     }
     .reading > .parts > summary::after,
     .reading > .docs > summary::after {

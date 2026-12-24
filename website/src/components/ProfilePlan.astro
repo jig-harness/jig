@@ -41,7 +41,7 @@ const all = await Promise.all(
     {
       all.map(({ plan, rationale }, i) => (
         <div class:list={["plan", { now: i === 0 }]} data-for-profile={i}>
-          <h3>{plan.name}</h3>
+          <p class="name">{plan.name}</p>
           <div class="prose" set:html={rationale} />
           <p class="count">The modules, in the order to adopt them</p>
           <ol>
@@ -121,13 +121,17 @@ const all = await Promise.all(
     font-size: 14px;
     line-height: 1.45;
   }
+  /* A shorter plan spreads its rows over the place the longest one needs. */
   .plan {
+    display: flex;
+    flex-direction: column;
     min-width: 0;
     padding: 22px clamp(18px, 2.4vw, 28px) 26px;
   }
-  h3 {
+  .name {
     margin: 0 0 8px;
     font-size: 22px;
+    font-weight: 650;
     letter-spacing: -0.03em;
   }
   .plan .prose {
@@ -138,6 +142,8 @@ const all = await Promise.all(
     font-weight: 650;
   }
   ol {
+    display: grid;
+    flex: 1;
     margin: 0;
     padding: 0;
     list-style: none;

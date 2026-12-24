@@ -19,6 +19,7 @@ const ladder = await Promise.all(
   lead={`<p>${introHtml}</p>`}
   sections={[
     { label: "Choose a profile", href: "#profiles" },
+    { label: "Before the first audit", href: "#before-the-first-audit" },
     { label: "Take it step by step", href: "#ladder" },
     { label: "What an existing repository changes", href: "#different" },
     { label: "Coverage gates", href: "#grandfathering-a-coverage-gate" },
@@ -34,6 +35,11 @@ const ladder = await Promise.all(
     <h2>Choose a profile</h2>
     <p class="note">A profile says how far the whole repository should go. Take the strictest one whose question applies to you.</p>
     <ProfilePlan path="/adopt/existing/" />
+  </section>
+
+  <section class="part" id="before-the-first-audit">
+    <h2>Before the first audit</h2>
+    <div class="prose" set:html={await md(b.before, FROM)} />
   </section>
 
   <section class="part" id="ladder">

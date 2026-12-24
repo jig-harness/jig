@@ -568,7 +568,6 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
   .filter button[aria-pressed="true"] {
     background: var(--accent-soft);
     border-color: var(--accent);
-    font-weight: 600;
   }
   :global(.grid th .sort) {
     all: unset;
@@ -583,8 +582,13 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
   :global(.grid th .sort:hover) {
     color: var(--ink);
   }
-  :global(.grid th[aria-sort="descending"] .sort::after) {
+  /* The arrow's place is kept in every column, so a sort moves no heading. */
+  :global(.grid th .sort::after) {
     content: " ↓";
+    opacity: 0;
+  }
+  :global(.grid th[aria-sort] .sort::after) {
+    opacity: 1;
   }
   :global(.grid th[aria-sort="ascending"] .sort::after) {
     content: " ↑";

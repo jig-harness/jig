@@ -75,6 +75,10 @@ const STATIONS = [
   .map:not(.live) p + p {
     margin-top: 10px;
   }
+  /* "Pause" and "Play" take the same place. */
+  .foot :global(.pause) {
+    min-width: 92px;
+  }
   strong {
     margin-right: 6px;
     color: var(--accent);

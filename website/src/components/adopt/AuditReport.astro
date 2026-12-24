@@ -220,6 +220,11 @@ const wait = () => `--i:${k++}`;
     animation: appear 0.5s ease-out both;
     animation-delay: calc(var(--i) * 0.42s);
   }
+  @media (max-width: 380px) {
+    .marks {
+      grid-column: 2;
+    }
+  }
   @media (max-width: 860px) {
     .report {
       grid-template-columns: minmax(0, 1fr);

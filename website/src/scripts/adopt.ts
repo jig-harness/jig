@@ -1,8 +1,8 @@
 /**
  * The adoption guides' profile choice. A press shows that profile's plan in
- * the place of the last one and nothing around it moves. The address keeps
- * the choice (`?profile=`), without a history step, so the hand-over link
- * opens on the same plan; a guide opened from such a link says so.
+ * the place of the last one; nothing around it moves and the address stays.
+ * A guide opened from a plan's hand-over link (`?profile=`) opens on that
+ * plan and says so.
  */
 const figure = document.querySelector<HTMLElement>("[data-profiles]");
 const options = [
@@ -22,13 +22,6 @@ function choose(index: number): void {
     plan.classList.toggle("now", i === index);
 }
 
-function press(index: number): void {
-  choose(index);
-  const url = new URL(location.href);
-  url.searchParams.set("profile", options[index]?.dataset.profileId ?? "");
-  history.replaceState(null, "", url);
-}
-
 const asked = new URLSearchParams(location.search).get("profile");
 const start = options.findIndex((o) => o.dataset.profileId === asked);
 choose(Math.max(start, 0));
@@ -42,7 +35,7 @@ if (banner && start >= 0) {
 }
 
 options.forEach((option, i) => {
-  option.addEventListener("click", () => press(i));
+  option.addEventListener("click", () => choose(i));
   option.addEventListener("keydown", (event) => {
     const by = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[
       event.key
@@ -51,6 +44,6 @@ options.forEach((option, i) => {
     event.preventDefault();
     const next = (i + by + options.length) % options.length;
     options[next]?.focus({ preventScroll: true });
-    press(next);
+    choose(next);
   });
 });
