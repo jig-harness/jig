@@ -27,7 +27,8 @@ definitions. Refuse mismatches without attempting repair or downgrade.
 | 8 | All of the above | Add the [work group](work-groups.sql) indexes and the assignee column of `source_item` |
 | 9 | All of the above | Add the [lineage](trimmed-lineage.sql) of trimmed evidence, which is null in the rows from before |
 | 10 | All of the above | Add the [Push seed boundary](push-seed.sql) to the Hub database, which records the serial and baseline entries that a Push seed captured before its companion store sealed them |
-| 11 | All of the above | Validate and reopen |
+| 11 | All of the above | Add the [host status index](host-status-index.sql) to page reports by host and observation time |
+| 12 | All of the above | Validate and reopen |
 
 Apply all missing steps and stamp the current version in one transaction.
 On interruption roll back the definitions, identity and version together.
@@ -38,8 +39,29 @@ predecessor keeps its baseline. The current schema inputs
 [recovery state](recovery.sql), [origin](origin.sql),
 [measurement](measurement.sql), [merge wishes](merge-wishes.sql),
 [rollouts](rollouts.sql), [work groups](work-groups.sql),
-[trimmed lineage](trimmed-lineage.sql) and
-[Push seed boundary](push-seed.sql)) match the freshly migrated schema.
+[trimmed lineage](trimmed-lineage.sql),
+[Push seed boundary](push-seed.sql) and
+[host status index](host-status-index.sql)) match the freshly migrated schema.
+
+### The PostgreSQL side of a step
+
+The [PostgreSQL schema](../../packages/hub/src/storage/postgres/schema.ts) runs
+the same steps. For each step it lists the texts that PostgreSQL needs in other
+words, or an empty list. A new SQLite step therefore needs a decision about
+PostgreSQL in the same change: without its list the Hub package does not pass
+its type check. On a real server the
+[schema tests](../../tools/packages/hub-postgres-schema.test.ts) then compare
+columns and their order, types, keys, foreign keys, indexes and the number of
+checks at every version, and refuse the same bad rows on both engines. Nothing
+in the Hub opens a PostgreSQL store yet.
+
+Two differences hold for every step. An `INTEGER` column is a `BIGINT`, because
+PostgreSQL's `INTEGER` ends at 32 bits. An index over a text in a stored
+document holds a digest of it, `hub_json_key`, because PostgreSQL limits the
+size of an index entry and can't decode every document that SQLite takes. Look
+such a text up with `hub_text_key`. A text with U+0000 or half a surrogate pair
+in it keeps its row and its place in the index, but PostgreSQL has no such text
+to look up with. The Hub's identifiers can't hold either.
 
 The [migration tests](../../tools/design/hub-sqlite.test.ts) build the
 version-1 image from the preserved [version-1 schema](fixtures/hub-v1.sql),

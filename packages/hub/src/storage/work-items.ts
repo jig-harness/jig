@@ -546,7 +546,13 @@ export function workItemOperations(
     const running = newest?.attempt.terminal === null;
     const judgment = pullJudgment(db, item, nowMs);
     const published = managed?.has(workId) ?? has("published");
-    const repair = roundState(db, workId, nowMs);
+    const repair = roundState(
+      db,
+      workId,
+      nowMs,
+      undefined,
+      sharedOpenings?.rounds,
+    );
     return {
       workId,
       item,
