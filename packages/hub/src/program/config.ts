@@ -26,7 +26,7 @@ import {
   type SourceSecrets,
   registrySources,
 } from "./sources-config.ts";
-import { breakerRegistry } from "./sources.ts";
+import { breakerRegistry } from "./source-breakers.ts";
 
 function digest(value: unknown): string {
   if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value))

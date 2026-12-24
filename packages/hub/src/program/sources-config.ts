@@ -97,6 +97,21 @@ export interface SourcesConfig {
   };
 }
 
+/** One configured source, with its kind. */
+export type TypedSource =
+  | ({ readonly kind: "github" } & NonNullable<SourcesConfig["github"]>)
+  | ({ readonly kind: "linear" } & NonNullable<SourcesConfig["linear"]>);
+
+/** The configured sources as a list. What the Hub does for every source goes
+ * over this list and chooses by kind, so another kind is added here once. */
+export const typedSources = ({
+  github,
+  linear,
+}: Pick<SourcesConfig, "github" | "linear">): readonly TypedSource[] => [
+  ...(github ? [{ kind: "github", ...github } as const] : []),
+  ...(linear ? [{ kind: "linear", ...linear } as const] : []),
+];
+
 const same = (value: string) => value;
 
 const ACCESS = ["webhookSecretFiles", "callsPerHour"];
@@ -444,31 +459,28 @@ export function readSources(value: unknown): SourcesConfig {
   return config;
 }
 
-/** Every source the configuration names, by its stable IDs. */
-export function configuredSubjects({
-  github,
-  linear,
-}: SourcesConfig): readonly SourceSubject[] {
-  return [
-    ...(github?.repositories ?? []).map(
-      ({ ownerId, repositoryId }) =>
-        ({
-          kind: "repository",
-          forgeId: GITHUB_FORGE,
-          ownerId,
-          repoId: repositoryId,
-        }) as const,
-    ),
-    ...(linear?.teamIds ?? []).map(
-      (trackerNamespace) =>
-        ({
-          kind: "tracker",
-          trackerInstanceId: linear?.organizationId ?? "",
-          trackerNamespace,
-        }) as const,
-    ),
-  ];
+function subjectsOf(source: TypedSource): readonly SourceSubject[] {
+  switch (source.kind) {
+    case "github":
+      return source.repositories.map(({ ownerId, repositoryId }) => ({
+        kind: "repository",
+        forgeId: GITHUB_FORGE,
+        ownerId,
+        repoId: repositoryId,
+      }));
+    case "linear":
+      return source.teamIds.map((trackerNamespace) => ({
+        kind: "tracker",
+        trackerInstanceId: source.organizationId,
+        trackerNamespace,
+      }));
+  }
 }
+
+/** Every source the configuration names, by its stable IDs. */
+export const configuredSubjects = (
+  config: SourcesConfig,
+): readonly SourceSubject[] => typedSources(config).flatMap(subjectsOf);
 
 /** Expected target repository for a mapped tracker subject, if configured. */
 export function targetRepositoryOf(
