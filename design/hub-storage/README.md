@@ -813,6 +813,12 @@ clock use the recovery time. The resulting transition keys remain derived
 state in the Hub database and its backups. Device endpoints, delivery receipts
 and VAPID keys stay outside the Hub database.
 
+### Host status history
+
+Schema 12 indexes host status observations by host and observation time so
+Health can page through a host's history in order. Other observation sources
+stay outside this partial index.
+
 ### A recovery log in a file
 
 The log can be a second SQLite file instead of a PostgreSQL service. No server
