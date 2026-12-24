@@ -88,6 +88,7 @@ const PASSED = [
   "x-jig-attempt-decline",
   PAUSED_LANE_HEADER,
   "x-jig-work-ran-on",
+  "x-jig-work-change-areas",
   "x-jig-work-rounds",
   "x-jig-work-identity",
   WORK_PARENT_REF_HEADER,

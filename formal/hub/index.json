@@ -2391,10 +2391,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "b3be5150c92ab820e49683723b43d1bc93b4266f050e8204d88ed1133bab86ff",
+      "specSha256": "2ba0c45866f42057807f95503202560d176e615759af855ffbe2b6c483dd5cdd",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "Optional viewer fields and HTTP opt-ins leave source-binding models unchanged. The catalog section now also states that intake.inventory stays allowed during quarantine-active and a long recovery hold because it records or reconciles observations only and admits no work, grant, lease or effect. The source-intake model does not model quarantine or recovery holds."
+      "unchangedReason": "Optional viewer fields and HTTP opt-ins, including the change areas read from the repository's catalog at a pinned base commit, leave source-binding models unchanged. The catalog section now also states that intake.inventory stays allowed during quarantine-active and a long recovery hold because it records or reconciles observations only and admits no work, grant, lease or effect. The source-intake model does not model quarantine or recovery holds."
     },
     {
       "id": "OP-VIEW-01",

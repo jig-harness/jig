@@ -726,6 +726,21 @@ and disables the corresponding action. Never infer permission from a field.
   snapshot and changes send the same value, and a new review page sends the
   row again. A round reads `absent` until a source records its review pages.
   Clients request the field with `X-Jig-Work-Rounds: 1`.
+- **Change areas.** `changeAreas` describes the areas a pull row's head
+  changes, for a pull whose merge readiness the Hub reads. The areas are
+  those of the repository's change-area catalog
+  (`.config/change-areas.yaml`) at the comparison's base commit, named in
+  `revision`; the Hub reads each area's `paths` and `reviewRisk: high`, never
+  guessing from path names. Each entry gives an area's added and removed
+  lines, a renamed file counting under both of its names, and whether the
+  area is high-risk. `highRiskAdditions` and `highRiskDeletions` count each
+  file in a high-risk area once, whatever its other areas. `headSha` names
+  the head the facts belong to: facts read at another head are not sent, and
+  the row says `unknown` instead. `state: unknown` carries a `reason`
+  (`no-declaration`, `invalid-declaration`, `declaration-unread`, or
+  `files-unread` when the file list was not read in full or belongs to
+  another head), and is never zero areas or zero high-risk lines. Clients
+  request the field with `X-Jig-Work-Change-Areas: 1`.
 - **Inbox.** For an actionable `needs-decision` card, project `decision`
   with matching `occurrenceId` and `questionDigest`, the station address
   (`receiver`), decision `key`, typed `destination` (pull in the card's

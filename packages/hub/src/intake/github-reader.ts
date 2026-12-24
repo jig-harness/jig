@@ -17,6 +17,7 @@ import {
   TREE_OPERATION,
 } from "./github-changed-files.ts";
 import { listItems } from "./github-inventory.ts";
+import { type CatalogCache, readChangeAreas } from "./github-change-areas.ts";
 import { readReleaseInventory } from "./github-releases.ts";
 import { readRepositoryMergeability } from "./github-base-mergeability.ts";
 import { ok } from "../core/outcome.ts";
@@ -208,6 +209,7 @@ interface Session {
   /** Whether another line may have opened this pull request. */
   readonly isTakenOver: (number: number) => boolean;
   readonly comparisons: Map<string, ChangedFiles>;
+  readonly catalogs: CatalogCache;
 }
 
 const address = ({ owner, name }: GithubRepository) => ({ owner, name });
@@ -347,7 +349,7 @@ async function withChangedFiles(
   });
   const compare = files.ok ? files.value.data : undefined;
   const changed = changedFiles(compare, { headSha, baseSha });
-  const inventory =
+  const pinned =
     changed &&
     (await withFileModes(
       session,
@@ -355,6 +357,15 @@ async function withChangedFiles(
       globs,
       object(object(found.item.headTreeRef)?.target),
     ));
+  const inventory = pinned && {
+    ...pinned,
+    areas: await readChangeAreas(
+      session.pages,
+      session.repository,
+      pinned,
+      session.catalogs,
+    ),
+  };
   if (inventory) {
     const current = await seek(
       session,
@@ -682,6 +693,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     options.tracksReadiness?.(`${owner}/${name}`, number) === true;
 
   const comparisons: Session["comparisons"] = new Map();
+  const catalogs: CatalogCache = new Map();
   const holdCache = createHoldLabelCache();
   const permissions = createReviewPermissionCache(governed.clock.wallMs);
   const open = (
@@ -728,6 +740,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     isTakenOver: (number: number) =>
       isTakenOver(repository.repositoryId, number),
     comparisons,
+    catalogs,
     permissions,
     epicChildren: options.readEpicChildFacts ?? scopedEpicChildren,
   });
