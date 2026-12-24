@@ -76,7 +76,8 @@ function nameIn(input: Input, field: string, what: string): IssueName {
   return name;
 }
 
-const KEY = /^[A-Za-z][A-Za-z0-9]*-[1-9]\d*$/;
+/** As Linear or Jira shows it. A Jira project key may hold an underscore. */
+const KEY = /^[A-Za-z][A-Za-z0-9_]*-[1-9]\d*$/;
 
 /** The issue that a person names for a pull request: one of the same
  * repository, or the key that its tracker gives it. */

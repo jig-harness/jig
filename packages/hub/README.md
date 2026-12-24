@@ -2804,7 +2804,8 @@ secrets and the transports that add the source credentials.
 
 Add `sources` to `hub.json` to name what the Hub reads. Without it the
 `webhooks` listener refuses every delivery. Leave out `github` or `linear` when
-the Hub reads only the other.
+the Hub reads only the other. [`jira`](#reading-issues-from-jira-cloud) adds a
+Jira Cloud site.
 
 ```json
 "sources": {
@@ -2924,7 +2925,8 @@ the Hub reads only the other.
   can still prompt a read sooner.
   Both sources can take several passes to cover a large repository or team.
   Rate limits and failed reads can delay discovery. A partial set never proves
-  a blocker was removed. The hosted reader supports GitHub and Linear.
+  a blocker was removed. A Jira issue is always read
+  separately, with its links.
 - **Choosing the GitHub allowance.** Start with `github.callsPerHour: 1200`
   for a Hub serving 40 managed pulls. The Hub gives one fifth of each owner's
   allowance to reads needed for publication, pickup and repairs. A pass over
@@ -3022,6 +3024,58 @@ the Hub reads only the other.
   so the next host finishes it after a kill.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
+
+### Reading issues from Jira Cloud
+
+Add `jira` to `sources` to read the issues of one Jira Cloud site. The Hub only
+reads Jira: it writes no label, comment or status there.
+
+```json
+"jira": {
+  "tokenFile": "/run/secrets/jira-read-token",
+  "callsPerHour": 1000,
+  "cloudId": "<cloud ID of the site>",
+  "site": "https://example.atlassian.net",
+  "projects": {
+    "<numeric project ID>": { "key": "PROJ", "repositoryId": "1001" }
+  }
+}
+```
+
+- **The token file** has the form of the Hub's other token files: an OAuth
+  access token on the first line and, when it ends by itself, its end on the
+  second. Only its owner may read it (mode `600`). The Hub sends it as `Bearer`
+  to `https://api.atlassian.com/ex/jira/<cloudId>` and nowhere else, and reads
+  the file again for each request, so a new token needs no restart. The token
+  needs the scopes `read:jira-work` and `read:jira-user`.
+- **Without a working token** (its file is missing, it has ended, or Jira
+  refuses it) the page's Health names `jira:<owner>/<repository>` among the
+  sources that are behind, and the Hub offers none of the site's issues until
+  Jira answers again. The other sources go on. When Jira refuses the token, the
+  Hub also logs `hub.source-credential` (`source: jira`), once when that begins
+  and once when it ends.
+- **`projects`** names each project by its ID, which stays when its key is
+  renamed. `GET /rest/api/3/project/<key>` shows the ID. After a rename, change
+  `key` here: the Hub uses it to recognise blockers between served projects.
+  Each project goes to one repository of `github`. Bind it like a Linear team,
+  by its ID: `bind-source hub.json bind "<numeric project ID>"`. The binding is
+  kept in the Hub's own store, also when Linear's bindings are in a registry.
+- **`site`** is where the links to issues lead.
+- **What it reads.** Every five minutes the Hub searches each project for
+  issues that changed, from five minutes before its last complete search, and
+  goes through the open issues as well, which finds a change that Jira's search
+  showed late. It writes the time on the clock of the token's own Jira profile,
+  as Jira reads it. A search only names issues: each changed one is then read
+  directly.
+- **States and priorities.** The status categories To Do, In Progress and Done
+  count as queued, in progress and done; a resolution such as "Won't Do" or
+  "Duplicate" as cancelled. Jira's priorities Highest, High, Medium, Low and
+  Lowest count as 1, 2, 3, 4 and 4. An issue with a priority of the site's own
+  name has none in the Hub. "Is blocked by" links become blockers.
+- **When Jira limits requests**, the Hub waits until the time that Jira names.
+- **`pickupLabel`** offers an open issue with that label without a command. Leave
+  it out for now: the dispatcher cannot claim a Jira issue yet and declines each
+  offer.
 
 ### One Linear team for several repositories
 
@@ -3573,8 +3627,9 @@ and its all-clear. It needs nothing from GitHub, so a Hub whose only repository
 is refused still tells its viewers. A 403 or 404 for one item says nothing
 about the token and raises nothing. The Hub logs `hub.source-credential` once
 when a refusal begins (`state: refused`, `action: replace-token`, the source
-and owner) and once when it ends (`state: answered`). Linear's refused key is
-logged the same way, without a Health entry or a notice. The refusal is kept in
+and owner) and once when it ends (`state: answered`). Linear's refused key and
+Jira's refused token are logged the same way, without an entry among the tokens
+on Health or a notice. The refusal is kept in
 memory. After a restart an alarm raised before it neither clears nor repeats
 until GitHub answers again.
 

@@ -928,16 +928,16 @@ listener-isolation checks, and planted-secret telemetry tests all pass.
 
 ### 65. Jira Cloud as a source of the hosted Hub
 
-The hosted Hub reads issues from GitHub and Linear only, so a team that
+The hosted Hub starts work on GitHub and Linear issues only, so a team that
 tracks its work in Jira Cloud cannot use it. [design/hub-jira.md](hub-jira.md)
 has how it works: one service account per Jira site, whose read credential
 the Hub holds and whose write credential only the dispatcher holds; polling
 first; the Hub's lease as the lock and the claim proved from the issue's
 history; a served project served by that Hub alone; and no start from an
 assignment the issue's history cannot attribute to a person. Jira Cloud
-only; the code stays on GitHub. Steps 1 and 2 of its build order make room
-for a third source and are worth doing alone; steps 3 to 7 start when a
-team on Jira has a start date.
+only; the code stays on GitHub. Steps 1 to 4 of its build order are
+built, so the Hub reads and shows Jira's issues; signing in, claiming and
+writing back are open.
 
 Done when a Jira Cloud project served by the Hub has an issue picked up by
 label and by a person's assignment, claimed once under two concurrent

@@ -18,6 +18,7 @@ import {
   type GovernedSource,
   type InventoryAnswer,
   type PageReader,
+  type PageRequest,
   type ReadOutcome,
   type SourceAnswer,
   type SourcePage,
@@ -32,19 +33,16 @@ import {
   type TeamRepositories,
 } from "./team-repositories.ts";
 import { issueTarget, parseTarget, scopeNamespace } from "./targets.ts";
+import { type TrackerLaneOptions, trackerLanes } from "./tracker-lanes.ts";
 import { instantMs, type Json, stableId, stated } from "./values.ts";
 
-export interface LinearReaderOptions extends GovernedSource {
+export interface LinearReaderOptions extends TrackerLaneOptions<PageRequest> {
   /** The stable ID of the Linear organization this reader's token belongs to. */
   readonly organizationId: string;
   /** Where linked pull requests live. Without it no link is asserted. */
   readonly forge?: LinkedForge;
   /** Target repository per team ID, when configured for Work and offers. */
   readonly teamRepositories?: ReadonlyMap<string, TeamRepositories>;
-  /** Pays for due issue reads when the hour has a share for deliveries. */
-  readonly deliveryBudgetKey?: string;
-  /** Allows foreground polling to continue when background reads use their share. */
-  readonly pollingBudgetKey?: string;
 }
 
 export interface LinearReader extends SourceReader {
@@ -400,28 +398,7 @@ export function createLinearReader(options: LinearReaderOptions): LinearReader {
       trackerNamespace: teamId,
     }) as const;
 
-  const background = {
-    ...options,
-    budgetKey: options.backgroundBudgetKey ?? options.budgetKey,
-  };
-  const urgent = { ...options, priority: true };
-  const priorityBackground = { ...background, priority: true };
-  const polling = {
-    ...priorityBackground,
-    budgetKey: options.pollingBudgetKey ?? background.budgetKey,
-  };
-  const delivery = { ...urgent, budgetKey: options.deliveryBudgetKey };
-
-  async function pollFrom<Value>(
-    read: (source: GovernedSource) => Promise<ReadOutcome<Value>>,
-  ) {
-    const answer = await read(polling);
-    return options.pollingBudgetKey !== undefined &&
-      !answer.ok &&
-      answer.failure.code === "budget-exhausted"
-      ? await read(priorityBackground)
-      : answer;
-  }
+  const { background, pollFrom, readFrom } = trackerLanes(options);
 
   const open = (
     teamId: string,
@@ -448,20 +425,14 @@ export function createLinearReader(options: LinearReaderOptions): LinearReader {
       if (parsed?.kind !== "issue" || parsed.namespace === null)
         return unread("outside-scope");
       const { itemId, namespace } = parsed;
-      const readFrom = (source: GovernedSource) =>
+      return await readFrom(priority, (source) =>
         readIssue(
           open(namespace, signal, source),
           itemId,
           forge,
           teamRepositories?.get(namespace),
-        );
-      if (priority === "poll") return await pollFrom(readFrom);
-      if (priority !== "repair")
-        return await readFrom(priority === "pickup" ? urgent : background);
-      const answer = await readFrom(delivery);
-      return !answer.ok && answer.failure.code === "budget-exhausted"
-        ? await readFrom(priorityBackground)
-        : answer;
+        ),
+      );
     },
     async openIssues(teamId, cursor, signal, selection) {
       const listFrom = (source: GovernedSource) => {

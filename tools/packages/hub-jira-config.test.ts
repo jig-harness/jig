@@ -1,0 +1,143 @@
+// Scope: the settings of a Jira site: what the Hub accepts and refuses, and
+// that a Hub without them keeps the sources, limits and budgets it had.
+import { afterEach, expect, test } from "bun:test";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { asksRunningHub } from "../../packages/hub/src/program/bind-source-route.ts";
+import { breakerRegistry } from "../../packages/hub/src/program/source-breakers.ts";
+import {
+  configuredSubjects,
+  readSources,
+  readSourceSecrets,
+  targetRepositoriesOf,
+  typedSources,
+} from "../../packages/hub/src/program/sources-config.ts";
+import {
+  CLOUD_ID,
+  JIRA_INSTANCE,
+  JIRA_TOKEN,
+  jiraConfig,
+  PROJECT_ID,
+} from "./hub-jira-fixture.ts";
+import { sourcesConfig } from "./hub-sources-fixture.ts";
+import { LOCATION } from "./source-bindings/github-registry.ts";
+
+const directories: string[] = [];
+afterEach(() => {
+  for (const dir of directories.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+
+function files() {
+  const cwd = mkdtempSync(join(tmpdir(), "jig-jira-cfg-"));
+  directories.push(cwd);
+  const tokenFile = join(cwd, "jira-token");
+  writeFileSync(tokenFile, `${JIRA_TOKEN}\n`, { mode: 0o600 });
+  return { base: sourcesConfig(cwd), jira: jiraConfig(tokenFile) };
+}
+
+test("a Jira site is a source with its projects, its own breaker key and its own address", () => {
+  const { base, jira } = files();
+  const config = readSources({ ...base, jira });
+  const subject = {
+    kind: "tracker",
+    trackerInstanceId: JIRA_INSTANCE,
+    trackerNamespace: PROJECT_ID,
+  } as const;
+  expect(typedSources(config).map(({ kind }) => kind)).toEqual([
+    "github",
+    "linear",
+    "jira",
+  ]);
+  expect(configuredSubjects(config)).toContainEqual(subject);
+  expect(targetRepositoriesOf(config, subject)).toEqual([
+    {
+      forgeId: LOCATION.forgeId,
+      ownerId: LOCATION.ownerId,
+      repoId: "1001",
+    },
+  ]);
+  expect(breakerRegistry(config).get("jira-reads")?.destination).toBe(
+    `https://api.atlassian.com/ex/jira/${CLOUD_ID}`,
+  );
+  // The binding is in the Hub's store, whatever registry Linear has.
+  const bind = { action: "bind", positionals: [PROJECT_ID] };
+  expect(asksRunningHub(bind, [PROJECT_ID], config)).toBe(true);
+});
+
+test("a Hub without a Jira site has no key, source or limit of one", () => {
+  const config = readSources(files().base);
+  expect(config.jira).toBeUndefined();
+  expect(typedSources(config).map(({ kind }) => kind)).toEqual([
+    "github",
+    "linear",
+  ]);
+  expect(
+    breakerRegistry(config)
+      .list()
+      .filter(({ key }) => key.startsWith("jira")),
+  ).toEqual([]);
+});
+
+test("a token file that others can read is refused, and its token is not told", () => {
+  const { base, jira } = files();
+  const config = readSources({ ...base, jira });
+  readSourceSecrets(config);
+  chmodSync(jira.tokenFile, 0o644);
+  expect(() => readSourceSecrets(config)).toThrow("insecure-secret-file");
+  chmodSync(jira.tokenFile, 0o600);
+  writeFileSync(jira.tokenFile, `${JIRA_TOKEN} two words\n`);
+  expect(() => readSourceSecrets(config)).toThrow("Invalid source token");
+});
+
+const project = { key: "PROJ", repositoryId: "1001" };
+for (const [what, change] of Object.entries({
+  "a site that is not on Jira Cloud": { site: "https://jira.example.com" },
+  "a site with a path": { site: "https://example.atlassian.net/browse" },
+  "a cloud ID that changes the address": { cloudId: "../other" },
+  "no project": { projects: {} },
+  "a project named by its key": { projects: { PROJ: project } },
+  "a project key in lower case": {
+    projects: { [PROJECT_ID]: { ...project, key: "proj" } },
+  },
+  "two projects with one key": {
+    projects: { [PROJECT_ID]: project, "10002": project },
+  },
+  "a repository the Hub does not read": {
+    projects: { [PROJECT_ID]: { ...project, repositoryId: "9999" } },
+  },
+  "a pickup label with a space": { pickupLabel: "ready for hub" },
+  "a webhook secret": { webhookSecretFiles: ["/run/secret"] },
+  "no calls": { callsPerHour: 0 },
+}))
+  test(`refuses a Jira site with ${what}`, () => {
+    const { base, jira } = files();
+    expect(() =>
+      readSources({ ...base, jira: { ...jira, ...change } }),
+    ).toThrow();
+  });
+
+test("refuses a registry that would hold the bindings of a Jira site, and a project with a team's ID", () => {
+  const { base, jira } = files();
+  const [registry] = base.registries;
+  expect(() =>
+    readSources({
+      ...base,
+      jira,
+      registries: [
+        {
+          ...registry,
+          trackerInstanceIds: [...LOCATION.trackerInstanceIds, JIRA_INSTANCE],
+        },
+      ],
+    }),
+  ).toThrow("A registry cannot hold the bindings of a Jira site");
+  expect(() =>
+    readSources({
+      ...base,
+      jira,
+      linear: { ...base.linear, teamIds: [PROJECT_ID] },
+    }),
+  ).toThrow("A Jira project has the ID of a Linear team");
+});

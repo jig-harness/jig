@@ -91,9 +91,19 @@ export interface LinearIssueSource {
     write: boolean,
     signal: AbortSignal,
   ) => Promise<boolean>;
+  /** Whether the tracker takes the Hub's token now. While it does not, what is
+   * stored of its issues can be old, and none of them is offered. Unset for a
+   * tracker that does not follow this. */
+  readonly isReadable?: () => boolean;
+  /** The Hub writes nothing to this tracker, not even a label. */
+  readonly readOnly?: true;
 }
 
-/** The governed access to the configured GitHub repositories and Linear teams. */
+/** A tracker whose namespaces go to repositories: the teams of Linear, or the
+ * projects of Jira. */
+export type TrackerIssueSource = LinearIssueSource;
+
+/** The governed access to the configured repositories and trackers. */
 export interface IssueSource {
   readonly forgeId: string;
   readonly repositories: readonly GithubRepository[];
@@ -111,7 +121,30 @@ export interface IssueSource {
   readonly pickupLabel?: string | undefined;
   /** Mapped Linear teams that offer work into the configured repositories. */
   readonly linear?: LinearIssueSource | undefined;
+  /** Jira projects that offer work into the configured repositories. */
+  readonly jira?: TrackerIssueSource | undefined;
 }
+
+type Trackers = Pick<IssueSource, "linear" | "jira">;
+
+/** Every configured tracker beside GitHub. */
+export const trackerSources = ({
+  linear,
+  jira,
+}: Trackers): readonly TrackerIssueSource[] =>
+  [linear, jira].filter((tracker) => tracker !== undefined);
+
+export const trackerOf = (
+  source: Trackers,
+  instanceId: string | undefined,
+): TrackerIssueSource | undefined =>
+  trackerSources(source).find(
+    ({ organizationId }) => organizationId === instanceId,
+  );
+
+/** Whether what is stored of a tracker's issues may lead to an offer now. */
+export const isTrackerReadable = ({ isReadable }: TrackerIssueSource) =>
+  isReadable?.() ?? true;
 
 /** The label a person puts on an issue that nothing may start. */
 export { HOLD_LABEL } from "../storage/retry.ts";
@@ -220,7 +253,7 @@ export function issueWork(
   });
 }
 
-/** One tracker issue (GitHub or Linear) as the Hub's work targeting `publishTo`. */
+/** One issue of any tracker as the Hub's work targeting `publishTo`. */
 export function trackerIssueWork(
   sourceInstanceId: string,
   namespace: string,

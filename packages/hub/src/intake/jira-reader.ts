@@ -1,0 +1,374 @@
+// Scope: the trusted reader of one Jira Cloud site (OP-SRC-04). A search only
+// says which issues changed: Jira's index can be behind, so what the Hub knows
+// of an issue always comes from a direct read of it.
+import { ok } from "../core/outcome.ts";
+import { object } from "../server/wire.ts";
+import { trackerPartition } from "../storage/records.ts";
+import type { ListedIssue } from "../storage/source-listing.ts";
+import {
+  categoryOf,
+  isClosed,
+  JIRA_ISSUE_FIELDS,
+  type JiraContext,
+  jiraFacts,
+  type JiraProject,
+} from "./jira-facts.ts";
+import type {
+  LinearIssueSelection,
+  LinearListedIssues,
+  LinearReader,
+} from "./linear-reader.ts";
+import type { LinearStart } from "./linear-pickup-label.ts";
+import {
+  type GovernedSource,
+  type InventoryAnswer,
+  type PageReader,
+  type ReadOutcome,
+  type RestPage,
+  type SourcePage,
+  startRead,
+  type TargetAnswer,
+  unread,
+} from "./read.ts";
+import { parseTarget, scopeNamespace } from "./targets.ts";
+import { type TrackerLaneOptions, trackerLanes } from "./tracker-lanes.ts";
+import { instantMs, type Json, stableId } from "./values.ts";
+
+export interface JiraReaderOptions
+  extends TrackerLaneOptions<RestPage>,
+    JiraContext {}
+
+const LISTED_PER_PAGE = "100";
+/** The storage records at most this many IDs of an inventory at once. */
+const IDS_PER_PAGE = "500";
+
+export const JIRA_PROFILE_PATH = "/rest/api/3/myself";
+/** The reads that no missing issue or project refuses, so a refusal of one is
+ * a refusal of the token. */
+export const JIRA_SITE_READS: ReadonlySet<string> = new Set([
+  "JigJiraProfile",
+  "JigJiraIssues",
+  "JigJiraInventory",
+]);
+
+interface Session {
+  readonly project: JiraProject;
+  readonly pages: PageReader<RestPage>;
+}
+
+interface IssuePage {
+  readonly issues: readonly Json[];
+  readonly next: string | null;
+  readonly authorityGeneration: number;
+}
+
+const quoted = (value: string) =>
+  `"${value.replaceAll("\\", "\\\\").replaceAll('"', String.raw`\"`)}"`;
+
+/**
+ * A moment as a Jira search takes it: whole minutes of a clock in `timeZone`,
+ * without an offset. Where clocks go back, one such time names two moments.
+ * This one is then written an hour earlier, so the search never begins late.
+ */
+export function jiraSearchTime(atMs: number, timeZone: string): string {
+  const instant = Temporal.Instant.fromEpochMilliseconds(atMs);
+  const local = instant.toZonedDateTimeISO(timeZone);
+  const later = local.toPlainDateTime().toZonedDateTime(timeZone, {
+    disambiguation: "later",
+  });
+  const lateBy = later.epochMilliseconds - atMs;
+  const from = instant
+    .subtract({ milliseconds: Math.max(0, lateBy) })
+    .toZonedDateTimeISO(timeZone)
+    .toPlainDateTime();
+  return from.toString({ smallestUnit: "minute" }).replace("T", " ");
+}
+
+function timeZoneOf(profile: unknown): string | undefined {
+  const timeZone = object(profile)?.timeZone;
+  if (typeof timeZone !== "string") return undefined;
+  try {
+    jiraSearchTime(0, timeZone);
+    return timeZone;
+  } catch (error) {
+    if (error instanceof RangeError) return undefined;
+    throw error;
+  }
+}
+
+/** The search for a listing. A change moves an issue to the front of the newest
+ * first, so no page after it loses one. */
+function listingQuery(
+  { projectId }: JiraProject,
+  selection: LinearIssueSelection | undefined,
+  timeZone: string,
+): string {
+  const project = `project = ${projectId}`;
+  if (selection === undefined)
+    return `${project} AND statusCategory != Done ORDER BY created ASC, key ASC`;
+  if ("label" in selection)
+    return `${project} AND statusCategory != Done AND labels = ${quoted(selection.label)} ORDER BY updated DESC, key DESC`;
+  const since = jiraSearchTime(selection.sinceMs, timeZone);
+  return `${project} AND updated >= "${since}" ORDER BY updated DESC, key DESC`;
+}
+
+async function searchPage(
+  pages: PageReader<RestPage>,
+  operation: string,
+  cursor: string | null,
+  query: Readonly<Record<string, string>>,
+): Promise<ReadOutcome<IssuePage>> {
+  const answer = await pages.page({
+    operation,
+    path: "/rest/api/3/search/jql",
+    query: {
+      ...query,
+      ...(cursor === null ? {} : { nextPageToken: cursor }),
+    },
+  });
+  if (!answer.ok) return answer;
+  const page = object(answer.value.data);
+  const listed = Array.isArray(page?.issues) ? page.issues.map(object) : [];
+  const issues = listed.filter((issue) => issue !== undefined);
+  const next = nextToken(page, cursor);
+  return page?.issues === undefined ||
+    issues.length !== listed.length ||
+    next === undefined
+    ? unread("incomplete-read")
+    : ok({
+        issues,
+        next,
+        authorityGeneration: answer.value.authorityGeneration,
+      });
+}
+
+/** The token of the next page: null after the last one, undefined when the
+ * answer does not say or names the page it is itself. */
+function nextToken(page: Json | undefined, cursor: string | null) {
+  const { isLast, nextPageToken: token = null } = page ?? {};
+  if (isLast === true || (token === null && isLast !== false)) return null;
+  return typeof token === "string" && token !== "" && token !== cursor
+    ? token
+    : undefined;
+}
+
+const projectOf = (issue: Json | undefined) =>
+  stableId(object(object(issue?.fields)?.project)?.id);
+
+function listedIssue(
+  issue: Json,
+  { projectId }: JiraProject,
+): ListedIssue | undefined {
+  const itemId = stableId(issue.id);
+  const fields = object(issue.fields) ?? {};
+  const updatedAtMs = instantMs(fields.updated);
+  return itemId === undefined ||
+    updatedAtMs === undefined ||
+    projectOf(issue) !== projectId
+    ? undefined
+    : { itemId, updatedAtMs, labels: null, closed: isClosed(fields) };
+}
+
+const issuePage = (issueId: string, fields: string): RestPage => ({
+  operation: "JigJiraIssue",
+  path: `/rest/api/3/issue/${encodeURIComponent(issueId)}`,
+  query: { fields },
+});
+
+/** Jira answers the same for an issue that is gone and one it hides. Only a
+ * credential that still sees the project shows that this one is not there. */
+async function missingIssue(
+  { pages, project }: Session,
+  failed: Extract<ReadOutcome<SourcePage>, { ok: false }>,
+): Promise<ReadOutcome<TargetAnswer>> {
+  if (failed.failure.code !== "access-missing" || !failed.failure.sent)
+    return failed;
+  const answer = await pages.page({
+    operation: "JigJiraProject",
+    path: `/rest/api/3/project/${project.projectId}`,
+  });
+  if (!answer.ok) return answer;
+  return stableId(object(answer.value.data)?.id) === project.projectId
+    ? ok({
+        kind: "absent",
+        authorityGeneration: answer.value.authorityGeneration,
+      })
+    : unread("not-visible");
+}
+
+async function readIssue(
+  session: Session,
+  issueId: string,
+  context: JiraContext,
+): Promise<ReadOutcome<TargetAnswer>> {
+  const { pages, project } = session;
+  const answer = await pages.page(issuePage(issueId, JIRA_ISSUE_FIELDS));
+  if (!answer.ok) return await missingIssue(session, answer);
+  const issue = object(answer.value.data);
+  if (issue?.id !== issueId) return unread("invalid-reply");
+  const inProject = projectOf(issue);
+  if (inProject === undefined) return unread("invalid-reply");
+  // The issue was moved, and its new project may be another Hub's.
+  if (inProject !== project.projectId) return unread("not-visible");
+  const facts = jiraFacts(issue, project, pages.startedAtMs, context);
+  return facts ? ok(facts) : unread("invalid-reply");
+}
+
+export function createJiraReader(options: JiraReaderOptions): LinearReader {
+  const { sourceInstanceId, projects } = options;
+  const context = { sourceInstanceId, projects };
+  const partition = trackerPartition(sourceInstanceId);
+  const { background, pollFrom, readFrom } = trackerLanes(options);
+  /** The time zone each project's current listing of changes began with. The
+   * pages of one search have to ask the same question. */
+  const zones = new Map<string, string>();
+
+  const subject = (projectId: string) =>
+    ({
+      kind: "tracker",
+      trackerInstanceId: sourceInstanceId,
+      trackerNamespace: projectId,
+    }) as const;
+  const served = (projectId: string | null) =>
+    projects.find((project) => project.projectId === projectId);
+  const open = (
+    project: JiraProject,
+    signal?: AbortSignal,
+    source: GovernedSource<RestPage> = background,
+  ): Session => ({
+    project,
+    pages: startRead(source, subject(project.projectId), signal),
+  });
+
+  /** Jira reads the times of a search on the clock of the profile that asks,
+   * and its owner can change that zone, so each listing begins by asking. */
+  async function zoneFor(
+    { pages, project }: Session,
+    cursor: string | null,
+  ): Promise<ReadOutcome<string>> {
+    const known = zones.get(project.projectId);
+    if (cursor !== null && known !== undefined) return ok(known);
+    const profile = await pages.page({
+      operation: "JigJiraProfile",
+      path: JIRA_PROFILE_PATH,
+    });
+    if (!profile.ok) return profile;
+    const timeZone = timeZoneOf(profile.value.data);
+    if (timeZone === undefined) return unread("invalid-reply");
+    zones.set(project.projectId, timeZone);
+    return ok(timeZone);
+  }
+
+  async function listIssues(
+    session: Session,
+    cursor: string | null,
+    selection: LinearIssueSelection | undefined,
+  ): Promise<ReadOutcome<LinearListedIssues>> {
+    const zone =
+      selection !== undefined && "sinceMs" in selection
+        ? await zoneFor(session, cursor)
+        : ok("UTC");
+    if (!zone.ok) return zone;
+    const page = await searchPage(session.pages, "JigJiraIssues", cursor, {
+      jql: listingQuery(session.project, selection, zone.value),
+      maxResults: LISTED_PER_PAGE,
+      fields: "project,status,updated",
+    });
+    if (!page.ok) return page;
+    const { next, authorityGeneration } = page.value;
+    const issues: ListedIssue[] = [];
+    for (const issue of page.value.issues) {
+      const listed = listedIssue(issue, session.project);
+      if (!listed) return unread("incomplete-read");
+      issues.push(listed);
+    }
+    // Without facts, every issue that changed is read directly.
+    return ok({ issues, next, authorityGeneration, facts: new Map() });
+  }
+
+  async function listIds(
+    { pages, project }: Session,
+    cursor: string | null,
+  ): Promise<ReadOutcome<InventoryAnswer>> {
+    const page = await searchPage(pages, "JigJiraInventory", cursor, {
+      jql: `project = ${project.projectId} ORDER BY created ASC, key ASC`,
+      maxResults: IDS_PER_PAGE,
+      fields: "id",
+    });
+    if (!page.ok) return page;
+    const { issues, next, authorityGeneration } = page.value;
+    const presentIds = issues.flatMap(({ id }) => stableId(id) ?? []);
+    return presentIds.length === issues.length
+      ? ok({ authorityGeneration, presentIds, next })
+      : unread("incomplete-read");
+  }
+
+  return {
+    subjectOf: (of, namespace) =>
+      of === partition && namespace !== null ? subject(namespace) : undefined,
+    isManaged: () => options.deliveryBudgetKey !== undefined,
+    async read(target, signal, priority) {
+      const parsed =
+        target.partition === partition ? parseTarget(target) : undefined;
+      const project =
+        parsed?.kind === "issue" ? served(parsed.namespace) : undefined;
+      if (parsed?.kind !== "issue" || !project) return unread("outside-scope");
+      return await readFrom(priority, (source) =>
+        readIssue(open(project, signal, source), parsed.itemId, context),
+      );
+    },
+    async openIssues(projectId, cursor, signal, selection) {
+      const project = served(projectId);
+      if (!project) return unread("outside-scope");
+      const listFrom = (source: GovernedSource<RestPage>) =>
+        listIssues(open(project, signal, source), cursor, selection);
+      return selection === undefined
+        ? await listFrom(background)
+        : await pollFrom(listFrom);
+    },
+    async list(of, scope, cursor, signal) {
+      const project = served(scopeNamespace(scope));
+      return of === partition && project
+        ? await listIds(open(project, signal), cursor)
+        : unread("outside-scope");
+    },
+  };
+}
+
+const STARTS: ReadonlyMap<unknown, LinearStart> = new Map([
+  ["new", "ready"],
+  ["indeterminate", "taken"],
+  ["done", "closed"],
+]);
+
+function startOf({ status, assignee }: Json): LinearStart | undefined {
+  const start = STARTS.get(categoryOf(status));
+  if (start !== "ready" || assignee === null) return start;
+  return assignee === undefined ? undefined : "taken";
+}
+
+/** Whether the issue can start now, or undefined when Jira does not say. */
+export function createJiraStartCheck(
+  source: GovernedSource<RestPage>,
+  sourceInstanceId: string,
+) {
+  return async (
+    projectId: string,
+    issueId: string,
+    signal: AbortSignal,
+  ): Promise<LinearStart | undefined> => {
+    const found = await startRead(
+      { ...source, priority: true },
+      {
+        kind: "tracker",
+        trackerInstanceId: sourceInstanceId,
+        trackerNamespace: projectId,
+      },
+      signal,
+    ).page(issuePage(issueId, "project,status,assignee"));
+    const issue = found.ok ? object(found.value.data) : undefined;
+    if (issue?.id !== issueId || projectOf(issue) !== projectId)
+      return undefined;
+    return startOf(object(issue.fields) ?? {});
+  };
+}

@@ -9,9 +9,11 @@ import {
 import type { GithubRepository, ScopeAnswer } from "../intake/index.ts";
 import {
   type IssueSource,
+  isTrackerReadable,
   repositorySubject,
   teamRepositories,
   trackerBindingMatchesRepository,
+  trackerSources,
   trackerSubject,
 } from "./issue-offers.ts";
 import type { PickupCandidate } from "./pickup-input.ts";
@@ -33,7 +35,8 @@ export interface PickupBindings {
   readonly served: ReadonlySet<GithubRepository>;
   /** The teams bound here, each with the repositories confirmed for it. */
   readonly servedTeams: ReadonlyMap<string, ReadonlySet<string>>;
-  /** A binding could not be verified now. */
+  /** A binding could not be verified now, or a tracker does not take the Hub's
+   * token. */
   readonly unsure: boolean;
   /** A check still runs, and a later evaluation takes its answer. */
   readonly pending: boolean;
@@ -88,7 +91,10 @@ export function createPickupBindings({
   readonly clock: Pick<HubClock, "wallMs">;
   readonly waitMs: number;
 }) {
-  const { scope, linear } = source;
+  const { scope } = source;
+  const trackers = trackerSources(source);
+  const trackerFor = (teamId: string) =>
+    trackers.find(({ teams }) => teams.some((team) => team.teamId === teamId));
   /** The checks whose answer no evaluation has taken yet, by subject. */
   const kept = new Map<string, BindingCheck>();
 
@@ -129,8 +135,11 @@ export function createPickupBindings({
 
   /** The mapped repositories that the team's binding names, if there are any. */
   function confirmedOf(teamId: string, answer: ScopeAnswer | undefined) {
-    const target = linear?.teams.find((team) => team.teamId === teamId);
-    if (answer?.kind !== "served" || !target) return undefined;
+    const tracker = trackerFor(teamId);
+    if (answer?.kind !== "served" || !tracker || !isTrackerReadable(tracker))
+      return undefined;
+    const target = tracker.teams.find((team) => team.teamId === teamId);
+    if (!target) return undefined;
     const confirmed = teamRepositories(target).filter((repository) =>
       trackerBindingMatchesRepository(
         answer.trackerBinding,
@@ -143,7 +152,7 @@ export function createPickupBindings({
       : undefined;
   }
 
-  /** What the bindings say of the repositories and Linear teams with a marked issue. */
+  /** What the bindings say of the repositories, teams and projects with a marked issue. */
   return async (
     candidates: readonly PickupCandidate[],
     signal: AbortSignal,
@@ -155,11 +164,12 @@ export function createPickupBindings({
       }),
     );
     const teams = new Map(
-      candidates.flatMap(({ teamId }) =>
-        linear && teamId !== undefined
-          ? [[teamId, trackerSubject(linear.organizationId, teamId)] as const]
-          : [],
-      ),
+      candidates.flatMap(({ teamId }) => {
+        const tracker = teamId === undefined ? undefined : trackerFor(teamId);
+        return tracker && teamId !== undefined
+          ? [[teamId, trackerSubject(tracker.organizationId, teamId)] as const]
+          : [];
+      }),
     );
     const subjects = [...repositories.values(), ...teams.values()];
     const answers = await ask(subjects, signal);
@@ -177,7 +187,12 @@ export function createPickupBindings({
           return confirmed ? [[teamId, confirmed] as const] : [];
         }),
       ),
-      unsure: [...answers.values()].some(({ kind }) => kind === "unavailable"),
+      unsure:
+        [...answers.values()].some(({ kind }) => kind === "unavailable") ||
+        [...teams.keys()].some((teamId) => {
+          const tracker = trackerFor(teamId);
+          return tracker !== undefined && !isTrackerReadable(tracker);
+        }),
       pending: subjects.some((subject) => answerTo(subject) === undefined),
     };
   };

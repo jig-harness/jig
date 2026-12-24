@@ -32,12 +32,15 @@ import {
 import {
   type InTurn,
   type IssueSource,
+  isTrackerReadable,
   issueWork,
   pickupTerms,
   repoName,
   repositorySubject,
   trackerBindingMatchesRepository,
   trackerIssueWork,
+  trackerOf,
+  trackerSources,
   trackerSubject,
 } from "./issue-offers.ts";
 import { readProviderPolicy, sameTestPostgres } from "./provider-policy.ts";
@@ -370,15 +373,15 @@ export function createDispatch(options: DispatchOptions) {
     const signal = AbortSignal.timeout(READ_MS);
     await checkAuthority(storage, signal);
     const source = options.source;
-    const linear = source?.linear;
-    const items = linear
-      ? storage.issuesKeyed(trackerPartition(linear.organizationId), key)
-      : [];
-    const targets = items.flatMap(({ namespace, itemId }) => {
-      const workId = `issue:${linear?.organizationId}:${namespace}:${itemId}`;
-      const target = source && dispatchTarget(workId, source, storage);
-      return target ? [target] : [];
-    });
+    const targets = trackerSources(source ?? {}).flatMap(({ organizationId }) =>
+      storage
+        .issuesKeyed(trackerPartition(organizationId), key)
+        .flatMap(({ namespace, itemId }) => {
+          const workId = `issue:${organizationId}:${namespace}:${itemId}`;
+          const target = source && dispatchTarget(workId, source, storage);
+          return target ? [target] : [];
+        }),
+    );
     const [known, other] = targets;
     if (!source || !known)
       throw new RefusedCommand(
@@ -581,8 +584,7 @@ function readDispatchIssue(
   const [, tracker, namespace] = workId.split(":");
   if (tracker === source.forgeId)
     return issueWork(tracker, repository.repositoryId, number);
-  if (!tracker || !namespace || tracker !== source.linear?.organizationId)
-    return undefined;
+  if (!tracker || !namespace || !trackerOf(source, tracker)) return undefined;
   return trackerIssueWork(tracker, namespace, number, {
     sourceInstanceId: source.forgeId,
     repositoryId: repository.repositoryId,
@@ -626,7 +628,8 @@ async function renewDispatch(
     if (
       linear &&
       (!team ||
-        (await source.linear?.startOf?.(team, number, bounded)) !== "ready")
+        (await trackerOf(source, tracker)?.startOf?.(team, number, bounded)) !==
+          "ready")
     )
       return;
     if (!base.ok) return;
@@ -674,8 +677,8 @@ async function stillBound(
   if (repo.kind !== "served") return false;
   const [, tracker, namespace] = workId.split(":");
   if (tracker === source.forgeId) return namespace === repository.repositoryId;
-  const linear = source.linear;
-  if (!linear || tracker !== linear.organizationId || !namespace) return false;
+  const known = trackerOf(source, tracker);
+  if (!known || !namespace || !isTrackerReadable(known)) return false;
   const target = dispatchTarget(workId, source, storage);
   // The labels may name another repository since the issue was dispatched.
   if (
@@ -685,7 +688,7 @@ async function stillBound(
   )
     return false;
   const bound = await source.scope.check(
-    trackerSubject(tracker, namespace),
+    trackerSubject(known.organizationId, namespace),
     true,
   );
   return (

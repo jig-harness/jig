@@ -91,6 +91,8 @@ import {
 } from "./source-binding-commands.ts";
 import { breakerRegistry, KEYS, PROBE_LEASE_MS } from "./source-breakers.ts";
 import { sourceHealth } from "./source-health.ts";
+import { buildJiraSource } from "./jira-source.ts";
+import { trackerBudget, trackerShares } from "./tracker-shares.ts";
 import {
   type CredentialChange,
   createCredentialRefusals,
@@ -172,25 +174,18 @@ export interface SourceIntake {
 
 type SafeCheck = ProbeRequest["send"];
 
-function linearShares(linear: SourcesConfig["linear"]) {
-  const limit = linear?.callsPerHour ?? 0;
-  if (limit < 3)
-    return { limit, background: limit, delivery: 0, polling: 0, offers: 0 };
-  const tenth = Math.max(1, Math.floor(limit / 10));
-  const delivery = linear?.webhookSecretFiles.length ? tenth : 0;
-  const offers = linear?.pickupLabel ? tenth : 0;
-  const polling = Math.min(
-    limit - delivery - offers - 1,
-    Math.max(1, Math.floor(limit / 5)),
-  );
-  return {
-    limit,
-    background: limit - delivery - offers - polling,
-    delivery,
-    polling,
-    offers,
-  };
-}
+const LINEAR_KEYS = {
+  all: KEYS.linear,
+  background: KEYS.linearBackground,
+  delivery: KEYS.linearDelivery,
+  polling: KEYS.linearPolling,
+} as const;
+const JIRA_KEYS = {
+  all: KEYS.jira,
+  background: KEYS.jiraBackground,
+  delivery: KEYS.jiraDelivery,
+  polling: KEYS.jiraPolling,
+} as const;
 
 const HOUR_MS = 3_600_000;
 /** GitHub takes 5,000 requests an hour from one token. */
@@ -225,18 +220,13 @@ export function governance({
   const trust = createTimeTrust(clock, TIME_TRUST);
   const outbound = kept && { ...kept, clock, registry };
   const github = githubBudgetLimits(config);
-  const { limit, background, delivery, polling, offers } = linearShares(
-    config.linear,
-  );
-  const parent = { key: KEYS.linear, limit };
-  const reserved = delivery + offers;
-  const shared = reserved
-    ? { ...parent, reserve: { key: KEYS.linearDelivery, limit: reserved } }
-    : parent;
-  const parents = new Map(github.parents)
-    .set(KEYS.linearBackground, shared)
-    .set(KEYS.linearDelivery, parent)
-    .set(KEYS.linearPolling, shared);
+  const linear = trackerBudget(LINEAR_KEYS, trackerShares(config.linear));
+  const jira = trackerBudget(JIRA_KEYS, trackerShares(config.jira));
+  const parents = new Map([
+    ...github.parents,
+    ...linear.parents,
+    ...(config.jira ? jira.parents : []),
+  ]);
   return {
     clock,
     trust,
@@ -258,10 +248,8 @@ export function governance({
         ),
         ...github.limits,
         [KEYS.deliveries]: 600,
-        [KEYS.linear]: limit,
-        [KEYS.linearBackground]: background,
-        [KEYS.linearDelivery]: delivery,
-        [KEYS.linearPolling]: polling,
+        ...linear.perHour,
+        ...(config.jira ? jira.perHour : {}),
       },
     }),
   };
@@ -407,7 +395,7 @@ function buildLinearSource(
   const teamRepositories = new Map(
     Object.entries(linear.teamRepositories ?? {}),
   );
-  const { limit, background, delivery, polling } = linearShares(linear);
+  const { limit, background, delivery, polling } = trackerShares(linear);
   const reader = createLinearReader({
     ...source,
     ...(background < limit
@@ -570,7 +558,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     sources,
     storage,
   });
-  const checks: [key: string, check: SafeCheck][] = registry
+  const checks: (readonly [key: string, check: SafeCheck])[] = registry
     .made()
     .map(([key, { probe }]) => [key, probe]);
   const source = (
@@ -614,6 +602,15 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     });
   }
   const { github, linear } = config;
+  /** The token that a tracker's file holds now, read again for each request. */
+  const trackerToken = (tokenFile: string) => () => {
+    try {
+      return readToken(tokenFile, 0o600);
+    } catch (error) {
+      onDefect({ stage: "read", partition: "work", cause: faultKind(error) });
+      return undefined;
+    }
+  };
   /** Until when an issue whose pickup or hold label changed is read ahead. */
   const relabelled = new Map<string, number>();
   const keyOf = ({ partition, target }: SourceTarget) =>
@@ -658,25 +655,23 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     });
   const { reader: linearReader, issues: linearIssues } = linear
     ? buildLinearSource(
-        source("linear", KEYS.linear, () => {
-          try {
-            return readToken(linear.tokenFile, 0o600);
-          } catch (error) {
-            onDefect({
-              stage: "read",
-              partition: "work",
-              cause: faultKind(error),
-            });
-            return undefined;
-          }
-        }),
+        source("linear", KEYS.linear, trackerToken(linear.tokenFile)),
         github,
         linear,
       )
     : {};
+  const jira = buildJiraSource({
+    http: { ...http, onCredential: refusals.of("jira") },
+    governed,
+    scope,
+    config,
+    token: trackerToken,
+  });
+  checks.push(...jira.checks);
   const readers = [
     ...(githubReader ? [githubReader] : []),
     ...(linearReader ? [linearReader] : []),
+    ...jira.readers,
   ];
   const notice = { storage, nowMs, onDefect };
   const refresher = createSourceRefresher({ ...notice, readers });
@@ -708,7 +703,10 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       isMapped: (teamId) => linear.teamRepositories?.[teamId] !== undefined,
     });
 
-  const trackerListers = new Map([["linear", linearLister]]);
+  const trackerListers = new Map([
+    ["linear", linearLister],
+    ["jira", jira.lister({ ...notice, refresher })],
+  ]);
 
   const pulls =
     github &&
@@ -835,6 +833,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       storage,
       perOwner: [KEYS.registry, KEYS.github],
       linear: KEYS.linear,
+      jira: KEYS.jira,
       sources,
       short: () => schedule?.short() ?? [],
       nowMs,
@@ -917,6 +916,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
             reader: githubReader,
             pickupLabel: github.pickupLabel,
             ...(linearIssues ? { linear: linearIssues } : {}),
+            jira: jira.issues,
           },
         }
       : {}),

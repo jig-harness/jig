@@ -13,6 +13,7 @@ import type {
   LabelledRepositories,
 } from "../../packages/hub/src/intake/index.ts";
 import { object } from "../../packages/hub/src/server/wire.ts";
+import type { CredentialChange } from "../../packages/hub/src/program/credential-refusals.ts";
 import { connectSources } from "../../packages/hub/src/program/sources.ts";
 import {
   readSources,
@@ -466,6 +467,13 @@ export async function openLinearHub(
       readonly mapping: LabelledRepositories;
       readonly confirmed: readonly string[];
     };
+    /** Another source beside GitHub and Linear: its part of the settings, and
+     * the stand-in that answers for its host. */
+    beside?: {
+      readonly host: string;
+      readonly url: string;
+      readonly sources: (cwd: string) => Readonly<Record<string, unknown>>;
+    };
   } = {},
 ) {
   const linearServer = startStandInLinear({
@@ -501,6 +509,7 @@ export async function openLinearHub(
   const { webhookSecretFiles: _omit, ...linearNoHooks } = rawSources.linear;
   const parsed = readSources({
     ...rawSources,
+    ...options.beside?.sources(cwd),
     github: {
       ...rawSources.github,
       repositories: rawSources.github.repositories.flatMap((first) =>
@@ -533,6 +542,7 @@ export async function openLinearHub(
   });
   const clock = createScriptedClock({ wallMs: scratch.clock.now() });
   const defects: IntakeDefect[] = [];
+  const credentials: CredentialChange[] = [];
 
   let inFlight = 0;
   let requestsDone = 0;
@@ -550,6 +560,11 @@ export async function openLinearHub(
       if (host === "api.linear.app") {
         return await fetch(new URL(pathname + search, linearServer.url), init);
       }
+      if (host === options.beside?.host)
+        return await fetch(
+          new URL(pathname + search, options.beside.url),
+          init,
+        );
       const answer = await fetch(
         new URL(
           `/${host}${pathname}${search}`,
@@ -611,6 +626,7 @@ export async function openLinearHub(
       clock,
       fetch: routedFetch,
       onDefect: (defect) => defects.push(defect),
+      onCredential: (change) => credentials.push(change),
     });
   const intake = connectIntake();
 
@@ -664,6 +680,14 @@ export async function openLinearHub(
     };
   }
 
+  async function close() {
+    await linearServer[Symbol.asyncDispose]();
+    await apis[Symbol.asyncDispose]();
+    await hub[Symbol.asyncDispose]();
+    scratch[Symbol.dispose]();
+    rmSync(cwd, { recursive: true, force: true });
+  }
+
   return {
     linearServer,
     apis,
@@ -672,6 +696,7 @@ export async function openLinearHub(
     scratch,
     clock,
     defects,
+    credentials,
     intake,
     connectIntake,
     parsed,
@@ -708,12 +733,7 @@ export async function openLinearHub(
         `condition not met after ${limitMs}ms; defects=${JSON.stringify(defects)}; listing=${JSON.stringify(listingProgress())}`,
       );
     },
-    async [Symbol.asyncDispose]() {
-      await linearServer[Symbol.asyncDispose]();
-      await apis[Symbol.asyncDispose]();
-      await hub[Symbol.asyncDispose]();
-      scratch[Symbol.dispose]();
-      rmSync(cwd, { recursive: true, force: true });
-    },
+    close,
+    [Symbol.asyncDispose]: close,
   };
 }

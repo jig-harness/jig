@@ -8,8 +8,8 @@
 import type { CredentialVerdict } from "../adapters/sources/http.ts";
 
 /** GitHub reads, the registry read for one owner or for all of them through a
- * shared token, or Linear's one key. */
-export type CredentialSource = "github" | "registry" | "linear";
+ * shared token, Linear's one key, or Jira's one token. */
+export type CredentialSource = "github" | "registry" | "linear" | "jira";
 
 /** A credential's refusal began or ended. It names no token or file. */
 export interface CredentialChange {

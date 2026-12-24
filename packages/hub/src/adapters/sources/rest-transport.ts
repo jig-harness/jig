@@ -10,6 +10,7 @@ import {
   type HttpOptions,
   type HttpRequest,
   namedQuotaReset,
+  onCurrentCredential,
   type QuotaReset,
   sendOnce,
   sendRead,
@@ -79,11 +80,12 @@ function isSafeBase(base: string): boolean {
   );
 }
 
-export function createRestTransport(options: RestTransportOptions): {
+export function createRestTransport(given: RestTransportOptions): {
   readonly send: SourceTransport<RestPage>;
   readonly probe: ProbeRequest["send"];
   readonly quotaResetAtMs: () => number | undefined;
 } {
+  const options = onCurrentCredential(given, given.authorization);
   const { base, key } = options;
   const probeUrl = addressOf(base, options.probePath);
   if (!isSafeBase(base) || probeUrl === undefined)

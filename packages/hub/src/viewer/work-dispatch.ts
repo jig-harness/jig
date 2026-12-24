@@ -33,6 +33,7 @@ import {
   teamRoute,
   trackerBindingMatchesRepository,
   trackerIssueWork,
+  trackerOf,
   trackerSubject,
 } from "../program/issue-offers.ts";
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
@@ -95,10 +96,10 @@ export function dispatchTarget(
     );
   }
   const [, workspace, teamId, issueId] = workId.split(":");
-  const linear = source.linear;
+  const linear = trackerOf(source, workspace);
   if (
     !linear ||
-    workspace !== linear.organizationId ||
+    !workspace ||
     !teamId ||
     !issueId ||
     !sourceItemOf(workId) ||
@@ -119,7 +120,7 @@ export function dispatchTarget(
       sourceInstanceId: source.forgeId,
       repositoryId: repository.repositoryId,
     }),
-    label: linear.pickupLabel,
+    label: linear.readOnly ? undefined : linear.pickupLabel,
     refusal,
     linear: {
       subject: trackerSubject(workspace, teamId),
@@ -128,6 +129,7 @@ export function dispatchTarget(
       isRouted: team.labelled !== undefined,
       labelIssue: linear.labelIssue,
       startOf: linear.startOf,
+      readOnly: linear.readOnly,
     },
   };
 }
@@ -242,7 +244,7 @@ export async function labelLinear(
   signal: AbortSignal,
 ): Promise<"confirmed" | "unconfirmed" | undefined> {
   const { linear } = target;
-  if (!linear) return undefined;
+  if (!linear || linear.readOnly) return undefined;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(2_000)]);
   try {
     return (await linear.labelIssue?.(

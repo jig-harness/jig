@@ -97,9 +97,11 @@ import {
 import { preparePushSeed } from "../push/seed.ts";
 
 function viewerPickupLabels(source: IssueSource | undefined): string[] {
-  return [source?.pickupLabel, source?.linear?.pickupLabel].filter(
-    (label) => label !== undefined,
-  );
+  return [
+    source?.pickupLabel,
+    source?.linear?.pickupLabel,
+    source?.jira?.pickupLabel,
+  ].filter((label) => label !== undefined);
 }
 
 // Starting never creates a database, and it never adopts one that provisioning

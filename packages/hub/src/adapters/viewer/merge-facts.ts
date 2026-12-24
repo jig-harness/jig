@@ -212,13 +212,23 @@ export function pullState(item: SourceItemView): LinkedPullSummary["state"] {
   return item.isDraft ? "draft" : "open";
 }
 
-/** Where a person opens an item of GitHub. No source reports a link. */
+/** The web address of each Jira site by its instance ID. */
+export type IssueSites = Readonly<Record<string, string>>;
+
+/** Where a person opens an item of GitHub, or an issue of a configured Jira
+ * site by its key. No source reports a link. */
 export function linkTo(
   workId: string,
   repoId: string,
+  { issueKey }: Pick<SourceItemView, "issueKey">,
+  sites: IssueSites = {},
 ): { readonly url?: string } {
-  const [kind, source, , number] = workId.split(":");
-  if (source !== "github.com" || !sourceItemOf(workId)) return {};
+  const [kind, source = "", , number] = workId.split(":");
+  if (!sourceItemOf(workId)) return {};
+  const site = Object.hasOwn(sites, source) ? sites[source] : undefined;
+  if (site && issueKey)
+    return { url: `${site}/browse/${encodeURIComponent(issueKey)}` };
+  if (source !== "github.com") return {};
   const page = kind === "pull" ? "pull" : "issues";
   return { url: `https://github.com/${repoId}/${page}/${number}` };
 }
