@@ -142,7 +142,7 @@ export interface RecoveredFeedOptions {
 
 const PAGE = 50;
 /** Rows one snapshot may have. The Hub refuses more, and never cuts a list. */
-const MAX_ROWS = 10_000;
+export const MAX_ROWS = 10_000;
 
 const HEALTH = ["health.read", "fleet.read"] as const;
 const idsOf = (repositories: readonly BoundRepository[]) =>
@@ -869,6 +869,8 @@ export function createRecoveredFeed({
   }
 
   return {
+    /** What a page samples of health in the turn that pins its rows. */
+    health,
     hostCapacity: fleet.page,
     positionOf: (cursor: string | null) =>
       cursor && opened<FeedCursor>("viewer.changes", cursor)?.position,

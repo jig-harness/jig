@@ -61,6 +61,7 @@ import {
 } from "./source-log.ts";
 import { mergeRepositories } from "./sources-config.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
+import { viewPositions } from "../viewer/view-positions.ts";
 import { answerActions } from "../viewer/answer-actions.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
 import { deliveredUsageHandler } from "../viewer/delivered-usage.ts";
@@ -384,6 +385,11 @@ async function serve(
         viewers: identity.viewers,
         repositories: nativeRepositories,
         now: clock.wallMs,
+        positions: viewPositions({
+          hub: authority,
+          repositories: workRepositories,
+          now: clock.wallMs,
+        }),
       };
       const inTurn = takeTurns();
       const priorities = connectPriorities(authority, clock, issueSource);
@@ -511,6 +517,8 @@ async function serve(
   };
   // Ends the held polls before the listeners wait for their requests.
   using _feed = feed;
+  // Begins once the feed is sure to end with the Hub.
+  void feed.warmUp();
   const takeOver = createTakeOver({
     storage: authority,
     clock,

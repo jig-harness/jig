@@ -5,6 +5,16 @@ import { BoundedCode, OneOf } from "../portable.ts";
 import { endedAttempts } from "./viewer-ended.ts";
 
 export const viewerPart2 = {
+  followupWrites: Type.Array(
+    Type.Object(
+      {
+        what: Type.String({ minLength: 1, maxLength: 128 }),
+        url: Type.String({ minLength: 1, maxLength: 1024 }),
+      },
+      { additionalProperties: false },
+    ),
+    { minItems: 1, maxItems: 8 },
+  ),
   workListSortSpec: Type.Object(
     {
       field: Type.Enum(

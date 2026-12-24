@@ -19,7 +19,22 @@
     {
       "issue": "#3657",
       "workflows": ["cli:dispatch", "dispatcher:"],
-      "areas": ["plugin/dispatch"]
+      "areas": ["plugin/dispatch", "plugin/chat"]
+    },
+    {
+      "issue": "#3654",
+      "workflows": ["skill:operator"],
+      "areas": ["plugin/skills/operator"]
+    },
+    {
+      "issue": "#3780",
+      "workflows": ["skill:steward"],
+      "areas": ["plugin/skills/steward"]
+    },
+    {
+      "issue": "#3780",
+      "workflows": ["skill:capacity"],
+      "areas": ["plugin/skills/capacity"]
     }
   ]
 }

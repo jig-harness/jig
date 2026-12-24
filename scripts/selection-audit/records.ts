@@ -68,7 +68,8 @@ const isTestFailure = (value: unknown): value is TestFailure =>
   isRecord(value) &&
   typeof value.file === "string" &&
   typeof value.name === "string" &&
-  (value.job === undefined || typeof value.job === "string");
+  (value.job === undefined || typeof value.job === "string") &&
+  (value.timedOut === undefined || value.timedOut === true);
 
 const isPackageFailure = (value: unknown): value is PackageTaskFailure =>
   isRecord(value) &&
@@ -89,7 +90,7 @@ const isListOf = (
   isEntry: (item: unknown) => boolean,
 ): boolean => Array.isArray(list) && list.every(isEntry);
 
-function isAuditRecord(value: unknown): value is SelectionAuditRecord {
+export function isAuditRecord(value: unknown): value is SelectionAuditRecord {
   if (!isRecord(value) || !isEnvelope(value)) return false;
   if (value.kind === "test-failures")
     return isListOf(value.tests, isTestFailure);

@@ -462,7 +462,7 @@ export function hostEffects(
     },
     async measure(grant, measured) {
       try {
-        await report(measuredResult(grant, measured));
+        await report(measuredResult(grant, measured, publisher.written(grant)));
       } catch (error) {
         // The attempt had closed with a report of its own.
         if (!(error instanceof HubRefusal) || error.code !== "key-reused")
