@@ -429,7 +429,7 @@ and the [common rules](#common-schema-and-wire-rules).
 
 | Call | Route | Capability | Idempotency |
 | --- | --- | --- | --- |
-| `api.describe` | `GET /feed/api` | Any valid token | `read-idempotent` |
+| `api.describe` | `POST /feed/api` | Any valid token | `read-idempotent` |
 | `export.start` | `POST /feed/export/start` | `hub.export`, and what [each collection](../hub-two-people.md#the-export) asks for | `keyed-replay` |
 | `export.page` | `POST /feed/export/page` | The same | `read-idempotent` |
 | `teams.list` | `POST /feed/teams/list` | `fleet.read` or `health.read` | `read-idempotent` |
@@ -440,14 +440,15 @@ and the [common rules](#common-schema-and-wire-rules).
 
 - **Proof.** `Authorization: Bearer` with a token of `OP-ID-13`, and nothing else:
   no session and no front, so no page can be made to send a team write.
-- **Two new capabilities**, `hub.export` and `teams.configure`, join the closed
+- **The new capabilities**, `hub.export` and `teams.configure`, join the closed
   list of `viewer.hello`. A client that does not know a value refuses the whole
   answer. So readers are upgraded before anybody is given one, as with
   `work.merge`. `teams.configure` is narrower than `fleet.admin`, which also
   covers a host's configuration and ownership (`OP-EXT-18`, `OP-EXT-19`).
   Neither includes the other.
 - **The description** is an [OpenAPI](https://spec.openapis.org/oas/v3.1.0) 3.1
-  document, generated from the definitions in `packages/protocol`. That version
+  document in the reply's payload, generated from the definitions in
+  `packages/protocol`. That version
   uses the JSON Schema draft that the contract already uses.
 - **`export.start`** takes the collections and returns the header: schema
   version, time, instance, the classes left out, a cursor for `viewer.changes`
@@ -459,10 +460,16 @@ and the [common rules](#common-schema-and-wire-rules).
 - **The lane for exports** has two slots for the Hub and one for a viewer, apart
   from the other viewer slots. A full lane answers `hub-busy` or `rate-limited`
   with `retryMs`.
-- **A team** is `{ teamId, name, groups[], hostIds[], revision }`: at most 200
-  teams, and 20 group values and 200 hosts in each, which fits the 16 KiB body of
-  `feed`. `teams.create` names no revision. `teams.replace` and `teams.remove` carry
-  `expectedRevision`, and a different one is `stale-revision`.
+- **A team** is `{ teamId, name, groups[], hostIds[], teamRevision }`: at most 200
+  teams, and 20 group values and 200 hosts in each. The team writes take a body
+  of up to 64 KiB, because 200 of the longest host IDs do not fit the 16 KiB of
+  the other viewer calls. `teams.create` names no revision. `teams.replace` and
+  `teams.remove` carry `expectedTeamRevision`, and a different one is
+  `stale-revision`.
+- **`teams.list` and `teams.history`** return a `PagedCollection<T>` with at most 200
+  rows and 1 MiB. A page that reaches the size first ends there and has a cursor.
+  The history keeps a write for 24 months, and the newest write of each team as
+  long as the team exists.
 - **Order of the checks of a write:** the token and the current grant, then the
   `idempotencyKey`, then the revision, then the content. An unknown or revoked
   host is `invalid-request`.

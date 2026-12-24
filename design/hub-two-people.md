@@ -318,8 +318,9 @@ teams with `POST` and `PUT`. How that is bounded was not decided one by one.
    one person with `allow`, as `work.merge` is, never by a provider group and
    never to a service. Its holder must also see the whole fleet. So no write
    can show its writer a machine they did not see before.
-4. **A write names the version it changes**, can be tried without effect, and
-   stays in the history with the person and the token that made it.
+4. **Replacing or removing a team names the version it changes.** Every write
+   can be tried without effect, and stays in the history with the person and the
+   token that made it.
 5. **Secrets and sign-ins are never in an export.** The export names what it
    leaves out.
 6. **An export is paged and bounded**, so it cannot hold up the live Hub.
@@ -386,8 +387,9 @@ adds a person by name.
   twice with one key is applied once.
 - **The trial.** With `dryRun`, the Hub makes every check of the write and answers
   with the difference: which machines each group value gains or loses, and
-  which group values show nobody anything, because no `team-scoped` entry of
-  `groupGrants` names them. It stores nothing and promises nothing: the later
+  which group values show nobody anything. That is so when no entry of
+  `groupGrants` names the group, is `team-scoped` and gives `fleet.read` or
+  `health.read`. It stores nothing and promises nothing: the later
   write is checked again.
 - **What a write cannot do.** It changes which machines the members see. It gives
   no repository, no capability and no account. Those stay in the settings and in
@@ -517,8 +519,8 @@ filter or the reservation taken out, that step must turn red.
 
 ## What the maintainers decided
 
-Eight choices were open. The maintainers decided them on 2026-12-24: seven as
-recommended, and choice 7 with an addition.
+The maintainers decided the open choices on 2026-12-24 as recommended, with an
+addition to choice 7.
 
 1. **A repository without an icon does not show its social preview.** #3809
    asked for one where it is available. It would cost one more outside read and
@@ -574,8 +576,10 @@ recommended, and choice 7 with an addition.
   teams: [#3586](https://github.com/jig-harness/jig/issues/3586).
 - Reading a repository's social preview (choice 1).
 - A screen for teams, members named one by one, and an API on a public address.
-- The Hub's MCP tools. They are in the contract, but the installed Hub does not
-  serve them yet. Until it does, an agent uses `jig hub` or the calls themselves.
+- MCP discovery on the installed Hub. Its `/mcp` answers a `tools/call`, but
+  refuses the `initialize` and `tools/list` that a client sends first
+  (`parseToolCall` in [`routes.ts`](../packages/hub/src/server/routes.ts)). Until it
+  does, an agent uses `jig hub` or the calls themselves.
 - An offer to one named person on a shared account. My work and the dispatch
   button do this already.
 - A gateway that Jig ships or operates.
