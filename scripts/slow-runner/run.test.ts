@@ -100,15 +100,23 @@ function github(state: Github = {}) {
       );
     if (path.startsWith("workflows/gates.yml/runs?branch=main&event=push"))
       return ok({
-        workflow_runs: Array.from({ length: state.greenRuns ?? 6 }, (_, i) =>
-          gatesRun({ id: 100 + i, conclusion: "success" }),
-        ),
+        workflow_runs: [
+          // Later runs, whose shards may hold other tests.
+          ...Array.from({ length: 9 }, (_, i) =>
+            gatesRun({ id: RUN + 1 + i, conclusion: "success" }),
+          ),
+          ...Array.from({ length: state.greenRuns ?? 6 }, (_, i) =>
+            gatesRun({ id: 100 + i, conclusion: "success" }),
+          ),
+        ],
       });
     if (path.startsWith("workflows/gates.yml/runs?"))
       return state.branch === "unreadable"
         ? fail
         : ok({ workflow_runs: state.branch ?? [pullRun()] });
     if (state.lost && path.startsWith(`runs/${state.lost}/jobs`)) return fail;
+    if (/^runs\/50\d\/jobs/.test(path))
+      return listing([job(1, SHARD, 60, "success")]);
     if (/^runs\/10\d\/jobs/.test(path))
       return listing([job(1, SHARD, 258, "success")]);
     return fail;
@@ -174,6 +182,12 @@ test("a pull request's newest run is re-run, its branch name escaped", () => {
   expect(printed(() => rerun(hub.runs, RUN, results())).status).toBe(0);
   expect(hub.posts()).toEqual([POST]);
   expect(hub.asked.join("\n")).toContain("branch=a%2Fbranch%26x%3D1&event=");
+  // A page of whole runs outgrows a child process's output, so each listing
+  // names the fields it reads.
+  const listings = hub.asked.filter((args) => args.includes("gates.yml/runs?"));
+  expect(listings).toHaveLength(2);
+  for (const args of listings)
+    expect(args).toStartWith("--jq {workflow_runs: [");
 });
 
 test.each<[string, Github]>([

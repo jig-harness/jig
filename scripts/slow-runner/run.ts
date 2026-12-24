@@ -91,7 +91,7 @@ export function classifyGatesRun(
   const jobs = runs.jobs(run);
   const records = readRecords(results);
   if (!jobs || !records) return undefined;
-  return classifyRun({ jobs, records, median: runs.times });
+  return classifyRun({ jobs, records, median: runs.timesBefore(run) });
 }
 
 /** Why a finished run may not be re-run, or undefined when it may. */

@@ -600,8 +600,8 @@ A slow hosted runner can turn a whole test shard red. When a red `gates` run
 on `main` or a pull request ends its first attempt,
 [`scripts/slow-runner/`](scripts/slow-runner/classify.ts) puts a red test job
 down to its runner only when tests ran into time limits in three or more files,
-nothing else failed in it, and it took at least 1.8 times the median of recent
-green runs on `main`. The run's page then carries a "Slow runner" note, and the
+nothing else failed in it, and it took at least 1.8 times the median of the
+green runs on `main` just before. The run's page then carries a "Slow runner" note, and the
 verdict stays 90 days as the artifact `slow-runner-verdict`, also when nothing
 is re-run; compare their number with that of the `gates` runs of the same days
 to see a rate. When that explains every red job,

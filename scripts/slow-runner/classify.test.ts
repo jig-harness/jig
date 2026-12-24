@@ -56,7 +56,7 @@ const medians =
 const classify = (
   jobs: RunJob[],
   records: SelectionAuditRecord[],
-  times: Record<string, number> = { [TESTS_7]: 258, [DRIVE_2]: 240 },
+  times: Record<string, number> = { [TESTS_7]: 235.5, [DRIVE_2]: 240 },
 ) => classifyRun({ jobs, records, median: medians(times) });
 
 const E5BF = [
@@ -94,8 +94,8 @@ test("a slow shard as the run's only red test job is re-run, and the note's figu
       name: TESTS_7,
       slowRunner: true,
       seconds: 540,
-      medianSeconds: 258,
-      ratio: 2.09,
+      medianSeconds: 235.5,
+      ratio: 2.29,
       timeouts: 9,
       files: 6,
     },
@@ -112,7 +112,7 @@ test("a slow shard beside another red job is classified, and the run is not re-r
     [timeouts(TESTS_7, F523B)],
   );
   expect(verdict.jobs).toMatchObject([
-    { slowRunner: true, ratio: 2.76, timeouts: 9, files: 6 },
+    { slowRunner: true, ratio: 3.02, timeouts: 9, files: 6 },
     { slowRunner: false },
   ]);
   expect(verdict.rerun).toBe(false);
@@ -179,7 +179,7 @@ rejects(
   [{ ...evidence, gaps: ["bun reported 1 error(s) outside any test"] }],
 );
 rejects("a shard at its normal speed", [red(TESTS_7, 260)], [evidence]);
-rejects("just under the ratio", [red(TESTS_7, 464)], [evidence]);
+rejects("just under the ratio", [red(TESTS_7, 423)], [evidence]);
 rejects("no median for the job", [slow], [evidence], {});
 rejects("a median of zero", [slow], [evidence], { [TESTS_7]: 0 });
 rejects("a median that is not a number", [slow], [evidence], {
@@ -220,7 +220,7 @@ rejects(
 );
 
 test("the ratio itself classifies", () => {
-  expect(classify([red(TESTS_7, 465)], [evidence]).rerun).toBe(true);
+  expect(classify([red(TESTS_7, 424)], [evidence]).rerun).toBe(true);
 });
 
 test("a job still going, or a run with no red test job, is never re-run", () => {

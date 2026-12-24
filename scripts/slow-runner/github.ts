@@ -8,9 +8,16 @@ import { parseRunJobList } from "../nightly/results.ts";
 import { type JobTimes, medianSeconds, type RunJob } from "./classify.ts";
 
 const REQUEST_MS = 30_000;
-/** The recent green runs on main a job's usual time is read from. */
+/**
+ * How many green runs on main a job's usual time is read from: the last ones
+ * before the run judged. A merge can move tests between shards, so later runs
+ * under the same names may hold other work.
+ */
 const SAMPLE_RUNS = 12;
 const GATES_RUNS = "actions/workflows/gates.yml/runs";
+/** What is read of each listed run: a page of whole ones is larger than a child process's output may be. */
+const RUN_FIELDS =
+  "{workflow_runs: [.workflow_runs[] | {id, path, event, status, conclusion, run_attempt, head_branch, display_title, head_commit: {message: .head_commit.message}, pull_requests: [.pull_requests[] | {number}]}]}";
 
 /** One gates run, reduced to what decides whether it may be re-run. */
 export interface GatesRun {
@@ -31,7 +38,8 @@ export interface GatesRuns {
   run(id: number): GatesRun | undefined;
   /** The jobs of a run's first attempt. */
   jobs(id: number): RunJob[] | undefined;
-  times: JobTimes;
+  /** The usual times of jobs before the run `id`. */
+  timesBefore(id: number): JobTimes;
   /** The runs of a pull request's branch, newest first. */
   branchRuns(branch: string): GatesRun[] | undefined;
   rerunFailed(id: number): boolean;
@@ -103,14 +111,14 @@ function toJob(job: Record<string, unknown>): RunJob {
 }
 
 export function githubRuns(repo: string, gh: GhTransport): GatesRuns {
-  const read = (path: string): string | undefined => {
-    const answer = gh([`repos/${repo}/${path}`], REQUEST_MS);
+  const read = (path: string, fields: string[] = []): string | undefined => {
+    const answer = gh([...fields, `repos/${repo}/${path}`], REQUEST_MS);
     if (answer.ok) return answer.stdout;
     console.error(`slow-runner: could not read ${path}: ${answer.stderr}`);
     return undefined;
   };
-  const json = (path: string): unknown => {
-    const body = read(path);
+  const json = (path: string, fields?: string[]): unknown => {
+    const body = read(path, fields);
     if (body === undefined) return undefined;
     try {
       return JSON.parse(body);
@@ -125,21 +133,22 @@ export function githubRuns(repo: string, gh: GhTransport): GatesRuns {
     return listed?.ok ? listed.jobs.map(toJob) : undefined;
   };
   const list = (query: string): GatesRun[] | undefined => {
-    const value = json(`${GATES_RUNS}?${query}`);
+    const value = json(`${GATES_RUNS}?${query}`, ["--jq", RUN_FIELDS]);
     if (!isRecord(value) || !Array.isArray(value.workflow_runs))
       return undefined;
     const runs = value.workflow_runs.map(parseRun);
     return runs.every((run) => run !== undefined) ? runs : undefined;
   };
-  let green: { jobs: RunJob[] | undefined } | undefined;
   // One listing that cannot be read leaves no usual time: the runs that could
   // be read may be the shorter ones.
-  const readGreen = (): RunJob[] | undefined => {
-    const lists = list(
-      `branch=main&event=push&status=success&per_page=${SAMPLE_RUNS}`,
-    )?.map((run) =>
-      jobList(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`),
-    );
+  const greenBefore = (id: number): RunJob[] | undefined => {
+    const lists = list("branch=main&event=push&status=success&per_page=100")
+      ?.filter((run) => run.id < id)
+      .sort((a, b) => b.id - a.id)
+      .slice(0, SAMPLE_RUNS)
+      .map((run) =>
+        jobList(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`),
+      );
     return lists?.every((jobs) => jobs !== undefined)
       ? lists.flat().filter((job) => job.conclusion === "success")
       : undefined;
@@ -147,12 +156,17 @@ export function githubRuns(repo: string, gh: GhTransport): GatesRuns {
   return {
     run: (run) => parseRun(json(`actions/runs/${run}`)),
     jobs: (run) => jobList(`actions/runs/${run}/attempts/1/jobs?per_page=100`),
-    times(name) {
-      green ??= { jobs: readGreen() };
-      const same = (green.jobs ?? []).filter((job) => job.name === name);
-      return medianSeconds(
-        same.flatMap((job) => (job.seconds === undefined ? [] : [job.seconds])),
-      );
+    timesBefore(run) {
+      let green: { jobs: RunJob[] | undefined } | undefined;
+      return (name) => {
+        green ??= { jobs: greenBefore(run) };
+        const same = (green.jobs ?? []).filter((job) => job.name === name);
+        return medianSeconds(
+          same.flatMap(({ seconds }) =>
+            seconds === undefined ? [] : [seconds],
+          ),
+        );
+      };
     },
     branchRuns: (branch) =>
       list(
