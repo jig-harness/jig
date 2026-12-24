@@ -150,9 +150,20 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
   },
 };
 
-/** Under a ready pull request whose Merge button the Hub withholds. */
-export const MERGE_WITHHELD =
-  "There is no Merge button for this commit now. What stands below says why.";
+/** A ready pull request's card once the Hub's answer brings no button. While
+ * facts are missing it asks nothing: whether it can merge is not known. */
+export const mergeWithheld = {
+  stated:
+    "There is no Merge button for this commit now. What stands below says why.",
+  facts:
+    "Jig has no fresh facts from GitHub about this pull request, so it offers no merge yet. The button comes once Jig has read them. Until then, look on GitHub.",
+};
+
+/** What a card without those facts is called, in place of its question. */
+export function factsTitleOf(item: ViewerInboxItem): string {
+  const { ref, title } = parts(item.summary) ?? { ref: item.summary };
+  return `${title ? `“${title}”` : ref} waits for fresh facts from GitHub`;
+}
 
 const ROUND_NEXT =
   "After you press Publish, the machine that prepared it pushes this commit to the pull request and posts its replies, if it has any.";

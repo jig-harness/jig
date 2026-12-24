@@ -2,9 +2,9 @@
 // Merge use: Publish, Retry and Merge. Each is bound to what the item showed.
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
 import { HubActions } from "./hub-actions.ts";
-import { kindOf, MERGE_WITHHELD } from "./inbox-words.ts";
+import { kindOf } from "./inbox-words.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
-import { MergeActions } from "./merge-actions.ts";
+import { MergeActions, type Withheld } from "./merge-actions.ts";
 import { PublicationReview } from "./publication-review.ts";
 import { relayHref } from "./routes.ts";
 
@@ -99,12 +99,9 @@ export class InboxSettlement {
     }
   }
 
-  /** What the card says in place of its next step, once the Hub's answer
-   * brings no control for `press`. */
-  instead(press: Press | undefined): string | undefined {
-    return press === "Merge" && this.#merge.withheld
-      ? MERGE_WITHHELD
-      : undefined;
+  /** Why no control comes for `press`, once the Hub has answered. */
+  withheld(press: Press | undefined): Withheld | undefined {
+    return press === "Merge" ? this.#merge.withheld : undefined;
   }
 
   /** A press on the open card waits for the Hub's reply. */

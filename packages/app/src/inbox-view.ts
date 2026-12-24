@@ -7,7 +7,7 @@ import type {
   ViewerInboxItem,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
-import { h, link, notice, paint, replaceWithFocus } from "./dom.ts";
+import { h, link, notice, paint, replaceWithFocus, timestamp } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
 import { asksHub, endedText, mayAnswer, stillHeld } from "./hub-question.ts";
 import {
@@ -32,7 +32,13 @@ import {
   pressOf,
 } from "./inbox-settle.ts";
 import { InboxMessages } from "./inbox-messages.ts";
-import { nextOf, titleOf, whyOf } from "./inbox-words.ts";
+import {
+  factsTitleOf,
+  mergeWithheld,
+  nextOf,
+  titleOf,
+  whyOf,
+} from "./inbox-words.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { answerRepo, type PersonalWrites } from "./personal-write.ts";
 import { prose, revealProse } from "./prose.ts";
@@ -250,6 +256,7 @@ export class InboxView {
   readonly #stage = h("span", "");
   readonly #origin = h("div", "inbox-origin");
   readonly #receipt = h("div", "inbox-receipt");
+  readonly #ask = h("div", "inbox-ask");
   readonly #guidance = h("p", "muted inbox-guidance");
   #optionId: string | undefined;
   #note = h("input");
@@ -548,6 +555,7 @@ export class InboxView {
     // An item held for its reply may have lost its row with its place.
     if (!item || item !== this.#sending())
       this.#settlement?.update(this.#state, waits);
+    this.#guide();
     this.#offer();
   }
 
@@ -588,17 +596,28 @@ export class InboxView {
     );
   }
 
-  /** The card's next step, in the words of the Hub's answer once it is here. */
-  #guide(
-    item = this.#item,
-    may = item !== undefined && this.#mayPress(item),
-  ): void {
-    if (!item) return;
+  /** The card's question and next step, in the words of the Hub's answer once
+   * it is here. */
+  #guide(): void {
+    const item = this.#item;
+    if (!item || item.category === "needs-decision") return;
+    const may = this.#mayPress(item);
     const press = this.#settlement && pressOf(item);
-    const said =
-      press && !may
-        ? NO_ACCESS
-        : (this.#settlement?.instead(press) ?? nextOf(item));
+    const withheld = may ? this.#settlement?.withheld(press) : undefined;
+    const unread = withheld === "facts";
+    paint(this.#ask, [
+      h("h2", "", revealProse(unread ? factsTitleOf(item) : titleOf(item))),
+      unread
+        ? h(
+            "p",
+            "muted inbox-why",
+            "Jig last read it in full ",
+            timestamp(item.createdAtMs),
+          )
+        : h("p", "muted inbox-why", whyOf(item)),
+    ]);
+    const allowed = withheld ? mergeWithheld[withheld] : nextOf(item);
+    const said = press && !may ? NO_ACCESS : allowed;
     if (this.#guidance.textContent !== said) this.#guidance.textContent = said;
   }
 
@@ -610,7 +629,6 @@ export class InboxView {
   /** What settles an action: the press on this card, or where to go. */
   #actionBody(item: ViewerInboxItem, may: boolean): HTMLElement[] {
     const press = this.#settlement && pressOf(item);
-    this.#guide(item, may);
     return [
       h("h3", "inbox-next", press ? "What happens next" : "What to do"),
       this.#guidance,
@@ -670,7 +688,7 @@ export class InboxView {
                 : [],
             ),
           )
-        : h("div", "inbox-ask", heading, h("p", "muted inbox-why", why)),
+        : this.#ask,
       ...(reframed && isDecision && !asksHub(item) && !kept
         ? [notice("The question changed. Choose again.")]
         : []),

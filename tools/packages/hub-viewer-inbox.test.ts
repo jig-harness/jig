@@ -286,7 +286,7 @@ test.each(["merged", "closed"] as const)(
     await using hub = await openWork(scratch);
     const nowMs = scratch.clock.now();
     const pull = readyPullFacts();
-    const events = { coverage: "complete", events: [] } as const;
+    const events = { coverage: "complete" as const, events: [] };
     await keepPull(hub, nowMs, events, pull);
     const before = await snapshot(hub, { views: ["inbox"] });
     expect(before.inbox).toEqual([
@@ -308,6 +308,24 @@ test.each(["merged", "closed"] as const)(
     expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
   },
 );
+
+test("a pull request the Hub never read in full gets no merge-ready card", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const nowMs = scratch.clock.now();
+  const events = { coverage: "complete" as const, events: [] };
+  const pull = readyPullFacts();
+  // The light look says it is clean; no read of its checks and rules came.
+  await keepPull(hub, nowMs, events, { facts: pull.facts });
+  const before = await snapshot(hub, { views: ["inbox"] });
+  expect(before.inbox).toEqual([]);
+
+  scratch.advance(1_000);
+  await keepPull(hub, scratch.clock.now(), events, pull);
+  expect((await changes(hub, before.cursor)).inboxUpdates).toEqual([
+    expect.objectContaining({ workId: PULL, category: "merge-ready" }),
+  ]);
+});
 
 test("follow-up handed to a person on a merged PR appears even though PR is closed, and leaves when retried", async () => {
   using scratch = enrollmentScratch();

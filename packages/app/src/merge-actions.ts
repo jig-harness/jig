@@ -55,6 +55,9 @@ interface Target {
   readonly occurrenceId?: string;
 }
 
+/** Why a card's Merge button does not come. */
+export type Withheld = "facts" | "stated";
+
 type Send = (signal: AbortSignal) => Promise<unknown>;
 type Wish = MergeWishRequest["payload"];
 
@@ -255,10 +258,17 @@ export class MergeActions {
     return this.#sending;
   }
 
-  /** The Hub has answered, and its answer brings no Merge button: what stands
-   * here says why. */
-  get withheld(): boolean {
-    return this.#item !== undefined && !this.#comparable(this.#item);
+  /** Why the Hub's answer brings no Merge button, once it is here: facts from
+   * GitHub are missing or old, or what stands here says why. */
+  get withheld(): Withheld | undefined {
+    const item = this.#item;
+    if (!item || this.#comparable(item)) return undefined;
+    return this.#isShown(item) &&
+      !item.unavailable &&
+      (!item.wish || item.wish.stage === "ended") &&
+      item.waitsFor.includes("evidence")
+      ? "facts"
+      : "stated";
   }
 
   dispose(): void {
@@ -724,6 +734,7 @@ export class MergeActions {
       (item.unavailable === "held" ||
         item.unavailable === "no-merge-identity" ||
         item.unavailable === "too-many-protected-paths" ||
+        item.waitsFor.includes("evidence") ||
         item.wish?.stage === "needs-person")
     )
       return [

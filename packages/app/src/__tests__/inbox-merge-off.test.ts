@@ -108,3 +108,28 @@ test("a card opened after one without a button makes its own promise again", () 
     expect(guidance()).toStartWith(PROMISE);
     view.dispose();
   }));
+
+test("a ready card without fresh facts asks nothing, says when they were read and links to GitHub", () =>
+  withStorage(async () => {
+    const { view, set, merges, text, standing } = await answered({
+      button: "none",
+      waitsFor: ["evidence"],
+      unread: ["mergeability"],
+    });
+    const heading = () => view.detail.querySelector("h2")?.textContent;
+    expect(heading()).toBe("“Export report” waits for fresh facts from GitHub");
+    expect(text()).toContain("Jig last read it in full");
+    expect(text()).toContain("so it offers no merge yet");
+    for (const claim of [PROMISE, "Its checks and review", "Merge “", OFF])
+      expect(text()).not.toContain(claim);
+    expect(standing()?.querySelector("a")?.getAttribute("href")).toBe(PULL_URL);
+    expect(standing()?.querySelector("button")).toBeNull();
+
+    // The facts came: the card asks its question again.
+    merges.splice(0, 1, mergeable());
+    set([ready], { ...pull, url: PULL_URL }, { dataVersion: 99 });
+    await until(() => standing()?.querySelector("button") !== null);
+    expect(heading()).toBe("Merge “Export report”?");
+    expect(text()).toContain(PROMISE);
+    view.dispose();
+  }));
