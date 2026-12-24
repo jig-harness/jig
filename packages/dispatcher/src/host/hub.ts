@@ -143,13 +143,18 @@ function statusForms(
   }));
 }
 
+/** The sample as a Hub knows it that knows neither window durations nor
+ * monthly windows. */
 function withoutDurations(
   sample: HostStatusRequest["payload"],
 ): HostStatusRequest["payload"] {
   const { accountBudgets } = sample;
   if (
     !accountBudgets?.some(({ windows }) =>
-      windows.some(({ durationMs }) => durationMs !== undefined),
+      windows.some(
+        ({ name, durationMs }) =>
+          durationMs !== undefined || name === "monthly",
+      ),
     )
   )
     return sample;
@@ -157,7 +162,9 @@ function withoutDurations(
     ...sample,
     accountBudgets: accountBudgets.map(({ windows, ...account }) => ({
       ...account,
-      windows: windows.map(({ durationMs: _duration, ...window }) => window),
+      windows: windows.flatMap(({ durationMs: _duration, ...window }) =>
+        window.name === "monthly" ? [] : [window],
+      ),
     })),
   };
 }

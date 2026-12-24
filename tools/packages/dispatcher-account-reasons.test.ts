@@ -238,3 +238,165 @@ test("a Hub that knows no window duration keeps the rest of the account report",
   expect(tried[1]).not.toContain("durationMs");
   expect(client.acceptsExecutionPlace()).toBe(true);
 });
+
+test("an OpenCode Go account reports its three windows, and says when it could not read them", async () => {
+  const plain: Runner = {
+    ...RUNNER,
+    name: "go-broken",
+    kind: "opencode",
+    model: "opencode-go/kimi-k2",
+    signIn: join(scratch, "go-broken.key"),
+    baseUrl: "https://opencode.ai/zen/go/v1",
+  };
+  const go: Runner = {
+    ...plain,
+    name: "go",
+    signIn: join(scratch, "go.key"),
+    reserve: { weekly: 30 },
+  };
+  const broken = plain;
+  const zen: Runner = {
+    ...plain,
+    name: "zen",
+    signIn: join(scratch, "zen.key"),
+    baseUrl: "https://opencode.ai/zen/v1",
+  };
+  const reset = (hours: number) => nowMs + hours * 3_600_000;
+  const windows = [
+    { name: "short", usedPercent: 15, resetsAtMs: reset(2) },
+    {
+      name: "weekly",
+      usedPercent: 40,
+      resetsAtMs: reset(50),
+      durationMs: 7 * 86_400_000,
+    },
+    { name: "monthly", usedPercent: 12, resetsAtMs: reset(400) },
+  ];
+  const reading = JSON.stringify({
+    schema: "jig-runner-limits/v1",
+    state: "ok",
+    resetsAtMs: null,
+    reason: "read",
+    windows,
+  });
+  const seen = openRunners({
+    config: {
+      harness: harness(
+        `case "$JIG_OPENCODE_KEY_FILE" in *go.key) echo '${reading}';; *go-broken.key) exit 1;; *) ${said()};; esac`,
+      ),
+      runners: [go, broken, zen],
+    },
+    unitSignIn: {},
+    clock,
+    log: () => undefined,
+    changed: () => undefined,
+  });
+  for (const runner of [go, broken, zen])
+    expect(await seen.ready(runner, signal)).toBeDefined();
+  expect(seen.accountBudgets()).toEqual([
+    {
+      name: "go",
+      provider: "opencode",
+      shared: false,
+      models: [go.model],
+      readAtMs: nowMs,
+      limitUntilMs: null,
+      windows: [
+        {
+          name: "short",
+          usedPercent: 15,
+          resetsAtMs: reset(2),
+          reservePercent: null,
+        },
+        {
+          name: "weekly",
+          usedPercent: 40,
+          resetsAtMs: reset(50),
+          durationMs: 7 * 86_400_000,
+          reservePercent: 30,
+        },
+        {
+          name: "monthly",
+          usedPercent: 12,
+          resetsAtMs: reset(400),
+          reservePercent: null,
+        },
+      ],
+    },
+    {
+      name: "go-broken",
+      provider: "opencode",
+      shared: false,
+      models: [go.model],
+      readAtMs: null,
+      limitUntilMs: null,
+      windows: [],
+      noReading: "read-failed",
+    },
+    {
+      name: "zen",
+      provider: "opencode",
+      shared: false,
+      models: [go.model],
+      readAtMs: null,
+      limitUntilMs: null,
+      windows: [],
+      noReading: "no-limit-published",
+    },
+  ]);
+});
+
+test("a Hub that knows no monthly window keeps the rest of the account report", async () => {
+  using scratch = enrollmentScratch();
+  const tried: string[] = [];
+  await using hub = await openHub(scratch, "old-monthly", {
+    status: (handle) => (input) => {
+      tried.push(JSON.stringify(input.message));
+      if (tried.at(-1)?.includes('"monthly"'))
+        throw new RequestRefusal("invalid-request");
+      return handle(input);
+    },
+  });
+  const host = openHost(scratch, hub);
+  await host.join();
+  const client = hostHub(host.state, scratch.clock);
+  const resetsAtMs = scratch.clock.now() + 3_600_000;
+  await client.status({
+    hostSampleSeq: 1,
+    sampledAtMs: scratch.clock.now(),
+    availableSlots: 1,
+    activeAttempts: 0,
+    degraded: false,
+    usableSlots: 1,
+    stageSlots: { pickup: 1, repair: 0, review: 0, followup: 0 },
+    accountBudgets: [
+      {
+        name: "Go",
+        provider: "opencode",
+        shared: false,
+        readAtMs: scratch.clock.now(),
+        limitUntilMs: null,
+        windows: [
+          {
+            name: "weekly",
+            usedPercent: 40,
+            reservePercent: 30,
+            resetsAtMs,
+          },
+          {
+            name: "monthly",
+            usedPercent: 12,
+            reservePercent: null,
+            resetsAtMs,
+          },
+        ],
+      },
+    ],
+  });
+  expect(tried).toHaveLength(2);
+  expect(tried[1]).toContain('"name":"weekly"');
+  expect(tried[1]).toContain('"reservePercent":30');
+  expect(tried[1]).toContain('"stageSlots"');
+  expect(tried[1]).not.toContain('"monthly"');
+  expect(client.acceptsExecutionPlace()).toBe(true);
+});

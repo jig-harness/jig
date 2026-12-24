@@ -34,6 +34,8 @@ const publishers = new Set<AccountBudgetProvider>([
   "google",
 ]);
 const windowNames = ["short", "weekly"] as const;
+/** OpenCode Go also has a monthly allowance. */
+const opencodeWindowNames = [...windowNames, "monthly"] as const;
 const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 const KEEP_READING_MS = 31 * 86_400_000;
 const windowKey = ({ name, group }: Window) => `${group ?? ""}:${name}`;
@@ -75,9 +77,19 @@ export function gatewayProvider(baseUrl: string): AccountBudgetProvider {
 export const runnerProvider = ({ account, baseUrl, kind }: Runner) =>
   account?.provider ?? (baseUrl ? gatewayProvider(baseUrl) : providers[kind]);
 
+/** Whether the runner is an OpenCode Go plan, which publishes its usage
+ * windows at the address its sign-in uses (`/zen/go/v1/usage`). */
+function isOpencodeGo(runner: Runner): boolean {
+  if (runner.kind !== "opencode" || !runner.baseUrl) return false;
+  if (runnerProvider(runner) !== "opencode") return false;
+  const { pathname } = new URL(runner.baseUrl);
+  return pathname === "/zen/go" || pathname.startsWith("/zen/go/");
+}
+
 /** Whether the runner's program or provider can say how much is used. */
 export const publishesLimit = (runner: Runner) =>
-  canTrackBudget(runner) && publishers.has(providers[runner.kind]);
+  canTrackBudget(runner) &&
+  (isOpencodeGo(runner) || publishers.has(providers[runner.kind]));
 
 /** A failed sign-in says more than that there is no limit to show. */
 const reasonFor = (runner: Runner, why: NoReading): NoReading =>
@@ -87,7 +99,7 @@ const reasonFor = (runner: Runner, why: NoReading): NoReading =>
 
 export function canTrackBudget(runner: Runner): boolean {
   return (
-    !runner.baseUrl &&
+    (!runner.baseUrl || isOpencodeGo(runner)) &&
     runner.account?.provider !== "openscale" &&
     runner.account?.provider !== "melious"
   );
@@ -244,12 +256,14 @@ function formatWindows(
       : [undefined];
   return groups.flatMap((group) => {
     const members = runners.filter((runner) => quotaGroup(runner) === group);
-    return windowNames.flatMap((name) => {
+    const names =
+      runners[0]?.kind === "opencode" ? opencodeWindowNames : windowNames;
+    return names.flatMap((name) => {
       const window = active.find(
         (entry) => entry.name === name && entry.group === group,
       );
-      const reserves = members.flatMap(
-        (runner) => runner.reserve?.[name] ?? [],
+      const reserves = members.flatMap((runner) =>
+        name === "monthly" ? [] : (runner.reserve?.[name] ?? []),
       );
       if (!window && reserves.length === 0) return [];
       return [
