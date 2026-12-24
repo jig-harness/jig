@@ -35,6 +35,7 @@ import {
 } from "./query.ts";
 import { icon } from "./icons.ts";
 import { age } from "./health-model.ts";
+import { accountProviders } from "./provider-mark.ts";
 import { priorityName } from "./record-presentation.ts";
 import { hasRoundFacts } from "./round-spark.ts";
 import {
@@ -874,6 +875,7 @@ export class WorkList {
         hosts,
         selected: this.#selected,
         repoIcons: this.#state.view?.repoIcons,
+        accounts: accountProviders(this.#state.view?.health.accounts),
         outside: !this.#ended && this.#group === "outside",
         ended: this.#ended,
       };

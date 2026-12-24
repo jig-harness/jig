@@ -529,6 +529,22 @@ test("a Work row shows the known run facts and leaves unknown ones out", () => {
   ]);
 });
 
+test("a Work row marks the account with its provider where that is known", () => {
+  const row = { ...issue, agentAccount: "Cedar" };
+  const marked = (accounts: ReadonlyMap<string, string>) =>
+    tableRow(row, {
+      now: NOW,
+      listed: false,
+      hosts: new Map(),
+      selected: undefined,
+      accounts,
+    }).querySelector(".record-report .provider-mark");
+  expect(
+    marked(new Map([["Cedar", "openai"]]))?.getAttribute("data-letters"),
+  ).toBe("OA");
+  expect(marked(new Map([["Birch", "openai"]]))).toBeNull();
+});
+
 test("the line below the columns holds only what the Hub reports", () => {
   expect(report(issue)).toEqual(["Last update 17m"]);
   const checked = { ...issue, ciStatus: "failed" } as const;
