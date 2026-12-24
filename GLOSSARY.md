@@ -3891,6 +3891,11 @@ make, use the entry's term instead.
   history can only grow, and it is outside every checkout and every hub, so a
   second hub or an old backup reads there that a source is not its own. It is
   optional. See [tighten security later](packages/hub/README.md#tighten-security-later).
+- <a id="service-account"></a>**Service account** — an account in a
+  tracker's or forge's organization that belongs to no person, so it keeps
+  working when people leave. On Jira Cloud the hub reads a served site with
+  one service account's read credential, and only the dispatcher holds its
+  read-and-write credential. See [Jira as a source](design/hub-jira.md).
 - <a id="checkpoint"></a>**Checkpoint** — a signed `checkpoint.json` at
   the root of a protected [source-binding](#source-binding) registry. It
   records every subject and the namespace declaration at `atCommit` in

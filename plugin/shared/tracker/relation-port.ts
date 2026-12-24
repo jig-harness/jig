@@ -60,11 +60,11 @@ export interface RelationMigration {
   };
   /** Native links written, one per pair of issues. */
   links: Array<{ issue: string; related: string }>;
-  /** Comments whose link is native and which are now marked superseded. */
+  /** Legacy markers whose link is native and whose supersession was recorded. */
   converted: Array<{ issue: string; related: string; comment: string }>;
   /** Comments whose link could not be written, and why; they are read as before and met again. */
   unresolved: Array<{ issue: string; related: string; why: string }>;
-  /** Comments that could not be edited: their link is native, they still read as one. */
+  /** Legacy markers whose supersession could not be recorded; their link is native. */
   unmarked: Array<{
     issue: string;
     related: string;

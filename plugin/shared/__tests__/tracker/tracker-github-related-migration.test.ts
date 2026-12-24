@@ -49,15 +49,15 @@ function repository(
   comments: Record<number, Comment[]>,
   links: Record<number, number[]> = {},
   opts: {
-    uneditable?: Set<string>;
+    refuseSupersession?: () => boolean;
     refuse?: Set<string>;
     paginated?: boolean;
     permissionRateLimit?: GitHubApiError;
     refuseRateLimit?: (
-      op: "TrackerAddRelatesTo" | "TrackerUpdateComment",
+      op: "TrackerAddRelatesTo" | "TrackerComment",
       variables: Record<string, unknown>,
     ) => GitHubApiError | null;
-    onWrite?: (op: "TrackerAddRelatesTo" | "TrackerUpdateComment") => void;
+    onWrite?: (op: "TrackerAddRelatesTo" | "TrackerComment") => void;
   } = {},
 ) {
   const numbers = [
@@ -83,6 +83,7 @@ function repository(
       })),
     );
   const nodeOf = (id: unknown) => Number(String(id).slice(2));
+  let nextReceipt = 0;
   const answers: Record<string, Answer> = {
     TrackerLegacyRelated: () => ({
       repository: {
@@ -143,14 +144,20 @@ function repository(
       links[b] = [...(links[b] ?? []), a];
       return {};
     },
-    TrackerUpdateComment: (v) => {
-      const limited = opts.refuseRateLimit?.("TrackerUpdateComment", v);
+    TrackerComment: (v) => {
+      const limited = opts.refuseRateLimit?.("TrackerComment", v);
       if (limited !== undefined && limited !== null) throw limited;
-      const id = String(v.id);
-      if (opts.uneditable?.has(id)) throw new Error("not allowed");
-      opts.onWrite?.("TrackerUpdateComment");
-      for (const comment of Object.values(comments).flat())
-        if (comment.id === id) comment.body = String(v.body);
+      if (opts.refuseSupersession?.()) throw new Error("not allowed");
+      opts.onWrite?.("TrackerComment");
+      const subject = nodeOf(v.subjectId);
+      const issueComments = comments[subject] ?? [];
+      comments[subject] = issueComments;
+      issueComments.push({
+        id: `R_${++nextReceipt}`,
+        body: String(v.body),
+        authorAssociation: "OWNER",
+        viewerDidAuthor: true,
+      });
       return {};
     },
   };
@@ -203,7 +210,10 @@ describe("GitHub adapter: migrating related comments to native links", () => {
       skipped: [],
     });
     expect(links).toEqual({ 1: [2, 3], 2: [1], 3: [1] });
-    expect(comments[1][0]?.body).toContain("jig:related-superseded");
+    expect(comments[1][0]?.body).toBe(legacy("C1", 2).body);
+    expect(comments[1][1]?.body).toBe(
+      "<!-- jig:related-superseded C1 acme/app#2 -->",
+    );
     const written = writes(calls).length;
     const second = await migrateRelations(client, { clock: clock.clock });
     expect(second).toMatchObject({
@@ -216,6 +226,42 @@ describe("GitHub adapter: migrating related comments to native links", () => {
     expect(await t.listRelations("#1")).toEqual([
       { type: "related", issue: "#2" },
       { type: "related", issue: "#3" },
+    ]);
+    links[1] = [3];
+    links[2] = [];
+    expect(await t.listRelations("#1")).toEqual([
+      { type: "related", issue: "#3" },
+    ]);
+    expect(
+      (await migrateRelations(client, { clock: clock.clock })).links,
+    ).toEqual([]);
+  });
+
+  it("honors only trusted supersessions and only for the named comment and target", async () => {
+    const source = legacy("C1", 2);
+    const comments = {
+      1: [
+        { ...source, body: `${source.body}\n${legacy("C1", 3).body}` },
+        {
+          ...legacy("C2", 4),
+          body: "<!-- jig:related-superseded C1 acme/app#2 -->",
+        },
+        {
+          ...legacy("C3", 4, "MEMBER", "reader"),
+          body: "<!-- jig:related-superseded C1 acme/app#3 -->",
+        },
+        legacy("C4", 2),
+      ],
+    };
+    const { client, t } = repository(comments);
+    expect(await t.listRelations("#1")).toEqual([
+      { type: "related", issue: "#3" },
+      { type: "related", issue: "#2" },
+    ]);
+    const result = await migrateRelations(client, { dryRun: true });
+    expect(result.converted).toEqual([
+      { issue: "#1", related: "#3", comment: "C1" },
+      { issue: "#1", related: "#2", comment: "C4" },
     ]);
   });
 
@@ -292,11 +338,11 @@ describe("GitHub adapter: migrating related comments to native links", () => {
       ]);
       expect(writes(calls)).toEqual([
         "TrackerAddRelatesTo",
-        "TrackerUpdateComment",
+        "TrackerComment",
         "TrackerAddRelatesTo",
-        "TrackerUpdateComment",
+        "TrackerComment",
         "TrackerAddRelatesTo",
-        "TrackerUpdateComment",
+        "TrackerComment",
       ]);
       const commentRead = paginated
         ? "TrackerComments"
@@ -313,11 +359,12 @@ describe("GitHub adapter: migrating related comments to native links", () => {
     },
   );
 
-  it("only marks the comment when the link is already native, and resumes after a failed edit", async () => {
+  it("posts only the supersession when the link is native and retries a refused post", async () => {
     const comments = { 1: [legacy("C1", 2)] };
     const links: Record<number, number[]> = { 1: [2], 2: [1] };
+    let refusing = true;
     const { calls, client } = repository(comments, links, {
-      uneditable: new Set(["C1"]),
+      refuseSupersession: () => refusing,
     });
     const stuck = await migrateRelations(client, {
       clock: virtualClock().clock,
@@ -326,7 +373,16 @@ describe("GitHub adapter: migrating related comments to native links", () => {
     expect(stuck?.unmarked).toEqual([
       { issue: "#1", related: "#2", comment: "C1", reason: "not allowed" },
     ]);
-    expect(writes(calls)).toEqual(["TrackerUpdateComment"]);
+    expect(writes(calls)).toEqual(["TrackerComment"]);
+    refusing = false;
+    const resumed = await migrateRelations(client, {
+      clock: virtualClock().clock,
+    });
+    expect(resumed.links).toEqual([]);
+    expect(resumed.unmarked).toEqual([]);
+    expect(resumed.converted).toEqual([
+      { issue: "#1", related: "#2", comment: "C1" },
+    ]);
   });
 
   it("reports a comment naming an issue that is gone", async () => {
@@ -386,7 +442,9 @@ describe("GitHub adapter: migrating related comments to native links", () => {
     expect(report?.unresolved).toEqual([
       { issue: "#1", related: "#3", why: "refused" },
     ]);
-    expect(comments[1][0]?.body).toContain("jig:related-superseded acme/app#2");
+    expect(comments[1][1]?.body).toBe(
+      "<!-- jig:related-superseded C1 acme/app#2 -->",
+    );
     expect(comments[1][0]?.body).toContain("<!-- jig:related acme/app#3 -->");
     // The pair GitHub refused does not stop the issues after it.
     expect(report?.scanned).toBe(1);
@@ -454,6 +512,56 @@ describe("GitHub adapter: migrating related comments to native links", () => {
     expect(at()).toBe(110 * MIGRATION_WRITE_SPACING_MS);
   });
 
+  it("leaves headroom in every rolling hour and estimates the same pacing in dry runs", async () => {
+    const { clock, at } = virtualClock();
+    const written: number[] = [];
+    const body = Array.from(
+      { length: 510 },
+      (_, i) => `<!-- jig:related acme/app#${i + 2} -->`,
+    ).join("\n");
+    const { client } = repository(
+      { 1: [{ ...legacy("C1", 2), body }] },
+      {},
+      { onWrite: () => written.push(at()) },
+    );
+
+    const preview = await migrateRelations(client, { clock, dryRun: true });
+    expect(written).toEqual([]);
+    const report = await migrateRelations(client, { clock });
+    expect(report.stopped).toBeUndefined();
+    expect(written).toHaveLength(511);
+    for (let i = 400; i < written.length; i++) {
+      expect(
+        (written[i] as number) - (written[i - 400] as number),
+      ).toBeGreaterThanOrEqual(3_600_000);
+    }
+    expect(preview.writes).toBe(written.length);
+    expect(preview.expectedDurationMs).toBe(at());
+  });
+
+  it("preserves an edit made after the last read and before the supersession write", async () => {
+    const comment = legacy("C1", 2);
+    const latest =
+      "New prose\n<!-- jig:related acme/app#2 -->\n<!-- jig:related acme/app#3 -->";
+    const { calls, client } = repository(
+      { 1: [comment] },
+      {},
+      {
+        onWrite(op) {
+          if (op !== "TrackerAddRelatesTo") comment.body = latest;
+        },
+      },
+    );
+    const report = await migrateRelations(client, {
+      clock: virtualClock().clock,
+    });
+    expect(comment.body).toBe(latest);
+    expect(writes(calls)).toHaveLength(2);
+    expect(report.converted).toEqual([
+      { issue: "#1", related: "#2", comment: "C1" },
+    ]);
+  });
+
   it("stops at a secondary-limit refusal and resumes without writing a link twice", async () => {
     const until = 1_800_000_000_000;
     const body = [2, 3, 4]
@@ -515,12 +623,17 @@ describe("GitHub adapter: migrating related comments to native links", () => {
     ]);
     expect(second.unresolved).toEqual([]);
     expect(links).toEqual({ 1: [2, 3, 4], 2: [1], 3: [1], 4: [1] });
-    expect(comments[1][0]?.body).toContain("jig:related-superseded acme/app#2");
-    expect(comments[1][0]?.body).toContain("jig:related-superseded acme/app#3");
-    expect(comments[1][0]?.body).toContain("jig:related-superseded acme/app#4");
+    expect(comments[1][0]?.body).toBe(body);
+    expect(comments[1][1]?.body).toBe(
+      [
+        "<!-- jig:related-superseded C1 acme/app#2 -->",
+        "<!-- jig:related-superseded C1 acme/app#3 -->",
+        "<!-- jig:related-superseded C1 acme/app#4 -->",
+      ].join("\n"),
+    );
   });
 
-  it("stops at a secondary-limit refusal on a comment update and resumes", async () => {
+  it("stops at a secondary-limit refusal on a supersession comment and resumes", async () => {
     const until = 1_800_000_000_000;
     const body = `${legacy("x", 2).body}\n${legacy("x", 3).body}`;
     const comments = { 1: [{ ...legacy("C1", 2), body }] };
@@ -528,7 +641,7 @@ describe("GitHub adapter: migrating related comments to native links", () => {
     let refused = false;
     const { client } = repository(comments, links, {
       refuseRateLimit: (op) => {
-        if (!refused && op === "TrackerUpdateComment") {
+        if (!refused && op === "TrackerComment") {
           refused = true;
           return new GitHubApiError(
             "GitHub API HTTP 403: You have exceeded a secondary rate limit",
@@ -568,7 +681,8 @@ describe("GitHub adapter: migrating related comments to native links", () => {
       ...legacy("C1", 2),
       body: `${legacy("C1", 2).body}\n<!-- jig:related acme/app#3 -->`,
     };
-    const { client } = repository({ 1: [comment] });
+    const comments = { 1: [comment] };
+    const { client } = repository(comments);
     const { clock } = virtualClock();
     const report = await migrateRelations(client, {
       clock: {
@@ -581,7 +695,10 @@ describe("GitHub adapter: migrating related comments to native links", () => {
       },
     });
     expect(comment.body).toBe(
-      "Edited prose\n<!-- jig:related-superseded acme/app#2 -->\n<!-- jig:related acme/app#4 -->",
+      "Edited prose\n<!-- jig:related acme/app#2 -->\n<!-- jig:related acme/app#4 -->",
+    );
+    expect(comments[1][1]?.body).toBe(
+      "<!-- jig:related-superseded C1 acme/app#2 -->",
     );
     expect(report.converted).toEqual([
       { issue: "#1", related: "#2", comment: "C1" },

@@ -77,12 +77,14 @@ import { claimOperations } from "./claim.ts";
 import { gitHubAttachments } from "./attachments.ts";
 import { reportOperations } from "./reports.ts";
 import { epicOutlines, whole } from "./epic-reads.ts";
+import { ADD_RELATES_TO, migrateRelations } from "./related-migration.ts";
 import {
-  ADD_RELATES_TO,
   legacyTargets,
-  migrateRelations,
-} from "./related-migration.ts";
+  remainingLegacyTargets,
+  supersessionKeys,
+} from "./related-markers.ts";
 import {
+  ADD_COMMENT,
   type CommentNode,
   readComments,
   type ReadCommentsOptions,
@@ -132,9 +134,6 @@ const RELATIONS = `
   }`;
 
 const M = {
-  comment: `mutation TrackerComment($subjectId: ID!, $body: String!) {
-    addComment(input: { subjectId: $subjectId, body: $body }) { clientMutationId }
-  }`,
   deleteComment: `mutation TrackerDeleteComment($id: ID!) {
     deleteIssueComment(input: { id: $id }) { clientMutationId }
   }`,
@@ -446,9 +445,12 @@ export function gitHubTracker(client: Client): Tracker {
 
   /** The related links a trusted comment of an earlier version carries. */
   function legacyRelated(comments: CommentNode[]): IssueRelation[] {
-    return comments
-      .filter((c) => c.trusted)
-      .flatMap((c) => legacyTargets(c.body))
+    const trusted = comments.filter((c) => c.trusted);
+    const superseded = new Set(
+      trusted.flatMap((c) => supersessionKeys(c.body)),
+    );
+    return trusted
+      .flatMap((c) => remainingLegacyTargets(c, superseded))
       .map((target) => ({
         type: "related" as const,
         issue: keyOf(client.ref(target), home),
@@ -465,7 +467,9 @@ export function gitHubTracker(client: Client): Tracker {
     const legacy = legacyRelated(
       (
         await comments(key, undefined, {
-          verify: (c) => legacyTargets(c.body).length > 0,
+          verify: (c) =>
+            legacyTargets(c.body).length > 0 ||
+            supersessionKeys(c.body).length > 0,
         })
       ).comments,
     );
@@ -732,7 +736,7 @@ export function gitHubTracker(client: Client): Tracker {
         throw new GitHubApiError(
           "the comment was cancelled before it was sent",
         );
-      await client.mutate(M.comment, { subjectId, body }, signal, found?.ref);
+      await client.mutate(ADD_COMMENT, { subjectId, body }, signal, found?.ref);
     },
 
     async deleteComment(key, id) {

@@ -6,8 +6,7 @@
  * each issue, `<!-- jig:related <owner>/<repo>#<n> -->`, because GitHub had
  * no such link. GitHub's `addRelatesTo` is the link now; the adapter still
  * reads a trusted comment as a link until `migrateRelations` has converted
- * it, and that conversion marks the comment superseded, so it is read no
- * more.
+ * it and posted a separate comment superseding that marker.
  */
 
 import { VOUCHED_ASSOCIATIONS } from "../../../../../../plugin/shared/author-association.ts";
@@ -30,19 +29,20 @@ import {
 } from "../../trusted-authors.ts";
 import { collaboratorPermission } from "./assigner.ts";
 import type { Client } from "./client.ts";
+import { ADD_COMMENT } from "./comments.ts";
 import { PAGE, onePage, record, str } from "./read.ts";
+import {
+  legacyTargets,
+  remainingLegacyTargets,
+  supersessionKeys,
+} from "./related-markers.ts";
 import { GitHubApiError, pageAll } from "./transport.ts";
 
 /**
- * The least time between content-creating writes. GitHub's secondary limit
- * allows about 80 a minute; a second between writes keeps this migration at
- * 60 and leaves room for other processes using the credential.
+ * At most 400 content writes in any hour, leaving headroom under GitHub's
+ * general limits of 500 per hour and 80 per minute.
  */
-export const MIGRATION_WRITE_SPACING_MS = 1000;
-
-/** The marker of a legacy `related` comment; the other issue is always qualified. */
-const LEGACY_MARKER =
-  /<!-- jig:related ([A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9]\d*) -->/g;
+export const MIGRATION_WRITE_SPACING_MS = 9_000;
 
 interface LegacyComment {
   id: string;
@@ -51,24 +51,6 @@ interface LegacyComment {
   self: boolean;
   login: string;
   accountType: string;
-}
-
-/** The issues a comment body relates its issue to, as qualified keys. */
-export function legacyTargets(body: string): string[] {
-  return [...body.matchAll(LEGACY_MARKER)].map((m) => m[1] as string);
-}
-
-/**
- * A comment's body once the links to `converted` are native: each of their
- * markers becomes a superseded one, which is no longer read, and everything
- * else in the comment (another link's marker, a person's words) stays.
- */
-function supersededBody(body: string, converted: string[]): string {
-  return body.replace(LEGACY_MARKER, (marker, target: string) =>
-    converted.includes(target)
-      ? `<!-- jig:related-superseded ${target} -->`
-      : marker,
-  );
 }
 
 const SCAN = `
@@ -90,10 +72,6 @@ query TrackerLegacyRelated($owner: String!, $name: String!, $after: String) {
 
 export const ADD_RELATES_TO = `mutation TrackerAddRelatesTo($issueId: ID!, $relatedIssueId: ID!) {
   addRelatesTo(input: { issueId: $issueId, relatedIssueId: $relatedIssueId }) { issue { id } }
-}`;
-
-const UPDATE_COMMENT = `mutation TrackerUpdateComment($id: ID!, $body: String!) {
-  updateIssueComment(input: { id: $id, body: $body }) { issueComment { id } }
 }`;
 
 const CURRENT_COMMENT = `query TrackerMigrationComment($id: ID!) {
@@ -262,12 +240,9 @@ function isRateLimited(err: unknown): err is GitHubApiError {
 
 /**
  * Convert every trusted legacy `related` comment of the repository into a
- * native related link, then mark the comment superseded. Safe to run again:
- * a comment already marked is no longer found, a link already native is not
- * written twice, and a run that stopped between the link and the comment
- * finds the link native and only marks the comment. Writes are paced a
- * second apart, and a rate-limit refusal stops the run with `stopped` set
- * and the rest left for a later run.
+ * native related link, then post a supersession comment. A later run skips
+ * superseded markers and only posts the supersession for links already native.
+ * A rate-limit refusal stops the paced run with `stopped` set.
  */
 export async function migrateRelations(
   client: Client,
@@ -401,9 +376,10 @@ export async function migrateRelations(
 
   type ConfirmedLink = { target: string; related: string };
 
-  /** Rewrite the current markers for links that are native now. */
+  /** Post a supersession for the live markers whose links are native now. */
   async function supersede(
     c: LegacyComment,
+    issueId: string,
     key: string,
     done: ConfirmedLink[],
   ): Promise<void> {
@@ -421,8 +397,8 @@ export async function migrateRelations(
     let pending = done;
     try {
       await paceWrite();
-      // GitHub's update has no revision precondition. Refresh after pacing,
-      // just before sending the write, and change only markers still present.
+      // GitHub has no revision precondition on comment updates. Post a
+      // separate comment so even edits made after this read are preserved.
       const current = await client.transport(
         CURRENT_COMMENT,
         { id: c.id },
@@ -437,18 +413,17 @@ export async function migrateRelations(
       const targets = new Set(legacyTargets(body));
       pending = done.filter((d) => targets.has(d.target));
       if (pending.length === 0) return;
-      await write(UPDATE_COMMENT, {
-        id: c.id,
-        body: supersededBody(
-          body,
-          pending.map((d) => d.target),
-        ),
+      await write(ADD_COMMENT, {
+        subjectId: issueId,
+        body: pending
+          .map(
+            ({ target }) => `<!-- jig:related-superseded ${c.id} ${target} -->`,
+          )
+          .join("\n"),
       });
       report.converted.push(...pending.map(entry));
     } catch (err) {
-      // A comment someone else wrote may not be editable. The links are
-      // native by now and the comment is still read as the same links, so a
-      // later run marks it.
+      // The links are native, so a later run can retry the supersession.
       if (signal?.aborted === true) throw err;
       if (isRateLimited(err)) {
         stop(
@@ -486,7 +461,22 @@ export async function migrateRelations(
           why: result.why,
         });
     }
-    await supersede(c, key, done);
+    await supersede(c, str(issue.id, `${key}.id`), key, done);
+  }
+
+  async function verifiedSupersessions(
+    comments: LegacyComment[],
+  ): Promise<Set<string>> {
+    const superseded = new Set<string>();
+    for (const comment of comments) {
+      const keys = supersessionKeys(comment.body);
+      if (keys.length === 0) continue;
+      const decision = await verifiedTargets(comment, keys, trust, signal);
+      if (decision.skip === undefined) {
+        for (const key of decision.targets) superseded.add(key);
+      }
+    }
+    return superseded;
   }
 
   async function migrateIssue(node: unknown): Promise<void> {
@@ -496,8 +486,10 @@ export async function migrateRelations(
     currentKey = key;
     report.scanned++;
     let native: Set<string> | undefined;
-    for (const c of await commentsOf(client, issue, ref, signal)) {
-      const targets = legacyTargets(c.body);
+    const comments = await commentsOf(client, issue, ref, signal);
+    const superseded = await verifiedSupersessions(comments);
+    for (const c of comments) {
+      const targets = remainingLegacyTargets(c, superseded);
       if (targets.length === 0) continue;
       try {
         const decision = await verifiedTargets(c, targets, trust, signal);
