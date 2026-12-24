@@ -270,7 +270,7 @@ per-forge, per-bot wiring lives in [mappings.md](mappings.md).
    the pass's judgment, whatever the finding's disposition. The loop-economy report prefers a matching pass
    judgment and reports how many it used. It prints the grounded share per
    reviewer and simulates reading ungrounded claims one severity lower.
-   It declares the thresholds before showing the replay. Recording these
+   It prints the thresholds its caller declared before showing the replay. Recording these
    observations changes no triage outcome, ladder verdict, brake, park or
    exit code.
    Recall comes first: a missing or unreadable ground never lowers a

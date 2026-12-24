@@ -111,10 +111,14 @@ A finding is treated as blocking only when it shows its four
 **where** (a concrete location), **what** (the code or text quoted), **when**
 (the input, state or sequence that triggers it) and **so what** (the
 consequence a user or operator would see). A finding that cannot say what
-breaks and how is a question, not a blocking disposition; ask for the missing
-fact. A design or maintainability concern is advisory unless the choice is a
+breaks and how is a question: ask for the missing fact. A design or
+maintainability concern is advisory unless the choice is a
 [one-way door](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#one-way-door)
 (such as a published interface, a stored format or a migration).
+
+This rule describes what a reviewer owes. It is no disposition rule here:
+the evaluation order above and the ladder below decide each finding as they
+would without it, and missing grounds alone never reject, lower or decline one.
 
 For a keyed ladder verdict on a `high` or `blocker` finding, record the
 pass's judgment with `--grounds present|absent|unreadable`. To read labelled

@@ -43,7 +43,7 @@ PR, driven or not, at any time:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr loop-metrics [PR] [--json]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr loop-metrics [PR] [--json] [--grounds-act-below <percent> --grounds-min-claims <n>]
 ```
 
 ```
@@ -60,7 +60,7 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
   grounds    2/3 severe bot findings grounded (66.7%) · 1 unreadable · 0 absent · 2 judged by the pass
              (severe = high or blocker; grounds = where, what, when and so what; inline threads and summary-only findings)
              bot-app — 2/3 severe claims grounded (66.7%) · 1 unreadable · 0 absent · 2 judged by the pass
-             thresholds declared before the replay is read: act on a reviewer with 1+ severe claim(s) whose grounded share is below 50.0%, or when the simulated ladder outcome changes
+             thresholds none declared: a measurement only (--grounds-act-below and --grounds-min-claims declare them)
   simulation (NOT applied — what the ladder would have done had ungrounded severe claims been read one severity lower):
     ladder   unavailable (no comparisons were recorded with these findings' ladder verdicts; 1 without a recorded comparison) (simulated)
   defect-escape anchor: N/M declined findings escaped (≈X.X%), measured YYYY-MM-DD → YYYY-MM-DD — <baseline document> (policy: drive-pr references/loop-cost.md)
@@ -148,9 +148,16 @@ restates a thread counts once. When the summaries cannot be read the scope is
 grounded share of `high` and `blocker` claims, counts unreadable and absent
 grounds separately, and says how many judgments came from the triaging
 pass. When a matching pass judgment is unavailable, the report reads
-labelled fields on the finding. 
+labelled fields on the finding. A summary entry and a thread by one reviewer
+at one line with one severity are read as one finding, so two different
+findings there can count once.
 
-The thresholds appear before the simulation. The ladder comparison uses the
+Jig ships no threshold for acting on the share. Declare your own before you
+read the replay, with `--grounds-act-below <percent>` and
+`--grounds-min-claims <n>` together: the block prints them above the simulation
+and applies nothing. Without them it says that none are declared.
+
+The ladder comparison uses the
 verdict and counterfactual recorded during triage under the same policy,
 round and other inputs. It reports how many observed ungrounded claims
 would switch from accepted to declined after one severity step and how many

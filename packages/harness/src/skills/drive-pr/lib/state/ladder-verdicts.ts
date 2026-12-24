@@ -87,8 +87,9 @@ function withJudgment(
 
 /**
  * Record the pass's grounds judgment of a severe finding whatever its
- * disposition. A verdict the ladder gave keeps its stance; a finding without
- * one gets an observation, which never admits a hold.
+ * disposition. A verdict the ladder gave this round keeps its stance; a finding
+ * without one gets an observation, which never admits a hold and replaces an
+ * earlier round's verdict, whose stance is no answer to this judgment.
  */
 export async function recordGrounds(
   store: StateStore,
@@ -108,12 +109,10 @@ export async function recordGrounds(
   const judgment = input;
   await store.update((state) => {
     const verdicts = state.ladderVerdicts ?? [];
-    const verdict = verdicts.find((v) => v.key === judgment.key) ?? {
-      key: judgment.key,
-      stance: "declined",
-      observed: true,
-      round: Math.max(state.rounds, reviewRound(store, String(state.pr))),
-    };
+    const round = Math.max(state.rounds, reviewRound(store, String(state.pr)));
+    const verdict = verdicts.find(
+      (v) => v.key === judgment.key && v.round === round,
+    ) ?? { key: judgment.key, stance: "declined", observed: true, round };
     return {
       ...state,
       ladderVerdicts: [

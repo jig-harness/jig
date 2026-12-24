@@ -8,9 +8,9 @@
  * could contradict the share printed above it.
  *
  * It is a REPORT and nothing acts on it: recording grounds changes no
- * triage outcome, ladder verdict, park or exit code, and no threshold below
- * is applied. The thresholds are declared HERE, before the replay is read,
- * so a reader cannot choose them after seeing its result.
+ * triage outcome, ladder verdict, park or exit code, and no threshold is
+ * applied. Thresholds for acting on it are the caller's to declare, before the
+ * replay is read; it prints them above the replay, or says there are none.
  */
 import {
   isSevereSeverity,
@@ -21,17 +21,19 @@ import type { PrSample, ThreadSample } from "./sample.ts";
 import type { RecordedLadderVerdict } from "./state/ladder-verdict-model.ts";
 import type { SummaryFinding } from "../summary-findings.ts";
 
-/** Declared before the replay is read: thresholds for acting on the grounds report. */
-const GROUNDS_REPLAY_THRESHOLDS = {
+/** The caller's own thresholds for acting on a reviewer; the report only prints them. */
+export interface GroundsThresholds {
+  /** Act when a reviewer's grounded share is below this percentage. */
+  belowPercent: number;
   /** The fewest severe claims a reviewer needs before its share is acted on. */
-  minSevereClaims: 1,
-  /** Act when a reviewer's grounded share is below this share. */
-  minGroundedShare: 0.5,
-} as const;
+  minClaims: number;
+}
 
 /** The threshold declaration a reader sees before the simulated replay. */
-function declareGroundsThresholds(): string {
-  return `thresholds declared before the replay is read: act on a reviewer with ${GROUNDS_REPLAY_THRESHOLDS.minSevereClaims}+ severe claim(s) whose grounded share is below ${(GROUNDS_REPLAY_THRESHOLDS.minGroundedShare * 100).toFixed(1)}%, or when the simulated ladder outcome changes`;
+function declareGroundsThresholds(t: GroundsThresholds | null): string {
+  return t === null
+    ? "thresholds none declared: a measurement only (--grounds-act-below and --grounds-min-claims declare them)"
+    : `thresholds declared before the replay is read: act on a reviewer with ${t.minClaims}+ severe claim(s) whose grounded share is below ${t.belowPercent}%`;
 }
 
 export interface ReviewerGrounds {
@@ -56,6 +58,8 @@ export interface GroundsReplayInput {
   summaryFindings?: readonly SummaryClaim[];
   /** Why the summary-only findings could not be read; the report then says so. */
   summaryProblem?: string;
+  /** The action thresholds the caller declared, when it declared any. */
+  thresholds?: GroundsThresholds | undefined;
 }
 
 export interface LadderReplay {
@@ -83,6 +87,8 @@ export interface GroundsMetrics {
   unreadable: number;
   groundedShare: number | null;
   passJudged: number;
+  /** The caller's declared action thresholds; `null` when it declared none. */
+  thresholds: GroundsThresholds | null;
   byAuthor: Record<string, ReviewerGrounds>;
   replay: GroundsReplay;
 }
@@ -218,7 +224,7 @@ function readBotGrounds(sample: PrSample, input: GroundsReplayInput) {
   return { byAuthor, ungrounded };
 }
 
-/** Read the grounds share per reviewer and the simulated ladder and brake replay. */
+/** Read the grounds share per reviewer and the simulated ladder replay. */
 export function computeGroundsMetrics(
   sample: PrSample,
   input: GroundsReplayInput = {},
@@ -243,6 +249,7 @@ export function computeGroundsMetrics(
     unreadable: total(buckets, (b) => b.unreadable),
     groundedShare: severe === 0 ? null : grounded / severe,
     passJudged: total(buckets, (b) => b.passJudged),
+    thresholds: input.thresholds ?? null,
     byAuthor,
     replay: {
       ladder: ladderReplayOf(ungrounded),
@@ -282,7 +289,7 @@ export function renderGroundsMetrics(m: GroundsMetrics): string[] {
     lines.push(
       `             ${author} — ${b.grounded}/${b.severe} severe claims grounded (${pct(b.groundedShare)}) · ${b.unreadable} unreadable · ${b.absent} absent · ${b.passJudged} judged by the pass`,
     );
-  lines.push(`             ${declareGroundsThresholds()}`);
+  lines.push(`             ${declareGroundsThresholds(m.thresholds)}`);
   lines.push(
     "  simulation (NOT applied — what the ladder would have done had ungrounded severe claims been read one severity lower):",
   );

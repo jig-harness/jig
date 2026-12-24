@@ -132,6 +132,46 @@ describe("recording grounds changes no outcome, ladder verdict, park or exit cod
     });
   });
 
+  it("starts an observation of its own for a finding judged in an earlier round", async () => {
+    await withStateDir(async (dir) => {
+      await state(dir, ["bump-round", "999", "--head", SHA]);
+      const accepted = {
+        key: "t",
+        stance: "accepted",
+        round: 1,
+        severity: "high",
+        passGrounds: "absent",
+        loweredStance: "declined",
+      };
+      expectSpawnExit(
+        await state(dir, ["record-ladder", "999"], JSON.stringify(accepted)),
+        0,
+      );
+      await state(dir, ["bump-round", "999", "--head", "b".repeat(40)]);
+      expectSpawnExit(
+        await state(
+          dir,
+          ["record-grounds", "999"],
+          JSON.stringify({ key: "t", severity: "high", grounds: "absent" }),
+        ),
+        0,
+      );
+      // Round 1's stance and comparison do not describe round 2's judgment.
+      expect(
+        JSON.parse((await state(dir, ["get", "999"])).stdout).ladderVerdicts,
+      ).toEqual([
+        {
+          key: "t",
+          stance: "declined",
+          observed: true,
+          round: 2,
+          severity: "high",
+          passGrounds: "absent",
+        },
+      ]);
+    });
+  });
+
   it("leaves the churn brake's evidence and the ledger's cut as they are without it", async () => {
     // Four rounds of 40 paths, sized so that a few bytes more per round push
     // the ledger over the forge's 65,536-byte limit.

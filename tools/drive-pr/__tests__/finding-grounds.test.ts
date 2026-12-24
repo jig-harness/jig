@@ -25,7 +25,11 @@ import {
 } from "../../../packages/harness/src/skills/drive-pr/lib/metrics.ts";
 import { isUsableState } from "../../../packages/harness/src/skills/drive-pr/lib/state/schema.ts";
 import { classify } from "../../../packages/harness/src/skills/drive-pr/summary-findings.ts";
-import { runReport } from "../../../packages/harness/src/skills/drive-pr/loop-metrics.ts";
+import {
+  runReport,
+  takeGroundsThresholds,
+} from "../../../packages/harness/src/skills/drive-pr/loop-metrics.ts";
+import type { GroundsThresholds } from "../../../packages/harness/src/skills/drive-pr/lib/grounds-metrics.ts";
 import {
   SHA,
   AT,
@@ -351,7 +355,7 @@ describe("the loop-economy grounds report", () => {
     expect(out).toContain(
       "other-bot — 0/1 severe claims grounded (0.0%) · 0 unreadable · 1 absent",
     );
-    expect(out).toContain("thresholds declared before the replay is read");
+    expect(out).toContain("thresholds none declared");
     expect(out).toContain("simulation (NOT applied");
     expect(out).toContain(
       "1/2 compared ungrounded severe claim(s) would switch from accepted to declined; 1 without a recorded comparison (simulated)",
@@ -362,9 +366,59 @@ describe("the loop-economy grounds report", () => {
     // churn brake is claimed.
     expect(m.grounds.replay).toEqual({ ladder: m.grounds.replay.ladder });
     expect(out).not.toContain("churn predicate");
-    expect(out.indexOf("thresholds declared")).toBeLessThan(
-      out.indexOf("simulation (NOT applied"),
+  });
+
+  it("prints only the action thresholds its caller declared, before the replay", async () => {
+    const report = async (thresholds?: GroundsThresholds) => {
+      let out = "";
+      await runReport(
+        "1",
+        false,
+        {
+          resolveRepo: async () => ({ owner: "o", name: "r" }),
+          samplePr: async () => sample(),
+          durableRounds: async () => null,
+          resolveSiblingCommitOids: async () => new Set<string>(),
+          resolveEscapeBaseline: async () => null,
+          write: (text) => {
+            out += text;
+          },
+        },
+        thresholds,
+      );
+      return out;
+    };
+    const none = await report();
+    expect(none).toContain("thresholds none declared");
+    expect(none).not.toContain("act on");
+    const declared = await report({ belowPercent: 40, minClaims: 5 });
+    expect(declared).toContain(
+      "thresholds declared before the replay is read: act on a reviewer with 5+ severe claim(s) whose grounded share is below 40%",
     );
+    expect(declared.indexOf("thresholds declared")).toBeLessThan(
+      declared.indexOf("simulation (NOT applied"),
+    );
+  });
+
+  it("takes both thresholds or neither, and only whole numbers in range", () => {
+    const [below, claims] = ["--grounds-act-below", "--grounds-min-claims"];
+    expect(takeGroundsThresholds(["7", "--json"])).toEqual({
+      rest: ["7", "--json"],
+    });
+    expect(
+      takeGroundsThresholds(["7", below, "40", "--json", claims, "5"]),
+    ).toEqual({
+      rest: ["7", "--json"],
+      thresholds: { belowPercent: 40, minClaims: 5 },
+    });
+    for (const bad of [
+      [below, "40"],
+      [claims, "5"],
+      [below, "101", claims, "5"],
+      [below, "40", claims, "0"],
+      [below, claims, "5"],
+    ])
+      expect(() => takeGroundsThresholds(bad)).toThrow();
   });
 
   it("withholds the ladder comparison for claims without recorded verdicts", () => {
