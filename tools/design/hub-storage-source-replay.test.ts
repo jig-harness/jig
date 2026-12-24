@@ -63,7 +63,7 @@ async function readNow(
 
 const commit = { ...pull, target: `["commit","${sha("a")}"]` };
 /** People write titles, so the log must carry any text exactly. */
-const ODD_TITLE = '{"a":[1]} \\ \u0000 \u001f\n\u2028 \u{1F680}';
+const ODD_TITLE = '{"a":[1]} \\ \u0000 \u001f\n\u2028 \u{1F680} \ufdd0 \\ufdd0';
 const other = { ...issue, target: '["team","other"]' };
 const scope = { kind: "issues", namespace: "team" } as const;
 

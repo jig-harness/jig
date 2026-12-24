@@ -1,28 +1,34 @@
 // Scope: what the Hub stores in PostgreSQL and reads out of it, as its SQLite
 // connection takes and gives it.
-import { PostgresFailure } from "./failure.ts";
 
 /** What stands in PostgreSQL for the one character that its text can't hold:
- * a code point that Unicode leaves to each program and that no text exchanges.
- * Both ways of writing it change, so that a document still says the same as the
- * value that was taken out of it. */
-const NUL = "\uFDD0";
-const NUL_ESCAPE = "\\ufdd0";
+ * a code point that Unicode leaves to each program, and one more after it that
+ * says what was meant. A text that has the code point of its own gets the other
+ * mark, so each text comes back as it was. The escape in a document changes in
+ * the same way, so a document still says the same as the value that is taken out
+ * of it. */
+const STAND_IN = "\uFDD0";
+const NUL_MARK = "\uFDD1";
+const OWN_MARK = "\uFDD2";
 
 /** A value as PostgreSQL can hold it. */
 export function heldValue(value: unknown): unknown {
   if (typeof value !== "string") return value;
-  if (value.includes(NUL) || value.includes(NUL_ESCAPE))
-    throw new PostgresFailure(
-      // The server's own code for a character that it can't hold.
-      "22021",
-      "a text with the character that stands for NUL",
-    );
-  return value.replaceAll("\0", NUL).replaceAll("\\u0000", NUL_ESCAPE);
+  return value.replaceAll(/\0|\uFDD0|\\u(?:0000|[fF][dD]{2}0)/g, (found) => {
+    if (found === "\0") return STAND_IN + NUL_MARK;
+    if (found === "\\u0000") return `\\ufdd0${NUL_MARK}`;
+    return found + OWN_MARK;
+  });
 }
 
 const givenText = (held: string) =>
-  held.replaceAll(NUL, "\0").replaceAll(NUL_ESCAPE, "\\u0000");
+  held.replaceAll(
+    /(\uFDD0|\\u[fF][dD]{2}0)([\uFDD1\uFDD2])/g,
+    (_, found: string, mark: string) => {
+      if (mark === OWN_MARK) return found;
+      return found === STAND_IN ? "\0" : "\\u0000";
+    },
+  );
 
 /** A whole number is a bigint, and a yes or no is 1 or 0. An object or a list
  * out of a document is its text (`functions.ts`). */

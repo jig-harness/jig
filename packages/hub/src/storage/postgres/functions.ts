@@ -206,7 +206,7 @@ RETURN CASE WHEN jsonb_typeof(a)=jsonb_typeof(b) THEN least(a,b) WHEN jsonb_type
 CREATE AGGREGATE max(jsonb) (SFUNC=hub_greater, STYPE=jsonb);
 CREATE AGGREGATE min(jsonb) (SFUNC=hub_less, STYPE=jsonb);
 -- The character that stands for NUL (values.ts), as a document has it.
-CREATE FUNCTION hub_escaped(quoted text) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN replace(quoted,U&'\FDD0','\ufdd0');
+CREATE FUNCTION hub_escaped(quoted text) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN replace(quoted,U&'\FDD0\FDD1','\ufdd0' || U&'\FDD1');
 CREATE FUNCTION json_quote(a text) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN CASE WHEN a IS NULL THEN 'null' ELSE hub_escaped(to_json(a)::text) END;
 CREATE FUNCTION json_quote(a bigint) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN coalesce(a::text,'null');
 CREATE FUNCTION json_quote(a jsonb) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN CASE jsonb_typeof(a) WHEN 'array' THEN a ->> 0 ELSE coalesce(hub_escaped(a::text),'null') END;

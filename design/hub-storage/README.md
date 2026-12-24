@@ -110,14 +110,18 @@ personal credentials or worker secrets.
   and after a minute when the Hub stands still.
 
 A PostgreSQL text can't hold the character NUL, and people write the texts that
-the Hub stores. The character U+FDD0 stands for it there, and `\ufdd0` for its
-escape in a document. The connection exchanges them on the way in and out, and a
-text that already has one of the two is refused. Such a text sorts elsewhere
-than in SQLite, which no statement of the Hub relies on.
+the Hub stores. The characters U+FDD0 U+FDD1 stand for it there, and the escape
+in a document changes in the same way. A text that has U+FDD0 of its own gets
+U+FDD2 after it. The connection exchanges them on the way in and out, so every
+text comes back as it was. Such a text sorts elsewhere than in SQLite, which no
+statement of the Hub relies on.
 
-`bun test tools/packages/hub-postgres-storage.test.ts` runs the storage tests
-of the SQLite file once more on PostgreSQL. A test that is about the file
-itself, SQLite's driver or its query plan is left out there.
+`tools/packages/hub-postgres-storage.test.ts` runs the storage tests of the
+SQLite file once more on PostgreSQL. A test that is about the file itself,
+SQLite's driver or its query plan is left out there. Like every
+`hub-postgres-*.test.ts`, it needs a server made for tests, with its address in
+`JIG_HUB_POSTGRES_TEST_URL`; without the address it is skipped, and the run
+still passes.
 
 A rehearsal of a recovery, and proof after a crash that this is the database the
 last run wrote, still need a SQLite file. No Hub can be configured to open

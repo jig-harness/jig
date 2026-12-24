@@ -764,3 +764,46 @@ test("a page of rows takes as many reads as one row", async () => {
     expect(lines[0]).toContain("binding=?");
   }
 });
+
+test("reads of one moment and revision count in the order of their events", async () => {
+  using scratch = enrollmentScratch();
+  const base = scratch.clock.now();
+  await using hub = await opened(scratch);
+  for (const at of [1, 2, 3])
+    await commitForge(hub, WIDGETS, 7, base + at * HOUR, {
+      headSha: sha(String(at)),
+    });
+  using stored = new Database(hub.config.databasePath, { safeIntegers: true });
+  // Stored one after the other as 1, 1, 2; their events say 1, 2, 1.
+  const events = [
+    ["a", "1"],
+    ["c", "1"],
+    ["b", "2"],
+  ] as const;
+  const rows = stored
+    .query<{ rowid: bigint }, []>(
+      "SELECT rowid FROM observation WHERE source='forge' ORDER BY observed_ms",
+    )
+    .all();
+  expect(rows).toHaveLength(events.length);
+  for (const [index, [event, head]] of events.entries())
+    stored
+      .query(
+        `UPDATE observation SET occurred_ms=?,observed_ms=?,revision=1,event_id=?,
+          details=json_set(details,'$.observation.headSha',?) WHERE rowid=?`,
+      )
+      .run(index, base + HOUR, event, sha(head), rows[index]?.rowid ?? 0n);
+  const grant = stored
+    .query<{ subject: string; revision: bigint }, []>(
+      "SELECT subject,grant_rev AS revision FROM access_revision WHERE p='work'",
+    )
+    .get();
+  assert(grant, "expected the grant");
+  const reader = {
+    subject: grant.subject,
+    grantRevision: Number(grant.revision),
+    repositories: [WIDGETS],
+  };
+  const found = readRowRounds(drizzle(stored), reader, [pullId(7)], base + DAY);
+  expect(found.get(pullId(7))?.count).toBe(3);
+});
