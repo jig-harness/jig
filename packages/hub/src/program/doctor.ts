@@ -37,6 +37,10 @@ export interface Finding {
   readonly text: string;
 }
 
+type SignInAnswer =
+  | { readonly ok: true; readonly value: SignInReport }
+  | { readonly ok: false; readonly code: string };
+
 export interface DoctorOptions {
   /** How the provider is reached, for a test that has none. */
   readonly transport?: Pick<
@@ -44,7 +48,7 @@ export interface DoctorOptions {
     "clock" | "lookup" | "sendRaw"
   >;
   /** What the running Hub says. */
-  readonly ask?: (file: string) => Promise<SignInReport>;
+  readonly ask?: (file: string) => Promise<SignInAnswer>;
 }
 
 const ok = (check: Finding["check"], text: string): Finding => ({
@@ -65,16 +69,19 @@ const fail = (check: Finding["check"], text: string): Finding => ({
 
 type Settings = Readonly<Record<string, unknown>>;
 
-function readSettings(file: string): Settings | Finding {
+/** The settings, or a text that says why there are none. */
+function readSettings(file: string): Settings | string {
   let settings: unknown;
   try {
     settings = JSON.parse(readFileSync(file, "utf8"));
   } catch {
-    return fail("settings", "The configuration cannot be read as JSON.");
+    return "The configuration cannot be read as JSON.";
   }
-  return typeof settings === "object" && settings !== null
+  return typeof settings === "object" &&
+    settings !== null &&
+    !Array.isArray(settings)
     ? (settings as Settings)
-    : fail("settings", "The configuration is no JSON object.");
+    : "The configuration is no JSON object.";
 }
 
 function redirectOf({ dashboardOrigin }: Settings): Finding {
@@ -169,14 +176,14 @@ async function providerOf(
   return fail("provider", PROVIDER[code] ?? `The provider's answer: ${code}.`);
 }
 
-async function runningHub(file: string): Promise<SignInReport> {
+async function runningHub(file: string): Promise<SignInAnswer> {
   const config = checked("invalid-configuration", () =>
     readConfig(file, "provision"),
   );
   const answer = await askHub(config, { command: "sign-in" });
-  // Only a Hub of an earlier release does not know the question.
-  if (!answer.ok) throw new Refusal("hub-unreachable");
-  return answer.value as SignInReport;
+  return answer.ok
+    ? { ok: true, value: answer.value as SignInReport }
+    : { ok: false, code: answer.code };
 }
 
 const people = (count: number) =>
@@ -266,14 +273,26 @@ function groupsOf(settings: OidcSettings, groups?: GroupTally): Finding {
   return unread === signIns ? fail("groups", text) : warn("groups", text);
 }
 
+/** Only a Hub of an earlier release does not know the question. */
+const refusedOf = (code: string): Finding =>
+  code === "invalid-request"
+    ? warn(
+        "hub",
+        "The running Hub does not know this question, so it is of an earlier release. Its stored names and its front grants are not checked.",
+      )
+    : fail(
+        "hub",
+        `The running Hub refuses to say (${code}). Its log has more.`,
+      );
+
 async function hubFindings(
   file: string,
   settings: OidcSettings,
   ask: NonNullable<DoctorOptions["ask"]>,
 ): Promise<Finding[]> {
-  let report: SignInReport;
+  let answer: SignInAnswer;
   try {
-    report = await ask(file);
+    answer = await ask(file);
   } catch (error) {
     const code = diagnostic(error);
     return [
@@ -289,6 +308,8 @@ async function hubFindings(
       groupsOf(settings),
     ];
   }
+  if (!answer.ok) return [refusedOf(answer.code), groupsOf(settings)];
+  const { value: report } = answer;
   return [
     issuerOf(settings, report),
     frontOf(report),
@@ -296,7 +317,7 @@ async function hubFindings(
   ];
 }
 
-const isFinding = (value: object): value is Finding =>
+const isFinding = (value: OidcSettings | Finding): value is Finding =>
   "level" in value && "check" in value;
 
 export async function signInFindings(
@@ -304,7 +325,7 @@ export async function signInFindings(
   { transport, ask = runningHub }: DoctorOptions = {},
 ): Promise<readonly Finding[]> {
   const settings = readSettings(file);
-  if (isFinding(settings)) return [settings];
+  if (typeof settings === "string") return [fail("settings", settings)];
   const oidc = settingsOf(settings);
   if (isFinding(oidc))
     return oidc.level === "fail" ? [oidc, redirectOf(settings)] : [oidc];

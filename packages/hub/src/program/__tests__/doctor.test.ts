@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { SignInReport } from "../../identity/sign-in-report.ts";
 import { createScriptedClock } from "../../core/__tests__/scripted-clock.ts";
 import type { RawOidcResponse } from "../../oidc/transport.ts";
-import { signInFindings } from "../doctor.ts";
+import { type DoctorOptions, signInFindings } from "../doctor.ts";
 import { Refusal } from "../failure.ts";
 
 const ISSUER = "https://company.example.test";
@@ -47,7 +47,7 @@ interface World {
   readonly answer?: Partial<RawOidcResponse>;
   readonly address?: string;
   readonly report?: Partial<SignInReport>;
-  readonly ask?: () => Promise<SignInReport>;
+  readonly ask?: DoctorOptions["ask"];
 }
 
 /** What doctor says about a Hub that is right but for these changes. */
@@ -92,10 +92,13 @@ async function said(world: World = {}) {
         };
       },
     },
-    ask: world.ask ?? (async () => ({ ...report, ...world.report })),
+    ask:
+      world.ask ??
+      (async () => ({ ok: true, value: { ...report, ...world.report } })),
   });
   // Whatever is wrong, the secret is never in what is said.
-  expect(JSON.stringify(findings)).not.toContain(content.trim() || SECRET);
+  for (const secret of [SECRET, content.trim() || SECRET])
+    expect(JSON.stringify(findings)).not.toContain(secret);
   return { findings, sent };
 }
 
@@ -365,6 +368,52 @@ test("a Hub that is stopped leaves what only it knows open", async () => {
   expect(lines[0]).toStartWith("warn hub: The Hub does not answer");
   expect(lines[1]).toStartWith("warn groups: Not known until");
   expect(lines).toHaveLength(2);
+});
+
+test.each([
+  ["invalid-request", "warn hub: The running Hub does not know this question"],
+  [
+    "internal-defect",
+    "fail hub: The running Hub refuses to say (internal-defect)",
+  ],
+])(
+  "a Hub that answers %s is not taken for a stopped one",
+  async (code, says) => {
+    const lines = await wrong({ ask: async () => ({ ok: false, code }) });
+    expect(lines[0]).toStartWith(says);
+    expect(lines[1]).toStartWith("warn groups: Not known until");
+    expect(lines).toHaveLength(2);
+  },
+);
+
+test.each([
+  ["a list", []],
+  ["nothing", null],
+  ["a text", SECRET],
+])("a configuration that is %s fails", async (_what, content) => {
+  const file = join(directory, "hub.json");
+  writeFileSync(file, JSON.stringify(content));
+  expect(await signInFindings(file)).toEqual([
+    {
+      level: "fail",
+      check: "settings",
+      text: "The configuration is no JSON object.",
+    },
+  ]);
+});
+
+test("a configuration with the fields of a finding is not told as one", async () => {
+  const file = join(directory, "hub.json");
+  writeFileSync(
+    file,
+    JSON.stringify({ level: "ok", check: "settings", text: SECRET }),
+  );
+  expect(await signInFindings(file)).toMatchObject([
+    {
+      level: "warn",
+      text: "This Hub has no oidc settings: nobody signs in here.",
+    },
+  ]);
 });
 
 test("a configuration that is no JSON is not quoted", async () => {
