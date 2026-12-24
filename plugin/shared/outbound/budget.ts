@@ -25,9 +25,13 @@
  */
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { swallow } from "../errors.ts";
+import {
+  guardRealStatePath,
+  jigStateDir,
+  scopedLedgerPath,
+} from "../state-dir.ts";
 import {
   inTransaction,
   openDatabase,
@@ -78,14 +82,31 @@ export function parseRecord(text: string): BudgetRecord | null {
   return null;
 }
 
-/** The machine's budget database: `~/.local/state/jig/tracker/budget.sqlite`. */
-export function budgetPath(home = homedir()): string {
-  return join(home, ".local", "state", "jig", "tracker", "budget.sqlite");
+/** The machine's budget database: `~/.local/state/jig/tracker/budget.sqlite`, or under the home a caller names. */
+export function budgetPath(home?: string): string {
+  const path =
+    home === undefined
+      ? join(jigStateDir(), "tracker", "budget.sqlite")
+      : join(home, ".local", "state", "jig", "tracker", "budget.sqlite");
+  guardRealStatePath(path);
+  return path;
+}
+
+declare global {
+  var __jigDefaultLedgerPath: string | undefined;
+}
+
+/** The budget database this process uses when no caller names one: a test harness's default, the scoped one, else the machine's. */
+export function defaultBudgetDatabasePath(): string {
+  const path =
+    globalThis.__jigDefaultLedgerPath ?? scopedLedgerPath() ?? budgetPath();
+  guardRealStatePath(path);
+  return path;
 }
 
 /** The SQLite store at `path`; one that cannot be opened governs nothing. */
 export function sqliteBudgetStore(
-  path = budgetPath(),
+  path = defaultBudgetDatabasePath(),
   busyMs?: number,
 ): BudgetStore {
   let db: Database | null | undefined;

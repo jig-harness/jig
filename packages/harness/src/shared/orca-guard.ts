@@ -45,9 +45,9 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join, normalize } from "node:path";
 import { errnoCode, swallow } from "../../../../plugin/shared/errors.ts";
+import { jigStatePath } from "../../../../plugin/shared/state-dir.ts";
 import { tryFileLockSync } from "../../../../plugin/shared/file-lock.ts";
 import {
   decodeIdentity,
@@ -84,9 +84,11 @@ export const LAUNCH_SETTLING_MS = 120_000;
 /** gc deletes a launch marker this much older than now. */
 export const LAUNCH_RETENTION_MS = 86_400_000;
 
-/** The guard directory under a home directory: `<home>/.local/state/jig/orca-guard`. */
-export function guardRoot(home = homedir()): string {
-  return join(home, ".local", "state", "jig", "orca-guard");
+/** The guard directory under a home directory, else the machine's Jig state: `<home>/.local/state/jig/orca-guard`. */
+export function guardRoot(home?: string): string {
+  return home === undefined
+    ? jigStatePath("orca-guard")
+    : join(home, ".local", "state", "jig", "orca-guard");
 }
 
 /** The key of a worktree: the lowercase hex SHA-256 of its path as Orca reports it, unnormalised. */

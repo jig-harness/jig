@@ -21,7 +21,6 @@
  */
 
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import {
   cliScopeSignal,
@@ -46,6 +45,7 @@ import { createLock, type PathLock } from "./lock.ts";
 import { readableRoundFields } from "./round-records.ts";
 import { type DriveState, freshState, isUsableState } from "./schema.ts";
 import { currentIso } from "../../../../../../../plugin/shared/time.ts";
+import { jigStatePath } from "../../../../../../../plugin/shared/state-dir.ts";
 
 /** The version of the `DriveState` document a row's `v` column says it was written in. */
 const DRIVE_STATE_VERSION = 1;
@@ -74,7 +74,7 @@ function resolvedOverride(): string | null {
 
 /** The directory the database and every clone's directory are under, by default. */
 export function defaultStateRoot(): string {
-  return join(homedir(), ".local", "state", "jig", "drive-pr");
+  return jigStatePath("drive-pr");
 }
 
 /** The directory the database and every clone's directory are under: `$DRIVE_PR_STATE_DIR` when set, else the default. */

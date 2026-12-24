@@ -13,14 +13,14 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { GC_KINDS } from "../shared/gc-declaration.ts";
 import type { Receipt } from "./types.ts";
 import { parseMs } from "../../../../plugin/shared/time.ts";
+import { jigStatePath } from "../../../../plugin/shared/state-dir.ts";
 
 export function stateRoot(): string {
-  return join(homedir(), ".local", "state", "jig", "gc");
+  return jigStatePath("gc");
 }
 function receiptPath(receipt: Receipt, root: string): string {
   const dir = join(root, receipt.startedAt.slice(0, 10));

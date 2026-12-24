@@ -36,9 +36,13 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { errnoCode, swallow } from "../../../../plugin/shared/errors.ts";
+import {
+  homeOf,
+  jigStatePath,
+  machineStateDir,
+} from "../../../../plugin/shared/state-dir.ts";
 import {
   tryFileLockSync,
   withFileLock,
@@ -62,7 +66,12 @@ import {
 import { currentMs } from "../../../../plugin/shared/time.ts";
 
 function gcLockRoot(): string {
-  return join(homedir(), ".local", "state", "jig", "gc-locks");
+  return jigStatePath("gc-locks");
+}
+
+/** The lock root beside the machine's fixture registry, which spans test processes. */
+function fixtureGcLockRoot(): string {
+  return join(machineStateDir(homeOf(process.env)), "gc-locks");
 }
 
 /** The identity a token or writer file records, in today's form or the earlier one. */
@@ -264,7 +273,7 @@ const UNPROVEN_TOKEN_GRACE_MS = 30 * 60_000;
  * holder.
  */
 export function unprovenAdmissionTokens(
-  root = gcLockRoot(),
+  root = fixtureGcLockRoot(),
   now = currentMs(),
 ): { path: string; why: string }[] {
   return listNames(root).flatMap((kind) =>
@@ -465,7 +474,7 @@ export function retryFixtureGcAdmission<T>(
   }
 }
 
-export function sharedFixtureGcLock(root = gcLockRoot()): () => void {
+export function sharedFixtureGcLock(root = fixtureGcLockRoot()): () => void {
   const result = retryFixtureGcAdmission(() =>
     attempt("fixture-admission", "Cannot open scratch admission", () =>
       sharedGcLock("scratch", root),

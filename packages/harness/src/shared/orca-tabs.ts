@@ -45,9 +45,12 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { runningCompiled } from "../../../../plugin/shared/bun-child.ts";
+import {
+  guardRealStatePath,
+  jigStateDir,
+} from "../../../../plugin/shared/state-dir.ts";
 import { skillArgv } from "../../../../plugin/shared/skill-program.ts";
 import { runMain } from "../../../../plugin/shared/cli.ts";
 import { errnoCode, swallow } from "../../../../plugin/shared/errors.ts";
@@ -101,7 +104,10 @@ export interface RunTabDeps {
 /** Where run tabs are recorded: `JIG_ORCA_TABS_DIR`, else under the machine's Jig state. */
 function tabsRoot(env: Env = process.env): string {
   const dir = env.JIG_ORCA_TABS_DIR?.trim();
-  return dir || join(homedir(), ".local", "state", "jig", "orca-tabs");
+  if (dir) return dir;
+  const path = join(jigStateDir(env), "orca-tabs");
+  guardRealStatePath(path, env);
+  return path;
 }
 
 export function defaultRunTabDeps(env: Env = process.env): RunTabDeps {

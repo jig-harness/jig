@@ -46,9 +46,8 @@
  * (`provider-spend.ts`), so such an account is admitted only within its cap.
  */
 import { createHash } from "node:crypto";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { CODEX_NAME } from "../../../../../plugin/shared/agent-harness/codex.ts";
+import { jigStatePath } from "../../../../../plugin/shared/state-dir.ts";
 import { harnessNamed } from "../../../../../plugin/shared/agent-harness/index.ts";
 import { MODEL_TOKEN_PATTERN } from "../../../../../plugin/shared/machine-file/routing-tokens.ts";
 import { isMapping } from "../../../../../plugin/shared/config-layers.ts";
@@ -846,7 +845,7 @@ function providerFields(
 
 /** The default configuration directory of a provider account: its own, never the host's harness directory. */
 function harnessDirectory(name: string): string {
-  return join(homedir(), ".local", "state", "jig", "harness", name);
+  return jigStatePath("harness", name);
 }
 
 /** A `kind: provider` entry, `where` naming it in every reason. */

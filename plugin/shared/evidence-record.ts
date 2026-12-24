@@ -19,6 +19,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { errnoCode, JigError } from "./errors.ts";
+import { jigStatePath } from "./state-dir.ts";
 import { decodeJson, isRecord } from "./guards.ts";
 import {
   type CaseResult,
@@ -146,8 +147,7 @@ function wholeNumber(
 }
 
 function storePath(value: unknown, root: string): string {
-  if (value === undefined || value === null)
-    return join(homedir(), ".local", "state", "jig", "evidence");
+  if (value === undefined || value === null) return jigStatePath("evidence");
   if (typeof value !== "string" || value.trim() === "")
     throw new EvidenceError("verify.store must be a nonempty path");
   if (value === "~") return homedir();

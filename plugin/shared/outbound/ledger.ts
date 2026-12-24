@@ -9,11 +9,12 @@ import { ok, type Outcome } from "../outcome.ts";
 import { inTransaction, openDatabase, openReadOnly } from "../records/db.ts";
 import { currentMs } from "../time.ts";
 import {
-  budgetPath,
   credentialKey,
+  defaultBudgetDatabasePath,
   parseRecord,
   type BudgetRecord,
 } from "./budget.ts";
+import { guardRealStatePath } from "../state-dir.ts";
 import type { FailureClass } from "./failure.ts";
 import { queryOperation } from "./operations.ts";
 import { BUDGET_MIGRATIONS } from "./schema.ts";
@@ -125,12 +126,14 @@ export function setDefaultLedgerPath(path: string | null): void {
 }
 /** The budget database this process writes: the machine's, or the storage a harness supplied. */
 export function defaultLedgerPath(): string {
-  return globalThis.__jigDefaultLedgerPath ?? budgetPath();
+  return defaultBudgetDatabasePath();
 }
 
 /** The budget database a write in this context goes to: a test's isolated one (`withLedgerPath`), else `defaultLedgerPath`. */
 export function currentLedgerPath(): string {
-  return context.getStore()?.path ?? defaultLedgerPath();
+  const path = context.getStore()?.path ?? defaultLedgerPath();
+  guardRealStatePath(path);
+  return path;
 }
 
 /** Attribute concurrent calls to one run without changing process-wide state. */

@@ -20,9 +20,8 @@
  * Orca servers do not exclude each other, and a card they both write can
  * lose the earlier unread addition.
  */
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { fileLockPath, withFileLock } from "./file-lock.ts";
+import { jigStatePath } from "./state-dir.ts";
 
 /** Milliseconds a writer waits for the lock before it skips. */
 const CARD_LOCK_WAIT_MS = 5000;
@@ -43,7 +42,7 @@ export type CardLock = <T>(
 const NAME = "orca-card";
 
 function defaultRoot(): string {
-  return join(homedir(), ".local", "state", "jig", "orca-card-locks");
+  return jigStatePath("orca-card-locks");
 }
 
 /** The lock file for the workspace at `path`. */

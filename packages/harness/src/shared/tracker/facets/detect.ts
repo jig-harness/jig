@@ -35,6 +35,10 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
+import {
+  guardRealStatePath,
+  jigStateDir,
+} from "../../../../../../plugin/shared/state-dir.ts";
 import { renameWithRetry } from "../../../../../../plugin/shared/rename-with-retry.ts";
 import type {
   Facet,
@@ -244,8 +248,10 @@ export function detectionCacheDir(env = process.env): string | null {
   const explicit = env.JIG_FACET_CACHE_DIR ?? "";
   if (explicit !== "") return explicit;
   if (env.NODE_ENV === "test") return null;
-  const home = env.HOME || homedir();
-  return home ? join(home, ".local", "state", "jig", "facet-detection") : null;
+  if (!env.HOME && !env.USERPROFILE && !homedir()) return null;
+  const path = join(jigStateDir(env), "facet-detection");
+  guardRealStatePath(path, env);
+  return path;
 }
 
 /** The key of one repository's answer: its parts hashed, never stored as written. */

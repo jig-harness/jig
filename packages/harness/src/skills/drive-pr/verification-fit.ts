@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
+import { jigStatePath } from "../../../../../plugin/shared/state-dir.ts";
 import { definedFields } from "../../../../../plugin/shared/defined-fields.ts";
 /**
  * verification-fit.ts — record a verdict on whether the round's demanded
@@ -61,8 +62,7 @@ import { definedFields } from "../../../../../plugin/shared/defined-fields.ts";
  */
 
 import { appendFileSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import {
   consumerRoot,
   readRemoteName,
@@ -105,7 +105,7 @@ function die(message: string): never {
 function logPath(): string {
   const override = process.env.JIG_VERIFICATION_FIT_LOG;
   if (override && override.trim() !== "") return override;
-  return join(homedir(), ".local", "state", "jig", "verification-fit.jsonl");
+  return jigStatePath("verification-fit.jsonl");
 }
 
 /**

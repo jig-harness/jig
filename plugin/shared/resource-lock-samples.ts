@@ -11,10 +11,10 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { isMapping } from "./config-layers.ts";
 import { swallow } from "./errors.ts";
+import { guardRealStatePath, jigStateDir } from "./state-dir.ts";
 import { isLockSlotName } from "./resource-lock-waits.ts";
 import { currentMs, parseMs } from "./time.ts";
 
@@ -32,9 +32,9 @@ export interface ResourceLockSample {
 }
 
 function sampleDirectory(env: NodeJS.ProcessEnv): string {
-  const home =
-    (process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir();
-  return join(home, ".local", "state", "jig", "resource-lock-samples");
+  const path = join(jigStateDir(env), "resource-lock-samples");
+  guardRealStatePath(path, env);
+  return path;
 }
 
 function sampleEntries(dir: string): string[] {
