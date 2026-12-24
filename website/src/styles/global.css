@@ -191,6 +191,12 @@ main > .band:last-child {
   border-bottom: 0;
 }
 
+@media (width <= 620px) {
+  .band {
+    padding-block: 38px;
+  }
+}
+
 /* A band's or a page's heading beside its one paragraph. */
 .head-row {
   display: flex;

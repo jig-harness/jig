@@ -5,7 +5,7 @@
   "scripts": {
     "postinstall": "bun ../scripts/protect-installed-dependencies.ts",
     "dev": "bun scripts/build-demo.ts && bun --bun astro dev",
-    "build": "bun scripts/build-demo.ts && bun --bun astro build && bun scripts/markdown-twins.ts && bun scripts/check-links.ts && bun scripts/check-addresses.ts",
+    "build": "bun scripts/build-demo.ts && bun --bun astro build && bun scripts/markdown-twins.ts && bun scripts/check-policy.ts && bun scripts/check-links.ts && bun scripts/check-addresses.ts",
     "check": "bun scripts/build-demo.ts && bun --bun astro check",
     "preview": "bun --bun astro preview",
     "check-demo": "bun scripts/check-demo.ts",

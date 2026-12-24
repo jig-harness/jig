@@ -56,10 +56,11 @@ import "../../styles/board.css";
     </div>
     <AfterMerge />
   </section>
-  <script is:inline define:vars={{ moved: MOVED_ANCHORS }}>
+  <script is:inline data-moved={JSON.stringify(MOVED_ANCHORS)}>
     // A link into a part of the overview that moved (bookmarked, or shared
     // from elsewhere) is forwarded to where it is now, anchor and all: on
     // load, and when the fragment changes without one.
+    const moved = JSON.parse(document.currentScript.dataset.moved);
     const forward = () => {
       let id;
       try {

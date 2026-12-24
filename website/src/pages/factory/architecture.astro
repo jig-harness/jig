@@ -34,7 +34,7 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
   <section class="wrap band" id="journey">
     <div class="head-row">
       <h2 class="display">What one issue leaves behind</h2>
-      <p>The line shows where the work is. Each box is a record, kept where its row says, so interrupted work can go on from there.</p>
+      <p>Each box is a record, kept where its row says, so interrupted work can go on from there.</p>
     </div>
     <Walk id="journey-figure" label="What an issue leaves behind on its way, in steps" steps={STEPS.journey}><Journey /></Walk>
   </section>
@@ -69,7 +69,7 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
     <div>
       <p class="label">Planned for the hub</p>
       <ul>
-        <li><a href={source("docs/adr/ADR-0038-a-single-machine-hub-may-run-directly-under-proven-isolation.md")}>A signed container image</a>, required for installs across several machines. Today the hub installs from source, on one Linux machine.</li>
+        <li><a href={source("docs/adr/ADR-0038-a-single-machine-hub-may-run-directly-under-proven-isolation.md")}>A signed container image.</a> Today the hub installs from source, on one Linux machine.</li>
         <li><a href="/whats-new/#rm-item-63">Sign-in with GitHub or a company directory.</a> Today the hub relies on the sign-in of a private network.</li>
         <li><a href={source("design/post-hub-operations.md")}>A trial with a whole team's machines.</a> Tests run the rules with two.</li>
       </ul>

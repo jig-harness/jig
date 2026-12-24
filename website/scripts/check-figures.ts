@@ -10,7 +10,9 @@
  *    is out of view before anyone scrolls, or an explanation is out of view at the moment its
  *    control can first be pressed on the way down the page;
  *  - a press moves the page: its height, scroll position, headline, address
- *    or history.
+ *    or history;
+ *  - at any size, the browser reports an error, such as something the content
+ *    security policy blocks.
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -218,6 +220,11 @@ async function visit(
   const { width, height } = window;
   const context = await browser.newContext({ viewport: { width, height } });
   const page = await context.newPage();
+  page.on("console", (message) => {
+    if (message.type() === "error")
+      problems.push(`${path} at ${width}: ${message.text()}`);
+  });
+  page.on("pageerror", (error) => problems.push(`${path}: ${error.message}`));
   await page.goto(origin + path);
   await page.evaluate(() => document.fonts.ready);
   await pressAll(page, path, window);

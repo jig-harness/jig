@@ -276,7 +276,8 @@ maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions
     gives it. A link whose text is a bare file name reads as the page's name.
   - `rehype-blocks.ts` gives code blocks a language label and a Copy button,
     and makes tables scroll on a narrow screen.
-- **Build**: `bun run build` builds the site and runs `scripts/check-links.ts`, which
+- **Build**: `bun run build` builds the site, checks its scripts against the
+  [security policy](#hosting-and-access) and runs `scripts/check-links.ts`, which
   reads each page's links and ids with an HTML parser, resolves every link
   against its page, and fails on any site link to a missing page or anchor,
   and on a built file that sets its own base URL, whose links it does not
@@ -345,8 +346,11 @@ These rules bind everything a reader can press:
   by 790 the first figure of a page and its explanation are in view before
   anyone scrolls, and a later figure fits the window whole. At 1280 by 720 the
   chosen station and the beginning of its explanation are. On a phone (390 by
-  700) a station and its explanation fit the window together. Where the height
-  is short, the explanation stands beside the drawing. `bun run check-figures`,
+  700) a page under How it works opens with its figure whole, controls and
+  explanation, and its first sentence stands after it. Any other explanation is
+  in view from the moment its control can be pressed: it stays at the window's
+  edge while the figure passes. Where the height is short on a wide window, the
+  explanation stands beside the drawing. `bun run check-figures`,
   in `website/` after a build, presses every control and measures this and the
   next rule.
 - **Nothing moves on the page.** The place for an explanation is as tall as
@@ -473,6 +477,13 @@ and the adoption guides' profile choice.
   page's Markdown twin for a reader that prefers Markdown. The site sets no
   `robots.txt` or `X-Robots-Tag`. Only an address that forwards and the
   dashboard demo's own address carry `noindex`.
+- **Headers**: `website/worker/headers.ts` gives every answer a content
+  security policy that allows the site's own files only, `nosniff`, a referrer
+  policy and a rule on framing: the site may frame the app of its dashboard
+  demo, and nothing else may be framed by anyone. A script written into a page
+  is named there by its hash; the build runs `scripts/check-policy.ts`, which
+  fails when a page has one that is not. The browser checks serve the site with
+  the same headers and fail on whatever they block.
 - **Deploy**: `.github/workflows/website.yml` deploys every push to `main`
   (the site renders the documents, so most changes reach it). It needs the
   `CLOUDFLARE_API_TOKEN` secret of the `website` environment: a token

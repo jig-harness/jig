@@ -15,5 +15,8 @@ export default defineConfig({
   // modules, so they get the repository root from here.
   vite: {
     define: { "import.meta.env.JIG_REPO_ROOT": JSON.stringify(repoRoot) },
+    // No script or picture is written into a page, so the content security
+    // policy can name the few that are (worker/headers.ts).
+    build: { assetsInlineLimit: 0 },
   },
 });
