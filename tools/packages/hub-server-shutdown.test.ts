@@ -321,7 +321,7 @@ test("installed Hub preserves the full post-listener reserve for storage close a
   });
 }, 30_000);
 
-test("installed Hub enforces the shutdown deadline when teardown outlives shutdownMs", async () => {
+test("installed Hub names the stop step still running when the shutdown deadline fires", async () => {
   await withProgram(async ({ config, run, serve }) => {
     const dir = dirname(config.databasePath);
     const overrides = {
@@ -350,12 +350,29 @@ http.Server.prototype.close = function(cb) {
       (error: unknown) => error,
     );
     expect(failure).toBeInstanceOf(Error);
-    expect((failure as Error).message).toContain(
-      "stop: expected exit 0, got 137",
+    const message = (failure as Error).message;
+    expect(message).toContain("stop: expected exit 0, got 137");
+    const rows = message
+      .split("\n")
+      .flatMap((line): Record<string, unknown>[] => {
+        if (!line.startsWith("{")) return [];
+        try {
+          return [JSON.parse(line) as Record<string, unknown>];
+        } catch {
+          return [];
+        }
+      });
+    const deadlineAt = rows.findIndex(
+      (row) => row.event === "hub.shutdown-deadline",
     );
-    expect((failure as Error).message).toContain(
-      '{"event":"hub.shutdown-deadline"}',
-    );
+    const stepAt = rows.findIndex((row) => row.event === "hub.shutdown-step");
+    expect(deadlineAt).toBeGreaterThan(-1);
+    expect(stepAt).toBe(deadlineAt - 1);
+    expect(rows[stepAt]).toMatchObject({
+      event: "hub.shutdown-step",
+      step: "shutdown.close-administration",
+    });
+    expect(rows[stepAt]?.milliseconds).toBeGreaterThanOrEqual(400);
   });
 }, 30_000);
 

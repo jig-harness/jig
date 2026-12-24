@@ -106,16 +106,71 @@ async function requireProvisioned(storage: Config["storage"]) {
   await checkedAsync("storage-unavailable", database.verify);
 }
 
+type DisposableResource = {
+  [Symbol.dispose]?: () => void;
+  [Symbol.asyncDispose]?: () => unknown;
+};
+
+// Mark the disposal that is running, so a shutdown deadline can name it.
+function stopStep(
+  track: (step: string) => void,
+  step: string,
+  resource: DisposableResource,
+): AsyncDisposable;
+function stopStep(
+  track: (step: string) => void,
+  step: string,
+  resource: DisposableResource | undefined,
+): AsyncDisposable | undefined;
+function stopStep(
+  track: (step: string) => void,
+  step: string,
+  resource: DisposableResource | undefined,
+): AsyncDisposable | undefined {
+  if (resource === undefined) return undefined;
+  return {
+    async [Symbol.asyncDispose]() {
+      track(step);
+      const asyncDispose = resource[Symbol.asyncDispose];
+      if (asyncDispose !== undefined) {
+        await asyncDispose.call(resource);
+        return;
+      }
+      resource[Symbol.dispose]?.call(resource);
+    },
+  };
+}
+
 // One deadline over the whole stop (listeners, storage, and logger flush),
 // cancelled once the flush completes so late socket teardown cannot trigger it.
-function createShutdownDeadline(shutdownMs: number) {
+function createShutdownDeadline(
+  shutdownMs: number,
+  clock: Pick<ReturnType<typeof createSystemClock>, "monotonicMs">,
+) {
   let handle: ReturnType<typeof armShutdownDeadline> | undefined;
+  let step = "startup";
   return {
-    arm() {
-      handle ??= armShutdownDeadline(shutdownMs, () => {
-        console.error(JSON.stringify({ event: "hub.shutdown-deadline" }));
+    arm(startedAtMs: number) {
+      if (handle !== undefined) return;
+      handle = armShutdownDeadline(shutdownMs, () => {
+        const milliseconds = Math.max(
+          0,
+          Math.ceil(clock.monotonicMs() - startedAtMs),
+        );
+        // Bypass the bounded logger and write both lines together before
+        // SIGKILL, so a stalled flush cannot lose the running step.
+        const running = JSON.stringify({
+          event: "hub.shutdown-step",
+          step,
+          milliseconds,
+        });
+        const deadline = JSON.stringify({ event: "hub.shutdown-deadline" });
+        console.error(`${running}\n${deadline}`);
         process.kill(process.pid, "SIGKILL");
       });
+    },
+    step(name: string) {
+      step = name;
     },
     [Symbol.dispose]() {
       handle?.cancel();
@@ -128,14 +183,14 @@ function createShutdownDeadline(shutdownMs: number) {
 function termination(
   shutdownMs: number,
   clock: Pick<ReturnType<typeof createSystemClock>, "monotonicMs">,
-  armDeadline: () => void,
+  armDeadline: (startedAtMs: number) => void,
 ) {
   const stopped = Promise.withResolvers<void>();
   let startedAtMs: number | undefined;
   const notify = () => {
     if (startedAtMs !== undefined) return;
     startedAtMs = clock.monotonicMs();
-    armDeadline();
+    armDeadline(startedAtMs);
     stopped.resolve();
   };
   const signals = ["SIGTERM", "SIGINT"] as const;
@@ -184,9 +239,10 @@ async function serve(
   config: Config,
   clock: ReturnType<typeof createSystemClock>,
   logger: BoundedLogger,
-  armDeadline: () => void,
+  shutdown: Pick<ReturnType<typeof createShutdownDeadline>, "arm" | "step">,
   loopStalls: ReturnType<typeof enableLoopStalls>,
 ) {
+  const track = (step: string) => shutdown.step(step);
   const { storage, server, expectedManifestDigest, expectedPackageDigest } =
     config;
   await observeLoopPass("startup.verify", () => requireProvisioned(storage));
@@ -201,7 +257,12 @@ async function serve(
     loadRelay(config.relayPath, config.expectedRelayDigest),
   );
   // Refuse before the anchor's fence moves, which would stop a running hub.
-  await using reserved = await reserveListeners(server.listeners);
+  const reserved = await reserveListeners(server.listeners);
+  await using _reserved = stopStep(
+    track,
+    "shutdown.release-listener-reservations",
+    reserved,
+  );
   const pushConfig = pushRuntimeConfig(
     config.vapidKey,
     config.pushFrontTermDays,
@@ -210,7 +271,7 @@ async function serve(
   // Push delivery reads work through the native bindings, so its startup seed
   // and recovery keys must use the same scope.
   const nativeRepositories = nativeViewerRepositories(repositories);
-  await using anchor = await observeLoopPass("startup.recovery", () =>
+  const anchor = await observeLoopPass("startup.recovery", () =>
     connectRecovery(config.recovery, storage, clock, logger, "reconcile", {
       hubDigest,
       pushTransitionKeys: recoveryPushTransitions(
@@ -219,11 +280,17 @@ async function serve(
       ),
     }),
   );
+  await using _anchor = stopStep(track, "shutdown.close-recovery", anchor);
   const { authority } = anchor;
-  using pushStore = openOptionalPushStore(
+  const pushStore = openOptionalPushStore(
     storage.databasePath,
     storage.instance.instanceId,
     pushConfig,
+  );
+  await using _pushStore = stopStep(
+    track,
+    "shutdown.close-push-store",
+    pushStore,
   );
   await capturePushAtStartup(
     authority,
@@ -406,7 +473,7 @@ async function serve(
       inTurn,
     }),
   };
-  using stop = termination(config.shutdownMs, clock, armDeadline);
+  using stop = termination(config.shutdownMs, clock, shutdown.arm);
   const result = await startHub({
     ...server,
     relay,
@@ -449,7 +516,7 @@ async function serve(
   });
   if (!result.ok) throw Refusal.listener(result.failure);
   const hub = result.value;
-  await using _shutdown = {
+  await using _shutdown = stopStep(track, "shutdown.stop-listeners", {
     async [Symbol.asyncDispose]() {
       // Stop accepting new connections before waking held host polls so every
       // reply closes its keep-alive socket, and bound draining by the budget left.
@@ -458,9 +525,9 @@ async function serve(
       const outcome = await stopping;
       if (!outcome.ok) throw Refusal.listener(outcome.failure);
     },
-  };
+  });
   // Ends the held polls before the listeners wait for their requests.
-  using _feed = feed;
+  await using _feed = stopStep(track, "shutdown.stop-feed", feed);
   // Begins once the feed is sure to end with the Hub.
   void feed.warmUp();
   const takeOver = createTakeOver({
@@ -468,7 +535,7 @@ async function serve(
     clock,
     source: issueSource,
   });
-  await using _administration = await openAdministration(
+  const administration = await openAdministration(
     {
       databasePath: storage.databasePath,
       instanceId: storage.instance.instanceId,
@@ -498,9 +565,22 @@ async function serve(
         fields: { phase: "administration" },
       }),
   );
+  await using _administration = stopStep(
+    track,
+    "shutdown.close-administration",
+    administration,
+  );
   // Declared after the Hub, so a stop ends the reads before the storage closes.
-  await using _schedule = intake?.start();
-  await using _connectors = connectors.start();
+  await using _schedule = stopStep(
+    track,
+    "shutdown.stop-sources",
+    intake?.start(),
+  );
+  await using _connectors = stopStep(
+    track,
+    "shutdown.stop-connectors",
+    connectors.start(),
+  );
   const offering = (phase: "pickups" | "rounds" | "followups") => ({
     storage: authority,
     clock,
@@ -510,64 +590,92 @@ async function serve(
     onDefect: () =>
       logger.log({ level: "error", event: "hub.defect", fields: { phase } }),
   });
-  await using _pickups = startPickups({
-    ...offering("pickups"),
-    priorities: priorities.order,
-  });
-  await using _adoptions = startAdoptions({
-    storage: authority,
-    clock,
-    source: issueSource,
-    takeOver,
-    onAnswer: logAdoption(logger),
-    onDefect: () =>
-      logger.log({
-        level: "error",
-        event: "hub.defect",
-        fields: { phase: "adoptions" },
-      }),
-  });
-  await using _rounds = startRounds(offering("rounds"));
-  await using _followups = startFollowups(offering("followups"));
-  await using _lapses = startLapses({
-    storage: authority,
-    clock,
-    onLapse: ({ hostId, attempt, givenBack }) =>
-      logger.log({
-        level: "warn",
-        event: "hub.attempt-lapsed",
-        fields: { hostId, attempt, try: givenBack ? "given-back" : "spent" },
-      }),
-    onDefect: () =>
-      logger.log({
-        level: "error",
-        event: "hub.defect",
-        fields: { phase: "lapses" },
-      }),
-  });
-  await using _inboxUpkeep = startInboxUpkeep({
-    clock,
-    storage: authority,
-    onDefect: ({ cause }) =>
-      logger.log({
-        level: "error",
-        event: "hub.defect",
-        fields: { phase: "inbox-upkeep", ...faultFields(cause) },
-      }),
-  });
-  await using _upkeep = startMeasurementUpkeep({
-    clock,
-    storage: authority,
-    onDefect: ({ partition, cause }) =>
-      logger.log({
-        level: "error",
-        event: "hub.measurement",
-        fields: {
-          ...(partition === undefined ? {} : { family: familyOf(partition) }),
-          ...faultFields(cause),
-        },
-      }),
-  });
+  await using _pickups = stopStep(
+    track,
+    "shutdown.stop-pickups",
+    startPickups({
+      ...offering("pickups"),
+      priorities: priorities.order,
+    }),
+  );
+  await using _adoptions = stopStep(
+    track,
+    "shutdown.stop-adoptions",
+    startAdoptions({
+      storage: authority,
+      clock,
+      source: issueSource,
+      takeOver,
+      onAnswer: logAdoption(logger),
+      onDefect: () =>
+        logger.log({
+          level: "error",
+          event: "hub.defect",
+          fields: { phase: "adoptions" },
+        }),
+    }),
+  );
+  await using _rounds = stopStep(
+    track,
+    "shutdown.stop-rounds",
+    startRounds(offering("rounds")),
+  );
+  await using _followups = stopStep(
+    track,
+    "shutdown.stop-followups",
+    startFollowups(offering("followups")),
+  );
+  await using _lapses = stopStep(
+    track,
+    "shutdown.stop-lapses",
+    startLapses({
+      storage: authority,
+      clock,
+      onLapse: ({ hostId, attempt, givenBack }) =>
+        logger.log({
+          level: "warn",
+          event: "hub.attempt-lapsed",
+          fields: { hostId, attempt, try: givenBack ? "given-back" : "spent" },
+        }),
+      onDefect: () =>
+        logger.log({
+          level: "error",
+          event: "hub.defect",
+          fields: { phase: "lapses" },
+        }),
+    }),
+  );
+  await using _inboxUpkeep = stopStep(
+    track,
+    "shutdown.stop-inbox-upkeep",
+    startInboxUpkeep({
+      clock,
+      storage: authority,
+      onDefect: ({ cause }) =>
+        logger.log({
+          level: "error",
+          event: "hub.defect",
+          fields: { phase: "inbox-upkeep", ...faultFields(cause) },
+        }),
+    }),
+  );
+  await using _upkeep = stopStep(
+    track,
+    "shutdown.stop-measurement-upkeep",
+    startMeasurementUpkeep({
+      clock,
+      storage: authority,
+      onDefect: ({ partition, cause }) =>
+        logger.log({
+          level: "error",
+          event: "hub.measurement",
+          fields: {
+            ...(partition === undefined ? {} : { family: familyOf(partition) }),
+            ...faultFields(cause),
+          },
+        }),
+    }),
+  );
   pushDelivery = observeLoopPass("startup.push", () =>
     startOptionalPushDelivery({
       instanceId: storage.instance.instanceId,
@@ -591,9 +699,14 @@ async function serve(
   const delivery = pushDelivery;
   // Push disposes before the listeners; give it half of their drain share so
   // a slow send cannot spend the budget the listeners and stores still need.
-  await using _push = delivery && {
-    [Symbol.asyncDispose]: () => delivery.stop(Math.floor(stop.drainMs() / 2)),
-  };
+  await using _push = stopStep(
+    track,
+    "shutdown.stop-push",
+    delivery && {
+      [Symbol.asyncDispose]: () =>
+        delivery.stop(Math.floor(stop.drainMs() / 2)),
+    },
+  );
   for (const [listener, url] of Object.entries(hub.listeners)) {
     logger.log({
       level: "info",
@@ -608,6 +721,7 @@ async function serve(
       keyFingerprint: identity.keyFingerprint,
     }),
   );
+  shutdown.step("serving");
   await stop.requested;
 }
 
@@ -688,8 +802,12 @@ export async function run(command: "start" | "provision", args: string[]) {
         "hub.recovery-failure": FAILURE_EVENT,
       },
     });
-    using shutdownDeadline = createShutdownDeadline(config.shutdownMs);
-    await using _flush = { [Symbol.asyncDispose]: () => logger.idle() };
+    using shutdownDeadline = createShutdownDeadline(config.shutdownMs, clock);
+    await using _flush = stopStep(
+      (step) => shutdownDeadline.step(step),
+      "shutdown.flush-logger",
+      { [Symbol.asyncDispose]: () => logger.idle() },
+    );
     {
       // Flush the last storage timings before reporting a clean stop.
       using loopStalls = enableLoopStalls({
@@ -700,7 +818,7 @@ export async function run(command: "start" | "provision", args: string[]) {
             fields: { ...fields },
           }),
       });
-      await serve(config, clock, logger, shutdownDeadline.arm, loopStalls);
+      await serve(config, clock, logger, shutdownDeadline, loopStalls);
     }
     logger.log({ level: "info", event: "hub.stopped" });
   } catch (error) {
