@@ -133,6 +133,7 @@
 /protocol/rule-matchers/
 /protocol/tracker-facets/
 /search.json
+/security/
 /skills/
 /skills/accept-epic/
 /skills/accept-epic/skill/

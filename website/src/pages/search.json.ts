@@ -105,6 +105,11 @@ const PAGES: [string, string, string][] = [
     "architecture hub server session machine worker publisher viewer administrator lease claim credentials records merge request offline outage",
   ],
   [
+    "Security: what an agent can reach, and what is missing",
+    "/security/",
+    "security ciso data credentials tokens secrets isolation sandbox prompt injection hostile issue provider privacy retention audit log encryption backup single sign-on sbom vulnerability report supply chain",
+  ],
+  [
     "The line",
     "/factory/line/",
     "line execution work item pull request loop pick up build open drive repair merge follow up stations rails",

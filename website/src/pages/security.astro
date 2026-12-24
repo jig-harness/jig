@@ -1,0 +1,129 @@
+---
+// For the head of information security of a team that considers Jig: where
+// code, credentials and records go, what an agent can do after it has read
+// hostile text, then the rest of a review, each point beside what is missing.
+// The words, their sources and the day they were checked: lib/security.ts.
+import HubNote from "../components/HubNote.astro";
+import Crossings from "../components/security/Crossings.astro";
+import Hostile from "../components/security/Hostile.astro";
+import Points from "../components/security/Points.astro";
+import Walk from "../components/Walk.astro";
+import Relay from "../layouts/Relay.astro";
+import { REPO_URL } from "../lib/routes.ts";
+import { HOSTILE } from "../lib/security.ts";
+import "../styles/board.css";
+
+const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
+---
+
+<Relay title="Security" description="Where your code, credentials and records go when agents work with Jig, what an agent can reach, and what is missing.">
+  <section class="wrap band top" id="data">
+    <div class="opening">
+      <h1 class="display">Where your code goes, and <em>who holds the keys.</em></h1>
+      <p class="lede">
+        You run Jig on your own machines, in your session or with a hub, a server for the whole team. Choose code,
+        credentials or records to see where they go.
+      </p>
+    </div>
+    <Crossings />
+  </section>
+
+  <section class="wrap band" id="hostile-text">
+    <div class="head-row">
+      <h2 class="display">When an issue contains hostile instructions</h2>
+      <p>Jig does not detect them. With a hub, the agent works closed off, and that limits what it can do after it has read them.</p>
+    </div>
+    <Walk id="hostile-figure" label="What an isolated agent can do after it has read hostile text, in steps" steps={HOSTILE} beside><Hostile /></Walk>
+    <div class="session">
+      <div>
+        <h3>In your session nothing closes the agent off</h3>
+        <p>
+          It acts with your account. The permission settings of your agent tool decide what it may do without asking
+          you. If it obeys hostile text there, it can reach what you can reach.
+        </p>
+      </div>
+      <HubNote />
+    </div>
+  </section>
+
+  <section class="wrap band" id="review">
+    <div class="head-row">
+      <h2 class="display">What holds, and what is missing</h2>
+      <p>Each line links to the document with the exact rule.</p>
+    </div>
+    <Points />
+  </section>
+
+  <section class="wrap band split" id="report">
+    <div>
+      <h2 class="display">Report a flaw in private</h2>
+      <p class="lede">
+        Use the private form on GitHub and open no public issue. The maintainer and the administrators of the
+        repository read it. You get an answer within 3 working days.
+      </p>
+      <a class="go" href={`${REPO_URL}/security/advisories/new`}>Open the private form on GitHub</a>
+    </div>
+    <div>
+      <p class="label">Read the exact rules</p>
+      <ul>
+        <li><a href={source("SECURITY.md")}>Security policy</a>: how to report, and what runs with your credentials.</li>
+        <li><a href="/docs/evidence/#follow">Sources of this page</a>: the document or the code behind each statement.</li>
+        <li><a href="/factory/architecture/">Architecture</a>: what each part of the hub may do, and what happens when one fails.</li>
+        <li><a href="/adopt/mechanisms/#where-the-boundary-rests-on-instructions">Limits that rest on instructions</a>: what no program enforces in your session.</li>
+      </ul>
+    </div>
+  </section>
+</Relay>
+
+<style>
+  .top {
+    padding-top: 0;
+  }
+  .opening h1.display {
+    max-width: 22ch;
+  }
+  .head-row {
+    margin-bottom: 28px;
+  }
+  .head-row > p {
+    max-width: 52ch;
+  }
+  .session {
+    display: grid;
+    grid-template-columns: 1.1fr 1fr;
+    gap: 20px 8%;
+    align-items: start;
+    margin-top: 28px;
+  }
+  .session h3 {
+    margin: 0 0 6px;
+    font-size: 20px;
+    letter-spacing: -0.03em;
+  }
+  .session p {
+    max-width: 62ch;
+    margin: 0;
+    text-wrap: pretty;
+  }
+  .session > :global(.hub-note) {
+    margin: 0;
+  }
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
+    text-wrap: pretty;
+  }
+  .label {
+    margin: 0 0 12px;
+  }
+  @media (width <= 860px) {
+    .session {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>
