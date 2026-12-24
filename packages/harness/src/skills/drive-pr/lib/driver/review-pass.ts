@@ -89,6 +89,86 @@ async function stopOnPassListing(
   return CHECK_RUNS_UNREADABLE_EXIT;
 }
 
+/**
+ * Whether a mailbox `hold-push` refused the pass's push: finish-round.ts
+ * reports it as PUSH_HELD, and the pass command propagates exit 17 or leaves
+ * that finish record behind. A driver-enforced timeout outranks both.
+ */
+function isPushHeld(
+  timedOut: boolean,
+  kind: ReturnType<typeof passExitDisposition>["kind"],
+  finish: Report | null,
+): boolean {
+  return !timedOut && (kind === "push-held" || finish?.state === "PUSH_HELD");
+}
+
+/** Wait for the `hold-push` that refused a pass's push to clear, the same bounded wait a mailbox pause gets, then re-run the round. */
+async function waitOutPushHold(
+  context: DriveRoundContext,
+  round: number,
+): Promise<number | "continue"> {
+  const outcome = await context.mailboxCheckpoint({ gate: "hold-push" });
+  if (typeof outcome === "number") return outcome;
+  const state = outcome === "resumed" ? "resumed" : "hold already cleared";
+  console.error(
+    `pass's push on round ${round} was held by a mailbox hold-push directive; ${state} — re-running the round`,
+  );
+  return "continue";
+}
+
+type DispatchedPass = Exclude<
+  Awaited<ReturnType<typeof dispatchReviewPass>>,
+  number | "continue"
+>;
+
+/**
+ * What a pass that exited 0, or whose push was held, left running is stopped,
+ * or witnessed gone, before any verdict from its finish record releases the
+ * drive's locks or a held round runs again. `null` when nothing is scanned.
+ */
+async function stopPassTasks(
+  context: DriveRoundContext,
+  round: number,
+  baseEnv: NodeJS.ProcessEnv,
+  pass: DispatchedPass,
+  scan: boolean,
+): Promise<number | "continue" | null> {
+  if (!scan) return null;
+  return await restartAfterPendingTasks(
+    context,
+    round,
+    baseEnv,
+    pass.passHandle?.pid,
+    pass.passStartTicks,
+    pass.ancestors,
+    pass.passCgroup,
+    pass.passCgroupNamespace,
+  );
+}
+
+/**
+ * A pass that completed has acted on what it was carried. Until one does (a
+ * quota wall retried, say), every pass is told again. Whether it pushed what
+ * it inherited is not taken on its word: the next gate measures the tree
+ * again (`unpushed.ts`) and hands on any commit it left unpushed. The exit of
+ * an incomplete pass, or `null`.
+ */
+async function settleCompletedPass(
+  context: DriveRoundContext,
+): Promise<number | null> {
+  const incomplete = await incompletePassExit(context.pr);
+  if (incomplete !== null) return incomplete;
+  context.settleWorktree = false;
+  context.passNotice = "";
+  context.carriedNotice = "";
+  clearPendingVerdicts(await resolveStateDir(), context.pr);
+  context.inheritedHead = "";
+  // Edits the tree held before this pass ran are not its to hand on.
+  context.uncommittedBeforePass = context.uncommittedMeasured;
+  context.inheritsOperation = false;
+  return null;
+}
+
 export async function runReviewPassPhase(
   context: DriveRoundContext,
   apiHead: string,
@@ -117,14 +197,7 @@ export async function runReviewPassPhase(
   );
   if (typeof dispatchReviewPassResult !== "object")
     return dispatchReviewPassResult;
-  const {
-    passRes,
-    passHandle,
-    passStartTicks,
-    ancestors,
-    passCgroup,
-    passCgroupNamespace,
-  } = dispatchReviewPassResult;
+  const { passRes, passHandle } = dispatchReviewPassResult;
   const stateDir = await resolveStateDir();
   const finish = readPassFinish(
     stateDir,
@@ -133,41 +206,23 @@ export async function runReviewPassPhase(
     round,
   );
   const disposition = passExitDisposition(passRes.code);
-  // What a pass that exited 0 left running is stopped, or witnessed gone,
-  // before any verdict from its finish record releases the drive's locks.
-  const pending =
-    disposition.kind === "ok"
-      ? await restartAfterPendingTasks(
-          context,
-          round,
-          baseEnv,
-          passHandle?.pid,
-          passStartTicks,
-          ancestors,
-          passCgroup,
-          passCgroupNamespace,
-        )
-      : null;
+  const pushHeld = isPushHeld(passRes.timedOut, disposition.kind, finish);
+  const pending = await stopPassTasks(
+    context,
+    round,
+    baseEnv,
+    dispatchReviewPassResult,
+    disposition.kind === "ok" || pushHeld,
+  );
   if (typeof pending === "number") return pending;
   if (hasCheckRunsUnreadableFinish(finish, passRes.timedOut))
     return await stopOnPassListing(context, finish, round);
+  // A push refused by a mailbox `hold-push` directive is not a failed pass.
+  if (pushHeld) return await waitOutPushHold(context, round);
   if (pending !== null) return pending;
-  // A pass that completed has acted on what it was carried. Until one does (a
-  // quota wall retried, say), every pass is told again. Whether it pushed what
-  // it inherited is not taken on its word: the next gate measures the tree
-  // again (`unpushed.ts`) and hands on any commit it left unpushed.
-  if (disposition.kind === "ok") {
-    const incomplete = await incompletePassExit(context.pr);
-    if (incomplete !== null) return incomplete;
-    context.settleWorktree = false;
-    context.passNotice = "";
-    context.carriedNotice = "";
-    clearPendingVerdicts(await resolveStateDir(), context.pr);
-    context.inheritedHead = "";
-    // Edits the tree held before this pass ran are not its to hand on.
-    context.uncommittedBeforePass = context.uncommittedMeasured;
-    context.inheritsOperation = false;
-  }
+  const incomplete =
+    disposition.kind === "ok" ? await settleCompletedPass(context) : null;
+  if (incomplete !== null) return incomplete;
   // A directive sent WHILE this pass ran must still be honored before a
   // non-success terminal result for it is reported, PR_NOT_OPEN included.
   // NOT extended to the
@@ -193,7 +248,7 @@ export async function runReviewPassPhase(
     await reportPassLeftovers("What the pass left in the tree:");
     return disposition.exit;
   }
-  if (disposition.kind === "failed") {
+  if (disposition.kind === "failed" || passRes.timedOut) {
     return await handleFailedReviewPass(
       passRes,
       passDeadlineSec,
@@ -204,7 +259,7 @@ export async function runReviewPassPhase(
       preexistingSessions,
       prepared,
       preexistingSnapshot,
-      disposition,
+      { kind: "failed", exit: 1 },
     );
   }
 

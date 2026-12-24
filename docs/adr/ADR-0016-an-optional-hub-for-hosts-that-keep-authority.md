@@ -456,7 +456,7 @@ host's session is review's to hold.
 
 ## Amendments
 
-### 2026-12-23 · PostgreSQL runs the same storage operations (v1.19)
+### 2026-12-23 · PostgreSQL runs the same storage operations (v1.20)
 
 Changes [the storage rule](#a-portable-core-with-adapters) and _Share storage
 behavior across databases_ in the
@@ -528,6 +528,24 @@ grow. The added time is calculated for a round trip of 0.5 ms:
 
 **Reverses if** a team needs its database in another region, or the measured
 waits of one Hub delay its hosts' lease renewals.
+
+### 2026-12-23 · A Jira site's service account carries the dispatcher's write credential (v1.19)
+
+Touches [The rules it keeps](#the-rules-it-keeps) and replaces the Jira
+queues entry of v1.6. When the hub serves a Jira Cloud site, the site's
+administrator provisions one [service account](../../GLOSSARY.md#service-account),
+an account that belongs to no person, with a role on the served projects
+only. It carries two credentials. The hub holds the one that reads, and reads
+the served projects with it. Only the dispatcher holds the one that reads and
+writes, and writes the tracker claim, status changes, comments and follow-ups
+with it. The hub still writes nothing on the tracker, and the tracker claim
+stays the dispatcher's fence. Jira has no conditional write, so the hub's
+lease decides who may claim, and the dispatcher proves its claim from the
+issue's history. A Jira project the hub serves must be served by nothing
+else; the hub cannot enforce that, so the operator confirms it at setup. Jira
+Cloud's webhooks can be verified, so the hub may take them once it does, with
+polling kept as the sweep; that needs no change to this record.
+[design/hub-jira.md](../../design/hub-jira.md) has how it works.
 
 ### 2026-12-22 · Direct host install on one machine under proven isolation (v1.18)
 

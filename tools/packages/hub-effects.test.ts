@@ -3,10 +3,18 @@ import { copyFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { MAX_TRIES } from "../../packages/dispatcher/src/effects/ledger.ts";
-import { EnrollmentFailure } from "../../packages/protocol/src/enrollment-failure.ts";
-import { openHost } from "./hub-enrollment-fixture.ts";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "../../packages/protocol/src/enrollment-failure.ts";
+import {
+  enrollmentScratch,
+  openHost,
+  openHub,
+} from "./hub-enrollment-fixture.ts";
 import {
   attemptOnHub,
+  claimed,
   exited,
   launch,
   launched,
@@ -16,6 +24,7 @@ import {
   pullRequest,
   push,
   pushed,
+  recordProposal,
 } from "./hub-effects-fixture.ts";
 
 const applied = <Proof>(proof: Proof) => ({
@@ -24,6 +33,87 @@ const applied = <Proof>(proof: Proof) => ({
   reported: true,
 });
 const refusal = (code: string) => expect.objectContaining({ code });
+
+test("the ledger's signed write rechecks the owner lease between reservation and consumption", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  const host = openHost(scratch, hub);
+  const enrollment = await host.join();
+  const nowMs = scratch.clock.now();
+  const ttl = 1_000;
+  const leaseId = "9".repeat(32);
+  const repo = push.target.repo;
+  const grant = await hub.hub.grantOwnerLease({
+    hostId: enrollment.hostId,
+    boot: enrollment.incarnation,
+    grantRevision: enrollment.grantRevision,
+    authorityGeneration: 1,
+    id: "owner-acquire",
+    idempotencyKey: "owner-acquire",
+    repository: repo,
+    leaseId,
+    nowMs,
+    expiresAtMs: nowMs + ttl,
+  });
+  assert(grant.ok);
+  const ownerDuty = {
+    repo,
+    ownerLeaseId: leaseId,
+    ownerGeneration: grant.value.ownerGeneration,
+  };
+  const lease = await claimed(
+    hub,
+    enrollment,
+    nowMs,
+    "duty:write",
+    undefined,
+    undefined,
+    ownerDuty,
+  );
+  recordProposal(hub, lease);
+  const proof = {
+    ownerLeaseId: leaseId,
+    ownerGeneration: ownerDuty.ownerGeneration,
+  };
+  let reserved = false;
+  let refused: string | undefined;
+  let sent = false;
+  using ledger = openLedger(
+    join(scratch.directory, "host"),
+    "hub",
+    scratch.clock.now,
+    {
+      wrap: (client) => ({
+        ...client,
+        async reserve(request, signal) {
+          expect(request).toMatchObject(proof);
+          const answer = await client.reserve(request, signal);
+          reserved = true;
+          return answer;
+        },
+        async consume(request) {
+          expect(request).toMatchObject(proof);
+          scratch.advance(ttl);
+          try {
+            return await client.consume(request);
+          } catch (error) {
+            if (error instanceof HubRefusal) refused = error.code;
+            throw error;
+          }
+        },
+      }),
+    },
+  );
+  await ledger.perform(lease, push, async () => {
+    sent = true;
+    return { applied: pushed };
+  });
+  expect({ reserved, refused, sent }).toEqual({
+    reserved: true,
+    refused: "lease-expired",
+    sent: false,
+  });
+});
 
 test("one attempt launches, pushes and opens its pull request, each once", async () => {
   await using on = await attemptOnHub();

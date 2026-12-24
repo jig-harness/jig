@@ -402,6 +402,7 @@ async function dispatchMessage(
       withPlace,
       request.accountReasons === true,
       request.accountDetails === true,
+      request.accountWindowDuration === true,
     );
     const withQuestions = request.hubQuestions
       ? withAccounts
@@ -523,6 +524,7 @@ async function authenticateRequest(
     reviewerHealth: headers.get("x-jig-reviewer-health") === "1",
     accountReasons: headers.get("x-jig-account-reasons") === "1",
     accountDetails: headers.get("x-jig-account-details") === "1",
+    accountWindowDuration: headers.get("x-jig-account-window-duration") === "1",
     askMergeAgain: headers.get("x-jig-merge-ask-again") === "1",
     mergeWaitReason: headers.get("x-jig-merge-wait-reason") === "1",
     shownOccurrence: headers.get("x-jig-shown-occurrence") === "1",
