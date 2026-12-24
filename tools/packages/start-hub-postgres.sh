@@ -87,14 +87,31 @@ wait_for() {
 
 # bounded <seconds> <command...>: runs the command, stopped after <seconds>
 # (killed 5 seconds later if it ignores the stop). A stopped command exits
-# 124, 137 or 142; perl stands in where timeout(1) is missing.
+# 124 or 137. Where timeout(1) is missing, perl forks the command and sends
+# the same signals: an alarm sent to the command itself would not stop a Go
+# program such as the Docker CLI, which ignores SIGALRM.
 bounded() {
   local seconds=$1
   shift
   if command -v timeout >/dev/null; then
     timeout -k 5 "$seconds" "$@"
   else
-    perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' "$seconds" "$@"
+    perl -e '
+      my $seconds = shift;
+      my $stopped = 0;
+      defined(my $child = fork) or die "fork: $!\n";
+      unless ($child) { exec @ARGV or die "$ARGV[0]: $!\n" }
+      $SIG{ALRM} = sub {
+        $stopped = 1;
+        kill "TERM", $child;
+        $SIG{ALRM} = sub { kill "KILL", $child };
+        alarm 5;
+      };
+      alarm $seconds;
+      waitpid $child, 0;
+      exit 124 if $stopped;
+      exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+    ' "$seconds" "$@"
   fi
 }
 
@@ -109,7 +126,7 @@ pull_image() {
     bounded "$pull_seconds" docker pull "$image" >&2 || status=$?
     if [ "$status" -eq 0 ]; then return 0; fi
     case $status in
-      124 | 137 | 142) log "pull $try of $tries exited $status (timed out after ${pull_seconds}s)" ;;
+      124 | 137) log "pull $try of $tries exited $status (timed out after ${pull_seconds}s)" ;;
       *) log "pull $try of $tries exited $status" ;;
     esac
     if [ "$try" -ge "$tries" ]; then break; fi

@@ -379,7 +379,8 @@ owner is `hub_owner`.
 A registry refuses a pull now and then. When Docker does not have the image,
 the script pulls it first: at most 3 tries, 10 and then 20 seconds apart, each
 stopped after `HUB_POSTGRES_PULL_SECONDS` (whole seconds from 1 to 300,
-default 30) by `timeout`, or by `perl` where `timeout` is missing. Each failed
+default 30) by `timeout`, or by a `perl` stand-in that sends the same signals
+where `timeout` is missing. Each failed
 try is logged with its exit status, and the script exits 1 without starting
 anything when the last one fails. The containers start with `--pull=never`.
 `HUB_POSTGRES_VERSION` must be a tag, optionally pinned with

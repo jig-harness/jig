@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -519,6 +520,7 @@ const PINNED = `18-alpine@sha256:${"a".repeat(64)}`;
 function runPullScript(
   refusals: number,
   extraEnv: Record<string, string> = {},
+  withoutTimeout = false,
 ) {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-postgres-pull-"));
   try {
@@ -526,6 +528,14 @@ function runPullScript(
     const calls = join(dir, "calls");
     mkdirSync(bin);
     writeFileSync(calls, "");
+    // A PATH with only the tools the script and its stubs need, and no
+    // timeout(1), as on a host without GNU coreutils.
+    const tools = join(dir, "tools");
+    mkdirSync(tools);
+    for (const tool of ["bash", "grep", "perl"]) {
+      const found = Bun.which(tool);
+      if (found) symlinkSync(found, join(tools, tool));
+    }
     writeFileSync(
       join(bin, "sleep"),
       `#!/usr/bin/env bash\necho "sleep $*" >> "$STUB_CALLS"\n`,
@@ -543,6 +553,7 @@ case "$1" in
     [ "$2" = 'postgres:${PINNED}' ] || exit 2
     n=$(grep -c '^docker pull' "$STUB_CALLS")
     if [ "$n" -le "$STUB_REFUSALS" ]; then
+      if [ "\${STUB_PULL_HANG:-}" = ignore-alarm ]; then trap '' ALRM; fi
       if [ -n "\${STUB_PULL_HANG:-}" ]; then exec /bin/sleep 30; fi
       echo 'Error response from daemon: Head: failed to fetch oauth token: 403 Forbidden' >&2
       exit 1
@@ -561,7 +572,7 @@ esac
       ["bash", join(ROOT, "tools/packages/start-hub-postgres.sh")],
       {
         env: {
-          PATH: `${bin}:${process.env.PATH}`,
+          PATH: `${bin}:${withoutTimeout ? tools : process.env.PATH}`,
           STUB_CALLS: calls,
           STUB_REFUSALS: String(refusals),
           HUB_POSTGRES_DEADLINE_SECONDS: "1",
@@ -647,14 +658,33 @@ posixOnly(
     expectSpawnExit(result, 1, "start-hub-postgres.sh");
     for (const n of [1, 2, 3])
       expect(result.stderr).toMatch(
-        new RegExp(
-          `pull ${n} of 3 exited (124|137|142) \\(timed out after 1s\\)`,
-        ),
+        new RegExp(`pull ${n} of 3 exited (124|137) \\(timed out after 1s\\)`),
       );
     expect(verbs(result.calls).filter((c) => c === "docker pull")).toHaveLength(
       3,
     );
     // Three bounded tries, not three 30-second hangs.
+    expect(performance.now() - started).toBeLessThan(20_000);
+  },
+  30_000,
+);
+
+// The Docker CLI ignores SIGALRM, so the fallback must stop the command with
+// the signals timeout(1) sends, not an alarm of the command's own.
+posixOnly(
+  "the PostgreSQL setup bounds each pull try without timeout(1)",
+  () => {
+    const started = performance.now();
+    const result = runPullScript(
+      3,
+      { STUB_PULL_HANG: "ignore-alarm", HUB_POSTGRES_PULL_SECONDS: "1" },
+      true,
+    );
+    expectSpawnExit(result, 1, "start-hub-postgres.sh");
+    for (const n of [1, 2, 3])
+      expect(result.stderr).toContain(
+        `pull ${n} of 3 exited 124 (timed out after 1s)`,
+      );
     expect(performance.now() - started).toBeLessThan(20_000);
   },
   30_000,
