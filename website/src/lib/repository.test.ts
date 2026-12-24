@@ -5,8 +5,10 @@ import { dirname, join } from "node:path";
 import { git } from "../../../tools/plugin/artifact.ts";
 import {
   fileOf,
+  type Installable,
   installableAt,
   linkLands,
+  OLDEST,
   pathOf,
   type Repository,
   refOf,
@@ -33,18 +35,12 @@ const commit = (message: string): void => {
   ]);
 };
 
-/** v1.0.0 lacks a document, v1.1.0 is whole, and main is ahead of both. */
+/** v1.1.0 is released, v0.1.0 is older than the site supports, and main is ahead. */
 function repository(): void {
   mkdirSync(root);
   git(root, ["init", "-q", "-b", "main"]);
   write({
     "plugin/README.md": "# Plugin\n\n## Install\n\n## Only released\n",
-    "plugin/CONFIGURATION.md": "# C\n",
-    "plugin/EXTENDING.md": "# E\n",
-    "plugin/protocol/README.md": "# P\n",
-    "plugin/protocol/data/a.json": "{}\n",
-    "plugin/skills/audit/criteria/M0.yaml": "a: 1\n",
-    "plugin/skills/audit/profiles.yaml": "a: 1\n",
     "modules/README.md": "# M\n",
     "profiles/README.md": "# P\n",
     "plugin/shared/x.ts": "export {};\n",
@@ -52,9 +48,7 @@ function repository(): void {
       '# G\n\n## Terms\n\n- **Drift** — old.\n- **Gone** — old.\n\n```html\n<a id="example"></a>\n```\n',
   });
   commit("one");
-  git(root, ["update-ref", "refs/tags/v1.0.0", "HEAD"]);
-  write({ "plugin/MECHANISMS.md": "# M\n" });
-  commit("two");
+  git(root, ["update-ref", "refs/tags/v0.1.0", "HEAD"]);
   git(root, ["update-ref", "refs/tags/v1.1.0", "HEAD"]);
   rmSync(join(root, "plugin/shared"), { recursive: true });
   write({
@@ -63,7 +57,7 @@ function repository(): void {
     "plugin/README.md": "# Plugin\n\n## Install\n\n## Only on main\n",
     "plugin/skills/new/SKILL.md": "# New\n",
   });
-  commit("three");
+  commit("two");
 }
 repository();
 
@@ -80,43 +74,59 @@ const carry = (
   git(root, ["update-ref", "refs/remotes/origin/stable", written.trim()]);
 };
 
+const at = (asked: string): Installable | undefined =>
+  installableAt(root, cache, asked);
+
+test("a build that is asked for no version reads the checkout, wherever stable stands", () => {
+  carry("0.1.0");
+  for (const asked of [undefined, ""]) {
+    const installable = installableAt(root, cache, asked);
+    expect(installable).toBeUndefined();
+    const repo: Repository = { root, installable };
+    expect(fileOf(repo, "plugin/README.md")).toBe(
+      join(root, "plugin/README.md"),
+    );
+    expect(refOf(repo, "plugin/README.md")).toBe("main");
+  }
+  git(root, ["update-ref", "-d", "refs/remotes/origin/stable"]);
+});
+
 test("says what to fetch when the clone has no stable branch or no tag", () => {
-  expect(() => installableAt(root, cache, undefined)).toThrow(
+  expect(() => at("stable")).toThrow(
     "git fetch origin '+refs/heads/stable:refs/remotes/origin/stable' --tags",
   );
-  expect(() => installableAt(root, cache, "v9.9.9")).toThrow(
-    "git fetch origin tag v9.9.9",
-  );
+  expect(() => at("v9.9.9")).toThrow("git fetch origin tag v9.9.9");
+  expect(() => at("oldest")).toThrow(`git fetch origin tag v${OLDEST}`);
 });
 
 test("reads the version stable carries, or the one asked for", () => {
   carry("1.1.0");
-  const installable = installableAt(root, cache, undefined);
+  const installable = at("stable");
   expect(installable).toMatchObject({ version: "1.1.0", tag: "v1.1.0" });
-  expect(installableAt(root, cache, "1.1.0")).toEqual(installable);
+  expect(at("1.1.0")).toEqual(installable);
 });
 
 test("refuses a tag stable was not built from, and a name that is no version", () => {
   carry("1.1.0", "a".repeat(40));
-  expect(() => installableAt(root, cache, undefined)).toThrow(
-    "git fetch --force origin tag v1.1.0",
-  );
+  expect(() => at("stable")).toThrow("git fetch --force origin tag v1.1.0");
   carry("1.1.0");
-  expect(() => installableAt(root, cache, "v1.1.0~1")).toThrow(
-    "is not a version such as v1.2.3",
+  expect(() => at("v1.1.0~1")).toThrow(
+    "is not stable, oldest or a version such as v1.2.3",
   );
 });
 
-test("refuses a version without a document a page is made from, by name", () => {
-  expect(() => installableAt(root, cache, "v1.0.0")).toThrow(
-    "The site cannot describe v1.0.0: that version has no plugin/MECHANISMS.md.",
-  );
+test("refuses a version older than the site supports, on stable or by name", () => {
+  carry("0.1.0");
+  for (const asked of ["stable", "v0.1.0"])
+    expect(() => at(asked)).toThrow(
+      `The site cannot describe v0.1.0: the oldest version it supports is v${OLDEST}`,
+    );
 });
 
 test("reads what a version ships from the version, and the rest from the checkout", () => {
   const repo: Repository = {
     root,
-    installable: installableAt(root, cache, "v1.1.0"),
+    installable: at("v1.1.0"),
   };
   const guide = fileOf(repo, "plugin/README.md");
   expect(guide).toStartWith(cache);
@@ -129,35 +139,35 @@ test("reads what a version ships from the version, and the rest from the checkou
 test("a link into the other version opens the site's page only where that has the target", () => {
   const repo: Repository = {
     root,
-    installable: installableAt(root, cache, "v1.1.0"),
+    installable: at("v1.1.0"),
   };
   const lands = linkLands(repo);
-  const at = (href: string, from: string) =>
+  const land = (href: string, from: string) =>
     resolveHref(href, from, { ref: refOf(repo, from), lands });
   const github = "https://github.com/jig-harness/jig/blob";
-  expect(at("plugin/README.md#install", "FACTORY.md")).toBe(
+  expect(land("plugin/README.md#install", "FACTORY.md")).toBe(
     "/adopt/plugin/#install",
   );
-  expect(at("plugin/README.md#only-on-main", "FACTORY.md")).toBe(
+  expect(land("plugin/README.md#only-on-main", "FACTORY.md")).toBe(
     `${github}/main/plugin/README.md#only-on-main`,
   );
-  expect(at("plugin/skills/new/SKILL.md", "FACTORY.md")).toBe(
+  expect(land("plugin/skills/new/SKILL.md", "FACTORY.md")).toBe(
     `${github}/main/plugin/skills/new/SKILL.md`,
   );
-  expect(at("../GLOSSARY.md#drift", "plugin/README.md")).toBe(
+  expect(land("../GLOSSARY.md#drift", "plugin/README.md")).toBe(
     "/glossary/#drift",
   );
-  expect(at("../GLOSSARY.md#gone", "plugin/README.md")).toBe(
+  expect(land("../GLOSSARY.md#gone", "plugin/README.md")).toBe(
     `${github}/v1.1.0/GLOSSARY.md#gone`,
   );
   // An id in an example is not a place on the page.
-  expect(at("../GLOSSARY.md#example", "plugin/README.md")).toBe(
+  expect(land("../GLOSSARY.md#example", "plugin/README.md")).toBe(
     `${github}/v1.1.0/GLOSSARY.md#example`,
   );
-  expect(at("shared/x.ts", "plugin/README.md")).toBe(
+  expect(land("shared/x.ts", "plugin/README.md")).toBe(
     `${github}/v1.1.0/plugin/shared/x.ts`,
   );
-  expect(at(`${github}/main/plugin/README.md#install`, "FACTORY.md")).toBe(
+  expect(land(`${github}/main/plugin/README.md#install`, "FACTORY.md")).toBe(
     "/adopt/plugin/#install",
   );
 });

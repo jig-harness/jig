@@ -92,16 +92,18 @@ async function main(): Promise<number> {
     );
     return 2;
   }
-  const { tag, root } = installableAt(
+  const version = installableAt(
     fileURLToPath(new URL("../..", import.meta.url)),
     fileURLToPath(
       new URL("../node_modules/.cache/jig-installable", import.meta.url),
     ),
     process.env[VERSION_VARIABLE],
   );
-  const absent = addresses.filter((address) => notShipped(address, root));
-  if (absent.length > 0)
-    console.log(`check-addresses: not in ${tag}: ${absent.join(" ")}`);
+  const absent = version
+    ? addresses.filter((address) => notShipped(address, version.root))
+    : [];
+  if (version && absent.length > 0)
+    console.log(`check-addresses: not in ${version.tag}: ${absent.join(" ")}`);
   const shown = addresses.filter((address) => !absent.includes(address));
   const gone = await missingAddresses(shown, dist);
   if (gone.length > 0) {

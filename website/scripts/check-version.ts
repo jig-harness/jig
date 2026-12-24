@@ -1,8 +1,9 @@
 // Checks that the pages about installing and using Jig describe the version
 // the site's install command gives, not the one in development: none of them
 // may name the standalone harness, or a command only it has, while the
-// installable version's plugin does not start one. Exit 1 lists the pages that
-// do; exit 2 when there is no build, or no such page in it.
+// installable version's plugin does not start one. A build that describes the
+// checkout has no such version and passes. Exit 1 lists the pages that ask for
+// it; exit 2 when there is no build, or no such page in it.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -70,11 +71,16 @@ function main(): number {
     console.error("check-version: no build in website/dist");
     return 2;
   }
-  const { tag, root } = installableAt(
+  const version = installableAt(
     join(website, ".."),
     join(website, "node_modules/.cache/jig-installable"),
     process.env[VERSION_VARIABLE],
   );
+  if (!version) {
+    console.log("check-version: the user's pages describe the checkout");
+    return 0;
+  }
+  const { tag, root } = version;
   const ahead = existsSync(join(root, LAUNCHER)) ? [] : pagesAhead(pages);
   if (ahead.length > 0) {
     console.error(

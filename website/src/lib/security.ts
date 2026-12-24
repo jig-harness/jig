@@ -94,7 +94,7 @@ const PLUGIN_GUIDE = "plugin/README.md";
 
 /** The released plugin, whose source and documents the sentences about
     installing were read from. Main is ahead of it under the same number. */
-const RELEASED = "v0.442.6";
+export const RELEASED = "v0.442.6";
 
 /** What the released plugin does on a developer's machine. */
 export const INSTALLING: readonly Point[] = [
@@ -199,6 +199,7 @@ export const POINTS: readonly Point[] = [
     link: {
       label: "What you accept when you lift it",
       href: `${CONFIGURATION}#a-hosts-opt-in-to-bypass`,
+      at: RELEASED,
     },
   },
   {

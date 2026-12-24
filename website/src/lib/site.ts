@@ -4,7 +4,6 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Defect } from "../../../plugin/shared/outcome.ts";
 import { fileOf, refOf, type Repository } from "./repository.ts";
 import { REPO_URL } from "./routes.ts";
 
@@ -14,7 +13,7 @@ export const repoRoot: string = import.meta.env.JIG_REPO_ROOT;
 /** The repository in the versions the site shows (repository.ts). */
 export const repository: Repository = {
   root: repoRoot,
-  installable: import.meta.env.JIG_INSTALLABLE,
+  installable: import.meta.env.JIG_INSTALLABLE ?? undefined,
 };
 
 /**
@@ -39,16 +38,26 @@ export const sourceHref = (path: string): string =>
 export const versionOf = (path: string): string | undefined =>
   refOf(repository, path) === "main" ? undefined : installable().version;
 
+/** The version in the checkout's plugin manifest. */
+function checkoutVersion(): string {
+  const manifest: unknown = JSON.parse(
+    read("plugin/.claude-plugin/plugin.json"),
+  );
+  return typeof manifest === "object" &&
+    manifest !== null &&
+    "version" in manifest
+    ? String(manifest.version)
+    : "";
+}
+
 export interface Release {
   version: string;
   date: string;
 }
 
-/** The version the site's install commands give, and the date it was released. */
+/** The version the pages describe, and the date it was released: the checkout's own when a build is asked for none. */
 export function installable(): Release {
-  const { version } = repository.installable ?? {};
-  if (!version)
-    throw new Defect("astro.config.ts gave the site no installable version");
+  const version = repository.installable?.version ?? checkoutVersion();
   const heading = new RegExp(
     `^## \\[${version.replace(/\./g, "\\.")}\\] - (\\d{4}-\\d{2}-\\d{2})`,
     "m",

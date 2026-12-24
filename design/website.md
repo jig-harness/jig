@@ -49,7 +49,7 @@ carries the hub's status:
 > The hub runs Jig's own development and has no public release. The version
 > you can install, v0.442.6, runs Jig in your session.
 
-The build reads the version in that sentence from the `stable` channel
+The published build reads the version in that sentence from the `stable` channel
 ([one source, in two versions](#one-source-the-repositorys-documents)); nobody
 types it into a page. The status stands once on a page, in ordinary text.
 Another section that shows something of the hub says in its own words that
@@ -247,14 +247,13 @@ nothing the site states is typed twice. Those documents are therefore the
 site's copy, and are written for its readers rather than for Jig's
 maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions-mandatory)).
 
-The files are read in two versions, chosen in one place
+The published site reads the files in two versions, chosen in one place
 (`website/src/lib/repository.ts`):
 
 - `plugin/`, `modules/` and `profiles/`, which people install or adopt by
   version, come from the tag that `stable` carries, since the README's install
   commands follow that channel. Their pages name the version and link to its
-  release notes. `JIG_SITE_VERSION=v0.442.6` builds the site for another tag,
-  to see it as it will be after a promotion.
+  release notes.
 - Every other file comes from the commit being built: it describes Jig's
   development, the hub or the site. The agent prompt on `/adopt/` is one of
   these, because it runs before anything is installed.
@@ -263,12 +262,25 @@ The files are read in two versions, chosen in one place
   written against. A skill that only `main` has also opens there.
 - `scripts/check-version.ts` fails the build when a page for users asks for the
   standalone harness and the installable version does not have it.
-- The build refuses a version that lacks a document a fixed page is made from,
-  and names the document. Until `stable` carries a later version, nothing
-  deploys and the published site stays as it is.
+
+`JIG_SITE_VERSION` says which version a build describes:
+
+| Value | The three folders come from | Used by |
+|-------|-----------------------------|---------|
+| unset | the commit being built | the gates of every pull request that reaches the site, and `bun run dev` |
+| `oldest` | the oldest version the site supports, `OLDEST` in `repository.ts` | the gates of a pull request that changes the site's own code |
+| `stable` | the version `stable` carries | the deployment |
+| `v0.442.6` | that tag | a person, to see the site as it will be after a promotion |
+
+So no pull request fails because of what `stable` carries, and a broken link or
+heading in a plugin document shows in the pull request that writes it. A build
+refuses a version older than `OLDEST`. When `stable` carries one, or a check of
+the build fails, nothing deploys and the published site stays as it is.
 
 A parser reads both `main` and the installable version, so a pull request that
 changes a document's shape keeps the parser able to read the released one.
+Raise `OLDEST` when that is no longer worth it and `stable` carries a later
+version.
 
 - **Parsers** in `website/src/lib/data/` read each kind of document into the
   parts its page lays out: a module README into its problem, invariant,

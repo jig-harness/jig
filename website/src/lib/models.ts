@@ -5,6 +5,7 @@
  */
 import type { Evidence, Step } from "./architecture.ts";
 import type { Sign } from "./scene.ts";
+import { RELEASED } from "./security.ts";
 
 /** An account that runs out, and a change that keeps coming back. */
 export const ACCOUNT_STEPS: readonly Step[] = [
@@ -158,17 +159,20 @@ export const EVIDENCE: Readonly<Record<string, readonly Evidence[]>> = {
     {
       says: "Without a repository's own section the rules are only shown",
       file: SETTINGS,
+      at: RELEASED,
       holds: "do-item derives and prints each route and applies none",
     },
     {
       says: "In a session the agent keeps its model",
       file: "plugin/skills/do-item/README.md",
+      at: RELEASED,
       holds:
         "the route is reported and the implementer runs on the model it ran on before",
     },
     {
       says: "The smallest models build nothing",
       file: SETTINGS,
+      at: RELEASED,
       holds: "any tier mapped to a Scout model (`haiku`, `luna`)",
     },
     {
@@ -215,11 +219,13 @@ export const EVIDENCE: Readonly<Record<string, readonly Evidence[]>> = {
     {
       says: "Eight rounds in a session",
       file: SETTINGS,
+      at: RELEASED,
       holds: "| `drive.max_total_rounds` | whole number from 1 to 50 | `8` |",
     },
     {
       says: "No limit in hours unless set",
       file: SETTINGS,
+      at: RELEASED,
       holds:
         "| `drive.max_wall_clock_hours` | number of hours, at least `0.1` | No cap |",
     },
@@ -241,26 +247,31 @@ export const EVIDENCE: Readonly<Record<string, readonly Evidence[]>> = {
     {
       says: "Nothing changes without a person",
       file: REVIEW,
+      at: RELEASED,
       holds: "**Change nothing without approval.**",
     },
     {
       says: "Alone, the agent stops at the proposals",
       file: REVIEW,
+      at: RELEASED,
       holds: "In an unattended session, stop here and report the proposals.",
     },
     {
       says: "A check rather than an instruction",
       file: REVIEW,
+      at: RELEASED,
       holds: "over another instruction when the class recurred",
     },
     {
       says: "The old code has to show the mistake",
       file: "modules/M8-learning-loop/README.md",
+      at: RELEASED,
       holds: "pinning the commit *before* the fix",
     },
     {
       says: "A removed check keeps its reason",
       file: "modules/M1-gates-enforcement-ladder/check-review.md",
+      at: RELEASED,
       holds: "the coverage lost and the condition for restoring it",
     },
   ],

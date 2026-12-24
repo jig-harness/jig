@@ -3,7 +3,9 @@
 # minute and a deploy that changes nothing is harmless. The Worker serves
 # only its custom domain (website/worker/index.ts). The pages about installing
 # and using Jig describe the version `stable` carries, so a finished `channels`
-# run, which is a promotion or a rollback, deploys too. The push to `stable`
+# run, which is a promotion or a rollback, deploys too. When that version is
+# older than the site supports, or a check of the build fails, nothing deploys
+# and the published site stays as it is. The push to `stable`
 # cannot start this workflow itself: GitHub reads workflows from the pushed
 # commit, and that branch holds the plugin alone. Needs the
 # CLOUDFLARE_API_TOKEN secret of the `website` environment, a token limited
@@ -66,8 +68,10 @@ jobs:
       - name: Install the website's locked dependencies, scripts off
         working-directory: website
         run: bun install --frozen-lockfile --ignore-scripts
-      - name: Build the site and check its links
+      - name: Build the site for the version on stable and check it
         working-directory: website
+        env:
+          JIG_SITE_VERSION: stable
         run: bun run build
       - name: Deploy to Cloudflare
         working-directory: website

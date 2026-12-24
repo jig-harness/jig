@@ -1,9 +1,11 @@
 /**
- * The repository as the site reads it, in two versions. What a person installs
- * or adopts by version (`plugin/`, `modules/`, `profiles/`) is read as the
- * version the site's install command gives, from the tag that the `stable`
- * channel carries. Every other file is read from the checkout being built,
- * since it describes Jig's development, the hub or the site itself.
+ * The repository as the site reads it. A plain build reads every file from the
+ * checkout, so a pull request's checks never depend on what is released. The
+ * published site reads what a person installs or adopts by version
+ * (`plugin/`, `modules/`, `profiles/`) from the tag that the `stable` channel
+ * carries, the version its install command gives. Every other file is the
+ * checkout's there too, since it describes Jig's development, the hub or the
+ * site itself.
  */
 import {
   existsSync,
@@ -20,7 +22,7 @@ import {
   git,
   runChecked,
 } from "../../../tools/plugin/artifact.ts";
-import { readChannel } from "../../../tools/plugin/channel.ts";
+import { compareVersions, readChannel } from "../../../tools/plugin/channel.ts";
 import { parseGlossary } from "./glossary.ts";
 import { anchorsOf } from "./source.ts";
 
@@ -30,25 +32,23 @@ const VERSIONED = ["plugin", "modules", "profiles"] as const;
 /** The channel the README's install commands name. */
 const CHANNEL_REF = "refs/remotes/origin/stable";
 
-/** Names another tag to build the site for, `v0.442.6`. */
+/**
+ * Says which version a build describes: `stable` for the one the channel
+ * carries, `oldest` for OLDEST, or a tag such as `v1.2.3`. Unset, it is the
+ * checkout.
+ */
 export const VERSION_VARIABLE = "JIG_SITE_VERSION";
+
+/**
+ * The oldest version the site can describe. The gates build the site for it
+ * when a change touches the site, and a deployment refuses an older one.
+ * Raise it when a page or a parser stops fitting that version, once `stable`
+ * carries a later one.
+ */
+export const OLDEST = "0.442.6";
 
 /** How long unpacking a version may take. */
 const UNPACK_TIMEOUT_MS = 60_000;
-
-/** What the site's fixed pages and the audit's levels are made from. */
-const NEEDED = [
-  "plugin/README.md",
-  "plugin/CONFIGURATION.md",
-  "plugin/EXTENDING.md",
-  "plugin/MECHANISMS.md",
-  "plugin/protocol/README.md",
-  "plugin/protocol/data",
-  "plugin/skills/audit/criteria",
-  "plugin/skills/audit/profiles.yaml",
-  "modules/README.md",
-  "profiles/README.md",
-];
 
 /** The version a reader can install, and its files. */
 export interface Installable {
@@ -119,22 +119,20 @@ export function linkLands(repo: Repository) {
   };
 }
 
-/** The tag to build for: the one asked for, else the one `stable` carries, with the commit it was built from. */
-function wanted(
-  root: string,
-  asked: string | undefined,
-): { tag: string; source?: string } {
-  if (asked) {
-    if (/^v?\d+\.\d+\.\d+$/.test(asked))
-      return { tag: `v${asked.replace(/^v/, "")}` };
+/** The tag a build is asked for; for `stable`, with the commit the channel was built from. */
+function wanted(root: string, asked: string): { tag: string; source?: string } {
+  if (asked === "oldest") return { tag: `v${OLDEST}` };
+  if (asked === "stable") {
+    const carried = readChannel(root, CHANNEL_REF).history[0];
+    if (carried) return { tag: `v${carried.version}`, source: carried.source };
     throw new ChannelError(
-      `${VERSION_VARIABLE} is '${asked}', which is not a version such as v1.2.3`,
+      `This clone has no ${CHANNEL_REF} to say which version stable carries. Run: git fetch origin '+refs/heads/stable:${CHANNEL_REF}' --tags`,
     );
   }
-  const carried = readChannel(root, CHANNEL_REF).history[0];
-  if (carried) return { tag: `v${carried.version}`, source: carried.source };
+  if (/^v?\d+\.\d+\.\d+$/.test(asked))
+    return { tag: `v${asked.replace(/^v/, "")}` };
   throw new ChannelError(
-    `The site describes the version people can install, and this clone has no ${CHANNEL_REF} to say which that is. Run: git fetch origin '+refs/heads/stable:${CHANNEL_REF}' --tags. Or name a tag in ${VERSION_VARIABLE}.`,
+    `${VERSION_VARIABLE} is '${asked}', which is not stable, oldest or a version such as v1.2.3`,
   );
 }
 
@@ -183,25 +181,26 @@ function unpack(root: string, commit: string, cache: string): string {
 }
 
 /**
- * The installable version's files, unpacked from its tag below `cache`. A
- * version from before the site's fixed pages had their documents is refused.
+ * The files of the version a build is asked to describe, unpacked from its
+ * tag below `cache`; nothing when it is asked for none and describes the
+ * checkout. A version before OLDEST is refused.
  */
 export function installableAt(
   root: string,
   cache: string,
   asked: string | undefined,
-): Installable {
+): Installable | undefined {
+  if (!asked) return undefined;
   const { tag, source } = wanted(root, asked);
+  const version = tag.slice(1);
+  if (compareVersions(version, OLDEST) < 0)
+    throw new ChannelError(
+      `The site cannot describe ${tag}: the oldest version it supports is v${OLDEST} (OLDEST in website/src/lib/repository.ts). Nothing is published until stable carries that version or a later one.`,
+    );
   const commit = commitOf(root, tag);
   if (source && source !== commit)
     throw new ChannelError(
       `stable was built from ${source}, and ${tag} in this clone is ${commit}. Run: git fetch --force origin tag ${tag}`,
     );
-  const folder = unpack(root, commit, cache);
-  const missing = NEEDED.filter((path) => !existsSync(join(folder, path)));
-  if (missing.length > 0)
-    throw new ChannelError(
-      `The site cannot describe ${tag}: that version has no ${missing.join(", ")}. Promote a later version to stable, or name one in ${VERSION_VARIABLE}.`,
-    );
-  return { version: tag.slice(1), tag, root: folder };
+  return { version, tag, root: unpack(root, commit, cache) };
 }

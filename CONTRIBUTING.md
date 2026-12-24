@@ -1240,6 +1240,14 @@ A release goes like this:
    `-f across-breaking=true`, which applies to a rollback only. One `stable` request runs at a time; a second
    one made while another waits replaces it.
 
+   Either run also publishes jig-harness.dev again, whose pages about
+   installing and using Jig describe the version `stable` carries. When that
+   version is older than the site supports (`OLDEST` in
+   `website/src/lib/repository.ts`) or a check of the build fails, the website
+   run fails and the site stays as it was, also for later pushes to `main`,
+   until `stable` carries a version it can describe. To see it beforehand, run
+   `JIG_SITE_VERSION=v0.62.0 bun run build` in `website/`.
+
 The workflows push, tag and move the channels as the `jig-release` GitHub
 App, the one actor `main`'s ruleset lets past its pull-request and check
 rules, and the one the channels' ruleset lets create or update `latest` and

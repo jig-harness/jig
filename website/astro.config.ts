@@ -24,7 +24,7 @@ export default defineConfig({
   vite: {
     define: {
       "import.meta.env.JIG_REPO_ROOT": JSON.stringify(repoRoot),
-      "import.meta.env.JIG_INSTALLABLE": JSON.stringify(installable),
+      "import.meta.env.JIG_INSTALLABLE": JSON.stringify(installable ?? null),
     },
     // No script or picture is written into a page, so the content security
     // policy can name the few that are (worker/headers.ts).

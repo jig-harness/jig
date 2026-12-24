@@ -46,8 +46,12 @@ test("a table of three columns names each cell's column, a narrower one does not
   const html = await render(
     "| Key | Run by | Meaning |\n| --- | --- | --- |\n| a | b | c |\n\n| Key | Meaning |\n| --- | --- |\n| d | e |\n",
   );
-  expect(html).toMatch(/<div class="table-wrap rows">\s*<table role="table">/);
+  expect(html).toMatch(
+    /<div class="table-wrap rows" role="group" tabindex="0" aria-label="Table: Key, Run by, Meaning">\s*<table role="table">/,
+  );
   expect(html).toContain('<td role="cell" data-label="Run by">b</td>');
-  expect(html).toMatch(/<div class="table-wrap">\s*<table>/);
+  expect(html).toMatch(
+    /<div class="table-wrap" role="group" tabindex="0" aria-label="Table: Key, Meaning">\s*<table>/,
+  );
   expect(html).toContain("<td>e</td>");
 });
