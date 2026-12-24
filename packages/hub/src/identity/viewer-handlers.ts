@@ -80,7 +80,10 @@ export function viewerHandlers(
       serverTimeMs: now(),
       ...(csrfToken ? { csrfToken } : {}),
       ...workAccounts(access, request.workIdentity),
-      ...(request.activeWork && access.audience === "browser"
+      // The repositories this viewer may see, for a page that shows its
+      // active work or a command line that asks where it can start work.
+      ...(request.activeWork &&
+      (access.audience === "browser" || access.audience === "cli")
         ? { repositories: access.repositories }
         : {}),
       ...(githubPickupLabel &&

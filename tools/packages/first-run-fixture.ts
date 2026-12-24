@@ -8,11 +8,17 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import type { Runner } from "../../packages/dispatcher/src/host/config.ts";
+import {
+  attemptsDir,
+  readAttempt,
+} from "../../packages/harness/src/attempts.ts";
+import { VERDICT } from "../../packages/harness/src/isolation.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { openForge } from "./first-run-forge.ts";
@@ -416,6 +422,21 @@ globalThis.setTimeout = Object.assign(
     forge,
     proposals,
     events,
+    /** What the harness itself says of its launches: the record of each attempt
+     * under way, and what every isolation check so far found. */
+    launches: () => {
+      const dir = attemptsDir(home.recordFile);
+      return {
+        underWay: readdirSync(dir).flatMap((name) => {
+          const read = readAttempt(join(dir, name));
+          assert(read.ok, "the launch record can be read");
+          return read.value ?? [];
+        }),
+        verdicts: readFileSync(at("dispatcher.err"), "utf8")
+          .split("\n")
+          .filter((line) => VERDICT.test(line)),
+      };
+    },
     control,
     startUnit,
     sources: sourcesConfig(cwd, apis.registry),

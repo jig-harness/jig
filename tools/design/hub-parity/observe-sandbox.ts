@@ -1,11 +1,12 @@
 /**
  * The program the release capture runs inside the confinement
  * (tools/design/hub-parity/capture.ts): it runs each installed `jig`
- * invocation the capture asks for, with an empty home, the fixed clock, no
- * standard input, only a minimal PATH and a time limit per command, and
- * prints every exit status and output as one JSON document.
+ * invocation the capture asks for, with an emptied scratch area and fresh home
+ * and work directories for each invocation, the fixed clock, no standard
+ * input, only a minimal PATH and a time limit per command, and prints every
+ * exit status and output as one JSON document.
  */
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 /** The confined observations received no usable request. */
@@ -19,6 +20,8 @@ export interface SandboxRequest {
   preload: string;
   clock: string;
   timeoutMs: number;
+  /** The writable area, emptied before each invocation; home and cwd lie in it. */
+  scratch: string;
   cwd: string;
   home: string;
   commands: string[][];
@@ -35,6 +38,7 @@ const STRING_FIELDS = [
   "bunfig",
   "preload",
   "clock",
+  "scratch",
   "cwd",
   "home",
 ] as const;
@@ -69,11 +73,24 @@ function isSandboxRequest(value: unknown): value is SandboxRequest {
   );
 }
 
-function run(request: SandboxRequest): SandboxResult[] {
+/**
+ * Empty the whole writable scratch area, then give one invocation fresh home
+ * and work directories in it, so no probe's writes anywhere in the area reach
+ * another.
+ */
+export function resetScratch(
+  request: Pick<SandboxRequest, "scratch" | "home" | "cwd">,
+): void {
+  for (const entry of readdirSync(request.scratch))
+    rmSync(join(request.scratch, entry), { recursive: true, force: true });
   mkdirSync(join(request.home, ".config"), { recursive: true });
   mkdirSync(join(request.home, ".local", "state"), { recursive: true });
   mkdirSync(request.cwd, { recursive: true });
+}
+
+function run(request: SandboxRequest): SandboxResult[] {
   return request.commands.map((args) => {
+    resetScratch(request);
     const result = Bun.spawnSync(
       [
         "/runtime/bun",
