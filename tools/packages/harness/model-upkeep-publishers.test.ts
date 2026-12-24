@@ -122,3 +122,60 @@ test("an unrecognized page or an oversized response cannot become a fresh list",
     });
   }
 });
+
+test("a recognized empty lifecycle table can replace the last dated notice", async () => {
+  const prior = await isolatedPublisher(
+    openai,
+    "2026-12-24",
+    undefined,
+    (async () => new Response(content)) as unknown as typeof fetch,
+  );
+  const emptyTable = content.split("\n").slice(0, 3).join("\n");
+  const next = await isolatedPublisher(
+    openai,
+    "2026-12-25",
+    prior,
+    (async () => new Response(emptyTable)) as unknown as typeof fetch,
+  );
+  expect(next.observation).toMatchObject({
+    status: "fresh",
+    observedOn: "2026-12-25",
+    models: [],
+  });
+});
+
+test("Gemini can state an exact date alongside provisional dates", () => {
+  const gemini = source("gemini-api", "lifecycle");
+  const page = [
+    "> The **shutdown dates listed in the table indicate the *earliest possible\n> dates***.",
+    "<table><tr><th>Model</th><th>Shutdown date</th></tr>",
+    "<tr><td>`gemini-fixture-1`</td><td>January 10, 2027</td></tr>",
+    "<tr><td>`gemini-fixture-2`</td><td>Confirmed: January 11, 2027</td></tr></table>",
+  ].join("\n");
+  expect(gemini.parse(page)).toEqual([
+    { model: "gemini-fixture-1" },
+    { model: "gemini-fixture-2", retiresOn: "2027-01-11" },
+  ]);
+});
+
+test("one lifecycle response keeps competing dates and unrelated notices", async () => {
+  const response =
+    content +
+    "\n" +
+    "| Jan 25, 2027 | `example-old` | Deprecated | `example-new` | Oct 1, 2026 |\n" +
+    "| Jan 19, 2027 | `example-third` | Deprecated | `example-new` | Oct 1, 2026 |";
+  const written = await isolatedPublisher(
+    openai,
+    "2026-12-24",
+    undefined,
+    (async () => new Response(response)) as unknown as typeof fetch,
+  );
+  expect(written.observation).toMatchObject({
+    status: "fresh",
+    models: [
+      { model: "example-old", retiresOn: "2027-01-23" },
+      { model: "example-old", retiresOn: "2027-01-25" },
+      { model: "example-third", retiresOn: "2027-01-19" },
+    ],
+  });
+});

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { personEnv } from "../../../packages/harness/src/agent-env.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { jobFiles } from "../../../packages/harness/src/gc/scheduler/scheduler.ts";
 import type { Publisher } from "../../../packages/harness/src/models/upkeep/publishers.ts";
@@ -54,7 +55,7 @@ test("a daily check records its evidence and result without changing inputs", as
     const input = {
       home,
       day: "2026-12-24",
-      publishers: [publisher],
+      publishers: [{ ...publisher, onlyModel: "claude-fixture-1" }],
       fetchImpl,
     };
     const ledger = join(home, "outbound.sqlite");
@@ -85,6 +86,45 @@ test("a daily check records its evidence and result without changing inputs", as
       ok: true,
       value: { reused: true, newWarnings: [] },
     });
+    const cli = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        "packages/harness/src/main.ts",
+        "model-check",
+        "--runner-settings",
+        settings,
+        "--json",
+      ],
+      env: { ...personEnv(process.env), JIG_HOME: home },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(cli, 0);
+    expect(JSON.parse(cli.stdout.toString())).toMatchObject({
+      newWarnings: [],
+      warnings: [warning],
+      reused: true,
+    });
+    await run();
+    expect(await run(settings)).toMatchObject({
+      ok: true,
+      value: { newWarnings: [] },
+    });
+    const display = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        "packages/harness/src/main.ts",
+        "model-check",
+        "--runner-settings",
+        settings,
+      ],
+      env: { ...personEnv(process.env), JIG_HOME: home },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(display, 0);
+    expect(display.stdout.toString()).toContain("Retirement warning on record");
+    expect(display.stdout.toString()).not.toContain("WARNING ");
     expect(requests).toBe(1);
     const dir = modelUpkeepDir(home);
     expect(keptObservations(dir)).toMatchObject({
@@ -103,6 +143,7 @@ test("a daily check records its evidence and result without changing inputs", as
       schema: "jig-model-check-result/v1",
       day: input.day,
       runnersChecked: true,
+      lifecycleMissing: expect.arrayContaining(["anthropic"]),
       warnings: [warning],
     });
     expect(readFileSync(catalog, "utf8")).toBe(shippedBefore);

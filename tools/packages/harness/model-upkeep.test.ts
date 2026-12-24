@@ -121,3 +121,40 @@ test("publisher evidence identifies an exact configured model with an unknown ma
   ]);
   expect(result.missing).toEqual([]);
 });
+
+test("a current notice stays deduplicated when its model is temporarily out of the selected inventory", () => {
+  const sources = [observation("2026-12-29", [retires])];
+  const first = checkModels("2026-12-29", [configured], sources);
+  const withoutRunner = checkModels("2026-12-29", [], sources, first);
+  const withRunner = checkModels(
+    "2026-12-29",
+    [configured],
+    sources,
+    withoutRunner,
+  );
+  expect(first.warnings).toHaveLength(1);
+  expect(withoutRunner.warnings).toEqual([]);
+  expect(withRunner.warnings).toEqual([]);
+});
+
+test("a withdrawal clears a warning and reannouncement of the same date warns again", () => {
+  const sources = [observation("2026-12-29", [retires])];
+  const first = checkModels("2026-12-29", [configured], sources);
+  const withdrawn = checkModels(
+    "2026-12-30",
+    [configured],
+    [observation("2026-12-30", [])],
+    first,
+  );
+  const restored = checkModels(
+    "2026-12-31",
+    [configured],
+    [observation("2026-12-31", [retires])],
+    withdrawn,
+  );
+  expect(withdrawn.retirements).toEqual([]);
+  expect(withdrawn.warned).toEqual([]);
+  expect(restored.warnings).toMatchObject([
+    { ...configured, retiresOn: "2027-01-23" },
+  ]);
+});

@@ -58,31 +58,27 @@ async function bodyOf(response: Response): Promise<string | null> {
 }
 
 function parsedModels(
-  parse: Publisher["parse"],
+  publisher: Publisher,
   body: string,
-): ModelEvidence[] {
+): ModelEvidence[] | null {
   try {
-    const unique = new Map<string, ModelEvidence>();
-    for (const model of parse(body)) {
-      const key = JSON.stringify([model.maker, model.model]);
-      const old = unique.get(key);
-      if (
-        old?.retiresOn &&
-        model.retiresOn &&
-        old.retiresOn !== model.retiresOn
-      )
-        return [];
-      if (unique.size >= 2048) return [];
-      if (old === undefined || model.retiresOn !== undefined)
-        unique.set(key, model);
-    }
-    return [...unique.values()];
+    const models = publisher.parse(body);
+    if (models === null || models.length > 2048) return null;
+    if (models.length === 0 && publisher.coverage === "model-list") return null;
+    return [
+      ...new Map(
+        models.map((model) => [
+          JSON.stringify([model.maker, model.model, model.retiresOn]),
+          model,
+        ]),
+      ).values(),
+    ];
   } catch (error) {
     swallow(
       error,
       "a publisher parse failure leaves its last good observations stale",
     );
-    return [];
+    return null;
   }
 }
 
@@ -122,8 +118,8 @@ async function readContent(
   const body = await bodyOf(response);
   if (body === null)
     return failedRead("too-costly", "publisher response exceeded 1 MiB");
-  const models = parsedModels(source.parse, body);
-  if (models.length === 0)
+  const models = parsedModels(source, body);
+  if (models === null)
     return failedRead(
       "invalid",
       "publisher response did not contain a recognized model list or lifecycle table",

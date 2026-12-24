@@ -8,7 +8,7 @@ import {
   type Refusal,
   refuse,
 } from "../../refusal.ts";
-import type { ModelReference } from "./check.ts";
+import { type ModelReference, modelKey } from "./check.ts";
 import { type ModelUpkeepRun, runModelUpkeep } from "./run.ts";
 import { manageModelTimer } from "./timer.ts";
 
@@ -53,7 +53,9 @@ function printCheck(
   json: boolean,
 ): void {
   if (json) {
-    console.log(JSON.stringify({ ...result, warnings, reused }, null, 2));
+    console.log(
+      JSON.stringify({ ...result, newWarnings: warnings, reused }, null, 2),
+    );
     return;
   }
   console.log(
@@ -63,6 +65,14 @@ function printCheck(
     console.log(
       `WARNING ${modelLabel(warning)} retires ${warning.retiresOn} according to ${warning.source} (read ${warning.observedOn})`,
     );
+  const justWarned = new Set(warnings.map(modelKey));
+  for (const warning of result.warned.filter(
+    (entry) => !justWarned.has(modelKey(entry)),
+  )) {
+    console.log(
+      `Retirement warning on record for ${modelLabel(warning)}: ${warning.retiresOn} according to ${warning.source} (read ${warning.observedOn})`,
+    );
+  }
   for (const notice of result.conflictingNotices)
     console.log(
       `Conflicting retirement evidence for ${modelLabel(notice)}: ${notice.retiresOn} at ${notice.source}`,

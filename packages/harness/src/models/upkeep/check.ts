@@ -21,6 +21,7 @@ export interface Observation {
   readonly observedOn: string | null;
   readonly models: readonly ModelEvidence[];
   readonly failure?: string;
+  readonly onlyModel?: string;
 }
 
 type Evidence = ModelReference & {
@@ -140,6 +141,7 @@ function updateWarnings(
   retirements: readonly Retirement[],
   observations: readonly Observation[],
   conflicts: ReadonlySet<string>,
+  known: ReadonlySet<string>,
   previous: CheckResult | undefined,
 ): Pick<CheckResult, "warned" | "warnings"> {
   const until = Temporal.PlainDate.from(day).add({ days: 30 }).toString();
@@ -162,7 +164,11 @@ function updateWarnings(
     const old = prior.get(key);
     warned.delete(key);
     if (notice.retiresOn === old?.retiresOn) warned.set(key, notice);
-    else if (notice.retiresOn >= day && notice.retiresOn <= until) {
+    else if (
+      known.has(key) &&
+      notice.retiresOn >= day &&
+      notice.retiresOn <= until
+    ) {
       warned.set(key, notice);
       warnings.push(notice);
     }
@@ -202,25 +208,25 @@ export function checkModels(
   const conflicts = new Set<string>();
   for (const notice of notices) {
     const key = modelKey(notice);
-    if (!known.has(key)) continue;
     const existing = byModel.get(key);
     if (existing === undefined) byModel.set(key, notice);
     else if (existing.retiresOn !== notice.retiresOn) conflicts.add(key);
   }
-  const retirements = [...byModel.entries()]
+  const current = [...byModel.entries()]
     .filter(([key]) => !conflicts.has(key))
     .map(([, notice]) => notice);
-  const conflictingNotices = notices.filter((notice) =>
-    conflicts.has(modelKey(notice)),
-  );
+  const conflictingNotices = notices.filter((notice) => {
+    const key = modelKey(notice);
+    return known.has(key) && conflicts.has(key);
+  });
   return {
     day,
     coverage: observations.map(({ models: _models, ...coverage }) => coverage),
     missing: resolved.filter((model) => !seen.has(modelKey(model))),
     changes,
-    retirements,
+    retirements: current.filter((notice) => known.has(modelKey(notice))),
     conflictingNotices,
-    ...updateWarnings(day, retirements, observations, conflicts, previous),
+    ...updateWarnings(day, current, observations, conflicts, known, previous),
     lists,
   };
 }

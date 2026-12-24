@@ -543,11 +543,14 @@ date. An API notice applies to the service it names.
 `jig model-check install-timer` previews a daily run at 04:00 local time.
 Pass the same runner settings option when scheduling the check. Apply the
 preview with `--yes` and remove the job with
-`jig model-check uninstall-timer --yes`. The timer writes to the scheduler's
-log. Its latest publisher evidence and result are kept in
+`jig model-check uninstall-timer --yes`. The manual and scheduled checks
+keep their latest publisher evidence and result in
 `~/.jig/harness/model-upkeep/observations.json` and `result.json`.
-Both the manual and scheduled checks use the same local records and issue
-warnings through their output.
+The saved result holds the newly issued warnings and those already on
+record, even when scheduler output is unavailable. Repeating the command
+shows the saved warning while reporting zero new warnings. Systemd,
+launchd and cron handle command output through their usual logging or
+mail configuration.
 
 **Who reads it**, in the order of value:
 

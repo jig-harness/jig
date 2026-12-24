@@ -59,13 +59,20 @@ async function collect(
   return reads;
 }
 
+// The inventory digest uses the same code-unit order on every host.
+const compareIds = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0;
+
 function lifecycleMissing(
   publishers: readonly Publisher[],
   referencedSuppliers: readonly string[],
 ): string[] {
   const maintained = new Set(
     publishers
-      .filter(({ coverage }) => coverage === "lifecycle")
+      .filter(
+        ({ coverage, onlyModel }) =>
+          coverage === "lifecycle" && onlyModel === undefined,
+      )
       .map(({ supplier }) => supplier),
   );
   return [
@@ -75,7 +82,7 @@ function lifecycleMissing(
     ]),
   ]
     .filter((supplier) => !maintained.has(supplier))
-    .sort();
+    .sort(compareIds);
 }
 
 export interface ModelUpkeepRun {
@@ -104,7 +111,9 @@ export async function runModelUpkeep(
         if (!references.ok) return references;
         const runnersChecked = runnersFile !== undefined;
         const inventory = createHash("sha256")
-          .update(JSON.stringify(references.value.map(modelKey).sort()))
+          .update(
+            JSON.stringify(references.value.map(modelKey).sort(compareIds)),
+          )
           .digest("hex");
         const sameDay = previous?.day === day;
         if (
@@ -141,7 +150,7 @@ export async function runModelUpkeep(
         keepResult(dir, result);
         return ok({ reused: false, result, newWarnings: checked.warnings });
       },
-      { root: dir, name: "daily-model-check", waitMs: 0 },
+      { root: dir, name: "daily-model-check", waitMs: 250 },
     );
     return (
       locked?.value ??

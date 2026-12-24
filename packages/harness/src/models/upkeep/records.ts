@@ -75,7 +75,8 @@ function coverage(value: unknown): boolean {
     (value.observedOn === null
       ? value.status === "unavailable"
       : day(value.observedOn)) &&
-    (value.failure === undefined || typeof value.failure === "string")
+    (value.failure === undefined || typeof value.failure === "string") &&
+    (value.onlyModel === undefined || typeof value.onlyModel === "string")
   );
 }
 

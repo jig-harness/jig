@@ -8,9 +8,9 @@ import type { ModelEvidence, Observation } from "./check.ts";
 
 export type Publisher = Pick<
   Observation,
-  "source" | "maker" | "supplier" | "coverage"
+  "source" | "maker" | "supplier" | "coverage" | "onlyModel"
 > & {
-  readonly parse: (body: string) => readonly ModelEvidence[];
+  readonly parse: (body: string) => readonly ModelEvidence[] | null;
 };
 
 export const MODEL_ID = /^[a-z0-9][a-z0-9._:/@+-]{0,127}$/i;
@@ -74,7 +74,7 @@ function dated(ids: readonly string[], raw: string): ModelEvidence[] {
   );
 }
 
-function claudeLifecycle(body: string): ModelEvidence[] {
+function claudeLifecycle(body: string): ModelEvidence[] | null {
   const rows = markdownRows(
     body.split("## Model status")[1]?.split("\n## ")[0] ?? "",
   );
@@ -84,7 +84,7 @@ function claudeLifecycle(body: string): ModelEvidence[] {
         model === "API model name" && date?.includes("retirement"),
     )
   )
-    return [];
+    return null;
   return rows.flatMap(([model, status, , date]) =>
     model?.startsWith("claude-") && status
       ? dated(
@@ -95,39 +95,50 @@ function claudeLifecycle(body: string): ModelEvidence[] {
   );
 }
 
-function openaiLifecycle(body: string): ModelEvidence[] {
+function openaiLifecycle(body: string): ModelEvidence[] | null {
   const section = body.split("## Upcoming deprecations")[1]?.split("\n## ")[0];
-  if (section === undefined) return [];
+  if (section === undefined) return null;
+  if (/^\s*No upcoming (?:model )?deprecations[.!]?\s*$/i.test(section))
+    return [];
   const rows = markdownRows(section);
   if (
     !rows.some(
       ([date, model]) => date === "Shutdown date" && model === "Affected model",
     )
   )
-    return [];
+    return null;
   return rows.flatMap(([date, model, status]) => {
     if (!date || !model || status !== "Deprecated") return [];
     return dated(idsInCode(model), date);
   });
 }
 
-function geminiLifecycle(body: string): ModelEvidence[] {
+function geminiLifecycle(body: string): ModelEvidence[] | null {
   const result: ModelEvidence[] = [];
-  const provisional = body.includes("earliest possible");
+  const provisional =
+    /shutdown dates listed in the table indicate the earliest possible dates/i.test(
+      body.replace(/^> ?/gm, "").replaceAll("*", "").replace(/\s+/g, " "),
+    );
+  let recognized = false;
   let shutdownColumn = -1;
   for (const cells of htmlRows(body)) {
-    if (cells[0] === "Model") shutdownColumn = cells.indexOf("Shutdown date");
+    if (cells[0] === "Model") {
+      shutdownColumn = cells.indexOf("Shutdown date");
+      recognized ||= shutdownColumn > 0;
+    }
     const model = cells[0] ?? "";
     if (!model.startsWith("`") || shutdownColumn < 1) continue;
-    // A lower bound such as "earliest June 2027" is not a shutdown date.
+    const stated = cells[shutdownColumn] ?? "";
+    const confirmed = /^(?:confirmed|scheduled(?: for)?)[: ]+(.+)$/i.exec(
+      stated,
+    )?.[1];
+    // The page says bare dates are earliest possible. Explicitly confirmed
+    // dates in individual rows can still provide an announced cutoff.
     result.push(
-      ...dated(
-        idsInCode(model),
-        provisional ? "" : (cells[shutdownColumn] ?? ""),
-      ),
+      ...dated(idsInCode(model), confirmed ?? (provisional ? "" : stated)),
     );
   }
-  return result;
+  return recognized ? result : null;
 }
 
 const makerNames: Readonly<Record<string, string>> = {
@@ -171,9 +182,10 @@ function antigravityList(body: string): ModelEvidence[] {
   );
 }
 
-function deepseekLifecycle(body: string): ModelEvidence[] {
+function deepseekLifecycle(body: string): ModelEvidence[] | null {
   const notice =
     /<p>The [^<]+ API model names, ((?:<code>[^<>]+<\/code>|[, ]|and)+), will be discontinued [^<.]*?\((\d{4}-\d{2}-\d{2})\)/g;
+  if (!body.includes("Change Log") || !body.includes("Date: ")) return null;
   return Array.from(body.matchAll(notice), (match) =>
     dated(
       Array.from(
@@ -185,14 +197,14 @@ function deepseekLifecycle(body: string): ModelEvidence[] {
   ).flat();
 }
 
-function qwenLifecycle(body: string): ModelEvidence[] {
+function qwenLifecycle(body: string): ModelEvidence[] | null {
   const section = body
     .split("## Models scheduled for retirement")[1]
     ?.split("</div>")[0];
-  if (section === undefined) return [];
+  if (section === undefined) return null;
   const rows = markdownRows(section);
   if (!rows.some(([day, ids]) => day === "Date" && ids === "Model IDs"))
-    return [];
+    return null;
   return rows.flatMap(([label, ids]) => {
     const date = /className="retirement-date">([A-Za-z]+ \d{1,2}, \d{4})/.exec(
       label ?? "",
@@ -222,8 +234,16 @@ function publisher(
   source: string,
   coverage: Observation["coverage"],
   parse: Publisher["parse"],
+  onlyModel?: string,
 ): Publisher {
-  return { maker, supplier, source, coverage, parse };
+  return {
+    maker,
+    supplier,
+    source,
+    coverage,
+    parse,
+    ...(onlyModel === undefined ? {} : { onlyModel }),
+  };
 }
 
 // Budget ceiling: one bounded GET for each of these fixed readings, with
@@ -394,13 +414,14 @@ export const PUBLISHERS: readonly Publisher[] = [
       const date = rows.find(([heading]) => heading === "下线时间")?.[1];
       const scope = rows.find(([heading]) => heading === "涉及范围")?.[1];
       const parts = /^(\d{4}) 年 (\d{1,2}) 月 (\d{1,2}) 日/.exec(date ?? "");
-      if (!parts || !scope?.startsWith("Step Plan")) return [];
+      if (!parts || !scope?.startsWith("Step Plan")) return null;
       const [, year, month = "", day = ""] = parts;
       return dated(
         idsInCode(scope),
         `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`,
       );
     },
+    "step-5-preview",
   ),
   publisher(
     "Z.ai",
