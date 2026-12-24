@@ -2,15 +2,8 @@
 /**
  * Measured CI shards for the `packages` job in `.github/workflows/gates.yml`.
  *
- * Shards are balanced from the three green push runs on `hub-1.0` preceding
- * this split (50733923231, 50731272125, 50730460974) plus #4163's repair
- * base-advance run (50735158245), keeping every PostgreSQL shard around 6-8
- * minutes instead of 22-30 minutes serially:
- * - `boundary`: package boundary checks with Turborepo cache (no PostgreSQL)
- * - `first-run`: `tools/packages/first-run.test.ts` (~450s avg)
- * - `repair-rounds`: `tools/packages/repair-rounds.test.ts` (~447s avg)
- * - `repair-base`: `tools/packages/repair-base.test.ts` (~356s)
- * - `program`: remaining walkthroughs, retry cases and checkpoint tests (~458s avg)
+ * The shards, their files and what they were measured from are in
+ * `ci-shards-manifest.ts`.
  *
  * Usage:
  *   bun tools/packages/ci-shards.ts --check

@@ -940,3 +940,27 @@ test("JUnit checks every case owned by the half and refuses a case run in the wr
     ),
   ).toContain(`${file}: case '${name}' skipped (expected passed)`);
 });
+
+test("the after-merge shard is refused when its file, its shard or its matrix leg is left out", () => {
+  const file = "tools/packages/after-merge.test.ts";
+  const without = PACKAGE_SHARDS.filter(
+    (shard) => shard.name !== "after-merge",
+  );
+  expect(without).toHaveLength(PACKAGE_SHARDS.length - 1);
+  expect(validateShardPartition(ROOT, without)).toContain(
+    `PostgreSQL test file is not assigned to any shard: ${file}`,
+  );
+  const emptied = PACKAGE_SHARDS.map((shard) =>
+    shard.name === "after-merge" ? { ...shard, phases: [] } : shard,
+  );
+  const problems = validateShardPartition(ROOT, emptied);
+  expect(problems).toContain(
+    "PostgreSQL shard 'after-merge' lists no test files",
+  );
+  expect(problems).toContain(
+    `PostgreSQL test file is not assigned to any shard: ${file}`,
+  );
+  expect(validateWorkflowShards(ROOT, without).join("\n")).toContain(
+    "packages matrix must have only axis 'shard'",
+  );
+});
