@@ -86,11 +86,25 @@ function boundsFor(pass: Pass, read: boolean): CallBounds {
 
 /** The port with every call bounded by what the pass has left. */
 function boundedStore(store: GitRefStore, pass: Pass): GitRefStore {
+  const readCheckpointParts = store.readCheckpointParts?.bind(store);
+  const readSubjectFiles = store.readSubjectFiles?.bind(store);
   return {
     protection: (branch) => store.protection(branch, boundsFor(pass, true)),
     readRef: (branch) => store.readRef(branch, boundsFor(pass, true)),
     readCommit: (oid) => store.readCommit(oid, boundsFor(pass, true)),
     readFile: (oid, path) => store.readFile(oid, path, boundsFor(pass, true)),
+    ...(readCheckpointParts === undefined
+      ? {}
+      : {
+          readCheckpointParts: (oid, paths) =>
+            readCheckpointParts(oid, paths, boundsFor(pass, true)),
+        }),
+    ...(readSubjectFiles === undefined
+      ? {}
+      : {
+          readSubjectFiles: (oid, paths) =>
+            readSubjectFiles(oid, paths, boundsFor(pass, true)),
+        }),
     listFiles: (oid) => store.listFiles(oid, boundsFor(pass, true)),
     isAncestor: (ancestor, descendant) =>
       store.isAncestor(ancestor, descendant, boundsFor(pass, true)),
