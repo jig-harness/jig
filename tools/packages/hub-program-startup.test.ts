@@ -113,6 +113,7 @@ test("a start logs every step and the whole start before its listeners", async (
       "startup.webhooks",
       "startup.sources",
       "startup.connectors",
+      "startup.sign-in",
       "startup.identity",
       "startup.handlers",
       "startup.server",

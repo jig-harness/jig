@@ -21,6 +21,7 @@ export const STARTUP_STEPS = [
   "startup.webhooks",
   "startup.sources",
   "startup.connectors",
+  "startup.sign-in",
   "startup.identity",
   "startup.handlers",
   "startup.server",

@@ -11,7 +11,7 @@ import type { RawOidcRequest, RawOidcResponse } from "../transport.ts";
 
 export const ISSUER = "https://acme.okta.example";
 export const CLIENT_ID = "0oa1example2client3";
-const CLIENT_SECRET = "a secret:with/marks";
+export const CLIENT_SECRET = "a secret:with/marks";
 const NONCE = "n-0S6_WzA2Mj";
 export const NONCE_HASH = createHash("sha256").update(NONCE).digest("hex");
 export const SUBJECT = "00u1example2person3";
@@ -106,7 +106,6 @@ export async function fakeProvider(options: Partial<OidcProviderOptions> = {}) {
   const state = {
     /** Every request that left the Hub. */
     sent: [] as RawOidcRequest[],
-    clientRefusals: 0,
     address: "198.51.100.42",
     keys: [key.published] as unknown[],
     discovery: {
@@ -134,9 +133,6 @@ export async function fakeProvider(options: Partial<OidcProviderOptions> = {}) {
     clock,
     recoveryEpoch: 1,
     instanceId: "hub-1",
-    onClientRefused: () => {
-      state.clientRefusals += 1;
-    },
     lookup: async () => [{ address: state.address, family: 4 }],
     async sendRaw(request) {
       state.sent.push(request);
