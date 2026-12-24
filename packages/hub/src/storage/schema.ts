@@ -40,8 +40,9 @@ import {
 } from "./version.ts";
 
 // Preserved versioned steps: an upgrade adds a new file and never edits an
-// earlier one, so each predecessor keeps the baseline it was released with.
-const migrations = [
+// earlier one, so each predecessor keeps the baseline it was released with. The
+// PostgreSQL schema is made from the same steps.
+export const migrations: readonly string[] = [
   authority,
   inventory,
   recovery,

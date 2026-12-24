@@ -43,6 +43,7 @@ import { effectOutcomeOperations } from "./effect-outcomes.ts";
 import { effectOperations } from "./effects.ts";
 import { evidenceOperations } from "./evidence.ts";
 import { grantStale } from "./replay.ts";
+import { gcCandidateReads } from "./gc-candidates.ts";
 import { requestReasonOperations } from "./request-reason.ts";
 import { propagateGrant, resumeGrants } from "./grant-propagation.ts";
 import {
@@ -836,6 +837,12 @@ export async function recoverHubStorage(
         ),
       ),
       {
+        ...gcCandidateReads(
+          read,
+          config.repositories ?? [],
+          held,
+          writer.serving,
+        ),
         onDecision: writer.onDecision,
         withPushSeedBoundary: (
           capture: (
