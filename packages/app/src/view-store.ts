@@ -207,21 +207,30 @@ function newestFirst(a: ViewerRowUpdate, b: ViewerRowUpdate): number {
   );
 }
 
+/** One kept icon, or undefined when it is malformed or carried for a day. */
+function keptIcon(
+  entry: unknown,
+  now: number,
+): readonly [string, string, number?] | undefined {
+  if (!Array.isArray(entry)) return undefined;
+  const [repoId, uri, named] = entry as unknown[];
+  if (typeof repoId !== "string" || !isRepoIconDataUrl(uri)) return undefined;
+  if (named === undefined) return [repoId, uri];
+  const fresh =
+    Number.isSafeInteger(named) && iconStillKnown(Number(named), now);
+  return fresh ? [repoId, uri, Number(named)] : undefined;
+}
+
 /** The kept icons: the Hub's own, and those it last named within a day. */
 function icons(head: KeptHead, now: number) {
-  const raw = head.repoIcons;
-  if (!Array.isArray(raw)) return undefined;
+  if (!Array.isArray(head.repoIcons)) return undefined;
   const repoIcons = new Map<string, string>();
   const repoIconsAt = new Map<string, number>();
-  for (const entry of raw) {
-    if (!Array.isArray(entry)) continue;
-    const [repoId, uri, named] = entry;
-    if (typeof repoId !== "string" || !isRepoIconDataUrl(uri)) continue;
-    if (named !== undefined) {
-      if (!Number.isSafeInteger(named) || !iconStillKnown(named, now)) continue;
-      repoIconsAt.set(repoId, named);
-    }
+  for (const [repoId, uri, at] of head.repoIcons
+    .map((entry) => keptIcon(entry, now))
+    .filter((icon) => icon !== undefined)) {
     repoIcons.set(repoId, uri);
+    if (at !== undefined) repoIconsAt.set(repoId, at);
   }
   return { repoIcons, ...(repoIconsAt.size > 0 ? { repoIconsAt } : {}) };
 }
