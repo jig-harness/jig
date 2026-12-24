@@ -92,10 +92,13 @@ test("a Team run answers for its times, and a small one for its counts alone", (
 test("every host of a Team holds its feed while a claim and a report get through", () => {
   const { authentication, execution } = createLanes();
   const at = (path: string) => laneFor("host", path, false);
+  const enter = (path: string) => () => {
+    for (const pool of [authentication, execution]) pool(at(path));
+  };
   for (let host = 0; host < TEAM.hosts; host += 1)
-    for (const pool of [authentication, execution]) pool(at("/v1/feed"));
+    expect(enter("/v1/feed")).not.toThrow();
   for (const path of ["/v1/work/claim", "/v1/work/result", "/v1/lease/renew"])
-    for (const pool of [authentication, execution]) pool(at(path))();
+    expect(enter(path)).not.toThrow();
 });
 
 test("a small load records every delivery, claim and usage report once", async () => {

@@ -265,7 +265,8 @@ skipped.
 
 `--run --missing` keeps each passing run that the record already has of the
 same release bytes and runs only the other areas, so a deletion that joins
-the list later costs its own areas alone.
+the list later costs its own areas alone. A kept run names the Bun version it
+ran on.
 
 A kept workflow keeps its proof when a passing cold run and, when
 recorded, a passing warm run (exit status 0, no failure, at least one
@@ -280,11 +281,12 @@ record is missing, replays other bytes than the last captured release,
 lacks a run of a listed area or does not list a workflow as the deletion
 list derives it (its id, deletion, disposition and areas or retirement),
 and when a kept workflow is left without a passing run. `--check`
-reports the same without running anything. An area deletion that drops a
-check cites the record, or the workflow's retirement row, for each
-workflow it affects. The record belongs to the last captured release, so
-capturing a later release fails the parity check until the replay runs
-against it.
+reports the same without running anything, except a workflow on no
+deletion list: only `verify-hub-parity.ts` compares the tree. An area
+deletion that drops a check cites the record, or the workflow's
+retirement row, for each workflow it affects. The record belongs to the
+last captured release, so capturing a later release fails the parity
+check until the replay runs against it.
 
 ## Review cases
 

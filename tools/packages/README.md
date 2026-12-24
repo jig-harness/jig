@@ -492,7 +492,7 @@ The JSON it prints, and writes to `--out`, names the commit, the package digests
 and the machine, and has each target and count beside what was found. It also
 records what has no limit: the delay at the source apart from the time between a
 change and the first page that shows it, the calls to the source, and the growth
-of the database and the log.
+of the database and the size of what the program logged.
 
 The command exits 0 when every target and count holds, 1 when one does not, and
 2 when the run did not reach its end. `--small` runs 4 hosts for 4 seconds and

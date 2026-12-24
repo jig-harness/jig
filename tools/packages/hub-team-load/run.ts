@@ -51,6 +51,7 @@ export interface Costs {
   readonly applyToPageMs: { readonly p50: number; readonly p95: number };
   readonly sourceCalls: Readonly<Record<string, number>>;
   readonly storageBytes: number;
+  /** The rows that the program logged, one JSON line for each. */
   readonly logBytes: number;
   readonly trimmedReports: number;
 }
@@ -145,13 +146,19 @@ async function handOut(
 
 /** Each holder says what its attempt used, and says it again on a new
  * connection, as after a lost answer. Returns how many answers were not 200. */
-async function reportTwice(program: Program, hostUrl: string, claims: Claims) {
+async function reportTwice(
+  program: Program,
+  hostUrl: string,
+  claims: Claims,
+  reported = new Set<string>(),
+) {
   const atMs = program.clock.now();
   const sent = claims.flatMap(({ holder }) => holder ?? []);
   const say = () =>
-    inBatches(sent, REPORTS_AT_ONCE, ({ host, lease }) =>
-      host.report(hostUrl, usageReport(lease, atMs)),
-    );
+    inBatches(sent, REPORTS_AT_ONCE, ({ host, lease }) => {
+      reported.add(lease.leaseId);
+      return host.report(hostUrl, usageReport(lease, atMs));
+    });
   const first = await say();
   const kept = reportsIn(program);
   const again = await say();
@@ -183,7 +190,10 @@ async function past(program: Program, sources: TeamSources, profile: Profile) {
         "the Hub did not read every issue at its start",
       );
     claims = await handOut(program, sources, hosts, host, 0);
-    await reportTwice(program, host, claims);
+    const { refused } = await reportTwice(program, host, claims);
+    // Without them the run could not tell whether anything was pruned.
+    if (refused > 0 || reportsIn(program).length !== hosts.length)
+      throw new HubFixtureError("the Hub does not have every old report");
   }, sources.start);
   return { hosts, held: heldBy(claims) };
 }
@@ -192,11 +202,14 @@ const openTitles = ({ config }: Program) =>
   readHub(config.databasePath, (db) =>
     db
       .query<{ title: string }, []>(
-        "SELECT title FROM source_item WHERE source_kind='issue' ORDER BY title",
+        "SELECT title FROM source_item WHERE source_kind='issue'",
       )
-      .values()
-      .flat(),
+      .all()
+      .map(({ title }) => title),
   );
+
+const inOrder = (titles: readonly string[]) =>
+  titles.toSorted((a, b) => a.localeCompare(b)).join("\n");
 
 /** Whether the Hub's copy came to have every issue as its source has it. */
 async function copied(
@@ -204,9 +217,9 @@ async function copied(
   sources: TeamSources,
   { copiedWithinSeconds }: Profile,
 ): Promise<boolean> {
-  const wanted = JSON.stringify(sources.titles().sort());
+  const wanted = inOrder(sources.titles());
   const end = performance.now() + copiedWithinSeconds * 1_000;
-  while (JSON.stringify(openTitles(program)) !== wanted) {
+  while (inOrder(openTitles(program)) !== wanted) {
     if (performance.now() > end) return false;
     await Bun.sleep(100);
   }
@@ -218,6 +231,7 @@ async function burst(
   webhooks: string,
   sources: TeamSources,
   { burstSeconds, deliveriesPerSecond }: Profile,
+  over: AbortSignal,
 ) {
   const began = performance.now();
   const changes: Change[] = [];
@@ -225,6 +239,7 @@ async function burst(
   for (let at = 0; at < burstSeconds * deliveriesPerSecond; at += 1) {
     const due = began + (at * 1_000) / deliveriesPerSecond;
     await Bun.sleep(Math.max(0, due - performance.now()));
+    over.throwIfAborted();
     const { change, delivery } = sources.edit(at);
     changes.push(change);
     sent.push(
@@ -242,41 +257,53 @@ async function burst(
   return { changes, answers: await Promise.all(sent) };
 }
 
-/** Each host keeps its feed open, and reads and renews in between. */
+/** Each host keeps its feed open from where the last answer left it, and reads
+ * and renews all it holds in between. `reported` has the leases whose work was
+ * reported as over, which the Hub may then close. */
 async function work(
   hostUrl: string,
   claims: Claims,
   hosts: readonly LoadHost[],
+  reported: ReadonlySet<string>,
   over: AbortSignal,
 ) {
   const times: number[] = [];
-  let refused = 0;
+  const answered = new Set<string>();
+  const refusals: string[] = [];
   await Promise.all(
     hosts.map(async (host, at) => {
-      const lease = claims.find(({ holder }) => holder?.host === host)?.holder
-        ?.lease;
+      const leases = claims.flatMap(({ holder }) =>
+        holder?.host === host ? [holder.lease] : [],
+      );
       await Bun.sleep((at * HOST_EVERY_MS) / hosts.length);
-      const { cursor } = await host.feed(hostUrl, null, 0);
+      let { cursor } = await host.feed(hostUrl, null, 0);
       while (!over.aborted) {
         const began = performance.now();
-        await host.feed(hostUrl, cursor, 0);
+        ({ cursor } = await host.feed(hostUrl, cursor, 0));
         times.push(performance.now() - began);
-        if (lease) {
+        for (const lease of leases) {
+          const closes = reported.has(lease.leaseId);
           const asked = performance.now();
-          const { status } = await host.renew(hostUrl, lease);
+          const answer = await host.renew(hostUrl, lease);
           times.push(performance.now() - asked);
-          if (status !== 200) refused += 1;
+          if (answer === "renewed" || (closes && answer === "attempt-closed"))
+            answered.add(lease.leaseId);
+          else refusals.push(answer);
         }
         const left = HOST_EVERY_MS - (performance.now() - began);
-        await host.feed(hostUrl, cursor, Math.round(Math.max(0, left)));
-        // An event that waits for its acknowledgement ends a hold at once.
+        ({ cursor } = await host.feed(
+          hostUrl,
+          cursor,
+          Math.round(Math.max(0, left)),
+        ));
+        // News ends a hold early, and the host still keeps to its pace.
         await Bun.sleep(
           Math.max(0, HOST_EVERY_MS - (performance.now() - began)),
         );
       }
     }),
   );
-  return { times, refused };
+  return { times, answered, refusals };
 }
 
 /** Take one repository from a person, then read all that they may still see. */
@@ -347,33 +374,51 @@ async function present(
         ),
       );
     sources.calls.clear();
+    const reported = new Set<string>();
     const over = new AbortController();
     const watching = Promise.all(
       pages.map((page) => watch(feed, page, RELOAD_EVERY_MS, over.signal)),
     );
-    const working = work(host, claims, hosts, over.signal);
+    const working = work(host, claims, hosts, reported, over.signal);
     const running = Promise.all([watching, working]);
-    // A page or host that fails ends the run at once, not after the burst.
-    const [{ changes, answers }, reported, narrowed] = await Promise.race([
-      Promise.all([
-        burst(webhooks, sources, profile),
-        Bun.sleep(burstMs / 3).then(() => reportTwice(program, host, claims)),
-        Bun.sleep(burstMs / 2).then(() =>
-          narrow(program, feed, sources, pages[0] as Page),
-        ),
-      ]),
-      running.then((): never => {
-        throw new HubFixtureError("the pages and hosts ended before the burst");
-      }),
+    const at = async <Value>(ms: number, then: () => Promise<Value>) => {
+      await Bun.sleep(ms);
+      over.signal.throwIfAborted();
+      return await then();
+    };
+    const playing = Promise.all([
+      burst(webhooks, sources, profile, over.signal),
+      at(burstMs / 3, () => reportTwice(program, host, claims, reported)),
+      at(burstMs / 2, () => narrow(program, feed, sources, pages[0] as Page)),
     ]);
-    // A change that never arrives is missing from the full read below.
-    await copied(program, sources, profile);
-    const [final] = await Promise.all([
-      readAll(feed, pages.at(-1) as Page),
-      Bun.sleep(1_000),
-    ]);
-    over.abort();
-    const [logs, { times: hostReads, refused }] = await running;
+    async function follow() {
+      // A page or host that fails ends the run at once, not after the burst.
+      const played = await Promise.race([
+        playing,
+        running.then((): never => {
+          throw new HubFixtureError(
+            "the pages and hosts ended before the burst",
+          );
+        }),
+      ]);
+      // A change that never arrives is missing from the full read below.
+      await copied(program, sources, profile);
+      const [final] = await Promise.all([
+        readAll(feed, pages.at(-1) as Page),
+        Bun.sleep(1_000),
+      ]);
+      return { played, final };
+    }
+    let followed: Awaited<ReturnType<typeof follow>>;
+    try {
+      followed = await follow();
+    } finally {
+      over.abort();
+      await Promise.allSettled([playing, running]);
+    }
+    const { played, final } = followed;
+    const [{ changes, answers }, usage, narrowed] = played;
+    const [logs, { times: hostReads, answered, refusals }] = await running;
 
     fresh = new Set(
       claims.flatMap(({ holder }) =>
@@ -415,12 +460,21 @@ async function present(
           expected: 2 * hosts.length,
           found: held + heldBy(claims),
         },
-        { what: "renewals refused", expected: 0, found: refused },
-        { what: "usage reports refused", expected: 0, found: reported.refused },
+        {
+          what: `renewals refused (${[...new Set(refusals)].join(", ") || "none"})`,
+          expected: 0,
+          found: refusals.length,
+        },
+        {
+          what: "leases with an accepted renewal",
+          expected: hosts.length,
+          found: answered.size,
+        },
+        { what: "usage reports refused", expected: 0, found: usage.refused },
         {
           what: "rounds of repeated usage reports that changed a row",
           expected: 0,
-          found: reported.changed,
+          found: usage.changed,
         },
         {
           what: "rows of this run's usage",
@@ -472,7 +526,10 @@ async function present(
     ],
     costs: {
       ...costs,
-      logBytes: rows.reduce((sum, row) => sum + JSON.stringify(row).length, 0),
+      logBytes: rows.reduce(
+        (sum, row) => sum + Buffer.byteLength(JSON.stringify(row)) + 1,
+        0,
+      ),
       trimmedReports: before - left,
     },
   };

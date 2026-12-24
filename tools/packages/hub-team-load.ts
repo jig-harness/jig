@@ -13,7 +13,7 @@
  */
 import { writeFileSync } from "node:fs";
 import { cpus, loadavg } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { cli, strictOptions } from "../../lib/cli.ts";
 import {
   EvidenceError,
@@ -29,8 +29,11 @@ import {
   TEAM,
   timeProblems,
 } from "./hub-team-load/profile.ts";
-import { type Measured, runLoad } from "./hub-team-load/run.ts";
+import type { Measured } from "./hub-team-load/run.ts";
+import { generateProtocol } from "./hub-server-install.ts";
 
+/** Loaded when the generated protocol is there, which a checkout may lack. */
+const RUN = join(import.meta.dirname, "hub-team-load/run.ts");
 const USAGE =
   "usage: bun tools/packages/hub-team-load.ts [--small] [--out <file>]";
 
@@ -93,6 +96,10 @@ async function main(args: string[]): Promise<number> {
       bun: Bun.version,
     },
   };
+  await generateProtocol();
+  const { runLoad }: typeof import("./hub-team-load/run.ts") = await import(
+    RUN
+  );
   const began = performance.now();
   const measured = await runLoad(profile);
   const report = reportOf(profile, measured, {

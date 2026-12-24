@@ -5,7 +5,7 @@ import { isRecord } from "../../../lib/record.ts";
 import { HubFixtureError } from "../hub-server-data.ts";
 import { bearer, frame } from "../hub-viewer-requests.ts";
 import type { Program } from "../hub-program-install.ts";
-import { administer } from "./fleet.ts";
+import { administer, ANSWER_WITHIN_MS } from "./fleet.ts";
 import { titlesIn } from "./sources.ts";
 
 const HOLD_MS = 25_000;
@@ -60,7 +60,10 @@ async function read(
     method: "POST",
     headers: { "Content-Type": "application/json", ...bearer(token) },
     body: JSON.stringify(frame(kind, payload)),
-    ...(signal ? { signal } : {}),
+    signal: AbortSignal.any([
+      AbortSignal.timeout(ANSWER_WITHIN_MS),
+      ...(signal ? [signal] : []),
+    ]),
   });
   const text = await response.text();
   return { status: response.status, text };
@@ -79,13 +82,15 @@ export async function snapshot(
   feedUrl: string,
   page: Page,
   pageCursor?: string,
+  signal?: AbortSignal,
 ) {
+  const query = {
+    views: ["work", "merge", "inbox"],
+    limit: PAGE_ROWS,
+    ...(pageCursor ? { pageCursor } : {}),
+  };
   const ask = () =>
-    read(feedUrl, page, "/feed/snapshot", "viewer.snapshot", {
-      views: ["work", "merge", "inbox"],
-      limit: PAGE_ROWS,
-      ...(pageCursor ? { pageCursor } : {}),
-    });
+    read(feedUrl, page, "/feed/snapshot", "viewer.snapshot", query, signal);
   let reply = await ask();
   // The grant changed while the Hub read for it. A page then asks once more.
   if (reply.status !== 200 && codeOf(reply.text) === "grant-changed")
@@ -154,7 +159,7 @@ export async function watch(
   };
   async function open() {
     const askedAt = performance.now();
-    const { text, payload } = await snapshot(feedUrl, page);
+    const { text, payload } = await snapshot(feedUrl, page, undefined, over);
     log.snapshots.push(performance.now() - askedAt);
     show(askedAt, text);
     return payload.cursor;
@@ -176,11 +181,7 @@ export async function watch(
         "viewer.changes",
         { cursor, waitMs: HOLD_MS },
         over,
-      ).catch((error: unknown) => {
-        if (over.aborted) return undefined;
-        throw error;
-      });
-      if (!reply) return;
+      );
       if (reply.status !== 200) {
         // The page stays open and asks again from where it was.
         log.refusals.push(String(codeOf(reply.text)));
@@ -192,6 +193,11 @@ export async function watch(
       cursor = typeof next === "string" ? next : await open();
     }
   }
-  await Promise.all([follow(await open()), reload()]);
+  try {
+    await Promise.all([follow(await open()), reload()]);
+  } catch (error) {
+    // The end of the run cuts off what a page still waits for.
+    if (!over.aborted) throw error;
+  }
   return log;
 }

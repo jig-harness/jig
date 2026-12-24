@@ -6,7 +6,7 @@
   "files": 2489,
   "runner": "bun scripts/test.ts ./<area>/ in the release's own tree, installed outside the checkout",
   "bun": "1.5.0",
-  "installMs": 111,
+  "installMs": 511,
   "runs": [
     {
       "area": "dashboard",
@@ -31,7 +31,8 @@
         "wallMs": 105656,
         "firstFailureMs": null,
         "lockWaitMs": 0
-      }
+      },
+      "bun": "1.4.4"
     },
     {
       "area": "plugin/ask",
@@ -56,7 +57,8 @@
         "wallMs": 43174,
         "firstFailureMs": null,
         "lockWaitMs": 0
-      }
+      },
+      "bun": "1.4.4"
     },
     {
       "area": "plugin/chat",
@@ -67,7 +69,7 @@
       "exit": 0,
       "failures": [],
       "cold": {
-        "wallMs": 346,
+        "wallMs": 345,
         "firstFailureMs": null,
         "lockWaitMs": 0
       },
@@ -78,7 +80,7 @@
         "skipped": 0,
         "exit": 0,
         "failures": [],
-        "wallMs": 244,
+        "wallMs": 292,
         "firstFailureMs": null,
         "lockWaitMs": 0
       }
@@ -106,7 +108,8 @@
         "wallMs": 421633,
         "firstFailureMs": null,
         "lockWaitMs": 0
-      }
+      },
+      "bun": "1.4.4"
     },
     {
       "area": "plugin/hub",
@@ -131,7 +134,8 @@
         "wallMs": 13882,
         "firstFailureMs": null,
         "lockWaitMs": 0
-      }
+      },
+      "bun": "1.4.4"
     },
     {
       "area": "plugin/send",
@@ -156,7 +160,8 @@
         "wallMs": 52099,
         "firstFailureMs": null,
         "lockWaitMs": 0
-      }
+      },
+      "bun": "1.4.4"
     },
     {
       "area": "plugin/skills/capacity",
@@ -167,7 +172,7 @@
       "exit": 0,
       "failures": [],
       "cold": {
-        "wallMs": 3031,
+        "wallMs": 972,
         "firstFailureMs": null,
         "lockWaitMs": 0
       },
@@ -178,7 +183,7 @@
         "skipped": 0,
         "exit": 0,
         "failures": [],
-        "wallMs": 635,
+        "wallMs": 683,
         "firstFailureMs": null,
         "lockWaitMs": 0
       }
@@ -192,7 +197,7 @@
       "exit": 0,
       "failures": [],
       "cold": {
-        "wallMs": 2740,
+        "wallMs": 492,
         "firstFailureMs": null,
         "lockWaitMs": 0
       },
@@ -203,7 +208,7 @@
         "skipped": 0,
         "exit": 0,
         "failures": [],
-        "wallMs": 503,
+        "wallMs": 268,
         "firstFailureMs": null,
         "lockWaitMs": 0
       }
@@ -217,7 +222,7 @@
       "exit": 0,
       "failures": [],
       "cold": {
-        "wallMs": 1302,
+        "wallMs": 1011,
         "firstFailureMs": null,
         "lockWaitMs": 0
       },
@@ -228,7 +233,7 @@
         "skipped": 0,
         "exit": 0,
         "failures": [],
-        "wallMs": 1141,
+        "wallMs": 997,
         "firstFailureMs": null,
         "lockWaitMs": 0
       }
@@ -256,7 +261,8 @@
         "wallMs": 8590,
         "firstFailureMs": null,
         "lockWaitMs": 0
-      }
+      },
+      "bun": "1.4.4"
     }
   ],
   "workflows": [

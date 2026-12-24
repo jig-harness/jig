@@ -45,6 +45,9 @@ export interface RunTiming {
 /** The release's own checks of one area, run against its installed tree. */
 export interface AreaRun extends RunCounts {
   area: string;
+  /** The Bun version of a run kept from an earlier record. The record's own
+   * version covers the others. */
+  bun?: string;
   cold: RunTiming;
   warm: (RunTiming & RunCounts) | null;
 }
@@ -122,6 +125,7 @@ function isRun(value: unknown): value is AreaRun {
   return (
     isRecord(value) &&
     typeof value.area === "string" &&
+    (value.bun === undefined || typeof value.bun === "string") &&
     isCounts(value) &&
     isTiming(value.cold) &&
     (value.warm === null ||
@@ -251,10 +255,12 @@ export function provenRuns(
     record.digest !== captured.digest
   )
     return [];
-  return record.runs.filter(
-    (run) =>
-      areas.includes(run.area) && passes(run) && (run.warm !== null || !warm),
-  );
+  return record.runs
+    .filter(
+      (run) =>
+        areas.includes(run.area) && passes(run) && (run.warm !== null || !warm),
+    )
+    .map((run) => ({ ...run, bun: run.bun ?? record.bun }));
 }
 
 /** Whether a passing run covers the area: a run of the area itself or of one containing it. */

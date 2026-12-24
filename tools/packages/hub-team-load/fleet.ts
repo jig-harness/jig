@@ -24,6 +24,9 @@ import type { Program } from "../hub-program-install.ts";
 import { HubFixtureError } from "../hub-server-data.ts";
 import { frame } from "../hub-viewer-requests.ts";
 
+/** Longer than the Hub's own limit for a request that it holds. */
+export const ANSWER_WITHIN_MS = 60_000;
+
 /** One administration command of the running Hub, over its own socket. */
 export async function administer<Value>(
   { config }: Pick<Program, "config">,
@@ -33,6 +36,7 @@ export async function administer<Value>(
   const answer = await fetch("http://administration/", {
     unix: administrationSocket(config.databasePath),
     method: "POST",
+    signal: AbortSignal.timeout(ANSWER_WITHIN_MS),
     body: JSON.stringify({
       command,
       instanceId: config.instanceId,
@@ -126,7 +130,14 @@ function hostOn(
         "x-jig-authority-generation": String(enrollment.authorityGeneration),
       },
     );
-    return (await send()) as {
+    const { promise: late, reject } = Promise.withResolvers<never>();
+    const timer = setTimeout(
+      () => reject(new HubFixtureError(`${kind}: no answer`)),
+      ANSWER_WITHIN_MS,
+    );
+    return (await Promise.race([send(), late]).finally(() =>
+      clearTimeout(timer),
+    )) as {
       status: number;
       kind: string;
       payload: Record<string, unknown>;
@@ -176,10 +187,19 @@ function hostOn(
         throw new HubFixtureError(`host.feed: ${JSON.stringify(reply)}`);
       return reply.payload;
     },
-    renew: (hubUrl: string, { workId, attempt, leaseId }: Lease) =>
-      ask(hubUrl, "/v1/lease/renew", "lease.renew", {
-        leases: [{ workId, attempt, leaseId }],
-      }),
+    /** What the Hub says of this one lease, or why it refused the request. */
+    async renew(hubUrl: string, { workId, attempt, leaseId }: Lease) {
+      const { status, payload } = await ask(
+        hubUrl,
+        "/v1/lease/renew",
+        "lease.renew",
+        { leases: [{ workId, attempt, leaseId }] },
+      );
+      if (status !== 200) return String(payload.code);
+      const results = Array.isArray(payload.results) ? payload.results : [];
+      const mine = results.find((result) => result.leaseId === leaseId);
+      return typeof mine?.status === "string" ? mine.status : "no result";
+    },
     report: (hubUrl: string, payload: WorkResultRequest["payload"]) =>
       ask(hubUrl, "/v1/work/result", "work.result", payload),
   };

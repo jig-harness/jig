@@ -121,6 +121,15 @@ describe("the archived replay", () => {
       provenRuns(dir, release, areas, true).map(({ area }) => area);
     expect(proven()).toEqual(areas);
     editRecord(dir, (record) => {
+      record.bun = "1.0.0";
+      for (const run of record.runs)
+        if (run.area === "plugin/send") run.bun = "0.9.0";
+        else delete run.bun;
+    });
+    expect(
+      provenRuns(dir, captured, areas, true).map(({ bun }) => bun),
+    ).toEqual(["1.0.0", "0.9.0", "1.0.0"]);
+    editRecord(dir, (record) => {
       for (const run of record.runs) {
         if (run.area === "plugin/send") run.failed = 1;
         if (run.area === "plugin/worker") run.warm = null;
