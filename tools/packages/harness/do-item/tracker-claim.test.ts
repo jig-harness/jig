@@ -5,12 +5,8 @@
  * fake transports, and the reads and write each adapter adds for it.
  */
 import { describe, expect, it } from "bun:test";
-import { cli, FIXTURE } from "./claim-cli.ts";
+import { cli, FIXTURE, forge, routed } from "./claim-cli.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
 import {
   type ClaimTracker,
   claimIssue,
@@ -602,40 +598,9 @@ describe("tracker.ts claim", () => {
     });
 
     describe("of the base the default branch routes the item to", () => {
-      const routed =
-        "pull_requests:\n  base_rules:\n    - when: {labels: [program]}\n      base: next\n";
       const bases = {
         next: preflight(`bun ${JSON.stringify(FIXTURE)} refuse`),
       };
-      /**
-       * A `gh` whose forge applies the rule types `rules` to `next` (`null`:
-       * it fails), or `later` from the second time it is asked, and has the
-       * branch only where `exists`.
-       */
-      const forge = (
-        rules: string[] | null,
-        { later = rules, exists = true } = {},
-      ) => {
-        const dir = mkdtempSync(join(tmpdir(), "jig-claim-gh-"));
-        writeFakeProgram(
-          join(dir, "gh"),
-          `#!/usr/bin/env bun
-const { existsSync, writeFileSync } = require("node:fs");
-const args = process.argv.slice(2);
-const asked = ${JSON.stringify(join(dir, "asked"))};
-if (args[0] === "repo") console.log(JSON.stringify({ nameWithOwner: "acme/app", defaultBranchRef: { name: "main" } }));
-else if (${JSON.stringify(rules)} !== null && (args[1] ?? "").startsWith("repos/acme/app/rules/branches/next")) {
-  const rules = existsSync(asked) ? ${JSON.stringify(later ?? [])} : ${JSON.stringify(rules ?? [])};
-  writeFileSync(asked, "");
-  console.log(JSON.stringify(rules.map((type) => ({ type }))));
-} else if (${exists} && args[1] === "repos/acme/app/git/ref/heads/next")
-  console.log(JSON.stringify({ object: { sha: "a".repeat(40) } }));
-else { console.error("HTTP 500"); process.exit(1); }
-`,
-        );
-        return { PATH: `${dir}${delimiter}${process.env.PATH ?? ""}` };
-      };
-
       it("runs it where the forge takes changes into that base by pull request only", async () => {
         const out = await cli(["program"], [], undefined, {
           committed: routed,
@@ -736,9 +701,10 @@ else { console.error("HTTP 500"); process.exit(1); }
     it("refuses, writing nothing, when the working tree sets a command and no default branch can be read", async () => {
       const out = await cli([], [], undefined, {
         overlay: preflight(`bun ${FIXTURE} ok`),
+        committed: null,
       });
       expectSpawnExit(out, 3);
-      expect(out.stderr).toContain("read from the branch the work merges into");
+      expect(out.stderr).toContain("names no default branch");
       expect(out.writes).toEqual([]);
     });
   });

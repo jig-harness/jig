@@ -280,6 +280,12 @@ pre-flight.
    Stop and report on exit `3` (refusal) or `4` (stand-down); handle lock
    contention (`12`), transport retry (`6`), or rate limit (`5`) as documented
    in [references/claim-and-delegation.md § Claim protocol and exits](references/claim-and-delegation.md#claim-protocol-and-exits).
+   The command refuses if no default branch can be read, or if the working
+   tree's tracker settings for the issue's repository or site, states,
+   labels or relations differ from its claim policy snapshot, or if a GitHub
+   key names another repository's issue. In a clone with several remotes, the
+   operator sets the local Git configuration key `jig.policyRemote` to the
+   trusted remote's name.
    Only when a person explicitly confirms clearing an `"overridable": true`
    blocker refusal in an interactive session, write their exact words to a
    file and re-run with `--override-blockers-file "<reason-file>"`
