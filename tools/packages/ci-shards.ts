@@ -38,6 +38,7 @@ import {
   PACKAGE_SHARDS,
   type PackageShard,
   type PhaseKind,
+  SHARDS_FOR_UNNAMED,
   type ShardPhase,
   shardOfUnnamed,
 } from "./ci-shards-manifest.ts";
@@ -862,9 +863,12 @@ export async function runShard(
     console.error("JIG_HUB_POSTGRES_TEST_URL is empty or unset");
     return 1;
   }
-  const discovered = discoverPostgresPackageTests(root).filter(
-    (file) => shardOfUnnamed(file) === shard.name,
-  );
+  const discovered = SHARDS_FOR_UNNAMED.has(shard.name)
+    ? discoverPostgresPackageTests(
+        root,
+        (file) => shardOfUnnamed(file) === shard.name,
+      )
+    : [];
   const planned = withDiscoveredPackageTests(PACKAGE_SHARDS, discovered);
   const allPhases =
     planned.find((candidate) => candidate.name === shardName)?.phases ??
@@ -883,9 +887,7 @@ export async function runShard(
     return 1;
   }
   await prepareProtocol();
-  const code = await runHalves(root, shardName, halves, env, timeoutSeconds);
-  if (code !== 0 && env.GITHUB_ACTIONS) await showPostgresServers(root);
-  return code;
+  return runHalves(root, shardName, halves, env, timeoutSeconds);
 }
 
 async function runHalves(
@@ -951,7 +953,13 @@ async function main(argv: readonly string[]): Promise<number> {
   const root = resolve(import.meta.dir, "../..");
   const [flag, arg, opt, optVal] = argv;
   if (flag === "--check") return checkPackageShards(root, "ci-shards");
-  if (flag === "--run" && arg) return await runCli(root, arg, opt, optVal);
+  if (flag === "--run" && arg) {
+    const code = await runCli(root, arg, opt, optVal);
+    // Here, not in `runShard`: only the workflow's own command has the servers.
+    if (code === 1 && process.env.GITHUB_ACTIONS)
+      await showPostgresServers(root);
+    return code;
+  }
   console.error(
     "usage: bun tools/packages/ci-shards.ts (--check | --run <shard> [--phase <walkthrough|retry|checkpoint>])",
   );
