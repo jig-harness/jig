@@ -69,6 +69,14 @@ export const isReturnedLinearDispatch = ({
 }: PickupCandidate): boolean =>
   issue.dispatched === true && teamId !== undefined;
 
+/** The namespace and number of a stored issue name in its partition. */
+function storedIssueName(partition: string, item: string) {
+  const parsed = parseTarget({ partition, target: item });
+  if (parsed?.kind !== "issue" || parsed.namespace === null)
+    throw new HubStorageError("invalid-database", "invalid stored issue name");
+  return { repositoryId: parsed.namespace, number: parsed.itemId };
+}
+
 /** An issue of the configured repositories, by its stored name. */
 export function issueNames({
   forgeId,
@@ -77,15 +85,7 @@ export function issueNames({
   const partition = trackerPartition(forgeId);
   const byId = new Map(repositories.map((r) => [r.repositoryId, r]));
 
-  function nameOf(item: string) {
-    const parsed = parseTarget({ partition, target: item });
-    if (parsed?.kind !== "issue" || parsed.namespace === null)
-      throw new HubStorageError(
-        "invalid-database",
-        "invalid stored issue name",
-      );
-    return { repositoryId: parsed.namespace, number: parsed.itemId };
-  }
+  const nameOf = (item: string) => storedIssueName(partition, item);
 
   return {
     partition,
@@ -124,15 +124,7 @@ export function linearIssueNames(
   const partition = trackerPartition(organizationId);
   const byTeam = new Map(teams.map((t) => [t.teamId, t.repository]));
 
-  function nameOf(item: string) {
-    const parsed = parseTarget({ partition, target: item });
-    if (parsed?.kind !== "issue" || parsed.namespace === null)
-      throw new HubStorageError(
-        "invalid-database",
-        "invalid stored issue name",
-      );
-    return { repositoryId: parsed.namespace, number: parsed.itemId };
-  }
+  const nameOf = (item: string) => storedIssueName(partition, item);
 
   return {
     partition,

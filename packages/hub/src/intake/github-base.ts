@@ -239,31 +239,42 @@ function validateBaseAnswer(
         "dispatch.test_postgres must give a PostgreSQL major and distinct database URL variable names in url_env.",
       ),
     };
-  const pickupMarks = policyDoc.ok ? pickupMarksFrom(policyDoc.doc) : undefined;
-  if (typeof pickupMarks === "string")
+  const fields = policyFields(policyDoc, holdLabels);
+  if (typeof fields === "string")
     return {
       ok: false,
       invalidPolicy: false,
-      failure: unread("invalid-reply", null, pickupMarks),
+      failure: unread("invalid-reply", null, fields),
     };
-  const githubParking = policyDoc.ok
-    ? githubParkingFrom(policyDoc.doc)
-    : undefined;
-  const githubCloseLabels = policyDoc.ok
-    ? githubCloseLabelsFrom(policyDoc.doc, holdLabels)
-    : undefined;
   return {
     ok: true,
     base: {
       ...base.value,
       allowedProviders: providerPolicy.providers,
-      ...reviewerPolicyField(policyDoc.ok ? policyDoc.doc : undefined),
       ...(testPostgres ? { testPostgres } : {}),
-      ...(githubParking ? { githubParking } : {}),
-      ...(githubCloseLabels ? { githubCloseLabels } : {}),
-      ...(pickupMarks ? { pickupMarks } : {}),
+      ...fields,
     },
     holdLabels,
+  };
+}
+
+/** What the managed branch's policy document grants beside its hold labels,
+ * or why it cannot be honored. */
+function policyFields(
+  policyDoc: ReturnType<typeof locatePolicyDocument>,
+  holdLabels: readonly string[],
+) {
+  if (!policyDoc.ok) return reviewerPolicyField(undefined);
+  const { doc } = policyDoc;
+  const pickupMarks = pickupMarksFrom(doc);
+  if (typeof pickupMarks === "string") return pickupMarks;
+  const githubParking = githubParkingFrom(doc);
+  const githubCloseLabels = githubCloseLabelsFrom(doc, holdLabels);
+  return {
+    ...reviewerPolicyField(doc),
+    ...(githubParking ? { githubParking } : {}),
+    ...(githubCloseLabels ? { githubCloseLabels } : {}),
+    pickupMarks,
   };
 }
 
