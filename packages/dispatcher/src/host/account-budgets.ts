@@ -261,6 +261,7 @@ function formatWindows(
           reservePercent: reserves.length ? Math.max(...reserves) : null,
           usedPercent: window?.usedPercent ?? null,
           resetsAtMs: window?.resetsAtMs ?? null,
+          ...(window?.durationMs ? { durationMs: window.durationMs } : {}),
         },
       ];
     });

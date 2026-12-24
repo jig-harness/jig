@@ -40,7 +40,7 @@ const MAX_PROOF_LINKS = 256;
 const UNSEEN_EXIT = 255;
 
 /** What the hub granted the attempt, as the claim or renewal last said it. */
-export interface AttemptLease {
+export interface AttemptLease extends OwnerProof {
   readonly workId: string;
   readonly attempt: number;
   readonly leaseId: string;
@@ -51,6 +51,15 @@ export interface AttemptLease {
 }
 
 type Reserve = EffectReserveRequest["payload"];
+type OwnerProof = Pick<Reserve, "ownerLeaseId" | "ownerGeneration">;
+
+function ownerProof({ ownerLeaseId, ownerGeneration }: OwnerProof): OwnerProof {
+  return {
+    ...(ownerLeaseId === undefined ? {} : { ownerLeaseId }),
+    ...(ownerGeneration === undefined ? {} : { ownerGeneration }),
+  };
+}
+
 /** What to do, with the same closed kinds and targets as the hub's. */
 export type Effect = Reserve extends infer Each
   ? Each extends Reserve
@@ -589,6 +598,7 @@ export function effectLedger(options: LedgerOptions) {
         journalTipSeq: tip.seq,
         journalTipDigest: tip.digest,
         anchorExtension: journal.links(incarnation, lastAnchoredJournalSeq),
+        ...ownerProof(request),
         ...("patchDigest" in target ? { patchDigest: target.patchDigest } : {}),
       });
       const { instanceId, hostId } = options.identity();
@@ -687,6 +697,7 @@ export function effectLedger(options: LedgerOptions) {
       leaseId: lease.leaseId,
       grantRevision: lease.grantRevision,
       expectedEvidenceRevision: lease.evidenceRevision,
+      ...ownerProof(lease),
       effectDigest: digest,
     } as Reserve;
     const { incarnation } = options.identity();
