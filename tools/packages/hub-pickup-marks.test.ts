@@ -142,6 +142,36 @@ test("a hold, a blocker or a person's mark that comes between the offer and the 
   }
 });
 
+test.each([
+  { name: "an epic", type: "Epic", held: true },
+  { name: "another type", type: "Bug", held: false },
+])(
+  "an issue that becomes $name after its offer does not start on it",
+  async ({ type, held }) => {
+    await using pickups = await openPickups();
+    pickups.reads.answer("JigBase", () =>
+      baseAnswer(undefined, {
+        isTruncated: false,
+        text: "issue_tracker: {labels: {epic_types: [Epic]}}",
+      }),
+    );
+    await pickups.change(12, { issueType: { name: "Task" } });
+    await pickups.evaluate();
+    const offered = await pickups.feed.poll(null);
+    expect(await pickups.offered()).toEqual([WORK_ID]);
+    // A later read with the same type leaves the offer standing.
+    const { offer } = pickups.stored(12);
+    await pickups.change(12, { issueType: { name: "Task" } });
+    await pickups.evaluate();
+    expect(pickups.stored(12).offer?.offerId).toBe(offer?.offerId ?? "");
+    await pickups.change(12, { issueType: { name: type } });
+    expect(await claim(pickups, offered)).toMatchObject({ ok: false });
+    await pickups.evaluate();
+    expect(await pickups.offered()).toEqual(held ? [] : [WORK_ID]);
+    expect(pickups.reasons(12)).toEqual(held ? ["not-for-pickup"] : undefined);
+  },
+);
+
 test("an issue type the read could not see holds the issue while epic types are named", async () => {
   await using pickups = await openPickups();
   pickups.reads.answer("JigBase", () =>

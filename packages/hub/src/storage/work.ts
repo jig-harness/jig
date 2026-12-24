@@ -54,6 +54,7 @@ import { type HeldSources, offeredSources } from "./source-bindings.ts";
 import {
   offerEvidenceMatches,
   pickupBlocked,
+  pickupTypeMoved,
   readPending,
 } from "./source-reads.ts";
 import {
@@ -596,6 +597,7 @@ export function offerStands(
     round,
     followup,
     addedLabel,
+    automatic,
   }: ReturnType<typeof decodeOffer>,
   nowMs: number,
   feedOffer = true,
@@ -628,6 +630,7 @@ export function offerStands(
   return (
     !coveredByTakeover(tx, workId) &&
     !linkedPullOpen(tx, workId) &&
+    !pickupTypeMoved(tx, inputs, automatic) &&
     inputs.every((position) =>
       offerEvidenceMatches(tx, position, feedOffer, addedLabel),
     )
