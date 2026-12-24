@@ -207,13 +207,14 @@ try { openTracker(); } catch (e) { console.log(e.message); process.exit(3); }`,
   });
 
   describe("tracker settings from a branch", () => {
-    let dir: string | null = null;
+    const dirs: string[] = [];
     afterEach(() => {
-      if (dir !== null) rmSync(dir, { recursive: true, force: true });
-      dir = null;
+      for (const dir of dirs.splice(0))
+        rmSync(dir, { recursive: true, force: true });
     });
     function checkout(userText: string | null) {
-      dir = mkdtempSync(join(tmpdir(), "tracker-branch-"));
+      const dir = mkdtempSync(join(tmpdir(), "tracker-branch-"));
+      dirs.push(dir);
       const home = join(dir, "home");
       const root = join(dir, "repo");
       mkdirSync(home, { recursive: true });
@@ -241,6 +242,35 @@ try { openTracker(); } catch (e) { console.log(e.message); process.exit(3); }`,
         clientId: "op://vault/app/id",
         clientSecret: "op://vault/app/secret",
       });
+    });
+
+    it("takes nothing but the application from the user file and the environment", () => {
+      const { root, env } = checkout(
+        `${userWithApp}    todo: User Todo\n  adapter: jira\n`,
+      );
+      const layers = { ...env, JIG__ISSUE_TRACKER__STATES__BACKLOG: "Env" };
+      const silent = trackerConfigFromBranch(
+        root,
+        "issue_tracker:\n  adapter: linear\n  team: ENG\n",
+        layers,
+      );
+      expect(silent.states).toEqual(parseTrackerConfig({}).states);
+      expect(silent.linear?.app?.clientId).toBe("op://vault/app/id");
+      expect(trackerConfigFromBranch(root, null, layers).adapter).toBe(
+        "github",
+      );
+    });
+
+    it("names the branch's file, not JIG_OVERLAY's, for a setting the branch may not hold", () => {
+      const { root, env } = checkout(null);
+      const read = () =>
+        trackerConfigFromBranch(
+          root,
+          "issue_tracker:\n  linear:\n    app:\n      client_id: op://vault/app/id\n",
+          { ...env, JIG_OVERLAY: join(root, "elsewhere.yaml") },
+        );
+      expect(read).toThrow(join(root, ".config", "jig.yaml"));
+      expect(read).not.toThrow("elsewhere.yaml");
     });
 
     it("leaves the application absent without a user file or with the user layer off", () => {

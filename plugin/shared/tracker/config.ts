@@ -447,17 +447,33 @@ export function trackerConfigFrom(
 
 /**
  * Tracker settings from a repository configuration as a branch holds it
- * (`text`, `null` when the branch has none), with the user layer laid under
- * those values and the environment layer over them. The repository's own
- * tracker settings keep coming from that branch; the user file supplies what
- * only it may set, such as the Linear application.
+ * (`text`, `null` when the branch has none). The other layers supply only the
+ * Linear application, which no repository's file may set; every other
+ * setting comes from that branch or its default, so a host's own state names
+ * or adapter never change where a branch's items go.
  */
 export function trackerConfigFromBranch(
   root: string,
   text: string | null,
   env: Record<string, string | undefined> = process.env,
 ): TrackerConfig {
-  return trackerConfigFrom(layeredConfig(root, env, text).values);
+  // `JIG_OVERLAY` names a working file, never the branch `text` came from.
+  const { layers, values } = layeredConfig(
+    root,
+    { ...env, JIG_OVERLAY: undefined },
+    text,
+  );
+  const branch = layers.find(({ name }) => name === "repository");
+  const config = trackerConfigFrom(branch?.values ?? {});
+  try {
+    const tracker = values.issue_tracker;
+    const linear = parseLinearSettings(
+      isRecord(tracker) ? tracker.linear : undefined,
+    );
+    return { ...config, linear };
+  } catch (err) {
+    throw withSource(values, "issue_tracker", err);
+  }
 }
 
 /** The consumer's tracker settings; throws when the overlay is missing or invalid. */
