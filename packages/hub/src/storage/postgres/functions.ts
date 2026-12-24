@@ -349,8 +349,25 @@ async function markOf(tx: TransactionSQL): Promise<string | undefined> {
 export const hasLibrary = async (tx: TransactionSQL): Promise<boolean> =>
   (await markOf(tx)) === mark;
 
-/** The caller has made sure that no other program has functions here, which
- * could use these and would go with them. Says whether it changed them. */
+/** Whether something that isn't the library's stands in its schema or uses it,
+ * such as the check of a domain. It would go with the library. */
+async function isUsed(tx: TransactionSQL): Promise<boolean> {
+  const [other] = await tx.unsafe(`
+    WITH space AS (SELECT oid FROM pg_namespace WHERE nspname='${LIBRARY}'),
+    own(kind,id) AS (
+      SELECT 'pg_namespace'::regclass::oid,oid FROM space
+      UNION ALL SELECT 'pg_proc'::regclass::oid,oid FROM pg_proc WHERE pronamespace=(SELECT oid FROM space)
+      UNION ALL SELECT 'pg_operator'::regclass::oid,oid FROM pg_operator WHERE oprnamespace=(SELECT oid FROM space)
+      -- The triggers of the Hub's own tables: recordRows makes them again.
+      UNION ALL SELECT 'pg_trigger'::regclass::oid,t.oid FROM pg_trigger AS t JOIN pg_class AS c ON c.oid=t.tgrelid
+        WHERE c.relnamespace=current_schema()::regnamespace)
+    SELECT 1 FROM pg_depend AS d JOIN own ON own.kind=d.refclassid AND own.id=d.refobjid
+    WHERE NOT EXISTS (SELECT 1 FROM own AS o WHERE o.kind=d.classid AND o.id=d.objid) LIMIT 1`);
+  return other !== undefined;
+}
+
+/** The caller has made sure that no other program has functions here. Says
+ * whether it changed them. */
 export async function installLibrary(tx: TransactionSQL): Promise<boolean> {
   const found = await markOf(tx);
   if (found === mark) return false;
@@ -358,6 +375,11 @@ export async function installLibrary(tx: TransactionSQL): Promise<boolean> {
     throw new HubStorageError(
       "invalid-database",
       `foreign PostgreSQL database: ${LIBRARY} is not the Hub's`,
+    );
+  if (await isUsed(tx))
+    throw new HubStorageError(
+      "invalid-database",
+      `foreign PostgreSQL database: another program uses ${LIBRARY}`,
     );
   const [{ path }] = await tx.unsafe(
     "SELECT current_setting('search_path') AS path",
