@@ -4,7 +4,7 @@ const NAME = "jig-hub-postgres";
 const STANDBY = "sb";
 /** What the servers log when the standby's stream ends or cannot resume. */
 const LOSS =
-  /could not receive data from WAL stream|replication terminated by primary server|terminating walreceiver|terminating walsender|could not connect to the primary server|could not send data to WAL stream|has already been removed|invalidating obsolete replication slot/;
+  /could not receive data from WAL stream|replication terminated by primary server|terminating walreceiver|terminating walsender|could not connect to the primary server|could not send data to WAL stream|requested WAL segment \S+ has already been removed|unexpected EOF on standby connection|invalidating obsolete replication slot/;
 const TAIL = 100;
 const HEAD_AFTER_LOSS = 200;
 const TAIL_AFTER_LOSS = 50;
@@ -17,30 +17,43 @@ const fields = (answer: string, name: string) =>
 
 /** Why the synchronous standby is not following, from the primary's
  * `application_name|state|sync_state` rows of pg_stat_replication and
- * `slot_name|active|wal_status` rows of pg_replication_slots; undefined when
- * it streams synchronously and its WAL is kept. */
+ * `slot_name|active or inactive|wal_status` rows of pg_replication_slots (each
+ * undefined when the primary gave no answer); undefined when it streams
+ * synchronously through an active slot that keeps its WAL. */
 export function standbyProblem(
   replication: string | undefined,
   slots: string | undefined,
 ): string | undefined {
-  const lead = `the synchronous standby ${STANDBY} is not streaming`;
-  if (replication === undefined || slots === undefined)
-    return `${lead}: the primary gave no answer`;
-  const stream = fields(replication, STANDBY);
-  const slot = fields(slots, STANDBY);
-  const lost = slot?.[2] === "lost";
-  if (stream?.[1] === "streaming" && stream[2] === "sync" && slot && !lost)
-    return undefined;
-  const state = stream
-    ? `${stream[1]}, ${stream[2]}`
-    : "not connected to the primary";
-  const kept = slot
-    ? `its slot ${STANDBY} is ${slot[1] === "t" ? "active" : "inactive"}, WAL ${slot[2]}`
-    : "it has no replication slot";
-  const cause = lost
-    ? ": the primary removed WAL the standby still needs, so it cannot catch up"
-    : "";
-  return `${lead}: ${state}; ${kept}${cause}`;
+  const stream =
+    replication === undefined ? undefined : fields(replication, STANDBY);
+  const slot = slots === undefined ? undefined : fields(slots, STANDBY);
+  const streaming = stream?.[1] === "streaming" && stream[2] === "sync";
+  const kept =
+    slot?.[1] === "active" &&
+    (slot[2] === "reserved" || slot[2] === "extended");
+  if (streaming && kept) return undefined;
+  const state =
+    replication === undefined
+      ? "the primary gave no answer about its standby"
+      : stream
+        ? `${stream[1]}, ${stream[2]}`
+        : "not connected to the primary";
+  const lead = streaming
+    ? `the synchronous standby ${STANDBY} streams (${state}), but`
+    : `the synchronous standby ${STANDBY} is not streaming (${state});`;
+  const keeping =
+    slots === undefined
+      ? "the primary gave no answer about its slot"
+      : slot
+        ? `its slot ${STANDBY} is ${slot[1]}, WAL ${slot[2]}`
+        : "it has no replication slot";
+  const cause =
+    slot?.[2] === "lost"
+      ? ": the primary removed WAL the standby still needs, so it cannot catch up"
+      : slot?.[2] === "unreserved"
+        ? ": the next checkpoint may remove WAL the standby still needs"
+        : "";
+  return `${lead} ${keeping}${cause}`;
 }
 
 /** A server's log from the first loss of the standby's connection on (its
@@ -94,7 +107,7 @@ export async function showPostgresServers(cwd: string): Promise<void> {
     ),
     await askPrimary(
       cwd,
-      "select slot_name||'|'||active||'|'||coalesce(wal_status, '') from pg_replication_slots",
+      "select slot_name||'|'||case when active then 'active' else 'inactive' end||'|'||coalesce(wal_status, 'unknown') from pg_replication_slots",
     ),
   );
   if (problem)
@@ -103,8 +116,10 @@ export async function showPostgresServers(cwd: string): Promise<void> {
     const name = `${NAME}-${server}`;
     const ps = await docker(cwd, ["ps", "--all", "--filter", `name=^${name}$`]);
     console.error(ps.output.trim());
-    // The server logs to stderr; Docker replays it there.
-    const logs = await docker(cwd, ["logs", name]);
+    // The server logs errors and replication events only: a job's whole log
+    // is a few thousand lines at most, and the bound keeps a runaway one from
+    // filling the runner's memory before the loss is found.
+    const logs = await docker(cwd, ["logs", "--tail", "5000", name]);
     console.error(`--- ${name}'s log`);
     console.error(fromFirstLoss(logs.output.trim()));
   }

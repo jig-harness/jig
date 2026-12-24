@@ -712,11 +712,13 @@ posixOnly(
       result.calls.find(
         (c) => c.startsWith("docker run") && c.includes(`--name ${container} `),
       ) ?? "";
+    // The bound is the reviewed one: 0 would keep nothing, more would not fit.
     expect(run("jig-hub-postgres-primary")).toMatch(
-      / -c max_slot_wal_keep_size=\d+(MB|GB)\b/,
+      / -c max_slot_wal_keep_size=1GB( |$)/,
     );
-    expect(run("jig-hub-postgres-standby")).toContain(
-      "pg_basebackup --create-slot --slot=sb ",
+    // -R names the slot in the standby's own settings.
+    expect(run("jig-hub-postgres-standby")).toMatch(
+      /pg_basebackup --create-slot --slot=sb [^&]* -R /,
     );
   },
 );

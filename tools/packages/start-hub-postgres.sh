@@ -145,12 +145,14 @@ pull_image
 # WAL segment the standby has not received yet, also while it is disconnected
 # or behind. Without the slot a checkpoint removed such a segment, the standby
 # could never catch up, and as the one synchronous standby it stopped every
-# commit (#5112). Data and WAL live in tmpfs, that is in the runner's memory
-# (16 GB on a public repository's ubuntu-latest; Docker sets no tmpfs size).
-# max_slot_wal_keep_size bounds what the slot keeps to 1 GB beyond max_wal_size
-# (1 GB by default), so the primary's WAL stays near 2 GB: a standby that falls
-# further behind loses its slot (wal_status lost) and the shard says so,
-# rather than the tmpfs filling the runner's memory.
+# commit (#5112). Data and WAL live in tmpfs, in the runner's memory: Docker
+# gives the mount no size, so the kernel's default of half the memory applies
+# (8 of 16 GB on a public repository's ubuntu-latest). max_slot_wal_keep_size
+# lets a checkpoint keep at most 1 GB of WAL for a standby that is behind;
+# max_wal_size (1 GB by default) is only a target for when checkpoints start,
+# so the primary's WAL is usually below 2 GB and only briefly above it, and
+# leaves room for the data. A standby that falls further behind loses its slot
+# (wal_status lost) and the failed shard says so, rather than the tmpfs filling.
 # The server keeps its statistics on every database in shared memory, and the
 # storage tests make one for each test.
 docker network create "$name" >&2
