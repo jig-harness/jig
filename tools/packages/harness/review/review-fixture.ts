@@ -257,10 +257,14 @@ process.exit(held === null ? 3 : 0);
       stderr: "pipe",
     },
   );
+  // Set once a failure has been reported, so a `stop` in a caller's `finally`
+  // neither reads the consumed error output again nor hides the first failure.
+  let reported: Defect | undefined;
   /** Why the holder failed, with the tail of its error output once it has exited. */
   const failure = async (reason: string) => {
     const tail = (await new Response(child.stderr).text()).slice(-2000);
-    return new Defect(tail ? `${reason}\n${tail}` : reason);
+    reported = new Defect(tail ? `${reason}\n${tail}` : reason);
+    return reported;
   };
   return {
     ready: (async () => {
@@ -275,6 +279,7 @@ process.exit(held === null ? 3 : 0);
       }
     })(),
     stop: async () => {
+      if (reported) return;
       writeFileSync(leave, "");
       let timer: ReturnType<typeof setTimeout> | undefined;
       const left = await Promise.race([
