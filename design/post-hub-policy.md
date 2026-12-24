@@ -40,15 +40,17 @@ cannot stand in for proof. Unlinking stops dependent routes immediately.
 For each selected identity intersect current GitHub access, organization
 and repository grants, viewer scope and any required team restriction.
 A tracker fact also needs current tracker access. A personal working set
-filters the result. The picker offers all eligible repositories, including
+then filters lists and their totals, never Inbox or notifications (proposed,
+[question 2](hub-two-people.md#open-questions)).
+The picker offers all eligible repositories, including
 permitted extras outside the team default. An empty selection shows none.
 Use stable repository IDs across renames and reverify transfers. Show a
-configured repository logo, then a verified repository social preview, then
-a deterministic monogram. Serve images through an authorized reader with
+configured repository logo, then a verified repository social preview where the
+Hub reads one, then a deterministic monogram. Serve images through an authorized reader with
 approved origins and bounded media types and sizes. Avoid external browser
 requests that expose private selections.
 
-Filter before pagination, search, ranking, totals, manager aggregation,
+Apply the access filter before pagination, search, ranking, totals, manager aggregation,
 notifications, reports, image lookup and direct reads. Give inaccessible
 IDs the same response as absent ones. Key caches and watch cursors by
 principal, organization, grants and selection revisions. On narrowing, drop
@@ -80,13 +82,19 @@ Discard obsolete observations. A gap requires an authoritative reread.
 Claim once per organization, source instance, repository, target and stage
 across all users and hosts. Bind the attempt to the current assignment,
 publisher, selected execution account, payer, consent and grant revisions.
-Recheck at claim, launch and before publishing. Reassignment invalidates
-the old offer, stops further effects and drains or fences outstanding work.
+Recheck at claim, launch and before publishing. For an attempt on a person's
+own account, reassignment invalidates the old offer, stops further effects and
+drains or fences outstanding work. On a shared account a finished result is
+still published, unless the claim itself assigned the issue and somebody took it
+away ([each moment of a reassignment](hub-two-people.md#reassignment);
+whether it stays so is [question 4](hub-two-people.md#open-questions)).
 Reconcile an uncertain publication and settle its original reservation
 before admitting a successor. Never transfer credentials or charges.
 An executor can serve both developers without owning either identity.
 
-My work shows eligible accounts, model, payer, remaining slots, quota,
+My work shows eligible accounts, model, payer, remaining slots (for a shared
+account only to viewers of the whole fleet, proposed,
+[question 6](hub-two-people.md#open-questions)), quota,
 last refresh and a safe reason for waiting. Hide other people's private
 accounts. Require provider-supported personal consent on the executor,
 with scoped revocation. Account freshness, monetary reservations and slot
@@ -116,7 +124,7 @@ time. Keep personal display changes private. Never log tokens or prompts.
 | Personal identity links and account consent | Person only with verification | Unlinked | Self sees proofs' status. Stop dependent actions. |
 | Repository enrollment, publisher and write targets | Repository and host reserved within Admin bounds | No implicit publication | Authorized operators see binding. Fence writes. |
 | Group membership, team scope and management reads | Delegated Admin locks or bounds | No inherited management | Members see own scope. Recompute descendants and totals. |
-| Working set, layout, bookmarks and read state | Team default selection, personal overrides and display | Eligible team set or explicit selection, private state | Self only. Remove inaccessible entries. |
+| Working set, layout, bookmarks and read state | Team default selection, personal overrides and display | Eligible team set or explicit selection, private state | Self only. Never show or use an inaccessible entry. The stored choice may keep it, so regained access restores the view. |
 | Assignment sources and claim mode | Admin locks or defaults within repository policy | Explicit claim for ambiguous work | Participants see route. Invalidate outdated claims. |
 | Personal schedule, quiet hours and routines | Person reserved on host | Existing local profile | Host only. Keep [profile rules](../docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md). |
 | Enrollment, host owner, overlays and concurrency | Owner delegates fleet settings, host bounds resources | Local limits, no overlay | Operator and host see effective limits. Refuse incompatible changes. |
@@ -164,7 +172,8 @@ to procedure inputs and sends, including cached evidence.
 
 ## Build order
 
-1. [Small organization scenarios](https://github.com/jig-harness/jig/issues/3809).
+1. [Small organization scenarios](hub-two-people.md)
+   ([#3809](https://github.com/jig-harness/jig/issues/3809)).
    Replay two people on one repository and two hosts. Switch browser users,
    revoke during a watch, inspect totals and image requests, race issue and
    pull request reassignment against publication and prove one drive.
