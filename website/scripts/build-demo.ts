@@ -10,10 +10,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { cli } from "../../lib/cli.ts";
 
 const root = join(import.meta.dirname, "../..");
 const website = join(root, "website");
+const FRAME = fileURLToPath(new URL("../src/demo/frame.ts", import.meta.url));
+const FRAME_STYLES = fileURLToPath(
+  new URL("../src/demo/frame.css", import.meta.url),
+);
 export const demoDir = join(website, "public/dashboard/demo/app");
 
 class DemoBuildError extends Error {
@@ -92,9 +97,9 @@ export async function buildDemo(out = demoDir): Promise<void> {
     writeFileSync(join(out, file), text);
   write("index.html", demoPage(read("relay.html")));
   write("relay.js", await bundle(join(built, "relay.js"), "esm"));
-  write("frame.js", await bundle(join(website, "src/demo/frame.ts"), "iife"));
+  write("frame.js", await bundle(FRAME, "iife"));
   const styles = join(built, "demo.css");
-  const own = readFileSync(join(website, "src/demo/frame.css"), "utf8");
+  const own = readFileSync(FRAME_STYLES, "utf8");
   const font = /url\("?\.?\/?manrope\.ttf"?\)( format\("truetype"\))?/;
   if (!font.test(read("styles.css")))
     throw new DemoBuildError(
