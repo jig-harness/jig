@@ -1,7 +1,8 @@
 // Scope: what the installed Hub does when its recovery log lost an entry, lost
 // or changed a payload, or cannot be reached: at a start, at a restore, after a
 // restore that only reached the log, and while it serves. The damage is done to
-// the newest decision about work, by the owner of the log.
+// the newest decision about work, by the owner of the log. Nor does a restore
+// open over a sound decision that this release cannot represent.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { copyFileSync } from "node:fs";
@@ -80,6 +81,37 @@ function expectRefused(hub: Installation, start: string, restore = start) {
   hub.command("restore", restore);
   expect(grants(hub)).toEqual(before);
 }
+
+for (const { kind, skipped } of STORES)
+  test.skipIf(skipped)(
+    `a decision of a later release in a ${kind} log keeps a restore closed until this release can represent it`,
+    async () => {
+      await withInstallation(kind, async (hub) => {
+        const { config, cwd, store } = hub;
+        const backup = join(cwd, "backup.sqlite");
+        hub.command("provision");
+        hub.command("backup", undefined, [backup]);
+        await serving(hub, () => undefined, true);
+        const before = await store.position();
+        const takeBack = await store.fromLaterRelease();
+        hub.loseDatabase();
+        copyFileSync(backup, config.databasePath);
+        const kept = grants(hub);
+        hub.command("start", "restore-required");
+        hub.command("restore", "recovery-unsafe");
+        // The refusal moved no fence and wrote none of the older decisions.
+        expect(await store.position()).toEqual(before);
+        expect(grants(hub)).toEqual(kept);
+
+        // Nothing but that one decision stood in the way.
+        await takeBack();
+        expect(await hub.restore()).toMatchObject({ recoveryEpoch: 1 });
+        expect(grants(hub)).toHaveLength(1);
+        recordFacts({ log: kind, decision: "later release", listeners: 0 });
+      });
+    },
+    60_000,
+  );
 
 for (const { kind, skipped } of STORES)
   for (const damage of DAMAGES) {
