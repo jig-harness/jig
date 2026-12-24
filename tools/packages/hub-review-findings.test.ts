@@ -326,6 +326,10 @@ test.each([
   ],
   ["a severe finding in a numbered list", [bullet(HIGH).replace("- ", "1. ")]],
   [
+    "the words of a finding again at another place in a numbered list",
+    [bullet(HIGH), bullet({ ...HIGH, path: "src/b.ts" }).replace("- ", "1. ")],
+  ],
+  [
     "a finding that an unclosed comment hides",
     [
       bullet({ ...HIGH, severity: "low", comment: "It reads <!-- badly." }),

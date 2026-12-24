@@ -10,6 +10,7 @@ import type {
 } from "../core/pull-readiness.ts";
 import { object } from "../server/wire.ts";
 import {
+  type BodyFinding,
   decodeUnfencedBacklog,
   parseBodyFindings,
 } from "../../../../plugin/shared/review-summary/backlog.ts";
@@ -163,12 +164,15 @@ function lastLine(line: number | null): string | null {
   return line === null ? null : String(line);
 }
 
+const bulletId = (bullet: BodyFinding): string =>
+  fingerprintOf(bullet.path, bullet.line, bullet.text);
+
 /** Whether a line of the summary calls something severe and is none of the
  * finding lines that were read: a table, prose, another list, or a line that an
  * unclosed comment hides. The list of held findings has its own record. */
 function namesUnreadSevere(
   body: string,
-  read: readonly string[],
+  read: ReadonlySet<string>,
   isSevereLine: (line: string) => boolean,
 ): boolean {
   const shown = body.replace(
@@ -178,7 +182,7 @@ function namesUnreadSevere(
   return [...unfencedLines(shown)].some((line) => {
     const words = line.trim();
     return (
-      !read.some((text) => text && words.endsWith(text)) &&
+      !parseBodyFindings(line).some((one) => read.has(bulletId(one))) &&
       (/(?:\*\*|__|🔴|🟠)\s*(?:blocker|high)\b/iu.test(words) ||
         isSevereLine(words.replace(/^(?:[>|*+-]|\d+[.)]|\s)+(?=\S)/, "")))
     );
@@ -200,17 +204,15 @@ function inJigFormat(
   const formats = [...(policy.severityFormats ?? []), ...BUILTIN_FORMATS];
   const lines = parseBodyFindings(body);
   if (
-    namesUnreadSevere(
-      body,
-      lines.map(({ text: written }) => written),
-      (line) => isSevere(severityIn(line, login, formats)),
+    namesUnreadSevere(body, new Set(lines.map(bulletId)), (line) =>
+      isSevere(severityIn(line, login, formats)),
     )
   )
     throw new Unreadable("The summary names a severe finding in another form");
   const listed = lines.map((bullet) => ({
     ...bullet,
     line: lastLine(bullet.line),
-    fingerprint: fingerprintOf(bullet.path, bullet.line, bullet.text),
+    fingerprint: bulletId(bullet),
   }));
   const kept = backlog.map((entry) => ({
     ...entry,
