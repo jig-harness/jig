@@ -224,12 +224,19 @@ test("a viewer who does not read is followed for as long as the feed goes on", (
     repositories: [WIDGETS.repoId],
   } as unknown as ViewerAccess;
   const first = positions.of(access, { serial, atMs: 1_000 });
+  for (const principalId of ["bob", "carol"])
+    positions.of({ ...access, principalId }, { serial, atMs: 1_000 });
+  let most = 0;
   while (serial < 2 * FEED_DECISIONS + 10) {
     serial += 1;
+    const before = asked.length;
     decided();
+    most = Math.max(most, asked.length - before);
   }
   expect(positions.of(access, { serial, atMs: 1_000 })).toBe(first + 1);
   expect(Math.max(...asked)).toBeLessThan(FEED_DECISIONS / 2);
+  // One decision never waits for the views of all viewers.
+  expect(most).toBe(1);
 });
 
 const accessOf = async (hub: TestHub): Promise<ViewerAccess> => {

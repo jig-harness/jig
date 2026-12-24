@@ -98,6 +98,9 @@ test("a hold counts for the work it names and the orders that wait for it", () =
     after: { target: "shared-target" },
   } as unknown as Parameters<typeof feedChangeOf>[0][number];
   expect(feedChangeOf([hold], feed.db)?.held).toEqual([PULL]);
+  // That nothing waited is said as well, or a later order would count for it.
+  const lone = { ...hold, after: { target: "lone-target" } };
+  expect(feedChangeOf([lone], feed.db)?.held).toEqual([]);
   feed.decide({ targets: [ISSUE] });
   feed.decide({ targets: ["shared-target"] });
   feed.decide({ hostGrantScopes: ["repository:owner/repository"] });

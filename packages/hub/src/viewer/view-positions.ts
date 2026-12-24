@@ -11,7 +11,7 @@ import type { FeedPosition, RecoveredHubStorage } from "../storage/index.ts";
 
 /** A viewer who has not read for this long starts a later count. */
 export const VIEW_IDLE_MS = 3_600_000;
-/** Each view looks at the decisions at least this often, also while its viewer
+/** Each view looks at the decisions about this often, also while its viewer
  * does not read, so it never falls behind what the feed keeps. */
 const FOLLOW_DECISIONS = 1_000;
 /** A count starts at the time in these parts of a millisecond. No Hub decides
@@ -26,6 +26,8 @@ interface View {
   from: number;
   /** The last decision that was looked at. */
   serial: number;
+  /** How many decisions this process had made when the view last looked. */
+  lookedAt: number;
   /** The decisions after `from` that this viewer's grant admits, as far back
    * as the feed goes: it answers no read from before that. */
   admitted: number[];
@@ -54,7 +56,7 @@ export function viewPositions({
   /** By viewer and grant, the one that read longest ago first. */
   const views = new Map<string, View>();
 
-  let undecided = FOLLOW_DECISIONS;
+  let decisions = 0;
 
   function start(
     repositories: View["repositories"],
@@ -67,6 +69,7 @@ export function viewPositions({
       base: Math.max(nowMs * PARTS_PER_MS, after),
       from: serial,
       serial,
+      lookedAt: decisions,
       admitted: [],
       usedAtMs: nowMs,
     };
@@ -76,6 +79,7 @@ export function viewPositions({
     const found = hub.feedAdmittedSince(view.serial, view.repositories);
     if (!found) return false;
     view.serial = found.serial;
+    view.lookedAt = decisions;
     for (const serial of found.admitted) view.admitted.push(serial);
     const oldest = view.serial - FEED_DECISIONS;
     if ((view.admitted[0] ?? oldest) < oldest) {
@@ -97,14 +101,18 @@ export function viewPositions({
     }
   }
 
-  // It lives as long as the Hub's storage does.
+  // It lives as long as the Hub's storage does. One decision brings at most one
+  // view up to date, so no decision waits for all of them.
   hub.onDecision(() => {
-    undecided -= 1;
-    if (undecided > 0) return;
-    undecided = FOLLOW_DECISIONS;
+    decisions += 1;
+    dropIdle(now());
+    const behind = views
+      .values()
+      .find(({ lookedAt }) => decisions - lookedAt >= FOLLOW_DECISIONS);
+    if (!behind) return;
+    behind.lookedAt = decisions;
     try {
-      dropIdle(now());
-      for (const view of views.values()) follow(view);
+      follow(behind);
     } catch {
       // The decision stands. The next read of a view that stayed behind looks
       // again, and answers with the storage's failure.

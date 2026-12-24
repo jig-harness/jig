@@ -354,6 +354,12 @@ export function ordersOn(db: Queries, targets: ReadonlySet<string>) {
   );
 }
 
+/** The orders that a decision on these targets holds, also when there are none. */
+const heldOrders = (db: Queries, targets: ReadonlySet<string>) =>
+  targets.size
+    ? { held: ordersOn(db, targets).map(({ workId }) => workId) }
+    : {};
+
 export function feedChangeOf(
   writes: readonly RowWrite[],
   db: Queries,
@@ -513,9 +519,8 @@ export function feedChangeOf(
         ...hostRepositoryScopes(after),
       ]),
   );
-  const held = ordersOn(db, targets).map(({ workId }) => workId);
   return {
-    ...(held.length ? { held } : {}),
+    ...heldOrders(db, targets),
     ...(hostGrantScopes.size ? { hostGrantScopes: [...hostGrantScopes] } : {}),
     ...(providerPolicyScopes.size
       ? { providerPolicyScopes: [...providerPolicyScopes] }
