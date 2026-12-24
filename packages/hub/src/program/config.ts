@@ -17,7 +17,7 @@ import { readSpendCaps } from "./spend-caps.ts";
 import { sourceInstanceClaimKeysOption } from "./claim-keys.ts";
 import { ConfigurationError, exact, path } from "./fields.ts";
 import { readConnectors } from "./connectors-config.ts";
-import { readOidc } from "./oidc-config.ts";
+import { clientSecret, readOidc } from "./oidc-config.ts";
 import { readSecretFile } from "./secret-file.ts";
 import { loadOptionalVapidKey, type VapidKeyPair } from "../push/vapid.ts";
 import type { RolloutTrust } from "../storage/rollout-files.ts";
@@ -396,6 +396,13 @@ function readSecrets(
     ...(authMode === "hub"
       ? {}
       : { frontSecret: readFrontSecret(path(input.frontSecretFile)) }),
+    ...(config.oidc
+      ? {
+          oidcClientSecret: clientSecret(
+            readSecretFile(config.oidc.clientSecretFile),
+          ),
+        }
+      : {}),
     sourceSecrets:
       config.sources === undefined
         ? undefined
@@ -413,6 +420,7 @@ export interface Config extends ProvisionConfig {
   readonly signingKey: KeyObject;
   readonly vapidKey?: VapidKeyPair;
   readonly frontSecret?: string;
+  readonly oidcClientSecret?: string;
   readonly recovery: RecoverySource;
   readonly sourceSecrets: SourceSecrets | undefined;
 }

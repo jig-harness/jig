@@ -843,10 +843,10 @@ untouched; new hub SQLite tables registered in
 `$JIG_HOME/person.yaml` or personal routines synced to the hub).
 
 **First delivery: company sign-in through OIDC, Okta first.** On the hosted
-Hub, steps O3 to O7 of
+Hub, steps O5 to O7 of
 [the first delivery](hub-enterprise-auth.md#the-first-delivery-one-company-one-oidc-provider-okta-first)
-come before the waves: the sign-in routes, groups to grants, the front's
-sign-in button, a two-person proof, and a live test tenant. It runs beside
+come before the waves: the front's sign-in button, a two-person proof, and a
+live test tenant. It runs beside
 the PostgreSQL work, reached only over the private network at first
 ([ADR-0016 v1.21](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-24--company-sign-in-through-oidc-comes-first-on-the-private-network-v121)).
 Teams follow it.

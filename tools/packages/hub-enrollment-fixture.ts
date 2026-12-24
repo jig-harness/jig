@@ -201,7 +201,7 @@ async function adoptedProvider(
   repositories: readonly { readonly repoId: string }[],
 ): Promise<OidcAccess | undefined> {
   const oidc = settings?.();
-  assert((await hub.adoptGroupGrants(oidc?.groupGrants ?? [])).ok);
+  assert((await hub.adoptGroupGrants(oidc?.groupGrants ?? [], oidc)).ok);
   return (
     oidc && { ...oidc, served: () => repositories.map(({ repoId }) => repoId) }
   );
