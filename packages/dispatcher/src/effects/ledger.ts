@@ -176,8 +176,9 @@ export const rateRefusal = (proof: object | null): boolean =>
   proof !== null &&
   "kind" in proof &&
   Object.values(RATE_REFUSALS).some((kind) => kind === proof.kind) &&
-  "httpStatus" in proof &&
-  (proof.httpStatus === 429 || proof.httpStatus === 403) &&
+  (!("httpStatus" in proof) ||
+    proof.httpStatus === 429 ||
+    proof.httpStatus === 403) &&
   "reason" in proof &&
   typeof proof.reason === "string" &&
   RATE_LIMITS.has(proof.reason);
@@ -196,7 +197,7 @@ export function throttledRefusal(
     return undefined;
   return {
     kind: RATE_REFUSALS[effectKind as keyof typeof RATE_REFUSALS],
-    httpStatus: error.httpStatus,
+    ...(error.httpStatus === undefined ? {} : { httpStatus: error.httpStatus }),
     refusedAtMs: nowMs,
     reason: error.message,
   };

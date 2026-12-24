@@ -7,6 +7,7 @@ import {
   person,
   Unanswered,
 } from "./problem.ts";
+import { currentMs } from "../../../../plugin/shared/time.ts";
 
 const ANSWER_BYTES = 16 << 20;
 const DEADLINE_MS = 20_000;
@@ -69,7 +70,7 @@ export function githubThreads(api: string, repo: string, token: () => string) {
         response.status,
         response.headers,
         text,
-        Date.now,
+        currentMs,
       );
       if (limited) throw limited;
       if (response.status !== 200 || text.length > ANSWER_BYTES)
@@ -83,7 +84,7 @@ export function githubThreads(api: string, repo: string, token: () => string) {
     if (!errors.length) return { data: object(answer.data) };
     // GitHub refuses a query for its rate limit with an error of this type.
     if (errors.some(({ type }) => type === "RATE_LIMITED"))
-      throw new GitHubRateLimited(429);
+      throw new GitHubRateLimited(undefined);
     const refused = errors.find(({ type }) => REFUSALS.includes(String(type)));
     if (!refused) throw unanswered();
     return { refused: String(refused.type) };

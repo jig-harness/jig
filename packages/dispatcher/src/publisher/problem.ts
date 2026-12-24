@@ -26,15 +26,12 @@ export class Unanswered extends Error {
 }
 
 /** A request limit refused the whole operation before applying it. The
- * message names the limit, and a refusal proof keeps it as its reason. */
+ * message names the limit, and a refusal proof keeps it as its reason.
+ * `httpStatus` is the status of the answer, where the limit came as one. */
 export class RateLimited extends Unanswered {
   readonly retryAfterMs: number | undefined;
-  readonly httpStatus: 403 | 429;
-  constructor(
-    message: string,
-    retryAfterMs?: number,
-    httpStatus: 403 | 429 = 429,
-  ) {
+  readonly httpStatus: 403 | 429 | undefined;
+  constructor(message: string, retryAfterMs?: number, httpStatus?: 403 | 429) {
     super(message);
     this.retryAfterMs = retryAfterMs;
     this.httpStatus = httpStatus;
@@ -44,13 +41,14 @@ export class RateLimited extends Unanswered {
 /** Linear refused the whole operation before applying it. */
 export class LinearRateLimited extends RateLimited {
   constructor(retryAfterMs?: number) {
-    super("Linear rate limit", retryAfterMs);
+    super("Linear rate limit", retryAfterMs, 429);
   }
 }
 
-/** GitHub refused a request for a rate limit, primary or secondary. */
+/** GitHub refused a request for a rate limit, primary or secondary. A
+ * GraphQL refusal comes in an answer of status 200, and names no status. */
 export class GitHubRateLimited extends RateLimited {
-  constructor(httpStatus: 403 | 429, retryAfterMs?: number) {
+  constructor(httpStatus: 403 | 429 | undefined, retryAfterMs?: number) {
     super("GitHub rate limit", retryAfterMs, httpStatus);
   }
 }

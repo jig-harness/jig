@@ -1,8 +1,15 @@
-// Scope: a follow-up that a request limit keeps from starting. It gives its
-// attempt back at once and names the time when the limit ends, so the Hub keeps
-// that time and this host holds no slot while it waits.
+// Scope: GitHub reads of the host's gh that a request limit, a lost answer or
+// a fault of GitHub's refused, sorted so that the reader can wait. A pickup's
+// read waits within its lease (`retryLinearClaim`). A follow-up that a request
+// limit keeps from starting gives its attempt back at once and names the time
+// when the limit ends, so the Hub keeps that time and this host holds no slot
+// while it waits.
 import { ghRunFailure } from "../../../../plugin/shared/outbound/github.ts";
-import { gitHubWaitMs, LinearRateLimited } from "../publisher/problem.ts";
+import {
+  gitHubRateLimit,
+  gitHubWaitMs,
+  LinearRateLimited,
+} from "../publisher/problem.ts";
 import type { Grant } from "./hub.ts";
 import type { GhArgs } from "../gh-calls.ts";
 import { ProgramFailed, runGh, ToolFailed } from "./process.ts";
@@ -41,17 +48,24 @@ export class GitHubUnanswered extends ToolFailed {
   }
 }
 
-/** The headers and the body of what `gh api --include` printed. */
-function answerOf(printed: string): { headers: Headers; body: string } {
+/** The status, the headers and the body of what `gh api --include` printed.
+ * The status is 0 where it printed none. */
+function answerOf(printed: string): {
+  status: number;
+  headers: Headers;
+  body: string;
+} {
   const headers = new Headers();
   const end = /\r?\n\r?\n/.exec(printed);
-  if (!printed.startsWith("HTTP/") || !end) return { headers, body: printed };
+  if (!printed.startsWith("HTTP/") || !end)
+    return { status: 0, headers, body: printed };
+  const status = Number(/^HTTP\/\S+\s+(\d{3})/.exec(printed)?.[1] ?? 0);
   for (const line of printed.slice(0, end.index).split(/\r?\n/).slice(1)) {
     const colon = line.indexOf(":");
     if (colon > 0)
       headers.append(line.slice(0, colon), line.slice(colon + 1).trim());
   }
-  return { headers, body: printed.slice(end.index + end[0].length) };
+  return { status, headers, body: printed.slice(end.index + end[0].length) };
 }
 
 const isLimit = ({ exit }: ToolFailed) =>
@@ -84,10 +98,10 @@ export async function readGitHub(
     return answerOf(await runGh(gh, args, limits)).body;
   } catch (error) {
     if (!(error instanceof ToolFailed) || limits.signal.aborted) throw error;
-    if (isLimit(error)) {
-      const { headers } = answerOf(error.exit?.stdout ?? "");
+    // The answer's status and headers name a limit that gh's words may not.
+    const { status, headers, body } = answerOf(error.exit?.stdout ?? "");
+    if (isLimit(error) || gitHubRateLimit(status, headers, body, now))
       throw new GitHubLimited(error, gitHubWaitMs(headers, now));
-    }
     if (isUnanswered(error)) throw new GitHubUnanswered(error);
     throw error;
   }

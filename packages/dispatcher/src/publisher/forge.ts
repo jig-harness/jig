@@ -17,6 +17,7 @@ import {
   Unanswered,
 } from "./problem.ts";
 import { rememberOAuthScopes } from "./workflow-right.ts";
+import { currentMs } from "../../../../plugin/shared/time.ts";
 
 const ANSWER_BYTES = 4 << 20;
 const DEADLINE_MS = 20_000;
@@ -92,7 +93,7 @@ async function answerText(response: Response): Promise<string> {
   }
   const text = Buffer.concat(chunks).toString("utf8");
   const { status, headers } = response;
-  const limited = gitHubRateLimit(status, headers, text, Date.now);
+  const limited = gitHubRateLimit(status, headers, text, currentMs);
   if (limited) throw limited;
   return text;
 }

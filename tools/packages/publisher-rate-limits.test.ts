@@ -174,3 +174,32 @@ test.each<readonly [string, number]>([
     expect(host.forge.issueComments).toEqual([]);
   },
 );
+
+test("a pull request that GitHub's limit refused for two minutes is asked again only after them", async () => {
+  await using host = publisherScratch();
+  host.forge.throttled.push({
+    method: "POST",
+    path: /\/pulls$/,
+    status: 429,
+    headers: { "retry-after": "120" },
+  });
+  const waits: number[] = [];
+  // The scratch host's clock starts here and moves only while it waits.
+  let sinceMs = 1_800_000_000_000;
+  host.onWait((_count, nowMs) => {
+    waits.push(nowMs - sinceMs);
+    sinceMs = nowMs;
+  });
+  expect(
+    await host
+      .start({ settings: { approval: false } })
+      .publish(host.request(host.propose(host.patch()))),
+  ).toEqual(published);
+  const tries = host.forge.requests.filter(
+    ({ method, path }) => method === "POST" && path.endsWith("/pulls"),
+  );
+  expect(tries).toHaveLength(2);
+  // The pause between the refused try and the next is the asked wait.
+  expect(waits).toEqual([expect.any(Number)]);
+  expect(waits[0]).toBeGreaterThanOrEqual(120_000);
+});
