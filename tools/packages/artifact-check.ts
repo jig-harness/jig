@@ -216,16 +216,53 @@ function isLoader(node: AstNode): boolean {
   );
 }
 
-/** `module`, or a member that holds a module object: `require.main`, `process.mainModule`, a module's `parent`. */
-function isModuleObject(node: AstNode): boolean {
-  if (node.type === "Identifier") return node.name === "module";
+/**
+ * What `node` holds of the runtime's module objects: `module`, a module
+ * object or collection, or one of their elements; used as a value it reaches
+ * an exempt `module` parameter.
+ */
+function moduleValue(node: AstNode): "module" | "collection" | undefined {
+  if (node.type === "Identifier")
+    return node.name === "module" ? "module" : undefined;
   const { object } = node;
-  if (!isNode(object)) return false;
+  if (!isNode(object)) return undefined;
   const name = propertyName(node);
-  if (name === "main") return isLoader(object);
-  if (name === "mainModule") return readsGlobal(object, new Set(["process"]));
-  return name === "parent" && isModuleObject(object);
+  if (name === "main") return isLoader(object) ? "module" : undefined;
+  if (name === "mainModule")
+    return readsGlobal(object, new Set(["process"])) ? "module" : undefined;
+  return memberModuleValue(name, object, moduleValue(object));
 }
+
+function memberModuleValue(
+  name: string | undefined,
+  object: AstNode,
+  inner: "module" | "collection" | undefined,
+): "module" | "collection" | undefined {
+  if (name !== undefined && MODULE_MEMBERS.has(name))
+    return inner === "module" ? "module" : undefined;
+  if (name === "children") return inner === "module" ? "collection" : undefined;
+  if (name === "cache" || name === "_cache")
+    return isLoader(object) || inner === "module" ? "collection" : undefined;
+  if (name !== undefined && INDEX_MEMBERS.has(name)) return undefined;
+  return inner === "collection" ? "module" : undefined;
+}
+
+/**
+ * A module object's members that hold one too: its parent, its constructor,
+ * and that constructor's prototype, whose `require` every module inherits.
+ */
+const MODULE_MEMBERS = new Set([
+  "parent",
+  "constructor",
+  "prototype",
+  "__proto__",
+]);
+
+/** A collection's members that hand out no element: its size and its indices. */
+const INDEX_MEMBERS = new Set(["length", "keys"]);
+
+const isModuleObject = (node: AstNode): boolean =>
+  moduleValue(node) !== undefined;
 
 /** The values whose `require`, `createRequire` or `getBuiltinModule` loads a module. */
 function carriesLoader(node: AstNode): boolean {
@@ -242,7 +279,7 @@ function isComputedReach(node: AstNode): boolean {
     computed === true &&
     literalValue(property) === undefined &&
     isNode(object) &&
-    (isRoot(object) || isImportMeta(object) || isModuleObject(object))
+    carriesLoader(object)
   );
 }
 
@@ -378,6 +415,7 @@ const LOADER_MEMBERS = new Set([
   "require",
   "createRequire",
   "getBuiltinModule",
+  "_load",
 ]);
 
 /**
