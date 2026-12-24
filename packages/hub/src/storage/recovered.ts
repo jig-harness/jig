@@ -21,8 +21,8 @@ import type {
 } from "../recovery-log/port.ts";
 import {
   changed,
-  contention,
   type Decision,
+  first,
   HubStorageError,
   type ListenerStorageConfig,
   type Mutate,
@@ -43,6 +43,11 @@ import { effectOutcomeOperations } from "./effect-outcomes.ts";
 import { effectOperations } from "./effects.ts";
 import { evidenceOperations } from "./evidence.ts";
 import { grantStale } from "./replay.ts";
+import {
+  type GatheredGroup,
+  type GatheredPart,
+  gathering,
+} from "./gathered-decisions.ts";
 import { gcCandidateReads } from "./gc-candidates.ts";
 import { requestReasonOperations } from "./request-reason.ts";
 import { propagateGrant, resumeGrants } from "./grant-propagation.ts";
@@ -51,7 +56,7 @@ import {
   feedChangeOf,
   recordFeedChange,
 } from "./feed-changes.ts";
-import { type FeedPosition, feedOperations } from "./feed.ts";
+import type { FeedPosition } from "./feed.ts";
 import { accountBudgetOperations } from "./account-budgets.ts";
 import { recoveredReaders } from "./account-use-reader.ts";
 import { hostOperations } from "./host.ts";
@@ -100,9 +105,12 @@ import {
   insertPartition,
   type FailureContext,
   type HubRecoveryOptions,
+  type OpenRecoveryStore,
+  openSqliteStore,
   recoverDatabase,
 } from "./recover.ts";
 import { readPosition, recordDecisionTime } from "./recovery-position.ts";
+import { isPaused } from "./recovery-store.ts";
 import { rolloutFileOperations } from "./rollout-files.ts";
 import { rolloutHandoverOperations } from "./rollout-handover.ts";
 import { rolloutHostOperations } from "./rollout-switch.ts";
@@ -117,6 +125,7 @@ import { ownerPrioritiesOperations } from "./owner-priorities.ts";
 import { pickupOperations } from "./pickups.ts";
 import { priorityFactOperations } from "./priority-facts.ts";
 import { repoHoldLabelOperations } from "./repo-hold-labels.ts";
+import { repoProviderPolicyOperations } from "./repo-provider-policy.ts";
 import { operatorOperations } from "./operator-resolution.ts";
 import { questionOperations } from "./questions.ts";
 import { publicationDecisionOperations } from "./publication-decisions.ts";
@@ -151,18 +160,6 @@ interface MutationConfig {
 
 type Refused = Extract<Decision, { ok: false }>;
 
-interface GatheredPart {
-  readonly decide: (db: Queries) => Decision;
-  readonly answer: PromiseWithResolvers<Decision>;
-}
-
-/** What `together` gathered for one partition. Filled while `build` runs. */
-interface GatheredGroup {
-  readonly partition: string;
-  readonly locks: string[];
-  readonly parts: GatheredPart[];
-}
-
 export type RecoveryMutation = <Result extends Decision>(
   partition: string,
   alsoLock: readonly string[],
@@ -185,7 +182,8 @@ function coordinatorWriter(
   now: () => number,
   cycles: ReturnType<typeof cycleUpkeep>,
 ) {
-  const { db, sqlite, reader, fence, capture, writes, run: file } = connection;
+  const { db, store, fence, capture } = connection;
+  const { run: file, writes } = store;
   const listeners = new Set<() => void>();
   let keysOf = options.pushTransitionKeys;
   let turn = Promise.resolve();
@@ -195,14 +193,11 @@ function coordinatorWriter(
   // Kept here, because another Hub on the same database writes its own there.
   let recorded = appliedEntry(db);
 
-  function close() {
-    reader.close();
-    sqlite.close();
-  }
+  const { close } = store;
 
   function finish() {
     try {
-      if (sqlite.inTransaction) sqlite.run("ROLLBACK");
+      if (store.isOpen) store.rollback();
     } catch (error) {
       pause(error);
     } finally {
@@ -273,7 +268,7 @@ function coordinatorWriter(
       if (paused || disposed) return refuse("recovery-paused");
       let durable: { entry: FailureContext | undefined } | undefined;
       try {
-        sqlite.run("BEGIN IMMEDIATE");
+        store.begin();
         const position = ownsPosition();
         if (!position) return refuse("recovery-paused");
         return await decide(position, (entry) => {
@@ -283,8 +278,15 @@ function coordinatorWriter(
         // Once the independent store may have changed, close before releasing
         // the local lock. A new coordinator must verify the outcome.
         if (durable) return pause(error, durable.entry);
-        const blocked = contention(error);
-        if (blocked && !blocked.ok) return blocked;
+        // "Try again" is only true of a decision that left nothing.
+        try {
+          if (store.isOpen) store.rollback();
+        } catch (undoing) {
+          return pause(undoing);
+        }
+        const blocked = store.refusal(error);
+        if (blocked && isPaused(blocked)) return pause(error);
+        if (blocked) return blocked;
         throw storageFailure(error);
       }
     });
@@ -401,10 +403,6 @@ function coordinatorWriter(
   const mutate: RecoveryMutation = (partition, alsoLock, decide, config) =>
     decision(partition, alsoLock, decide, config, () => 0n);
 
-  const totalChanges = sqlite.query<{ count: bigint }, []>(
-    "SELECT total_changes() AS count",
-  );
-
   /** Make the decisions of one partition that `together` gathers one
    * decision: one log entry and one commit. It takes its place in the writer's
    * queue when the first of them is asked for, and runs once `build` returned,
@@ -415,7 +413,9 @@ function coordinatorWriter(
   async function decideGathered(group: GatheredGroup) {
     const outcomes = new Map<GatheredPart, Decision | { error: unknown }>();
     let discarded = 0n;
-    const count = () => totalChanges.get()?.count ?? 0n;
+    const count = () =>
+      first<{ count: bigint }>(db, sql`SELECT total_changes() AS count`)
+        ?.count ?? 0n;
     try {
       const decided = await decision(
         group.partition,
@@ -426,7 +426,7 @@ function coordinatorWriter(
           let kept = false;
           for (const part of group.parts) {
             const before = count();
-            sqlite.run("SAVEPOINT gathered");
+            db.run(sql`SAVEPOINT gathered`);
             let outcome: Decision | { error: unknown };
             try {
               outcome = part.decide(db);
@@ -434,11 +434,11 @@ function coordinatorWriter(
               outcome = { error };
             }
             if ("ok" in outcome && outcome.ok && outcome.changed) {
-              sqlite.run("RELEASE gathered");
+              db.run(sql`RELEASE gathered`);
               kept = true;
             } else {
-              sqlite.run("ROLLBACK TO gathered");
-              sqlite.run("RELEASE gathered");
+              db.run(sql`ROLLBACK TO gathered`);
+              db.run(sql`RELEASE gathered`);
               discarded += count() - before;
             }
             outcomes.set(part, outcome);
@@ -460,33 +460,7 @@ function coordinatorWriter(
     }
   }
 
-  /** Gather the decisions that `build` asks for, in its synchronous part, and
-   * make those of each partition one decision. A pass that writes many rows
-   * then waits for the disk once instead of once a row. Each partition's
-   * decision keeps the place of its first part among the writer's other
-   * decisions. One asked for after `build` returned is made alone. */
-  function together<T>(build: (gathered: Mutate<Promise<Decision>>) => T): T {
-    const groups = new Map<string, GatheredGroup>();
-    let open = true;
-    try {
-      return build((partition, alsoLock, decide) => {
-        if (!open) return mutate(partition, alsoLock, decide);
-        let group = groups.get(partition);
-        if (!group) {
-          group = { partition, locks: [], parts: [] };
-          groups.set(partition, group);
-          void decideGathered(group);
-        }
-        for (const key of alsoLock)
-          if (!group.locks.includes(key)) group.locks.push(key);
-        const answer = Promise.withResolvers<Decision>();
-        group.parts.push({ decide, answer });
-        return answer.promise;
-      });
-    } finally {
-      open = false;
-    }
-  }
+  const together = gathering(mutate, (group) => void decideGathered(group));
 
   function sign<T>(
     emit: () => T,
@@ -495,7 +469,7 @@ function coordinatorWriter(
     return exclusively<RecoveryResult<T> | typeof grantStale>(async () => {
       if (paused || disposed) return failure("unavailable");
       try {
-        sqlite.run("BEGIN IMMEDIATE");
+        store.begin();
         if (!ownsPosition()) return failure("stale-fence");
         const frame = await options.log.withCurrentFence(fence, () => {
           if (!file.unchanged()) pause("database-replaced");
@@ -525,8 +499,15 @@ function coordinatorWriter(
    * decision is refused without a trial. */
   async function ready(): Promise<boolean> {
     if (paused || disposed) return false;
-    if (!file.unchanged()) {
-      pause("database-replaced");
+    try {
+      if (!file.unchanged()) {
+        pause("database-replaced");
+        return false;
+      }
+    } catch (error) {
+      // A database server can come back, unless the store says otherwise.
+      const blocked = store.refusal(error);
+      if (blocked && isPaused(blocked)) pause(error);
       return false;
     }
     const held = await options.log.withCurrentFence(fence, () => true);
@@ -613,7 +594,7 @@ function coordinatorWriter(
     return exclusively(async () => {
       if (paused || disposed) return;
       try {
-        sqlite.run("BEGIN IMMEDIATE");
+        store.begin();
         const position = ownsPosition();
         if (!position) return;
         const at = {
@@ -658,8 +639,11 @@ function coordinatorWriter(
   async function stop() {
     if (disposed) return;
     await exclusively(async () => {
+      // A paused run may owe the database an entry of its log, so it has no
+      // clean end.
+      if (paused) return;
       try {
-        sqlite.run("BEGIN IMMEDIATE");
+        store.begin();
         if (!ownsPosition()) return;
         const ended = await options.log.recordRun(fence, file.commit());
         if (!ended.ok) pause(ended.code);
@@ -709,26 +693,34 @@ function coordinatorWriter(
   };
 }
 
-/** Open authority only after a successful fence advance and complete replay. */
-export async function recoverHubStorage(
+/** Open authority over a SQLite file, only after a successful fence advance and
+ * complete replay. */
+export const recoverHubStorage = (
   config: ListenerStorageConfig,
   options: HubRecoveryOptions,
+) => recoverStorage(config, options, openSqliteStore(config));
+
+/** The same over the store that `open` gives, on either engine. */
+export async function recoverStorage(
+  config: Omit<ListenerStorageConfig, "databasePath">,
+  options: HubRecoveryOptions,
+  open: OpenRecoveryStore,
 ) {
-  const recovered = await recoverDatabase(config, options);
+  const recovered = await recoverDatabase(config, options, open);
   if (!recovered.ok) return recovered;
   const connection = recovered.value;
   let activeWriter: ReturnType<typeof coordinatorWriter> | undefined;
   let activeReaders: ReturnType<typeof recoveredReaders> | undefined;
   try {
-    const { read, fence, anchorHeads } = connection;
+    const { store, read, fence, anchorHeads } = connection;
     const now = options.now ?? Date.now;
     const cycles = cycleUpkeep();
     const writer = coordinatorWriter(connection, options, now, cycles);
     activeWriter = writer;
-    const readers = recoveredReaders(config.databasePath, read, writer);
+    const load = hostLoadOperations(read, now);
+    const readers = recoveredReaders(store.openReader, read, writer, load);
     activeReaders = readers;
-    const { readViewer } = readers;
-    const feed = feedOperations(read, writer.keepDerived);
+    const { feed, readViewer, serves: served } = readers;
     const held = heldSources(fence.recoveryEpoch, config.registrySources);
     const mutate: Mutate<Promise<Decision>> = writer.mutate;
     // A recovered Hub claims by request key, so the unkeyed claim is left out.
@@ -736,7 +728,7 @@ export async function recoverHubStorage(
       read,
       mutate,
       now,
-      config.repositories,
+      config,
     );
     // Object.assign keeps its types up to three sources, so combine in groups.
     const directory = directoryOperations(read, mutate, now);
@@ -788,15 +780,15 @@ export async function recoverHubStorage(
     const decisions = Object.assign(
       work,
       Object.assign(
-        claimOperations(writer.mutate, read, now, held, config.repositories),
-        offerOperations(writer.mutate, read, now, held),
-        resultOperations(writer.mutate, now),
+        claimOperations(writer.mutate, read, now, held, config),
+        offerOperations(writer.mutate, read, now, held, config),
+        resultOperations(writer.mutate, now, config.spendCaps),
         Object.assign(
           pickupOperations(writer.mutate, read, now),
           roundOfferOperations(writer.mutate, read, now, held),
           Object.assign(
-            followupOfferOperations(writer.mutate, read, now, held),
-            takeOverOperations(writer.mutate, read, now, held),
+            followupOfferOperations(writer.mutate, read, now, held, config),
+            takeOverOperations(writer.mutate, read, now, held, served),
             ownerPrioritiesOperations(writer.mutate, read, now),
             priorityFactOperations(read, now),
           ),
@@ -811,7 +803,6 @@ export async function recoverHubStorage(
         diagnose(options.onFailure, failure, appliedEntry(read, "work")),
       ),
     );
-    const load = hostLoadOperations(read, now);
     const { feedAskedAt } = load;
     const rollouts = Object.assign(
       rolloutFileOperations(writer.mutate, now),
@@ -828,7 +819,7 @@ export async function recoverHubStorage(
         viewerOperations(writer.mutate, read, now),
       ),
       Object.assign(
-        workItemOperations(read, now),
+        workItemOperations(read, now, undefined, served),
         Object.assign(feed, pushReadOperations(read)),
         Object.assign(
           load,
@@ -879,6 +870,7 @@ export async function recoverHubStorage(
         writer.sign,
         now,
         config.pickupLabels,
+        config.spendCaps,
       ),
       Object.assign(
         settlementOperations(writer.mutate, read, fence.instanceId, now),
@@ -931,7 +923,10 @@ export async function recoverHubStorage(
         ),
         Object.assign(
           hosts,
-          repoHoldLabelOperations(writer.mutate, read),
+          Object.assign(
+            repoHoldLabelOperations(writer.mutate, read),
+            repoProviderPolicyOperations(writer.mutate),
+          ),
           Object.assign(
             Object.assign(
               publicationDecisionOperations(writer.mutate, read, now),
@@ -981,8 +976,7 @@ export async function recoverHubStorage(
     activeReaders?.abort();
     if (activeWriter) activeWriter[Symbol.dispose]();
     else {
-      connection.reader.close();
-      connection.sqlite.close();
+      connection.store.close();
     }
     throw error;
   }

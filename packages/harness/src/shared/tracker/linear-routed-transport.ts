@@ -345,7 +345,7 @@ function hasPersonalCredential(env: Record<string, string | undefined>) {
 
 export interface ConfiguredOptions {
   readonly team: string | null;
-  /** The repository's root, whose checkout the credential command is never looked up in; the working directory when absent. */
+  /** The repository's absolute checkout path to exclude from credential lookup. */
   readonly root?: string;
   readonly app: LinearAppSettings | null;
   readonly env?: Record<string, string | undefined>;

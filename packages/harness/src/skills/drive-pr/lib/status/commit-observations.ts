@@ -22,6 +22,8 @@ export interface CheckRun {
   started: string | null;
   /** ISO timestamp; absent or `null` until it has completed. */
   completed?: string | null;
+  /** How many annotations the check run carries; `null` when omitted. */
+  annotationsCount?: number | null;
   /** The check suite of the workflow run behind it, when it names one. */
   suiteId?: number | null;
 }
@@ -35,10 +37,22 @@ export function parsePages(raw: string): unknown[] | null {
   }
 }
 
+/** How many annotations a check run's output carries, or `null` when omitted. */
+function annotationsCountOf(output: unknown): number | null {
+  const count =
+    typeof output === "object" && output !== null && !Array.isArray(output)
+      ? (output as Record<string, unknown>).annotations_count
+      : undefined;
+  return typeof count === "number" && Number.isSafeInteger(count) && count >= 0
+    ? count
+    : null;
+}
+
 /** What ties a check-run to its workflow run and to when it ended. */
 function jobTiming(c: Record<string, unknown>) {
   return {
     completed: typeof c.completed_at === "string" ? c.completed_at : null,
+    annotationsCount: annotationsCountOf(c.output),
     suiteId: suiteIdOf(c.check_suite),
   };
 }

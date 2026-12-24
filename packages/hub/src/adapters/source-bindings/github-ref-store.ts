@@ -4,6 +4,7 @@
 // refuses it when the branch is anywhere else, even where every move would
 // be a fast-forward. Every operation first proves that the repository it
 // reached is the registry the operator configured, by its stable IDs.
+import { CHECKPOINT_FILE_BYTES } from "../../core/source-bindings/checkpoint-files.ts";
 import {
   type BranchProtection,
   type CallBounds,
@@ -31,9 +32,6 @@ const NO_COMMIT = "0".repeat(40);
 
 /** How far down the branch an update that failed is looked for before another writer's commits are taken to have replaced it. */
 const MOST_LATER_COMMITS = 100;
-
-/** GitHub's GraphQL API cuts a file's text after 512 kB, and a registry whose checkpoint no reader gets whole would be lost. */
-const MOST_FILE_BYTES = 500_000;
 
 const AUTHOR = {
   name: "Jig source bindings",
@@ -104,6 +102,30 @@ export class GitHubRefStore implements GitRefStore {
     );
   }
 
+  readCheckpointParts(
+    oid: string,
+    paths: readonly string[],
+    bounds?: CallBounds,
+  ): Promise<(string | null)[]> {
+    return this.#objects.checkpointParts(
+      new RegistryCalls(this.#connection, bounds),
+      oid,
+      paths,
+    );
+  }
+
+  readSubjectFiles(
+    oid: string,
+    paths: readonly string[],
+    bounds?: CallBounds,
+  ): Promise<(string | null)[]> {
+    return this.#objects.subjectFiles(
+      new RegistryCalls(this.#connection, bounds),
+      oid,
+      paths,
+    );
+  }
+
   listFiles(commitOid: string, bounds?: CallBounds): Promise<string[]> {
     return this.#objects.files(
       new RegistryCalls(this.#connection, bounds),
@@ -125,9 +147,9 @@ export class GitHubRefStore implements GitRefStore {
 
   async writeCommit(input: CommitInput, bounds?: CallBounds): Promise<string> {
     for (const [path, content] of Object.entries(input.files))
-      if (new TextEncoder().encode(content).length > MOST_FILE_BYTES)
+      if (new TextEncoder().encode(content).length > CHECKPOINT_FILE_BYTES)
         throw new RegistryOperationError(
-          `${path} is longer than ${MOST_FILE_BYTES} bytes, and GitHub would not give it back whole`,
+          `${path} is longer than ${CHECKPOINT_FILE_BYTES} bytes, and GitHub would not give it back whole`,
         );
     const calls = new RegistryCalls(this.#connection, bounds);
     const base = await this.#baseTree(calls, input.parent);

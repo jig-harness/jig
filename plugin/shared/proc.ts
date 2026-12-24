@@ -255,6 +255,8 @@ export interface RunOptions {
   /** Text written to the child's stdin (the pipe closes after it). */
   stdin?: string;
   cwd?: string;
+  /** The child's invocation name when the executable is opened by a different path. */
+  argv0?: string | undefined;
   env?: Record<string, string | undefined>;
   /**
    * Where the child's stderr goes. 'pipe' captures it into the result (the
@@ -600,7 +602,7 @@ export function spawnOrFailure(
   argv: string[],
   opts: Pick<
     RunOptions,
-    "cwd" | "env" | "deadlineAt" | "signal" | "timeoutSec"
+    "argv0" | "cwd" | "env" | "deadlineAt" | "signal" | "timeoutSec"
   >,
   spawn: Pick<SpawnOptions, "stdio" | "windowsHide"> & { detached: boolean },
 ):
@@ -614,6 +616,7 @@ export function spawnOrFailure(
   const windows = windowsProcessLifecycle(opts.env);
   const spawnOpts: SpawnOptions = {
     cwd: opts.cwd,
+    argv0: opts.argv0,
     env: traceEnv(windows.env) as NodeJS.ProcessEnv,
     ...spawn,
   };

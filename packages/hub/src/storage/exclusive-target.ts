@@ -1,5 +1,6 @@
 // Scope: the key of a resource that one attempt at a time holds, a source branch
-// or a tracker assignment, in the form stored now and in the earlier one.
+// or a tracker assignment, in the form that names the source instance and in the
+// earlier one. The Hub decides with the first and stores the one it is set to.
 import { sql } from "drizzle-orm/sql";
 import {
   first,
@@ -60,9 +61,9 @@ export function targetKey(target: ExclusiveTarget): TargetKey {
   }
 }
 
-/** A lease or offer stored before the source instance joined the key of a
- * tracker assignment names the workspace and the item only. Such a lease holds
- * the item until its attempt ends, whichever source asks. */
+/** A lease or offer stored without the source instance names the workspace and
+ * the item of a tracker assignment only. Such a lease holds the item until its
+ * attempt ends, whichever source asks. */
 function earlierKey({ kind, id }: TargetKey): string | undefined {
   const parts = parseStoredJson(id);
   return kind === "tracker-assignment" &&
@@ -72,7 +73,14 @@ function earlierKey({ kind, id }: TargetKey): string | undefined {
     : undefined;
 }
 
-export function heldByEarlierKey(tx: Queries, target: TargetKey): boolean {
+/** The key to store. Releases before the source instance joined the key refuse
+ * an offer that names it, so the Hub leaves it out until it is set to name it. */
+export function writtenKey(target: TargetKey, namesSource = false): TargetKey {
+  const id = namesSource ? undefined : earlierKey(target);
+  return id === undefined ? target : { kind: target.kind, id };
+}
+
+function heldByEarlierKey(tx: Queries, target: TargetKey): boolean {
   const earlier = earlierKey(target);
   return (
     earlier !== undefined &&
@@ -84,7 +92,7 @@ export function heldByEarlierKey(tx: Queries, target: TargetKey): boolean {
 }
 
 /** The key under which an attempt holds this target, which is the earlier one
- * when it claimed before the source instance joined the key. */
+ * when its claim was stored without the source instance. */
 export function claimedKey(
   target: TargetKey,
   claimed: readonly { readonly kind: string; readonly id: string }[],

@@ -1,6 +1,6 @@
 /**
  * The two adoption guides: the brownfield ladder, its constraints and the
- * coverage-gate grandfathering pattern (adoption/brownfield.md), and the greenfield kickoff's phases, three moves
+ * coverage-gate grandfathering pattern (adoption/brownfield.md), and the greenfield kickoff's phases, its steps
  * and reasoning (adoption/greenfield.md).
  */
 import {
@@ -31,6 +31,8 @@ const steps = (markdown: string): Step[] =>
 
 export interface Brownfield {
   intro: string;
+  /** What to settle before the first audit. */
+  before: string;
   ladder: Step[];
   constraints: string;
   grandfathering: string;
@@ -40,6 +42,7 @@ export function parseBrownfield(markdown: string): Brownfield {
   const parts = sections(markdown);
   return {
     intro: withoutTitle(parts[0]?.body ?? "").trim(),
+    before: section(parts, "Before the first audit"),
     ladder: steps(section(parts, "The ladder")),
     constraints: section(parts, "Constraints"),
     grandfathering: section(parts, "Grandfathering a coverage gate"),
@@ -74,7 +77,7 @@ export function parseGreenfield(markdown: string): Greenfield {
   const parts = sections(markdown);
   const table = section(parts, "The 11 kickoff phases");
   const around = paragraphs(table);
-  const moves = parts.find((s) => s.title.startsWith("The shape"));
+  const moves = parts.find((s) => s.title.startsWith("How to go"));
   const why = parts.find((s) => s.title.startsWith("Why"));
   return {
     intro: withoutTitle(parts[0]?.body ?? "").trim(),

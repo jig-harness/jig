@@ -1,0 +1,52 @@
+
+/* The demo on the website: what belongs to a real account and device is left
+   out, and a line says so. */
+.account-panel {
+  display: none !important;
+}
+[data-section="account"] .account-card::after {
+  content: "The demo leaves out access tokens and what a dashboard keeps on your device.";
+  display: block;
+  padding: 18px 24px;
+  border-block-start: 1px solid var(--line);
+  color: var(--muted);
+}
+.demo-note:empty {
+  display: none;
+}
+.demo-note {
+  position: fixed;
+  z-index: 100;
+  inset: auto 12px 12px;
+  margin: 0 auto;
+  width: fit-content;
+  max-width: 420px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--background);
+  font-size: 14px;
+}
+
+/* A list that scrolls to its end hands the scroll on to the page around. */
+.search-results,
+.epic-list {
+  overscroll-behavior: auto;
+}
+
+/* The frame is lower than a desktop's window, so its menu stays in view over
+   the list, and the pane beside the list starts below it. */
+@media (min-width: 981px) {
+  .app-bar {
+    position: sticky;
+    z-index: 20;
+    inset-block-start: 0;
+  }
+  main[data-section] .work-detail {
+    inset-block-start: 86px;
+    max-height: calc(100dvh - 100px);
+  }
+  .work-row {
+    scroll-margin-block-start: 86px;
+  }
+}

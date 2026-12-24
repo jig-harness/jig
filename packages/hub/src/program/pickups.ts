@@ -15,7 +15,12 @@ import {
   evaluateEligibility,
   type WaitingItem,
 } from "../core/eligibility/index.ts";
-import type { GithubRepository, ManagedBase } from "../intake/index.ts";
+import {
+  type GithubRepository,
+  type ManagedBase,
+  type RouteRefusal,
+  routeRefusalText,
+} from "../intake/index.ts";
 import type {
   PickupWork,
   RecoveredHubStorage,
@@ -46,6 +51,7 @@ import {
   isReturnedLinearDispatch,
   keptPickup,
   linearIssueNames,
+  notForPickupText,
   type PickupCandidate,
   unboundTeam,
   UNREAD_BASE,
@@ -88,11 +94,12 @@ function keptOf(
   wait: Parameters<typeof keptPickup>[2],
   base: ManagedBase | string | undefined,
   hostRefusal: string | undefined,
-  reviewerRefusal?: string,
+  ownRefusal?: string,
 ) {
   if (!candidate) return [];
   const refusal =
-    reviewerRefusal ??
+    ownRefusal ??
+    notForPickupText(item) ??
     (hostRefusal === "provider-not-allowed"
       ? NO_ALLOWED_RUNNER
       : hostRefusal === "test-postgres-unavailable" &&
@@ -117,20 +124,36 @@ function keptOf(
   ];
 }
 
-/** Split candidates into those eligible for evaluation and Linear items whose team is unbound. */
+interface UnboundCandidate {
+  readonly candidate: PickupCandidate;
+  readonly repo: string;
+  /** Set when the team is bound, and the issue's labels choose no repository
+   * that a person confirmed for it. */
+  readonly refusal?: RouteRefusal;
+}
+
+/** Split candidates into those eligible for evaluation and Linear items whose
+ * team is unbound, or whose labels choose no confirmed repository. */
 function partitionByTeam(
   candidates: readonly PickupCandidate[],
-  servedTeams: ReadonlySet<string>,
+  servedTeams: ReadonlyMap<string, ReadonlySet<string>>,
 ) {
   const evaluable: PickupCandidate[] = [];
-  const unbound: { candidate: PickupCandidate; repo: string }[] = [];
+  const unbound: UnboundCandidate[] = [];
   for (const candidate of candidates) {
-    if (candidate.teamId !== undefined && !servedTeams.has(candidate.teamId)) {
-      const { repository } = candidate.names.resolve(candidate.issue.item.item);
-      unbound.push({ candidate, repo: repoName(repository) });
-    } else {
+    const { teamId, names, issue } = candidate;
+    if (teamId === undefined) {
       evaluable.push(candidate);
+      continue;
     }
+    const { repository, refusal } = names.resolve(issue.item);
+    const repo = repoName(repository);
+    const confirmed = servedTeams.get(teamId);
+    if (!confirmed) unbound.push({ candidate, repo });
+    else if (refusal) unbound.push({ candidate, repo, refusal });
+    else if (!confirmed.has(repository.repositoryId))
+      unbound.push({ candidate, repo, refusal: "repository-unconfirmed" });
+    else evaluable.push(candidate);
   }
   return { evaluable, unbound };
 }
@@ -139,10 +162,7 @@ export interface PickupDecision {
   readonly result: EligibilityResult;
   readonly waiting: readonly WaitingItem[];
   readonly evaluable: readonly PickupCandidate[];
-  readonly unbound: readonly {
-    readonly candidate: PickupCandidate;
-    readonly repo: string;
-  }[];
+  readonly unbound: readonly UnboundCandidate[];
 }
 
 /** The poller's pure offer decision shared with read-only workspace checks. */
@@ -155,7 +175,7 @@ export function decidePickups(
     order,
   }: { afterRepo?: string | undefined; order?: PriorityOrder | undefined } = {},
 ): PickupDecision {
-  const servedTeams = answers.servedTeams ?? new Set<string>();
+  const servedTeams = answers.servedTeams ?? new Map();
   const { evaluable, unbound } = partitionByTeam(candidates, servedTeams);
   const input = eligibilityInput(evaluable, meta, answers, order);
   const repos = new Set(input.repos.map(({ repo }) => repo));
@@ -331,7 +351,7 @@ export function createPickups(options: PickupOptions) {
     pickupPosition: number | undefined,
   ) {
     const { issue, names } = candidate;
-    const { repository, number, ...own } = names.resolve(issue.item.item);
+    const { repository, number, ...own } = names.resolve(issue.item);
     const repo = repoName(repository);
     return offerToHost(
       options,
@@ -412,7 +432,7 @@ export function createPickups(options: PickupOptions) {
     const waiting = [...decision.waiting];
     const hostRefusals = new Map<string, string>();
     const repositoryOf = ({ names, issue }: PickupCandidate) =>
-      names.resolve(issue.item.item).repository;
+      names.resolve(issue.item).repository;
     let failed = false;
     for (const offer of result.offers) {
       const { workId, target } = offer;
@@ -438,6 +458,13 @@ export function createPickups(options: PickupOptions) {
       if (ok === true) lastOfferedRepo = offer.repo;
       failed ||= ok !== true;
     }
+    const routeRefusals = new Map(
+      decision.unbound.flatMap(({ candidate, refusal }) =>
+        refusal
+          ? [[candidate.issue.workId, routeRefusalText(refusal)] as const]
+          : [],
+      ),
+    );
     const kept = waiting.flatMap((item) => {
       const candidate = byWorkId.get(item.workId);
       const repository = candidate && repositoryOf(candidate);
@@ -454,7 +481,7 @@ export function createPickups(options: PickupOptions) {
         result.nextWaits[item.workId],
         repository && answers.bases.get(repository),
         hostRefusals.get(item.workId),
-        reviewerRefusal,
+        routeRefusals.get(item.workId) ?? reviewerRefusal,
       );
       const pickupPosition = positions.get(item.workId);
       return pickupPosition === undefined
@@ -477,7 +504,7 @@ export function createPickups(options: PickupOptions) {
   function offersBeforeBases({ candidates, meta }: Looked, before: Answers) {
     const known = priorities?.knows(
       candidates.map(
-        ({ names, issue }) => names.resolve(issue.item.item).repository,
+        ({ names, issue }) => names.resolve(issue.item).repository,
       ),
     );
     const {
@@ -557,7 +584,7 @@ function policyRefreshRepos(
 ): ReadonlySet<string> {
   const wanted = new Set(offerRepos);
   for (const { names, issue } of candidates) {
-    const { repository } = names.resolve(issue.item.item);
+    const { repository } = names.resolve(issue.item);
     if (!served.has(repository) || !granted.has(repository)) continue;
     const holds = holdLabels.get(repository);
     if (holds === null) {

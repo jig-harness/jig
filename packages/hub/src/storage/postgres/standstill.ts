@@ -10,15 +10,24 @@ export interface Standstill {
   /** Statements may use half of the time. The rest is for this: opening a
    * session, and finding out what became of a lost answer. */
   recover<Result>(work: () => Result): Result;
+  /** From here on the waits of one turn share the limit. */
+  share(): void;
 }
 
-export function standstill(mostMs: number): Standstill {
+/** A Hub that still recovers serves nobody, and it may have thousands of
+ * entries to write back. Unless it `isShared`, each wait has the limit alone. */
+export function standstill(mostMs: number, isShared = true): Standstill {
+  let shared = isShared;
   let limit = mostMs / 2;
   let spent = 0;
   let isCounting = false;
   return {
     left: () => Math.max(0, Math.floor(limit - spent)),
+    share() {
+      shared = true;
+    },
     spend(wait) {
+      if (!shared) return wait();
       if (!isCounting) {
         isCounting = true;
         // Runs once everything else had its turn.
@@ -46,4 +55,16 @@ export function standstill(mostMs: number): Standstill {
       }
     },
   };
+}
+
+/** Wait until another thread has counted `flag` on from `seen`. A thread that
+ * is woken need not have its answer: the call that wakes it comes after the
+ * count, so the one for the last answer can arrive during the next wait. */
+export function awaitCount(flag: Int32Array, seen: number, mostMs: number) {
+  const until = performance.now() + mostMs;
+  let left = mostMs;
+  while (Atomics.load(flag, 0) === seen && left > 0) {
+    Atomics.wait(flag, 0, seen, left);
+    left = until - performance.now();
+  }
 }

@@ -27,6 +27,7 @@ export type SourceEventFamily =
   | "trusted-confirmation"
   | "coverage-gap"
   | "pull-readiness"
+  | "repair-place-wait"
   | "reviewer-health"
   | "pull-settlement"
   | "pull-takeover"

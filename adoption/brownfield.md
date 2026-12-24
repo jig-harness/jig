@@ -1,6 +1,7 @@
 # Brownfield adoption
 
-Improving an existing project. The entry point is an **audit**, not a module.
+To improve an existing project, start with an **audit**. It shows which
+practices the repository already has and which to add first.
 
 ## Before the first audit
 
@@ -30,27 +31,26 @@ the migration writes. The rest of the hygiene before a first audit:
 
 ## The ladder
 
-1. **Audit** — run [`/jig:audit`](../plugin/skills/audit/README.md) in the
-   repo. Output: module scores, drift findings, and a prioritized adoption
-   sequence phrased in your own toolchain, plus a committed record the next
-   audit compares against.
-2. **Fix drift first** — stale instruction files and docs that contradict
-   reality actively mislead every agent session; fixing them is cheap and
-   pays immediately. Drift fixes are usually an audit's highest-value quick
-   wins.
-3. **Adopt modules in the report's order, one maturity level at a time** — "adopted"
-   means "reached Lite," then climb. The default leverage ordering when the
-   report doesn't say otherwise: **M1** (gates — makes everything else
-   checkable) → **M2** (freshness — stops the rot) → **M0** (instructions —
-   makes agents effective) → **M4** (docs governance). Defer M3/M8/M11 until
-   the basics hold.
-4. **Codify before you mechanize** — for practices your team already follows
-   tacitly, write the canonical doc first (cheap), then promote it up the
-   enforcement ladder (hook → CI) as evidence accumulates. Don't build gates
-   for rules nobody has agreed to.
-5. **Re-audit** — periodically, and after each adoption push: the re-audit
-   diffs against the prior report (fixed / still-open / regressed) and
-   doubles as a practices-drift regression check.
+1. **Audit.** Run [`/jig:audit`](../plugin/skills/audit/README.md) in the
+   repository. You get a score for each module, the places where documents and
+   code disagree, and recommendations in order, worded for the tools you
+   already use. The audit also writes a record for the next audit to compare
+   with.
+2. **Fix drift first.** An instruction file or document that is out of date
+   misleads every agent session that reads it. These fixes are small and help
+   from the next session on.
+3. **Adopt modules in the report's order, one maturity level at a time.** A
+   module counts as adopted when it reaches Lite; raise it later. When the
+   report gives no other order, begin with **M1**, whose gates check
+   everything that follows. Then take **M2** (generated files stay current),
+   **M0** (instructions for agents) and **M4** (documents). Leave M3, M8 and
+   M11 until these work.
+4. **Write a rule down before you automate it.** If the team already follows a
+   practice without having written it down, write the document first. Move the
+   rule up the enforcement ladder, to a hook and then to CI, once you have seen
+   that it helps. Build no gate for a rule nobody has agreed to.
+5. **Audit again** from time to time, and after each round of adoption. The new
+   report says what was fixed, what is still open and what got worse.
 
 ## Constraints that make brownfield different
 
@@ -62,7 +62,8 @@ the migration writes. The rest of the hygiene before a first audit:
   codebase (existing violations grandfathered or burned down first), with a
   promotion condition attached — advisory-forever is drift (principle 4).
 - **One concern per change**: adopt via small PRs scoped to one module's next
-  maturity level, not a big-bang "process PR" nobody can review.
+  maturity level. Nobody can review a pull request that changes the whole
+  process at once.
 
 ## Grandfathering a coverage gate
 

@@ -24,21 +24,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /**
- * `process.env` minus every `GIT_*` pointer and `DRIVE_PR_WORKTREE` — a git
- * hook exports `GIT_DIR`/`GIT_WORK_TREE` into its children, and a scratch
- * repo created under that inheritance would operate on the REAL repository
- * instead (see `drive-pr.test.ts`'s own copy of this rule). `DRIVE_PR_WORKTREE`
- * is the anchor `worktreeRoot` is under test for, so it must be ABSENT by
- * default and each test states it explicitly — this suite is not immune to
- * the ambient value a live `drive.ts` pass exports into every subprocess it
- * spawns (including a `bun test` run started from inside one), and an
- * inherited leak here silently makes the no-anchor fallback test pass or
- * fail depending on whether the suite happens to be running under a drive.
+ * Keep scratch git commands clear of inherited Git routing and let each
+ * worktreeRoot probe set its own drive anchor.
+ * Fixture children also run without the enclosing agent's session pid.
  */
 function gitCleanEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (k.startsWith("GIT_") || k === "DRIVE_PR_WORKTREE" || v === undefined)
+    if (
+      k.startsWith("GIT_") ||
+      k === "DRIVE_PR_WORKTREE" ||
+      k === "CLAUDE_PID" ||
+      v === undefined
+    )
       continue;
     env[k] = v;
   }

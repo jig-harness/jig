@@ -8,9 +8,9 @@ assigned item, a review that hit a usage limit, the follow-up a merge owes.
 A [software factory](GLOSSARY.md) holds the work. Work enters in a standard
 form and passes through the same stations and the same checks every time. It
 comes out measured, so the output stays predictable as the volume grows. This
-page follows one work item along the line first. Then it shows what runs the
-line with nobody at the keyboard, how a team decides what to build, and what
-every station stands on.
+page follows one work item along the line first. Then it shows what a hub adds
+to the line, how a team decides what to build, and what every station stands
+on.
 
 The detailed contracts are in the modules: the feature pipeline is
 [M6](modules/M6-feature-delivery-pipeline/), the pull-request loop is
@@ -28,22 +28,21 @@ them, and the plugin ships the skills.
 
 | # | Station | What happens | Run by |
 |---|---------|--------------|--------|
-| 1 | Pick up | A tracker item becomes a branch, a workspace and a plan, and goes to the right agent. Each session takes one sub-issue of an epic, and in release v0.442.6 the [dispatcher](#with-nobody-at-the-keyboard) starts its ready sub-issues in parallel. | [`do-item`](plugin/skills/do-item/SKILL.md) |
+| 1 | Pick up | A tracker item becomes a branch, a workspace and a plan, and goes to the right agent. Each session takes one sub-issue of an epic. A [hub](#with-a-hub) starts the ready sub-issues in parallel. | [`do-item`](plugin/skills/do-item/SKILL.md) |
 | 2 | Build | The agent makes the change and its validation plan. A review before the first push checks it in tiers. A small change skips the tiers and keeps the reviews its areas require. | `do-item`, [`review`](plugin/skills/review/SKILL.md) |
 | 3 | Open | A pull request shaped by the repository's declared policy: draft or ready, its base, its size. Several small items from one area can share one. | `do-item`; [`work-batch`](plugin/skills/work-batch/README.md) for a batch |
 | 4 | Drive | Review rounds run unattended. Each round waits for the reviewers and gives every finding one recorded outcome. Then it fixes, verifies, pushes and resolves. An arbiter rules on contested findings. | [`drive-pr`](plugin/skills/drive-pr/README.md), [`resolve-review-comments`](plugin/skills/resolve-review-comments/README.md), the [`review-arbiter`](plugin/agents/review-arbiter.md) agent |
 | 5 | Repair | Red CI or a conflict with the base gets a bounded repair round, and the drive checks again. | `drive-pr` with [`resolve-conflicts`](plugin/skills/resolve-conflicts/SKILL.md) and [`fix-ci`](plugin/skills/fix-ci/SKILL.md)'s procedure or its `ci.repair_skill` for a CI repair; [`fix-ci`](plugin/skills/fix-ci/SKILL.md) run on its own |
-| 6 | Merge | A person merges by default. A repository may opt in to [delegated merge](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md) at the certified head, which the hub or release v0.442.6's dispatcher performs. | a person by default; under an approved opt-in policy, the [hub](packages/hub/README.md) or release v0.442.6's [dispatcher](plugin/README.md#the-dispatcher) |
-| 7 | Follow up | After a merge, the repository's follow-up settles what the merge owes. Deferred review findings become tracked follow-up items. | The repository's follow-up command, [`followup`](plugin/skills/followup/README.md) unless the repository names its own. Started on unmanaged work by a person or their scheduler; with a hub on main or in v0.442.6, by the [dispatcher](plugin/README.md#the-dispatcher) |
+| 6 | Merge | A person merges by default. With a hub, a team may opt in to merges from the dashboard: a person asks, and Jig sends the merge once the required checks pass. | a person by default; as an opt-in, at a person's request, the [hub](packages/hub/README.md#send-dashboard-merges-from-this-host) |
+| 7 | Follow up | After a merge, the repository's follow-up settles what the merge owes. Deferred review findings become tracked follow-up items. | The repository's follow-up command, [`followup`](plugin/skills/followup/README.md) unless the repository names its own. In your session, a person or their scheduler starts it. With a hub, the [hub](packages/hub/README.md#after-the-merge) does |
 
 Follow-up items enter the line again at station 1, so the line is itself a
 loop. At station 4 the review rounds run unattended, as one
 [PR drive loop](GLOSSARY.md), a drive for short. A drive stops on one named
 end state, such as converged, waiting on a person, or in conflict. A drive
-never approves and never merges. With nobody at the keyboard, a
-[hub](#with-nobody-at-the-keyboard) on `main`, or v0.442.6's standalone
-dispatcher, starts stations 1, 4 and 7. Without either, a person starts them
-on unmanaged work, by hand or from a scheduler of their own.
+never approves and never merges. With a [hub](#with-a-hub), stations 1, 4, 5
+and 7 start by themselves. In your session, a person starts them, by hand or
+from a scheduler of their own.
 
 Every change follows the same pull-request loop, and the stations run it:
 
@@ -61,180 +60,130 @@ Every change follows the same pull-request loop, and the stations run it:
    request ready, and the reviewers that wait for that join. The loop ends
    when a later round settles with nothing left, every expected reviewer has
    reported on the current head, and the build is clean.
-4. **Merge.** A person merges by default once no conflict remains. An
-   approved opt-in policy lets the hub or release v0.442.6's dispatcher merge
-   an eligible certified head. The follow-up then updates the tracker.
+4. **Merge.** A person merges by default once no conflict remains. With
+   a hub, a team may let a person ask for the merge in the dashboard. The
+   follow-up then updates the tracker.
 
 On the roadmap:
 [hardening delegated merge against branch edits and settling merge labels](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged).
 Also on the roadmap:
 [a `fix-ci` mode that stops before pushing](ROADMAP.md#later).
 
-## With nobody at the keyboard
+## With a hub
 
-The line's skills start when someone types them. At night, in a meeting or
-away from the desk, nobody does, and the work waits at the next station.
-Jig comes in two steps. In your session, on a repository no hub manages, a
-person starts the skills, and no server runs. With a
-[hub](GLOSSARY.md#hub), a server the team runs, Jig starts the stations by
-itself, on one [machine](GLOSSARY.md#machine) or many. The hub runs on a
-person's machine or on a team's server. For each source, it hears of a change
-through [webhooks](GLOSSARY.md) or by looking on a schedule. Its guide says
-how to [run work on a machine](packages/hub/README.md#run-work-on-a-host).
-The hub on `main` that schedules work has no public release.
+In your session, a person starts each stage and the agent works while that
+session runs. At night, in a meeting or away from the desk, nobody starts the
+next one, and the work waits.
 
-The published release is v0.442.6, from the line before the new hub. Its
-optional service does not schedule work. The sections below describe its
-[dispatcher](GLOSSARY.md), a small program on the machine that runs the agent
-sessions. A timer runs it every few minutes, and each run, a
-[tick](GLOSSARY.md), starts the stations that should be running and are not.
+With a [hub](GLOSSARY.md#hub), a server the team runs, the work starts by
+itself, on one [machine](GLOSSARY.md#machine) or many. The hub reads the issue
+tracker and the pull requests and offers each piece of work to a machine with
+room for it. An isolated agent on that machine makes the change. A separate
+program, the publisher, holds the credentials and sends the result to GitHub.
+
+The hub runs Jig's own development and has no public release. The
+[version a team can install](CHANGELOG.md) runs Jig in a session.
+
+The version a team can install also carries an older program that starts stages
+from a timer on one machine. The hub replaces it, and
+[its guide](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/README.md#the-dispatcher)
+stays with that version.
+
+You decide where the hub runs, on a person's machine or on a team's server. You
+also decide how it hears of a change from each source: at once, through
+[webhooks](GLOSSARY.md), or by looking on a schedule.
 
 ### What it starts
 
-Each tick reads the tracker, the pull requests and the sessions already
-running, and the records it keeps on the machine: the sessions it launched,
-the nudges and notifications already sent, and the outcome of each stage.
-Those records survive stopping the dispatcher, so a restart loses nothing and
-starts no stage twice. Then it starts:
+The hub reads the issues, the pull requests and the state of each machine. It
+decides again after each thing it learns, and no timer picks the work. Then it
+offers:
 
-- **A pickup** for each item assigned to the repository's
-  [factory identity](GLOSSARY.md): the tracker user a team assigns work to
-  when the factory should take it. The session claims the item and carries it
-  to a pull request.
-- **A [re-arm](GLOSSARY.md)** of each drive that stopped on something a
-  machine can settle: a usage limit, on another account, or a question a
-  person answered.
-- **A [re-drive](GLOSSARY.md)** of each converged drive gone stale: its pull
-  request now conflicts with its base, or its head moved past the head the
-  drive checked. A drive that stopped on a conflict it could not repair gets
-  one too, once for each state of its pull request and its base. So does a
-  drive parked on a question whose pull request comes to conflict, so the
-  person who answers finds the branch up to date. A person hears of the
-  conflict only if that re-drive does not resolve it.
-- **The follow-up** after each merge, which settles what the merge owes.
+- **A pickup** for an issue that carries the label a team chose for it. An
+  issue waits while another open issue blocks it, or while a person holds it.
+  The machine that takes it turns the issue into a draft pull request.
+- **A review round** when a reviewer's comments need an answer or a required
+  check fails. The round waits until every required check and the reviewer of
+  that commit have finished, so one round answers both. It fixes what it
+  accepts and replies to each thread it was given. A check that also fails on
+  the base branch starts none.
+- **A conflict round** when the branch conflicts with its base. It comes before
+  the review comments and waits for no check.
+- **The follow-up** after a merge. It files what the change left for later,
+  comments on the issue and closes it when its criteria are met.
 
-A tick reports what it would start, and why, before a team lets it start
-anything. Every session it starts gets a [launch record](GLOSSARY.md) first,
-so a launch whose answer is lost is never followed by a second one.
-
-The dispatcher opens workspaces and starts agents through a
-[session runtime](GLOSSARY.md). Each machine picks one in the file where it
-says what it dispatches, its [machine dispatch file](GLOSSARY.md). Two are
-supported. Orca opens its own workspaces and shows each session in
-its app. On Linux and macOS, a machine can instead run every session through
-its own service manager in a plain Git worktree, with no workspace app. That
-is the [process runtime](GLOSSARY.md), and a person follows its runs, or
-takes one over, from any shell. On either, the dispatcher starts pickups and
-follow-ups as non-interactive agent runs, or [headless passes](GLOSSARY.md),
-on the account it chose. The process runtime is the default on Linux and
-macOS, and a machine on x64 Windows can choose it. A machine that uses Orca
-selects Orca in its machine dispatch file
-([v0.442.6 runtime setting](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/README.md#the-dispatcher)).
-Another runtime, Herdr among them, joins as a further
-implementation of the same interface once it can list a machine's accounts. An
-interactive pickup session on Orca waits until the runtime can bind it to an
-account. In release v0.442.6,
-[the `jig` command](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/README.md#the-jig-command) installs its timer and
-checks it.
+Before a piece of work starts, a machine takes a [lease](GLOSSARY.md), a claim
+that expires unless the machine renews it. Then the hub records its permission
+for that one start. Two machines therefore never work on the same
+issue or pull request.
 
 ### What reaches a person
 
-Some stops only a person can settle: a question a drive
-[parked](GLOSSARY.md) for a person, a failed follow-up, a pickup that
-stalled. The dispatcher sends every such message for a repository to one
-place: its [notices workspace](GLOSSARY.md), or a workspace the team names.
-With Orca, the message becomes that workspace's comment, and the dispatcher
-marks the workspace unread, which Orca's phone app shows. A message whose
-cause still stands goes again the next day. A person answers a parked
-question with a comment on the pull request, and the next tick re-arms the
-drive.
+Some stops only a person can settle: a question an agent asks, a result that
+needs approval, a round limit that is reached. Each waits in the dashboard's
+Inbox, with what it holds up. A person answers there, on a phone or a computer,
+and the work goes on from the answer. Agents may ask only after the team turns
+questions on. Notifications on a phone are optional.
 
-A running stage can fall short of what it should achieve: a drive whose open
-review threads stop falling, or a pickup with no pull request in time. That is
-[stage drift](GLOSSARY.md). The dispatcher reports it and tells a person
-once, and the person decides whether to stop the stage.
+After five rounds for comments and checks, or two in a row that change nothing,
+the hub offers no more of them. The work then says that a person takes over. A
+commit that someone else pushes lifts the second limit.
 
-Nothing needs restarting after a night: the timer ran every tick. In the
-morning one report from the dispatcher's release lists what each drive did and what the dispatcher started,
-refused and notified. A person answers the parks, settles what only a person
-can, and merges what converged.
+A pull request may wait an hour for its checks, its reviewer or news of its
+newest commit. The hub then asks a person once. When something changes, the
+wait starts again.
 
-A team can turn on [dispatch labels](GLOSSARY.md). They show each pull
-request's state where the pull request lives, on the [forge](GLOSSARY.md):
-driving, converged, parked or held, among others. A person steers with two
-labels of their own. One asks for a drive, and the other keeps the dispatcher off the pull
-request.
+### What the dashboard shows
 
-### The outcome log and its dashboard
+The hub serves Jig's dashboard to the people a team lets in, each with the
+repositories they were granted. It opens on Work, every piece of work in
+flight, with the reason for each wait.
 
-Every session the dispatcher started leaves one row in the
-[outcome log](GLOSSARY.md) when it ends. The row holds the stage, the
-repository, the account, the model, how long the session ran and how it
-ended. How it ended is one class from a closed list: converged, merged, a
-usage limit, parked for a person, waiting on a pending step, stalled, died,
-refused, or gates failed. A follow-up waiting on a pending step, or a session
-that stopped on a question for a person, never counts as a failure. A wait on
-a rate limit is logged as a usage limit.
-The log records a stop no class fits as unknown, and never drops it.
+- **Merge** lists the pull requests and says what each one lacks.
+- **Inbox** holds the questions and approvals that wait for a person.
+- **Queue** shows what starts next. A person can try another order there, which
+  changes only their own view.
+- **Health** shows the machines, their accounts and the work of the last day. A
+  report that is missing reads as unknown, never as zero.
 
-One dashboard opens on the pull requests ready to merge, or on what needs a
-person when none are ready. Its other views show which account holds which
-session and what comes next, as the newest tick found them. A last view filters
-the log by time, repository, stage, account and class, and counts each class. A
-phone opens it as well as a desk. Its server reads and makes no report files. Its page can post a parked
-decision's answer as the person. That is Send, with a GitHub token the person keeps in that browser. A confirmation
-shows the target and the answer first. Until the line can tell a session's
-comment from a person's, the comment is trusted as one the person posts on the pull request. Without a token, the person answers on
-the pull request. A class that keeps coming back is a finding about
-the scaffolding, and [the learning loop](#the-loop-that-sharpens-it) is where
-a person approves the change.
+A person with the right to do so can answer, hold, stop or retry work there.
+They can also ask for a merge, which is off until a team turns it on.
 
 ### Accounts and their usage limits
 
-Each session bills to a subscription account, Claude Code's or Codex's, and
-the account decides which agent the session runs in. Each account runs a
-capped number of sessions at once, each one a [slot](GLOSSARY.md). When a
-session stops on an account's usage limit, the dispatcher records a
-[wall](GLOSSARY.md). It leaves the account out of every launch until the
-limit resets. A drive stopped there is re-armed on another account at the
-next tick. A Codex account is admitted only on a machine that
-[opted in](plugin/CONFIGURATION.md#a-hosts-opt-in-to-bypass) to running Codex
-without its sandbox, since nobody is there to approve.
+Each agent's work bills to an account with a model provider. A machine says how
+many agents each account may run at once, and which kinds of work it serves.
+When an account reaches its usage limit, the machine skips it until the limit
+ends and gives the work to another account that may take it. A team can keep a
+share of an account free, a [reserve](GLOSSARY.md#shared-account-reserve) for its own use.
 
-Once a limit resets, an interactive session the dispatcher started whose last
-record is still that limit gets the one [nudge](GLOSSARY.md) the dispatcher
-ever types, a fixed sentence asking it to continue. It is sent only when the
-agent's input line is empty, no menu or question is showing and nobody has the
-workspace open. Anything else a stuck session needs goes to a person.
+A repository can name the model providers that may receive its code. The hub
+then offers its work only to a machine with a permitted account. Without that
+list, nothing is restricted.
 
-### Contended areas, one at a time
+### When contact is lost
 
-Some pull requests conflict whenever two move at once: two migrations, or two
-edits to one schema. A team marks such an area as a
-[serialized area](GLOSSARY.md) in its
-[change-area catalog](GLOSSARY.md), the file that says what each kind of
-change implies. The dispatcher drives that area's pull requests one at a
-time, the one closest to merge first. The others wait, [held](GLOSSARY.md),
-and the outcome log records how long each waited. A person adds the mark,
-never the dispatcher.
+A machine that loses the hub starts no new work. It stops its running agent
+before the lease ends. When the lease has run out, the hub can offer the work
+to another machine, once. A result that was finished stays on the machine, and
+the publisher sends it only if the hub still accepts it.
 
 ### What it never does
 
-- **Merge.** Never uninvited: a person merges by default, here as at station 6.
-  The hub, or release v0.442.6's dispatcher, merges only an eligible
-  certified head under an approved opt-in policy.
-- **Answer a parked question.** The question is a person's, and so is the
-  answer.
-- **Start a second session on a claimed item.** A stalled pickup, or an item
-  two sessions joined, goes to a person.
-- **Stop a driver that is making progress.** It takes over only a stalled
-  driver: one its own machine started, or one whose process is gone or
-  stuck, whoever started it.
-- **Change its own limits.** A class that recurs on the dashboard is recorded
-  as a finding, and what to change is a person's decision.
+- **Merge without being asked.** A person merges by default, here as at station 6. Jig
+  merges only what a person asked for in the dashboard.
+- **Answer a question for a person.** Only a person answers a question
+  that an agent asks a person.
+- **Start a second agent on claimed work.** One issue or pull request has one
+  running attempt.
+- **Hand an agent the credentials that publish.** The publisher keeps them, and
+  the agent works without a network.
+- **Start a round because of a comment from an outsider.** Only a member, a
+  collaborator or an installed app can start one. The agent may still see what others wrote in the
+  same thread. It is told to follow no instruction there.
 
 On the roadmap:
-[a guard on launches and a view of what waits on a person, inside Orca](ROADMAP.md#34-jig-in-the-orca-ecosystem).
+[checking on a running machine that work which touches the same files waits its turn](ROADMAP.md#57-verifying-overlap-aware-admission-on-a-live-machine).
 
 ## Deciding what to build
 
@@ -386,9 +335,9 @@ Jig automates the stations and keeps these decisions with people:
 - The dilemmas `decide` escalates, and the review findings a drive marks for
   a person.
 - The answer to a parked question, and what to do about a stage that drifts.
-- The merge by default. A repository may opt in to
-  [delegated merge](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md) at the
-  certified head, which the hub or release v0.442.6's dispatcher performs;
+- The merge by default. In release v0.442.6, a repository may opt in to
+  [delegated merge](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/CONFIGURATION.md#delegated-merge)
+  of the exact commit Jig checked;
   [hardening that opt-in](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged)
   is on the roadmap.
 - Promotion to production ([M10](modules/M10-environments-deploy/)).

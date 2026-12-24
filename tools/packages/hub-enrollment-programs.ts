@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type { HostScope } from "../../packages/protocol/src/contract/entry.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { waitForProgramOutput } from "./hub-program-output.ts";
+import { HubFixtureError } from "./hub-server-data.ts";
 
 /** What a host asks for when it joins. */
 export interface JoinAs {
@@ -30,6 +31,22 @@ async function* lines(output: ReadableStream<Uint8Array>) {
 }
 
 const VIEWER = "front:alice@example.com";
+
+/** How many joins a host starts while the Hub refuses them for its request
+ * deadline. A stalled runner can hold a request past that deadline; the join
+ * program then ends, and only a new join gets the host its credential. */
+const JOIN_TRIES = 3;
+
+/** Whether a join ended because a request passed the Hub's deadline. */
+const passedDeadline = (error: unknown): error is HubFixtureError =>
+  error instanceof HubFixtureError &&
+  error.message.includes("\nstderr: deadline-passed:");
+
+/** Hosts a redeem may have enrolled after the Hub's request deadline had
+ * passed, by the directory of the Hub's administration commands: every
+ * `enrollmentPrograms` against one Hub shares that directory. Their join
+ * program never got the credential, so the fixture revokes them. */
+const leftBehindByHub = new Map<string, Set<string>>();
 
 export function enrollmentPrograms(
   cwd: string,
@@ -79,8 +96,17 @@ export function enrollmentPrograms(
     return code === 0 ? JSON.parse(stdout.trim()) : stderr.trim();
   }
 
-  const administer = (args: string[], code?: number) =>
+  const leftBehind = leftBehindByHub.get(cwd) ?? new Set<string>();
+  leftBehindByHub.set(cwd, leftBehind);
+  const run_ = (args: string[], code?: number) =>
     run("hub", [args[0] ?? "", "config.json", ...args.slice(1)], code);
+  async function administer(args: string[], code?: number) {
+    if (args[0] !== "hosts" || code || !leftBehind.size)
+      return await run_(args, code);
+    return (await revokeLeftBehind()).filter(
+      ({ hostId }) => !leftBehind.has(hostId),
+    );
+  }
   const host = (name: string, args: string[] = [], code?: number) =>
     run("dispatcher", [name, ...hostArguments, ...args], code);
 
@@ -108,8 +134,56 @@ export function enrollmentPrograms(
       }),
     );
 
-  /** Join as a person does it: read the host's screen, approve on the server. */
+  /** Join as a person does it: read the host's screen, approve on the server.
+   * A join the Hub refused for its request deadline is started again. */
   async function join_(as = runner) {
+    const passed: string[] = [];
+    for (;;) {
+      let approved: string | undefined;
+      try {
+        return await joinOnce(as, passed.length, (hostId) => {
+          approved = hostId;
+        });
+      } catch (error) {
+        if (!passedDeadline(error)) throw error;
+        passed.push(error.message);
+        if (approved) {
+          leftBehind.add(approved);
+          await revokeLeftBehind();
+        }
+        if (passed.length === JOIN_TRIES)
+          throw new HubFixtureError(
+            `the Hub's request deadline passed on ${JOIN_TRIES} joins\n${passed.join("\n")}`,
+          );
+      }
+    }
+  }
+
+  /** The Hub can enroll a host and still answer its redeem with the deadline,
+   * even after the next request: the redeem runs on past its answer. No
+   * credential reached that host, so whenever the hosts are listed, a left
+   * behind one the Hub shows active is revoked. Returns the listing. */
+  async function revokeLeftBehind() {
+    const hosts = (await run_(["hosts"])) as {
+      hostId: string;
+      status: string;
+    }[];
+    for (const { hostId, status } of hosts)
+      if (leftBehind.has(hostId) && status !== "revoked")
+        expect(await run_(["revoke", "host", hostId])).toMatchObject({
+          hostId,
+          alreadyRevoked: false,
+        });
+    return hosts;
+  }
+
+  /** One join; `earlier` joins passed the deadline and may still be open.
+   * `onApproved` learns the host the approval named. */
+  async function joinOnce(
+    as: JoinAs,
+    earlier: number,
+    onApproved: (hostId: string) => void,
+  ) {
     writeScope(as.scope);
     const child = Bun.spawn(
       command("dispatcher", ["join", ...hostArguments, ...joinArguments(as)]),
@@ -130,9 +204,14 @@ export function enrollmentPrograms(
         15_000,
       );
       const notice = JSON.parse(shown);
-      expect(await administer(["joins"])).toMatchObject([
-        { userCode: notice.userCode, label: as.label, status: "pending" },
-      ]);
+      const open = await administer(["joins"]);
+      const pending = {
+        userCode: notice.userCode,
+        label: as.label,
+        status: "pending",
+      };
+      if (earlier === 0) expect(open).toMatchObject([pending]);
+      else expect(open).toContainEqual(expect.objectContaining(pending));
       const approve = (keyFingerprint: string, code?: number) =>
         administer(
           [
@@ -151,6 +230,7 @@ export function enrollmentPrograms(
       );
       const approved = await approve(notice.keyFingerprint);
       expect(approved).toMatchObject({ status: "approved" });
+      onApproved(approved.hostId);
       const joined = JSON.parse(
         await waitForProgramOutput(
           child,

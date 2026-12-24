@@ -60,6 +60,7 @@ export function recordPullOffer(
   ref: SourceItemRef,
   target: ExclusiveTarget,
   draft: Pick<Parameters<typeof offerBody>[0], "round" | "followup">,
+  namesSource?: boolean,
 ) {
   if (targetHeld(tx, targetKey(target))) return refuse("already-claimed");
   const { partition, item } = ref;
@@ -80,7 +81,8 @@ export function recordPullOffer(
       remaining: 1,
       expiresAtMs,
     },
-    canonicalJson(offerBody({ targets, inputs, ...draft })),
+    offerBody({ targets, inputs, ...draft }),
+    namesSource,
   );
   if (!result.ok) return result;
   tx.run(sql`UPDATE work_order SET remaining=1,

@@ -520,6 +520,46 @@ test("a Linear dispatch reaches no other repository by a forged team, issue or k
   expect((await env.dispatchRequest(press)).status).toBeGreaterThanOrEqual(400);
 });
 
+test("a repeated dispatch gives its receipt back after a label names another repository", async () => {
+  const { env, workId, seed } = await openLinearDispatch();
+  await using _env = env;
+  const { linear } = env.source;
+  const byLabel = {
+    sample: REPOSITORY.repositoryId,
+    other: OTHER_REPO.repositoryId,
+  };
+  Object.assign(env.source, {
+    linear: {
+      ...linear,
+      teams: [
+        {
+          teamId: TEAM,
+          repository: REPOSITORY,
+          labelled: {
+            mapping: { byLabel },
+            repositories: [REPOSITORY, OTHER_REPO],
+          },
+        },
+      ],
+    },
+  });
+  const labelled = (name: string) => ({ labels: list([{ name }]) });
+  const press = {
+    workId,
+    expectedEvidenceRevision: await seed("backlog", labelled("sample")),
+    idempotencyKey: "press",
+  };
+  expect((await env.dispatchRequest(press)).status).toBe(200);
+  // This viewer may not see the other repository.
+  await seed("backlog", labelled("other"));
+  expect((await env.dispatchRequest(press)).status).toBe(200);
+  expect(
+    await codeOf(
+      await env.dispatchRequest({ ...press, idempotencyKey: "second" }),
+    ),
+  ).toBe("not-found");
+});
+
 test("an explicit Linear dispatch can be rebuilt after a decline and an issue change", async () => {
   const { env, workId, seed } = await openLinearDispatch();
   await using _env = env;

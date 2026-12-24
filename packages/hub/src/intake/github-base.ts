@@ -9,6 +9,7 @@ import {
   githubCloseLabelsFrom,
   githubParkingFrom,
 } from "../../../../plugin/shared/tracker/github/parking.ts";
+import { parseTrackerLabels } from "../../../../plugin/shared/tracker-labels.ts";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import {
@@ -16,9 +17,9 @@ import {
   prioritiesRef,
 } from "./github-priorities-record.ts";
 import type {
-  GithubReaderOptions,
   GithubRepository,
   ManagedBase,
+  PickupMarks,
 } from "./github-reader-types.ts";
 import { priorityPolicyError } from "./github-priority.ts";
 import { BASE_QUERY } from "./github-queries.ts";
@@ -237,24 +238,57 @@ function validateBaseAnswer(
         "dispatch.test_postgres must give a PostgreSQL major and distinct database URL variable names in url_env.",
       ),
     };
-  const githubParking = policyDoc.ok
-    ? githubParkingFrom(policyDoc.doc)
-    : undefined;
-  const githubCloseLabels = policyDoc.ok
-    ? githubCloseLabelsFrom(policyDoc.doc, holdLabels)
-    : undefined;
+  const fields = policyFields(policyDoc, holdLabels);
+  if (typeof fields === "string")
+    return {
+      ok: false,
+      invalidPolicy: false,
+      failure: unread("invalid-reply", null, fields),
+    };
   return {
     ok: true,
     base: {
       ...base.value,
       allowedProviders: providerPolicy.providers,
-      ...reviewerPolicyField(policyDoc.ok ? policyDoc.doc : undefined),
       ...(testPostgres ? { testPostgres } : {}),
-      ...(githubParking ? { githubParking } : {}),
-      ...(githubCloseLabels ? { githubCloseLabels } : {}),
+      ...fields,
     },
     holdLabels,
   };
+}
+
+/** What the managed branch's policy document grants beside its hold labels,
+ * or why it cannot be honored. */
+function policyFields(
+  policyDoc: ReturnType<typeof locatePolicyDocument>,
+  holdLabels: readonly string[],
+) {
+  if (!policyDoc.ok) return reviewerPolicyField(undefined);
+  const { doc } = policyDoc;
+  const pickupMarks = pickupMarksFrom(doc);
+  if (typeof pickupMarks === "string") return pickupMarks;
+  const githubParking = githubParkingFrom(doc);
+  const githubCloseLabels = githubCloseLabelsFrom(doc, holdLabels);
+  return {
+    ...reviewerPolicyField(doc),
+    ...(githubParking ? { githubParking } : {}),
+    ...(githubCloseLabels ? { githubCloseLabels } : {}),
+    pickupMarks,
+  };
+}
+
+/** The label roles that keep an issue from a pickup, or why they cannot be
+ * read: an unread role could leave an epic or a person's issue offered. */
+function pickupMarksFrom(doc: unknown): PickupMarks | string {
+  try {
+    const { epic, epicTypes, hitl, manualOps } = parseTrackerLabels(
+      object(doc) ?? {},
+    );
+    return { epic, epicTypes, hitl, manualOps };
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    return `The repository's .config/jig.yaml issue_tracker.labels is invalid: ${error.message.slice(0, 200)}`;
+  }
 }
 
 function reviewerPolicyField(doc: unknown) {
@@ -309,7 +343,6 @@ export async function readBase(
     answer: SourceAnswer,
     repository: GithubRepository,
   ) => Json | undefined,
-  onManagedReviewer?: GithubReaderOptions["onManagedReviewer"],
 ): Promise<ReadOutcome<ManagedBase>> {
   const configured = repository.baseBranch;
   const invalid =
@@ -344,6 +377,5 @@ export async function readBase(
     holdLabels: checked.holdLabels,
     holdLabelsObservedAtMs: pages.startedAtMs,
   };
-  await onManagedReviewer?.(repository.repositoryId, base, pages.startedAtMs);
   return ok(base);
 }

@@ -9,6 +9,7 @@ import type { WorkOfferedEvent } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import type { OverlapWait, WaitingItem } from "../core/eligibility/index.ts";
 import {
+  type ClaimKeyConfig,
   type Decision,
   first,
   HubStorageError,
@@ -325,6 +326,7 @@ function recordOffer(
   terms: OfferTerms,
   targets: WorkOffer["targets"],
   nowMs: number,
+  namesSource?: boolean,
 ): Decision {
   const { workId, offerId, grantRevision, evidenceRevision } = terms;
   const evaluation = nextEvaluation(tx, terms);
@@ -339,13 +341,12 @@ function recordOffer(
   const stored = insertOffer(
     tx,
     { ...terms, targets, evaluation, expiresAtMs, remaining: 1 },
-    canonicalJson(
-      offerBody({
-        ...terms,
-        targets,
-        ...(terms.evaluated ? { automatic: true } : {}),
-      }),
-    ),
+    offerBody({
+      ...terms,
+      targets,
+      ...(terms.evaluated ? { automatic: true } : {}),
+    }),
+    namesSource,
   );
   if (!stored.ok) return stored;
   if (terms.evaluated) {
@@ -382,6 +383,7 @@ function decide(
   terms: OfferTerms,
   nowMs: number,
   held: HeldSources,
+  namesSource?: boolean,
 ): Decision {
   if (quarantined(tx, nowMs)) return refuse("quarantine-active");
   if (!hostGrantMatches(tx, "work", { ...terms, nowMs }))
@@ -405,7 +407,7 @@ function decide(
   const issueProblem = terms.checkTrackerQueue
     ? checkIssueReady(tx, terms)
     : undefined;
-  return issueProblem ?? recordOffer(tx, terms, targets, nowMs);
+  return issueProblem ?? recordOffer(tx, terms, targets, nowMs, namesSource);
 }
 
 function decodeEvent(delta: string, streamSeq: bigint): OfferedWork {
@@ -470,6 +472,7 @@ function replaceDeclined(
   input: Reoffer,
   nowMs: number,
   held: HeldSources,
+  namesSource?: boolean,
 ): Decision {
   const { previous, offerId, lifetimeMs } = input;
   const {
@@ -523,7 +526,8 @@ function replaceDeclined(
       expiresAtMs,
       remaining: 1,
     },
-    row.payload,
+    body,
+    namesSource,
   );
   if (stored.ok) {
     clearBaseRefusal(tx, workId);
@@ -555,13 +559,15 @@ export function offerOperations(
   read: Queries,
   now: () => number,
   held: HeldSources,
+  { sourceInstanceClaimKeys: namesSource }: ClaimKeyConfig = {},
 ) {
   const viewerDispatch = viewerDispatchOperations(mutate, read, now, {
     held,
     heldTargets,
     offerSources,
     obstacle,
-    recordOffer,
+    recordOffer: (tx, terms, targets, nowMs) =>
+      recordOffer(tx, terms, targets, nowMs, namesSource),
   });
   return Object.assign(viewerDispatch, {
     declineOffer(input: DeclineInput) {
@@ -645,7 +651,13 @@ export function offerOperations(
         "work",
         ["directory", hostPartition(input.hostId), ...sources],
         (tx) =>
-          replaceDeclined(tx, input, decidedNow({ nowMs: 0 }, now).nowMs, held),
+          replaceDeclined(
+            tx,
+            input,
+            decidedNow({ nowMs: 0 }, now).nowMs,
+            held,
+            namesSource,
+          ),
       );
     },
 
@@ -661,7 +673,13 @@ export function offerOperations(
       return mutate("work", ["directory", ...sources], (tx) =>
         signal?.aborted
           ? refuse("deadline-passed")
-          : decide(tx, terms, safeInteger(now(), "Hub clock"), held),
+          : decide(
+              tx,
+              terms,
+              safeInteger(now(), "Hub clock"),
+              held,
+              namesSource,
+            ),
       );
     },
 

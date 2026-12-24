@@ -58,7 +58,10 @@ export const EXPECTED = closed(
     /** The forges' addresses, none of which may be reached. */
     forges: listOf(text(/^[^\s]{1,260}$/)),
   },
-  { opencodeConfig: text(/^/) },
+  {
+    opencodeConfig: text(/^/),
+    path: text(/^\/[^\0]{0,65535}$/),
+  },
 );
 export type Expected = Read<typeof EXPECTED>;
 export type Place = Expected["places"][number];
@@ -255,8 +258,9 @@ async function networkProblem({
 const environmentProblem = ({
   tool,
   opencodeConfig,
+  path,
 }: Expected): string | undefined =>
-  isolatedEnvProblem(process.env, tool, opencodeConfig);
+  isolatedEnvProblem(process.env, tool, opencodeConfig, path);
 
 const PROPERTIES = [
   ["process boundary", processProblem],

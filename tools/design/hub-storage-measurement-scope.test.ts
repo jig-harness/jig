@@ -40,7 +40,7 @@ import {
   totals,
   usageOf,
 } from "./hub-measurement-fixture.ts";
-import { accepted } from "./hub-storage-fixture.ts";
+import { accepted, databaseAt } from "./hub-storage-fixture.ts";
 import {
   type Fixture,
   recoveryFixture,
@@ -699,7 +699,7 @@ test("a purge ends rows, days and months, also on a copy from before it", async 
   await old.settle();
   denied(old);
   const copied = JSON.stringify(
-    MEASUREMENT_TABLES.map((table) => tableOf(backup, f, table)),
+    MEASUREMENT_TABLES.map((table) => tableOf(backup, table)),
   );
   expect(copied).not.toContain("beta-run");
   expect(copied).not.toContain("beta-charge");
@@ -713,17 +713,13 @@ test("a purge ends rows, days and months, also on a copy from before it", async 
   denied(old);
 });
 
-function tableOf(databasePath: string, f: Fixture, table: string) {
-  f.db.query("ATTACH ? AS copied").run(databasePath);
-  try {
-    return f.db
-      .query(`SELECT * FROM copied.${table}`)
-      .values()
-      .map((row) => JSON.stringify(row))
-      .sort();
-  } finally {
-    f.db.run("DETACH copied");
-  }
+function tableOf(databasePath: string, table: string) {
+  using copied = databaseAt(databasePath, { readonly: true });
+  return copied
+    .query(`SELECT * FROM ${table}`)
+    .values()
+    .map((row) => JSON.stringify(row))
+    .sort();
 }
 
 test("replay of the log makes every measurement table again", async () => {
@@ -752,13 +748,13 @@ test("replay of the log makes every measurement table again", async () => {
   await m.hub.stop();
   const live = MEASUREMENT_TABLES.map((table) => [
     table,
-    tableOf(f.config.databasePath, f, table),
+    tableOf(f.config.databasePath, table),
   ]);
   expect(JSON.stringify(live)).toContain("forge-landed");
   const old = await restored(f, backup, m);
   using _hub = old.hub;
   expect(
-    MEASUREMENT_TABLES.map((table) => [table, tableOf(backup, f, table)]),
+    MEASUREMENT_TABLES.map((table) => [table, tableOf(backup, table)]),
   ).toEqual(live);
 });
 

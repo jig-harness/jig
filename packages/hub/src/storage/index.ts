@@ -78,7 +78,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...pullReadinessOperations(db),
     ...inventoryOperations(db, mutate),
     ...hostOperations(mutate),
-    ...workOperations(db, mutate, undefined, config.repositories),
+    ...workOperations(db, mutate, undefined, config),
     breakerRecord,
     decideBreaker,
     grantOutbound,
@@ -90,7 +90,8 @@ export function openHubStorage(config: ListenerStorageConfig) {
 
 export type HubStorage = ReturnType<typeof openHubStorage>;
 
-export { type HubRecoveryOptions, rehearseRecovery } from "./recover.ts";
+export type { HubRecoveryOptions } from "./recover.ts";
+export { rehearseRecovery } from "./rehearsal.ts";
 export { recoverHubStorage, type RecoveredHubStorage } from "./recovered.ts";
 export type {
   ConnectorOutcome,

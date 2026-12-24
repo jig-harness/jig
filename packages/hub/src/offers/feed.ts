@@ -170,7 +170,7 @@ export function hostFeed(options: HubIdentityOptions) {
     // Who asks is there, and may be chosen for the next offer.
     const takesOver = message.payload.takenOverPulls === true;
     const carries = message.payload.questions === true;
-    hub.feedAsked(hostId, takesOver, carries);
+    hub.feedAsked(hostId, takesOver, carries, grantRevision);
     const {
       after,
       publicationAfter = 0,

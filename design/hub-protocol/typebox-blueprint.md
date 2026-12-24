@@ -3248,6 +3248,7 @@ export const LeaseReleaseRequest = RequestEnvelope(
           Type.Literal("runner-budget-exhausted"),
           Type.Literal("runner-tool-unavailable"),
         ]),
+        retryAtMs: Type.Optional(EpochMs),
       },
       { additionalProperties: false },
     ),

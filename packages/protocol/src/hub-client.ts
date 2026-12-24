@@ -88,7 +88,9 @@ function answer<T>(body: string, isReply: Guard<T>): T {
   const message = parsed(body);
   if (isErrorEnvelope(message)) {
     const { code, reason, retryMs } = message.payload;
-    throw new HubRefusal(code, reason, retryMs);
+    // The hub names the wait in the meta that every reply carries.
+    const waitMs = retryMs ?? message.meta?.retryMs ?? undefined;
+    throw new HubRefusal(code, reason, waitMs);
   }
   if (!isReply(message)) throw unverified("it is not the expected answer");
   return message;

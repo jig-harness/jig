@@ -23,8 +23,9 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { observePlaceAfterRead } from "./drive-rounds.ts";
 import { completeDeliveryRefresh } from "./delivery-receipts.ts";
-import { canonicalJson } from "./records.ts";
+import { canonicalJson, parseStoredJson } from "./records.ts";
 import { checksReported } from "./measurement/checks.ts";
 import { foldReviewRead } from "./measurement/review.ts";
 import { commitOf } from "./source-checks.ts";
@@ -70,6 +71,7 @@ import {
   checkSourcePartition,
   observationEntity,
   type RecordedObservation,
+  newerTrustedWatermark,
   sourceEvidenceMatches,
   sourceKeys,
   type SourceObservation,
@@ -421,10 +423,21 @@ function commitRead(
   foldReviewRead(tx, input);
   closeGap(tx, captured, observedAtMs);
   completeDeliveryRefresh(tx, captured, observedAtMs);
-  const confirmed = provenMergeability(input)
-    ? canonicalJson({ ...JSON.parse(delta), mergeabilityResolved: true })
-    : delta;
+  const { issueTypeUnread, issueType = issueTypeUnread && "" } = input;
+  const confirmed = canonicalJson({
+    ...JSON.parse(delta),
+    ...(provenMergeability(input) ? { mergeabilityResolved: true } : {}),
+    // The type is no part of the observation, so an offer compares it here.
+    // An empty name is a type the read could not see.
+    ...(issueType === undefined ? {} : { issueType }),
+  });
   addInvalidation(tx, partition, target, confirmed);
+  if (input.pullReadiness && coverage === "complete")
+    observePlaceAfterRead(
+      tx,
+      { partition, item: target },
+      now?.() ?? observedAtMs,
+    );
 }
 
 function isGapReason(value: unknown): value is CoverageGapReason {
@@ -518,6 +531,34 @@ export function readPending(db: Queries, item: SourceTarget): boolean {
 export function readUpToDate(db: Queries, item: SourceTarget): boolean {
   const watermark = latestWatermark(db, item);
   return watermark > 0 && offerEvidenceMatches(db, { ...item, watermark });
+}
+
+/** Whether a later read found another native type than the read an automatic
+ * offer was made on. A type can make the issue an epic, as a label can. A
+ * person's own dispatch goes ahead whatever the type. */
+export const pickupTypeMoved = (
+  tx: Queries,
+  inputs: readonly SourcePosition[],
+  automatic: boolean | undefined,
+) =>
+  automatic === true && inputs.some((position) => issueTypeMoved(tx, position));
+
+function issueTypeMoved(tx: Queries, input: SourcePosition): boolean {
+  const { partition, target, watermark } = input;
+  const current = newerTrustedWatermark(tx, input);
+  if (current === undefined) return false;
+  const typeAt = (position: number) => {
+    const read = first<{ delta: string }>(
+      tx,
+      sql`SELECT delta FROM invalidation
+      WHERE p=${partition} AND target=${target} AND watermark=${position}`,
+    );
+    const delta = parseStoredJson(read?.delta) as
+      | { issueType?: string | null }
+      | undefined;
+    return delta?.issueType ?? null;
+  };
+  return typeAt(watermark) !== typeAt(current);
 }
 
 /** Whether a dependency of the issue is not known to be closed. A delivery
