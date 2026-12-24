@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { dlopen, ptr } from "bun:ffi";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import {
   closeSync,
@@ -416,23 +417,30 @@ process.stderr.write = function(chunk, ...rest) {
   });
 }, 30_000);
 
-// A child that fills its standard error, a kernel pipe made non-blocking as
-// the runtime makes the journal's socket, then writes the deadline's records
-// and kills itself the way the Hub's deadline does.
+// A child that fills its standard error, then writes the deadline's records
+// and kills itself the way the Hub's deadline does. "blocking" leaves the
+// inherited descriptor as it came (a shell's pipe), "non-blocking" sets it so,
+// as the runtime does to a socket (the journal's).
 const LAST_WORDS_CHILD = `
 import { dlopen } from "bun:ffi";
-import { writeSync } from "node:fs";
+import { constants, openSync, writeSync } from "node:fs";
 import { reportShutdownDeadline } from ${JSON.stringify(
   join(import.meta.dir, "../../packages/hub/src/program/shutdown.ts"),
 )};
-const { symbols } = dlopen("libc.so.6", {
-  fcntl: { args: ["int", "int", "int"], returns: "int" },
-});
-const F_GETFL = 3, F_SETFL = 4, O_NONBLOCK = 0o4000;
-symbols.fcntl(2, F_SETFL, symbols.fcntl(2, F_GETFL, 0) | O_NONBLOCK);
-const filler = Buffer.from(\`\${"x".repeat(4095)}\\n\`);
+let fill = 2;
+if (process.argv[2] === "non-blocking") {
+  const { symbols } = dlopen("libc.so.6", {
+    fcntl: { args: ["int", "int", "int"], returns: "int" },
+  });
+  const F_GETFL = 3, F_SETFL = 4;
+  symbols.fcntl(2, F_SETFL, symbols.fcntl(2, F_GETFL, 0) | constants.O_NONBLOCK);
+} else {
+  fill = openSync("/proc/self/fd/2", constants.O_WRONLY | constants.O_NONBLOCK);
+}
+// Only line ends, so a partly written chunk cannot run into the records.
+const filler = Buffer.alloc(4096, 10);
 for (;;) {
-  try { writeSync(2, filler); } catch { break; }
+  try { writeSync(fill, filler); } catch { break; }
 }
 writeSync(1, "full\\n");
 const written = reportShutdownDeadline("shutdown.close-administration", 2_000);
@@ -440,7 +448,33 @@ writeSync(1, \`written \${written}\\n\`);
 process.kill(process.pid, "SIGKILL");
 `;
 
+/** A connected pair of local sockets, as the journal or the runtime hands a
+ * child for its standard error. */
+function openSocketPair(): { read: number; write: number } {
+  const { symbols, close } = dlopen("libc.so.6", {
+    socketpair: { args: ["int", "int", "int", "ptr"], returns: "int" },
+  });
+  try {
+    const ends = new Int32Array(2);
+    const AF_UNIX = 1;
+    const SOCK_STREAM_CLOEXEC = 1 | 0o2000000;
+    const made = symbols.socketpair(AF_UNIX, SOCK_STREAM_CLOEXEC, 0, ptr(ends));
+    const [read, write] = ends;
+    if (made !== 0 || read === undefined || write === undefined)
+      throw new Error("a socket pair could not be made");
+    return { read, write };
+  } finally {
+    close();
+  }
+}
+
+const STDERR_KINDS = [
+  { kind: "blocking pipe", mode: "blocking", open: openPipe },
+  { kind: "non-blocking socket", mode: "non-blocking", open: openSocketPair },
+] as const;
+
 async function withFullStderr(
+  stderr: (typeof STDERR_KINDS)[number],
   readAfterMs: number,
   check: (seen: {
     lines: string[];
@@ -449,11 +483,11 @@ async function withFullStderr(
   }) => void,
 ) {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-last-words-"));
-  const pipe = openPipe();
+  const pipe = stderr.open();
   try {
     const script = join(dir, "child.ts");
     writeFileSync(script, LAST_WORDS_CHILD);
-    const child = Bun.spawn([process.execPath, script], {
+    const child = Bun.spawn([process.execPath, script, stderr.mode], {
       stdin: "ignore",
       stdout: "pipe",
       stderr: pipe.write,
@@ -490,32 +524,38 @@ async function withFullStderr(
   }
 }
 
-test.skipIf(process.platform !== "linux")(
-  "the deadline's records reach a lagging reader of standard error before the kill",
-  async () => {
-    await withFullStderr(100, ({ lines, diedBeforeRead, out }) => {
-      expect(diedBeforeRead).toBe(false);
-      expect(out).toContain("written true");
-      const deadlineAt = lines.findIndex(
-        (line) => recordOf(line)?.event === "hub.shutdown-deadline",
-      );
-      expect(deadlineAt).toBeGreaterThan(0);
-      expect(recordOf(lines[deadlineAt - 1])).toEqual({
-        event: "hub.shutdown-step",
-        step: "shutdown.close-administration",
-        milliseconds: 2_000,
+for (const stderr of STDERR_KINDS) {
+  test.skipIf(process.platform !== "linux")(
+    `the deadline's records reach a lagging reader of a ${stderr.kind} before the kill`,
+    async () => {
+      await withFullStderr(stderr, 100, ({ lines, diedBeforeRead, out }) => {
+        expect(diedBeforeRead).toBe(false);
+        expect(out).toContain("written true");
+        const deadlineAt = lines.findIndex(
+          (line) => recordOf(line)?.event === "hub.shutdown-deadline",
+        );
+        expect(deadlineAt).toBeGreaterThan(0);
+        expect(recordOf(lines[deadlineAt - 1])).toEqual({
+          event: "hub.shutdown-step",
+          step: "shutdown.close-administration",
+          milliseconds: 2_000,
+        });
       });
-    });
-  },
-  30_000,
-);
+    },
+    30_000,
+  );
 
-test.skipIf(process.platform !== "linux")(
-  "a stalled reader of standard error does not hold back the deadline's kill",
-  async () => {
-    await withFullStderr(LAST_LINES_MS + 2_000, ({ diedBeforeRead }) => {
-      expect(diedBeforeRead).toBe(true);
-    });
-  },
-  30_000,
-);
+  test.skipIf(process.platform !== "linux")(
+    `a stalled reader of a ${stderr.kind} does not hold back the deadline's kill`,
+    async () => {
+      await withFullStderr(
+        stderr,
+        LAST_LINES_MS + 2_000,
+        ({ diedBeforeRead }) => {
+          expect(diedBeforeRead).toBe(true);
+        },
+      );
+    },
+    30_000,
+  );
+}

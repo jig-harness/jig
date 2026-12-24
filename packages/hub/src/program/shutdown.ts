@@ -1,4 +1,4 @@
-import { writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, writeSync } from "node:fs";
 
 // One deadline over the whole stop: listeners, recovery log, database and the
 // logger's flush. A close that stalls past it ends the process, so a stop
@@ -14,26 +14,40 @@ export function armShutdownDeadline(ms: number, expire: () => void) {
  * reader of standard error. */
 export const LAST_LINES_MS = 1_000;
 
+/** Where the last lines go. The runtime makes a socket on standard error (a
+ * spawned child's, the journal's) non-blocking, so a write to it fails while
+ * its reader lags. A pipe inherited from a shell stays blocking, and a write
+ * to a full one would wait in the kernel past any bound: such a pipe is opened
+ * again, non-blocking, which leaves the flags its other holders share alone. */
+function lastLinesTarget() {
+  if (!fstatSync(2).isFIFO()) return 2;
+  return openSync("/proc/self/fd/2", constants.O_WRONLY | constants.O_NONBLOCK);
+}
+
 /** Write text to standard error synchronously, as the last act before the
- * process kills itself. The runtime makes a socket on standard error (a
- * spawned child's, the journal's) non-blocking, so one write fails while the
- * reader lags. Retry briefly, then give up: a stalled reader must not hold
- * back the kill. Returns whether all of the text was written. */
+ * process kills itself. Retry a full reader briefly, then give up: a stalled
+ * reader must not hold back the kill. Returns whether all of it was written;
+ * throws when standard error cannot be reached at all. */
 function writeLastLines(text: string, boundMs = LAST_LINES_MS) {
+  const target = lastLinesTarget();
   const bytes = Buffer.from(text);
   const until = performance.now() + boundMs;
   const nap = new Int32Array(new SharedArrayBuffer(4));
   let written = 0;
-  while (written < bytes.length) {
-    try {
-      written += writeSync(2, bytes, written);
-    } catch (error) {
-      const full = (error as { code?: unknown }).code === "EAGAIN";
-      if (!full || performance.now() >= until) return false;
-      Atomics.wait(nap, 0, 0, 2);
+  try {
+    while (written < bytes.length) {
+      try {
+        written += writeSync(target, bytes, written);
+      } catch (error) {
+        const full = (error as { code?: unknown }).code === "EAGAIN";
+        if (!full || performance.now() >= until) return false;
+        Atomics.wait(nap, 0, 0, 2);
+      }
     }
+    return true;
+  } finally {
+    if (target !== 2) closeSync(target);
   }
-  return true;
 }
 
 /** Name the stop step still running, then the deadline, on adjacent lines. */

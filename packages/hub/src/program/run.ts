@@ -162,9 +162,13 @@ function createShutdownDeadline(
           0,
           Math.ceil(clock.monotonicMs() - startedAtMs),
         );
-        // Bypass the bounded logger, so a stalled flush cannot lose the step.
-        reportShutdownDeadline(step, milliseconds);
-        process.kill(process.pid, "SIGKILL");
+        // Bypass the bounded logger, so a stalled flush cannot lose the step,
+        // and kill even when standard error cannot take the records.
+        try {
+          reportShutdownDeadline(step, milliseconds);
+        } finally {
+          process.kill(process.pid, "SIGKILL");
+        }
       });
     },
     step(name: string) {
