@@ -209,10 +209,12 @@ function issueReadFlags(writes: readonly RowWrite[]) {
 function optionalFeedItems(
   waiting: ReadonlySet<string>,
   rounds: ReadonlySet<string>,
+  routeScopes: ReadonlySet<string>,
 ) {
   return {
     ...(waiting.size ? { waiting: [...waiting] } : {}),
     ...(rounds.size ? { rounds: [...rounds] } : {}),
+    ...(routeScopes.size ? { hostRouteScopes: [...routeScopes] } : {}),
   };
 }
 
@@ -499,13 +501,12 @@ export function feedChangeOf(
   );
   return {
     ...(hostGrantScopes.size ? { hostGrantScopes: [...hostGrantScopes] } : {}),
-    ...(routeScopes.size ? { hostRouteScopes: [...routeScopes] } : {}),
     ...(providerPolicyScopes.size
       ? { providerPolicyScopes: [...providerPolicyScopes] }
       : {}),
     ...issueReadFlags(writes),
     items: [...items],
-    ...optionalFeedItems(waiting, rounds),
+    ...optionalFeedItems(waiting, rounds, routeScopes),
     work: [...work],
     targets: [...targets],
     left: Object.fromEntries(left),
