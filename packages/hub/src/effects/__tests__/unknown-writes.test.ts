@@ -55,13 +55,13 @@ const forge: ForgeReader = {
 };
 
 /** One write that waits, and every decision that was recorded of it. */
-function waiting(effect: Partial<Described>, reader = forge) {
+function waiting(effect: Partial<Described>, reader = forge, fails = false) {
   const decided: unknown[] = [];
+  let state: Described["state"] = effect.state ?? "escalated";
   const hub: Hub = {
     describedEffect: () => ({
       reservationId: ID,
       invocationId: "b".repeat(32),
-      state: "escalated",
       effectKind: "git.push",
       target: push,
       workId: "issue:github.com:1:2",
@@ -70,15 +70,20 @@ function waiting(effect: Partial<Described>, reader = forge) {
       hostRevoked: false,
       handedOverAtMs: HOUR,
       ...effect,
+      state,
     }),
     commitBehind: () => SENT,
     resolveEffect: async (decision) => {
+      if (fails) throw new Error("the log is away");
       decided.push(decision);
       return { ok: true } as Awaited<ReturnType<Hub["resolveEffect"]>>;
     },
   };
   return {
     decided,
+    escalate: () => {
+      state = "escalated";
+    },
     writes: unknownWrites({ hub, forge: reader, now: () => 2 * HOUR }),
   };
 }
@@ -135,4 +140,48 @@ test("a look that fails does not keep the write from becoming a question", async
   const looked = await writes.before(ID, BOUNDS);
   expect(await looked.settle()).toBe(false);
   expect(decided).toEqual([]);
+});
+
+test("a record that fails leaves the write to the next look", async () => {
+  const { writes, escalate } = waiting({ state: "possibly-sent" }, forge, true);
+  const looked = await writes.before(ID, BOUNDS);
+  escalate();
+  expect(await looked.settle()).toBe(false);
+});
+
+/** A branch that is somewhere else than the write left it. */
+const branchAt = (sha: string): ForgeReader => ({
+  rest: async ({ path }) =>
+    path.includes("/matching-refs/")
+      ? {
+          ok: true,
+          value: {
+            body: JSON.stringify([
+              { ref: "refs/heads/topic", object: { sha } },
+            ]),
+          },
+        }
+      : { ok: false, failure: { code: "not-found", reason: "none" } },
+});
+
+test("an answer is bound to more than the words on the card", async () => {
+  const [one, other] = [`${"6".repeat(39)}1`, `${"6".repeat(39)}2`];
+  const before = await waiting({}, branchAt(one)).writes.check(ID, BOUNDS);
+  const after = waiting({}, branchAt(other));
+  const now = await after.writes.check(ID, BOUNDS);
+  expect(now?.shown).toEqual(before?.shown ?? null);
+  expect(before?.evidence).toBeString();
+  expect(
+    await after.writes.answer(
+      {
+        reservationId: ID,
+        evidence: before?.evidence ?? "",
+        answer: "did-not-arrive",
+        operatorId: "alice",
+      },
+      () => true,
+      BOUNDS,
+    ),
+  ).toEqual({ ok: false, code: "stale-revision" });
+  expect(after.decided).toEqual([]);
 });

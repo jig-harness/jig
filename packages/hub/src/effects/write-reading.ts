@@ -15,6 +15,8 @@ export interface WriteReading {
   /** What GitHub shows now, in words, and where. */
   readonly lines: readonly string[];
   readonly url: string | null;
+  /** All that the words were made of, uncut, to tell two states apart. */
+  readonly facts: readonly unknown[];
   /** What to record if this is the write. Without it GitHub shows none. */
   readonly proof?: AppliedProof;
   /** GitHub shows this very write, so nobody has to be asked. */
@@ -169,9 +171,16 @@ async function pushReading(
   { repo, branch, expectedNewHeadSha: commit }: Push,
   observedAtMs: number,
 ): Promise<WriteReading> {
+  const refs = await reader.list(`git/matching-refs/heads/${encoded(branch)}`);
+  const ref = `refs/heads/${branch}`;
+  const head = str(
+    fieldsOf(refs.map(fieldsOf).find((one) => one?.ref === ref)?.object)?.sha,
+  );
+  const facts = [head ?? null];
   const made = (line: string, url: string): WriteReading => ({
     lines: [line],
     url,
+    facts,
     proof: {
       kind: "git-push-applied",
       observedCommitSha: commit,
@@ -181,11 +190,6 @@ async function pushReading(
   });
   const home = `https://github.com/${repo}`;
   const at = `${home}/commits/${encoded(branch)}`;
-  const ref = `refs/heads/${branch}`;
-  const refs = await reader.list(`git/matching-refs/heads/${encoded(branch)}`);
-  const head = str(
-    fieldsOf(refs.map(fieldsOf).find((one) => one?.ref === ref)?.object)?.sha,
-  );
   if (head && (await reader.contains(head, commit)))
     return made(
       head === commit
@@ -211,6 +215,7 @@ async function pushReading(
         `The branch ${branch} is at commit ${short(head)}, and commit ${short(commit)} is not in it.`,
       ],
       url: at,
+      facts,
       plain: false,
     };
   for (const pull of (await pullsFrom(reader, repo, branch)).map(fieldsOf)) {
@@ -225,6 +230,7 @@ async function pushReading(
   return {
     lines: [`There is no branch ${branch}, and no pull request had it.`],
     url: `${home}/branches`,
+    facts,
     plain: false,
   };
 }
@@ -269,14 +275,14 @@ async function openingReading(
     const hasCommit =
       pushedCommit !== undefined &&
       (await reader.contains(pull.last, pushedCommit));
+    const hasText =
+      digestOf(pull.title) === titleDigest &&
+      digestOf(withoutMarks(pull.body)) === bodyDigest;
     found.push({
       ...pull,
       hasCommit,
-      isThis:
-        hasCommit &&
-        digestOf(pull.title) === titleDigest &&
-        digestOf(withoutMarks(pull.body)) === bodyDigest &&
-        since(pull.createdAt, sentAtMs),
+      hasText,
+      isThis: hasCommit && hasText && since(pull.createdAt, sentAtMs),
     });
   }
   const fits = found.filter(({ hasCommit }) => hasCommit);
@@ -287,14 +293,21 @@ async function openingReading(
       ? found
           .slice(0, SHOWN_COMMENTS)
           .map(
-            ({ number, title, state, hasCommit }) =>
-              `Pull request #${number} ${branches} is ${state}: ${excerpt(title)}${hasCommit ? "" : " (without the pushed commit)"}`,
+            ({ number, title, state, hasCommit, hasText }) =>
+              `Pull request #${number} ${branches} is ${state}: ${excerpt(title)}${hasCommit ? "" : " (without the pushed commit)"}${hasText ? "" : " (its title or text is not what was sent)"}`,
           )
       : [`There is no pull request ${branches}.`],
     url:
       pull?.url ??
       found[0]?.url ??
       `https://github.com/${repo}/pulls?q=${encodeURIComponent(`is:pr head:${headBranch}`)}`,
+    facts: found.map(({ number, last, title, body, state }) => [
+      number,
+      last,
+      state,
+      digestOf(title),
+      digestOf(body),
+    ]),
     ...(pull && pushedCommit
       ? {
           proof: {
@@ -332,15 +345,22 @@ const commentsIn = (nodes: unknown) =>
     ];
   });
 
-/** Whether the thread is resolved, and by whom. */
+/** Whether the thread is resolved, and by whom. A resolution is a state and no
+ * new record, so whoever made it, nothing is left to send. The host that sent
+ * it settles it by the same rule. */
 function resolutionReading(
   node: ReturnType<typeof fieldsOf>,
   proof: AppliedProof,
-): Pick<WriteReading, "lines" | "proof" | "plain"> {
+): Omit<WriteReading, "url"> {
   if (node?.isResolved !== true)
-    return { lines: ["The review thread is not resolved."], plain: false };
+    return {
+      lines: ["The review thread is not resolved."],
+      facts: [false],
+      plain: false,
+    };
   const by = str(fieldsOf(node.resolvedBy)?.login);
   return {
+    facts: [true, by ?? null],
     lines: [`The review thread is resolved${by ? `, by ${by}` : ""}.`],
     proof,
     plain: true,
@@ -372,6 +392,7 @@ async function threadReading(
         `The review thread is not on pull request #${prNumber} any more.`,
       ],
       url: pullUrl,
+      facts: [],
       plain: false,
     };
   const isThread = node?.__typename === "PullRequestReviewThread";
@@ -381,6 +402,9 @@ async function threadReading(
   const first = comments[0]?.url ?? pullUrl;
   if (action === "resolve-thread")
     return { url: first, ...resolutionReading(node, made(threadId)) };
+  const facts = comments.map(({ id, body }) => [id, digestOf(body)]);
+  // The digest covers the hidden mark that the host gives each reply of an
+  // attempt, so the same words of somebody else, or of another round, differ.
   const reply = comments.find(
     ({ body }) => digestOf(body.replace(/\r\n/g, "\n")) === bodyDigest,
   );
@@ -389,6 +413,7 @@ async function threadReading(
   if (reply)
     return {
       lines: [said(reply)],
+      facts,
       url: reply.url ?? first,
       proof: made(reply.id),
       plain: true,
@@ -404,6 +429,7 @@ async function threadReading(
         ]
       : ["Nothing was written there since it was sent."],
     url: nearest?.url ?? first,
+    facts,
     ...(nearest ? { proof: made(nearest.id) } : {}),
     plain: false,
   };

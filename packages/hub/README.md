@@ -4301,8 +4301,8 @@ incarnations and its runtime handle contains the launch's invocation id.
 
 When the network or the host failed before a write, nothing at the destination
 proves that the write can no longer arrive. Before the Hub asks anyone, it
-looks at GitHub again. A push, a pull request, a review reply or a resolved
-thread that GitHub plainly shows as this very write is recorded as made, by
+looks at GitHub again. A push, a pull request or a review reply that GitHub
+plainly shows as this very write, or a thread that is resolved, is recorded as made, by
 `jig:hub`, and logged as `hub.unknown-write-found` when a later look found it.
 It looks again two minutes later and then ever more seldom, up to once an hour.
 It never concludes by itself that a write is missing.
@@ -4314,7 +4314,8 @@ answers:
 - **It arrived** is possible only while GitHub shows something that can be the
   write.
 - **It did not arrive** is possible from ten minutes after the write was handed
-  over, or at once if the Hub never let the host begin it. The same attempt may
+  over, which is longer than a host lets any request run, or at once if the Hub
+  never let the host begin it. The same attempt may
   then make the write again.
 
 Only a person whose grant has `work.operate` for the repository, and who may

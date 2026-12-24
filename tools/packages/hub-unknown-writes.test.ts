@@ -404,3 +404,37 @@ test("the Hub looks again by itself, ever more seldom, and stops with the progra
   expect(looks).toBeLessThan(10);
   expect(lost.on.hub.hub.escalatedEffects()).toEqual([]);
 });
+
+test("however many writes wait, each gets its look", async () => {
+  const waiting = Array.from({ length: 35 }, (_, at) => `write-${at}`);
+  const looks = new Map<string, number>();
+  let atMs = 0;
+  const passes = Promise.withResolvers<void>();
+  const loop = startUnknownWrites({
+    storage: { escalatedEffects: () => waiting },
+    writes: {
+      again: async (id) => {
+        looks.set(id, (looks.get(id) ?? 0) + 1);
+        return false;
+      },
+    },
+    clock: {
+      monotonicMs: () => atMs,
+      async sleep(ms, signal) {
+        atMs += ms;
+        if (atMs > 4 * 60_000) {
+          passes.resolve();
+          await new Promise((resolve) =>
+            signal?.addEventListener("abort", resolve, { once: true }),
+          );
+        }
+        return signal?.aborted ? "aborted" : "elapsed";
+      },
+    },
+    onFound: () => assert.fail("nothing was found"),
+    onDefect: () => assert.fail("a look failed"),
+  });
+  await passes.promise;
+  await loop[Symbol.asyncDispose]();
+  expect([...looks.keys()].toSorted()).toEqual(waiting.toSorted());
+});

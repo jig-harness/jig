@@ -23,7 +23,9 @@ import {
 /** Who decided when the Hub found the write itself. No person can have it. */
 export const FOUND_BY_HUB = "jig:hub";
 
-/** No request that was handed over this long ago can still arrive. */
+/** No request that was handed over this long ago can still arrive: a host cuts
+ * off a push after five minutes, and any other write after twenty seconds.
+ * Before it writes again it looks for the first write once more. */
 export const ARRIVES_WITHIN_MS = 600_000;
 
 type Storage = Pick<
@@ -70,6 +72,17 @@ const summaryOf = (reading: WriteReading) =>
     .slice(0, WRITE_LINE_LENGTH)
     .toWellFormed();
 
+/** Why nothing of a missing write can still depart, and none can arrive. */
+const absenceOf = ({ hostRevoked, invocationId }: Described) => ({
+  senderExclusionProof: hostRevoked
+    ? "The host is revoked. The person who answered confirmed that its machine is off or that nothing on it still sends this write."
+    : "The host itself reported the write as ended without an answer, and the person who answered confirmed that nothing still sends it.",
+  destinationExclusionProof:
+    invocationId === null
+      ? "The Hub never let the machine begin this write."
+      : `It was handed over more than ${ARRIVES_WITHIN_MS / 60_000} minutes before the answer, longer than a host lets any request run, and GitHub did not show it then.`,
+});
+
 export function unknownWrites({ hub, forge, now }: UnknownWritesOptions) {
   async function read(
     reservationId: string,
@@ -114,7 +127,7 @@ export function unknownWrites({ hub, forge, now }: UnknownWritesOptions) {
   const evidenceOf = (
     reservationId: string,
     { invocationId, hostRevoked }: Described,
-    { lines, url, proof }: WriteReading,
+    { lines, url, facts, proof }: WriteReading,
   ) =>
     digestBytes(
       new TextEncoder().encode(
@@ -124,6 +137,7 @@ export function unknownWrites({ hub, forge, now }: UnknownWritesOptions) {
           hostRevoked,
           lines,
           url,
+          facts,
           // The moment of the look is no part of what it showed.
           proof ? { ...proof, observedAtMs: 0 } : null,
         ]),
@@ -173,14 +187,17 @@ export function unknownWrites({ hub, forge, now }: UnknownWritesOptions) {
   return {
     /** Look at a write that is about to become a question. `settle` records
      * what the look proved, once the write is one. A look that fails never
-     * keeps the write from becoming one. */
+     * keeps the write from becoming one, and one whose record fails leaves it
+     * to the next look. */
     async before(reservationId: string, bounds: Bounds) {
       const effect = hub.describedEffect(reservationId);
       const reading =
         effect?.state === "possibly-sent" && isWrite(effect)
           ? await read(reservationId, effect, bounds).catch(() => undefined)
           : undefined;
-      return { settle: () => found(reservationId, reading) };
+      return {
+        settle: () => found(reservationId, reading).catch(() => false),
+      };
     },
 
     /** Look again at a write that waits. Tells whether that settled it. */
@@ -251,12 +268,7 @@ export function unknownWrites({ hub, forge, now }: UnknownWritesOptions) {
           : {
               ...decided,
               decision: "absent",
-              senderExclusionProof:
-                "The person who answered in the dashboard confirmed that nothing sends it any more.",
-              destinationExclusionProof:
-                effect.invocationId === null
-                  ? "The Hub never let the machine begin this write."
-                  : `It was handed over more than ${ARRIVES_WITHIN_MS / 60_000} minutes before the answer, and GitHub did not show it then.`,
+              ...absenceOf(effect),
             },
       );
       if (result.ok) return { ok: true };

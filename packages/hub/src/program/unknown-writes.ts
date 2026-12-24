@@ -39,8 +39,11 @@ export function startUnknownWrites({
     const open = new Set(waiting);
     for (const id of waits.keys()) if (!open.has(id)) waits.delete(id);
     const nowMs = clock.monotonicMs();
+    const dueAt = (id: string) => waits.get(id)?.atMs ?? 0;
+    // Who waits longest for a look comes first, so that none is passed over.
     const due = waiting
-      .filter((id) => (waits.get(id)?.atMs ?? 0) <= nowMs)
+      .filter((id) => dueAt(id) <= nowMs)
+      .toSorted((a, b) => dueAt(a) - dueAt(b))
       .slice(0, PASS_LOOKS);
     for (const id of due) {
       if (signal.aborted) return;
