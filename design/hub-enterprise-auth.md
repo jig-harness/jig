@@ -253,8 +253,7 @@ routes on the `auth` listener served without a session.
   range) is the person's failure, never counted toward opening the breaker.
 - The signature is checked with Web Crypto against a key of the cached key set
   whose `kid` matches. A key that names its algorithm must name the token's;
-  one that does not must be of the token's type (RSA for `RS256`, P-256 for
-  `ES256`). `RS256` and `ES256` only; `none` and symmetric algorithms are
+  one that does not must be of the key type that algorithm needs. `RS256` and `ES256` only; `none` and symmetric algorithms are
   refused. Okta signs with `RS256`.
 - `iss` equals the issuer. `aud` is the client ID, or a list of which it is
   one and every other value is configured as trusted; with several audiences
