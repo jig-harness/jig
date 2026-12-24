@@ -15,11 +15,11 @@ export function changedRepairPlaces(
   toMs: number,
   repositoryIds: readonly WorkRepository[],
   hosts?: ReadonlySet<string>,
-  grantsChanged = false,
+  grantScopes: readonly string[] = [],
 ): readonly string[] {
   if (
     !repositoryIds.length ||
-    (toMs <= fromMs && !grantsChanged && !hosts?.size)
+    (toMs <= fromMs && !grantScopes.length && !hosts?.size)
   )
     return [];
   const repos = hosts?.size
@@ -27,8 +27,13 @@ export function changedRepairPlaces(
         .filter(({ hostId }) => hosts.has(hostId))
         .flatMap(({ scope }) => scope.repositories)
     : [];
-  const changedHost = repos.length
-    ? sql`json_extract(t.body,'$.repo') IN (SELECT value FROM json_each(${JSON.stringify(repos)}))`
+  const scope = sql`('repository:' || lower(json_extract(t.body,'$.repo')))`;
+  const changed = [
+    ...grantScopes,
+    ...repos.map((repo) => `repository:${repo}`),
+  ];
+  const changedHost = changed.length
+    ? sql`${scope} IN (SELECT value FROM json_each(${JSON.stringify(changed)}))`
     : sql`0`;
   return db
     .all<SourceItemRef>(
@@ -38,8 +43,9 @@ export function changedRepairPlaces(
         WHERE h.p>='repo:' AND h.p<'repo;' AND ${within(repositoryIds)}
           AND t.revision=(SELECT max(n.revision) FROM event_record AS n
             WHERE n.p=t.p AND n.family=t.family AND n.entity=t.entity)
-          AND (${grantsChanged} OR ${changedHost} OR EXISTS (
-            SELECT 1 FROM access_revision AS a
+          AND (${changedHost} OR ${scope} IN (
+            SELECT j.value FROM access_revision AS a
+            CROSS JOIN json_each(a.scope_body,'$.scope') AS j
             WHERE a.p='work' AND a.incarnation IS NOT NULL AND a.enabled=1
               AND a.expires_ms>${fromMs} AND a.expires_ms<=${toMs}
           ) OR EXISTS (

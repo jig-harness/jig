@@ -15,6 +15,7 @@ import { REPAIR_READ_BOUND_MS } from "../../packages/hub/src/drives/round.ts";
 import { RefusedCommand } from "../../packages/hub/src/program/administration-input.ts";
 import { createTakeOver } from "../../packages/hub/src/program/take-over.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
+import { openHost, request } from "./hub-enrollment-fixture.ts";
 import {
   BASE,
   FOREIGN_REPO_ID,
@@ -507,6 +508,35 @@ test("a changed grant retires the last feed contact and refreshes Work", async (
   on.scratch.advance(1);
   await on.feed.poll(null, { takenOverPulls: true });
   expect(places()).toHaveLength(1);
+});
+
+test("a host grant only refreshes Work in repositories it named", async () => {
+  await using on = await openAdoption(AUTHORS, true);
+  const { hub, scratch } = on;
+  const store = on.store();
+  await on.sees({ check: "FAILURE", more: BOT });
+  const now = scratch.clock.now;
+  const before = store.feedPosition(now());
+  const scope = { ...request.scope, repositories: [OTHER_REPO] };
+  await openHost(scratch, hub, "other-host").join({ ...request, scope });
+  const changedRows = (since: typeof before) =>
+    store.readViewer(now, async (view) =>
+      view.feedChanges(since, now(), REPOSITORY_IDS)?.work.has(PULL_WORK),
+    );
+  expect(await changedRows(before)).toBe(false);
+
+  const changed = store
+    .enrollments()
+    .find((host) => host.scope.repositories.includes(REPO));
+  assert(changed);
+  const beforeNarrow = store.feedPosition(now());
+  await hub.admin.changeGrant({
+    hostId: changed.hostId,
+    scope,
+    ownerEligible: changed.ownerEligible,
+    actor: "operator",
+  });
+  expect(await changedRows(beforeNarrow)).toBe(true);
 });
 
 test("grant expiry refreshes Work while the last feed and pull read are fresh", async () => {

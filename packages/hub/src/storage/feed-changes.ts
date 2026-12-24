@@ -20,7 +20,8 @@ export interface FeedChange {
   /** Pull requests whose row changed only in what a review moves, or in how long
    * something on it holds. Such changes are sent together. */
   readonly waiting?: readonly string[];
-  readonly hostGrants?: true;
+  /** Repository scope entries in the old or the new grant of a host. */
+  readonly hostGrantScopes?: readonly string[];
   /** Work whose review measurements alone changed. */
   readonly rounds?: readonly string[];
   /** Work whose order, offer or attempt changed. */
@@ -208,6 +209,18 @@ function optionalFeedItems(
   };
 }
 
+function hostRepositoryScopes(row: StoredCells | null): readonly string[] {
+  if (
+    typeof row?.incarnation !== "string" ||
+    typeof row.scope_body !== "string"
+  )
+    return [];
+  const body = parseStoredJson(row.scope_body) as
+    | { scope?: string[] }
+    | undefined;
+  return body?.scope?.filter((entry) => entry.startsWith("repository:")) ?? [];
+}
+
 export function feedChangeOf(
   writes: readonly RowWrite[],
 ): FeedChange | undefined {
@@ -350,12 +363,16 @@ export function feedChangeOf(
     }
   }
   if (!writes.length) return undefined;
-  const hostGrants = writes.some(
-    ({ table, after, before }) =>
-      table === "access_revision" && (after ?? before)?.incarnation != null,
+  const hostGrantScopes = new Set(
+    writes
+      .filter(({ table }) => table === "access_revision")
+      .flatMap(({ before, after }) => [
+        ...hostRepositoryScopes(before),
+        ...hostRepositoryScopes(after),
+      ]),
   );
   return {
-    ...(hostGrants ? { hostGrants: true as const } : {}),
+    ...(hostGrantScopes.size ? { hostGrantScopes: [...hostGrantScopes] } : {}),
     ...issueReadFlags(writes),
     items: [...items],
     ...optionalFeedItems(waiting, rounds),
