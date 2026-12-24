@@ -187,7 +187,7 @@ function hostOn(
 
 export type LoadHost = Awaited<ReturnType<typeof joinHost>>;
 
-const OFFERED_WITHIN_MS = 15_000;
+const OFFERED_WITHIN_MS = 45_000;
 
 /** The host that an offer names and one that it doesn't ask for the work at the
  * same moment. Returns who holds each lease, with how many of the two claims

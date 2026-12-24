@@ -275,15 +275,16 @@ its retirement row is its record. The parity check fails when the
 deletion list is missing, when a listed prefix names no workflow, when a
 listed workflow is installed by no captured release (dispatcher actions
 excepted), when a workflow that a captured release installs and the tree
-no longer does is on no deletion list and has no retirement, when the record is missing, replays other bytes than the last
-captured release, lacks a run of a listed area or does not list a
-workflow as the deletion list derives it (its id, deletion, disposition
-and areas or retirement), and when a kept workflow is left without a
-passing run. `--check` reports the same without running anything. An
-area deletion that drops a check cites the record, or the workflow's
-retirement row, for each workflow it affects. The record belongs to the
-last captured release, so capturing a later release fails the parity
-check until the replay runs against it.
+no longer does is on no deletion list and has no retirement, when the
+record is missing, replays other bytes than the last captured release,
+lacks a run of a listed area or does not list a workflow as the deletion
+list derives it (its id, deletion, disposition and areas or retirement),
+and when a kept workflow is left without a passing run. `--check`
+reports the same without running anything. An area deletion that drops a
+check cites the record, or the workflow's retirement row, for each
+workflow it affects. The record belongs to the last captured release, so
+capturing a later release fails the parity check until the replay runs
+against it.
 
 ## Review cases
 
