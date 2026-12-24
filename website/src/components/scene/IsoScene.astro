@@ -200,10 +200,10 @@ const VENTS = [-47, -43, -39, -35, -31, -27].map((x) => `M${x} ${(-21 + (x + 47)
   /* One station is explained: it glows and its emblem lifts, the others
      step back. */
   .machine:global(.dim) {
-    filter: saturate(0.6) brightness(0.77);
+    filter: saturate(0.88) brightness(0.86);
   }
   :global([data-theme="light"]) .machine:global(.dim) {
-    filter: saturate(0.5);
+    filter: saturate(0.75);
   }
   .machine:global(.on) .glass {
     filter: drop-shadow(0 0 9px color-mix(in srgb, currentColor 55%, transparent));
