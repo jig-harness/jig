@@ -43,7 +43,8 @@ interface LinearListingOptions extends WorkNotice {
   readonly reader: Pick<LinearReader, "openIssues">;
   readonly refresher: Pick<SourceRefresher, "refreshUnmoved" | "settle">;
   readonly pickupLabel?: string | undefined;
-  readonly repositoryFor: (teamId: string) => string | null;
+  /** Whether the team's issues go to a repository, so that they are offered. */
+  readonly isMapped: (teamId: string) => boolean;
 }
 
 interface PollPass {
@@ -64,7 +65,7 @@ type ChangeWindow = Pick<LinearChanges, "sinceMs" | "throughMs">;
 export function createLinearIssueLister(
   options: LinearListingOptions,
 ): IssueLister {
-  const { storage, reader, refresher, nowMs, repositoryFor } = options;
+  const { storage, reader, refresher, nowMs, isMapped } = options;
   const partition = trackerPartition(options.organizationId);
 
   function report(cause: string) {
@@ -159,7 +160,6 @@ export function createLinearIssueLister(
       issues: page.issues,
       complete: false,
       ignoreBudgetHold: foreground,
-      expectedRepositoryId: repositoryFor(teamId),
       nowMs: nowMs(),
     });
     const settled = await settlePage(pass, page, due, watermarks, foreground);
@@ -169,7 +169,7 @@ export function createLinearIssueLister(
   async function marked(pass: PollPass) {
     const { teamId, signal } = pass;
     const label = options.pickupLabel;
-    if (label === undefined || repositoryFor(teamId) === null) return true;
+    if (label === undefined || !isMapped(teamId)) return true;
     let position: PagePosition | undefined;
     for (let count = 0; count < POLL_PAGES && !signal.aborted; count += 1) {
       const result = await readPage(pass, position, { label });

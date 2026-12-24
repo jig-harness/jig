@@ -745,6 +745,8 @@ interface RunnerQuota {
   /** A full Claude login for quota reads, kept outside every agent mount. */
   readonly quotaSource?: string;
   readonly account?: Pick<AccountBudget, "name" | "provider" | "shared">;
+  /** The account is paid by use. The Hub must have a spend cap for it. */
+  readonly metered?: true;
   readonly reserve?: Readonly<Partial<Record<QuotaWindow, number>>>;
 }
 
@@ -795,10 +797,12 @@ function publicAccount(value: unknown): NonNullable<Runner["account"]> {
 }
 
 function readRunnerWithQuota(value: unknown, scope: readonly string[]): Runner {
-  const { account, quotaSource, reserve, supplier, ...execution } = fields(
-    value,
-    "A runner",
-  );
+  const { account, metered, quotaSource, reserve, supplier, ...execution } =
+    fields(value, "A runner");
+  if (metered !== undefined && typeof metered !== "boolean")
+    throw invalid('"metered" is true or false');
+  if (metered && account === undefined)
+    throw invalid('A "metered" runner needs the public "account" it bills');
   const runner = readRunner(execution, scope);
   return {
     ...runner,
@@ -814,5 +818,6 @@ function readRunnerWithQuota(value: unknown, scope: readonly string[]): Runner {
           ),
         }),
     ...(account === undefined ? {} : { account: publicAccount(account) }),
+    ...(metered ? { metered } : {}),
   };
 }

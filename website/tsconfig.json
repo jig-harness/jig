@@ -5,5 +5,5 @@
     "types": ["bun"]
   },
   "include": [".astro/types.d.ts", "**/*", "./worker-configuration.d.ts"],
-  "exclude": ["dist", "node_modules"]
+  "exclude": ["dist", "node_modules", "public"]
 }

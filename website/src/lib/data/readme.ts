@@ -1,26 +1,24 @@
 /**
- * The parts of the README the home page lays out: the statement of what
- * Jig is that it opens with, its factory section and its list of ways to
- * use Jig.
+ * The parts of the README the site lays out: the headline and what
+ * Jig is, which it opens with; and how a team runs it.
  */
 import { leadOf, listItems, paragraphs, section, sections } from "../source.ts";
 
 export interface ReadmeOpening {
-  /** What Jig is, as the README opens: one sentence per entry, in order. */
-  statement: string[];
-  /** The bold line after the statement: what Jig gives, in one line, Markdown. */
-  tagline: string;
+  /** The bold line under the title: "From issue to merge." */
+  headline: string;
+  /** What Jig is, then what it does to a change, Markdown. */
+  statement: string;
 }
 
-export interface ReadmeFactory {
-  /** The line and what keeps it moving: the paragraphs before the jobs. */
-  line: string[];
-  /** The sentence that opens the scaffolding's jobs. */
-  jobsLead: string;
-  jobs: { lead: string; body: string }[];
+/** A way to run Jig: in your session, or with a hub. */
+export interface ReadmeRun {
+  lead: string;
+  /** The way's text without its lead, Markdown. */
+  body: string;
 }
 
-/** The README lost a part the home page lays out. */
+/** The README lost a part the site lays out. */
 class ReadmeShapeError extends Error {}
 
 const oneLine = (text: string) =>
@@ -30,66 +28,59 @@ const oneLine = (text: string) =>
     .join(" ")
     .trim();
 
-/** A paragraph's sentences: a break after `.`, `!` or `?` before a capital. */
-const sentencesOf = (text: string) =>
-  oneLine(text).split(/(?<=[.!?])\s+(?=["“A-Z])/);
+/** A list item's text after its bold lead, whose colon or period goes with it. */
+const afterLead = (body: string) =>
+  oneLine(body.replace(/^\*\*[^*]+\*\*[:.]?\s*/, ""));
 
 /**
- * The opening: the first paragraph under the title that is not the logo,
- * which says what Jig is, then the bold tagline. A README that opens on
- * its tagline, or puts anything between the statement and the tagline,
- * fails the build here rather than giving the home page a hero that says
- * nothing.
+ * The opening: under the title, the logo and any comment aside, the bold
+ * headline, then what Jig is. A README that
+ * opens in another shape fails the build here rather than giving the home
+ * page a hero that says nothing.
  */
-function opening(preamble: string): ReadmeOpening {
-  const paras = paragraphs(preamble)
+export function readmeOpening(readme: string): ReadmeOpening {
+  const [headline = "", statement = ""] = paragraphs(
+    sections(readme)[0]?.body ?? "",
+  )
     .map(oneLine)
-    .filter((p) => !/^!\[[^\]]*\]\([^)]*\)$/.test(p));
-  const [statement = "", tagline = ""] = paras;
-  if (!statement || statement.startsWith("**"))
+    .filter((p) => !/^(#|<!--|!\[[^\]]*\]\([^)]*\)$)/.test(p));
+  if (!/^\*\*[^*]+\*\*$/.test(headline))
     throw new ReadmeShapeError(
-      "README.md: the first paragraph under the title must say what Jig is, before the bold tagline",
+      "README.md: the first paragraph under the title must be the bold headline",
     );
-  if (!/^\*\*[^*]+\*\*$/.test(tagline))
+  if (!statement.startsWith("Jig is "))
     throw new ReadmeShapeError(
-      "README.md: the paragraph after the statement must be the bold tagline",
+      'README.md: the paragraph after the headline must say what Jig is, starting "Jig is"',
     );
-  return { statement: sentencesOf(statement), tagline };
+  return { headline: headline.slice(2, -2), statement };
 }
 
-/** The factory section: the line's paragraphs, then the jobs and the sentence opening them. */
-function factory(fx: string): ReadmeFactory {
-  const listAt = fx.search(/^[-*] /m);
-  const before = listAt < 0 ? [] : paragraphs(fx.slice(0, listAt)).map(oneLine);
-  const jobsLead = before.at(-1) ?? "";
-  const line = before.slice(0, -1);
-  if (line.length === 0 || !jobsLead.endsWith(":"))
+const RUNS = "How a team runs it";
+/** Its items, in the order the site shows them. */
+const RUN_LEADS = ["In your session", "With a hub"];
+/** The ways to run Jig, from the list in "How a team runs it". */
+function readmeRuns(body: string): ReadmeRun[] {
+  const runs = listItems(body).map((i) => ({
+    lead: leadOf(i.text),
+    body: afterLead(i.body),
+  }));
+  if (
+    runs.map((r) => r.lead).join() !== RUN_LEADS.join() ||
+    runs.some((r) => !r.body)
+  )
     throw new ReadmeShapeError(
-      'README.md: "Jig as a software factory" must tell the line, then open the scaffolding\'s jobs with a sentence ending in ":" and list them',
+      `README.md: "${RUNS}" must list ${RUN_LEADS.map((l) => `"${l}"`).join(" and ")}, in that order, each with its text`,
     );
-  return {
-    line,
-    jobsLead,
-    jobs: listItems(fx).map((i) => ({
-      lead: leadOf(i.text),
-      body: i.body.replace(/^\*\*[^*]+\*\*:\s*/, ""),
-    })),
-  };
+  return runs;
 }
 
 export function parseReadme(readme: string): {
   opening: ReadmeOpening;
-  factory: ReadmeFactory;
-  ways: { n: number; lead: string; body: string }[];
+  runs: ReadmeRun[];
 } {
   const parts = sections(readme);
   return {
-    opening: opening(parts[0]?.body ?? ""),
-    factory: factory(section(parts, "Jig as a software factory")),
-    ways: listItems(section(parts, "Ways to use")).map((i) => ({
-      n: i.n,
-      lead: leadOf(i.text),
-      body: i.body,
-    })),
+    opening: readmeOpening(readme),
+    runs: readmeRuns(section(parts, RUNS)),
   };
 }

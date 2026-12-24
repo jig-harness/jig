@@ -113,8 +113,10 @@ RETURN (SELECT coalesce(array_agg(coalesce(m[1],m[2],replace(m[3],'#','')) ORDER
 CREATE FUNCTION hub_json(body text) RETURNS bpchar IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
 RETURN regexp_replace(body::json::text,'("(?:[^"\\]|\\.)*")|\s+','\1','g')::bpchar;
 CREATE FUNCTION hub_json(body jsonb) RETURNS bpchar IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN hub_json(as_text(body));
+-- Without the rows that the schema's own triggers keep: no decision writes them.
 CREATE FUNCTION total_changes() RETURNS bigint VOLATILE LANGUAGE sql
-RETURN (SELECT coalesce(sum(n_tup_ins+n_tup_upd+n_tup_del),0)::bigint FROM pg_stat_xact_user_tables);
+RETURN (SELECT coalesce(sum(n_tup_ins+n_tup_upd+n_tup_del),0)::bigint FROM pg_stat_xact_user_tables
+  WHERE relname<>'head_change');
 -- In plpgsql, because the server parses the document again for each use of a parameter.
 CREATE FUNCTION hub_value(part json) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE plpgsql AS $$
 DECLARE kind text := json_typeof(part);
@@ -205,9 +207,11 @@ CREATE FUNCTION hub_less(a jsonb, b jsonb) RETURNS jsonb IMMUTABLE STRICT PARALL
 RETURN CASE WHEN jsonb_typeof(a)=jsonb_typeof(b) THEN least(a,b) WHEN jsonb_typeof(a)<>'number' THEN b ELSE a END;
 CREATE AGGREGATE max(jsonb) (SFUNC=hub_greater, STYPE=jsonb);
 CREATE AGGREGATE min(jsonb) (SFUNC=hub_less, STYPE=jsonb);
-CREATE FUNCTION json_quote(a text) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN CASE WHEN a IS NULL THEN 'null' ELSE to_json(a)::text END;
+-- The character that stands for NUL (values.ts), as a document has it.
+CREATE FUNCTION hub_escaped(quoted text) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN replace(quoted,U&'\FDD0\FDD1','\ufdd0' || U&'\FDD1');
+CREATE FUNCTION json_quote(a text) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN CASE WHEN a IS NULL THEN 'null' ELSE hub_escaped(to_json(a)::text) END;
 CREATE FUNCTION json_quote(a bigint) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN coalesce(a::text,'null');
-CREATE FUNCTION json_quote(a jsonb) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN CASE jsonb_typeof(a) WHEN 'array' THEN a ->> 0 ELSE coalesce(a::text,'null') END;
+CREATE FUNCTION json_quote(a jsonb) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN CASE jsonb_typeof(a) WHEN 'array' THEN a ->> 0 ELSE coalesce(hub_escaped(a::text),'null') END;
 CREATE FUNCTION hub_list(items text[]) RETURNS bpchar IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN ('[' || array_to_string(items,',') || ']')::bpchar;
 CREATE FUNCTION json_quote(a bpchar) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN coalesce(a::text,'null');
 CREATE FUNCTION json_quote(a boolean) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN coalesce(a::int::text,'null');
@@ -288,7 +292,7 @@ ${joined}
 ${comparisons}
 -- A row as a recovery entry has it. The row's number is not part of it.
 CREATE FUNCTION hub_cells(own json) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
-RETURN (SELECT '[' || string_agg(value::text,',' ORDER BY n) || ']' FROM json_each(own) WITH ORDINALITY AS e(key,value,n) WHERE key<>'rowid');
+RETURN (SELECT '[' || string_agg(hub_escaped(value::text),',' ORDER BY n) || ']' FROM json_each(own) WITH ORDINALITY AS e(key,value,n) WHERE key<>'rowid');
 -- What stays of chat rows whose contents moved out: see row-changes.ts.
 CREATE FUNCTION chat_link_object(entity text) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
 RETURN '${CHAT_LINK_OBJECT_PREFIX}sha256:' || encode(sha256(convert_to(entity,'UTF8')),'hex');

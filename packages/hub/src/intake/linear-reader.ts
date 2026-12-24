@@ -26,6 +26,11 @@ import {
   type TargetAnswer,
   unread,
 } from "./read.ts";
+import {
+  confirmedIds,
+  routeIssue,
+  type TeamRepositories,
+} from "./team-repositories.ts";
 import { issueTarget, parseTarget, scopeNamespace } from "./targets.ts";
 import { instantMs, type Json, stableId, stated } from "./values.ts";
 
@@ -34,8 +39,8 @@ export interface LinearReaderOptions extends GovernedSource {
   readonly organizationId: string;
   /** Where linked pull requests live. Without it no link is asserted. */
   readonly forge?: LinkedForge;
-  /** Target repository ID per team ID, when configured for Work and offers. */
-  readonly teamRepositories?: ReadonlyMap<string, string>;
+  /** Target repository per team ID, when configured for Work and offers. */
+  readonly teamRepositories?: ReadonlyMap<string, TeamRepositories>;
   /** Pays for due issue reads when the hour has a share for deliveries. */
   readonly deliveryBudgetKey?: string;
   /** Allows foreground polling to continue when background reads use their share. */
@@ -150,6 +155,21 @@ interface Session {
   readonly pages: PageReader;
 }
 
+/** The repository of an issue by its labels, among those its team's binding
+ * names. Undefined for a team without a mapping. */
+const repositoryOf = (
+  issue: Json,
+  mapping: TeamRepositories | undefined,
+  { trackerBinding }: SourcePage,
+): string | undefined =>
+  mapping === undefined
+    ? undefined
+    : routeIssue(
+        mapping,
+        linearLabels(issue) ?? null,
+        trackerBinding && confirmedIds(trackerBinding),
+      ).repositoryId;
+
 /** The expected team in an answer, or why the answer proves nothing about it. */
 function visibleTeam(
   answer: SourceAnswer,
@@ -191,7 +211,7 @@ async function readIssue(
   session: Session,
   issueId: string,
   forge: LinkedForge | undefined,
-  repositoryId: string | undefined,
+  mapping: TeamRepositories | undefined,
 ): Promise<ReadOutcome<TargetAnswer>> {
   const { organizationId, teamId, pages } = session;
   const answer = await pages.page({
@@ -213,6 +233,7 @@ async function readIssue(
     return unread("invalid-reply");
   // Linear keeps a deleted issue in the trash, and says so.
   if (issue.trashed === true) return gone(answer.value);
+  const repositoryId = repositoryOf(issue, mapping, answer.value);
   const facts = linearFacts(issue, {
     organizationId,
     teamId,
@@ -244,9 +265,41 @@ function listedIssue(
   };
 }
 
+type ListingContext = Omit<
+  Parameters<typeof linearFacts>[1],
+  "repositoryId"
+> & {
+  readonly mapping: TeamRepositories | undefined;
+};
+
+/** One listed issue with the repository it goes to, as facts and to compare
+ * with what is stored. */
+function routedIssue(
+  issue: Json,
+  { mapping, ...team }: ListingContext,
+  page: SourcePage,
+) {
+  const seen = listedIssue(issue, team.organizationId);
+  if (!seen) return undefined;
+  const repositoryId = repositoryOf(issue, mapping, page);
+  // A page that cuts the labels short does not say where the issue goes.
+  const isRouted = typeof mapping !== "object" || seen.labels !== null;
+  return {
+    context: {
+      ...team,
+      ...(repositoryId === undefined ? {} : { repositoryId }),
+    },
+    listed: {
+      ...seen,
+      ...(isRouted ? { expectedRepositoryId: repositoryId ?? null } : {}),
+    },
+  };
+}
+
 function listedIssues(
   nodes: readonly unknown[],
-  context: Parameters<typeof linearFacts>[1],
+  team: ListingContext,
+  page: SourcePage,
 ) {
   const issues: ListedIssues["issues"][number][] = [];
   const facts = new Map<string, Extract<TargetAnswer, { kind: "found" }>>();
@@ -254,8 +307,9 @@ function listedIssues(
     const issue = object(node);
     if (!issue) return undefined;
     if (issue.trashed === true) continue;
-    const listed = listedIssue(issue, context.organizationId);
-    if (!listed) return undefined;
+    const routed = routedIssue(issue, team, page);
+    if (!routed) return undefined;
+    const { context, listed } = routed;
     const teamId = stableId(object(issue.team)?.id);
     if (teamId !== undefined && teamId !== context.teamId) return undefined;
     const found =
@@ -269,7 +323,7 @@ function listedIssues(
 async function listOpenIssues(
   session: Session,
   cursor: string | null,
-  context: Parameters<typeof linearFacts>[1],
+  context: ListingContext,
   selection?: LinearIssueSelection,
 ): Promise<ReadOutcome<LinearListedIssues>> {
   const operation =
@@ -289,7 +343,7 @@ async function listOpenIssues(
   const { issues: connection } = visible.team;
   const nodes = object(connection)?.nodes;
   const listed = Array.isArray(nodes)
-    ? listedIssues(nodes, context)
+    ? listedIssues(nodes, context, answer.value)
     : undefined;
   const next = nextCursor(connection);
   return listed && next !== undefined && (next === null || next !== cursor)
@@ -412,7 +466,6 @@ export function createLinearReader(options: LinearReaderOptions): LinearReader {
     async openIssues(teamId, cursor, signal, selection) {
       const listFrom = (source: GovernedSource) => {
         const session = open(teamId, signal, source);
-        const repositoryId = teamRepositories?.get(teamId);
         return listOpenIssues(
           session,
           cursor,
@@ -421,7 +474,7 @@ export function createLinearReader(options: LinearReaderOptions): LinearReader {
             teamId,
             observedAtMs: session.pages.startedAtMs,
             ...(forge === undefined ? {} : { forge }),
-            ...(repositoryId === undefined ? {} : { repositoryId }),
+            mapping: teamRepositories?.get(teamId),
           },
           selection,
         );

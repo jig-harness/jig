@@ -7,6 +7,7 @@ import type { WeightedLane } from "../../core/eligibility/index.ts";
 import type { WorkItem } from "../../storage/index.ts";
 import {
   MAX_ROUNDS,
+  type RepairPlace,
   type RepairReadWait,
   type RoundDecision,
 } from "../../drives/round.ts";
@@ -100,6 +101,21 @@ const ROUND_WAITS: Record<
   "refused-at-source":
     "Machines keep finding this pull request held or closed on GitHub, but Jig does not, so a person takes over. To go on, push a commit, or set a hold label until Jig shows it and take it off.",
 };
+
+/** Why a taken-over pull request holds one of the bounded repair places. */
+const PLACE_TEXT: Record<RepairPlace, string> = {
+  attempt: "Its running attempt holds one of the repair places.",
+  checks:
+    "The checks of its head hold one of the repair places while they run.",
+  round: "Its due repair round holds one of the repair places.",
+  read: "Its recent wait for the next round holds one of the repair places.",
+};
+
+/** Why a taken-over pull request holds one of the bounded repair places. A
+ * row keeps it however long its other sentences are. */
+export function placeText({ repair }: WorkItem): string[] {
+  return repair?.place ? [PLACE_TEXT[repair.place]] : [];
+}
 
 export const ROUND_WAIT_EXPIRED: Record<RepairReadWait, string> = {
   checks: "The checks did not finish in time",

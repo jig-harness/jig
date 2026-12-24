@@ -1,6 +1,6 @@
 // Scope: how the Hub reaches its PostgreSQL server, for the worker thread that
 // decisions wait on and for the longer work before a Hub starts.
-import { SQL } from "bun";
+import type { SQL } from "bun";
 import { parseRecoveryConnection } from "../../recovery-log/postgres.ts";
 
 export interface PostgresServer {
@@ -16,7 +16,7 @@ export interface PostgresServer {
 export function serverOf({ url, ca, timeoutMs }: PostgresServer): SQL {
   const { parsed, verifyServer, username, password, database } =
     parseRecoveryConnection(url, ca === undefined ? {} : { ca });
-  return new SQL(parsed, {
+  return new Bun.SQL(parsed, {
     username,
     password: () => password,
     database,

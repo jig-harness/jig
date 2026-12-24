@@ -1,0 +1,75 @@
+---
+// The glowing lines behind round station marks: each a halo, a wire and a
+// light that runs along it. The drawing stretches to its box, so the paths
+// are in the units of `view` and the marks are placed in per cent of it.
+// Its figure needs `data-loop` and a PauseButton.
+import type { Tone } from "../../lib/scene.ts";
+
+interface Props {
+  view: { w: number; h: number };
+  lines: readonly { d: string; tone: Tone; dashed?: boolean; seconds?: number }[];
+  class?: string;
+}
+const { view, lines, class: cls } = Astro.props;
+---
+
+<svg class:list={["rail", cls]} viewBox={`0 0 ${view.w} ${view.h}`} preserveAspectRatio="none" aria-hidden="true">
+  {
+    lines.map((l, i) => (
+      <g class={l.tone}>
+        <path class="halo" d={l.d} />
+        <path class:list={["wire", { dashed: l.dashed }]} d={l.d} />
+        <path class="spark" pathLength="100" d={l.d} style={`animation-duration:${l.seconds ?? 7}s;animation-delay:${i * -2}s`} />
+      </g>
+    ))
+  }
+</svg>
+
+<style>
+  .rail {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    fill: none;
+    stroke-linecap: round;
+  }
+  .accent {
+    stroke: var(--accent);
+  }
+  .amber {
+    stroke: var(--amber);
+  }
+  .blue {
+    stroke: var(--blue);
+  }
+  .red {
+    stroke: var(--red);
+  }
+  path {
+    stroke-width: 2.5;
+    vector-effect: non-scaling-stroke;
+  }
+  .halo {
+    stroke-width: 8;
+    opacity: 0.34;
+    filter: blur(7px);
+  }
+  :global([data-theme="light"]) .halo {
+    opacity: 0.13;
+  }
+  .wire.dashed {
+    stroke-width: 1.5;
+    stroke-dasharray: 4 6;
+  }
+  .spark {
+    stroke: light-dark(var(--ink), #fff);
+    stroke-width: 4;
+    stroke-dasharray: 2 98;
+    animation: course linear infinite;
+  }
+  :global(:root:not([data-motion])) .spark {
+    display: none;
+  }
+</style>

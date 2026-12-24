@@ -1,0 +1,92 @@
+---
+// What an audit does, station by station. The lights run from reading the
+// repository to a change, and the dashed way back is the next audit.
+import PauseButton from "../PauseButton.astro";
+import Rail from "../scene/Rail.astro";
+import StationMark from "../scene/StationMark.astro";
+
+const STATIONS = [
+  { id: "read", sign: "read", name: "Read", x: 10, text: "Your agent reads the repository: its instruction files, checks, pull requests, documents and issue labels." },
+  { id: "score", sign: "score", name: "Score", x: 30, text: "It scores each practice with the evidence it found: absent, written down, checked but not blocking, or enforced." },
+  { id: "report", sign: "report", name: "Report", x: 50, text: "It writes a report you open in the browser, and keeps the scores in .config/jig-audit.yaml for the next audit." },
+  { id: "decide", sign: "decide", name: "Decide", x: 70, tone: "amber", text: "You accept, change or decline each recommendation. Until you accept one, the audit changes nothing else in your repository." },
+  { id: "change", sign: "build", name: "Change", x: 90, text: "Your agent makes an accepted change and opens a pull request. You review it and merge it." },
+] as const;
+---
+
+<div class="map" data-picks data-loop>
+  <div class="track">
+    <Rail
+      view={{ w: 1000, h: 200 }}
+      lines={[
+        { d: "M100 58H900", tone: "accent", seconds: 8 },
+        { d: "M900 58C978 58 978 176 900 176H100C22 176 22 58 100 58", tone: "blue", dashed: true, seconds: 14 },
+      ]}
+    />
+    {STATIONS.map((s) => <StationMark name={s.name} sign={s.sign} tone={"tone" in s ? s.tone : "accent"} pick={s.id} style={`left:${s.x}%;top:29%`} />)}
+    <span class="back">The next audit shows what changed</span>
+  </div>
+  <div class="foot">
+    <div class="stack">
+      {STATIONS.map((s) => <p data-for={s.id}><strong>{s.name}</strong> {s.text}</p>)}
+    </div>
+    <PauseButton text />
+  </div>
+</div>
+
+<style>
+  .track {
+    position: relative;
+    margin-top: 34px;
+    height: 200px;
+  }
+  .back {
+    position: absolute;
+    left: 50%;
+    top: 88%;
+    transform: translate(-50%, -50%);
+    padding: 2px 12px;
+    background: var(--bg);
+    color: var(--blue);
+    font-size: 14.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .foot {
+    display: flex;
+    gap: 24px;
+    align-items: flex-start;
+    justify-content: space-between;
+    margin-top: 26px;
+    padding: 18px 22px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--card);
+  }
+  .stack {
+    flex: 1;
+    min-width: 0;
+  }
+  p {
+    max-width: 72ch;
+    margin: 0;
+    line-height: 1.55;
+  }
+  .map:not(.live) p + p {
+    margin-top: 10px;
+  }
+  /* "Pause" and "Play" take the same place. */
+  .foot :global(.pause) {
+    min-width: 92px;
+  }
+  strong {
+    margin-right: 6px;
+    color: var(--accent);
+  }
+  @media (max-width: 760px) {
+    .foot {
+      flex-direction: column;
+      gap: 6px;
+    }
+  }
+</style>

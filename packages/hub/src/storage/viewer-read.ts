@@ -1,16 +1,14 @@
 import { observedQueries } from "./observed-queries.ts";
 import { countLoopRead, measureLoopWork } from "../adapters/loop-stalls.ts";
-import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { setImmediate } from "node:timers/promises";
-import { drizzle } from "drizzle-orm/bun-sqlite";
-import type { SQL } from "drizzle-orm/sql";
-import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
-import { readQuery, storageFailure } from "./connection.ts";
+import { type SQL, sql } from "drizzle-orm/sql";
+import { first, readQuery, storageFailure } from "./connection.ts";
 import { feedOperations } from "./feed.ts";
+import type { RepairPresence } from "./host-load.ts";
 import { operatorOperations } from "./operator-resolution.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import type { RecoveryStore, StoreReader } from "./recovery-store.ts";
 import { KEPT_CHANGES, keptChangeTimes } from "./source-change.ts";
-import { keepStatements } from "./statements.ts";
 import type { MeasurementReader } from "./measurement/boundary.ts";
 import { readRowRounds, type RowRounds } from "./measurement/row-rounds.ts";
 import {
@@ -36,8 +34,6 @@ type ReadStorage = ReturnType<typeof workItemOperations> &
       outcome: EndedOutcome,
     ) => ReturnType<typeof readEndedWork>;
   };
-
-const dialect = new SQLiteSyncDialect();
 
 /** Leave time for listeners between groups of synchronous SQLite operations. */
 function readTurn(nextTurn: () => Promise<void>, signal?: AbortSignal) {
@@ -78,14 +74,15 @@ export function readerQueue() {
   };
 }
 
-/** Keep a short-lived SQLite snapshot over yields. The ordinary reader and
+/** Keep a short-lived snapshot over yields. The ordinary reader and
  * the writer stay free to handle other requests and commit later decisions.
  * The log can be folded only between two readers, so that happens here. */
 export function viewerRead(
-  databasePath: string,
+  openReader: RecoveryStore["openReader"],
   mutate: RecoveryMutation,
   keep: KeepDerived,
   foldLog: () => Promise<void>,
+  presence: RepairPresence,
   admitted = readerQueue(),
 ) {
   // Stored facts this Hub's readers keep between reads; never shared with
@@ -99,29 +96,24 @@ export function viewerRead(
     signal?: AbortSignal,
   ): Promise<T> => {
     const leave = await admitted(signal);
+    let reader: StoreReader | undefined;
     try {
       await foldLog();
       signal?.throwIfAborted();
-      using reader = new Database(databasePath, {
-        readonly: true,
-        strict: true,
-        safeIntegers: true,
-      });
-      keepStatements(reader);
+      const opened = openReader();
+      reader = opened;
       const nowMs = typeof at === "number" ? at : at();
-      reader.run("BEGIN");
-      reader
-        .query("SELECT generation FROM instance_root WHERE singleton=1")
-        .get();
+      opened.db.run(sql`BEGIN`);
+      first(
+        opened.db,
+        sql`SELECT generation FROM instance_root WHERE singleton=1`,
+      );
       const db = observedQueries(
-        drizzle(reader),
+        opened.db,
         new Map([[KEPT_CHANGES, keptChanges]]),
       );
       const readRows: WorkReadRows = function* <Row>(query: SQL) {
-        const { sql, params } = dialect.sqlToQuery(query);
-        for (const row of reader
-          .query<Row, SQLQueryBindings[]>(sql)
-          .iterate(...(params as SQLQueryBindings[]))) {
+        for (const row of opened.rows<Row>(query)) {
           countLoopRead(1);
           yield row;
         }
@@ -136,7 +128,11 @@ export function viewerRead(
         hostId: string,
         outcome: EndedOutcome,
       ) => readQuery(() => readEndedWork(db, reader, hostId, outcome, nowMs));
-      const { keepSnapshot: _keep, ...feed } = feedOperations(db, keep);
+      const { keepSnapshot: _keep, ...feed } = feedOperations(
+        db,
+        keep,
+        presence.changedHosts,
+      );
       const { resolveEffect: _resolve, ...operator } = operatorOperations(
         mutate,
         db,
@@ -146,7 +142,7 @@ export function viewerRead(
       await turn(true);
       return await run(
         {
-          ...workItemOperations(db, now, readRows),
+          ...workItemOperations(db, now, readRows, presence.serves),
           ...feed,
           ...operator,
           rowRounds,
@@ -158,6 +154,7 @@ export function viewerRead(
       signal?.throwIfAborted();
       throw storageFailure(error);
     } finally {
+      reader?.close();
       leave();
     }
   };

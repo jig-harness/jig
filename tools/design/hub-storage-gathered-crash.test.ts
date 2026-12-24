@@ -2,14 +2,13 @@
 // its log append leaves all of it or none of it, a restart replays it once, and
 // a part that fails inside the decision is rolled back alone.
 import { strict as assert } from "node:assert";
-import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import type {
   RecoveredHubStorage,
   SourceTarget,
 } from "../../packages/hub/src/storage/index.ts";
-import { accepted } from "./hub-storage-fixture.ts";
+import { accepted, databaseAt } from "./hub-storage-fixture.ts";
 import { open, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 import {
   delivery,
@@ -31,19 +30,10 @@ const TABLES = [
   "source_fence",
   "invalidation",
   "work_input",
-  "coverage_gap",
 ];
 function rows(path: string) {
-  using db = new Database(path, { readonly: true });
-  const names = new Set(
-    db
-      .query<{ name: string }, []>(
-        "SELECT name FROM sqlite_master WHERE type='table'",
-      )
-      .all()
-      .map(({ name }) => name),
-  );
-  return TABLES.filter((t) => names.has(t)).map((table) => ({
+  using db = databaseAt(path, { readonly: true });
+  return TABLES.map((table) => ({
     table,
     rows: db
       .query(`SELECT * FROM ${table}`)

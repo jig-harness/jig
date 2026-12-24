@@ -14,7 +14,7 @@
 // twin it lands on carries that anchor as `<a id="...">` where the element
 // with the id begins, so the anchor names the same part in the twin as on
 // the page. Only ids some twin links to are kept, so a twin is not strewn
-// with anchors nothing uses.
+// with anchors nothing uses; the anchors in addresses.txt are kept as well.
 //
 // Twins are written for pages at a directory address (`.../index.html`);
 // the not-found page is not one, and has no twin.
@@ -29,6 +29,7 @@ import remarkStringify from "remark-stringify";
 import { unified } from "unified";
 import { CONTINUE, SKIP, visit } from "unist-util-visit";
 import { cli } from "../../lib/cli.ts";
+import { anchorsIn, listedAddresses } from "./check-addresses.ts";
 import {
   encodedRoute,
   percentDecoded,
@@ -76,9 +77,8 @@ function isChrome(el: Element, parent: Element | Root): boolean {
       classesOf(parent).includes("code")) ||
     (el.properties?.hidden !== undefined && !isChoicePanel(el)) ||
     el.properties?.ariaHidden === "true" ||
-    classes.some((c) => ["tabs", "checks-head"].includes(c)) ||
     // A picture drawn once per theme: the light one stands for both.
-    (el.tagName === "img" && classes.includes("shot-dark"))
+    classes.some((c) => ["tabs", "checks-head", "shot-dark"].includes(c))
   );
 }
 
@@ -585,8 +585,12 @@ export async function htmlToMarkdown(
   return String(file).trim().concat("\n");
 }
 
+/** The live dashboard is a program to use, with nothing in it to read. */
+const DEMO = join(dist, "dashboard/demo");
+
 /** The built pages: `index.html` files, by route. */
 function pageFiles(dir: string): string[] {
+  if (dir === DEMO) return [];
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
     e.isDirectory()
       ? pageFiles(join(dir, e.name))
@@ -609,6 +613,9 @@ async function writeTwins(): Promise<number> {
   );
   const known = new Set(pages.keys());
   const anchors = linkedAnchors(pages, known);
+  // An address the site has answered keeps its anchor in the copy too.
+  for (const [route, ids] of anchorsIn(listedAddresses()))
+    anchors.set(route, new Set([...(anchors.get(route) ?? []), ...ids]));
   for (const [route, html] of pages)
     writeFileSync(
       join(dist, twinRoute(route)),

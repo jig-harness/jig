@@ -32,6 +32,9 @@ import pushSeed from "./migrations/0011_push_seed.sql" with { type: "text" };
 import hostStatusIndex from "./migrations/0012_host_status_index.sql" with {
   type: "text",
 };
+import headChanges from "./migrations/0013_head_changes.sql" with {
+  type: "text",
+};
 
 import {
   BACKUP_APPLICATION_ID,
@@ -55,6 +58,7 @@ export const migrations: readonly string[] = [
   trimmedLineage,
   pushSeed,
   hostStatusIndex,
+  headChanges,
 ];
 
 const ROLLOUT_TABLES = [
@@ -75,6 +79,36 @@ const TRIMMED_LINEAGE_INDEXES = [
   "trimmed_unlinked",
 ] as const;
 
+/** The version whose release can open a database that `withoutHeadChanges`
+ * left. */
+export const BEFORE_HEAD_CHANGES = 12;
+
+function dropHeadChanges(db: Database) {
+  for (const trigger of [
+    "head_change_read",
+    "head_change_gone",
+    "forge_read_stable",
+  ])
+    db.exec(`DROP TRIGGER IF EXISTS ${trigger}`);
+  db.exec("DROP VIEW IF EXISTS forge_head");
+  db.exec("DROP TABLE IF EXISTS head_change");
+  db.exec("DROP INDEX IF EXISTS forge_read");
+}
+
+/** Check that the database has the schema of this version now, and say so. */
+function stampReturned(db: Database, version: number) {
+  assert(schema(db) === expectedSchemas()[version - 1], "Hub schema mismatch");
+  db.exec(`PRAGMA main.user_version = ${version}`);
+}
+
+/** Take the kept changes of each head away again, so that the release before
+ * them opens this database. The stored reads make them, and the recovery log
+ * never held one, so this loses nothing. */
+export function withoutHeadChanges(db: Database): undefined {
+  dropHeadChanges(db);
+  stampReturned(db, BEFORE_HEAD_CHANGES);
+}
+
 /** The version whose release can open a database that `withoutRollouts` left. */
 export const BEFORE_ROLLOUTS = 7;
 
@@ -92,6 +126,7 @@ export function withoutRollouts(db: Database): string | undefined {
     db.query("SELECT 1 FROM push_seed_boundary LIMIT 1").get()
   )
     return "push_seed_boundary";
+  dropHeadChanges(db);
   db.exec("DROP INDEX IF EXISTS host_status_observed");
   db.exec("DROP INDEX IF EXISTS open_work_groups");
   db.exec("DROP INDEX IF EXISTS work_tracker_assignee");
@@ -106,11 +141,7 @@ export function withoutRollouts(db: Database): string | undefined {
   for (const table of ROLLOUT_TABLES) db.exec(`DROP TABLE ${table}`);
   db.exec("DROP TABLE IF EXISTS push_seed_capture");
   db.exec("DROP TABLE IF EXISTS push_seed_boundary");
-  assert(
-    schema(db) === expectedSchemas()[BEFORE_ROLLOUTS - 1],
-    "Hub schema mismatch",
-  );
-  db.exec(`PRAGMA main.user_version = ${BEFORE_ROLLOUTS}`);
+  stampReturned(db, BEFORE_ROLLOUTS);
   return undefined;
 }
 
