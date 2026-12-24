@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseFactory } from "./data/factory.ts";
 import {
@@ -98,17 +98,9 @@ describe("RENAMED_PAGES", () => {
     }
   });
 
-  test("the navigation lists the new page and never the old one", () => {
-    const factory = NAV.find((n) => n.href === "/factory/");
-    const hrefs = factory?.pages?.map((p) => p.href) ?? [];
-    for (const [old, { to }] of Object.entries(RENAMED_PAGES)) {
-      expect(hrefs).toContain(`/factory/${to}/`);
+  test("the navigation never lists an old page", () => {
+    const hrefs = NAV.flatMap((n) => n.pages ?? []).map((p) => p.href);
+    for (const old of Object.keys(RENAMED_PAGES))
       expect(hrefs).not.toContain(`/factory/${old}/`);
-    }
-    for (const href of hrefs.filter((h) => h.startsWith("/factory/")))
-      expect({
-        href,
-        page: existsSync(pageFile(href.replace(/^\/factory\/|\/$/g, ""))),
-      }).toEqual({ href, page: true });
   });
 });

@@ -2,7 +2,7 @@
  * Facts the whole site states, read from the repository at build time so
  * they cannot drift: the plugin's version and its release date.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** The repository root, given by astro.config.ts. */
@@ -45,29 +45,32 @@ export interface NavEntry extends NavLink {
   pages?: readonly NavLink[];
 }
 
+/** Whether the site has a page at an address, so nothing links to one that a
+    change brings later. */
+export function hasPage(href: string): boolean {
+  const page = join(repoRoot, "website/src/pages", href);
+  return (
+    existsSync(`${page.replace(/\/$/, "")}.astro`) ||
+    existsSync(join(page, "index.astro"))
+  );
+}
+
 /**
- * The site's menu: how Jig works, how to adopt it, then the reference behind
- * both. The home page is the logo. An entry joins the menu in the change that
- * brings its page, so no entry leads nowhere. The order once all pages exist:
- * How it works, Dashboard, Models and learning, Security, Adopt, Docs.
+ * The site's menu: how Jig works, its dashboard, how to adopt it, then the
+ * reference behind them. The home page is the logo.
  */
 export const NAV: readonly NavEntry[] = [
   {
     label: "How it works",
     href: "/factory/",
-    /* FACTORY.md's order: the line a work item travels, what a hub adds to
-       it, what comes before it, what it stands on, and the loop around it;
-       then the list of what a team gets. */
     pages: [
       { label: "Overview", href: "/factory/" },
+      { label: "Architecture", href: "/factory/architecture/" },
       { label: "The line", href: "/factory/line/" },
       { label: "With a hub", href: "/factory/unattended/" },
-      { label: "Deciding what to build", href: "/factory/design/" },
-      { label: "What it stands on", href: "/factory/scaffolding/" },
-      { label: "The loop that sharpens it", href: "/factory/learning-loop/" },
-      { label: "What you get", href: "/features/" },
     ],
   },
+  { label: "Dashboard", href: "/dashboard/" },
   {
     label: "Adopt",
     href: "/adopt/",
@@ -96,6 +99,12 @@ export const NAV: readonly NavEntry[] = [
     ],
   },
 ];
+
+/** The menu as a page shows it: the entries whose page the site has. */
+export const shownMenu = (): NavEntry[] =>
+  NAV.filter((n) => hasPage(n.href)).map((n) =>
+    n.pages ? { ...n, pages: n.pages.filter((p) => hasPage(p.href)) } : n,
+  );
 
 /** Where a page stands in the menu: its entry, and the entry's page it is or
     lies below. */

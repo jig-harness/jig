@@ -4,13 +4,15 @@
 
 **From issue to merge.**
 
-Give a coding agent an issue. Jig puts your team's rules, tests and review to
-work on every change. The agent can fix a failed check, or stop and ask you a
-question. You decide when to merge.
+Jig is a toolkit you add to a repository so that AI coding agents, such as
+Claude Code or Codex, can take an issue to a pull request that is ready to
+merge. It brings your team's rules, tests and review to every change. The agent
+fixes what fails, or stops and asks you a question. You decide when to merge.
 
-Jig is the rules a repository's AI coding agents follow, the step-by-step
-procedures they run and the checks their work must pass. As a
-[harness](GLOSSARY.md), it carries each change from pickup to merge. What one session learns, the next one keeps.
+The toolkit is the rules the agents follow, the step-by-step procedures they
+run and the checks their work must pass. Together they are a
+[harness](GLOSSARY.md): it carries each change from pickup to merge, and what
+one session learns, the next one keeps.
 
 Jig Harness, Jig for short, takes its name from the workshop: a jig holds
 the work and guides the tool so every cut comes out the same. Jig does that
@@ -19,10 +21,9 @@ called [gates](GLOSSARY.md#quality-gate), and instructions an agent loads for on
 called [skills](GLOSSARY.md). Every practice is a tool-independent rule
 first, mapped to your tools second. You adopt it one module at a time.
 
-## Two steps
+## How a team runs it
 
-Jig comes in two steps. The first is enough for a team that starts its agents
-by hand.
+A team starts its agents by hand, or lets a server hand out the work.
 
 - **In your session.** You start an agent on your own machine. It follows
   your repository's rules, builds the change and works through review. No
@@ -34,7 +35,7 @@ by hand.
 The [hub](GLOSSARY.md#hub) runs Jig's own development and has no public
 release. The [version you can install](CHANGELOG.md) runs Jig in your session.
 Where a hub runs, and how it hears of a change, are
-[settings of the second step](FACTORY.md#with-a-hub).
+[settings of the hub](FACTORY.md#with-a-hub).
 
 ## Jig as a software factory
 

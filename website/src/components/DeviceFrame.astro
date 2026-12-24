@@ -1,0 +1,102 @@
+---
+// A desktop browser or a phone around what it holds: a picture, or the live
+// dashboard. Drawn in CSS, quiet, in the page's own colors. The slot fills
+// the screen; `label` stands in the desktop's bar, and `bar` is a slot for
+// controls at its right end. The phone has no words of its own.
+interface Props {
+  kind: "desktop" | "phone";
+  /** What the desktop's address field says, for example "Sample data". */
+  label?: string;
+  class?: string;
+}
+const { kind, label, class: cls } = Astro.props;
+---
+
+<div class:list={["device", kind, cls]}>
+  {
+    kind === "desktop" && (
+      <div class="bar">
+        <span class="dots" aria-hidden="true"><i /><i /><i /></span>
+        {label && <span class="address">{label}</span>}
+        <span class="end"><slot name="bar" /></span>
+      </div>
+    )
+  }
+  <div class="screen"><slot /></div>
+</div>
+
+<style>
+  .device {
+    --edge: color-mix(in srgb, var(--muted) 38%, var(--card));
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: var(--card);
+    border: 1px solid var(--edge);
+    box-shadow:
+      0 24px 60px var(--shadow),
+      0 0 0 5px color-mix(in srgb, var(--muted) 8%, transparent);
+  }
+  .desktop {
+    border-radius: 15px;
+    overflow: hidden;
+  }
+  .bar {
+    display: grid;
+    grid-template-columns: 1fr minmax(0, auto) 1fr;
+    align-items: center;
+    gap: 12px;
+    min-height: 38px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--line);
+    background: color-mix(in srgb, var(--raised) 55%, var(--card));
+  }
+  .dots {
+    display: flex;
+    gap: 7px;
+  }
+  .dots i {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--muted) 42%, transparent);
+  }
+  .address {
+    padding: 2px 18px;
+    border-radius: 99px;
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.6;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .end {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .screen {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--bg);
+  }
+  .screen > :global(:is(img, picture, picture img, iframe)) {
+    display: block;
+    width: 100%;
+    border: 0;
+  }
+  .phone {
+    padding: 7px;
+    border-radius: 36px;
+  }
+  .phone .screen {
+    border: 1px solid var(--line);
+    border-radius: 29px;
+  }
+</style>

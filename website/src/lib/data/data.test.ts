@@ -601,37 +601,35 @@ test("the configuration layers and the tracker interface's operations", () => {
 
 describe("the README", () => {
   const r = parseReadme(read("README.md"));
-  const steps =
-    "\n\n## Two steps\n\n- **In your session.** You start it.\n- **With a hub.** A server starts it.\n";
-  const opening = (body: string) => `# Jig Harness\n\n${body}${steps}`;
+  const runs =
+    "\n\n## How a team runs it\n\n- **In your session.** You start it.\n- **With a hub.** A server starts it.\n";
+  const opening = (body: string) => `# Jig Harness\n\n${body}${runs}`;
 
-  test("opens with the headline, what a reader gets, then what Jig is", () => {
+  test("opens with the headline, then what Jig is", () => {
     expect(r.opening.headline).toBe("From issue to merge.");
-    expect(r.opening.deck).toStartWith("Give a coding agent an issue.");
-    expect(r.opening.statement).toMatch(/^Jig is the rules a repository/);
+    expect(r.opening.statement).toStartWith("Jig is a toolkit");
   });
 
   test("refuses a README that opens in another shape", () => {
-    const good = "**Head.**\n\nGive it an issue.\n\nJig is this.";
+    const good = "**Head.**\n\nJig is this.";
     expect(parseReadme(opening(good)).opening.headline).toBe("Head.");
-    expect(() =>
-      parseReadme(opening("Jig is this.\n\n**Head.**\n\nGive it an issue.")),
-    ).toThrow(/bold headline/);
-    expect(() =>
-      parseReadme(opening("**Head.**\n\nJig is this.\n\nMore.")),
-    ).toThrow(/what a reader does/);
+    expect(() => parseReadme(opening("Jig is this.\n\n**Head.**"))).toThrow(
+      /bold headline/,
+    );
     expect(() =>
       parseReadme(opening("**Head.**\n\nGive it an issue.\n\nMore.")),
     ).toThrow(/what Jig is/);
-    expect(() => parseReadme(`# Jig\n\n${good}\n`)).toThrow(/Two steps/);
+    expect(() => parseReadme(`# Jig\n\n${good}\n`)).toThrow(
+      /How a team runs it/,
+    );
   });
 
-  test("tells the two steps, with no roadmap number or configuration key", () => {
-    expect(r.steps.map((s) => s.lead)).toEqual([
+  test("tells the session and the hub, with no roadmap number or configuration key", () => {
+    expect(r.runs.map((s) => s.lead)).toEqual([
       "In your session",
       "With a hub",
     ]);
-    for (const { body } of r.steps) {
+    for (const { body } of r.runs) {
       expect(body, body).not.toMatch(/^\*\*|\bitem \d+\b/);
       expect(body, body).not.toMatch(/`[a-z_]+(\.[a-z_]+)+`/);
     }

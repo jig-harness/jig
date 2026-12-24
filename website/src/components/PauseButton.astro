@@ -1,0 +1,59 @@
+---
+// Pauses and plays every motion on the page (scripts/motion.ts). It shows
+// once the script runs and motion is welcome. Any figure that moves for more
+// than five seconds carries one.
+interface Props {
+  /** Shows the word beside the sign. */
+  text?: boolean;
+  class?: string;
+}
+const { text = false, class: cls } = Astro.props;
+---
+
+<button type="button" class:list={["pause", { round: !text }, cls]} data-motion-switch aria-label="Pause motion" hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path class="to-pause" d="M6 4h4v16H6zM14 4h4v16h-4z" /><path class="to-play" d="M7 3.5v17L20.5 12Z" /></svg>
+  {text && <span class="to-pause">Pause</span>}
+  {text && <span class="to-play">Play</span>}
+</button>
+
+<style>
+  .pause {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-height: var(--tap);
+    padding: 0 6px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font: 650 14px var(--sans);
+    cursor: pointer;
+  }
+  .pause.round {
+    justify-content: center;
+    flex: none;
+    width: var(--tap);
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: 50%;
+    color: var(--ink);
+  }
+  .pause:hover {
+    color: var(--accent);
+  }
+  .pause.round:hover {
+    border-color: var(--accent);
+  }
+  svg {
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
+  }
+  .to-play,
+  :global([data-motion="paused"]) .to-pause {
+    display: none;
+  }
+  :global([data-motion="paused"]) .to-play {
+    display: inline;
+  }
+</style>

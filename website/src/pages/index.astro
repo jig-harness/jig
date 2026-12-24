@@ -1,421 +1,97 @@
 ---
-// Home: one change from issue to merge, the two steps Jig comes in, how far
-// the hub is, and the audit a repository starts with. The headline, the
-// sentences under it, what Jig is and the two steps are README.md's; the
-// example is lib/change.ts's.
+import StepScene from "../components/StepScene.astro";
 import FormerAnchors from "../components/FormerAnchors.astro";
-import HubStatus from "../components/HubStatus.astro";
-import RouteArt from "../components/RouteArt.astro";
-import SkillCommand from "../components/SkillCommand.astro";
 import Relay from "../layouts/Relay.astro";
-import { CHANGE, EXAMPLE } from "../lib/change.ts";
 import { readme } from "../lib/data/index.ts";
 import { plain } from "../lib/data/modules.ts";
 import { mdInline } from "../lib/markdown.ts";
 
-const r = readme();
-const inline = (text: string) => mdInline(text, "README.md");
-const deck = await inline(r.opening.deck);
-const statement = await inline(r.opening.statement);
-/** Where each of README's two steps goes on the site, by its lead. */
-const STEP_LINKS: Record<string, { href: string; text: string }> = {
-  "In your session": { href: "/adopt/", text: "Install Jig" },
-  "With a hub": { href: "/factory/unattended/", text: "What a hub adds" },
-};
-const steps = await Promise.all(
-  r.steps.map(async (s) => {
-    const link = STEP_LINKS[s.lead];
-    if (!link) throw new Error(`README.md: "Two steps" lists "${s.lead}", which the home page has no link for`);
-    return { ...s, html: await inline(s.body), link };
-  }),
-);
-/** What stays with a person, each with the page that says it in full. */
-const LIMITS = [
-  { lead: "The merge", text: "A person merges by default. With a hub, you can ask for the merge in the dashboard once your team turns that on.", href: "/factory/#person" },
-  { lead: "The hard questions", text: "An agent that cannot settle a question stops and asks, with its options and what it recommends.", href: "/skills/decide/" },
-  { lead: "Your rules", text: "A lesson from a session becomes a proposed change. A person approves it before any agent follows it.", href: "/factory/learning-loop/" },
-];
+const { opening } = readme();
+const words = opening.headline.split(" ");
+const last = words.pop();
+const statement = await mdInline(opening.statement, "README.md");
 ---
 
-<Relay title="Jig" description={plain(r.opening.deck)}>
-  <section class="hero wrap">
-    <div class="hero-text">
-      <h1 class="display">{r.opening.headline}</h1>
-      <p class="deck" set:html={deck} />
-      <p class="actions">
-        <a class="btn" href={`#${CHANGE[0]?.id}`}>Follow one change</a>
-        <a class="second" href="#audit">Start with an audit</a>
-      </p>
-    </div>
-    <RouteArt />
-  </section>
-
-  <section class="wrap band" aria-labelledby="change-head">
-    <FormerAnchors ids={["problems", "problems-h", "run", "run-h"]} />
-    <h2 id="change-head">One change from issue to merge</h2>
-    <p class="lead">An invented example, {EXAMPLE.ref}: a team wants to export its contacts. Each step leaves a record the next one reads.</p>
-    <ol class="change">
-      {
-        CHANGE.map((s, i) => (
-          <li id={s.id} data-tone={s.tone}>
-            <p class="step-name"><span class="n">{i + 1}</span>{s.name}</p>
-            <h3>{s.title}</h3>
-            <p>{s.text}</p>
-            <div class="evidence">
-              <p class="record">{s.record}</p>
-              {s.evidence.code && <p class="raw"><code>{s.evidence.code}</code></p>}
-              {s.evidence.cells && <ul class="cells" aria-label="The cells of the row">{s.evidence.cells.map((c) => <li>{c}</li>)}</ul>}
-              {s.evidence.says && <p>{s.evidence.says}</p>}
-            </div>
-          </li>
-        ))
-      }
-    </ol>
-    <p class="more"><a href="/factory/line/">Every station of the line, and who runs it</a></p>
-  </section>
-
-  <section class="wrap band" aria-labelledby="steps-head">
-    <FormerAnchors ids={["factory", "factory-h", "dashboard", "dash-h"]} />
-    <h2 id="steps-head">Two steps</h2>
-    <p class="lead">The first is enough for a team that starts its agents by hand.</p>
-    <div class="steps">
-      {
-        steps.map((s, i) => (
-          <article>
-            <h3><span class="n">{i + 1}</span>{s.lead}</h3>
-            <p set:html={s.html} />
-            <p class="go"><a href={s.link.href}>{s.link.text}</a></p>
-          </article>
-        ))
-      }
-    </div>
-    <HubStatus />
-    <p class="more"><a href="/factory/">See how it works, from the first idea to the merge</a></p>
-  </section>
-
-  <section class="wrap band audit" id="audit" aria-labelledby="audit-head">
-    <div>
-      <FormerAnchors ids={["day-one"]} />
-      <h2 id="audit-head">Start with an audit</h2>
-      <p class="lead">The audit reads your repository and scores it, practice by practice. You get one report: where you stand, and what to do first. It writes one record there and changes nothing else in it.</p>
-      <p class="more"><a href="/adopt/">Install Jig and run your first audit</a></p>
-    </div>
-    <div class="audit-cmd">
-      <p class="label">In your repository, once Jig is installed</p>
-      <SkillCommand name="audit" />
+<Relay title="Jig" description={plain(opening.statement)}>
+  <section class="hero">
+    <div class="wrap stage">
+      <div class="text">
+        <p class="eyebrow open"><span class="signal"></span>For teams that use coding agents</p>
+        <h1 class="display">{words.join(" ")} <em>{last}</em></h1>
+        <p class="lede" set:html={statement} />
+        <div class="actions">
+          <a class="btn" href="/adopt/">Install Jig</a>
+          <a class="go" href="/factory/">See how it works</a>
+        </div>
+      </div>
+      <StepScene />
     </div>
   </section>
-
-  <section class="wrap band" aria-labelledby="limits-head">
-    <FormerAnchors ids={["limits"]} />
-    <h2 id="limits-head">What stays with you</h2>
-    <ul class="limits">
-      {
-        LIMITS.map((l) => (
-          <li>
-            <h3><a href={l.href}>{l.lead}</a></h3>
-            <p>{l.text}</p>
-          </li>
-        ))
-      }
-    </ul>
-    <div class="what">
-      <FormerAnchors ids={["map", "map-h", "ways-h", "close-h"]} />
-      <p set:html={statement} />
-      <p class="more"><a href="/features/">What you get</a> <a href="/modules/">The modules behind it</a> <a href="/adopt/#ways">Ways to use Jig</a> <a href="/docs/">All documents</a></p>
-    </div>
-  </section>
+  <section class="band wrap" id="audit"><FormerAnchors ids={["close-h","dash-h","dashboard","day-one","factory","factory-h","limits","map","map-h","problems","problems-h","run","run-h","ways-h"]} /></section>
 </Relay>
 
 <style>
   .hero {
+    overflow: hidden;
+    border-bottom: 1px solid var(--line);
+    background: radial-gradient(ellipse at 75% 46%, color-mix(in srgb, var(--raised) 85%, transparent), transparent 63%);
+  }
+  .stage {
     display: grid;
-    grid-template-columns: minmax(0, 42fr) minmax(0, 58fr);
+    grid-template-columns: 42% 58%;
     align-items: center;
-    gap: clamp(16px, 3vw, 48px);
-    padding-block: clamp(32px, 5vw, 72px);
+    min-height: clamp(580px, 47vw, 714px);
+    padding-block: 44px;
   }
-  /* Larger than the site's other headings, whose size .display sets. */
-  .hero h1.display {
-    font-size: clamp(46px, 6.4vw, 92px);
-    line-height: 1.03;
-    margin: 0 0 24px;
-    text-wrap: balance;
+  .text {
+    position: relative;
+    z-index: 1;
   }
-  .deck {
+  .open {
+    display: flex;
+    align-items: center;
+    gap: 12px;
     margin: 0;
-    max-width: 45ch;
-    font-size: clamp(17px, 1.3vw, 19px);
-    line-height: 1.6;
-    color: var(--muted);
-    text-wrap: pretty;
+    letter-spacing: 0.06em;
+  }
+  .signal {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    background: var(--accent);
+    box-shadow: 0 0 12px var(--accent);
+  }
+  .hero h1.display {
+    margin: 24px 0;
+    font-size: clamp(62px, 6.65vw, 96px);
+    font-weight: 640;
+    line-height: 1.04;
+    letter-spacing: -0.061em;
+  }
+  .hero .lede {
+    max-width: 46ch;
   }
   .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px 26px;
-    margin: 30px 0 0;
+    margin-top: 32px;
   }
-  .btn {
-    display: inline-flex;
-    align-items: center;
-    min-height: 48px;
-    padding: 0 20px;
-    border-radius: var(--r);
-    background: var(--accent);
-    color: var(--on-accent);
-    font-weight: 700;
-    text-decoration: none;
-  }
-  .btn:hover {
-    background: var(--accent-hover);
-    color: var(--on-accent);
-  }
-  .second {
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--tap);
-    font-weight: 650;
-  }
-  .band {
-    padding-block: clamp(40px, 5vw, 72px);
-    border-top: 1px solid var(--line);
-  }
-  h2 {
-    font-size: clamp(30px, 3.2vw, 44px);
-    font-weight: 650;
-    letter-spacing: -0.035em;
-    word-spacing: 0.04em;
-    line-height: 1.12;
-    margin: 0 0 12px;
-  }
-  h3 {
-    margin: 0 0 8px;
-    font-size: 20px;
-    font-weight: 650;
-    letter-spacing: -0.01em;
-    line-height: 1.3;
-  }
-  .lead {
-    margin: 0;
-    max-width: 62ch;
-    font-size: 18px;
-    line-height: 1.55;
-    color: var(--muted);
-    text-wrap: pretty;
-  }
-  .more {
-    margin: 22px 0 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 26px;
-    font-weight: 600;
-  }
-  .more a,
-  .go a {
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--tap);
-  }
-  .change,
-  .limits {
-    list-style: none;
-    margin: 30px 0 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 18px;
-  }
-  .change > li {
-    --tone: var(--accent);
-    display: flex;
-    flex-direction: column;
-    padding: 20px 22px 22px;
-    border: 1px solid var(--line);
-    border-radius: var(--r-card);
-    background: var(--card);
-    scroll-margin-top: var(--sticky-top);
-  }
-  .change > li[data-tone="amber"] {
-    --tone: var(--amber);
-  }
-  .change > li[data-tone="blue"] {
-    --tone: var(--blue);
-  }
-  .change > li:target {
-    border-color: var(--tone);
-    box-shadow: 0 0 0 1px var(--tone);
-  }
-  .change p {
-    margin: 0;
-    font-size: 16px;
-    line-height: 1.55;
-    text-wrap: pretty;
-  }
-  .change .step-name {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    margin-bottom: 14px;
-    font-size: 14px;
-    font-weight: 700;
-    color: var(--tone);
-  }
-  .n {
-    display: inline-grid;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    flex: none;
-    border: 1px solid currentColor;
-    border-radius: 50%;
-    font-size: 13px;
-    font-weight: 700;
-    letter-spacing: 0;
-  }
-  .evidence {
-    margin-top: auto;
-    padding-top: 18px;
-  }
-  .evidence > * {
-    border-left: 2px solid var(--tone);
-    background: var(--sunk);
-  }
-  .evidence .record {
-    padding: 11px 14px 4px;
-    border-radius: 0 var(--r) 0 0;
-    font-size: 13px;
-    font-weight: 650;
-    color: var(--tone);
-  }
-  .evidence > :last-child {
-    padding: 0 14px 12px;
-    border-radius: 0 0 var(--r) 0;
-    font-size: 15px;
-  }
-  .evidence .raw code {
-    padding: 0;
-    border: 0;
-    background: none;
-    font-size: 15px;
-  }
-  .cells {
-    list-style: none;
-    margin: 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .cells li {
-    padding: 3px 10px;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-tag);
-    background: var(--bg);
-    font-family: var(--mono);
-    font-size: 14px;
-  }
-  .steps {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px;
-    margin: 30px 0 22px;
-  }
-  .steps article {
-    display: flex;
-    flex-direction: column;
-    padding: 24px 26px 16px;
-    border: 1px solid var(--line);
-    border-radius: var(--r-panel);
-    background: var(--card);
-  }
-  .steps h3 {
-    display: flex;
-    align-items: center;
-    gap: 11px;
-    font-size: 23px;
-  }
-  .steps .n {
-    color: var(--accent);
-  }
-  .steps p {
-    margin: 0;
-    max-width: 56ch;
-    line-height: 1.6;
-  }
-  .steps .go {
-    margin-top: auto;
-    padding-top: 10px;
-    font-weight: 600;
-  }
-  .audit {
-    display: grid;
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-    gap: 24px clamp(24px, 5vw, 72px);
-    align-items: center;
-    scroll-margin-top: var(--sticky-top);
-  }
-  .audit-cmd {
-    padding: 20px 22px;
-    border: 1px solid var(--line);
-    border-radius: var(--r-panel);
-    background: var(--card);
-  }
-  .audit-cmd .label {
-    margin: 0 0 12px;
-  }
-  .limits > li {
-    padding-top: 16px;
-    border-top: 2px solid var(--line-strong);
-  }
-  .limits p {
-    margin: 0;
-    line-height: 1.55;
-    color: var(--muted);
-  }
-  .what {
-    margin-top: 40px;
-    max-width: 78ch;
-    font-size: 17px;
-    line-height: 1.6;
-  }
-  .what p:first-child {
-    margin: 0;
-  }
-  .what .more {
-    margin-top: 10px;
-  }
-  /* Paper drops the button's fill, and its light text with it. */
-  @media print {
-    .btn {
-      border: 1px solid var(--accent);
-      background: none;
-      color: var(--accent);
+  @media (width <= 1050px) {
+    .stage {
+      grid-template-columns: 45% 55%;
     }
   }
-  @media (max-width: 1000px) {
-    .change,
-    .limits {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-  @media (max-width: 860px) {
-    .hero,
-    .steps,
-    .audit {
+  @media (width <= 860px) {
+    .stage {
       grid-template-columns: minmax(0, 1fr);
+      gap: 26px;
+      padding-block: 40px 32px;
     }
-  }
-  @media (max-width: 620px) {
-    .change,
-    .limits {
-      grid-template-columns: minmax(0, 1fr);
+    .hero h1.display {
+      margin: 18px 0;
+      font-size: clamp(51px, 14vw, 76px);
     }
-    .change > li {
-      padding: 18px 18px 20px;
-    }
-    .steps article {
-      padding: 20px 18px 12px;
+    .actions {
+      margin-top: 22px;
     }
   }
 </style>

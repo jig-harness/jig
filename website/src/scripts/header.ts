@@ -12,39 +12,25 @@ import {
   searchStatus,
 } from "../lib/search.ts";
 
-// ---------- theme: the system's until the reader picks light or dark ----------
+// ---------- theme: dark until the reader picks light ----------
 type Theme = "light" | "dark";
-const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
-
-/** The reader's pick, which the page's head script restores from storage
- *  before it paints; without one the system decides. */
-const restored = document.documentElement.dataset.theme;
-let chosenTheme: Theme | undefined =
-  restored === "light" || restored === "dark" ? restored : undefined;
-
-function themeInEffect(): Theme {
-  return chosenTheme ?? (systemDark.matches ? "dark" : "light");
-}
+/** The layout sets `data-theme`, and its head script restores a pick of light
+ *  before the page paints. */
+const theme = (): Theme =>
+  document.documentElement.dataset.theme === "light" ? "light" : "dark";
 
 /** The switch's icon follows the theme in CSS; its name is set here. */
 function labelThemeSwitch(): void {
-  const theme = themeInEffect();
-  const other = theme === "light" ? "dark" : "light";
-  for (const button of document.querySelectorAll<HTMLButtonElement>(
-    "[data-theme-switch]",
-  )) {
-    button.setAttribute(
-      "aria-label",
-      `Theme: ${theme}${chosenTheme ? "" : " (your system's)"}. Switch to ${other}`,
-    );
-  }
+  const now = theme();
+  const other = now === "light" ? "dark" : "light";
+  for (const button of document.querySelectorAll("[data-theme-switch]"))
+    button.setAttribute("aria-label", `Theme: ${now}. Switch to ${other}`);
 }
 
-function chooseTheme(theme: Theme): void {
-  chosenTheme = theme;
-  document.documentElement.dataset.theme = theme;
+function chooseTheme(to: Theme): void {
+  document.documentElement.dataset.theme = to;
   try {
-    localStorage.setItem("jig-theme", theme);
+    localStorage.setItem("jig-theme", to);
   } catch {
     // Storage refused (private mode): the choice holds for this page only.
   }
@@ -52,12 +38,10 @@ function chooseTheme(theme: Theme): void {
 }
 
 labelThemeSwitch();
-systemDark.addEventListener("change", labelThemeSwitch);
 document.addEventListener("click", (event) => {
-  const target = event.target;
-  if (!(target instanceof Element)) return;
-  if (target.closest("[data-theme-switch]"))
-    chooseTheme(themeInEffect() === "light" ? "dark" : "light");
+  const { target } = event;
+  if (target instanceof Element && target.closest("[data-theme-switch]"))
+    chooseTheme(theme() === "light" ? "dark" : "light");
 });
 
 // ---------- the section bar shows its current page ----------

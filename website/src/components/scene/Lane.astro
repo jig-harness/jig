@@ -1,0 +1,157 @@
+---
+// One change on its lane: its name, its road, and what state it is in, in
+// words and with a sign. With `pick` the whole lane is one button that shows
+// the part of that name in its figure (scripts/pick.ts). The slot lies over the road, for marks
+// a page places on it (the stops are in lib/scene.ts).
+import type { LaneState, Tone } from "../../lib/scene.ts";
+import LaneRoad from "./LaneRoad.astro";
+
+interface Props {
+  name: string;
+  state: LaneState;
+  /** What the state means, in two or three words: "Ready to merge". */
+  status: string;
+  /** A short line over the name. */
+  note?: string;
+  pick?: string;
+  tone?: Tone;
+  delay?: number;
+}
+const { name, state, status, note, pick, delay = 0 } = Astro.props;
+const TONE: Record<LaneState, Tone> = { ready: "accent", question: "amber", repair: "blue", moving: "blue" };
+const SIGN: Record<LaneState, string> = { ready: "✓", question: "?", repair: "↻", moving: "→" };
+const tone = Astro.props.tone ?? TONE[state];
+const control = pick ? ({ type: "button", "data-pick": pick, disabled: true } as const) : {};
+const Tag = pick ? "button" : "span";
+---
+
+<div class:list={["lane", tone]} style={`--delay:${delay}s`}>
+  <Tag class="issue" {...control}>{note && <small>{note}</small>}{name}</Tag>
+  <div class="track"><LaneRoad state={state} tone={tone} delay={delay} /><slot /></div>
+  <span class="status"><i aria-hidden="true">{SIGN[state]}</i>{status}</span>
+</div>
+
+<style>
+  .lane {
+    --lane: var(--accent);
+    position: relative;
+    display: grid;
+    grid-template-columns: 25% minmax(0, 1fr) 25%;
+    align-items: center;
+    gap: 3%;
+    height: 102px;
+    padding-inline: 3%;
+    border: 1px solid transparent;
+    border-radius: 14px;
+  }
+  .lane.amber {
+    --lane: var(--amber);
+  }
+  .lane.blue {
+    --lane: var(--blue);
+  }
+  .lane.red {
+    --lane: var(--red);
+  }
+  .lane:has(button.issue:enabled:hover),
+  .lane:has([aria-pressed="true"]) {
+    background: color-mix(in srgb, var(--lane) 6%, var(--bg));
+    border-color: color-mix(in srgb, var(--lane) 30%, transparent);
+  }
+  .lane:has([aria-pressed="true"])::before {
+    content: "";
+    position: absolute;
+    left: -2px;
+    width: 4px;
+    height: 46%;
+    border-radius: 8px;
+    background: var(--lane);
+  }
+  .issue {
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: clamp(16px, 1.42vw, 21px);
+    font-weight: 670;
+    letter-spacing: -0.03em;
+    line-height: 1.25;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: left;
+  }
+  button.issue:enabled {
+    cursor: pointer;
+  }
+  button.issue::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: 14px;
+  }
+  button.issue:focus-visible {
+    outline: none;
+  }
+  button.issue:focus-visible::after {
+    outline: 2px solid var(--focus);
+  }
+  .issue small {
+    display: block;
+    color: var(--lane);
+    font: 13px/1.6 var(--mono);
+    letter-spacing: 0;
+  }
+  .track {
+    position: relative;
+  }
+  .status {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--lane);
+    font-size: clamp(14px, 1.16vw, 17px);
+    font-weight: 720;
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+    animation: appear 0.5s calc(1.3s + var(--delay)) both;
+  }
+  .status i {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border: 1.5px solid;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--lane) 9%, transparent);
+    font: 600 19px/1 var(--mono);
+  }
+  @media (max-width: 980px) {
+    .lane {
+      grid-template-columns: 26% minmax(0, 1fr) 27%;
+      gap: 2%;
+      padding-inline: 2%;
+    }
+  }
+  @media (max-width: 700px) {
+    .lane {
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 6px 10px;
+      height: auto;
+      padding: 12px;
+    }
+    .track {
+      grid-area: 2 / 1 / 3 / 3;
+      justify-self: center;
+      width: 100%;
+      max-width: 380px;
+    }
+    .status {
+      grid-area: 1 / 2;
+      font-size: 13px;
+    }
+    .status i {
+      display: none;
+    }
+  }
+</style>
