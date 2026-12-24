@@ -17,12 +17,13 @@ function changeBy(
   const [newest, previous] = storedFacts(tx, fact, "newest-two");
   if (!newest) return undefined;
   const digest = checkDigest(newest);
+  // What the report before said has already been counted, or withdrew the day.
+  if (previous && checkDigest(previous) === digest) return undefined;
   const [trimmed] = trimmedFacts(tx, fact);
   if (trimmed)
     return trimmed.digest === digest
       ? undefined
       : { atMs: trimmed.countedAtMs, boundary: trimmed.boundary };
-  if (previous && checkDigest(previous) === digest) return undefined;
   const [first = newest] = storedFacts(tx, fact, "oldest");
   return {
     ...changeOf(boundaries, first),

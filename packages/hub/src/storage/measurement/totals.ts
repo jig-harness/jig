@@ -239,7 +239,7 @@ export function dayTotals(
 }
 
 /** The kinds whose facts add the same to a day whatever else is stored. */
-export const ALONE: ReadonlySet<MeasuredKind> = new Set([
+const ALONE: ReadonlySet<MeasuredKind> = new Set([
   "check",
   "review",
   "finding",
