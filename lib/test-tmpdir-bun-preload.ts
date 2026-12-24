@@ -44,8 +44,9 @@
 // state directory; the fixture registry the preload keeps there is exempt.
 import { afterAll, afterEach } from "bun:test";
 import { mkdirSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import {
+  formatRealStateDirs,
   homeOf,
   JIG_DEFAULT_LEDGER_PATH_ENV,
   JIG_DEFAULT_LEDGER_PATH_HOME_ENV,
@@ -56,6 +57,7 @@ import {
   guardLogReader,
   guardRealStatePath,
   machineStateDir,
+  parseRealStateDirs,
 } from "../plugin/shared/jig-home.ts";
 import { setChildEnv } from "./test-fixture-tracking.ts";
 import { reapAbandonedTestTmpdirs, scopeTestTmpdir } from "./test-tmpdir.ts";
@@ -170,11 +172,10 @@ const scope = scopeTestTmpdir({
         chosenLedger === undefined ? realHome : undefined,
       [JIG_TEST_STATE_GUARD_ENV]: guardLog,
       // A nested run given another home still watches its parents' real state.
-      [JIG_TEST_STATE_REAL_DIR_ENV]: [
-        ...new Set([realStateDir, ...(inheritedReal?.split(delimiter) ?? [])]),
-      ]
-        .filter(Boolean)
-        .join(delimiter),
+      [JIG_TEST_STATE_REAL_DIR_ENV]: formatRealStateDirs([
+        realStateDir,
+        ...parseRealStateDirs(inheritedReal),
+      ]),
     };
     for (const [name, value] of Object.entries(scoped))
       if (value !== undefined) setScopedEnv(name, value);

@@ -34,7 +34,6 @@ import {
 import { homedir } from "node:os";
 import {
   basename,
-  delimiter,
   dirname,
   isAbsolute,
   join,
@@ -219,6 +218,35 @@ function physical(path: string): string {
   }
 }
 
+/**
+ * The value of {@link JIG_TEST_STATE_REAL_DIR_ENV} naming `dirs`: a JSON array,
+ * so a directory name holding the platform's path delimiter stays whole.
+ */
+export function formatRealStateDirs(dirs: readonly string[]): string {
+  return JSON.stringify([...new Set(dirs.filter((dir) => dir !== ""))]);
+}
+
+/**
+ * The real state directories a {@link JIG_TEST_STATE_REAL_DIR_ENV} value
+ * names: a JSON array of paths, or else the value itself as one path.
+ */
+export function parseRealStateDirs(value: string | undefined): string[] {
+  const text = value?.trim() ?? "";
+  if (text.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (
+        Array.isArray(parsed) &&
+        parsed.every((dir) => typeof dir === "string")
+      )
+        return parsed.filter((dir) => dir !== "");
+    } catch {
+      // Not an array: a directory whose name starts with a bracket.
+    }
+  }
+  return text === "" ? [] : [text];
+}
+
 /** Where `path` lies under the real state directory, as spelled or through links; null when outside. */
 function realStateEntry(real: string, path: string): string | null {
   return (
@@ -238,16 +266,18 @@ function realStateEntry(real: string, path: string): string | null {
 export function guardRealStatePath(path: string, env: Env = process.env): void {
   const log = trimmed(env[JIG_TEST_STATE_GUARD_ENV]);
   if (log === undefined) return;
-  const reals = (
-    trimmed(env[JIG_TEST_STATE_REAL_DIR_ENV]) ?? realStateDir(env)
-  ).split(delimiter);
-  const rel = reals
-    .filter((real) => real !== "")
-    .map((real) => realStateEntry(real, path))
-    .find((entry) => entry !== null);
-  if (rel === undefined || rel === null) return;
-  const first = rel.split(sep)[0] ?? "";
-  if (first.startsWith("test-fixtures")) return;
+  const reals = parseRealStateDirs(
+    trimmed(env[JIG_TEST_STATE_REAL_DIR_ENV]) ?? realStateDir(env),
+  );
+  // Each root judges the fixture exemption for itself: a path exempt under
+  // one root may still be an ordinary store under another.
+  const forbidden = reals.some((real) => {
+    const rel = realStateEntry(real, path);
+    return (
+      rel !== null && !(rel.split(sep)[0] ?? "").startsWith("test-fixtures")
+    );
+  });
+  if (!forbidden) return;
   // Recorded as spelled, made absolute but not normalized, so a run that
   // reads it again judges a `link/..` where the filesystem took it.
   const error = new StateGuardError(

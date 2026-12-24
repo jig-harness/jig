@@ -13,13 +13,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import {
   defaultLedgerPath,
   ledgerReport,
   recordCall,
 } from "../plugin/shared/outbound/ledger.ts";
 import {
+  formatRealStateDirs,
   guardLogReader,
   guardRealStatePath,
   homeOf,
@@ -319,6 +320,38 @@ test.skipIf(process.platform === "win32")(
     expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(2);
   },
 );
+
+test("the guard watches a real state directory whose name holds the path delimiter", () => {
+  const dir = mkdtempSync(join(outerScope.root, "guard-delimiter."));
+  const real = join(dir, `home${delimiter}dev`, ".local", "state", "jig");
+  const other = join(dir, "nested", ".local", "state", "jig");
+  const env = {
+    JIG_TEST_STATE_GUARD: join(dir, "guard.log"),
+    JIG_TEST_STATE_REAL_DIR: formatRealStateDirs([other, real]),
+  };
+  expect(() =>
+    guardRealStatePath(join(real, "tracker", "budget.sqlite"), env),
+  ).toThrow("real state directory");
+  expect(() =>
+    guardRealStatePath(join(dir, "home", "budget.sqlite"), env),
+  ).not.toThrow();
+});
+
+test("the fixture exemption under one watched directory does not exempt a store another forbids", () => {
+  const dir = mkdtempSync(join(outerScope.root, "guard-exempt."));
+  const parent = join(dir, "real");
+  const nested = join(parent, "nested-home", ".local", "state", "jig");
+  const env = {
+    JIG_TEST_STATE_GUARD: join(dir, "guard.log"),
+    JIG_TEST_STATE_REAL_DIR: formatRealStateDirs([nested, parent]),
+  };
+  expect(() =>
+    guardRealStatePath(join(nested, "test-fixtures-extra", "db"), env),
+  ).toThrow("real state directory");
+  expect(() =>
+    guardRealStatePath(join(parent, "test-fixtures-extra", "db"), env),
+  ).not.toThrow();
+});
 
 test("an explicit Orca tabs or facet cache directory inside the real state directory is guarded", () => {
   const dir = mkdtempSync(join(outerScope.root, "guard-override."));
