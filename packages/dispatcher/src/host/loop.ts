@@ -213,9 +213,8 @@ export async function runHost(
       }
   }
 
-  /** Take back a claim that an earlier process left without an agent, or whose
-   * agent refused the work. Only while the Hub still counts the attempt as this
-   * host's: until it is released or lapses, no other attempt may take the issue.
+  /** Take back a claim that an earlier process left without a live agent.
+   * Until this host's lease is released or lapses, no other attempt may take it.
    * The lease of the earlier process is fenced and cannot be renewed, so the
    * Hub's answer to a renewal is what says so, and not the grant's first end. */
   async function giveBack(
@@ -223,7 +222,7 @@ export async function runHost(
   ) {
     const { grant, claim } = held;
     const linear = ports.linear;
-    if (!claim || !linear) return;
+    if (!claim || !linear || ending.aborted) return;
     let last: Renewal | undefined;
     const holds = async () => {
       last = await untilAnswered(() => hub.renew(grant), ending).catch(
@@ -233,31 +232,49 @@ export async function runHost(
     };
     const live = () => last !== undefined && stillOurs(last, clock.now());
     if (!(await holds())) return;
-    const isRefused = held.phase === "launched" && held.refused;
-    await linear.undoClaim(
-      grant,
-      claim,
-      ending,
-      isRefused ? holds : undefined,
-      isRefused ? live : undefined,
-    );
+    const workerEnd =
+      held.phase === "launched" && (held.refused ? "refusal" : "shutdown");
+    const afterLaunch = workerEnd || undefined;
+    return await linear.undoClaim(grant, claim, ending, {
+      holds,
+      live,
+      afterLaunch,
+    });
   }
 
   /** Finish what an earlier process left of an attempt, and say how its lease
-   * ends. Undefined when this process is cut short during a refusal, which then
-   * stays in the slot for the next one. */
+   * ends. An interrupted or unproved end stays available for recovery. */
   async function settle(
     held: EndingAttempt,
-  ): Promise<ReleaseReason | undefined> {
+  ): Promise<ReleaseReason | "worker-exit-pending" | undefined> {
     const refused = held.phase === "launched" ? held.refused : undefined;
     if (refused) runners.learnSaved(refused);
-    if (held.phase !== "ending") await giveBack(held);
+    if (held.phase !== "ending") {
+      const undone = await giveBack(held);
+      if (ending.aborted) return undefined;
+      if (undone === "worker-exit-pending") return undone;
+    }
     if (!refused) return reasonOf(held);
     const isTold =
       !releaseRefusal(held.offer, refused) &&
       (await ports.refused?.(held, refused, ending));
     if (ending.aborted) return undefined;
     return isTold ? "completed" : reasonOf(held);
+  }
+
+  /** Keep the slot while a stopped worker's exit is still unproved. Each
+   * pass checks the old lease before writing anything back to Linear. */
+  async function waitForWorkerExit(slot: Slot, held: EndingAttempt) {
+    for (;;) {
+      await pause(RETRY_MS, ending);
+      if (ending.aborted) return;
+      await ports.ledger?.recover();
+      const reason = await settle(held);
+      if (reason === "worker-exit-pending") continue;
+      if (reason)
+        await attempts.release(slot, held.offer, held.grant, reason, false);
+      return;
+    }
   }
 
   let owning: Promise<void> | undefined;
@@ -291,7 +308,14 @@ export async function runHost(
       if (resume) resumePublication(slot, held, resume);
       else {
         const reason = await settle(held);
-        if (reason)
+        if (reason === "worker-exit-pending") {
+          log("claim-waiting-for-exit", { workId, attempt });
+          const leave = seats.hold();
+          void keepTrack({
+            renewNow: () => undefined,
+            ended: waitForWorkerExit(slot, held).finally(leave),
+          });
+        } else if (reason)
           await attempts.release(slot, held.offer, held.grant, reason, false);
       }
     }
