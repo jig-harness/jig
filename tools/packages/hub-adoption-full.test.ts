@@ -89,3 +89,30 @@ test("a burst of blocked pulls is told over several looks, never more than the l
   expect(counts).toEqual([100, 100, 50, 0]);
   expect(new Set(told).size).toBe(due.length);
 });
+
+test("a look that fails before it blocks any pull forgets none told before", async () => {
+  let failing = false;
+  const { told, look } = fullLook(
+    (repositoryId) => {
+      if (repositoryId !== OTHER.repositoryId) return [4, 5];
+      if (failing) throw new Error("the read failed");
+      return [6];
+    },
+    [
+      { ...OTHER, takeOverAuthors: AUTHORS },
+      { ...REPOSITORY, takeOverAuthors: AUTHORS },
+    ],
+  );
+  await look();
+  const blocked = [
+    `pull:${FORGE}:${OTHER.repositoryId}:6 repair-full`,
+    `${workOf(4)} repair-full`,
+    `${workOf(5)} repair-full`,
+  ];
+  expect(told).toEqual(blocked);
+  failing = true;
+  await expect(look()).rejects.toThrow("the read failed");
+  failing = false;
+  await look();
+  expect(told).toEqual(blocked);
+});

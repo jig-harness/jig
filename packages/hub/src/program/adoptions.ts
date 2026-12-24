@@ -178,6 +178,8 @@ export function createAdoptions({
     blocked: readonly string[],
     whole: boolean,
   ) {
+    // A look cut short before it blocked any pull learned nothing to forget.
+    if (!whole && !blocked.length) return;
     // Those adopted in this look may hold the places that stopped it.
     const after = blocked.length
       ? repositories.flatMap(({ repositoryId }) =>
