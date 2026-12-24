@@ -503,14 +503,14 @@ export function startAdoptions(options: AdoptionOptions): AsyncDisposable {
         if (decisions === seen && dueAtMs > clock.wallMs()) return false;
         seen = decisions;
         dueAtMs = clock.wallMs() + AGAIN_MS;
+        let recorded = false;
         try {
-          const recorded = await look(signal);
-          // An empty list ends earlier eligibility, so it is recorded first.
-          return recorded && !hasAuthors;
+          recorded = await look(signal);
         } catch {
           onDefect();
-          return false;
         }
+        // An empty list ends earlier eligibility, so it is recorded first.
+        return recorded && !hasAuthors;
       });
       if (pass) return;
       await clock.sleep(LOOK_MS, signal);

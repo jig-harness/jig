@@ -410,6 +410,10 @@ function runningPlace(db: Queries, workId: string): RepairPlace | undefined {
     : undefined;
 }
 
+/** The follow-up of an adopted merge is not a repair. */
+const adoptedMerge = (db: Queries, ref: SourceItemRef) =>
+  takeoverOf(db, ref)?.actor === CONFIGURED_MERGE_ACTOR;
+
 function repairPlaces(
   db: Queries,
   forgeId: string,
@@ -428,18 +432,12 @@ function repairPlaces(
     .flatMap(({ number }) => {
       const workId = `pull:${forgeId}:${repositoryId}:${number}`;
       const item = pullItem(Number(number));
-      // The follow-up of an adopted merge is not a repair.
-      if (takeoverOf(db, { partition, item })?.actor === CONFIGURED_MERGE_ACTOR)
-        return [];
+      if (adoptedMerge(db, { partition, item })) return [];
       const running = runningPlace(db, workId);
       const state = running
         ? undefined
         : roundState(db, workId, nowMs, { served });
-      observe?.(
-        workId,
-        { partition, item },
-        state?.waitToRecord ?? null,
-      );
+      observe?.(workId, { partition, item }, state?.waitToRecord ?? null);
       const place = running ?? state?.place;
       return place ? [{ workId, place }] : [];
     });
@@ -558,7 +556,10 @@ export function takeOverOperations(
         if (taken) {
           if (taken.actor !== CONFIGURED_MERGE_ACTOR) return false;
         } else if (
-          first(read, sql`SELECT 1 FROM effect AS e WHERE ${opensPull(read, workId)}`)
+          first(
+            read,
+            sql`SELECT 1 FROM effect AS e WHERE ${opensPull(read, workId)}`,
+          )
         )
           return false;
         const ref = { partition, target };
