@@ -26,6 +26,7 @@ const PAGES: Readonly<Record<string, number>> = {
   "/factory/unattended/": 2,
   "/factory/architecture/": 3,
   "/adopt/": 3,
+  "/models-and-learning/": 4,
 };
 const WINDOWS = [
   { name: "laptop", width: 1440, height: 790 },
@@ -33,7 +34,7 @@ const WINDOWS = [
   { name: "phone", width: 390, height: 700 },
 ] as const;
 type Window = (typeof WINDOWS)[number];
-const FIGURES = "[data-picks], [data-steps], [data-next]";
+const FIGURES = "[data-picks], [data-steps], [data-next], [data-choice]";
 const CONTROLS = "[data-pick], [data-go], label:has(input)";
 /** A heading and the first line under it. */
 const BEGINNING = 64;

@@ -1,0 +1,157 @@
+---
+// For a team that pays for its agents: which model does which work and who
+// decides that, what ends an attempt that gets stuck, how models are
+// compared, and how a mistake becomes a rule. The words and what they rest
+// on are in lib/models.ts and lib/model-choice.ts.
+import HubNote from "../components/HubNote.astro";
+import Accounts from "../components/models/Accounts.astro";
+import Compare from "../components/models/Compare.astro";
+import ModelChoice from "../components/models/ModelChoice.astro";
+import Turns from "../components/models/Turns.astro";
+import Walk from "../components/Walk.astro";
+import Relay from "../layouts/Relay.astro";
+import { REFERENCE } from "../lib/factory-anchors.ts";
+import { ACCOUNT_STEPS } from "../lib/models.ts";
+import { REPO_URL } from "../lib/routes.ts";
+import "../styles/board.css";
+---
+
+<Relay title="Models and learning" description="How a repository's rules choose a model for each issue, what happens when an account runs out, how models are compared, and how a mistake becomes a rule.">
+  <section class="wrap band top" id="choosing">
+    <div class="opening">
+      <h1 class="display">Choose which model does <em>which work.</em></h1>
+      <p class="lede">
+        Your repository holds rules that give each issue a level of model, from its kind, its size and its risk.
+        The figure uses the rules Jig comes with, and your team can change each one.
+      </p>
+    </div>
+    <ModelChoice />
+    <div class="notes">
+      <div>
+        <h2>Who decides in your session</h2>
+        <p>
+          You do. Jig says which model the rules would choose, and why, but the agent keeps the model you started it
+          with.
+        </p>
+        <a class="go" href="/adopt/configuration/#routing">Read every rule and how to change it</a>
+      </div>
+      <div>
+        <h2>Who decides with a hub</h2>
+        <p>
+          A hub is a server your team runs that hands out the work. The rules choose the level. Whoever runs a machine
+          lists its accounts, with the model of each and the levels it may take.
+        </p>
+        <HubNote />
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap band" id="accounts">
+    <div class="head-row">
+      <h2 class="display">When an account runs out, work goes to another</h2>
+      <p>This is one machine of a hub. It has two accounts with model providers.</p>
+    </div>
+    <Walk id="account-steps" label="Two accounts, three issues and a person, in steps" steps={ACCOUNT_STEPS} beside><Accounts /></Walk>
+    <div class="notes">
+      <div>
+        <h2>When you pay by use</h2>
+        <p>
+          The hub needs a daily amount for an account that is marked as paid by use. When the amount is spent, no new
+          agent starts. Agents at work still finish, so a day can cost more, and no single request has a fixed limit.
+        </p>
+      </div>
+      <div>
+        <h2>In your session</h2>
+        <p>
+          After eight review rounds on a pull request, Jig stops and asks a person. You can also set a limit in hours.
+          There is none until you do.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap band" id="comparing">
+    <div class="head-row">
+      <h2 class="display">Find out if a cheaper model is good enough</h2>
+      <p>The hub compares how models did on your own issues in the last 28 days. Choose a row to read what it says.</p>
+    </div>
+    <Compare />
+    <div class="notes">
+      <div>
+        <h2>What the report cannot tell you</h2>
+        <p>
+          It compares the same kind of work, such as building an issue. It does not look at the size of the issues, so a
+          model that got the small ones can look better than it is.
+        </p>
+      </div>
+      <div>
+        <h2>What you do with it</h2>
+        <p>
+          The report changes nothing. If a cheaper model does well, a person gives it more work. Jig has not published
+          results of its own yet.
+        </p>
+      </div>
+    </div>
+    <a class="go" href={`${REPO_URL}/blob/main/packages/hub/README.md#compare-models-by-kind-of-work`}>Read how to run the report on a hub</a>
+  </section>
+
+  <section class="wrap band" id="learning">
+    <div class="head-row">
+      <h2 class="display">How a mistake becomes a rule</h2>
+      <p>Jig does not change its own rules. Agents collect mistakes and propose changes, and a person approves each one.</p>
+    </div>
+    <Turns />
+    <p class="after">
+      <a class="go" href={`${REFERENCE}#the-loop-that-sharpens-it`}>Read when a check is kept or removed</a>
+      <a class="go" href={`${REPO_URL}/pull/87`}>See a merged pull request that adds a review rule with its test cases</a>
+    </p>
+  </section>
+</Relay>
+
+<style>
+  .top {
+    padding-top: 0;
+  }
+  .head-row {
+    margin-bottom: 28px;
+  }
+  .head-row > p {
+    max-width: 46ch;
+    margin: 0;
+    text-wrap: pretty;
+  }
+  .notes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px 8%;
+    margin: 28px 0 10px;
+  }
+  .notes h2 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 680;
+    letter-spacing: -0.03em;
+    line-height: 1.3;
+  }
+  .notes p {
+    max-width: 58ch;
+    margin: 6px 0 0;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  .notes :global(.hub-note) {
+    margin-top: 10px;
+    color: var(--muted);
+  }
+  .after {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 30px;
+    margin: 14px 0 0;
+  }
+  @media (width <= 760px) {
+    .notes {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

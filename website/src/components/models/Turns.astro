@@ -1,0 +1,84 @@
+---
+// How a mistake becomes a rule: a loop of stations with a light on it, from
+// the note of a mistake to a rule in use, and the way a rule is taken back.
+// A press on a station explains it. The words are lib/models.ts's.
+import { TURNS } from "../../lib/models.ts";
+import Facts from "../Facts.astro";
+import PauseButton from "../PauseButton.astro";
+import Rail from "../scene/Rail.astro";
+import StationMark from "../scene/StationMark.astro";
+
+/** Where each station stands, in per cent: wide page, then phone. */
+const AT: Record<string, readonly [number, number, number, number]> = {
+  note: [11, 21, 17, 13],
+  count: [37, 21, 50, 13],
+  propose: [63, 21, 83, 13],
+  try: [89, 21, 83, 47],
+  decide: [89, 65, 50, 47],
+  use: [63, 65, 17, 47],
+  withdraw: [37, 65, 50, 81],
+};
+const WIDE = [
+  { d: "M110 84H890V260H630V356Q630 376 610 376H130Q110 376 110 356V84", tone: "accent", seconds: 12 },
+  { d: "M630 260H370", tone: "red", dashed: true, seconds: 5 },
+] as const;
+const NARROW = [
+  { d: "M61 47H299V169H61V47", tone: "accent", seconds: 10 },
+  { d: "M61 169V258Q61 292 95 292H180", tone: "red", dashed: true, seconds: 5 },
+] as const;
+---
+
+<div class="board beside turns" data-picks data-loop data-hold role="group" aria-label="How a mistake becomes a rule">
+  <div class="field">
+    <Rail class="wide-only" view={{ w: 1000, h: 400 }} lines={WIDE} />
+    <Rail class="narrow-only" view={{ w: 360, h: 360 }} lines={NARROW} />
+    <span class="callout wide-only" style="left:37%;top:94%">← The next mistake</span>
+    {
+      TURNS.map((t) => {
+        const [x, y, mx, my] = AT[t.id] ?? [50, 50, 50, 50];
+        return <StationMark class="at" name={t.name} sign={t.sign} tone={t.tone} pick={t.id} style={`--x:${x}%;--y:${y}%;--mx:${mx}%;--my:${my}%`} />;
+      })
+    }
+  </div>
+  <div class="legend">
+    <span class="amber-sign">A person decides</span>
+    <span class="red-sign dashed">Only when a rule does not help</span>
+    <PauseButton text />
+  </div>
+  <div class="stack">
+    {TURNS.map((t) => <Facts id={`rule-${t.id}`} for={t.id} eyebrow={t.name} title={t.title} text={t.text} facts={t.facts} />)}
+  </div>
+</div>
+
+<script>
+  import "../../scripts/hold.ts";
+</script>
+
+<style>
+  .field {
+    min-height: 400px;
+  }
+  .field :global(.at) {
+    left: var(--x);
+    top: var(--y);
+  }
+  @media (width <= 760px) {
+    .field {
+      min-height: 0;
+      height: 330px;
+    }
+    .field :global(.at) {
+      left: var(--mx);
+      top: var(--my);
+    }
+    .turns {
+      display: flex;
+      flex-direction: column;
+    }
+    .legend {
+      order: 1;
+      border-top: 1px solid var(--line);
+      border-bottom: 0;
+    }
+  }
+</style>

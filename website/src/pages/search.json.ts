@@ -105,6 +105,11 @@ const PAGES: [string, string, string][] = [
     "architecture hub server session machine worker publisher viewer administrator lease claim credentials records merge request offline outage",
   ],
   [
+    "Models and learning: which model does which work",
+    "/models-and-learning/",
+    "model choice routing level tier simple standard complex effort claude codex sonnet opus account usage limit cost price spend cap rounds compare performance learning mistake rule check reflection withdraw",
+  ],
+  [
     "The line",
     "/factory/line/",
     "line execution work item pull request loop pick up build open drive repair merge follow up stations rails",
