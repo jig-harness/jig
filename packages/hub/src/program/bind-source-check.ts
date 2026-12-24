@@ -5,7 +5,10 @@
 import { readFileSync } from "node:fs";
 import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import {
+  confirmedRepositories,
+  confirmsRepository,
   sameTargetRepository,
+  type TargetRepository,
   type TrackerBinding,
 } from "../core/source-bindings/mode-record.ts";
 import type { GithubRepository } from "../intake/github-reader.ts";
@@ -20,14 +23,19 @@ import {
   type LinearWorkspaceInfo,
 } from "./bind-source-client.ts";
 import { teamsInRegistry } from "./bind-source-route.ts";
-import { GITHUB_FORGE, type SourcesConfig } from "./sources-config.ts";
+import type {
+  LabelledRepositories,
+  TeamRepositories,
+} from "../intake/index.ts";
+import { type SourcesConfig, targetOf, teamTargets } from "./sources-config.ts";
 
 const CLOSED_TYPES = new Set(["completed", "canceled", "duplicate"]);
 const STATE_NAME = /^[^\p{Cc}]{1,64}$/u;
 const ASSIGNEE_ID = /^[^\p{Cc}]{1,128}$/u;
 
 interface PublisherTeamChecks {
-  readonly repository: string;
+  /** Every repository the host may publish the team's work in. */
+  readonly targets: readonly string[];
   readonly claimState?: string;
   readonly claimAssignee?: string;
   readonly settleState?: string;
@@ -53,6 +61,10 @@ export interface VerifiedLinearSetup {
   readonly organization: LinearOrgInfo;
   readonly team: LinearTeamInfo;
   readonly repository: GithubRepository;
+  /** Every repository the team maps to: more than one only by label. */
+  readonly repositories: readonly GithubRepository[];
+  /** Set when the issue's labels choose the repository. */
+  readonly mapping: LabelledRepositories | undefined;
   readonly pickupLabel: string | undefined;
   readonly publisherChecked: boolean;
   readonly claimState: LinearStateInfo | undefined;
@@ -60,7 +72,7 @@ export interface VerifiedLinearSetup {
   readonly claimAssignee: ResolvedClaimAssignee | undefined;
 }
 
-const repoFullName = (repo: GithubRepository): string =>
+export const repoFullName = (repo: GithubRepository): string =>
   `${repo.owner}/${repo.name}`;
 
 function removeBindingCommand(options: {
@@ -110,11 +122,7 @@ export function expectedTrackerBinding(
   setup: Pick<VerifiedLinearSetup, "team" | "repository">,
 ): TrackerBinding {
   return {
-    targetRepository: {
-      forgeId: GITHUB_FORGE,
-      ownerId: setup.repository.ownerId,
-      repoId: setup.repository.repositoryId,
-    },
+    targetRepository: targetOf(setup.repository),
     namespaceKey: setup.team.key,
     namespaceName: setup.team.name,
   };
@@ -204,10 +212,11 @@ export function activeBindingDrift(options: {
   readonly binding: VerifiedBinding;
   readonly instanceId: string;
   readonly team: LinearTeamInfo | undefined;
-  readonly repository: GithubRepository | undefined;
+  /** The mapped repositories. One of them has to be confirmed. */
+  readonly repositories: readonly GithubRepository[];
   readonly sources: SourcesConfig;
 }): { readonly setting: string; readonly reason: string } | undefined {
-  const { binding, instanceId, team, repository, sources } = options;
+  const { binding, instanceId, team, repositories, sources } = options;
   if (binding.mode !== "managed" || binding.pinnedInstanceId !== instanceId)
     return undefined;
   const recorded = binding.trackerBinding;
@@ -217,26 +226,25 @@ export function activeBindingDrift(options: {
       setting: "sources.linear.teamRepositories",
       reason: `Active binding for Linear team ${teamLabel} at generation ${binding.authorityGeneration} does not record its target repository or team identity.`,
     };
-  if (repository !== undefined) {
-    const expected = {
-      forgeId: GITHUB_FORGE,
-      ownerId: repository.ownerId,
-      repoId: repository.repositoryId,
-    };
-    if (!sameTargetRepository(recorded.targetRepository, expected)) {
-      const boundRepo = (sources.github?.repositories ?? []).find(
-        (r) =>
-          r.ownerId === recorded.targetRepository.ownerId &&
-          r.repositoryId === recorded.targetRepository.repoId,
+  if (
+    repositories.length > 0 &&
+    !repositories.some((repository) =>
+      confirmsRepository(recorded, targetOf(repository)),
+    )
+  ) {
+    const labelOf = (target: TargetRepository) => {
+      const known = (sources.github?.repositories ?? []).find((repository) =>
+        sameTargetRepository(targetOf(repository), target),
       );
-      const boundLabel = boundRepo
-        ? `${repoFullName(boundRepo)} (owner ${boundRepo.ownerId}, id ${boundRepo.repositoryId})`
-        : `owner ${recorded.targetRepository.ownerId}, id ${recorded.targetRepository.repoId}`;
-      return {
-        setting: "sources.linear.teamRepositories",
-        reason: `Active binding for Linear team ${teamLabel} at generation ${binding.authorityGeneration} targets repository ${boundLabel}, not ${repoFullName(repository)} (owner ${repository.ownerId}, id ${repository.repositoryId}).`,
-      };
-    }
+      const ids = `owner ${target.ownerId}, id ${target.repoId}`;
+      return known ? `${repoFullName(known)} (${ids})` : ids;
+    };
+    const bound = confirmedRepositories(recorded).map(labelOf).join(", ");
+    const mapped = repositories.map(targetOf).map(labelOf).join(", ");
+    return {
+      setting: "sources.linear.teamRepositories",
+      reason: `Active binding for Linear team ${teamLabel} at generation ${binding.authorityGeneration} targets repository ${bound}, not ${mapped}.`,
+    };
   }
   // A Hub that kept the binding itself recorded the team's ID as its name.
   if (
@@ -260,13 +268,15 @@ export function assertActiveBindingMatches(options: {
   readonly configFile: string;
   readonly publisherFile?: string | undefined;
   readonly registryTokenFile?: string | undefined;
+  /** The command confirms one more repository, so none has to match yet. */
+  readonly addsRepository?: boolean;
 }): void {
   if (options.binding === null) return;
   const drift = activeBindingDrift({
     binding: options.binding,
     instanceId: options.instanceId,
     team: options.setup.team,
-    repository: options.setup.repository,
+    repositories: options.addsRepository ? [] : options.setup.repositories,
     sources: options.sources,
   });
   if (!drift) return;
@@ -339,6 +349,24 @@ function parsePublisherClaim(
   };
 }
 
+/** The repositories a publisher's team entry names, in either of its forms. */
+function publisherTargets(repository: unknown): readonly string[] | undefined {
+  if (typeof repository === "string")
+    return repository.trim() ? [repository.trim()] : undefined;
+  const mapping = object(repository);
+  const byLabel = object(mapping?.byLabel);
+  if (!mapping || !byLabel) return undefined;
+  const { default: fallback } = mapping;
+  const named = [
+    ...(fallback === undefined ? [] : [fallback]),
+    ...Object.values(byLabel),
+  ];
+  return named.length > 0 &&
+    named.every((name): name is string => typeof name === "string")
+    ? [...new Set(named)]
+    : undefined;
+}
+
 /** Read only the non-secret Linear team settings from publisher.json (never touches tokenFile). */
 function readPublisherLinearTeam(
   file: string,
@@ -379,7 +407,8 @@ function readPublisherLinearTeam(
       `publisher.json is missing linear.${organizationId}.teams.${teamId}.`,
     );
   assertAllowedKeys(team, ["repository", "claim", "settleState"], prefix);
-  if (typeof team.repository !== "string" || !team.repository.trim())
+  const targets = publisherTargets(team.repository);
+  if (!targets)
     throw new BindSourceError(
       `${prefix}.repository`,
       `Set linear.${organizationId}.teams.${teamId}.repository in publisher.json.`,
@@ -395,7 +424,7 @@ function readPublisherLinearTeam(
     );
   const claim = parsePublisherClaim(team.claim, prefix);
   return {
-    repository: team.repository.trim(),
+    targets,
     ...claim,
     ...(rawSettle !== undefined
       ? { settleState: (rawSettle as string).trim() }
@@ -503,6 +532,48 @@ async function resolveConfiguredAssignee(options: {
   };
 }
 
+const named = (repositories: readonly GithubRepository[], name: string) =>
+  repositories.find(
+    (known) => repoFullName(known).toLowerCase() === name.trim().toLowerCase(),
+  );
+
+/** The setting that would map the team to this repository. */
+function unmappedRepository(
+  repository: GithubRepository,
+  { id }: LinearTeamInfo,
+  mapping: TeamRepositories | undefined,
+): BindSourceError {
+  const wanted = `"${repository.repositoryId}" (${repoFullName(repository)})`;
+  const setting = `sources.linear.teamRepositories["${id}"]`;
+  return new BindSourceError(
+    "sources.linear.teamRepositories",
+    typeof mapping === "object"
+      ? `Name ${wanted} under byLabel or default in ${setting}.`
+      : `Set ${setting} to ${wanted}.`,
+  );
+}
+
+/** Refuse a host that may not publish in every repository the team maps to. */
+function assertPublishes(
+  publisher: PublisherTeamChecks,
+  repositories: readonly GithubRepository[],
+  organizationId: string,
+  team: LinearTeamInfo,
+): void {
+  for (const expected of repositories.map(repoFullName)) {
+    if (!publisher.targets.includes(expected))
+      throw new BindSourceError(
+        `publisher.json: linear.${organizationId}.teams.${team.id}.repository`,
+        `publisher.json maps team ${team.key} (${team.id}) to "${publisher.targets.join(", ")}", not "${expected}".`,
+      );
+    if (!publisher.repositories.includes(expected))
+      throw new BindSourceError(
+        "publisher.json: repositories",
+        `Add "${expected}" to repositories in publisher.json.`,
+      );
+  }
+}
+
 export async function validateLinearTeamSetup(options: {
   readonly sources: SourcesConfig;
   readonly workspace: LinearWorkspaceInfo;
@@ -534,15 +605,10 @@ export async function validateLinearTeamSetup(options: {
     );
 
   const repos = sources.github?.repositories ?? [];
-  const mappedRepoId = linear.teamRepositories?.[team.id];
+  const mapping = linear.teamRepositories?.[team.id];
+  const mapped = teamTargets(sources, team.id);
   const repository =
-    repositoryArg !== undefined
-      ? repos.find(
-          (r) =>
-            repoFullName(r).toLowerCase() ===
-            repositoryArg.trim().toLowerCase(),
-        )
-      : repos.find((r) => r.repositoryId === mappedRepoId);
+    repositoryArg === undefined ? mapped[0] : named(repos, repositoryArg);
   if (!repository)
     throw new BindSourceError(
       "sources.github.repositories",
@@ -550,29 +616,15 @@ export async function validateLinearTeamSetup(options: {
         ? `Repository "${repositoryArg}" is not configured in sources.github.repositories.`
         : `Map team "${team.id}" (${team.key}) to a configured repository ID in sources.linear.teamRepositories.`,
     );
-  if (mappedRepoId !== repository.repositoryId)
-    throw new BindSourceError(
-      "sources.linear.teamRepositories",
-      `Set sources.linear.teamRepositories["${team.id}"] to "${repository.repositoryId}" (${repoFullName(repository)}).`,
-    );
+  if (!mapped.includes(repository))
+    throw unmappedRepository(repository, team, mapping);
 
   const publisher =
     publisherFile === undefined
       ? undefined
       : readPublisherLinearTeam(publisherFile, linear.organizationId, team.id);
-  if (publisher !== undefined) {
-    const expectedRepo = repoFullName(repository);
-    if (publisher.repository !== expectedRepo)
-      throw new BindSourceError(
-        `publisher.json: linear.${linear.organizationId}.teams.${team.id}.repository`,
-        `publisher.json maps team ${team.key} (${team.id}) to "${publisher.repository}", not "${expectedRepo}".`,
-      );
-    if (!publisher.repositories.includes(expectedRepo))
-      throw new BindSourceError(
-        "publisher.json: repositories",
-        `Add "${expectedRepo}" to repositories in publisher.json.`,
-      );
-  }
+  if (publisher)
+    assertPublishes(publisher, mapped, linear.organizationId, team);
 
   const states = await client.readTeamStates(team.id);
   const { claimState, settleState } = resolveConfiguredStates({
@@ -594,6 +646,8 @@ export async function validateLinearTeamSetup(options: {
     organization: workspace.organization,
     team,
     repository,
+    repositories: mapped,
+    mapping: typeof mapping === "object" ? mapping : undefined,
     pickupLabel: linear.pickupLabel,
     publisherChecked: publisher !== undefined,
     claimState,

@@ -8,6 +8,7 @@ import {
   safeInteger,
   storedInteger,
 } from "./connection.ts";
+import { workRepositoryId } from "./offer-scope.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
@@ -34,6 +35,8 @@ export interface IssueStart extends SourceItemRef {
   readonly atMs: number;
   /** It is offered now, and no host took it yet. */
   readonly pending: boolean;
+  /** The repository the issue belongs to, when a read named one. */
+  readonly repositoryId?: string;
 }
 
 const MAX_DEPTH = 32;
@@ -118,7 +121,16 @@ export function priorityFactOperations(read: Queries, now: () => number) {
           })),
         ].flatMap(({ workId, ...start }) => {
           const ref = sourceItemOf(workId);
-          return ref ? [{ ...ref, workId, ...start }] : [];
+          if (!ref) return [];
+          const repositoryId = workRepositoryId(read, workId, ref);
+          return [
+            {
+              ...ref,
+              workId,
+              ...start,
+              ...(repositoryId === undefined ? {} : { repositoryId }),
+            },
+          ];
         });
       });
     },

@@ -90,7 +90,14 @@ A record is one line of JSON with a fixed key order and a final newline:
 `authorityGeneration` is the [authority generation](../../../../../GLOSSARY.md#authority-generation).
 `priorDigest` is the SHA-256 of the previous version's exact bytes, `null`
 only on the first. A change from managed to unmanaged also carries
-`drainedRemoval: { authorizedBy, drainedAtMs }`. The declaration is
+`drainedRemoval: { authorizedBy, drainedAtMs }`. A tracker's record can name
+the repositories its issues are worked in, as
+`trackerBinding: { targetRepository, moreRepositories, namespaceKey, namespaceName }`.
+`targetRepository` is the one a person confirmed first. `moreRepositories` holds
+the others in the order they were confirmed, and each repository is named once.
+A record has it only when there is a second one, and exactly then its
+`schemaVersion` is `2`. Every other record keeps `1`, which every release reads.
+A release that knows only `1` calls a `2` corrupt. The declaration is
 `{"schemaVersion":1,"mode":"unmanaged","neverEnrolled":true,"updatedAtMs":…,"priorDigest":…}`.
 A version with an unknown key, a wrong type, an unsafe integer or any other
 layout is corrupt.

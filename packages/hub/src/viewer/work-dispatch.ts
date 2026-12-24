@@ -9,7 +9,13 @@ import type { HubClock } from "../core/clock.ts";
 import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
-import type { GithubRepository, ManagedBase } from "../intake/index.ts";
+import {
+  type GithubRepository,
+  issueTarget,
+  type ManagedBase,
+  type RouteRefusal,
+  routeRefusalText,
+} from "../intake/index.ts";
 import { UNREAD_PROVIDER_POLICY } from "../intake/github-provider-policy.ts";
 import {
   choosePickupHost,
@@ -23,6 +29,7 @@ import {
   pickupTerms,
   repoName,
   repositorySubject,
+  teamRoute,
   trackerBindingMatchesRepository,
   trackerIssueWork,
   trackerSubject,
@@ -30,6 +37,7 @@ import {
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
+import { trackerPartition } from "../storage/records.ts";
 import { sourceItemOf } from "../storage/work-id.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 
@@ -57,7 +65,11 @@ function parseGitHubIssueWorkId(
   return { repositoryId, number };
 }
 
-export function dispatchTarget(workId: string, source: IssueSource) {
+export function dispatchTarget(
+  workId: string,
+  source: IssueSource,
+  hub: Pick<RecoveredHubStorage, "sourceItem">,
+) {
   const github = parseGitHubIssueWorkId(workId, source.forgeId);
   if (github) {
     const { repositoryId, number } = github;
@@ -70,6 +82,7 @@ export function dispatchTarget(workId: string, source: IssueSource) {
         number,
         issue: issueWork(source.forgeId, repositoryId, number),
         label: source.pickupLabel,
+        refusal: undefined,
         linear: undefined,
       }
     );
@@ -85,20 +98,27 @@ export function dispatchTarget(workId: string, source: IssueSource) {
     !workId.startsWith("issue:")
   )
     return undefined;
-  const target = linear.teams.find((team) => team.teamId === teamId);
-  if (!target) return undefined;
+  const team = linear.teams.find((known) => known.teamId === teamId);
+  if (!team) return undefined;
+  const { repository, refusal } = teamRoute(
+    team,
+    team.labelled &&
+      hub.sourceItem(trackerPartition(workspace), issueTarget(teamId, issueId)),
+  );
   return {
-    repository: target.repository,
+    repository,
     number: issueId,
     issue: trackerIssueWork(workspace, teamId, issueId, {
       sourceInstanceId: source.forgeId,
-      repositoryId: target.repository.repositoryId,
+      repositoryId: repository.repositoryId,
     }),
     label: linear.pickupLabel,
+    refusal,
     linear: {
       subject: trackerSubject(workspace, teamId),
       teamId,
       issueId,
+      isRouted: team.labelled !== undefined,
       labelIssue: linear.labelIssue,
       startOf: linear.startOf,
     },
@@ -106,6 +126,37 @@ export function dispatchTarget(workId: string, source: IssueSource) {
 }
 
 type DispatchTarget = NonNullable<ReturnType<typeof dispatchTarget>>;
+
+const routeRefused = (refusal: RouteRefusal) =>
+  new RequestRefusal(
+    "effect-forbidden",
+    undefined,
+    undefined,
+    routeRefusalText(refusal),
+  );
+
+/** The target by the labels that the issue has now. Labels that changed since
+ * the last read may name another repository, so it is read again first. */
+export async function routedTarget(
+  hub: Pick<
+    RecoveredHubStorage,
+    "offerObstacle" | "readUpToDate" | "sourceItem"
+  >,
+  source: IssueSource,
+  target: DispatchTarget,
+  signal: AbortSignal,
+): Promise<DispatchTarget> {
+  if (!target.linear?.isRouted) return target;
+  const { work, source: read } = target.issue;
+  // Reading it again would end an offer or an attempt that rests on it.
+  const free = hub.offerObstacle(work);
+  if (!free.ok) throw mapDispatchRefusal(free.code);
+  await ensureFresh(hub, source, read, signal);
+  const routed = dispatchTarget(work.workId, source, hub);
+  if (!routed) throw new RequestRefusal("not-found");
+  if (routed.refusal) throw routeRefused(routed.refusal);
+  return routed;
+}
 
 export async function boundTarget(
   source: IssueSource,
@@ -128,7 +179,9 @@ export async function boundTarget(
       repository,
     )
   )
-    throw new RequestRefusal("not-found");
+    throw linear.isRouted
+      ? routeRefused("repository-unconfirmed")
+      : new RequestRefusal("not-found");
 }
 
 /** A person accepts an issue out of Triage before anyone starts it. The Hub's
@@ -325,12 +378,14 @@ export function workDispatchActions(
       viewerValue(viewers.verifyAccess(access));
       const message = request.message as WorkDispatchRequest;
       const source = currentSource();
-      const target = source && dispatchTarget(message.payload.workId, source);
-      if (!source || !target) throw new RequestRefusal("not-found");
-      const { repository, number, issue, label } = target;
-      const repo = repoName(repository);
-      if (!access.repositories.includes(repo))
-        throw new RequestRefusal("not-found");
+      const known =
+        source && dispatchTarget(message.payload.workId, source, hub);
+      if (!source || !known) throw new RequestRefusal("not-found");
+      const requireVisible = (repo: string) => {
+        if (!access.repositories.includes(repo))
+          throw new RequestRefusal("not-found");
+      };
+      requireVisible(repoName(known.repository));
 
       return await inTurn(async () => {
         const replayed = hub.findViewerDispatchReplay(
@@ -340,22 +395,32 @@ export function workDispatchActions(
         if (replayed.kind === "conflict")
           throw new RequestRefusal("key-reused");
         if (replayed.kind === "prior") {
+          requireVisible(replayed.repoId);
+          // A dispatch keeps its repository when the labels change after it.
           if (
-            !access.repositories.includes(replayed.repoId) ||
-            replayed.repoId !== repo
+            !known.linear?.isRouted &&
+            replayed.repoId !== repoName(known.repository)
           )
             throw new RequestRefusal("not-found");
-          if (target.linear) await boundTarget(source, target);
+          if (known.linear) await boundTarget(source, known);
           return replyRecorded(
             message.id,
             replayed.receipt,
             access,
             clock.wallMs(),
-            await labelLinear(target, false, request.signal),
+            await labelLinear(known, false, request.signal),
           );
         }
         if (hub.quarantine().active)
           throw new RequestRefusal("quarantine-active");
+        const signal = AbortSignal.any([
+          request.signal,
+          AbortSignal.timeout(READ_MS),
+        ]);
+        const target = await routedTarget(hub, source, known, signal);
+        const { repository, number, issue, label } = target;
+        const repo = repoName(repository);
+        requireVisible(repo);
         await boundTarget(source, target);
         const free = hub.offerObstacle(issue.work);
         if (!free.ok) throw mapDispatchRefusal(free.code);
@@ -366,10 +431,6 @@ export function workDispatchActions(
             issue.work.workId,
           ),
         );
-        const signal = AbortSignal.any([
-          request.signal,
-          AbortSignal.timeout(READ_MS),
-        ]);
         await ensureFresh(hub, source, issue.source, signal);
         await requireStartable(target, signal);
         const { watermark } = hub.captureSourceTarget(issue.source);
