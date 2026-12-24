@@ -8,7 +8,12 @@ import {
   locateHoldLabels,
   visibleRepository,
 } from "./github-base.ts";
-import { epicSummary, epicWorkKey } from "./github-epic-work.ts";
+import {
+  epicSummary,
+  epicWorkKey,
+  issueTypeName,
+  listedEpicType,
+} from "./github-epic-work.ts";
 import {
   type KeepPriorities,
   prioritiesRef,
@@ -89,16 +94,22 @@ export async function listOpenIssues(
   const policy = issuePolicyBlob(enclosing, errors);
   const issues = nodes?.flatMap((node, index) => {
     const summary = epicSummary(object(node)?.subIssuesSummary);
+    const listed = object(node) ?? {};
+    const issueType = issueTypeName(listed);
+    const epicType = listedEpicType(listed, policy);
     return listedIssue(
       node,
       rank,
       failed.get(index)?.map(({ field }) => field),
       { forgeId, repositoryId: repository.repositoryId },
-    ).map((issue) =>
-      summary === undefined
-        ? issue
-        : { ...issue, epicSummary: epicWorkKey(summary, policy) },
-    );
+    ).map((issue) => ({
+      ...issue,
+      ...(summary === undefined
+        ? {}
+        : { epicSummary: epicWorkKey(summary, policy) }),
+      ...(issueType === undefined ? {} : { issueType }),
+      ...(epicType ? { epicType } : {}),
+    }));
   });
   // An unreadable issue can look closed. An unreadable field leaves it visible.
   return issues && issues.length === nodes?.length && next !== undefined

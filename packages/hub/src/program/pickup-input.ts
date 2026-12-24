@@ -5,6 +5,7 @@ import {
   DEFAULT_HOLD_LABELS,
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
+import { DEFAULT_TRACKER_LABELS } from "../../../../plugin/shared/tracker-labels.ts";
 import type {
   EligibilityInput,
   EligibilityResult,
@@ -17,6 +18,7 @@ import {
   type ManagedBase,
   parseTarget,
 } from "../intake/index.ts";
+import type { PickupMarks } from "../intake/github-reader-types.ts";
 import {
   HubStorageError,
   type KeptPickup,
@@ -67,6 +69,14 @@ export const isReturnedLinearDispatch = ({
 }: PickupCandidate): boolean =>
   issue.dispatched === true && teamId !== undefined;
 
+/** The namespace and number of a stored issue name in its partition. */
+function storedIssueName(partition: string, item: string) {
+  const parsed = parseTarget({ partition, target: item });
+  if (parsed?.kind !== "issue" || parsed.namespace === null)
+    throw new HubStorageError("invalid-database", "invalid stored issue name");
+  return { repositoryId: parsed.namespace, number: parsed.itemId };
+}
+
 /** An issue of the configured repositories, by its stored name. */
 export function issueNames({
   forgeId,
@@ -75,15 +85,7 @@ export function issueNames({
   const partition = trackerPartition(forgeId);
   const byId = new Map(repositories.map((r) => [r.repositoryId, r]));
 
-  function nameOf(item: string) {
-    const parsed = parseTarget({ partition, target: item });
-    if (parsed?.kind !== "issue" || parsed.namespace === null)
-      throw new HubStorageError(
-        "invalid-database",
-        "invalid stored issue name",
-      );
-    return { repositoryId: parsed.namespace, number: parsed.itemId };
-  }
+  const nameOf = (item: string) => storedIssueName(partition, item);
 
   return {
     partition,
@@ -122,15 +124,7 @@ export function linearIssueNames(
   const partition = trackerPartition(organizationId);
   const byTeam = new Map(teams.map((t) => [t.teamId, t.repository]));
 
-  function nameOf(item: string) {
-    const parsed = parseTarget({ partition, target: item });
-    if (parsed?.kind !== "issue" || parsed.namespace === null)
-      throw new HubStorageError(
-        "invalid-database",
-        "invalid stored issue name",
-      );
-    return { repositoryId: parsed.namespace, number: parsed.itemId };
-  }
+  const nameOf = (item: string) => storedIssueName(partition, item);
 
   return {
     partition,
@@ -188,6 +182,52 @@ function holdOf(
       : hold?.untilMs;
   if (until === undefined) return {};
   return { hold: true, ...(until === null ? {} : { holdUntilMs: until }) };
+}
+
+const fold = (name: string) => name.trim().toLowerCase();
+
+/** A native type the read could not see may be an epic's, wherever the
+ * repository names epic types. */
+const typeUnread = (
+  { item }: PickupIssue,
+  base: ManagedBase | string | undefined,
+) =>
+  item.issueTypeUnread === true &&
+  typeof base === "object" &&
+  (base.pickupMarks?.epicTypes.length ?? 0) > 0;
+
+/** The mark that keeps an issue from every pickup, by the label roles on the
+ * repository's managed base: an epic by its label or native type, the human-in-the-loop flag or
+ * one of its facets, a manual operations step. */
+function notForPickupOf(
+  { item }: PickupIssue,
+  base: ManagedBase | string | undefined,
+): Pick<WorkItemState, "notForPickup"> {
+  // The roles are the base's. Before it is read nothing is offered, and a
+  // default role must not keep an issue from the read that names the real one.
+  if (typeof base !== "object") return {};
+  const marks: PickupMarks = base.pickupMarks ?? DEFAULT_TRACKER_LABELS;
+  const named = (test: (label: string) => boolean) =>
+    item.labels.find((label) => test(fold(label)));
+  const hitl = fold(marks.hitl);
+  const epicType =
+    item.issueType !== undefined &&
+    marks.epicTypes.some((type) => fold(type) === fold(item.issueType ?? ""))
+      ? item.issueType
+      : undefined;
+  const found = (
+    [
+      ["epic", named((label) => label === fold(marks.epic)) ?? epicType],
+      [
+        "hitl",
+        named((label) => label === hitl || label.startsWith(`${hitl}:`)),
+      ],
+      ["manual-ops", named((label) => label === fold(marks.manualOps))],
+    ] as const
+  ).find(([, label]) => label !== undefined);
+  return found?.[1] === undefined
+    ? {}
+    : { notForPickup: { mark: found[0], label: found[1] } };
 }
 
 /** What already happened to the issue as work. */
@@ -284,11 +324,15 @@ export function eligibilityInput(
     const holds = holdsOf(base, answers.holdLabels?.get(repository));
     items.set(canonicalJson([repo, issue.workId]), {
       ...pickup(repo, issue.workId, number),
-      state: readyForPickup(candidate) ? "ready" : "waiting",
+      state:
+        readyForPickup(candidate) && !typeUnread(issue, base)
+          ? "ready"
+          : "waiting",
       evidenceRevision: issue.watermark,
       evaluationGeneration: issue.evaluation,
       blockedBy: issue.blockers.map((b) => blockerId(names, b)),
       stopped: issue.stopped,
+      ...notForPickupOf(issue, base),
       ...holdOf(issue, holds),
       ...progressOf(issue),
       ...rankOf(issue, repo, order),
@@ -365,6 +409,21 @@ export const withoutHost = ({
   reasons: [{ code: "capacity-limit", scope: "global", stage: "pickup" }],
   nextDeadlineMs: null,
 });
+
+/** Why a marked issue is held, for a person reading the queue. */
+export function notForPickupText({ reasons }: WaitingItem): string | undefined {
+  const reason = reasons.find(({ code }) => code === "not-for-pickup");
+  if (reason?.code !== "not-for-pickup") return undefined;
+  const { mark, label } = reason;
+  switch (mark) {
+    case "epic":
+      return `Not offered: ${label} makes it an epic, delivered through its sub-issues.`;
+    case "hitl":
+      return `Not offered: ${label} marks it for a person to do.`;
+    case "manual-ops":
+      return `Not offered: ${label} marks a step a person performs outside the code.`;
+  }
+}
 
 /** What to keep of an issue that is not offered now. An offer or an attempt
  * has its own row, so only the evaluator's mark on its own offer is kept. */
