@@ -322,7 +322,14 @@ function seedRecords(hub: TestHub, seed: number) {
               baseBranch: of(["main", "main", "next"]),
             },
             "confirmed-applied",
-            { appliedProof: { forgeRecordId: String(100 + below(PULLS)) } },
+            {
+              appliedProof: {
+                // One stored as a number names no pull request by itself.
+                forgeRecordId: chance(6)
+                  ? 100 + below(PULLS)
+                  : String(100 + below(PULLS)),
+              },
+            },
           );
       }
       if (chance(4))
