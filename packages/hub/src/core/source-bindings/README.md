@@ -434,14 +434,14 @@ names the ruleset.
 
 ### Reading ahead
 
-The core asks for one commit and one file at a time. The adapter answers from
-what it reads ahead: 100 commits a request, and a file, or the list of files a
-checkpoint needs, in up to 400 commits, 25 to a request and those requests side
-by side. A checkpoint stays the same in every commit after it, so the adapter
-asks each commit only for the ID of its content and reads its text once. It keeps what it read by
-commit ID, up to a bound, because the content of a commit never changes. It
-never keeps the branch's head or its protection. A later verification
-therefore asks only for those and for the commits that are new.
+The adapter reads history in pages of 100 commits. An individual file read can
+read ahead over 400 commits in parallel pages of 25. Checkpoint creation reads
+tree listings one 25-commit page at a time and verifies the subjects in commit
+order, keeping only the latest verified record for each subject. The adapter
+fetches subject text by its content ID and reuses texts it has cached. A
+checkpoint stays the same in every commit after it, so the adapter asks each
+commit for its content ID and reads its text once. It caches immutable commit
+data up to a bound. It reads the branch head and protection every time.
 
 Each operation takes at most 4 s unless the caller sets another `timeoutMs`.
 The pages of a history come one after the other, each in somewhat less than a
@@ -477,9 +477,10 @@ authority refuses such a merge when it walks the segment.
   Subject capacity depends on the encoded size of the records. A checkpoint
   that needs more than 32 parts is refused with `checkpoint-too-large` before
   the branch moves.
-- Checkpoint creation verifies every subject across the segment, so the number
-  of reads grows with both the subject count and the commit count. Write
-  checkpoints well before the 9,900-commit threshold. If a checkpoint exceeds
+- Checkpoint creation verifies every subject across the segment. Listing
+  requests grow with the number of commits, and reading new or evicted record
+  texts costs additional requests. Write checkpoints well before the
+  9,900-commit threshold. If a checkpoint exceeds
   the configured pass deadline, it is refused with `deadline-passed` and can
   be retried with a larger `deadlineMs`.
 - The adapter requires `forgeId` to be `github.com`. It rejects any other

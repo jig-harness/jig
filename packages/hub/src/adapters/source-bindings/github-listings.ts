@@ -3,6 +3,7 @@
 // commits at once. What a commit lists never changes, so it is kept by the
 // commit's ID. GitHub resolves every entry whose object a query asks for,
 // which is slow, so each directory is named and only its entries are read.
+import { byCodeUnit } from "../../core/source-bindings/checkpoint.ts";
 import { isOid } from "../../core/source-bindings/reader.ts";
 import { RegistryOperationError } from "../../core/source-bindings/git-ref-store.ts";
 import {
@@ -82,7 +83,7 @@ export class RegistryListings {
   }
 
   async files(calls: RegistryCalls, oid: string): Promise<string[]> {
-    return [...(await this.#listing(calls, oid)).keys()].sort();
+    return [...(await this.#listing(calls, oid)).keys()].sort(byCodeUnit);
   }
 
   /** A complete regular-file listing proves both each subject's content ID and absence. */
@@ -106,20 +107,15 @@ export class RegistryListings {
   async #listing(calls: RegistryCalls, oid: string): Promise<ListedFiles> {
     const held = this.#files.get(oid);
     if (held !== undefined) return held;
-    const wanted = this.#ahead(oid).filter(
-      (at) => this.#files.get(at) === undefined,
-    );
-    const queries: Promise<Listing>[] = [];
-    for (let at = 0; at < wanted.length; at += COMMITS_PER_QUERY)
-      queries.push(
-        this.#query(calls, wanted.slice(at, at + COMMITS_PER_QUERY)),
-      );
-    // Only the query that holds the commit asked for can fail the read.
-    const [asked] = await Promise.allSettled(queries);
-    if (asked?.status !== "fulfilled") throw asked?.reason;
-    if ("problem" in asked.value)
-      throw new RegistryOperationError(`commit ${oid} ${asked.value.problem}`);
-    return asked.value.files;
+    // Fetch one page at a time so read-ahead cannot evict the earlier pages
+    // of a large registry before the caller can use them.
+    const wanted = this.#ahead(oid)
+      .slice(0, COMMITS_PER_QUERY)
+      .filter((at) => this.#files.get(at) === undefined);
+    const asked = await this.#query(calls, wanted);
+    if ("problem" in asked)
+      throw new RegistryOperationError(`commit ${oid} ${asked.problem}`);
+    return asked.files;
   }
 
   /** Lists up to `COMMITS_PER_QUERY` commits and keeps what is certain; the first of them. */
@@ -140,9 +136,13 @@ export class RegistryListings {
       ),
     );
     const listings = commits.map((oid, i) => listingOf(answer, oid, i));
-    for (const [i, listing] of listings.entries())
-      if ("files" in listing)
+    // Keep the requested listing newest, so a following subject read can
+    // reuse it even when the others fill the cache.
+    for (let i = listings.length - 1; i >= 0; i -= 1) {
+      const listing = listings[i];
+      if (listing !== undefined && "files" in listing)
         this.#files.set(commits[i] as string, listing.files);
+    }
     return listings[0] ?? { problem: "was not read" };
   }
 }

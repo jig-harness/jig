@@ -310,6 +310,69 @@ describe("a registry with checkpoints", () => {
     },
   );
 
+  test("a cold checkpoint lists a long 5,000-subject segment within a request budget", async () => {
+    const registry = githubRegistry();
+    const { signer, publicKey } = await generateCheckpointKeyPair("owner-k1");
+    const records = Object.fromEntries(
+      Array.from({ length: 5_000 }, (_, i) => [
+        `repos/${1001 + i}.json`,
+        recordText({ pinnedInstanceId: `hub-${i}` }),
+      ]),
+    );
+    const [root] = seed(registry.repository, [records]) as [string];
+    const commit = registry.repository.commit(root);
+    if (commit === undefined) throw new Error("Missing root commit");
+    let head = root;
+    // The full segment exceeds the adapter's 500,000-path listing cache.
+    for (let i = 1; i < 125; i += 1) {
+      head = registry.repository.addCommit({
+        tree: commit.tree,
+        parents: [head],
+        message: `Unchanged registry ${i}`,
+        signature: null,
+      });
+    }
+    registry.repository.refs.set("refs/heads/main", head);
+
+    const open = () =>
+      createSourceBindings({
+        store: registry.store(),
+        location: LOCATION,
+        nowMs: registry.clock.nowMs,
+        checkpointKeys: [publicKey],
+      });
+    const before = await open().verify(SUBJECT);
+    expect(before).toMatchObject({
+      head,
+      mode: "managed",
+      pinnedInstanceId: "hub-0",
+    });
+
+    // Five 25-commit pages, with room for reads at checkpoint boundaries.
+    const listingBudget = 10;
+    let listingCalls = 0;
+    registry.fake.hook = (request, serve) => {
+      if (
+        request.operation !== "JigRegistryListings" ||
+        ++listingCalls <= listingBudget
+      )
+        return serve();
+      return new Response(
+        '{"errors":[{"message":"simulated primary rate limit"}]}',
+        { headers: { "x-ratelimit-remaining": "0" } },
+      );
+    };
+    const checkpoint = await open().checkpoint({ signer });
+    expect(checkpoint).toMatchObject({ subjectCount: 5_000, atCommit: head });
+    expect(listingCalls).toBeLessThanOrEqual(listingBudget);
+    if (!("commitOid" in checkpoint)) throw new Error(checkpoint.reason);
+    registry.fake.hook = null;
+    expect(await open().verify(SUBJECT)).toEqual({
+      ...before,
+      head: checkpoint.commitOid,
+    });
+  }, 30_000);
+
   test("checkpoints 5,000 subjects and preserves the verified binding", async () => {
     const registry = githubRegistry();
     const { signer, publicKey } = await generateCheckpointKeyPair("owner-k1");

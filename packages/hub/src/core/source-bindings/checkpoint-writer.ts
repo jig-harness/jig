@@ -24,12 +24,11 @@ import {
 } from "./checkpoint-files.ts";
 import { sha256Hex } from "./digest.ts";
 import {
-  appendVersion,
   descendsFrom,
   type ModeBaseline,
-  type Version,
   verifyDeclarationHistoryFrom,
   verifyModeHistoryFrom,
+  verifyModeVersion,
   versionsOf,
 } from "./history.ts";
 import { isCount, type OrgDefault } from "./mode-record.ts";
@@ -107,110 +106,133 @@ async function collectSegmentSubjects(
   return [...paths].sort(byCodeUnit);
 }
 
-/** Keep only one group's distinct versions in memory while walking the segment. */
-const SUBJECTS_PER_GROUP = 400;
+type ReadSubjectFiles = NonNullable<Pass["store"]["readSubjectFiles"]>;
 
-interface SubjectHistory {
-  path: string;
-  baseline: ModeBaseline | null;
-  versions: Version[];
-}
-
-async function* subjectHistories(
+function readSubjectBatch(
   pass: Pass,
-  loaded: LoadedHead,
+  readFiles: ReadSubjectFiles,
+  oid: string,
   paths: readonly string[],
-): AsyncIterable<SubjectHistory> {
-  const readSubjectFiles = pass.store.readSubjectFiles;
-  if (readSubjectFiles === undefined) {
-    for (const path of paths) {
-      const baseline = await baselineForSubject(pass, loaded.checkpoint, path);
-      const versions = await versionsOf(
-        pass,
-        loaded.walkCommits,
-        path,
-        baseline?.text ?? null,
-      );
-      yield { path, baseline, versions };
-    }
-    return;
-  }
+): Promise<(string | null)[]> {
+  return read(
+    pass,
+    `reading subject records at ${oid}`,
+    () => readFiles(oid, paths),
+    (value): value is (string | null)[] =>
+      Array.isArray(value) &&
+      value.length === paths.length &&
+      [...value].every(isTextOrNull),
+    "history-unreadable",
+  );
+}
 
-  for (let at = 0; at < paths.length; at += SUBJECTS_PER_GROUP) {
-    const group = paths.slice(at, at + SUBJECTS_PER_GROUP);
-    const readGroup = (oid: string) =>
-      read(
-        pass,
-        `reading subject records at ${oid}`,
-        () => readSubjectFiles(oid, group),
-        (value): value is (string | null)[] =>
-          Array.isArray(value) &&
-          value.length === group.length &&
-          [...value].every(isTextOrNull),
-        "history-unreadable",
+interface SubjectState extends ModeBaseline {
+  versions: number;
+}
+
+async function checkpointSubjects(
+  pass: Pass,
+  { checkpoint }: LoadedHead,
+  readFiles: ReadSubjectFiles,
+): Promise<Map<string, SubjectState>> {
+  const verified = new Map<string, SubjectState>();
+  if (checkpoint === null) return verified;
+
+  const cp = checkpoint.checkpoint;
+  for (const path of await listValidSubjectFiles(pass, cp.atCommit)) {
+    if (!Object.hasOwn(cp.subjects, path))
+      refuse(
+        `checkpoint-disputed: checkpoint ${cp.sequence} omits ${path}, which exists at ${cp.atCommit}`,
       );
-    const checkpoint = loaded.checkpoint;
-    const originals =
-      checkpoint === null
-        ? []
-        : await readGroup(checkpoint.checkpoint.atCommit);
-    const histories: SubjectHistory[] = await Promise.all(
-      group.map(async (path, i) => ({
-        path,
-        baseline: await baselineForSubject(
-          pass,
-          checkpoint,
-          path,
-          originals[i],
-        ),
-        versions: [],
-      })),
+  }
+  const paths = Object.keys(cp.subjects);
+  const texts = await readSubjectBatch(pass, readFiles, cp.atCommit, paths);
+  for (const [i, path] of paths.entries()) {
+    const baseline = await baselineForSubject(pass, checkpoint, path, texts[i]);
+    if (baseline !== null) verified.set(path, { ...baseline, versions: 0 });
+  }
+  return verified;
+}
+
+async function verifySubjectChanges(
+  verified: Map<string, SubjectState>,
+  oid: string,
+  paths: readonly string[],
+  texts: readonly (string | null)[],
+): Promise<void> {
+  for (const [i, path] of paths.entries()) {
+    const text = texts[i];
+    if (text == null)
+      refuse(
+        `history-unreadable: ${path} appeared in the tree listing but could not be read at ${oid}`,
+      );
+    const previous = verified.get(path);
+    if (text === previous?.text) continue;
+    const versions = (previous?.versions ?? 0) + 1;
+    const digest = await sha256Hex(text);
+    const record = verifyModeVersion(
+      path,
+      versions,
+      { text, digest },
+      previous ?? null,
     );
-    for (const oid of loaded.walkCommits) {
-      const texts = await readGroup(oid);
-      for (const [i, { path, baseline, versions }] of histories.entries()) {
-        await appendVersion(
-          versions,
-          path,
-          oid,
-          texts[i] ?? null,
-          baseline?.text ?? null,
-        );
-      }
-    }
-    yield* histories;
+    const everManaged =
+      (previous?.everManaged ?? false) || record.mode === "managed";
+    verified.set(path, { text, record, digest, everManaged, versions });
   }
 }
 
-async function verifySegmentSubjects(
+/** Read each tree once and retain only the latest verified record for each subject. */
+async function subjectsByCommit(
   pass: Pass,
   loaded: LoadedHead,
-  subjectPaths: readonly string[],
-): Promise<{
-  subjects: Record<string, CheckpointSubjectEntry>;
-  maxUpdatedAtMs: number;
-}> {
+  readFiles: ReadSubjectFiles,
+): Promise<Record<string, CheckpointSubjectEntry>> {
+  const verified = await checkpointSubjects(pass, loaded, readFiles);
+  for (const oid of loaded.walkCommits) {
+    const paths = await listValidSubjectFiles(pass, oid);
+    const present = new Set(paths);
+    for (const path of verified.keys()) {
+      if (!present.has(path))
+        refuse(`history-disputed: ${path} was deleted at commit ${oid}`);
+    }
+
+    const texts = await readSubjectBatch(pass, readFiles, oid, paths);
+    await verifySubjectChanges(verified, oid, paths, texts);
+  }
+  return Object.fromEntries(
+    Array.from(verified, ([path, { digest, record, everManaged }]) => [
+      path,
+      { digest, record, everManaged },
+    ]),
+  );
+}
+
+async function subjectsByPath(
+  pass: Pass,
+  loaded: LoadedHead,
+): Promise<Record<string, CheckpointSubjectEntry>> {
   const subjects: Record<string, CheckpointSubjectEntry> = {};
-  let maxUpdatedAtMs = 0;
-  for await (const { path, baseline, versions } of subjectHistories(
-    pass,
-    loaded,
-    subjectPaths,
-  )) {
+  for (const path of await collectSegmentSubjects(pass, loaded)) {
+    const baseline = await baselineForSubject(pass, loaded.checkpoint, path);
+    const versions = await versionsOf(
+      pass,
+      loaded.walkCommits,
+      path,
+      baseline?.text ?? null,
+    );
     const verified = verifyModeHistoryFrom(path, baseline, versions);
     if (verified.latest === null || verified.digest === null)
       refuse(
         `history-unreadable: ${path} appeared in the tree listing but could not be read along the segment`,
       );
-    if (verified.latest.updatedAtMs > maxUpdatedAtMs)
-      maxUpdatedAtMs = verified.latest.updatedAtMs;
     subjects[path] = {
       digest: verified.digest,
       record: verified.latest,
       everManaged: verified.everManaged,
     };
   }
-  return { subjects, maxUpdatedAtMs };
+  return subjects;
 }
 
 function checkDeclarationConsistency(
@@ -280,7 +302,11 @@ async function buildPayload(
   pass: Pass,
   loaded: LoadedHead,
 ): Promise<CheckpointPayload> {
-  const subjectPaths = await collectSegmentSubjects(pass, loaded);
+  const readFiles = pass.store.readSubjectFiles;
+  const subjects =
+    readFiles === undefined
+      ? await subjectsByPath(pass, loaded)
+      : await subjectsByCommit(pass, loaded, readFiles);
   const declBaseline = await baselineForDeclaration(pass, loaded.checkpoint);
   const declVersions = await versionsOf(
     pass,
@@ -289,16 +315,10 @@ async function buildPayload(
     declBaseline?.text ?? null,
   );
   const declaration = verifyDeclarationHistoryFrom(declBaseline, declVersions);
-  const { subjects, maxUpdatedAtMs } = await verifySegmentSubjects(
-    pass,
-    loaded,
-    subjectPaths,
-  );
   checkDeclarationConsistency(declaration.latest, subjects);
-  const maxRecordTime = Math.max(
-    declaration.latest?.updatedAtMs ?? 0,
-    maxUpdatedAtMs,
-  );
+  let maxRecordTime = declaration.latest?.updatedAtMs ?? 0;
+  for (const { record } of Object.values(subjects))
+    maxRecordTime = Math.max(maxRecordTime, record.updatedAtMs);
   const createdAtMs = requireMonotonicClock(registry, loaded, maxRecordTime);
   const coords = nextCheckpointCoordinates(loaded);
   return {
