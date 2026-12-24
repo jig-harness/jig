@@ -77,7 +77,12 @@ import { claimOperations } from "./claim.ts";
 import { gitHubAttachments } from "./attachments.ts";
 import { reportOperations } from "./reports.ts";
 import { epicOutlines, whole } from "./epic-reads.ts";
-import { ADD_RELATES_TO, migrateRelations } from "./related-migration.ts";
+import {
+  ADD_RELATES_TO,
+  migrateRelations,
+  nativeLinks,
+  RELATED_PAGE,
+} from "./related-migration.ts";
 import {
   legacyTargets,
   remainingLegacyTargets,
@@ -114,12 +119,10 @@ query TrackerSearch($q: String!, $after: String) {
 
 const REF = "number repository { nameWithOwner }";
 
-const RELATES_TO = `relatesTo(first: ${PAGE}) { pageInfo { hasNextPage } nodes { ${REF} } }`;
-
 const BLOCKED_BY = `blockedBy(first: ${PAGE}) { pageInfo { hasNextPage } nodes { ${REF} } }`;
 
 const RELATIONS = `
-  ${RELATES_TO}
+  ${RELATED_PAGE}
   ${BLOCKED_BY}
   blocking(first: ${PAGE}) { pageInfo { hasNextPage } nodes { ${REF} } }
   duplicateOf { ${REF} }
@@ -430,19 +433,6 @@ export function gitHubTracker(client: Client): Tracker {
     return out;
   }
 
-  /** `related`, from the issue's own related links. */
-  function nativeRelated(
-    raw: Record<string, unknown>,
-    key: string,
-  ): IssueRelation[] {
-    return onePage(raw.relatesTo, `${key}.relatesTo`).map(
-      (n): IssueRelation => ({
-        type: "related",
-        issue: refKey(n, `${key}.relatesTo`),
-      }),
-    );
-  }
-
   /** The related links a trusted comment of an earlier version carries. */
   function legacyRelated(comments: CommentNode[]): IssueRelation[] {
     const trusted = comments.filter((c) => c.trusted);
@@ -473,18 +463,34 @@ export function gitHubTracker(client: Client): Tracker {
         })
       ).comments,
     );
-    return distinct([...nativeRelations(found.raw, found.issue), ...legacy]);
+    const related = await nativeLinks(
+      client,
+      found.raw,
+      found.issue.key,
+      slug(found.issue.ref),
+    );
+    return distinct([
+      ...nativeRelations(found.raw, found.issue, related),
+      ...legacy,
+    ]);
   }
 
   /** The relations GitHub itself holds, from a node read with `RELATIONS`. */
   function nativeRelations(
     raw: Record<string, unknown>,
     issue: GhIssue,
+    related: Iterable<string> = onePage(
+      raw.relatesTo,
+      `${issue.key}.relatesTo`,
+    ).map((node) => refKey(node, `${issue.key}.relatesTo`)),
   ): IssueRelation[] {
     return [
       ...dependencies(raw, issue.key),
       ...duplicates(raw, issue),
-      ...nativeRelated(raw, issue.key),
+      ...Array.from(
+        related,
+        (key): IssueRelation => ({ type: "related", issue: key }),
+      ),
     ];
   }
 
@@ -939,9 +945,11 @@ export function gitHubTracker(client: Client): Tracker {
         );
         return;
       }
-      const found = await client.issue(a.ref, RELATES_TO, signal);
-      const own = found === null ? [] : nativeRelated(found.raw, a.key);
-      if (own.some((r) => r.issue === b.key)) return;
+      const found = await client.issue(a.ref, RELATED_PAGE, signal);
+      const own =
+        found &&
+        (await nativeLinks(client, found.raw, a.key, slug(a.ref), signal));
+      if (own?.has(b.key)) return;
       await client.mutate(
         M.addRelatesTo,
         { issueId: a.id, relatedIssueId: b.id },

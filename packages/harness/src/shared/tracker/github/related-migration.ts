@@ -6,7 +6,7 @@
  * each issue, `<!-- jig:related <owner>/<repo>#<n> -->`, because GitHub had
  * no such link. GitHub's `addRelatesTo` is the link now; the adapter still
  * reads a trusted comment as a link until `migrateRelations` has converted
- * it and posted a separate comment superseding that marker.
+ * it and posts a separate comment superseding that marker.
  */
 
 import { VOUCHED_ASSOCIATIONS } from "../../../../../../plugin/shared/author-association.ts";
@@ -53,6 +53,13 @@ interface LegacyComment {
   accountType: string;
 }
 
+const relatedPage = (after = "") =>
+  `relatesTo(first: ${PAGE}${after}) {
+    pageInfo { hasNextPage endCursor }
+    nodes { id number repository { nameWithOwner } }
+  }`;
+export const RELATED_PAGE = relatedPage();
+
 const SCAN = `
 query TrackerLegacyRelated($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -60,7 +67,7 @@ query TrackerLegacyRelated($owner: String!, $name: String!, $after: String) {
       pageInfo { hasNextPage endCursor }
       nodes {
         id number
-        relatesTo(first: ${PAGE}) { pageInfo { hasNextPage } nodes { number repository { nameWithOwner } } }
+        ${RELATED_PAGE}
         comments(first: ${PAGE}) {
           pageInfo { hasNextPage }
           nodes { id body authorAssociation viewerDidAuthor author { __typename login } }
@@ -78,13 +85,10 @@ const CURRENT_COMMENT = `query TrackerMigrationComment($id: ID!) {
   node(id: $id) { ... on IssueComment { body } }
 }`;
 
-const RELATIONS = `query TrackerMigrationRelations($id: ID!, $after: String) {
+const RELATIONS = `query TrackerRelatedPages($id: ID!, $after: String) {
   node(id: $id) {
     ... on Issue {
-      relatesTo(first: ${PAGE}, after: $after) {
-        pageInfo { hasNextPage endCursor }
-        nodes { id number repository { nameWithOwner } }
-      }
+      ${relatedPage(", after: $after")}
     }
   }
 }`;
@@ -186,10 +190,11 @@ function skippedOf(
 }
 
 /** The keys an issue already has a native related link to. */
-async function nativeLinks(
+export async function nativeLinks(
   client: Client,
   issue: Record<string, unknown>,
   key: string,
+  repository: string,
   signal?: AbortSignal,
 ): Promise<Set<string>> {
   const where = `${key}.relatesTo`;
@@ -198,13 +203,15 @@ async function nativeLinks(
     record(connection.pageInfo, `${where}.pageInfo`).hasNextPage === true
       ? await pageAll(
           (query, variables, requestSignal, idempotent) =>
-            client.transport(
-              query,
-              variables,
-              requestSignal,
-              idempotent,
-              slug(client.home),
-            ),
+            variables.after === null
+              ? Promise.resolve({ node: { relatesTo: connection } })
+              : client.transport(
+                  query,
+                  variables,
+                  requestSignal,
+                  idempotent,
+                  repository,
+                ),
           RELATIONS,
           { id: str(issue.id, `${key}.id`) },
           (data) => valueAt(data, "node", "relatesTo"),
@@ -500,7 +507,7 @@ export async function migrateRelations(
           );
           continue;
         }
-        native ??= await nativeLinks(client, issue, key, signal);
+        native ??= await nativeLinks(client, issue, key, slug(home), signal);
         await convert(issue, key, c, decision.targets, native);
       } catch (err) {
         if (signal?.aborted === true || !isRateLimited(err)) throw err;

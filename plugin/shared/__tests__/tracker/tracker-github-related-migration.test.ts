@@ -117,7 +117,7 @@ function repository(
         issue: { id: `I_${v.number}`, comments: dated(v.number as number) },
       },
     }),
-    TrackerMigrationRelations: ({ id, after }) => ({
+    TrackerRelatedPages: ({ id, after }) => ({
       node: { relatesTo: linksOf(nodeOf(id), after) },
     }),
     TrackerMigrationComment: ({ id }) => ({
@@ -731,7 +731,7 @@ describe("GitHub adapter: migrating related comments to native links", () => {
     const comments = { 1: [{ ...legacy("C1", 2), body }] };
     const links: Record<number, number[]> = {};
     let refused = false;
-    const { calls, client } = repository(comments, links, {
+    const { calls, client, t } = repository(comments, links, {
       refuseRateLimit: (op, variables) => {
         if (
           refused ||
@@ -752,8 +752,14 @@ describe("GitHub adapter: migrating related comments to native links", () => {
     expect(second.links).toHaveLength(2);
     expect(second.converted).toHaveLength(targets.length);
     expect(links[1]).toEqual(targets);
-    const pages = calls.filter((c) => c.op === "TrackerMigrationRelations");
-    expect(pages.map((c) => c.variables.after)).toEqual([null, String(PAGE)]);
+    const pages = calls.filter((c) => c.op === "TrackerRelatedPages");
+    expect(pages.map((c) => c.variables.after)).toEqual([String(PAGE)]);
+    expect(await t.listRelations("#1")).toEqual(
+      targets.map((n) => ({ type: "related", issue: `#${n}` })),
+    );
+    const writesBefore = writes(calls);
+    await t.relate("#1", "related", `#${PAGE + 3}`);
+    expect(writes(calls)).toEqual(writesBefore);
   });
 
   it("stops at a rate-limited author lookup before processing another comment", async () => {
