@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
 import { InboxView } from "../inbox-view.ts";
+import type { LiveState } from "../live-viewer.ts";
 import { relayHref } from "../routes.ts";
 import { WorkActions } from "../work-actions.ts";
 import { WorkDetail } from "../work-detail.ts";
@@ -8,8 +9,10 @@ import { until, useDocument } from "./dom.ts";
 import { NOW } from "./fixtures.ts";
 import { question, REPO, writesFixture } from "./personal-fixtures.ts";
 
+type Capabilities = NonNullable<LiveState["authority"]>["capabilities"];
+
 /** A person who may operate and merge. */
-const MERGES = ["work.read", "work.operate", "work.merge"];
+const MERGES: Capabilities = ["work.read", "work.operate", "work.merge"];
 
 useDocument();
 
@@ -50,7 +53,7 @@ async function open(
   items: ViewerInboxItem[],
   rows: ViewerRowUpdate[] = [],
   selected?: string,
-  capabilities?: readonly string[],
+  capabilities?: Capabilities,
 ) {
   const fixture = await writesFixture();
   fixture.rows(...rows);
