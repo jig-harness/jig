@@ -70,7 +70,12 @@ export function verifiedFollowupThreads(
     const adopted = source();
     if (adopted) {
       const { partition, target, issue } = adopted;
-      const refreshed = await refresher.refresh({ partition, target }, signal);
+      // A launch waits on these reads, so they use the reserved share.
+      const refreshed = await refresher.refresh(
+        { partition, target },
+        signal,
+        "pickup",
+      );
       if (
         refreshed.kind !== "refreshed" ||
         !(await readLinkedIssue(
@@ -79,6 +84,7 @@ export function verifiedFollowupThreads(
           number,
           issue,
           signal,
+          "pickup",
         )) ||
         source()?.blocked !== false
       )
@@ -112,6 +118,7 @@ async function readLinkedIssue(
   number: number,
   issue: string,
   signal: AbortSignal | undefined,
+  priority?: "pickup",
 ) {
   if (issue === `issue:${forgeId}:${repositoryId}:${number}`) return true;
   const linked = sourceItemOf(issue);
@@ -119,6 +126,7 @@ async function readLinkedIssue(
   const result = await refresher.refresh(
     { partition: linked.partition, target: linked.item },
     signal,
+    priority,
   );
   return result.kind === "refreshed";
 }

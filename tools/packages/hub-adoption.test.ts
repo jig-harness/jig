@@ -809,6 +809,37 @@ test.each([
   },
 );
 
+test("the host's read before launch asks the reserved share for the merge and its linked issue", async () => {
+  await using on = await openAdoption();
+  await on.look();
+  const more = {
+    ...botMerge(on.at(1)),
+    closingIssuesReferences: closesIssue,
+  };
+  await on.sees({ more });
+  expect(await on.offer("offerFollowup")).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  const { refresher } = on.source;
+  const asked: string[] = [];
+  const readThreads = verifiedFollowupThreads(
+    on.store(),
+    {
+      refresh: (target, signal, priority) => {
+        asked.push(priority ?? "background");
+        return refresher.refresh(target, signal, priority);
+      },
+    },
+    FORGE,
+    async () => undefined,
+  );
+  assert(readThreads);
+  await readThreads(String(REPO_ID), 7, MERGE, never);
+  // Launch waits on the merge and its issue, so neither waits behind
+  // background work.
+  expect(asked).toEqual(["pickup", "pickup"]);
+});
+
 test("a hold label of the managed base holds a merge whose own policy lacks it", async () => {
   await using on = await openAdoption();
   await on.look();
