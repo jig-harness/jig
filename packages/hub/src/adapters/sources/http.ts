@@ -348,6 +348,7 @@ export async function sendOnce(
         kind: "refused",
         code: "access-missing",
         resetAtMs: options.clock.wallMs() + RENEWED_MS,
+        unsent: true,
       }
     : await sendAs(authorization, options, request);
 }

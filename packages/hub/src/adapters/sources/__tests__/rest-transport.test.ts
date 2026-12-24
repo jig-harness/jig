@@ -317,4 +317,50 @@ describe("a REST source through the Hub's transport", () => {
       );
     }
   });
+
+  test("a read that is not sent gets its charge back", async () => {
+    const ended = open(tracker, null);
+    await ended.read("/issue/PROJ-1");
+    expect(ended.governed.budget.charged()).toBe(0);
+
+    const spent = open(() => new Response(null, { status: 429 }));
+    await spent.read("/../two");
+    expect(spent.governed.budget.charged()).toBe(0);
+    await spent.read("/issue/PROJ-1");
+    expect(spent.governed.budget.charged()).toBe(1);
+    await spent.read("/issue/PROJ-1");
+    expect(spent.governed.budget.charged()).toBe(1);
+    expect(spent.sent).toHaveLength(1);
+  });
+
+  test("a recovery check that is not sent does not show that the source answers", async () => {
+    const ended = open(tracker, null);
+    const spent = open(() => new Response(null, { status: 429 }));
+    const check = (hub: typeof spent) =>
+      hub.transport.probe({
+        destination: BASE,
+        deadline: startDeadline(hub.clock, { allowancesMs: [1_000] }),
+      });
+    expect(await check(ended)).toEqual({ kind: "cancelled" });
+    // The refusal itself is an answer. The next check is held back here.
+    expect(await check(spent)).toEqual({ kind: "success" });
+    expect(await check(spent)).toEqual({ kind: "cancelled" });
+    expect(spent.sent).toHaveLength(1);
+  });
+
+  test("a quota header that cannot be read names no time, and is no outage", async () => {
+    const hub = open(
+      () =>
+        new Response(null, {
+          status: 429,
+          headers: { "x-quota-ends": "soon" },
+        }),
+    );
+    expect(await hub.read("/issue/PROJ-1")).toMatchObject({
+      ok: false,
+      failure: { code: "quota-wait" },
+    });
+    expect(hub.sent).toHaveLength(1);
+    expect(hub.transport.quotaResetAtMs()).toBeGreaterThan(hub.clock.wallMs());
+  });
 });

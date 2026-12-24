@@ -52,6 +52,19 @@ function addressOf(
   return url.href;
 }
 
+/** The end a source names, or null when its header holds no valid time: a
+ * refusal for a spent quota is still an answer, not an outage. */
+const readable =
+  (quotaReset: QuotaReset): QuotaReset =>
+  (headers, nowMs) => {
+    try {
+      return quotaReset(headers, nowMs);
+    } catch (error) {
+      if (error instanceof RangeError) return null;
+      throw error;
+    }
+  };
+
 /** Whether a credential may be sent under this address. */
 function isSafeBase(base: string): boolean {
   const url = URL.parse(`${base}/`);
@@ -78,6 +91,7 @@ export function createRestTransport(options: RestTransportOptions): {
       "A REST source needs an https address and safe paths",
     );
   const quota = createQuotaWindow(options.clock, options.longestWaitMs);
+  const sourceReset = readable(options.quotaReset);
   const request = (
     url: string,
     deadline: Deadline,
@@ -91,7 +105,7 @@ export function createRestTransport(options: RestTransportOptions): {
     },
     headers: { Accept: "application/json" },
     quotaReset: (headers, nowMs) =>
-      namedQuotaReset(headers, nowMs) ?? options.quotaReset(headers, nowMs),
+      namedQuotaReset(headers, nowMs) ?? sourceReset(headers, nowMs),
     deadline,
   });
   return {
@@ -116,9 +130,13 @@ export function createRestTransport(options: RestTransportOptions): {
     async probe({ destination, deadline }) {
       if (destination !== base) return { kind: "cancelled" };
       // A recovery check is one request, and is never repeated.
-      return probeResult(
-        await quota.send(() => sendOnce(options, request(probeUrl, deadline))),
+      const answer = await quota.send(() =>
+        sendOnce(options, request(probeUrl, deadline)),
       );
+      // A check that was not sent does not show that the source answers.
+      return answer.kind === "refused" && answer.unsent
+        ? { kind: "cancelled" }
+        : probeResult(answer);
     },
   };
 }
