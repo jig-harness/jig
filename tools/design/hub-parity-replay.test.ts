@@ -8,12 +8,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { readInventory } from "./hub-parity/baseline.ts";
+import { loadReleases, readInventory } from "./hub-parity/baseline.ts";
 import {
   type Deletion,
   DELETIONS_FILE,
   deletionRows,
   matches,
+  provenRuns,
   type ReplayRecord,
   replayPath,
   replayProblems,
@@ -109,6 +110,27 @@ describe("the deletion list", () => {
 });
 
 describe("the archived replay", () => {
+  test("only a passing run of the same bytes spares a later replay", () => {
+    const dir = parityCopy();
+    const captured = loadReleases(dir).records.find(
+      ({ tag }) => tag === lastTag(dir),
+    );
+    if (captured === undefined) throw new Error("no captured release");
+    const areas = ["plugin/hub", "plugin/send", "plugin/worker"];
+    const proven = (release = captured) =>
+      provenRuns(dir, release, areas, true).map(({ area }) => area);
+    expect(proven()).toEqual(areas);
+    editRecord(dir, (record) => {
+      for (const run of record.runs) {
+        if (run.area === "plugin/send") run.failed = 1;
+        if (run.area === "plugin/worker") run.warm = null;
+      }
+    });
+    expect(proven()).toEqual(["plugin/hub"]);
+    expect(proven({ ...captured, digest: "other" })).toEqual([]);
+    expect(proven({ ...captured, commit: "other" })).toEqual([]);
+  });
+
   test("every workflow on this tree's deletion list keeps a passing replay or a retirement", () => {
     expect(problems(PARITY)).toEqual([]);
   });

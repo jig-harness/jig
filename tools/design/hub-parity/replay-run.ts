@@ -28,6 +28,7 @@ import {
   type AreaRun,
   type Deletion,
   deletionRows,
+  provenRuns,
   type ReplayRecord,
   readDeletions,
   replayPath,
@@ -55,6 +56,8 @@ export class ReplayError extends Error {
 export interface ReplayOptions {
   /** Repeat every area's run on the same install to time it warm. */
   warm: boolean;
+  /** Keep each passing archived run of the same release bytes, and run the rest. */
+  missing: boolean;
   /** How long one area's run may take, lock wait included. */
   timeoutMs: number;
   /** Prints progress. */
@@ -373,7 +376,13 @@ export async function replayRelease(
   options: ReplayOptions,
 ): Promise<ReplayRecord> {
   const { deletions, captured } = target(parityDir);
-  const areas = runAreas(deletions);
+  const listed = runAreas(deletions);
+  const kept = options.missing
+    ? provenRuns(parityDir, captured, listed, options.warm)
+    : [];
+  const areas = listed.filter(
+    (area) => !kept.some((run) => run.area === area),
+  );
   const cache = outsideDir(repo, "jig-hub-replay-cache-");
   let root: string | null = null;
   try {
@@ -385,7 +394,8 @@ export async function replayRelease(
       throw new ReplayError(
         `${captured.tag} has no ${missing.join(", ")} to replay`,
       );
-    const runs = await runAll(tree, areas, sessionFreeEnv(cache), options);
+    const ran = await runAll(tree, areas, sessionFreeEnv(cache), options);
+    const runs = [...kept, ...ran].sort((a, b) => a.area.localeCompare(b.area));
     const record: ReplayRecord = {
       tag: captured.tag,
       commit: captured.commit,

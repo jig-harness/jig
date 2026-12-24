@@ -236,6 +236,27 @@ const passed = (run: RunCounts): boolean =>
 const passes = (run: AreaRun): boolean =>
   passed(run) && (run.warm === null || passed(run.warm));
 
+/** The archived runs that still prove an area: passing ones, warm too when the
+ * replay asks for that, of the captured release's own bytes. */
+export function provenRuns(
+  parityDir: string,
+  captured: { tag: string; commit: string; digest: string },
+  areas: readonly string[],
+  warm: boolean,
+): AreaRun[] {
+  const record = readJson(replayPath(parityDir, captured.tag));
+  if (
+    !isReplayRecord(record) ||
+    record.commit !== captured.commit ||
+    record.digest !== captured.digest
+  )
+    return [];
+  return record.runs.filter(
+    (run) =>
+      areas.includes(run.area) && passes(run) && (run.warm !== null || !warm),
+  );
+}
+
 /** Whether a passing run covers the area: a run of the area itself or of one containing it. */
 function covered(runs: AreaRun[], area: string): boolean {
   return runs.some((run) => inside(area, run.area) && passes(run));
