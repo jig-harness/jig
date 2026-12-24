@@ -102,11 +102,13 @@
  * prints `removed`: `false`, with nothing written, when the tracker holds
  * none, the same on every adapter.
  *
- * `migrate-relations` converts the relations an adapter once kept as text
- * into the tracker's own (GitHub: the `related` comments become related
- * links and are marked superseded), and reports what it converted; with
- * `--dry-run` it writes nothing. Run it again after a failure: it only does
- * what is left.
+ * `migrate-relations` converts legacy GitHub comment links to native related
+ * links, posts separate supersession comments and reports what it converted.
+ * `--dry-run` writes nothing and reports how many writes a real run would
+ * send (`writes`) and how long their pacing takes (`expectedDurationMs`).
+ * A real run spaces writes at least nine seconds apart. A rate-limit refusal
+ * stops the run and reports `stopped` with the issue, related keys, comment
+ * when known, reason and retry time (`retryAt`) when available.
  *
  * `attach` attaches a file in the form the tracker offers (`form`: Linear
  * and Jira `upload`; GitHub Issues a `comment` carrying a text file that
