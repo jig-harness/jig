@@ -233,4 +233,11 @@ const lanes = CHANGES.map((c, lane) => {
       margin-left: 8px;
     }
   }
+  /* The narrowest phones: two lines, so Pause keeps its place beside them. */
+  @media (width <= 359px) {
+    small {
+      display: block;
+      margin-left: 0;
+    }
+  }
 </style>

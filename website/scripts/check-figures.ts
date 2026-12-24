@@ -14,6 +14,11 @@
  *    one of its choices, when the page opens or when the choice is scrolled to
  *    the middle of the window; of a form in groups only the first group counts
  *    when the page opens, because the result stays under what is being set;
+ *  - on a phone of 390 by 844, a station of the home page's main line lies
+ *    outside the unscrolled window, or at 390 by 700 their upper row does not
+ *    begin there;
+ *  - on a phone 320 pixels wide, a control or Pause button of a figure on the
+ *    home page or Overview is cut off at the side;
  *  - a press moves the page: its height, scroll position, headline, address
  *    or history;
  *  - at any size, the browser reports an error, such as something the content
@@ -41,6 +46,8 @@ const PAGES: Readonly<Record<string, number>> = {
   "/adopt/": 3,
   "/models-and-learning/": 4,
 };
+/** The pages whose controls are measured at 320 pixels. */
+const NARROW = ["/", "/factory/"];
 /** The pages that open with a figure a phone shows whole, before scrolling. */
 const OPENS_WITH_FIGURE = /^\/factory\//;
 const WINDOWS = [
@@ -299,6 +306,7 @@ const isUnder = (choice: Locator, middle: boolean) =>
 async function covered(page: Page): Promise<string[]> {
   const found: string[] = [];
   for (const choice of await page.locator(FIGURES).locator(CONTROLS).all()) {
+    await turnTo(page, choice);
     if (!(await choice.isVisible())) continue;
     const label =
       (await choice.getAttribute("aria-label")) ?? (await choice.textContent());
@@ -311,11 +319,63 @@ async function covered(page: Page): Promise<string[]> {
   return found;
 }
 
-/** Every phone in PHONES, then back to the window the visit has. */
-async function checkCover(page: Page, path: string) {
+/** The stations of the home page's main line that the first screen lacks. */
+const missing = (page: Page) =>
+  page.evaluate(() => {
+    const whole = innerHeight > 700;
+    return ["issue", "build", "check", "review", "merge"].filter((id) => {
+      const at = document
+        .querySelector(`[data-go="${id}"]`)
+        ?.getBoundingClientRect();
+      if (!at) return true;
+      if (whole) return at.bottom > innerHeight;
+      // The upper row begins with its signs, a quarter down each station.
+      const upper = id === "build" || id === "review";
+      return upper && at.top + at.height / 4 > innerHeight;
+    });
+  });
+
+/** The controls and Pause buttons that a side of the window or their figure's
+ * frame cuts off. */
+const cutOff = (page: Page) =>
+  page.evaluate(
+    ([figures, controls]) =>
+      [...document.querySelectorAll(figures)].flatMap((figure) => {
+        const frame = figure.matches(".board")
+          ? figure.getBoundingClientRect()
+          : { left: 0, right: innerWidth };
+        return [
+          ...figure.querySelectorAll<HTMLElement>(
+            `${controls}, [data-motion-switch], [data-run]`,
+          ),
+        ]
+          .filter((e) => {
+            const { left, right } = e.getBoundingClientRect();
+            return (
+              right > left && (left < frame.left - 1 || right > frame.right + 1)
+            );
+          })
+          .map((e) => e.getAttribute("aria-label") ?? e.textContent.trim());
+      }),
+    [FIGURES, CONTROLS] as const,
+  );
+
+/** Every phone in PHONES, and where NARROW says so the narrowest, then back to the window the visit
+ * has. */
+async function checkPhones(page: Page, path: string) {
   const window = page.viewportSize();
+  if (NARROW.includes(path)) {
+    await page.setViewportSize({ width: 320, height: 640 });
+    for (const name of await cutOff(page))
+      problems.push(`${path} at 320x640, "${name}" is cut off at the side`);
+  }
   for (const phone of PHONES) {
     await page.setViewportSize(phone);
+    if (path === "/" && phone.width === 390)
+      for (const id of await missing(page))
+        problems.push(
+          `${path} at ${phone.width}x${phone.height}, the station "${id}" is not on the first screen`,
+        );
     for (const what of await covered(page))
       problems.push(`${path} at ${phone.width}x${phone.height}, ${what}`);
   }
@@ -338,7 +398,7 @@ async function visit(
   page.on("pageerror", (error) => problems.push(`${path}: ${error.message}`));
   await page.goto(origin + path);
   await page.evaluate(() => document.fonts.ready);
-  if (window.name === "phone") await checkCover(page, path);
+  if (window.name === "phone") await checkPhones(page, path);
   await pressAll(page, path, window);
   await context.close();
 }

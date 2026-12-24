@@ -266,6 +266,27 @@ const ways = await Promise.all(
       padding: 0 0 0 0;
     }
   }
+  /* On a phone the scene follows the buttons, so the first screen shows it;
+     the line about the license comes after it. */
+  @media (width <= 760px) and (height >= 560px) {
+    .stage {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0;
+      padding-top: 28px;
+    }
+    .text {
+      display: contents;
+    }
+    .actions {
+      margin-bottom: 18px;
+    }
+    .cost {
+      order: 1;
+      margin-top: 12px;
+    }
+  }
   /* On a phone only the phone's picture is large enough to read. */
   @media (width <= 620px) {
     .devices :global(.desk) {

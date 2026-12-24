@@ -114,7 +114,9 @@ has these sections, in this order, and fits in about four screens at 1440 by
    sentence under the scene says what happens there and who does it. The
    sentences are in `website/src/lib/steps.ts` and state
    [FACTORY.md](../FACTORY.md)'s facts. On a phone the sentence stands over
-   the scene, and both fit on one screen.
+   the scene and both fit on one screen. The scene follows the buttons there,
+   so the first screen of 390 by 844 pixels shows the stations from Issue to
+   Merge; the line about the license comes after it.
 2. **How a team runs it.** In your session and with a hub, each with a small
    figure, its text from the README and the hub's status.
 3. **The dashboard.** A desktop and a phone picture in frames, and a link to

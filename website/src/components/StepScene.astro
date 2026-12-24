@@ -41,9 +41,9 @@ const pc = (part: number, whole: number) => `${((part / whole) * 100).toFixed(2)
         ))
       }
     </ol>
-    <p class="hint" data-hint hidden>Press a step to stay with it.</p>
     <RunButton />
   </div>
+  <p class="hint" data-hint hidden>Press a step to stay with it.</p>
 </div>
 
 <script>
@@ -157,16 +157,11 @@ const pc = (part: number, whole: number) => `${((part / whole) * 100).toFixed(2)
   }
   /* Said only where the script has made the stations work. */
   .hint {
-    position: absolute;
-    left: 0;
-    bottom: -26px;
-    margin: 0;
+    position: relative;
+    margin: 6.4px 0 4px;
     color: var(--muted);
     font-size: 14px;
     line-height: 1.4;
-  }
-  .live .caption {
-    margin-bottom: 30px;
   }
   .labels button:enabled {
     cursor: pointer;
@@ -182,29 +177,31 @@ const pc = (part: number, whole: number) => `${((part / whole) * 100).toFixed(2)
     .caption {
       margin: -30px 4% 0 6%;
     }
+    .hint {
+      margin-inline: 6% 4%;
+    }
   }
   /* On a phone the sentence stands over the scene and stays at the window's
-     upper edge, so a pressed station has its answer in view and no station
-     lies under it when the page opens. */
+     upper edge, so a pressed station has its answer in view. It reaches into
+     the empty floor above the stations and fades out there, so the two read
+     as one and no station lies under it when the page opens. */
   @media (width <= 760px) and (height >= 560px) {
     .steps:global(.live) {
       display: flex;
       flex-direction: column;
-    }
-    .steps:global(.live) .hint {
-      bottom: 6px;
     }
     .steps:global(.live) .caption {
       order: -1;
       position: sticky;
       top: 0;
       z-index: 3;
-      margin-bottom: 0;
-      padding-bottom: 30px;
-      background: var(--bg);
-      box-shadow:
-        -24px 0 var(--bg),
-        24px 0 var(--bg);
+      margin: 0 -24px -8%;
+      padding-inline: 24px;
+      padding-bottom: 14px;
+      background: linear-gradient(var(--bg) calc(100% - 14px), transparent);
+    }
+    .steps:global(.live) .dwell {
+      inset-inline: 24px;
     }
   }
   @media (width <= 550px) {
