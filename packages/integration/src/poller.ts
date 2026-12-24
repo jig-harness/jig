@@ -483,23 +483,14 @@ async function pollPages(
   // A batch the Hub refuses for good would be resent identically on every run,
   // so its page is dropped and recorded as a gap. A scan cannot skip a page, so
   // an inventory request abandons the scan and the next run starts a new one.
-  // Any other refusal concerns the transport, credential, grant or Hub and
-  // keeps the request pending: dropping it would lose every page. The Hub also
-  // answers `invalid-request` for a skewed clock, version skew or a wrong
-  // route, so a second such page waits until the Hub has accepted a batch. A
-  // repair page never waits: its gap is still recorded, and holding it would
-  // stop the ordinary sync over a page that was dropped before.
+  // Keep the request pending on other refusals. Even a correlated
+  // `invalid-request` can come from clock skew, version skew or a wrong route.
   function dropRefused(
     pending: Pending,
     error: unknown,
   ): PollResult | undefined {
     if (!(error instanceof BatchRefused)) throw error;
     const inventory = pending.request.kind.startsWith("intake.inventory.");
-    const ambiguous =
-      !inventory &&
-      pending.repairOf === undefined &&
-      error.code === "invalid-request";
-    if (ambiguous && state.unconfirmedDrop) throw error;
     const failure = reportFailure(error, onDiagnostic);
     const { cursor } = readFrom(state, pending) ?? state;
     const refusal: Refusal = {
@@ -518,7 +509,6 @@ async function pollPages(
     }
     const next: Checkpoint = { ...state };
     delete next.pending;
-    if (ambiguous) next.unconfirmedDrop = true;
     return settlePage(next, { ...pending, gap: true }, refusal);
   }
 

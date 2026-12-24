@@ -272,7 +272,7 @@ describe("a recorded gap", () => {
     });
   });
 
-  test("never holds up the sync when the Hub keeps refusing its pages", async () => {
+  test("keeps multiple permanent refusals repairable after the sync advances", async () => {
     await fixture(async (options) => {
       const { run, reads, sent } = paged(options, new Set());
       const invalid = new Set(["item-0", "item-2"]);
@@ -286,7 +286,7 @@ describe("a recorded gap", () => {
           const itemId = payload.observations[0]?.itemId ?? "";
           if (!invalid.has(itemId)) return run.send(wire, signal);
           sent.push(itemId);
-          return refusal(kind, id, "invalid-request");
+          return refusal(kind, id, "stale-revision");
         },
       };
       const ranges = [
@@ -321,6 +321,47 @@ describe("a recorded gap", () => {
       expect(await poll({ ...strict, repair: true })).toMatchObject({
         status: "complete",
       });
+    });
+  });
+
+  test("retries an ambiguous refusal of a repair page with its gap intact", async () => {
+    await fixture(async (options) => {
+      const missing = new Set([2]);
+      const { run } = paged(options, missing);
+      await poll(run);
+      missing.clear();
+      const sent: string[] = [];
+      let refuse = true;
+      const repair: PollOptions = {
+        ...run,
+        repair: true,
+        async send(wire, signal) {
+          sent.push(wire.body);
+          const { id, kind } = read(
+            wire,
+            "tracker.observed",
+          ) as TrackerObservedRequest;
+          if (refuse) return refusal(kind, id, "invalid-request");
+          return run.send(wire, signal);
+        },
+      };
+      expect(await poll(repair)).toMatchObject({
+        status: "invalid-request",
+        refused: 0,
+        openGaps: 1,
+      });
+      expect(await missingRanges(run)).toEqual([["2", "3"]]);
+      expect((await stored(run)).pending).toMatchObject({
+        repairOf: expect.any(String),
+      });
+
+      refuse = false;
+      expect(await poll(repair)).toMatchObject({
+        status: "complete",
+        openGaps: 0,
+      });
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toBe(sent[0]);
     });
   });
 

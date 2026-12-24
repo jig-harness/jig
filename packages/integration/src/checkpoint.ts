@@ -41,7 +41,7 @@ export interface Scan {
   consistencyMode?: InventoryPayload["consistencyMode"];
 }
 
-/** The last batch the Hub refused for good; `cursor` is where its page was read. */
+/** The last dropped batch and the cursor its page was read from. */
 export interface Refusal {
   code: BatchRefusalCode;
   atMs: number;
@@ -59,7 +59,7 @@ export interface Checkpoint extends GapLog {
   lastCompletedAtMs?: number;
   lastGapAtMs?: number;
   lastRefusal?: Refusal;
-  /** An `invalid-request` page was dropped since the last acknowledgement. */
+  /** Older pollers set this when they dropped a page for `invalid-request`. */
   unconfirmedDrop?: boolean;
   scan?: Scan;
   pending?: Pending;
