@@ -21,6 +21,7 @@ import {
   type FactColumn,
   HISTORY_FAMILY,
   ISSUE_TYPE_FACET,
+  ISSUE_TYPE_UNREAD_FACET,
   type ItemFacet,
 } from "./source-facts.ts";
 import { itemLinks } from "./source-links.ts";
@@ -213,7 +214,12 @@ function viewOf(
 
 function issueTypeOf(facets: ReadonlyMap<string, readonly string[]>) {
   const issueType = facets.get(ISSUE_TYPE_FACET)?.[0];
-  return issueType === undefined ? {} : { issueType };
+  return {
+    ...(issueType === undefined ? {} : { issueType }),
+    ...(facets.has(ISSUE_TYPE_UNREAD_FACET)
+      ? { issueTypeUnread: true as const }
+      : {}),
+  };
 }
 
 function epicWorkOf(facets: ReadonlyMap<string, readonly string[]>) {

@@ -11,6 +11,7 @@ import {
 import {
   epicSummary,
   epicWorkKey,
+  issueTypeName,
   listedEpicType,
 } from "./github-epic-work.ts";
 import {
@@ -93,7 +94,9 @@ export async function listOpenIssues(
   const policy = issuePolicyBlob(enclosing, errors);
   const issues = nodes?.flatMap((node, index) => {
     const summary = epicSummary(object(node)?.subIssuesSummary);
-    const epicType = listedEpicType(object(node) ?? {}, policy);
+    const listed = object(node) ?? {};
+    const issueType = issueTypeName(listed);
+    const epicType = listedEpicType(listed, policy);
     return listedIssue(
       node,
       rank,
@@ -104,6 +107,7 @@ export async function listOpenIssues(
       ...(summary === undefined
         ? {}
         : { epicSummary: epicWorkKey(summary, policy) }),
+      ...(issueType === undefined ? {} : { issueType }),
       ...(epicType ? { epicType } : {}),
     }));
   });

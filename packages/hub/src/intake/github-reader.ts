@@ -602,7 +602,9 @@ async function readIssue(
   return ok({
     ...facts,
     ...(epicWork === undefined ? {} : { epicWork }),
-    ...(issueType === undefined ? {} : { issueType }),
+    ...(issueType === undefined
+      ? { issueTypeUnread: true as const }
+      : { issueType }),
     ...(holdLabels !== undefined
       ? {
           repoHoldLabels: {

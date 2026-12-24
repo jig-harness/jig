@@ -10,6 +10,7 @@ import {
   EPIC_RETRY_FACET,
   EPIC_SUMMARY_FACET,
   ISSUE_TYPE_FACET,
+  ISSUE_TYPE_UNREAD_FACET,
   issueItem,
 } from "./source-facts.ts";
 import { addInvalidation } from "./source-fence.ts";
@@ -25,17 +26,21 @@ export function keepEpicWork(tx: Queries, input: TrustedReadCommit): void {
     captured: { partition, target },
     epicWork,
     issueType,
+    issueTypeUnread,
   } = input;
   if (input.reads[0]?.kind !== "tracker") return;
   const item = { partition, item: target };
-  // The native type is what makes an issue an epic where no label does.
-  if (issueType !== undefined)
+  // The native type is what makes an issue an epic where no label does. One
+  // the read could not see is kept as unread, never as none.
+  if (issueType !== undefined || issueTypeUnread) {
+    replaceFacet(tx, item, ISSUE_TYPE_FACET, issueType ? [issueType] : []);
     replaceFacet(
       tx,
       item,
-      ISSUE_TYPE_FACET,
-      issueType === null ? [] : [issueType],
+      ISSUE_TYPE_UNREAD_FACET,
+      issueTypeUnread ? ["unread"] : [],
     );
+  }
   replaceFacet(
     tx,
     item,

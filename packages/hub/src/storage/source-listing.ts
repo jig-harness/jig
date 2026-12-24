@@ -30,6 +30,8 @@ export interface ListedIssue {
   readonly state?: string;
   /** An open GitHub epic's lightweight child counts, carried by the listing. */
   readonly epicSummary?: string;
+  /** The native type, null when it has none. */
+  readonly issueType?: string | null;
   /** The native type makes it an epic under the repository's policy. */
   readonly epicType?: boolean;
   readonly parentIssueId?: string | null;
@@ -136,6 +138,19 @@ function blockersChanged(
   );
 }
 
+/** A kept type that differs from the listed one, or was unread, is read
+ * again. With none kept, only a type that makes the issue an epic is. */
+function typeChanged(
+  item: SourceItemView,
+  { issueType, epicType }: Pick<ListedIssue, "issueType" | "epicType">,
+): boolean {
+  if (issueType === undefined) return false;
+  if (item.issueTypeUnread) return true;
+  return item.issueType === undefined
+    ? epicType === true
+    : item.issueType !== issueType;
+}
+
 function listedStateChanged(
   item: SourceItemView,
   {
@@ -213,7 +228,7 @@ export function sourceListingOperations(db: Queries) {
         if (!item || item.evidenceRevision > since) return false;
         if (
           listedStateChanged(item, issue) ||
-          (issue.epicType === true && item.issueType === undefined) ||
+          typeChanged(item, issue) ||
           (!issue.closed && (item.epicWorkRetryAtMs ?? Infinity) <= now)
         )
           return true;

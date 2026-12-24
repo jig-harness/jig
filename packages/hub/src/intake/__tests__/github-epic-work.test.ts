@@ -398,7 +398,11 @@ test("a read keeps the native type, and a listing flags a type the policy makes 
   });
   expect(await typed.list()).toMatchObject({
     ok: true,
-    value: { issues: [expect.objectContaining({ epicType: true })] },
+    value: {
+      issues: [
+        expect.objectContaining({ issueType: "Initiative", epicType: true }),
+      ],
+    },
   });
   const other = fixture([], { parentLabels: [], namedType: "Initiative" });
   const listed = await other.list();

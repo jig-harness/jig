@@ -186,6 +186,16 @@ function holdOf(
 
 const fold = (name: string) => name.trim().toLowerCase();
 
+/** A native type the read could not see may be an epic's, wherever the
+ * repository names epic types. */
+const typeUnread = (
+  { item }: PickupIssue,
+  base: ManagedBase | string | undefined,
+) =>
+  item.issueTypeUnread === true &&
+  typeof base === "object" &&
+  (base.pickupMarks?.epicTypes.length ?? 0) > 0;
+
 /** The mark that keeps an issue from every pickup, by the label roles on the
  * repository's managed base: an epic by its label or native type, the human-in-the-loop flag or
  * one of its facets, a manual operations step. */
@@ -314,7 +324,10 @@ export function eligibilityInput(
     const holds = holdsOf(base, answers.holdLabels?.get(repository));
     items.set(canonicalJson([repo, issue.workId]), {
       ...pickup(repo, issue.workId, number),
-      state: readyForPickup(candidate) ? "ready" : "waiting",
+      state:
+        readyForPickup(candidate) && !typeUnread(issue, base)
+          ? "ready"
+          : "waiting",
       evidenceRevision: issue.watermark,
       evaluationGeneration: issue.evaluation,
       blockedBy: issue.blockers.map((b) => blockerId(names, b)),

@@ -13,7 +13,7 @@ import {
   type Pickups,
   signal,
 } from "./hub-pickups-fixture.ts";
-import { baseAnswer, list } from "./hub-read-fixture.ts";
+import { baseAnswer, issueAnswer, list } from "./hub-read-fixture.ts";
 
 /** What the queue says about the issue, as a person reads it. */
 async function queueReason({ hub, scratch }: Pickups) {
@@ -140,4 +140,35 @@ test("a hold, a blocker or a person's mark that comes between the offer and the 
     expect(await pickups.offered()).toEqual([]);
     expect(pickups.reasons(12)).toEqual([reason]);
   }
+});
+
+test("an issue type the read could not see holds the issue while epic types are named", async () => {
+  await using pickups = await openPickups();
+  pickups.reads.answer("JigBase", () =>
+    baseAnswer(undefined, {
+      isTruncated: false,
+      text: "issue_tracker: {labels: {epic_types: [Epic]}}",
+    }),
+  );
+  pickups.reads.answer("JigIssue", ({ variables }) =>
+    issueAnswer(
+      {
+        number: variables.number,
+        labels: list([{ name: LABEL }]),
+        issueType: null,
+        updatedAt: "2026-12-01T00:00:00Z",
+      },
+      [
+        {
+          type: "FORBIDDEN",
+          path: ["repository", "issue", "issueType"],
+          message: "Resource not accessible.",
+        },
+      ],
+    ),
+  );
+  await pickups.change(12);
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([]);
+  expect(pickups.reasons(12)).toEqual(["not-ready"]);
 });

@@ -345,7 +345,7 @@ test.each(["first", "later"] as const)(
   },
 );
 
-test("a listed epic type is read once its native type was never kept", () => {
+test("a listed type is read when it differs from the kept one, or the kept one was unread", () => {
   using world = fixture();
   const { storage, read } = world;
   const listing = {
@@ -355,22 +355,44 @@ test("a listed epic type is read once its native type was never kept", () => {
     nowMs: WHEN,
   };
   const entry = { itemId: "1", updatedAtMs: WHEN, labels: ["epic"] };
-  const toRead = (epicType: boolean) =>
+  const toRead = (issueType: string | null, epicType = false) =>
     storage.issuesToRead({
       ...listing,
       since: storage.listingStart(partition),
-      issues: [{ ...entry, epicSummary: "1:1", epicType }],
+      issues: [
+        {
+          ...entry,
+          epicSummary: "1:1",
+          issueType,
+          ...(epicType ? { epicType } : {}),
+        },
+      ],
     });
+  const keep = (fields: Partial<TrustedReadCommit>) =>
+    expect(
+      storage.recordTrustedRead({
+        ...read,
+        captured: storage.captureSourceTarget(parent),
+        ...fields,
+      }),
+    ).toMatchObject({ ok: true });
   expect(storage.recordTrustedRead(read)).toMatchObject({ ok: true });
-  expect(toRead(false)).toEqual([]);
-  expect(toRead(true)).toEqual([expect.objectContaining(parent)]);
+  // A type never kept is read only when it makes the issue an epic.
+  expect(toRead("Task")).toEqual([]);
+  expect(toRead("Epic", true)).toEqual([expect.objectContaining(parent)]);
+  keep({ issueType: "Task" });
+  expect(storage.sourceItem(partition, parent.target)?.issueType).toBe("Task");
+  expect(toRead("Task")).toEqual([]);
+  expect(toRead("Epic", true)).toEqual([expect.objectContaining(parent)]);
+  keep({ issueType: "Epic" });
+  expect(toRead("Epic", true)).toEqual([]);
+  expect(toRead("Task")).toEqual([expect.objectContaining(parent)]);
+  keep({ issueTypeUnread: true });
+  expect(storage.sourceItem(partition, parent.target)).toMatchObject({
+    issueTypeUnread: true,
+  });
   expect(
-    storage.recordTrustedRead({
-      ...read,
-      captured: storage.captureSourceTarget(parent),
-      issueType: "Epic",
-    }),
-  ).toMatchObject({ ok: true });
-  expect(storage.sourceItem(partition, parent.target)?.issueType).toBe("Epic");
-  expect(toRead(true)).toEqual([]);
+    storage.sourceItem(partition, parent.target)?.issueType,
+  ).toBeUndefined();
+  expect(toRead("Task")).toEqual([expect.objectContaining(parent)]);
 });
