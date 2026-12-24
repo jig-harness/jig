@@ -9,6 +9,14 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expectSpawnExited } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
+
+const posixTest = test.skipIf(
+  skipsOnWindows(
+    "process-lifecycle",
+    "cancellation is witnessed through POSIX shell shims and process signals",
+  ),
+);
 
 const pausedCommand = String.raw`#!/bin/sh
 printf '%s\n' "$*" > "$JIG_TEST_READ_PID.args"
@@ -69,7 +77,7 @@ async function cancelRead(binding: string, stage: string) {
 
 for (const binding of ["shared", "drive-pr"]) {
   for (const stage of ["admission", "page", "whole", "conditional"]) {
-    test.skipIf(process.platform === "win32")(
+    posixTest(
       `${binding} read cancels during ${stage}`,
       () => cancelRead(binding, stage),
       20_000,
@@ -77,20 +85,20 @@ for (const binding of ["shared", "drive-pr"]) {
   }
 }
 
-test.skipIf(process.platform === "win32")(
+posixTest(
   "drive-pr read cancels a running repository scope probe",
   () => cancelRead("drive-pr", "scope"),
   20_000,
 );
 
-test.skipIf(process.platform === "win32")(
+posixTest(
   "a read cancels its cold quota owner discovery",
   () => cancelRead("shared", "owner"),
   20_000,
 );
 
 for (const stage of ["transport-scope", "whole-scope"]) {
-  test.skipIf(process.platform === "win32")(
+  posixTest(
     `drive-pr read cancels ${stage} resolution`,
     () => cancelRead("drive-pr", stage),
     20_000,
