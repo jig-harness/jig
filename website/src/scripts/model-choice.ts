@@ -11,6 +11,7 @@ import { motion, onMotion, setMotion, watchView } from "./motion.ts";
 function setUp(figure: HTMLElement, form: HTMLFormElement): void {
   const run = figure.querySelector<HTMLButtonElement>("[data-run]");
   const bar = figure.querySelector<HTMLElement>("[data-dwell]");
+  const said = figure.querySelector<HTMLElement>("[data-effort-said]");
   const told = figure.querySelector<HTMLElement>("[data-told]");
   let at = 0;
   let auto = motion() !== "none";
@@ -31,8 +32,9 @@ function setUp(figure: HTMLElement, form: HTMLFormElement): void {
       review: set.has("review"),
     });
     light("reason", reason);
-    light("raise", raise);
+    light("raise", String(raise));
     light("effort", effort);
+    if (said) said.textContent = `The effort is ${effort}.`;
     figure.dataset.level = level;
     figure.dataset.at = effort;
   }

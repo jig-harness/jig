@@ -4,7 +4,7 @@
 // rule is lib/model-choice.ts's, the models are the defaults of Jig's own
 // configuration. scripts/model-choice.ts moves it. Without JavaScript the
 // levels stand with every rule under them.
-import { EFFORTS, KINDS, RAISES, REASONS, SIZES } from "../../lib/model-choice.ts";
+import { EFFORT_REASONS, EFFORTS, KINDS, REASONS, SIZES } from "../../lib/model-choice.ts";
 import { parseRoutingModels } from "../../../../plugin/shared/pickup/routing.ts";
 import RunButton from "../RunButton.astro";
 import { SIGNS } from "../../lib/scene.ts";
@@ -80,9 +80,10 @@ const RISKS = [
       {Object.entries(REASONS).map(([id, r]) => <div data-reason={id}><h2 class="display">{r.title}</h2><p>{r.text}</p></div>)}
     </div>
     <div class="effort">
-      <p class="meter"><span class="vh">Effort, from low to highest:</span>{EFFORTS.map((e) => <span data-effort={e}>{e}</span>)}</p>
+      <p class="vh" data-effort-said>The effort goes from low to max.</p>
+      <p class="meter" aria-hidden="true">{EFFORTS.map((e) => <span data-effort={e}>{e}</span>)}</p>
       <div class="stack">
-        {Object.entries(RAISES).map(([id, text]) => <p data-raise={id}><b>Effort.</b> {text}</p>)}
+        {EFFORT_REASONS.map((text, id) => <p data-raise={id}><b>Effort.</b> {text}</p>)}
       </div>
     </div>
     <RunButton />
@@ -351,7 +352,7 @@ const RISKS = [
     gap: 5px;
     margin: 0 0 9px;
   }
-  .meter span:not(.vh) {
+  .meter span {
     padding-top: 6px;
     border-top: 5px solid var(--line);
     font: 500 12.5px/1.4 var(--mono);

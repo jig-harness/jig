@@ -78,14 +78,31 @@ export const EFFORTS = [
   "max",
 ] as const satisfies readonly Effort[];
 
-/** What raised the effort above where the kind of work starts it. */
-export const RAISES = {
-  none: "The kind of work decides how much the model is asked to think.",
-  size: "Size L or XL adds one step.",
-  review: "The required review adds one step.",
-  both: "The size and the required review each add one step, up to the highest.",
-} as const;
-export type Raise = keyof typeof RAISES;
+/** What can add a step to the effort the kind of work starts with. The label
+    of a risk does when the repository's change areas list it, as Jig's
+    default expects. */
+const RAISES = [
+  { says: "the risk", applies: (issue: Issue) => issue.sensitive },
+  { says: "the size", applies: (issue: Issue) => isLarge(issue.size) },
+  { says: "the special review", applies: (issue: Issue) => issue.review },
+] as const;
+
+/** One sentence for each set of raises, by which of them apply. */
+export const EFFORT_REASONS: readonly string[] = Array.from(
+  { length: 2 ** RAISES.length },
+  (_, set) => {
+    const [first, ...rest] = RAISES.filter((_r, i) => set & (1 << i)).map(
+      (r) => r.says,
+    );
+    if (!first)
+      return "The kind of work decides how much the model is asked to think.";
+    const all = [first, ...rest].join(", ").replace(/, (?=[^,]*$)/, " and ");
+    const said = all.charAt(0).toUpperCase() + all.slice(1);
+    return rest.length
+      ? `${said} each add one step, up to the highest.`
+      : `${said} adds one step.`;
+  },
+);
 
 const BASE: Readonly<Record<Kind, number>> = {
   task: 0,
@@ -110,18 +127,13 @@ export function choiceOf(issue: Issue): {
   reason: Reason;
   level: Tier;
   effort: Effort;
-  raise: Raise;
+  /** Its sentence in EFFORT_REASONS. */
+  raise: number;
 } {
-  const large = isLarge(issue.size);
   const reason = reasonOf(issue);
-  const step = BASE[issue.kind] + Number(large) + Number(issue.review);
-  const raise = large
-    ? issue.review
-      ? "both"
-      : "size"
-    : issue.review
-      ? "review"
-      : "none";
+  const raises = RAISES.map((r) => Number(r.applies(issue)));
+  const step = raises.reduce((sum, one) => sum + one, BASE[issue.kind]);
+  const raise = raises.reduce((set, one, i) => set | (one << i), 0);
   return {
     reason,
     level: REASONS[reason].level,
@@ -135,5 +147,5 @@ export const SHOWN: readonly Issue[] = [
   { kind: "bug", size: "S", sensitive: false, review: false },
   { kind: "feature", size: "L", sensitive: false, review: false },
   { kind: "task", size: "M", sensitive: false, review: false },
-  { kind: "improvement", size: "S", sensitive: true, review: true },
+  { kind: "improvement", size: "S", sensitive: true, review: false },
 ];

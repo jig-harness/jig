@@ -9,12 +9,15 @@
  *  - on a phone (390 by 700), a control and its explanation do not fit into
  *    the window together;
  *  - a press moves the page: its height, scroll position, headline, address
- *    or history.
+ *    or history;
+ *  - a press does not show the part it names, or, where the reader sets an
+ *    issue, not the level, effort and reasons that follow from it.
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { cli } from "../../lib/cli.ts";
+import { choiceOf, type Issue } from "../src/lib/model-choice.ts";
 import { dist, launch, serve } from "./built-site.ts";
 
 /** The visitor pages with such figures, and how many each has: a figure that
@@ -62,6 +65,25 @@ const look = (page: Page, figure: number, control: number) =>
         figure: part(root),
         control: part(pressed),
         said: part(said),
+        answer: {
+          pick: pressed.dataset.pick,
+          shown: said.dataset.for,
+          chosen: pressed.getAttribute("aria-pressed"),
+        },
+        issue: root.matches("[data-choice]")
+          ? {
+              set: [
+                ...new FormData(root.querySelector("form") ?? undefined),
+              ].map(([name, value]) => [name, String(value)]),
+              shown: [
+                root.dataset.level,
+                root.dataset.at,
+                said.dataset.reason,
+                root.querySelector<HTMLElement>("[data-raise].now")?.dataset
+                  .raise,
+              ].join(" "),
+            }
+          : undefined,
         name: (pressed.getAttribute("aria-label") ?? pressed.textContent)
           .trim()
           .replace(/\s+/g, " ")
@@ -120,6 +142,27 @@ function moved({ page: before }: Look, { page: after }: Look): string[] {
     );
 }
 
+/** What a press should have shown and did not. */
+function unanswered({ answer, issue }: Look): string[] {
+  if (issue) {
+    const set = Object.fromEntries(issue.set);
+    const { level, effort, reason, raise } = choiceOf({
+      kind: set.kind as Issue["kind"],
+      size: set.size as Issue["size"],
+      sensitive: "sensitive" in set,
+      review: "review" in set,
+    });
+    const due = [level, effort, reason, raise].join(" ");
+    return issue.shown === due
+      ? []
+      : [`the figure shows "${issue.shown}", not "${due}"`];
+  }
+  const { pick, shown, chosen } = answer;
+  return pick === undefined || (shown === pick && chosen === "true")
+    ? []
+    : [`the figure shows "${shown}", not "${pick}"`];
+}
+
 /** Presses one control and says what is wrong after it. */
 async function pressOne(page: Page, figure: number, c: number, window: Window) {
   const first = figure === 0;
@@ -143,9 +186,11 @@ async function pressOne(page: Page, figure: number, c: number, window: Window) {
   const after = await look(page, figure, c);
   if (!after) return [`"${before.name}" shows no explanation`];
   const missed = UNSEEN[window.name](after, first);
-  return [...(missed ? [missed] : []), ...moved(before, after)].map(
-    (what) => `after "${after.name}", ${what}`,
-  );
+  return [
+    ...(missed ? [missed] : []),
+    ...moved(before, after),
+    ...unanswered(after),
+  ].map((what) => `after "${after.name}", ${what}`);
 }
 
 async function pressAll(page: Page, path: string, window: Window) {

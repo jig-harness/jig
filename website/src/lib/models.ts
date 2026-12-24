@@ -4,7 +4,7 @@
  * changes, the figure is checked again.
  */
 import type { Evidence, Step } from "./architecture.ts";
-import type { Sign, Tone } from "./scene.ts";
+import type { Sign } from "./scene.ts";
 
 /** An account that runs out, and a change that keeps coming back. */
 export const ACCOUNT_STEPS: readonly Step[] = [
@@ -50,8 +50,8 @@ export const MEASURES: readonly Measure[] = [
   {
     id: "results",
     name: "Known results",
-    title: "Below 30 results there is no figure",
-    text: "A result is known once the pull request is merged or closed, or when the agent finished without making one. With fewer than 30, the report says “too few”.",
+    title: "Below 30 values there is no figure",
+    text: "A result is known once the pull request is merged or closed, or when the agent finished without making one. With fewer than 30, the report says “too few” and leaves out the share. Rounds and minutes are counted on their own.",
   },
   {
     id: "merged",
@@ -67,7 +67,7 @@ export const MEASURES: readonly Measure[] = [
     a: "a median",
     b: TOO_FEW,
     title: "How often a change was repaired",
-    text: "This is the median, the middle value, over the pull requests that were merged or closed. Those that needed no repair count as zero.",
+    text: "This is the median, the middle value, over the pull requests that were merged or closed. Those that needed no repair count as zero. It needs 30 pull requests of its own.",
   },
   {
     id: "minutes",
@@ -75,7 +75,7 @@ export const MEASURES: readonly Measure[] = [
     a: "a median",
     b: TOO_FEW,
     title: "How long the agent worked",
-    text: "This is the median time from the start of the agent to its end. The time a person needs for the review is not in it.",
+    text: "This is the median time from the start of the agent to its end. It needs 30 measured times of its own. The time a person needs for the review is not in it.",
   },
   {
     id: "cost",
@@ -87,103 +87,67 @@ export const MEASURES: readonly Measure[] = [
   },
 ];
 
-export interface Turn {
-  id: string;
-  name: string;
-  sign: Sign;
-  tone: Tone;
-  title: string;
-  text: string;
-  facts: readonly { name: string; value: string }[];
-}
-
-/** How a mistake becomes a rule. */
-export const TURNS: readonly Turn[] = [
-  {
-    id: "note",
-    name: "Note",
-    sign: "requirements",
-    tone: "accent",
-    title: "The mistake is written down",
-    text: "At the end of its work an agent notes what went wrong, and which instruction, check or review should have prevented it. Your team turns these notes on first.",
-    facts: [
-      { name: "Who acts", value: "An agent, or a person who saw it" },
-      { name: "Leaves", value: "A note that names the kind of mistake" },
-    ],
-  },
-  {
-    id: "count",
-    name: "Count",
-    sign: "score",
-    tone: "accent",
-    title: "The same mistake is counted",
-    text: "The notes of all your repositories can go to one place. An agent groups them when a person asks for it, the most frequent kind first.",
-    facts: [
-      { name: "Who acts", value: "An agent, when a person asks" },
-      { name: "Leaves", value: "A list, with how often each kind came back" },
-    ],
-  },
-  {
-    id: "propose",
-    name: "Propose",
-    sign: "plan",
-    tone: "accent",
-    title: "An agent proposes a change",
-    text: "It names the file and writes the new text. For a mistake that came back, it prefers a check that runs by itself to one more instruction.",
-    facts: [
-      { name: "Who acts", value: "An agent" },
-      { name: "Leaves", value: "A proposal, and nothing changed yet" },
-    ],
-  },
-  {
-    id: "try",
-    name: "Try",
-    sign: "publisher",
-    tone: "accent",
-    title: "A new check is tried on old code",
-    text: "It has to find the mistake in the code as it was before the correction. It also has to stay quiet on code that is right.",
-    facts: [
-      { name: "Who acts", value: "An agent" },
-      { name: "Leaves", value: "Test cases that stay with the check" },
-    ],
-  },
-  {
-    id: "decide",
-    name: "Decide",
-    sign: "merge",
-    tone: "amber",
-    title: "A person decides",
-    text: "They approve each proposal, change it, put it off or turn it down. If nobody is there, the agent stops at the proposal.",
-    facts: [
-      { name: "Who acts", value: "A person of your team" },
-      { name: "Leaves", value: "A decision with its reason" },
-    ],
-  },
-  {
-    id: "use",
-    name: "Use",
-    sign: "agent",
-    tone: "accent",
-    title: "The rule counts for every agent",
-    text: "It reaches your repository as a pull request, and every later change is held to it. Whether mistakes come back less often is not known: Jig counts them, but has no trend to show yet.",
-    facts: [
-      { name: "Who acts", value: "Every agent, on every change" },
-      { name: "Leaves", value: "Hits and false alarms to judge the rule by" },
-    ],
-  },
-  {
-    id: "withdraw",
-    name: "Withdraw",
-    sign: "drive",
-    tone: "red",
-    title: "A rule can be taken back",
-    text: "When a check raises too many false alarms, or another one finds the same mistakes, its owner can remove it. They write down what is lost and when it should come back.",
-    facts: [
-      { name: "Who acts", value: "The person who owns the check" },
-      { name: "Leaves", value: "The reason, and when to bring it back" },
-    ],
-  },
+/** A station on the way from a mistake to a rule. */
+type Turn = readonly [
+  sign: Sign,
+  title: string,
+  text: string,
+  who: string,
+  leaves: string,
 ];
+
+/** How a mistake becomes a rule, by the name of each station. */
+export const TURNS = {
+  Note: [
+    "requirements",
+    "The mistake is written down",
+    "At the end of its work an agent notes what went wrong, and which instruction, check or review should have prevented it. Your team turns these notes on first.",
+    "An agent, or a person who saw it",
+    "A note that names the kind of mistake",
+  ],
+  Count: [
+    "score",
+    "The same mistake is counted",
+    "The notes of all your repositories can go to one place. An agent groups them when a person asks for it, the most frequent kind first.",
+    "An agent, when a person asks",
+    "A list, with how often each kind came back",
+  ],
+  Propose: [
+    "plan",
+    "An agent proposes a change",
+    "It names the file and writes the new text. For a mistake that came back, it prefers a check that runs by itself to one more instruction.",
+    "An agent",
+    "A proposal, and nothing changed yet",
+  ],
+  Try: [
+    "publisher",
+    "A new check is tried on old code",
+    "It has to find the mistake in the code as it was before the correction. It also has to stay quiet on code that is right.",
+    "An agent",
+    "Test cases that stay with the check",
+  ],
+  Decide: [
+    "merge",
+    "A person decides",
+    "They approve each proposal, change it, put it off or turn it down. If nobody is there, the agent stops at the proposal.",
+    "A person of your team",
+    "A decision with its reason",
+  ],
+  Use: [
+    "agent",
+    "The rule counts for every agent",
+    "It reaches your repository as a pull request, and every later change is held to it. Whether mistakes come back less often is not known: Jig counts them, but has no trend to show yet.",
+    "Every agent, on every change",
+    "Hits and false alarms to judge the rule by",
+  ],
+  Withdraw: [
+    "drive",
+    "A rule can be taken back",
+    "When a check raises too many false alarms, or another one finds the same mistakes, its owner can remove it. They write down what is lost and when it should come back.",
+    "The person who owns the check",
+    "The reason, and when to bring it back",
+  ],
+} as const satisfies Readonly<Record<string, Turn>>;
 
 const HUB = "packages/hub/README.md";
 const REVIEW = "plugin/skills/review-reflections/SKILL.md";

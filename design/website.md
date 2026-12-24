@@ -289,7 +289,6 @@ maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions
 | `/` | README.md, FACTORY.md | [the home page](#the-home-page): the scene that explains the steps, a figure for each way to run Jig, the dashboard's pictures and the audit command |
 | `/dashboard/` | `packages/app`, the [hub operator guide](../packages/hub/README.md) | [the dashboard, running on sample data](#the-dashboard-page) on a desktop and a phone; what a person with a grant can do, and the hub's status |
 | `/docs/` | the route and document indexes | the front of the documentation: the audit command, rows to every guide and reference page, every module and skill by name, and the copies made for agents |
-| `/models-and-learning/` (later) | to be named by the page's pull request | how a model is chosen and how Jig improves, each point with its gap |
 | `/security/` (later) | to be named by the page's pull request | what an agent can reach and what is missing, each point with its gap |
 | `/features/` | FEATURES.md, the plugin README's skill tables, ROADMAP.md, FACTORY.md | reference under Docs: what a team gets, a section per feature with its problem, its prose, the skills that run it, the modules that state the practice, its stations and what is on the roadmap |
 | `/modules/` | modules/README.md, profiles.yaml | every module at three levels, in id order, with a profile switch, scaffolding jobs and the skills that run each |
@@ -606,7 +605,8 @@ The [epic](https://github.com/jig-harness/jig/issues/1019) holds the work.
    **Dashboard** with its demo
    ([#4954](https://github.com/jig-harness/jig/issues/4954)), and Adopt and the
    reference pages in the new look, all on the shared parts.
-4. **Later**: Models and learning, Security, and Why Jig. Security goes live
+4. **Models and learning**.
+5. **Later**: Security and Why Jig. Security goes live
    once every code-scanning alert has a verdict and no confirmed serious one
    is open.
 

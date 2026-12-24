@@ -16,7 +16,7 @@ const routeOf = ({ kind, size, sensitive, review }: Issue) =>
       labels: sensitive ? ["has-migration"] : [],
       sizes: [size.toLowerCase()],
       catalog: {
-        flags: [],
+        flags: ["has-migration"],
         reviews: review ? [{ area: "payments", skills: ["review"] }] : [],
       },
       hitl: "hitl",

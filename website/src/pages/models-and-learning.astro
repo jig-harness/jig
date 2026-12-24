@@ -92,7 +92,10 @@ import "../styles/board.css";
         </p>
       </div>
     </div>
-    <a class="go" href={`${REPO_URL}/blob/main/packages/hub/README.md#compare-models-by-kind-of-work`}>Read how to run the report on a hub</a>
+    <p class="after">
+      <a class="go" href={`${REPO_URL}/blob/main/packages/hub/README.md#compare-models-by-kind-of-work`}>Read how to run the report on a hub</a>
+      <a class="go" href={`${REPO_URL}/issues/4934`}>Read what is still missing to compare costs</a>
+    </p>
   </section>
 
   <section class="wrap band" id="learning">
@@ -103,7 +106,6 @@ import "../styles/board.css";
     <Turns />
     <p class="after">
       <a class="go" href={`${REFERENCE}#the-loop-that-sharpens-it`}>Read when a check is kept or removed</a>
-      <a class="go" href={`${REPO_URL}/pull/87`}>See a merged pull request that adds a review rule with its test cases</a>
     </p>
   </section>
 </Relay>
