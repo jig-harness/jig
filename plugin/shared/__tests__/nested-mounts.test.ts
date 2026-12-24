@@ -752,6 +752,33 @@ test.skipIf(process.platform !== "linux")(
   },
 );
 
+// A thread left unread may have unshared a mount namespace that holds the
+// tree, so one live thread's readable table does not answer for the process.
+const UNREAD_THREADS: [string, Record<string, string>][] = [
+  ["whose mount table cannot be read", {}],
+  ["whose stat cannot be read", { "202": "" }],
+];
+
+test.skipIf(process.platform !== "linux").each(UNREAD_THREADS)(
+  "a live thread %s still blocks collection beside one whose table opens",
+  (_, unread) => {
+    const pid0 = String(process.pid);
+    const { pid, nested } = probeSnapshot(
+      "State:\tZ (zombie)\nThreads:\t3\n",
+      {
+        [pid0]: threadStat(pid0, "Z", RUNNING_FLAGS | EXITING),
+        "201": threadStat("201", "R", RUNNING_FLAGS),
+        "202": threadStat("202", "R", RUNNING_FLAGS),
+        ...unread,
+      },
+      { "201": ["92 90 8:2 /dev/trees/app /workspace"] },
+    );
+    expect("unknown" in nested && nested.unknown).toBe(
+      `process ${pid}'s working directory and mounts cannot be read`,
+    );
+  },
+);
+
 test.skipIf(process.platform !== "linux")(
   "a live thread's mount table does not excuse an exiting thread whose table still opens",
   () => {
