@@ -57,6 +57,7 @@ async function claimAgainst(
     markerPostMs?: number;
     writeMs?: number;
     revalidateMs?: number;
+    outcomeMs?: number;
     createdAt?: number;
   } = {},
 ) {
@@ -70,7 +71,8 @@ async function claimAgainst(
   const out = await claimWithMarker(
     {
       postComment: async (_key, body) => {
-        if (readClaimMarker(body) !== null) await pass(took.markerPostMs);
+        const isMarker = readClaimMarker(body) !== null;
+        await pass(isMarker ? took.markerPostMs : took.outcomeMs);
         posted.push(comment(`c${posted.length}`, body, took.createdAt));
       },
       issueComments: async () => {
@@ -113,6 +115,7 @@ function waitOnLaterListed(
     markerPostMs?: number;
     writeMs?: number;
     revalidateMs?: number;
+    outcomeMs?: number;
   },
 ) {
   const other = otherAttempt("unresolved");
@@ -198,6 +201,22 @@ it("never reclaims when the item's re-read ends after its own marker lapsed", as
     revalidateMs: 25_000,
   });
   expect(out).toMatchObject(UNRESOLVED);
+});
+
+it("never reclaims when its outcome record could land after its own marker lapsed", async () => {
+  // Decided about 20 seconds before the lapse, recorded 5 seconds after it.
+  const { out } = await waitOnLaterListed(CLAIM_LAPSE_MS - 20_000, {
+    outcomeMs: 25_000,
+  });
+  expect(out).toMatchObject(UNRESOLVED);
+});
+
+it("still reclaims late in the wait when a full write deadline is left to record it", async () => {
+  const { out, elapsed } = await waitOnLaterListed(CLAIM_LAPSE_MS - 40_000, {
+    outcomeMs: 30_000,
+  });
+  expect(out).toMatchObject(RECLAIMED);
+  expect(elapsed).toBeLessThan(CLAIM_LAPSE_MS);
 });
 
 it("never reclaims when its own writes outlasted its marker", async () => {

@@ -14,5 +14,6 @@ release: patch
   own marker, and at most until its own marker lapses, ten minutes after its
   post was sent. A claim that crashed before recording its outcome leaves it
   standing down `unresolved` then, for a person to check. No claim takes an
-  item back once its own marker has lapsed, since a new claim may hold the
+  item back once its own marker has lapsed, or in the 30 seconds before,
+  which its outcome record can take to land, since a new claim may hold the
   item by then.

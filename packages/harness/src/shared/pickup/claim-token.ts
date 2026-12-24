@@ -60,7 +60,8 @@
  * ends that wait when this one's own marker lapses, `CLAIM_LAPSE_MS` after
  * its post was sent: from then on the marker no longer refuses a new claim of
  * the item, whose writes nobody can tell from this one's, so no recovery
- * reclaims past it.
+ * reclaims past it, nor so close to it that its `claimed` record could still
+ * be on its way then.
  * An attempt's first recorded outcome is the one that counts.
  *
  * "Earliest" is the tracker's own order of an item's comments
@@ -128,6 +129,8 @@ const RECOVERY_DELAY_MS = 3_000;
  * this one's own marker go on past it, until that marker lapses.
  */
 export const RECOVERY_READS = RECOVERY_DEADLINE_MS / RECOVERY_DELAY_MS;
+/** One tracker write deadline, on every adapter: how long an outcome record can take to land. */
+const OUTCOME_WRITE_MS = 30_000;
 /**
  * How long, after its marker's post answered, the later-listed attempt of a
  * same-time tie keeps reading before it yields to the earlier-listed one.
@@ -479,7 +482,11 @@ export async function claimWithMarker(
     }
   }
 
-  /** Every earlier attempt released: confirm the item is still the claim's, inside the deadline, then record it. */
+  /**
+   * Every earlier attempt released: confirm the item is still the claim's,
+   * inside the deadline and with time left to record it before this
+   * attempt's own marker lapses, then record it.
+   */
   async function reclaim(
     last: View,
     { until, ranOut }: RecoveryWindow,
@@ -488,7 +495,12 @@ export async function claimWithMarker(
       (await revalidate?.(result).catch(
         (error: unknown) =>
           `${key} could not be read again to confirm the claim: ${reasonOf(error)}`,
-      )) ?? (clock.now() >= until ? ranOut : null);
+      )) ??
+      (clock.now() >= until
+        ? ranOut
+        : clock.now() >= lapsesAt - OUTCOME_WRITE_MS
+          ? "this claim's own marker could lapse before its outcome is recorded"
+          : null);
     if (changed)
       return standDownUnresolved(
         `${key} changed while the claim settled, so it is not started here: ${changed}`,
