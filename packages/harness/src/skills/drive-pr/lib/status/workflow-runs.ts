@@ -386,7 +386,7 @@ function answeredBySkip(
       hasResult(successor, jobs);
     if (
       reportsAnswer(job, reports, canSkipReplace) &&
-      coversEveryLeg(reports, legs, successors.since, successor.attempt > 1)
+      coversEveryLeg(reports, legs, successors.since, successor)
     )
       return false;
   }
@@ -445,28 +445,30 @@ function reportsAnswer(
 /**
  * Whether the reports cover the cancelled job's `legs` and every report an
  * earlier attempt left. Check runs carry no leg identity, so legs that share a
- * name are told apart only by their number. A first attempt lists every leg it
- * has, so its results need no count; a partial re-run can leave some out.
+ * name are told apart only by their number within one attempt: two attempts'
+ * reports can be of one leg. A first attempt lists every leg it has, so its
+ * results need no count; a partial re-run can leave some out.
  */
 function coversEveryLeg(
   { latest, earlier }: SuccessorReports,
   legs: number,
   since: number,
-  rerun: boolean,
+  successor: WorkflowRun,
 ): boolean {
   const skips = !latest.every(hasCompletedResult);
   const repeated = new Set(latest.map((report) => report.name));
   const carried = earlier.filter(
     (report) =>
       isCarriedResult(report, since) &&
-      // A repeated name leaves open which leg an earlier failure was.
+      // A repeated name leaves open which leg was repeated. Only a run that
+      // succeeded shows that no leg was left without a pass.
       (!repeated.has(report.name) ||
-        PASSING_CONCLUSIONS.has(report.conclusion ?? "")),
+        (successor.conclusion === "success" &&
+          PASSING_CONCLUSIONS.has(report.conclusion ?? ""))),
   );
-  // A skip may be of the very leg that passed before.
-  const answers = latest.length + (skips ? 0 : carried.length);
-  if ((skips || rerun) && answers < legs) return false;
   const names = new Set(earlier.map((report) => report.name));
+  const listed = skips ? latest.length : legsListed(latest, earlier);
+  if ((skips || successor.attempt > 1) && listed < legs) return false;
   return [...names].every((name) => {
     const named = (report: JobEvidence) => report.name === name;
     return coversRetained(
@@ -504,6 +506,20 @@ function knownLegs(
   );
   const latest = attemptJobsOf(run, legs).length;
   return Math.max(latest, legs.length - latest);
+}
+
+/** For each name, the larger number of legs either side lists, added up. */
+function legsListed(
+  latest: readonly JobEvidence[],
+  earlier: readonly JobEvidence[],
+): number {
+  const names = new Set([...latest, ...earlier].map((report) => report.name));
+  let legs = 0;
+  for (const name of names) {
+    const named = (report: JobEvidence) => report.name === name;
+    legs += Math.max(latest.filter(named).length, earlier.filter(named).length);
+  }
+  return legs;
 }
 
 /**

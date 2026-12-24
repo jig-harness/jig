@@ -443,7 +443,10 @@ describe("a cancelled check never reads as passing", () => {
     const passed = ["gate", "success"] as const;
     expect(cancelledLeft(legs, [], [passed, lint])).toBe(2);
     expect(cancelledLeft(legs, [passed], [lint])).toBe(2);
-    expect(cancelledLeft(legs, [passed], [passed, lint])).toBe(0);
+    // Both passes can be of one leg, unless one attempt lists two.
+    expect(cancelledLeft(legs, [passed], [passed, lint])).toBe(2);
+    const failed = ["gate", "failure"] as const;
+    expect(cancelledLeft(legs, [passed, failed], [passed, lint])).toBe(0);
     expect(cancelledLeft(legs, [], [passed, passed])).toBe(0);
   });
 
