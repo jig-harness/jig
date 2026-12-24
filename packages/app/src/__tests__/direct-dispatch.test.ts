@@ -216,6 +216,28 @@ test("an issue that has the pickup label and never started is dispatched once, a
   }
 });
 
+test("a pickup label that differs only in case is the same label to GitHub", async () => {
+  // A fresh Hub row showing the label in another case needs no label write.
+  const row = { ...hostedRow, issueLabels: ["JIG:HUB-PICKUP"] };
+  const { fixture } = await openHosted();
+  fixture.hub.row = row;
+  const prepared = await fixture.writes.prepareDispatch(hostedRow, signal);
+  expect(prepared.write).toBe("Dispatch through Jig");
+
+  // GitHub's own label list is read without regard to case too: nothing is written twice.
+  const again = await openHosted();
+  again.fixture.github.labels.push("JIG:HUB-PICKUP");
+  await again.confirm();
+  await until(
+    () =>
+      again.fixture.writes.outcome(
+        again.fixture.writes.dispatchSubject(hostedRow),
+      )?.state === "sent",
+  );
+  expect(again.calls).toHaveLength(1);
+  expect(again.fixture.github.writes).toEqual([]);
+});
+
 test("the Hub's fresh row decides whether the pickup label is still to be added", async () => {
   const labelled = { ...hostedRow, issueLabels: ["jig:hub-pickup"] };
   // The label went after the page listed the issue, under the same revision.
@@ -339,6 +361,24 @@ test("an uncertain label write hides Add label, offers Check GitHub only, and su
       "sent",
   );
   expect(calls).toHaveLength(1);
+});
+
+test("Check GitHub finds a pickup label that differs only in case", async () => {
+  const { fixture, actions, confirm, reload } = await openHosted();
+  fixture.github.onWrite = () => Promise.reject(new TypeError("network drop"));
+
+  await confirm();
+  await until(() => !!find(actions.root, "Check GitHub"));
+  const next = reload();
+  fixture.github.labels.length = 0;
+  fixture.github.labels.push("JIG:HUB-PICKUP");
+  press(next.panel.root, "Check GitHub");
+  await until(
+    () =>
+      next.writes.outcome(next.writes.dispatchSubject(hostedRow))?.state ===
+      "sent",
+  );
+  expect(fixture.github.writes).toHaveLength(1);
 });
 
 test("a lost Hub reply survives reload with its idempotency key, blocks new keys, and replays the same key", async () => {

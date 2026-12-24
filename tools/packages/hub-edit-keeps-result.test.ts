@@ -213,6 +213,29 @@ const CLOSED = {
   closedAt: "2026-12-16T12:59:00Z",
 };
 
+test("a pickup label whose casing changed still counts as carried", async () => {
+  await using attempt = await started();
+  await edit(attempt.offers, { labels: labels("READY") });
+  expect(await attempt.push()).toMatchObject(done);
+  expect(await attempt.draft()).toMatchObject(done);
+});
+
+test("a dashboard pickup label whose casing changed is still carried", async () => {
+  await using attempt = await started("from-dashboard");
+  await edit(attempt.offers, { labels: labels("ready", "from-dashboard") });
+  await edit(attempt.offers, { labels: labels("ready", "FROM-DASHBOARD") });
+  expect(await attempt.push()).toMatchObject(done);
+  expect(await attempt.draft()).toMatchObject(done);
+});
+
+test("a dashboard pickup label seen in another case then taken off withdraws the start", async () => {
+  await using attempt = await started("from-dashboard");
+  await edit(attempt.offers, { labels: labels("ready", "FROM-DASHBOARD") });
+  expect(await attempt.push()).toMatchObject(done);
+  await edit(attempt.offers, { labels: labels("ready") });
+  expect(await attempt.draft()).toMatchObject(refused);
+});
+
 test("moving an issue under another repository's parent keeps its result", async () => {
   await using attempt = await started();
   await edit(attempt.offers, {
@@ -228,6 +251,8 @@ test.each([
   ["with its pickup label taken off", { labels: labels("area:docs") }],
   ["held by jig:hold", { labels: labels("ready", "jig:hold") }],
   ["held by ci:hold", { labels: labels("ready", "ci:hold") }],
+  ["held by JIG:HOLD", { labels: labels("ready", "JIG:HOLD") }],
+  ["held by CI:HOLD", { labels: labels("ready", "CI:HOLD") }],
 ] as const)(
   "an issue %s during the run publishes nothing",
   async (_, fields) => {
@@ -368,8 +393,18 @@ test.each([
   ["another title", { title: "A clearer title" }, true],
   ["another priority", { priority: 4 }, true],
   ["another label", { labels: ["ready-for-hub", "docs"] }, true],
+  [
+    "the pickup label in another case",
+    { labels: ["READY-FOR-HUB", "docs"] },
+    true,
+  ],
   ["no pickup label", { labels: ["docs"] }, false],
   ["a hold label", { labels: ["ready-for-hub", "jig:hold"] }, false],
+  [
+    "a hold label in another case",
+    { labels: ["ready-for-hub", "JIG:HOLD"] },
+    false,
+  ],
   ["a person as assignee", { assignee: PERSON }, false],
   ["no assignee", { assignee: null }, false],
   ["its old state", { state: TODO }, false],

@@ -34,7 +34,7 @@ import {
 import { checkReported } from "./measurement/checks.ts";
 import { reviewDigest } from "./approval-receipt.ts";
 import { recordProvenance } from "./source-events.ts";
-import { readsClosed, reportedFamilies } from "./source-facts.ts";
+import { holds, readsClosed, reportedFamilies } from "./source-facts.ts";
 import type { SourceCoverage, SourceTrust } from "./source-model.ts";
 import { type BaseMove, invalidateBase } from "./base-mergeability.ts";
 import { projectObservation, retireJudgments } from "./source-projection.ts";
@@ -372,7 +372,7 @@ export function trackerFacts(
     withoutLabel === undefined
       ? sql`details`
       : sql`json_replace(details,${labels},json((SELECT json_group_array(value)
-        FROM (SELECT value FROM json_each(details,${labels}) WHERE value<>${withoutLabel} ORDER BY key))))`;
+        FROM (SELECT value FROM json_each(details,${labels}) WHERE lower(value)<>lower(${withoutLabel}) ORDER BY key))))`;
   const read = first<{ facts: string }>(
     tx,
     sql`SELECT json_remove(${details},'$.observation.observedAtMs','$.observation.sourceRevision') AS facts
@@ -529,14 +529,14 @@ export function addedLabelTakenOff(
   const latest = trackerFacts(tx, partition, target, current);
   if (!admitted || !latest) return false;
   const labels = observed(latest.facts)?.issueLabels;
-  if (Array.isArray(labels) && labels.includes(label)) return false;
+  if (Array.isArray(labels) && holds(labels, label)) return false;
   return !!first(
     tx,
     sql`SELECT 1 FROM observation AS o,
       json_each(o.details,'$.observation.issueLabels') AS label
     WHERE o.p=${partition} AND o.source='tracker' AND o.binding=${target}
       AND o.revision>${admitted.revision} AND o.revision<${latest.revision}
-      AND substr(o.event_id,1,10)<>'connector:' AND label.value=${label} LIMIT 1`,
+      AND substr(o.event_id,1,10)<>'connector:' AND lower(label.value)=lower(${label}) LIMIT 1`,
   );
 }
 
@@ -582,17 +582,16 @@ function stillAdmits(
   // Labels and the close must be stated: an omitted one is unknown.
   const labels = current.issueLabels;
   const before = admitted.issueLabels;
+  if (!Array.isArray(labels) || !Array.isArray(before)) return false;
   if (
-    !Array.isArray(labels) ||
-    !Array.isArray(before) ||
     // A pickup label taken off withdraws the start.
-    pickupLabels.some((one) => before.includes(one) && !labels.includes(one)) ||
+    pickupLabels.some((one) => holds(before, one) && !holds(labels, one)) ||
     // The claim gave the issue to the Hub, and a person took it back.
     (assignedTo !== undefined && current.assigneeId !== assignedTo) ||
     current.closedAtMs !== null ||
     (current.workflowState !== undefined &&
       !OPEN_WORKFLOWS.has(String(current.workflowState))) ||
-    labels.some((label) => holdLabels.includes(String(label))) ||
+    labels.some((label) => holds(holdLabels, String(label))) ||
     (stateMoved !== undefined && current.state !== stateMoved)
   )
     return false;

@@ -508,6 +508,21 @@ test("the pickup label Relay adds after a dispatch ends neither the offer nor it
   expect(await push("labelled")).toMatchObject({ ok: true });
 });
 
+test("a pickup label in another case added after dispatch still matches the offer", async () => {
+  await using env = await openDirectDispatch();
+  const rev = await env.seedIssue(12, { labels: list([{ name: "bug" }]) });
+  const sent = await env.dispatchRequest({ expectedEvidenceRevision: rev });
+  expect(sent.status).toBe(200);
+
+  await relabel(env, ["bug", PICKUP_LABEL.toUpperCase()]);
+  const served = await env.feed.poll(null);
+  expect(served.events).toHaveLength(1);
+  const offers = { hub: env.hub, host: env.host, scratch: env.scratch };
+  expect(await claim(offers as never, served, LEASE)).toMatchObject({
+    ok: true,
+  });
+});
+
 test("a base known from an earlier offer is used only for the configured branch", async () => {
   await using env = await openDirectDispatch();
   const rev = await env.seedIssue(12);

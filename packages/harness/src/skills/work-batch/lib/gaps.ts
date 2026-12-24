@@ -15,6 +15,7 @@
 
 import { withScreenCoverage } from "../../../shared/facet-screens.ts";
 import { JIRA_TIMEOUT_MS } from "../../../shared/tracker/jira/transport.ts";
+import { carriedLabel } from "../../../../../../plugin/shared/pr-labels/projection.ts";
 import { currentMs } from "../../../../../../plugin/shared/time.ts";
 import type {
   PoolIssue,
@@ -56,7 +57,9 @@ function lacksSize(issue: PoolIssue, policy: BatchPolicy): boolean {
   if (issue.isEpic) return false;
   return policy.facets
     ? issue.size === null
-    : !issue.labels.some((l) => policy.knownSizes.includes(l));
+    : !issue.labels.some(
+        (l) => carriedLabel(policy.knownSizes, l) !== undefined,
+      );
 }
 
 /** The facets an issue lacks, and only when setting them could batch it. */
@@ -74,10 +77,12 @@ function missingOf(issue: PoolIssue, policy: BatchPolicy): GapFacet[] {
 /** Whether an issue labelled for another repository is that repository's gap. */
 function otherRepository(issue: PoolIssue, policy: BatchPolicy): boolean {
   if (policy.repoLabel === null) return false;
-  const repos = issue.labels.filter((l) => policy.repoLabels.includes(l));
+  const repos = issue.labels.filter(
+    (l) => carriedLabel(policy.repoLabels, l) !== undefined,
+  );
   return !(
     repos.length === 0 ||
-    (repos.length === 1 && repos[0] === policy.repoLabel)
+    (repos.length === 1 && carriedLabel(repos, policy.repoLabel) !== undefined)
   );
 }
 
