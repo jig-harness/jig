@@ -403,13 +403,12 @@ export function attemptRelease(
     else slot.clear();
   }
 
-  /** Free an unstarted slot and its workspace, and let the lease lapse. A
-   * workspace that could not be removed stays a durable cleanup obligation. */
+  /** Free an unstarted slot and its workspace, and let the lease lapse. The
+   * decision is on disk first, so a dispatcher killed here sends no release.
+   * A workspace that is not removed stays a cleanup obligation. */
   async function leaveToLapse(slot: Slot, offer: Offer, grant: Grant) {
     const previous = slot.read();
-    const note = cleanupNote(previous, grant, true);
-    ports.over?.(grant);
-    const cleanup = await removeAtRelease(previous, offer, grant, note);
+    const cleanup = cleanupNote(previous, grant, true);
     if (cleanup)
       slot.write({
         phase: "cleanup",
@@ -419,7 +418,16 @@ export function attemptRelease(
         cleanup,
         waitForLapse: true,
       });
-    else slot.clear();
+    ports.over?.(grant);
+    const found = cleanupOf(grant);
+    const isUnchanged =
+      !!cleanup?.identity &&
+      !!found &&
+      sameCleanupIdentity(cleanup.identity, found);
+    const left = isUnchanged
+      ? await removeAtRelease(previous, offer, grant, cleanup)
+      : cleanup;
+    if (!left) slot.clear();
     log("left-to-lapse", { workId: grant.workId, attempt: grant.attempt });
   }
 

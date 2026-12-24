@@ -240,7 +240,16 @@ test("a lapsing attempt removes its unstarted workspace without the Hub", async 
   const root = mkdtempSync(join(tmpdir(), "jig-dispatcher-lapse-"));
   try {
     const host = fixture(root);
-    await host.lapse(async () => removeTree(host.directory));
+    let duringRemoval: unknown;
+    await host.lapse(async () => {
+      duringRemoval = host.slot.read();
+      removeTree(host.directory);
+    });
+    // A dispatcher killed while it removes must not release the lease.
+    expect(duringRemoval).toMatchObject({
+      phase: "cleanup",
+      waitForLapse: true,
+    });
     expect(existsSync(host.directory)).toBe(false);
     expect(host.slot.read()).toBeUndefined();
     expect(host.released()).toBe(false);
@@ -263,6 +272,31 @@ test("a lapsing attempt records a workspace it could not remove", async () => {
     await host.open().sweepCleanup();
     expect(existsSync(host.directory)).toBe(false);
     expect(host.released()).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a lapsing attempt keeps a directory that replaced its workspace", async () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-dispatcher-lapse-replaced-"));
+  try {
+    const host = fixture(root);
+    host.slot.write({
+      phase: "granted",
+      offer: host.offer,
+      grant: host.grant,
+      workspace: {
+        identity: cleanupIdentity(host.directory),
+        setupEnded: true,
+      },
+    });
+    renameSync(host.directory, `${host.directory}.moved`);
+    mkdirSync(host.directory);
+    const replacement = join(host.directory, "replacement");
+    writeFileSync(replacement, "keep");
+    await host.lapse(async () => removeTree(host.directory));
+    expect(existsSync(replacement)).toBe(true);
+    expect(host.slot.read()).toMatchObject({ phase: "cleanup" });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
