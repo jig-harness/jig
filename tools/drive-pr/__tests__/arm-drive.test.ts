@@ -497,7 +497,7 @@ function cleanEnv(extra: Record<string, string>): Record<string, string> {
   for (const [k, v] of Object.entries(process.env))
     if (
       v !== undefined &&
-      !/^(GIT_|DRIVE_PR_|ORCA_|CONDUCTOR_|CODEX_|JIG__|JIG_LAUNCH$|JIG_DISPATCHED_FROM$|JIG_TARGETED_CHECKS$|CLAUDE_CODE_(EXECPATH|VERSION|USE_.*)$|CLAUDE_STUB_VERSION$|ANTHROPIC_BASE_URL$)/.test(
+      !/^(GIT_|DRIVE_PR_|ORCA_|CONDUCTOR_|CODEX_|JIG__|JIG_LAUNCH$|JIG_DISPATCHED_FROM$|JIG_TARGETED_CHECKS$|CLAUDE_PID$|CLAUDE_CODE_(EXECPATH|VERSION|USE_.*)$|CLAUDE_STUB_VERSION$|ANTHROPIC_BASE_URL$)/.test(
         k,
       ) &&
       !["CLAUDECODE", "HERDR_ENV", "CLAUDE_CODE_ENTRYPOINT"].includes(k)

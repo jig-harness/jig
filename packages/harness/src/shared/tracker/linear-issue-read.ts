@@ -1,4 +1,5 @@
-import { optTimestamp, record } from "./linear-shapes.ts";
+import type { Issue } from "../../../../../plugin/shared/tracker/port.ts";
+import { optStr, optTimestamp, record } from "./linear-shapes.ts";
 import { LinearApiError, type LinearTransport } from "./linear-transport.ts";
 
 export const ISSUE_ID_QUERY = `
@@ -24,6 +25,17 @@ export async function issueOrNull(
   }
   const raw = record(data, "data").issue;
   return raw === null ? null : record(raw, `issue ${key}`);
+}
+
+/** Keep an omitted field distinct from a description explicitly set to null. */
+export function issueDescription(
+  value: unknown,
+  where: string,
+): Pick<Issue, "description" | "descriptionIncomplete"> {
+  return {
+    description: optStr(value, where) ?? "",
+    ...(value === undefined ? { descriptionIncomplete: true } : {}),
+  };
 }
 
 /** When an issue was archived and last completed; `null` when there is no such issue. */

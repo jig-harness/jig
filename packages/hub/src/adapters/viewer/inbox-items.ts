@@ -8,6 +8,7 @@ import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { RoundDecision } from "../../drives/round.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
+import { prepareFrom } from "../../storage/prepare-items.ts";
 import type { ReadTurn } from "../../storage/viewer-read.ts";
 import {
   holdIdOf,
@@ -64,6 +65,7 @@ const MAX_SUMMARY = 256;
 export type InboxStorage = Pick<
   RecoveredHubStorage,
   | "workItem"
+  | "prepareItems"
   | "escalatedEffects"
   | "describedEffect"
   | "needsPersonMergeWishes"
@@ -610,8 +612,9 @@ export function createInboxItems({
       nowMs,
       managedPulls?.inbox,
     );
-    for (const workId of candidates) {
+    for (const [index, workId] of candidates.entries()) {
       yield;
+      yield* prepareFrom(storage, candidates, index);
       const work = loadWork(works, repositoryIds, workId);
       const repoId = work && repoOf(work);
       if (!work || !repoId) continue;

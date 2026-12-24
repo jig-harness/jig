@@ -1,6 +1,7 @@
 // Scope: per-organization Linear settings inside publisher.json. One private
 // 0600 token file belongs to one organization, and each configured team maps to
 // one configured GitHub repository, with optional claim and settlement rules.
+import { sourceKindOf } from "@jig/protocol/source-kind";
 import { isAbsolute, resolve } from "node:path";
 import { SettingsProblem } from "./owner-files.ts";
 
@@ -120,7 +121,7 @@ function parseOrg(
   repositories: readonly string[],
   tokenFiles: Set<string>,
 ): LinearOrgSettings {
-  if (!CONTRACT_ID.test(orgId) || orgId === "github.com")
+  if (!CONTRACT_ID.test(orgId) || sourceKindOf(orgId) !== "linear")
     fail("linear.organizationId");
   const org = record(rawOrg, "linear");
   exactKeys(org, ["tokenFile", "endpoint", "teams"], "linear");

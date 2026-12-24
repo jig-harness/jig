@@ -93,6 +93,9 @@ export function attemptCleanup(
 
   async function releaseBoundary(slot: Slot, held: Leftover): Promise<number> {
     if (held.releasedAtMs !== undefined) return held.releasedAtMs;
+    // The signed grant bounds the candidate query. The Hub still has to say
+    // the attempt is safe to prune before anything is removed.
+    if (held.waitForLapse) return held.grant.serverTimeMs;
     let releasedAtMs: number;
     try {
       releasedAtMs = await hub.release(held.grant, held.reason, signal);
@@ -221,7 +224,12 @@ export function attemptCleanup(
     if (
       checked !== "gone" &&
       !staged &&
-      !moveForSweep(slot, { ...held, releasedAtMs: since }, paths, checked)
+      !moveForSweep(
+        slot,
+        held.waitForLapse ? held : { ...held, releasedAtMs: since },
+        paths,
+        checked,
+      )
     )
       return;
     const removed =
@@ -395,5 +403,33 @@ export function attemptRelease(
     else slot.clear();
   }
 
-  return { release, cleanupOf };
+  /** Free an unstarted slot and its workspace, and let the lease lapse. The
+   * decision is on disk first, so a dispatcher killed here sends no release.
+   * A workspace that is not removed stays a cleanup obligation. */
+  async function leaveToLapse(slot: Slot, offer: Offer, grant: Grant) {
+    const previous = slot.read();
+    const cleanup = cleanupNote(previous, grant, true);
+    if (cleanup)
+      slot.write({
+        phase: "cleanup",
+        offer,
+        grant,
+        reason: "refused-before-launch",
+        cleanup,
+        waitForLapse: true,
+      });
+    ports.over?.(grant);
+    const found = cleanupOf(grant);
+    const isUnchanged =
+      !!cleanup?.identity &&
+      !!found &&
+      sameCleanupIdentity(cleanup.identity, found);
+    const left = isUnchanged
+      ? await removeAtRelease(previous, offer, grant, cleanup)
+      : cleanup;
+    if (!left) slot.clear();
+    log("left-to-lapse", { workId: grant.workId, attempt: grant.attempt });
+  }
+
+  return { release, cleanupOf, leaveToLapse };
 }

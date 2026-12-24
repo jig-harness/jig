@@ -587,6 +587,8 @@ export function jiraTracker(client: Client): Tracker {
         identifier: issue.key,
         title: issue.title,
         description: issue.description,
+        ...(issue.descriptionIncomplete ? { descriptionIncomplete: true } : {}),
+        ...(issue.labelsIncomplete ? { labelsIncomplete: true } : {}),
         url: issue.url,
         updatedAt: issue.updatedAt,
         state: model.read(issue).state,

@@ -1,5 +1,6 @@
 // Scope: the offer of one follow-up to one host, decided from the stored facts
 // inside the decision that records it.
+import { issueSourceKind } from "@jig/protocol/source-kind";
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
@@ -39,7 +40,7 @@ function followupIssueTarget(
   takenOver: boolean,
   pickupLabel?: string,
 ) {
-  const isGitHubIssue = issue.startsWith("issue:github.com:");
+  const isGitHubIssue = issueSourceKind(issue) === "github";
   return {
     ...(takenOver || !isGitHubIssue ? { issueWorkId: issue } : {}),
     ...(isGitHubIssue ? { clearStateLabels: true as const } : {}),
