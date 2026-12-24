@@ -221,23 +221,30 @@ function unverifiedCheckout(): Outcome<never, "unverified-checkout"> {
   );
 }
 
+function visitCheckoutPaths(paths: readonly string[], search: BoundarySearch) {
+  for (const path of paths) {
+    if (isFullPath(path)) visitGitPath(path, true, search, 0);
+    else search.boundaries.add(path);
+  }
+}
+
 /** Expand checkout paths before trusting any executable location. */
 export function checkoutBoundaries(
   paths: readonly string[],
+  launchPaths: readonly string[] = [],
 ): Outcome<string[], "unverified-checkout"> {
   const search: BoundarySearch = {
     boundaries: new Set(),
     gitDirs: new Set(),
     visited: new Set(),
   };
-  for (const path of paths) {
-    if (isFullPath(path)) visitGitPath(path, true, search, 0);
-    else search.boundaries.add(path);
-  }
+  visitCheckoutPaths(paths, search);
   for (const dir of search.gitDirs) {
     if (!addRegisteredWorktrees(dir, search.boundaries))
       return unverifiedCheckout();
   }
+  // The launch checkout contributes its own boundary and metadata.
+  visitCheckoutPaths(launchPaths, search);
   const boundaries = [...search.boundaries];
   const attached = new Set(boundaries.map(checkoutGitDir));
   for (const dir of search.gitDirs) {
@@ -270,5 +277,5 @@ export function judgeCheckouts(
   explicit: readonly string[] = [],
   cwd: string = process.cwd(),
 ): Outcome<string[], "unverified-checkout"> {
-  return checkoutBoundaries([...explicit, ...launchCheckouts(cwd)]);
+  return checkoutBoundaries(explicit, launchCheckouts(cwd));
 }

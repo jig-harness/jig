@@ -83,6 +83,14 @@ describe("checkoutBoundaries", () => {
     },
   );
 
+  test("uses the launch checkout when an unrelated sibling registration is stale", () => {
+    const root = makeRoot();
+    const { linked, mainBoundary } = repositoryWithWorktree(root, false);
+    rmSync(join(linked, ".git"));
+
+    expect(verified(judgeCheckouts([], mainBoundary))).toEqual([mainBoundary]);
+  });
+
   test("refuses a bare repository with an unverifiable linked checkout", () => {
     const root = makeRoot();
     const { gitDir, linked } = repositoryWithWorktree(root, true);
