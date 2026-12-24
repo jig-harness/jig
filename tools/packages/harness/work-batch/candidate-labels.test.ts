@@ -51,6 +51,7 @@ describe("labels in any case", () => {
       issue("ENG-3", { labels: relabel(base, ["small", "web"], ["API"]) }),
     ]);
     const p = await run(tracker, catalog(), P, "billing", opts(), root());
+    expect(ids(p.candidates)).toEqual(["ENG-2"]);
     expect(ids(p.labellingGaps)).toEqual([]);
   });
 

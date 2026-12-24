@@ -236,6 +236,14 @@ test("a dashboard pickup label seen in another case then taken off withdraws the
   expect(await attempt.draft()).toMatchObject(refused);
 });
 
+test("a dashboard pickup label with a letter outside ASCII is read in any case", async () => {
+  await using attempt = await started("från-panelen");
+  await edit(attempt.offers, { labels: labels("ready", "FRÅN-PANELEN") });
+  expect(await attempt.push()).toMatchObject(done);
+  await edit(attempt.offers, { labels: labels("ready") });
+  expect(await attempt.draft()).toMatchObject(refused);
+});
+
 test("moving an issue under another repository's parent keeps its result", async () => {
   await using attempt = await started();
   await edit(attempt.offers, {
