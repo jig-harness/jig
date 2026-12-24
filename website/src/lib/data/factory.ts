@@ -220,6 +220,16 @@ export const HUB_STARTS: Readonly<Record<string, string>> = {
   "The follow-up": "b7",
 };
 
+/** The hub section's subsections, whose anchors other pages link to. */
+const HUB_PARTS = [
+  "What it starts",
+  "What reaches a person",
+  "What the dashboard shows",
+  "Accounts and their usage limits",
+  "When contact is lost",
+  "What it never does",
+];
+
 /** The hub, as the tool the who-works-where grid gives a row. */
 export const HUB: Actor = {
   kind: "tool",
@@ -465,11 +475,16 @@ function checkedUnattended(u: Unattended): Unattended {
   for (const [what, list] of Object.entries(lists))
     if (list.length === 0)
       throw new HubShapeError(`FACTORY.md: "With a hub" has no ${what}`);
-  const lost = u.starts.find((s) => !s.station);
-  if (lost)
+  const unmapped = u.starts.find((s) => !s.station);
+  if (unmapped)
     throw new HubShapeError(
-      `FACTORY.md: "What it starts" lists "${lost.lead}", which HUB_STARTS maps to no station`,
+      `FACTORY.md: "What it starts" lists "${unmapped.lead}", which HUB_STARTS maps to no station`,
     );
+  const has = [...u.parts.map((p) => p.title), ...u.starts.map((s) => s.lead)];
+  const lost = [...HUB_PARTS, ...Object.keys(HUB_STARTS)].find(
+    (name) => !has.includes(name),
+  );
+  if (lost) throw new HubShapeError(`FACTORY.md: "With a hub" lost "${lost}"`);
   return u;
 }
 

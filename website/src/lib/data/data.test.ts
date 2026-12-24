@@ -411,6 +411,14 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
     expect(() =>
       parseFactory(text.replace("**A pickup**", "**A start**")),
     ).toThrow(/"A start", which HUB_STARTS/);
+    expect(() =>
+      parseFactory(text.replace("- **A conflict round**", "A conflict round")),
+    ).toThrow(/lost "A conflict round"/);
+    expect(() =>
+      parseFactory(
+        text.replace("### What the dashboard shows", "### The dashboard"),
+      ),
+    ).toThrow(/lost "What the dashboard shows"/);
   });
 
   test("names no roadmap item by number in a sentence", () => {

@@ -13,6 +13,23 @@ export interface SearchEntry {
   key: string;
 }
 
+const FIELDS = ["kind", "label", "sub", "href", "key"] as const;
+
+/** Whether a parsed `/search.json` is an index: a list whose entries all have their fields. */
+export function isSearchIndex(body: unknown): body is SearchEntry[] {
+  return (
+    Array.isArray(body) &&
+    body.every(
+      (entry: unknown) =>
+        typeof entry === "object" &&
+        entry !== null &&
+        FIELDS.every(
+          (f) => typeof (entry as Record<string, unknown>)[f] === "string",
+        ),
+    )
+  );
+}
+
 const KIND_RANK: Record<string, number> = {
   Page: 0,
   Feature: 1,

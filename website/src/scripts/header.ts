@@ -6,6 +6,7 @@ import { escapeHtml } from "../lib/escape-html.ts";
 import {
   movedTo,
   opensSearch,
+  isSearchIndex,
   type SearchEntry,
   search,
   searchStatus,
@@ -121,7 +122,7 @@ function loadIndex(): Promise<SearchEntry[] | undefined> {
     .then((r) => (r.ok ? r.json() : undefined))
     .catch(() => undefined)
     .then((body: unknown) => {
-      const entries = Array.isArray(body) ? (body as SearchEntry[]) : undefined;
+      const entries = isSearchIndex(body) ? body : undefined;
       if (!entries) index = undefined;
       return entries;
     });
