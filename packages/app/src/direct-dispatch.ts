@@ -211,10 +211,23 @@ function openDependencies(row: ViewerRowUpdate, state: LiveState): string[] {
     .map(({ issueKey }) => issueKey);
 }
 
+/** Whether an issue that an attempt worked on may get another one. No pull
+ * request of it is open, and where an attempt opened one that ended, the Hub
+ * says that another attempt is available. */
+export function mayStartAgain(row: ViewerRowUpdate): boolean {
+  const pulls = row.linkedPulls ?? [];
+  return (
+    !row.hostId ||
+    (pulls.every(({ state }) => state === "merged" || state === "closed") &&
+      (!pulls.some(({ linkSource }) => linkSource === "dispatcher") ||
+        /\bAnother attempt is available\./.test(row.reason ?? "")))
+  );
+}
+
 function hostedWaiting(row: ViewerRowUpdate): boolean {
   return (
     row.state === "waiting" &&
-    (!row.hostId || !row.linkedPulls?.length) &&
+    mayStartAgain(row) &&
     !row.blockerKinds?.includes("human-decision")
   );
 }

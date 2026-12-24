@@ -150,6 +150,12 @@ function askText(
 const isSpent = (row: ViewerRowUpdate): boolean =>
   row.state === "blocked" && row.prNumber === undefined && noAttemptsLeft(row);
 
+/** An issue that stays open after its pull request was merged, where nothing
+ * holds it and no attempt is left. */
+const isRestOpen = (row: ViewerRowUpdate): boolean =>
+  row.prNumber === undefined &&
+  /\bThe rest of the issue is still open\./.test(row.reason ?? "");
+
 /** What one press can ask for where the work stands now. The Hub takes a stop
  * and a release from a person alone. */
 function quickChoices(row: ViewerRowUpdate, human: boolean): readonly Choice[] {
@@ -157,6 +163,7 @@ function quickChoices(row: ViewerRowUpdate, human: boolean): readonly Choice[] {
     return [...(human ? onAttempt("stop", row) : []), { verb: "hold" }];
   if (blocked(row)) return human ? releasesOf(row) : [];
   return isSpent(row) ||
+    (human && isRestOpen(row)) ||
     (row.state === "merged" &&
       /\bFollow-up attempt \d+ failed\./.test(row.reason ?? ""))
     ? onAttempt("retry", row)
@@ -645,9 +652,12 @@ export class HubActions {
     const issueRetry = settles
       ? settles.inboxId.startsWith("exhausted:")
       : !!row && isSpent(row);
+    const resumes = !settles && !!row && isRestOpen(row);
     const question = (choice: Choice): string =>
-      choice.verb === "retry" && issueRetry
-        ? "Ask Jig for another attempt?"
+      choice.verb === "retry" && (issueRetry || resumes)
+        ? resumes
+          ? "Ask Jig for another attempt at the rest of this issue? It starts when you dispatch it, or by the pickup label."
+          : "Ask Jig for another attempt?"
         : row
           ? askText(choice, row)
           : "";
@@ -664,6 +674,7 @@ export class HubActions {
       asking,
       ready,
       issueRetry,
+      resumes,
       revision,
       settles?.inboxId,
       elsewhere && [this.#row?.workId, !!this.#row?.holds],
@@ -699,8 +710,10 @@ export class HubActions {
         this.#quick,
         ...choices.map((one) =>
           act(
-            one.verb === "retry" && issueRetry
-              ? "Retry"
+            one.verb === "retry" && (issueRetry || resumes)
+              ? resumes
+                ? "Resume the rest"
+                : "Retry"
               : openText(one, choices.length > 1),
             "button",
             () => {

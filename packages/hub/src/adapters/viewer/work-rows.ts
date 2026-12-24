@@ -25,10 +25,12 @@ import {
   followupWritesOf,
   failedReadText,
   isPublished,
+  isSettled,
   pausedLaneOf,
   pausedLaneText,
   placeText,
   repairText,
+  restText,
   settledText,
   stateOf,
   time,
@@ -123,7 +125,7 @@ function idleText(
     idle && offeredUntilMs === undefined ? order?.baseRefusal : undefined;
   const exhausted =
     idle &&
-    work.settled === undefined &&
+    !isSettled(work) &&
     item.kind === "issue" &&
     order?.remaining === 0 &&
     !(hostVisible && isPublished(work));
@@ -161,6 +163,7 @@ function reasonOf(
     ...(work.lastDecline ? [`Last offer declined (${work.lastDecline}).`] : []),
     ...sourceText(work, ended),
     ...settledText(work),
+    ...restText(work),
     ...controlText(work, nowMs, hostVisible),
     ...attemptText(work, nowMs, hostVisible),
     ...offerText(work, visibleHostIds),

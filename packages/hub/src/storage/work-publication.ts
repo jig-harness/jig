@@ -8,16 +8,27 @@ import {
   type SharedPullOpenings,
   startedRepairRounds,
 } from "./publication.ts";
-import { type Settlement, settlementOf } from "./pull-settlement.ts";
+import {
+  type Settlement,
+  SETTLEMENT_FAMILY,
+  settlementIn,
+} from "./pull-settlement.ts";
+import { hasRetrySlot } from "./retry-slot.ts";
+import { latestEvent } from "./source-events.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { standingUntil } from "./standing-merge.ts";
-import { sourceItemOf } from "./work-id.ts";
+import { sourceItemOf, workIdOf } from "./work-id.ts";
 
 export interface SettledPull {
   readonly prNumber: number;
   readonly settlement: Settlement;
   /** Only after a merge. */
   readonly followup?: FollowupState["kind"];
+  /** The newest attempt began after it had ended, so how that attempt ended is
+   * what counts now. */
+  readonly earlier?: true;
+  /** A person granted another attempt that nobody has claimed. */
+  readonly granted?: true;
   /** When a follow-up that waits for a request limit goes on. */
   readonly followupUntilMs?: number;
 }
@@ -47,13 +58,21 @@ function settledPull(
   nowMs: number,
   managed?: { readonly pullId: string },
   sharedOpenings?: SharedPullOpenings,
+  grantedAtMs?: number,
 ): SettledPull | undefined {
   const pullId = settledPullId(db, ref, managed, sharedOpenings);
   if (!pullId) return undefined;
   const pull = sourceItemOf(pullId);
   if (!pull) return undefined;
-  const settlement = settlementOf(db, pull);
-  if (!settlement || settlement.outcome === "reopened") return undefined;
+  const { partition, item } = pull;
+  const event = latestEvent(db, partition, SETTLEMENT_FAMILY, item);
+  const settlement = settlementIn(event?.body);
+  if (!event || !settlement || settlement.outcome === "reopened")
+    return undefined;
+  const earlier =
+    ref.item !== item &&
+    grantedAtMs !== undefined &&
+    event.occurredAtMs <= grantedAtMs;
   const followup = followupState(
     db,
     pullId,
@@ -63,6 +82,10 @@ function settledPull(
   return {
     prNumber: Number(pullId.split(":").at(-1)),
     settlement,
+    ...(earlier ? { earlier } : {}),
+    ...(grantedAtMs !== undefined && hasRetrySlot(db, workIdOf(ref) ?? "")
+      ? { granted: true as const }
+      : {}),
     ...(followup ? { followup: followup.kind } : {}),
     ...(followup?.kind === "waiting"
       ? { followupUntilMs: followup.untilMs }
@@ -122,11 +145,12 @@ export function publicationFields(
   published: boolean,
   managed: PublicationLinks | undefined,
   sharedOpenings?: SharedPullOpenings,
+  grantedAtMs?: number,
 ): PullState & { readonly settled?: SettledPull } {
   const links = managed ? (managed.get(workId) ?? []) : undefined;
   const opened = links?.at(-1);
   const settled = (links ? opened !== undefined : published)
-    ? settledPull(db, item, nowMs, opened, sharedOpenings)
+    ? settledPull(db, item, nowMs, opened, sharedOpenings, grantedAtMs)
     : undefined;
   return {
     ...(item.kind === "pull"

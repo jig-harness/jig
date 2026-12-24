@@ -557,6 +557,7 @@ export function workItemOperations(
         published,
         managed,
         sharedOpenings,
+        newest?.grantedAtMs,
       ),
       ...(repair ? { repair } : {}),
       ...(ordered ? { order: ordered.order } : {}),

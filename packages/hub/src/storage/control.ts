@@ -269,7 +269,10 @@ function recordRequest(
   if (kept) return kept;
   let attempt = request.attempt;
   if (action === "retry") {
-    const granted = grantRetrySlot(tx, workId, request.arguments);
+    const granted = grantRetrySlot(tx, workId, request.arguments, {
+      isPerson: request.principalKind === "human",
+      nowMs,
+    });
     if (!granted.ok) return granted;
     attempt = granted.attempt;
   }

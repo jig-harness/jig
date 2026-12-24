@@ -6,6 +6,8 @@ import { controlInForce } from "./controls-in-force.ts";
 import { waitingDispatch } from "./offers.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { managedPullRoster } from "./followup.ts";
+import { managedPullsOf, openedPullEffect } from "./publication.ts";
+import { settlementOf } from "./pull-settlement.ts";
 import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
 import { repairWaitDeadlinesAfter } from "./round-waits.ts";
 import { parseStoredJson } from "./records.ts";
@@ -113,6 +115,27 @@ function labelSubjects(db: Queries, repositoryIds: readonly WorkRepository[]) {
   `);
 }
 
+/** The open issues whose newest pull request of an attempt was merged. A person
+ * decides on the rest, so they stay after the follow-up is done. */
+function restSubjects(db: Queries, repositoryIds: readonly WorkRepository[]) {
+  const open = db
+    .all<SourceItemRef>(sql`
+      SELECT DISTINCT i.p AS partition,i.item FROM effect AS e
+        JOIN work_order AS o ON o.p=e.p AND o.work_id=e.work_id
+        JOIN source_item AS i ON i.p=json_extract(o.target,'$[0]')
+          AND i.item=json_extract(o.target,'$[1]')
+      WHERE ${openedPullEffect} AND e.work_id LIKE 'issue:%'
+        AND i.source_kind='issue' AND i.closed_ms IS NULL
+        AND i.source_state IS NOT 'closed'
+        AND (i.workflow IS NULL OR i.workflow NOT IN ('done','cancelled'))
+        AND ${within(repositoryIds)}`)
+    .flatMap((ref) => workIdOf(ref) ?? []);
+  return [...managedPullsOf(db, open)].flatMap(([issue, pulls]) => {
+    const pull = sourceItemOf(pulls.at(-1)?.pullId ?? "");
+    return pull && settlementOf(db, pull)?.outcome === "merged" ? [issue] : [];
+  });
+}
+
 /** The roster omits a subject only in the absence of unfinished work. Read
  * the sparse authority records first, then resolve only authorized subjects. */
 export function dashboardUnfinishedWork(
@@ -129,6 +152,7 @@ export function dashboardUnfinishedWork(
       (ref) => workIdOf(ref) ?? [],
     ),
     ...labelSubjects(db, repositoryIds).flatMap((ref) => workIdOf(ref) ?? []),
+    ...restSubjects(db, repositoryIds),
   ]);
   return { members, managedPulls };
 }

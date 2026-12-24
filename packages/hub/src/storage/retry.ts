@@ -3,13 +3,15 @@
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { holdsWork } from "./lapse.ts";
 import { linkedPullOpen } from "./linked-pulls.ts";
+import { restMayStart } from "./merged-rest.ts";
 import { madeEffect, managedPulls } from "./publication.ts";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
 import { canonicalJson, repoPartition } from "./records.ts";
 import { repoHoldLabels } from "./repo-hold-labels.ts";
+import { hasRetrySlot } from "./retry-slot.ts";
 import { readUpToDate } from "./source-reads.ts";
-import { retryInboxId, sourceItemOf } from "./work-id.ts";
+import { retryInboxId, sourceItemOf, workIdOf } from "./work-id.ts";
 
 export const HOLD_LABEL = "jig:hold";
 
@@ -69,29 +71,41 @@ function pullLocationFor(
   });
 }
 
-/** A past publication is safe to retry only when its PR is known to be
- * closed without a merge. Missing or overtaken evidence leaves it blocked.
- * Every earlier attempt is closed here, so a reservation it never consumed can
- * no longer act, and a host that died early may never give it up. */
-export function retryPublicationObstacle(
+/** What the pull requests of earlier attempts leave for a retry. */
+interface PublicationStanding {
+  /** There is one, so only a retry that a person asked for starts the work. */
+  readonly published: boolean;
+  readonly obstacle?: PublicationObstacle;
+  /** One of them was merged, so a retry goes on with the rest of the issue. */
+  readonly mergedPart?: true;
+}
+
+/** A past publication is safe to retry only when its PR is known to be closed
+ * without a merge, or was merged and its follow-up left the issue open.
+ * Missing or overtaken evidence leaves it blocked. Every earlier attempt is
+ * closed here, so a reservation it never consumed can no longer act, and a host
+ * that died early may never give it up. */
+function publicationStanding(
   tx: Queries,
   workId: string,
-): PublicationObstacle | undefined {
+  nowMs: number,
+): PublicationStanding {
   if (
     first(
       tx,
       sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND ${holdsWork} LIMIT 1`,
     )
   )
-    return { code: "publication-unsettled" };
+    return { published: true, obstacle: { code: "publication-unsettled" } };
   const publications = tx.all<{ number: string | null }>(
     sql`SELECT coalesce(json_extract(evidence,'$.appliedProof.forgeRecordId'),
           json_extract(evidence,'$.operatorDecision.appliedEvidence.targetRef')) AS number
       FROM effect WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
       AND json_extract(target_body,'$.action')='pr-open' AND ${madeEffect}`,
   );
-  if (!publications.length) return undefined;
+  const published = publications.length > 0;
   let blocked = false;
+  let mergedPart = false;
   for (const location of pullLocationFor(tx, workId, publications)) {
     if (!location) {
       blocked = true;
@@ -103,33 +117,34 @@ export function retryPublicationObstacle(
       sql`SELECT source_state,json_extract(family_revision,'$.state.trust') AS trust
       FROM source_item WHERE p=${partition} AND item=${target} AND source_kind='pull'`,
     );
-    if (pull?.source_state === "merged" && pull.trust === "trusted")
-      return { code: "already-published", merged: true };
+    if (pull?.source_state === "merged" && pull.trust === "trusted") {
+      const pullId = workIdOf({ partition, item: target });
+      if (!pullId || !restMayStart(tx, pullId, nowMs))
+        return {
+          published,
+          obstacle: { code: "already-published", merged: true },
+        };
+      mergedPart = true;
+      continue;
+    }
     blocked ||=
       pull?.source_state !== "closed" ||
       !readUpToDate(tx, { partition, target });
   }
-  return blocked ? { code: "already-published" } : undefined;
+  if (blocked) return { published, obstacle: { code: "already-published" } };
+  return { published, ...(mergedPart ? { mergedPart } : {}) };
 }
 
-/** An available slot granted by a viewer after this work's latest attempt. */
-export function hasRetrySlot(tx: Queries, workId: string): boolean {
-  return (
-    first(
-      tx,
-      sql`SELECT 1 FROM work_order w JOIN control_request r
-    ON r.p=w.p AND r.target=w.work_id
-    WHERE w.p='work' AND w.work_id=${workId} AND w.remaining=1 AND r.action='retry'
-    AND json_extract(r.arguments,'$.attempt')=(SELECT max(attempt_no) FROM attempt
-      WHERE p=w.p AND work_id=w.work_id)`,
-    ) !== undefined
-  );
-}
+export const retryPublicationObstacle = (
+  tx: Queries,
+  workId: string,
+  nowMs: number,
+) => publicationStanding(tx, workId, nowMs).obstacle;
 
 /** A retry offer can wait for refreshed publication evidence. */
-export function retrySlotObstacle(tx: Queries, workId: string) {
+export function retrySlotObstacle(tx: Queries, workId: string, nowMs: number) {
   return hasRetrySlot(tx, workId)
-    ? retryPublicationObstacle(tx, workId)
+    ? retryPublicationObstacle(tx, workId, nowMs)
     : undefined;
 }
 
@@ -158,6 +173,7 @@ export function grantRetrySlot(
   tx: Queries,
   workId: string,
   named: NamedAttempt,
+  { isPerson, nowMs }: { readonly isPerson: boolean; readonly nowMs: number },
 ) {
   const attempt = first<{
     attempt_no: bigint;
@@ -187,10 +203,18 @@ export function grantRetrySlot(
   const source = sourceIssue(tx, workId);
   if (source?.closed) return refuse("retry-issue-closed");
   if (source?.held) return refuse("work-held");
-  const publication = retryPublicationObstacle(tx, workId);
-  if (publication) return refuse(publication.code);
+  const { published, obstacle, mergedPart } = publicationStanding(
+    tx,
+    workId,
+    nowMs,
+  );
+  if (obstacle) return refuse(obstacle.code);
+  if (mergedPart && !isPerson) return refuse("person-required");
   if (linkedPullOpen(tx, workId)) return refuse("pull-open");
-  if (attempt.remaining !== 0n) return refuse("retry-slot-available");
+  // A host can give a retried attempt back unspent. After a pull request, that
+  // starts nothing until a person asks again.
+  if (attempt.remaining !== 0n && !(published && !hasRetrySlot(tx, workId)))
+    return refuse("retry-slot-available");
   tx.run(
     sql`UPDATE work_order SET remaining=1 WHERE p='work' AND work_id=${workId}`,
   );

@@ -1,0 +1,450 @@
+// Scope: an issue that stays open after its pull request was merged, from the
+// read of the issue on GitHub, which has no state for an open pull request, to
+// the offer and to what the dashboard and the Inbox say of it.
+import { strict as assert } from "node:assert";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { expect, test } from "bun:test";
+import type {
+  ViewerRowUpdate,
+  ViewerSnapshotReply,
+} from "../../packages/protocol/src/contract/entry.ts";
+import { createPickups } from "../../packages/hub/src/program/pickups.ts";
+import { INSTANCE_ID } from "./hub-server-data.ts";
+import {
+  opened,
+  openLedger,
+  PATCH,
+  pullRequest,
+  push,
+  pushed,
+} from "./hub-effects-fixture.ts";
+import { REPO_ID } from "./hub-intake-fixture.ts";
+import {
+  issueAnswer,
+  list,
+  PULL,
+  pullAnswer,
+  REFRESHED,
+} from "./hub-read-fixture.ts";
+import {
+  ISSUE_WORK,
+  merged,
+  openTakeover,
+  PULL_WORK,
+  REPO,
+  show,
+} from "./hub-takeover-fixture.ts";
+import {
+  asAlice,
+  ask,
+  browser,
+  frame,
+  refused,
+  terms,
+} from "./hub-viewer-requests.ts";
+
+const LABEL = "pickup";
+const RESUME = "The rest of the issue is still open.";
+const GRANTED = "Another attempt is available.";
+const CLOSES = {
+  closingIssuesReferences: list([
+    { number: 12, repository: { databaseId: REPO_ID } },
+  ]),
+};
+type On = Awaited<ReturnType<typeof openTakeover>>;
+type Lease = Exclude<Awaited<ReturnType<On["claim"]>>, string>;
+
+const refusal = (code: string) => expect.objectContaining({ code });
+
+/** A Hub that has read the issue, and a viewer who may work on it. */
+async function world() {
+  const on = await openTakeover();
+  await on.seedIssue();
+  await on.hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "work.operate", "fleet.read"],
+    fleetScope: "all",
+    repositories: [REPO],
+  });
+  return on;
+}
+
+async function claimed(on: On, workId = ISSUE_WORK): Promise<Lease> {
+  const lease = await on.claim(workId);
+  assert(typeof lease === "object", String(lease));
+  return lease;
+}
+
+/** The host publishes the attempt's result as pull request `number`. */
+async function publish(on: On, lease: Lease, number = 7) {
+  const nowMs = on.scratch.clock.now();
+  const { workId, attempt, leaseId, evidenceRevision } = lease;
+  const held = {
+    ...lease,
+    grantRevision: on.host().grantRevision,
+  };
+  expect(
+    await on.store().recordWorkResult({
+      hostId: on.host().hostId,
+      id: `proposal-${attempt}`,
+      authorityGeneration: 1,
+      nowMs,
+      result: {
+        workId,
+        attempt,
+        leaseId,
+        evidenceRevision,
+        resultKind: "proposal",
+        outcome: "proposed",
+        patchDigest: PATCH,
+        idempotencyKey: `proposal-${attempt}`,
+        completedAtMs: nowMs,
+      },
+    }),
+  ).toMatchObject({ ok: true });
+  using ledger = openLedger(
+    join(on.scratch.directory, "host"),
+    INSTANCE_ID,
+    on.scratch.clock.now,
+  );
+  const headBranch = `jig/issue-12-${attempt}`;
+  const target = { ...push.target, repo: REPO, branch: headBranch };
+  expect(
+    await ledger.perform(held, { ...push, target }, async () => ({
+      applied: pushed,
+    })),
+  ).toMatchObject({ state: "applied", reported: true });
+  expect(
+    await ledger.perform(
+      held,
+      {
+        ...pullRequest,
+        target: { ...pullRequest.target, repo: REPO, headBranch },
+      },
+      async () => ({
+        applied: {
+          ...opened,
+          forgeRecordId: String(number),
+          pullRequest: { ...opened.pullRequest, repo: REPO, headBranch },
+        },
+      }),
+    ),
+  ).toMatchObject({ state: "applied", reported: true });
+  expect(await on.complete(lease)).toMatchObject({ ok: true });
+}
+
+/** The first attempt opens pull request 7, which names the issue in its text
+ * only, as one part of several does. */
+async function firstPart(on: On) {
+  await on.dispatch();
+  await publish(on, await claimed(on));
+  await on.read({ more: { isDraft: true } });
+}
+
+/** The follow-up of the merge ran, and left the issue open. */
+async function followedUp(on: On) {
+  expect(await on.offer("offerFollowup")).toMatchObject({ ok: true });
+  expect(await on.complete(await claimed(on, PULL_WORK))).toMatchObject({
+    ok: true,
+  });
+}
+
+async function rowOf(on: On, workId = ISSUE_WORK): Promise<ViewerRowUpdate> {
+  const { status, payload } = await ask(
+    on.hub,
+    "feed",
+    "/feed/work/show",
+    asAlice,
+    frame("work.show", { workId }),
+  );
+  expect(status).toBe(200);
+  return (payload as unknown as { row: ViewerRowUpdate }).row;
+}
+
+/** The rows the dashboard keeps without being asked for them. */
+const isOnDashboard = (on: On) =>
+  on
+    .store()
+    .dashboardUnfinishedWork([String(REPO_ID)], on.scratch.clock.now())
+    .members.has(ISSUE_WORK);
+
+async function inboxOf(on: On) {
+  const { payload } = await ask(
+    on.hub,
+    "feed",
+    "/feed/snapshot",
+    asAlice,
+    frame("viewer.snapshot", { views: ["inbox"] }),
+  );
+  const { inbox } = payload as unknown as ViewerSnapshotReply["payload"];
+  return (inbox ?? []).filter(({ workId }) => workId === ISSUE_WORK);
+}
+
+function retry(on: On, headers: Record<string, string>, key: string) {
+  const work = on.store().workItem(ISSUE_WORK, [String(REPO_ID)]);
+  return ask(
+    on.hub,
+    "feed",
+    "/feed/requests/retry",
+    headers,
+    frame("work.retry", {
+      workId: ISSUE_WORK,
+      expectedEvidenceRevision: work?.order?.evidenceRevision,
+      idempotencyKey: key,
+      attempt: work?.attempt?.number,
+    }),
+  );
+}
+
+/** The issue gets the pickup label, and the Hub looks for work once. */
+async function pickUp(on: On) {
+  on.scratch.advance(1_000);
+  on.reads.answer("JigIssue", () =>
+    issueAnswer({
+      updatedAt: on.at(),
+      labels: list([{ name: LABEL }]),
+    }),
+  );
+  await on.seedIssue();
+  await createPickups({
+    storage: on.store(),
+    clock: { wallMs: on.scratch.clock.now, sleep: async () => "elapsed" },
+    source: on.source,
+    inTurn: on.inTurn,
+    label: LABEL,
+    random: randomBytes,
+  }).evaluate(AbortSignal.timeout(5_000));
+}
+
+test("an issue whose pull request is open is neither picked up again nor shown as stalled", async () => {
+  await using on = await world();
+  await firstPart(on);
+  await on.read({ more: { ...CLOSES, isDraft: true } });
+  await pickUp(on);
+  expect(await on.claim(ISSUE_WORK)).toBe("not offered");
+  await expect(on.dispatch()).rejects.toBeDefined();
+  expect(await retry(on, await browser(on.hub), "early")).toEqual(
+    refused(409, "budget-exhausted"),
+  );
+  const row = await rowOf(on);
+  expect(row.state).toBe("waiting");
+  expect(row.linkedPulls).toMatchObject([{ prNumber: 7, state: "draft" }]);
+  expect(row.reason).not.toContain("No attempts remain");
+  expect(row.reason).not.toContain(RESUME);
+  // GitHub names no state for an open pull request.
+  expect(row).not.toHaveProperty("workflowState");
+  expect(await inboxOf(on)).toEqual([]);
+});
+
+test("an issue that somebody else's open pull request closes is not picked up", async () => {
+  await using on = await world();
+  on.reads.answer("JigPull", () => pullAnswer(CLOSES));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  await pickUp(on);
+  expect(await on.claim(ISSUE_WORK)).toBe("not offered");
+  await expect(on.dispatch()).rejects.toEqual(refusal("pull-open"));
+  const row = await rowOf(on);
+  expect(row).toMatchObject({
+    state: "waiting",
+    linkedPulls: [{ prNumber: 7, state: "open" }],
+  });
+  expect(await inboxOf(on)).toEqual([]);
+});
+
+test("a merged pull request is progress, and a person resumes the rest once its follow-up is done", async () => {
+  await using on = await world();
+  await firstPart(on);
+  await on.read({ more: merged });
+  const headers = await browser(on.hub);
+
+  // The follow-up may still close the issue, so nobody starts the rest yet.
+  expect((await rowOf(on)).reason).not.toContain(RESUME);
+  expect(await retry(on, headers, "before-followup")).toEqual(
+    refused(409, "budget-exhausted"),
+  );
+  await followedUp(on);
+
+  const row = await rowOf(on);
+  expect(row.state).toBe("waiting");
+  expect(row.reason).toContain("Pull request #7 was merged as cccccccccccc.");
+  expect(row.reason).toContain(RESUME);
+  expect(row.reason).not.toContain("No attempts remain");
+  expect(row.linkedPulls).toMatchObject([{ prNumber: 7, state: "merged" }]);
+  expect(await inboxOf(on)).toEqual([]);
+  expect(isOnDashboard(on)).toBe(true);
+
+  // Nothing starts it by itself, with the pickup label or without.
+  await pickUp(on);
+  expect(await on.claim(ISSUE_WORK)).toBe("not offered");
+  await expect(on.dispatch()).rejects.toEqual(refusal("work-completed"));
+
+  expect((await retry(on, headers, "resume")).status).toBe(200);
+  const granted = await rowOf(on);
+  expect(granted.reason).toContain(GRANTED);
+  expect(granted.reason).not.toContain(RESUME);
+  await on.dispatch();
+  expect(await claimed(on)).toMatchObject({ attempt: 2 });
+});
+
+test("the pickup label starts the rest once a person resumed it", async () => {
+  await using on = await world();
+  await firstPart(on);
+  await on.read({ more: merged });
+  await followedUp(on);
+  expect((await retry(on, await browser(on.hub), "resume")).status).toBe(200);
+  await pickUp(on);
+  expect(await claimed(on)).toMatchObject({ attempt: 2 });
+});
+
+test("only a person resumes the rest", async () => {
+  await using on = await world();
+  await firstPart(on);
+  await on.read({ more: merged });
+  await followedUp(on);
+  let refusedAs: unknown;
+  await on.store().decideViewerWork("service-retry", (rows) => {
+    refusedAs = rows.record({
+      requestId: "service-retry",
+      key: "service-retry",
+      principalId: "robot",
+      principalKind: "service",
+      workId: ISSUE_WORK,
+      attempt: null,
+      action: "retry",
+      requestRevision: 1,
+      repoId: REPO,
+      arguments: { attempt: 1 },
+      reason: null,
+      payloadDigest: `sha256:${"0".repeat(64)}`,
+      outcome: { ok: true },
+    });
+    return { keep: refusedAs === undefined, value: true };
+  });
+  expect(refusedAs).toMatchObject({ code: "person-required" });
+  expect(await on.claim(ISSUE_WORK)).toBe("not offered");
+});
+
+test("a resumed attempt that fails is shown as one, and can be tried again", async () => {
+  await using on = await world();
+  await firstPart(on);
+  await on.read({ more: merged });
+  await followedUp(on);
+  const headers = await browser(on.hub);
+  expect((await retry(on, headers, "resume")).status).toBe(200);
+  await on.dispatch();
+  expect(await on.end(await claimed(on), "failed")).toMatchObject({ ok: true });
+  // The merge of the first part doesn't hide that the second one failed.
+  const row = await rowOf(on);
+  expect(row.state).toBe("blocked");
+  expect(row.reason).toContain("No attempts remain.");
+  expect(await inboxOf(on)).toMatchObject([
+    { inboxId: `exhausted:${ISSUE_WORK}:2`, category: "budget-exhausted" },
+  ]);
+  expect((await retry(on, headers, "again")).status).toBe(200);
+  await on.dispatch();
+  expect(await claimed(on)).toMatchObject({ attempt: 3 });
+});
+
+test("a resumed attempt that its host gave back can be resumed again", async () => {
+  await using on = await world();
+  await firstPart(on);
+  await on.read({ more: merged });
+  await followedUp(on);
+  const headers = await browser(on.hub);
+  expect((await retry(on, headers, "resume")).status).toBe(200);
+  await on.dispatch();
+  expect(await on.end(await claimed(on), "host-shutdown")).toMatchObject({
+    ok: true,
+  });
+  expect((await rowOf(on)).reason).toContain(RESUME);
+  expect((await retry(on, headers, "again")).status).toBe(200);
+  expect(await retry(on, headers, "twice")).toEqual(
+    refused(409, "budget-exhausted"),
+  );
+  expect((await rowOf(on)).reason).toContain(GRANTED);
+  await on.dispatch();
+  expect(await claimed(on)).toMatchObject({ attempt: 3 });
+});
+
+test("a hold on the rest is released, and then the rest waits for a person", async () => {
+  await using on = await world();
+  await firstPart(on);
+  await on.read({ more: merged });
+  await followedUp(on);
+  const headers = await browser(on.hub);
+  const request = async (verb: "hold" | "release", more: object = {}) =>
+    ask(
+      on.hub,
+      "feed",
+      `/feed/requests/${verb}`,
+      headers,
+      frame(`work.${verb}`, {
+        workId: ISSUE_WORK,
+        expectedEvidenceRevision: (await rowOf(on)).evidenceRevision,
+        idempotencyKey: verb,
+        ...more,
+      }),
+    );
+  expect((await request("hold", { reason: "later" })).status).toBe(200);
+  expect(await retry(on, headers, "held")).toEqual(
+    refused(409, "work-stopped"),
+  );
+  expect((await rowOf(on)).reason).toContain("On hold.");
+  const holdId = on.store().workItem(ISSUE_WORK, [String(REPO_ID)])
+    ?.holds?.[0]?.holdId;
+  expect(await request("release", { holdId })).toMatchObject({ status: 200 });
+  await pickUp(on);
+  expect(await on.claim(ISSUE_WORK)).toBe("not offered");
+  expect((await rowOf(on)).reason).toContain(RESUME);
+  expect((await retry(on, headers, "released")).status).toBe(200);
+});
+
+test("a person starts the rest after a pull request that was handed over is merged", async () => {
+  await using on = await world();
+  show(on.reads, { more: CLOSES });
+  await on.takeOver();
+  await on.read({ more: { ...CLOSES, ...merged } });
+  // Until its follow-up is done, it may still close the issue.
+  await expect(on.dispatch()).rejects.toEqual(refusal("already-published"));
+  await followedUp(on);
+  await pickUp(on);
+  expect(await on.claim(ISSUE_WORK)).toBe("not offered");
+  await on.dispatch();
+  expect(await claimed(on)).toMatchObject({ attempt: 1 });
+});
+
+test("a merged pull request of somebody else is named beside a failed attempt, which can be tried again", async () => {
+  await using on = await world();
+  await on.dispatch();
+  expect(await on.end(await claimed(on), "failed")).toMatchObject({ ok: true });
+  on.reads.answer("JigPull", () => pullAnswer({ ...CLOSES, ...merged }));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  // The Hub can't tell which came last, so the failure stays in sight.
+  const row = await rowOf(on);
+  expect(row.linkedPulls).toMatchObject([{ prNumber: 7, state: "merged" }]);
+  expect(row.reason).toContain("No attempts remain.");
+  expect(await inboxOf(on)).toHaveLength(1);
+  expect((await retry(on, await browser(on.hub), "resume")).status).toBe(200);
+  await on.dispatch();
+  expect(await claimed(on)).toMatchObject({ attempt: 2 });
+});
+
+test("an issue that the follow-up closed is over", async () => {
+  await using on = await world();
+  await firstPart(on);
+  await on.read({ more: merged });
+  await followedUp(on);
+  on.scratch.advance(1_000);
+  on.reads.answer("JigIssue", () =>
+    issueAnswer({ updatedAt: on.at(), closedAt: on.at(), state: "CLOSED" }),
+  );
+  await on.seedIssue();
+  const row = await rowOf(on);
+  expect(row.state).toBe("closed");
+  expect(row.reason).not.toContain(RESUME);
+  expect(isOnDashboard(on)).toBe(false);
+  expect(await retry(on, await browser(on.hub), "late")).toEqual(
+    refused(409, "budget-exhausted"),
+  );
+});
