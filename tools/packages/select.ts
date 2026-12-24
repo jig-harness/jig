@@ -48,6 +48,7 @@ export const ROOT_TOOLCHAIN = [
   ".gitignore",
   "tools/packages/artifact-check.ts",
   "tools/packages/artifact-tree.ts",
+  "tools/packages/artifact-workers.ts",
   "tools/packages/child.ts",
   "lib/base-ref.ts",
   "lib/cli.ts",
