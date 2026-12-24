@@ -208,8 +208,8 @@ async function cappedHub(
     clock,
     ask,
     /** Ask for a launch that must be admitted, and start its worker. */
-    async start(host = runner) {
-      const launch = await ask(host);
+    async start(host = runner, route = metered) {
+      const launch = await ask(host, route);
       expect(launch.reply).toMatchObject({ ok: true });
       const { base, id } = launch;
       const at = seqs.get(host.hostId) ?? {
@@ -349,7 +349,13 @@ test("a whole price replaces the ceiling of its run and makes room", async () =>
     )
     .all();
   expect(JSON.parse(rows[0]?.body ?? "")).toMatchObject({
-    runs: { "run-issue:tracker:1": { micros: 300_000, whole: true } },
+    runs: {
+      "run-issue:tracker:1": {
+        micros: 300_000,
+        tokens: 1_100_000,
+        whole: true,
+      },
+    },
   });
   expect((await m.ask()).reply).toMatchObject(admitted);
 });
@@ -380,6 +386,58 @@ test("a repeated, smaller or later report never adds to a run or takes from it",
   await m.report(run, { input: 2_400_000 }, { key: "two" });
   await m.report(run, { input: 1 }, { key: "three", coverage: "partial" });
   await m.exit(run);
+  expect((await m.ask()).reply).toMatchObject(admitted);
+});
+
+test("a report of more tokens than the complete one leaves the run at its ceiling", async () => {
+  // In either order, and also when a model without a price adds the tokens.
+  for (const more of [{ coverage: "partial" }, { model: "model-b" }] as const)
+    for (const isFirst of [true, false]) {
+      using f = recoveryFixture();
+      const m = await cappedHub(f, capsOf(4.9));
+      const run = await m.start();
+      const whole = () => m.report(run, { input: 100_000 }, { key: "whole" });
+      if (!isFirst) await whole();
+      await m.report(run, { input: 200_000 }, { ...more, key: "more" });
+      if (isFirst) await whole();
+      await m.exit(run);
+      expect((await m.ask()).reply).toEqual(reached(12 * HOUR));
+    }
+});
+
+test("a launch that nothing settled counts however old it is", async () => {
+  using f = recoveryFixture();
+  const m = await cappedHub(f, capsOf(2.5));
+  const run = await m.start();
+  m.clock.ms += 30 * DAY;
+  expect((await m.ask()).reply).toEqual(reached(600_000));
+  await m.exit(run);
+  m.clock.ms += DAY;
+  expect((await m.ask()).reply).toMatchObject(admitted);
+});
+
+test("a cap that is set while agents run counts them", async () => {
+  using f = recoveryFixture();
+  const caps = new Map(capsOf(7.4));
+  const cap = caps.get("Cedar");
+  assert(cap);
+  caps.clear();
+  const m = await cappedHub(f, caps);
+  const plain = { runner: "sample", account: "Cedar" };
+  const [reported, ended, running] = [
+    await m.start(runner, plain),
+    await m.start(other, plain),
+    await m.start(runner, plain),
+  ];
+  assert(reported && ended && running);
+  await m.exit(ended);
+  caps.set("Cedar", cap);
+  // $0.10 is known of the first, and the other two count at $2.50 each.
+  await m.report(reported, { input: 100_000 });
+  await m.exit(reported);
+  expect((await m.ask()).reply).toEqual(reached(600_000));
+  await m.report(running, { input: 2_300_000 });
+  await m.exit(running);
   expect((await m.ask()).reply).toMatchObject(admitted);
 });
 

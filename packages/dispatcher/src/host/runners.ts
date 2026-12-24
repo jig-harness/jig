@@ -382,9 +382,11 @@ export function openRunners(options: RunnersOptions) {
   /** The spend cap, by runner, that the Hub named for a runner's account. */
   const caps = new Map<string, { reason: string; untilMs: number }>();
 
-  /** Pass over every runner on the account until the Hub may admit a launch. */
+  /** Pass over the runner until the Hub may admit its launch, with every other
+   * that would get the same answer. A cap can price one model of its account and
+   * not another, so a runner on another model asks for itself. */
   function spendCapped(
-    { name, account }: Runner,
+    { name, account, model }: Runner,
     reason: string,
     retryMs = UNKNOWN_MS,
   ) {
@@ -392,7 +394,9 @@ export function openRunners(options: RunnersOptions) {
     for (const runner of config.runners) {
       if (
         runner.name !== name &&
-        (account === undefined || runner.account?.name !== account.name)
+        (account === undefined ||
+          runner.account?.name !== account.name ||
+          runner.model !== model)
       )
         continue;
       caps.set(runner.name, { reason, untilMs });

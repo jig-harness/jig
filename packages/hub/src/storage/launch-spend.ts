@@ -38,7 +38,8 @@ export interface SpendRefusal {
 const FAMILY = "launch-spend";
 const TOKENS_PER_PRICE = 1_000_000;
 const DAY_MS = 86_400_000;
-/** A run that goes on past midnight counts on both days. None lasts longer. */
+/** A run that goes on past midnight counts on both days. A host ends each run
+ * long before this. One that no proof settled counts however old it is. */
 const LONGEST_RUN_MS = 7 * DAY_MS;
 /** Runs under way may cost less than their ceiling and so make room. */
 const ROOM_RETRY_MS = 600_000;
@@ -47,7 +48,9 @@ const SETTINGS_RETRY_MS = 3_600_000;
 
 interface RunCost {
   readonly micros: number;
-  /** Whether every token of the run was reported and had a price. */
+  /** The most tokens that one report of the run named. */
+  readonly tokens: number;
+  /** Whether a report of that many tokens was complete and wholly priced. */
   readonly whole: boolean;
 }
 
@@ -139,12 +142,68 @@ function neverRan(launch: StoredLaunch, nowMs: number): boolean {
   }
 }
 
+/** A launch that may still cost something. */
 const UNDER_WAY = new Set([
   "reserved",
   "possibly-started",
   "running",
   "escalated",
 ]);
+const underWay = sql.raw(
+  `status IN (${[...UNDER_WAY].map((status) => `'${status}'`).join(",")})`,
+);
+
+const launchAccount = sql.raw("json_extract(e.target_body,'$.route.account')");
+
+const emptyRecord = (
+  { perRunMicros }: SpendCap,
+  workId: string,
+  attempt: number,
+): SpendRecord => ({ version: 1, workId, attempt, perRunMicros, runs: {} });
+
+function keep(
+  tx: Queries,
+  reservationId: string,
+  account: string,
+  atMs: number,
+  record: SpendRecord,
+) {
+  tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+    VALUES ('work',${FAMILY},${reservationId},1,${account},${atMs},${canonicalJson(record)})
+    ON CONFLICT(p,family,entity,revision) DO UPDATE SET body=excluded.body`);
+}
+
+/** Give each launch of the account that began before it had a cap its record, so
+ * a cap that is set while agents run counts them too. */
+function adoptLaunches(
+  tx: Queries,
+  account: string,
+  cap: SpendCap,
+  startMs: number,
+) {
+  const rows = tx.all<{
+    reservation: string;
+    work_id: string;
+    attempt_no: bigint;
+    at: bigint;
+  }>(
+    sql`SELECT e.reservation,e.work_id,e.attempt_no,COALESCE(e.consumed_ms,e.expires_ms) AS at
+      FROM effect AS e WHERE e.p='work' AND e.effect_kind='launch'
+        AND (${underWay} OR (e.status IN ('settled','confirmed-absent','operator-resolved')
+          AND e.expires_ms>=${startMs - DAY_MS}))
+        AND ${launchAccount}=${account}
+        AND NOT EXISTS (SELECT 1 FROM event_record AS s WHERE s.p=e.p
+          AND s.family=${FAMILY} AND s.entity=e.reservation)`,
+  );
+  for (const { reservation, work_id, attempt_no, at } of rows)
+    keep(
+      tx,
+      reservation,
+      account,
+      storedInteger(at, "launch time"),
+      emptyRecord(cap, work_id, storedInteger(attempt_no, "attempt", 1)),
+    );
+}
 
 /** What the launches of `account` cost the day that began at `startMs`, apart
  * by whether the amount can still change. */
@@ -161,7 +220,8 @@ function spentSince(
       CAST(json_extract(e.evidence,'$.appliedProof.exitedAtMs') AS INTEGER) AS exited
       FROM event_record AS s LEFT JOIN effect AS e ON e.p=s.p AND e.reservation=s.entity
       WHERE s.p='work' AND s.family=${FAMILY} AND s.binding=${account}
-        AND s.occurred_ms>=${startMs - LONGEST_RUN_MS}`,
+        AND (s.occurred_ms>=${startMs - LONGEST_RUN_MS}
+          OR s.entity IN (SELECT reservation FROM effect WHERE p='work' AND ${underWay}))`,
   );
   let settled = 0;
   let open = 0;
@@ -216,6 +276,7 @@ export function reserveSpend(
       SETTINGS_RETRY_MS,
     );
   const day = dayOf(nowMs, cap.timeZone);
+  adoptLaunches(tx, account, cap, day.startMs);
   const { settled, open } = spentSince(tx, account, day.startMs, nowMs);
   const room = cap.dailyMicros - cap.perRunMicros;
   if (settled + open > room)
@@ -225,15 +286,7 @@ export function reserveSpend(
         ? day.nextMs - nowMs
         : Math.min(ROOM_RETRY_MS, day.nextMs - nowMs),
     );
-  const body: SpendRecord = {
-    version: 1,
-    workId,
-    attempt,
-    perRunMicros: cap.perRunMicros,
-    runs: {},
-  };
-  tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
-    VALUES ('work',${FAMILY},${reservationId},1,${account},${nowMs},${canonicalJson(body)})`);
+  keep(tx, reservationId, account, nowMs, emptyRecord(cap, workId, attempt));
   return undefined;
 }
 
@@ -242,8 +295,12 @@ export function reserveSpend(
 function pricedRun(cap: SpendCap, result: Reported): RunCost {
   const lines = result.usage?.tokenBreakdown ?? [];
   let units = 0;
+  let tokens = 0;
   let whole = lines.length > 0 && result.runEvidence?.coverage === "complete";
   for (const line of lines) {
+    const { cacheReadTokens = 0, cacheWriteTokens = 0 } = line;
+    tokens +=
+      line.inputTokens + line.outputTokens + cacheReadTokens + cacheWriteTokens;
     const price = priceOf(cap, line.model, line.provider);
     if (!price) {
       whole = false;
@@ -252,13 +309,29 @@ function pricedRun(cap: SpendCap, result: Reported): RunCost {
     units +=
       line.inputTokens * price.input +
       line.outputTokens * price.output +
-      (line.cacheReadTokens ?? 0) * price.cacheRead +
-      (line.cacheWriteTokens ?? 0) * price.cacheWrite;
+      cacheReadTokens * price.cacheRead +
+      cacheWriteTokens * price.cacheWrite;
   }
   const micros = Math.ceil(units / TOKENS_PER_PRICE);
-  return Number.isSafeInteger(micros)
-    ? { micros, whole }
-    : { micros: Number.MAX_SAFE_INTEGER, whole: false };
+  return Number.isSafeInteger(micros) && Number.isSafeInteger(tokens)
+    ? { micros, tokens, whole }
+    : {
+        micros: Number.MAX_SAFE_INTEGER,
+        tokens: Number.MAX_SAFE_INTEGER,
+        whole: false,
+      };
+}
+
+/** One run by two of its reports, in either order. Only a report of all tokens
+ * known so far can say that the price is whole. */
+function merged(one: RunCost, other: RunCost | undefined): RunCost {
+  if (!other) return one;
+  const tokens = Math.max(one.tokens, other.tokens);
+  return {
+    micros: Math.max(one.micros, other.micros),
+    tokens,
+    whole: [one, other].some((run) => run.whole && run.tokens === tokens),
+  };
 }
 
 /** Keep what a reported run cost, at the prices of now. Reports repeat and may
@@ -272,27 +345,33 @@ export function recordSpend(
   if (caps.size === 0 || !result.runEvidence) return;
   const { workId, attempt, runEvidence } = result;
   safeInteger(attempt, "reported attempt", 1);
-  const rows = tx.all<{ entity: string; account: string; body: string }>(
-    sql`SELECT s.entity,s.binding AS account,s.body FROM effect AS e
-      JOIN event_record AS s ON s.p=e.p AND s.family=${FAMILY} AND s.entity=e.reservation
+  const rows = tx.all<{
+    reservation: string;
+    account: string;
+    at: bigint;
+    body: string | null;
+  }>(
+    sql`SELECT e.reservation,${launchAccount} AS account,e.consumed_ms AS at,s.body FROM effect AS e
+      LEFT JOIN event_record AS s ON s.p=e.p AND s.family=${FAMILY} AND s.entity=e.reservation
       WHERE e.p='work' AND e.work_id=${workId} AND e.attempt_no=${attempt}
-        AND e.effect_kind='launch' AND e.status NOT IN ('reserved','abandoned','definite-refusal')`,
+        AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL
+        AND e.status<>'definite-refusal' AND ${launchAccount} IS NOT NULL`,
   );
   const { runId } = runEvidence;
-  for (const { entity, account, body } of rows) {
+  for (const { reservation, account, at, body } of rows) {
     const cap = caps.get(account);
     if (!cap) continue;
-    const record = parseStoredJson(body) as SpendRecord;
-    const now = pricedRun(cap, result);
+    const record =
+      body === null
+        ? emptyRecord(cap, workId, attempt)
+        : (parseStoredJson(body) as SpendRecord);
     const before = Object.hasOwn(record.runs, runId)
       ? record.runs[runId]
       : undefined;
-    const run: RunCost = {
-      micros: Math.max(now.micros, before?.micros ?? 0),
-      whole: now.whole || (before?.whole ?? false),
-    };
-    const next = { ...record, runs: { ...record.runs, [runId]: run } };
-    tx.run(sql`UPDATE event_record SET body=${canonicalJson(next)}
-      WHERE p='work' AND family=${FAMILY} AND entity=${entity} AND revision=1`);
+    const run = merged(pricedRun(cap, result), before);
+    keep(tx, reservation, account, storedInteger(at, "launch time"), {
+      ...record,
+      runs: { ...record.runs, [runId]: run },
+    });
   }
 }

@@ -1196,8 +1196,8 @@ without it. Name each model as the runner does.
 The Hub adds up all hosts. A launch takes `perRun` from the day until the run has
 reported its whole usage, which the Hub then prices with these settings. A run
 whose usage is missing, partial or has no price keeps counting at `perRun`, or at
-its known cost when that is more. A run that goes on past midnight counts on both
-days. When the day has no room for one more `perRun`, no new run starts on the
+its known cost when that is more. Runs that were under way when you set the cap
+count too. A run that goes on past midnight counts on both days. When the day has no room for one more `perRun`, no new run starts on the
 account until its next day, or until a run under way turns out cheaper. Runs
 under way always finish, so the last ones can pass the daily amount by what they
 cost above `perRun`. The issue keeps its try and Work says "The account has

@@ -135,19 +135,21 @@ describe("dispatcher account waits", () => {
     expect(runners.skippedRunners()).toEqual([]);
   });
 
-  test("a spend cap holds back every runner on its account, and names itself", () => {
+  test("a spend cap holds back the runners that would get the same answer, and names itself", () => {
     const account = { name: "Cedar", provider: "anthropic", shared: false };
     const config = parseHostConfig({
       ...BASE_CONFIG,
       state: mkdtempSync(join(scratch, "spend-cap-")),
       runners: [
         { ...claude, account, metered: true },
-        { ...codex, account },
-        { ...codex, name: "spare" },
+        { ...claude, name: "peer", account },
+        { ...claude, name: "other-model", model: "claude-opus-5-5", account },
+        { ...claude, name: "spare" },
       ],
     });
-    const [capped, peer, spare] = config.runners;
-    if (!capped || !peer || !spare) throw new Error("three runners");
+    const [capped, peer, otherModel, spare] = config.runners;
+    if (!capped || !peer || !otherModel || !spare)
+      throw new Error("four runners");
     let time = nowMs;
     const runners = openRunners({
       config,
@@ -157,9 +159,15 @@ describe("dispatcher account waits", () => {
       changed: () => undefined,
     });
     runners.spendCapped(capped, "Spent for today", 600_000);
-    expect(config.runners.map(runners.isUsable)).toEqual([false, false, true]);
+    expect(config.runners.map(runners.isUsable)).toEqual([
+      false,
+      false,
+      true,
+      true,
+    ]);
     expect(runners.spendCapOn([capped, peer])).toBe("Spent for today");
-    expect(runners.spendCapOn([capped, spare])).toBeUndefined();
+    // The cap may have a price for the account's other model.
+    expect(runners.spendCapOn([capped, otherModel])).toBeUndefined();
     expect(runners.capacityUntil([capped, peer])).toBe(nowMs + 600_000);
     time += 600_000;
     expect(runners.isUsable(capped)).toBe(true);
