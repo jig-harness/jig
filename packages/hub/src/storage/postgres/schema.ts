@@ -6,6 +6,7 @@ import type { SQL, TransactionSQL } from "bun";
 import { HubStorageError } from "../connection.ts";
 import { migrations } from "../schema.ts";
 import { HUB_SCHEMA_VERSION } from "../version.ts";
+import { RECORDED_TABLES } from "../row-changes.ts";
 import { hasLibrary, installLibrary, LIBRARY } from "./functions.ts";
 
 /** One text of a SQLite step and what PostgreSQL gets in its place. */
@@ -173,6 +174,19 @@ const stamp = `CREATE TABLE hub_schema (
   version BIGINT NOT NULL CHECK (version>0)
 )`;
 
+/** Record what a decision writes, in the sessions that ask for it. A step may
+ * replace a table, and new functions take their triggers with them, so all are
+ * made anew after either. */
+async function recordRows(tx: TransactionSQL): Promise<void> {
+  const found: { name: string }[] = await tx.unsafe(
+    "SELECT relname AS name FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind='r'",
+  );
+  const present = new Set(found.map(({ name }) => name));
+  for (const table of RECORDED_TABLES.filter((name) => present.has(name)))
+    await tx.unsafe(`CREATE OR REPLACE TRIGGER redo AFTER INSERT OR UPDATE OR DELETE ON ${table}
+      FOR EACH ROW WHEN (current_setting('hub.redo',true)='on') EXECUTE FUNCTION ${LIBRARY}.redo()`);
+}
+
 /** Every definition in the current schema, as the server prints it. */
 async function definitions(tx: TransactionSQL): Promise<string> {
   const rows: { kind: string; name: string; text: string }[] = await tx.unsafe(`
@@ -216,6 +230,7 @@ async function expectedDefinitions(
   await tx.unsafe("SET LOCAL search_path TO hub_expected");
   for (const text of [stamp, ...steps.slice(0, version)])
     await tx.unsafe(text).simple();
+  await recordRows(tx);
   const expected = await definitions(tx);
   await tx.unsafe("ROLLBACK TO SAVEPOINT expected_schema");
   await tx.unsafe("RELEASE SAVEPOINT expected_schema");
@@ -373,11 +388,15 @@ export async function migratePostgresHub(
     await requireOwnDatabase(tx);
     const version = await storedVersion(tx, steps);
     if (version > target) refuse("Hub schema is newer than its target");
-    await installLibrary(tx);
-    if (version === target) return;
+    const isNew = await installLibrary(tx);
+    if (version === target) {
+      if (isNew) await recordRows(tx);
+      return;
+    }
     if (version === 0) await tx.unsafe(stamp);
     for (const text of steps.slice(version, target))
       await tx.unsafe(text).simple();
+    await recordRows(tx);
     await tx`INSERT INTO hub_schema VALUES (1,${APPLICATION},${target})
       ON CONFLICT(singleton) DO UPDATE SET version=excluded.version`;
     await beforeCommit?.(tx);

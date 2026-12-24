@@ -14,6 +14,12 @@
 // a parameter: `text` and not `varchar`, `bigint` and not `integer` or `numeric`.
 
 import type { TransactionSQL } from "bun";
+import {
+  ACTION_DESTINATION_PREFIX,
+  CHAT_LINK_FAMILY,
+  CHAT_LINK_OBJECT_PREFIX,
+  REDACTED_RECEIPT_PREFIX,
+} from "../chat-row-keys.ts";
 import { HubStorageError } from "../connection.ts";
 
 const compared = ["=", "<>", "<", "<=", ">", ">="] as const;
@@ -276,6 +282,43 @@ CREATE AGGREGATE json_group_array(bigint) (SFUNC=hub_append, STYPE=text[], FINAL
 CREATE AGGREGATE json_group_array(jsonb) (SFUNC=hub_append, STYPE=text[], FINALFUNC=hub_list, INITCOND='{}');
 ${joined}
 ${comparisons}
+-- A row as a recovery entry has it. The row's number is not part of it.
+CREATE FUNCTION hub_cells(own json) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN (SELECT '[' || string_agg(value::text,',' ORDER BY n) || ']' FROM json_each(own) WITH ORDINALITY AS e(key,value,n) WHERE key<>'rowid');
+-- What stays of chat rows whose contents moved out: see row-changes.ts.
+CREATE FUNCTION chat_link_object(entity text) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN '${CHAT_LINK_OBJECT_PREFIX}sha256:' || encode(sha256(convert_to(entity,'UTF8')),'hex');
+CREATE FUNCTION chat_receipt_image(receipt text) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE plpgsql AS $$
+DECLARE body json; status text; rev json; digest json;
+BEGIN
+  IF receipt IS JSON OBJECT THEN body := receipt::json; END IF;
+  IF json_typeof(body->'status')='string' THEN status := body->>'status'; END IF;
+  rev := body->'evidenceRev'; digest := body->'evidenceDigest';
+  IF status IS NULL OR status NOT IN ('done','refused') THEN RETURN '${REDACTED_RECEIPT_PREFIX}unreadable'; END IF;
+  IF rev IS NULL AND digest IS NULL THEN RETURN '${REDACTED_RECEIPT_PREFIX}' || status; END IF;
+  IF json_typeof(rev)='number' AND json_typeof(digest)='string' AND digest #>> '{}'<>'' THEN
+    IF hub_integer(rev::jsonb)>0 THEN RETURN receipt; END IF;
+  END IF;
+  RETURN '${REDACTED_RECEIPT_PREFIX}unreadable';
+END $$;
+-- Records each row that a decision writes, for its recovery entry.
+CREATE FUNCTION redo() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE old_row json; new_row json;
+BEGIN
+  IF TG_OP<>'DELETE' THEN new_row := row_to_json(NEW); END IF;
+  IF TG_OP<>'INSERT' THEN
+    IF TG_TABLE_NAME='event_record' THEN
+      IF OLD.family='${CHAT_LINK_FAMILY}' AND NOT starts_with(OLD.entity,'${CHAT_LINK_OBJECT_PREFIX}') THEN
+        OLD.entity := chat_link_object(OLD.entity); OLD.binding := NULL; OLD.body := NULL;
+      END IF;
+    ELSIF TG_TABLE_NAME='pending_delivery' THEN
+      IF starts_with(OLD.destination,'${ACTION_DESTINATION_PREFIX}') THEN OLD.receipt := chat_receipt_image(OLD.receipt); END IF;
+    END IF;
+    old_row := row_to_json(OLD);
+  END IF;
+  INSERT INTO pg_temp.recovery_changes(table_name,before_row,after_row) VALUES (TG_TABLE_NAME,hub_cells(old_row),hub_cells(new_row));
+  RETURN NULL;
+END $$;
 `;
 
 const OWN = "Jig Hub ";
@@ -298,10 +341,10 @@ export const hasLibrary = async (tx: TransactionSQL): Promise<boolean> =>
   (await markOf(tx)) === mark;
 
 /** The caller has made sure that no other program has functions here, which
- * could use these and would go with them. */
-export async function installLibrary(tx: TransactionSQL): Promise<void> {
+ * could use these and would go with them. Says whether it changed them. */
+export async function installLibrary(tx: TransactionSQL): Promise<boolean> {
   const found = await markOf(tx);
-  if (found === mark) return;
+  if (found === mark) return false;
   if (found !== undefined && !found.startsWith(OWN))
     throw new HubStorageError(
       "invalid-database",
@@ -318,4 +361,5 @@ SET LOCAL search_path TO ${LIBRARY};
 ${functions}`)
     .simple();
   await tx`SELECT set_config('search_path',${path},true)`;
+  return true;
 }
