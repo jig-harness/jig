@@ -15,7 +15,11 @@ import type { DriveRoundContext } from "./round-context.ts";
 import { runRepairPass } from "./repair.ts";
 import { announcePolicyBase } from "./policy-base.ts";
 
-import { beforeConflictPass, mergeOpen } from "./conflict-merge.ts";
+import {
+  beforeConflictPass,
+  type MergeSettlement,
+  mergeOpen,
+} from "./conflict-merge.ts";
 import { waitOutPushHold } from "./push-hold.ts";
 import { launchOf } from "../../../../../../../plugin/shared/launched-session.ts";
 import {
@@ -167,23 +171,22 @@ async function attemptConflictRepair(
   }
   // Confirmed dispatch — NOW commit the charge.
   context.conflictRepairs += 1;
-  const resolveCode = resolve.code;
   if (driverRuntime.compromised !== "") {
     await rejoinConflictTakeover(context);
     return "continue";
   }
-  const settlement = await settleMerge();
-  if (
-    resolve.pushHeld !== true &&
-    (settlement !== null || (resolveCode !== 0 && resolve.providerWall == null))
-  )
-    recordConflictSettlement(context.pr, resolveCode, settlement);
-  return await conflictPassOutcome(context, resolve);
+  const unsettledTree = keepConflictSettlement(
+    context.pr,
+    resolve,
+    await settleMerge(),
+  );
+  return await conflictPassOutcome(context, resolve, unsettledTree);
 }
 
 async function conflictPassOutcome(
   context: DriveRoundContext,
   resolve: Extract<RepairDispatch, { dispatched: true }>,
+  unsettledTree: boolean,
 ): Promise<number | "continue" | undefined> {
   // Same post-pass mailbox precedence as the CI-repair call site
   // above — see its own comment for why.
@@ -210,7 +213,8 @@ async function conflictPassOutcome(
         ? undefined
         : "no conflict-resolution pass remains to use the reopened window",
     );
-  if (resolve.pushHeld === true) {
+  // A tree the driver could not settle is not retried over, held or not.
+  if (resolve.pushHeld === true && !unsettledTree) {
     // A push refused by a mailbox `hold-push` directive is an interruption,
     // not a spent conflict repair: give the allowance back, wait out the hold
     // within its bound, and let the loop re-run the conflict round.
@@ -238,6 +242,27 @@ async function rejoinConflictTakeover(
   ) {
     context.held.length = 0;
   }
+}
+
+/**
+ * Record what settling the tree observed, when the pass's report owes it, and
+ * say whether the tree was left unsettled. A held push re-runs the round, so
+ * its report is not yet owed — unless the tree could not be settled, which
+ * stops the drive instead of retrying over it.
+ */
+function keepConflictSettlement(
+  pr: string,
+  resolve: Extract<RepairDispatch, { dispatched: true }>,
+  settlement: MergeSettlement | null,
+): boolean {
+  const unsettledTree = settlement !== null && !settlement.settled;
+  const failed = resolve.code !== 0 && resolve.providerWall == null;
+  if (
+    (resolve.pushHeld !== true || unsettledTree) &&
+    (settlement !== null || failed)
+  )
+    recordConflictSettlement(pr, resolve.code, settlement?.report ?? null);
+  return unsettledTree;
 }
 
 /** Keep the observed cleanup with the pass's own explanation, when it wrote one. */

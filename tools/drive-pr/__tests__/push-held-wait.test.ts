@@ -352,3 +352,73 @@ describe("a conflict-resolution pass whose push a hold-push refused", () => {
     expect(lockRow(stateDir, "pr-drive-999")).toBeNull();
   }, 30_000);
 });
+
+describe("a held review pass that goes on to a later outcome", () => {
+  it("reports PR_NOT_OPEN from a later exit 5 rather than retrying the hold", async () => {
+    const { dir, stateDir } = writeFixture({
+      threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
+    });
+    const r = await runDriveIn(
+      dir,
+      stateDir,
+      [
+        "--no-head-sync",
+        "--",
+        "sh",
+        "-c",
+        `echo "pass for 999: RAN_TH""E_PASS" >&2; ${writeHeldFinish}; exit 5`,
+      ],
+      undefined,
+      { env: { DRIVE_PR_MAILBOX_DIR: join(dir, "mailbox") } },
+    );
+    expectSpawnExit({ ...r, stdout: null }, 5);
+    expect(r.stderr).toContain("pass reported the PR is no longer open");
+    expect(r.stderr).not.toContain("re-running the round");
+  }, 30_000);
+});
+
+describe("a held conflict-resolution pass that left a task running", () => {
+  it("stops the task, witnessed, before the round runs again", async () => {
+    const { dir, stateDir } = writeFixture({
+      threads: [],
+      checkRuns: [DORMANT_ARM],
+      mergeable: "CONFLICTING",
+      mergeStateStatus: "DIRTY",
+    });
+    const passScript = [
+      ": pass for 999",
+      'F="$DRIVE_PR_FIXTURES"',
+      'if [ ! -e "$F/conflict-runs" ]; then',
+      '  echo run > "$F/conflict-runs"',
+      `  setsid sh -c 'echo $$ > "$0"; exec sleep 60' "$F/bg-pid" </dev/null >/dev/null 2>&1 &`,
+      '  i=0; while [ ! -s "$F/bg-pid" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done',
+      `  ${writeHeldFinish}`,
+      "  exit 17",
+      "fi",
+      'echo run >> "$F/conflict-runs"',
+      'if kill -0 "$(cat "$F/bg-pid")" 2>/dev/null; then echo alive > "$F/bg-state"; else echo gone > "$F/bg-state"; fi',
+      "exit 0",
+    ].join("\n");
+    const r = await runDriveIn(
+      dir,
+      stateDir,
+      ["--no-head-sync", "--", "sh", "-c", passScript],
+      undefined,
+      {
+        env: {
+          DRIVE_PR_MAILBOX_DIR: join(dir, "mailbox"),
+          DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "1",
+        },
+      },
+    );
+    const pid = Number(readFileSync(join(dir, "bg-pid"), "utf8").trim());
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already stopped by the driver.
+    }
+    expect(r.stderr).toContain("still running; stopping them");
+    expect(r.stderr).toContain("hold already cleared — re-running the round");
+    expect(readFileSync(join(dir, "bg-state"), "utf8").trim()).toBe("gone");
+  }, 30_000);
+});
