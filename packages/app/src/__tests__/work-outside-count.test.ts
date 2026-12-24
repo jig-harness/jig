@@ -9,7 +9,9 @@ import { hello, NOW, ready, scope, snapshot } from "./fixtures.ts";
 useDocument();
 
 type ListPage = Awaited<ReturnType<LiveViewer["list"]>>;
-type Read = (filter: { group?: string } | undefined) => ListPage;
+type Read = (
+  filter: { group?: string } | undefined,
+) => ListPage | Promise<ListPage>;
 
 const emptyPage = {
   ...snapshot.page,
@@ -46,7 +48,7 @@ function mountQueue(read: Read) {
   spyOn(viewer, "list").mockImplementation(async ({ filter }) => {
     reads.calls += 1;
     try {
-      return read(filter);
+      return await read(filter);
     } finally {
       reads.settled += 1;
     }
@@ -93,6 +95,37 @@ test("Queue refreshes the outside-progress count on the live heartbeat", async (
     expect(queue.reads.calls).toBe(2);
     queue.heartbeat(20_000, 3);
     expect(queue.reads.calls).toBe(2);
+  } finally {
+    queue.dispose();
+  }
+});
+
+test("a heartbeat read leaves the open Queue as it was until it answers", async () => {
+  const answer = (outsideProgress: number): ListPage => ({
+    ...scope,
+    items: [],
+    page: emptyPage,
+    groupCounts: { active: 0, pulls: 0, queue: 0, outsideProgress },
+  });
+  const held = Promise.withResolvers<ListPage>();
+  let reads = 0;
+  const queue = mountQueue(() => (reads++ ? held.promise : answer(3)));
+  const shown = () => ({
+    count: queue.button()?.hidden ? "hidden" : queue.button()?.textContent,
+    list: document.querySelector(".results-panel")?.textContent,
+    summary: document.querySelector(".list-summary")?.textContent,
+  });
+  try {
+    await until(() => queue.button()?.hidden === false);
+    const before = shown();
+    expect(before.count).toBe("In progress outside Jig (3)");
+    queue.heartbeat(15_000, 2);
+    expect(queue.reads.calls).toBe(2);
+    expect(shown()).toEqual(before);
+    held.resolve(answer(4));
+    await until(
+      () => queue.button()?.textContent === "In progress outside Jig (4)",
+    );
   } finally {
     queue.dispose();
   }
