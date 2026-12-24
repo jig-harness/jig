@@ -268,7 +268,7 @@ maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions
 | Route | Source | What the page adds |
 |-------|--------|--------------------|
 | `/` | README.md, FACTORY.md | one change from issue to merge, the two steps, the hub's status and the audit link |
-| `/dashboard/` (wave 1) | the dashboard on `main` | pictures of Work, Merge, Inbox, Queue and Health on desktop and phone, in both themes, under the hub's status; what a person with a grant can do |
+| `/dashboard/` (wave 1) | `packages/app`, the [hub operator guide](../packages/hub/README.md) | pictures of Work, Merge, Inbox, Queue and Health on desktop and phone, in both themes, under the hub's status; what a person with a grant can do |
 | `/docs/` (wave 1) | the route and document indexes | the index of all reference pages, what's new and statistics |
 | `/models-and-learning/` (wave 2) | to be named by the page's pull request | how a model is chosen and how Jig improves, each point with its gap |
 | `/security/` (wave 2) | to be named by the page's pull request | what an agent can reach and what is missing, each point with its gap |
@@ -311,8 +311,8 @@ symbols on every page. Pair color with a shape and words.
 - Text and shapes meet [WCAG](../GLOSSARY.md) 2.2 AA contrast in both themes,
   also over moving parts.
 
-The conventions below describe the deployed site, including its plates and
-model. They hold for a page until its Relay version replaces it; where they
+The conventions below describe the deployed site, including its plates.
+They hold for a page until its Relay version replaces it; where they
 differ from Relay or the motion rules, a new page follows those.
 
 - **Palette**: the tokens at the top of `website/src/styles/global.css`,
@@ -320,8 +320,8 @@ differ from Relay or the motion rules, a new page follows those.
   in the header overrides it. Every color on the site is a token, and every
   text pair meets the [WCAG](../GLOSSARY.md) 2.2 AA contrast minimum in both
   themes.
-- **Type**: the system serif for headings and the system sans for text, no
-  web font; the mono stack for commands, ids and paths.
+- **Type**: the bundled Manrope font for headings and text, and the mono
+  stack for commands, ids and paths.
 - **Shared components** (`website/src/components/`): the level glyph (three
   rising bars), the rung mark (half or full square), the status mark (a key
   cap holding the actor's glyph: `/` a skill, `@` an agent, `>` a tool; a
@@ -341,23 +341,7 @@ differ from Relay or the motion rules, a new page follows those.
   beyond it (the factory overview and What you get use it). A plate that
   fills more of its own frame sets a smaller `--bleed-w` (its width) and
   `--bleed-shift` (the share of it past the window's edge) on the row, so
-  its drawing still ends inside the window. The home page's hero sets its
-  figure beside the text instead of bleeding it, and that figure is the
-  [jig model](../GLOSSARY.md) (`JigModel.astro`, `scripts/jig-model.ts`):
-  the model in `public/models/doweling-jig.glb`, drawn by three.js as paper
-  faces with ink edges and silhouettes in the page's own tokens, so it
-  follows the theme like a plate; the first stretch of scrolling
-  (`--seq-len`, from the top of the document) scrubs its `close` clip, and
-  a fine pointer swivels it a few degrees. The still `jig-still` plate, the
-  model's own first frame captured by `website/scripts/jig-still.ts`,
-  stands in its place until the first frame is drawn, so the model takes
-  over unseen, and stays under reduced motion, without WebGL or JavaScript,
-  and in a window narrower than 1000 pixels, where the script does not
-  load; it loads on that page alone. The model's sources
-  and how to rebuild it are in `website/models/doweling-jig/`. The page's foot is the
-  mirror of the hero: the `slab` plate rising from the lower edge of the
-  closing band, feathered on its upper and left edges and cut by the
-  footer, so the page stands on it.
+  its drawing still ends inside the window.
   Each closed set (levels, rungs, actors, scaffolding jobs) has one mapping
   site-wide and is never told apart by color alone.
 - **Navigation**: the header stays at the top of the window. A section with
@@ -389,10 +373,38 @@ differ from Relay or the motion rules, a new page follows those.
   Which plate stands beside which feature is the site's choice, kept in
   `FEATURE_PLATES` (`website/src/lib/data/features.ts`) by the feature's
   heading id; the tests check every feature has one and every plate is drawn.
-- **Shots**: pictures of the dashboard, for the Dashboard page. One command
-  remakes all of them from the real app with invented data, never a person's,
-  on desktop and phone in both themes. Each carries its date, its alt text
-  and the label "Jig's dashboard on `main`, sample data."
+- **Dashboard pictures** (`website/public/dashboard/*.webp`, drawn by
+  `DashboardPicture.astro`): the dashboard's main views, for the Dashboard
+  page, on desktop and phone in both themes. The page shows the picture that
+  matches the reader's theme. Each carries its alt text, its date and the
+  label "Jig's dashboard on `main`, sample data."
+  [§ Making the dashboard pictures](#making-the-dashboard-pictures) says how
+  they are made.
+
+### Making the dashboard pictures
+
+One command remakes all of them from the real app with invented data, never a
+person's. From the repository root, after `bun install` and with Chromium and
+`cwebp` available:
+
+```sh
+bun website/scripts/dashboard-shots.ts
+```
+
+The script builds `packages/app`, sets the browser up as
+[`dashboard-phone-width.test.ts`](../tools/packages/dashboard-phone-width.test.ts)
+does, and answers the app from `website/src/lib/dashboard-sample.ts` at a fixed
+time. It needs no hub, server or credentials.
+
+`website/public/dashboard/capture.json` records the capture date in UTC, which
+is the date under each picture, the `origin/main` revision the app was built
+from, and checksums of the pictures and of the sample data. A check compares
+these with the files, so a changed sample or an edited picture asks for a new
+capture. A test compares the page's section names with the tabs the app
+renders. Neither notices that the app looks different: whoever changes a
+pictured view looks at the pictures and remakes them where they no longer fit.
+Before changing what the page says a person can do, check the
+[operator guide](../packages/hub/README.md) and the views in `packages/app/src`.
 
 ### Drawing a plate
 
@@ -412,7 +424,6 @@ subjects:
 
 | Plate | Where | Subject |
 |-------|-------|---------|
-| `jig-still` | the home page's hero, the still in the model's place, 9:10 | not drawn by the image model: the jig model's own first frame, captured from the running site by `website/scripts/jig-still.ts` (`bun run jig-still <url>` in `website/`, after any change to the model, its camera or its engraving) and converted as a plate |
 | `hall` | the factory page's intro, 16:9 | a side-elevation cross-section of a small industrial hall: seven identical workbenches on a mezzanine, the mezzanine on a lattice of scaffolding, a foundation slab with pipes below |
 | `map` | the Context job, 1:1 | a surveyor's map unrolled on a table, held flat by two brass weights, a compass rose on the map and a folding ruler beside it |
 | `gauge` | the Verification job, 16:9 | a pair of steel vernier calipers measuring a small machined part, next to a cylindrical go/no-go plug gauge standing upright |
@@ -437,37 +448,9 @@ subjects:
 | `stencils` | feature 11, one configuration file read in layers, 1:1 | three stacked stencil plates with offset openings |
 | `scraper` | feature 12, documents that say what is true now, 1:1 | a drawing board with an erasing knife and its shavings |
 | `wrenches` | feature 13, adopt one module at a time, 1:1 | three sizes of one wrench on a pegboard, a hand taking the middle one |
-| `footing` | not yet drawn: the home page's foot, 3:1, in place of `slab` | a wide cross-section of the ground under a building: a concrete slab on driven piles, service pipes and conduits running the width of the drawing beneath it, and a scaffolding lattice standing on the slab at the right, cut by the drawing's upper edge |
 | `escapement` | not yet drawn: the unattended page's intro, 16:9, in place of `line` | a clockwork escapement driving a long shaft through three bearing stands |
 | `timer` | not yet drawn: feature 3, a line that runs with nobody at the keyboard, 1:1, in place of `numberer` | a wall-mounted clockwork timer switch, its dial marked in hours, a lever beside it |
 | `numberer` | feature 3 until `timer` is drawn; drawn for FEATURES.md's section on change notes and the `changelog` skill, 16:9 | an automatic numbering stamp on a stack of slips, one stamped slip on a booklet |
-
-#### The jig's model
-
-The hero's figure is a model rather than a plate because its motion has to
-be exact: a self-centering doweling jig (two jaws on guide rods close on a
-board when the T-handle turns, drill bushings drop into the guide block on
-top, a bit descends through the centre bushing), built in Blender from
-`website/models/doweling-jig/` (`parameters.json` holds the parts' sizes and
-positions, `build.py` builds the parts and bakes the `close` clip; its README
-has the commands and what stays in `build.py`) and compressed with meshopt into `public/models/doweling-jig.glb`.
-The page draws it as a drawing, not a render: every part gets a
-paper-coloured face, its sharp edges as ink lines, and an
-[inverted hull](../GLOSSARY.md) in ink for the silhouettes the edges miss (a
-slightly enlarged copy of the part with only its inside faces drawn, which
-shows past the part's curving sides as an outline), all from the tokens; the GLB's own
-materials are unused. The engraving's shade is drawn too, in a shader from
-each part's UV map (one unit per 100 mm, U along the board and around the
-cylinders): on the jaws and the guide block a face turned from one fixed
-light is hatched in ink, and cross-hatched when turned away; the board
-carries its grain along its length, hatched where it turns away; the round
-parts (rods, screw, handle, bushings, bit) stay plain, their edges and
-silhouettes being enough. Every line is about a pixel wide and fades out
-where lines would pack closer than three pixels.
-The screw keeps no UV map: its thread draws itself through its edges, and
-its UVs would be most of the file. An image model is the wrong tool for a figure that
-moves: a series of edited images drifts in style and in parts between
-frames, where a model moves by a number.
 
 The conversion, from the image the model returns to the mask (ImageMagick and
 `cwebp`; the width is the plate's largest rendered size, 640 for a spot

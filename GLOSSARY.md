@@ -4908,18 +4908,12 @@ make, use the entry's term instead.
 - **Bleed** — a picture that runs past the edge of the page or window
   instead of stopping at its column, a term taken from print
   ([design/website.md](design/website.md)).
-- **Jig model** — the figure on the website's home page: a three-dimensional
-  model of a doweling jig that the browser draws as a technical drawing
-  (paper faces, ink edges) in the page's own colors, closes as the reader
-  scrolls, and turns a few degrees toward the pointer. It needs WebGL (the
-  browser's drawing interface for three-dimensional graphics) and
-  JavaScript; without them, for a reader who asks for reduced motion, or on
-  a narrow screen, a still drawing stands in its place
-  ([design/website.md](design/website.md)).
 - **GLB** — the binary form of glTF, the standard file format for
   three-dimensional models on the web: one file holding a model's parts,
   their placement, their materials and its animations, which a browser can
-  load and draw ([design/website.md](design/website.md)).
+  load and draw ([the jig's model](website/models/doweling-jig/README.md)).
+- **WebGL** — the browser's drawing interface for three-dimensional
+  graphics, which a page reaches through JavaScript.
 - **SVG (scalable vector graphics)** — an image format made of shapes and
   lines described in text, which a browser draws at any size without losing
   sharpness and which a program can write. The line figure's candidates are
@@ -4927,15 +4921,9 @@ make, use the entry's term instead.
   ([intro figure pass 2](design/prototypes/intro-figure-pass-2/README.md)).
 - **UV map** — the flat layout a three-dimensional model's surface is
   unfolded onto, giving every point on it two coordinates (called U and V)
-  so that a pattern or an image can be drawn across the surface; the website
-  draws the jig model's grain and hatching from its UV maps
-  ([design/website.md](design/website.md)).
-- **Inverted hull** — a way to draw a 3D model's outline: a second copy of
-  each part, pushed slightly outward and with only its inside faces drawn,
-  in ink. Where the part's edge curves away from the viewer, the copy shows
-  past it as a line, so smooth shapes such as a cylinder's sides get an
-  outline that edge lines alone would miss
-  ([design/website.md](design/website.md)).
+  so that a pattern or an image can be drawn across the surface; the model
+  of the doweling jig carries one for its grain and hatching
+  ([the jig's model](website/models/doweling-jig/README.md)).
 - **Implementation guidance** — the skills and notes a kind of change brings
   to whichever agent implements it, chosen by the issue's labels, the paths
   the change touches and the change areas it reaches, and handed to the
