@@ -6,6 +6,7 @@
 import type { SQL } from "drizzle-orm/sql";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { HubStorageError } from "../connection.ts";
+import { migrations } from "../schema.ts";
 import { DIFFERENCES } from "./differences.ts";
 
 const dialect = new PgDialect();
@@ -119,6 +120,31 @@ const BOOLEANS: Readonly<Record<string, string>> = { 0: "FALSE", 1: "TRUE" };
 /** PostgreSQL has these, but answers with a decimal number. */
 const REFUSED = new Set(["AVG", "ROUND"]);
 
+/** A function that makes an array of a list, and the type of its members. */
+type Members = readonly [name: string, type: string];
+const TEXTS: Members = ["hub_texts", "text"];
+const INTEGERS: Members = ["hub_integers", "bigint"];
+
+let known: ReadonlyMap<string, Members> | undefined;
+
+/** What makes an array for each column name that has one type in all tables. */
+function columnTypes(): ReadonlyMap<string, Members> {
+  if (known) return known;
+  const types = new Map([["ROWID", new Set([INTEGERS])]]);
+  const column = /\b(\w+) (TEXT|INTEGER|BIGINT)\b/g;
+  for (const [, name = "", type] of migrations.join("\n").matchAll(column)) {
+    const own = types.get(name.toUpperCase()) ?? new Set();
+    types.set(name.toUpperCase(), own);
+    own.add(type === "TEXT" ? TEXTS : INTEGERS);
+  }
+  known = new Map(
+    [...types].flatMap(([name, own]) =>
+      own.size === 1 ? [...own].map((only) => [name, only] as const) : [],
+    ),
+  );
+  return known;
+}
+
 class Writer {
   readonly #tokens: readonly string[];
   readonly #types: readonly string[];
@@ -169,11 +195,13 @@ class Writer {
     switch (word) {
       case "CAST":
         return this.#cast();
+      case "JSON_EXTRACT":
+        return this.#wordOf();
       case "COALESCE":
       case "IFNULL":
         return this.#coalesce();
       case "IN":
-        return this.#isRow() ? this.#rowIn() : undefined;
+        return this.#isRow() ? this.#rowIn() : this.#listIn();
       default: {
         const list = LISTS[word];
         return list && this.#list(list);
@@ -200,7 +228,7 @@ class Writer {
     COLLATE: () => this.#collate(),
     IS: () => this.#is(),
     INDEXED: () => this.#indexed(),
-    NOT: () => this.#indexed(),
+    NOT: () => this.#indexed() ?? this.#listIn(),
   };
 
   #plain(word: string): string {
@@ -303,6 +331,21 @@ class Writer {
     return this.#word(this.#next(after)) === "JSON_EXTRACT";
   }
 
+  /** A value from a document that is compared with a word. No number, list or
+   * object has the text of one, so the value's own text is enough. */
+  #wordOf(): string | undefined {
+    let at = this.#next(this.#next(this.#at));
+    for (let depth = 1; depth; at = this.#next(at))
+      depth += DEPTH[this.#word(at)] ?? 0;
+    const word = this.#tokens[this.#next(at)] ?? "";
+    if (
+      this.#word(at) !== "=" ||
+      !/^'(?!(?:true|false)')[a-z][a-z-]*'$/.test(word)
+    )
+      return undefined;
+    return `hub_text(${this.#arguments().join(",")})`;
+  }
+
   /** Whether a row of values stands before the token here, and no call. */
   #isRow(): boolean {
     let at = this.#previous(this.#at);
@@ -326,6 +369,50 @@ class Writer {
       .slice(0, from)
       .replaceAll(/\bjson_extract\([^()]*\)/g, "as_text($&)");
     return `IN (${chosen}${inside.slice(from)})`;
+  }
+
+  /** A value looked for in a list that is one document. As an array the server
+   * knows how long it is, and an index of the column can answer. */
+  #listIn(): string | undefined {
+    const isNot = this.#word() === "NOT";
+    let at = isNot ? this.#next(this.#at) : this.#at;
+    for (const word of [
+      "IN",
+      "(",
+      "SELECT",
+      "VALUE",
+      "FROM",
+      "JSON_EACH",
+      "(",
+    ]) {
+      if (this.#word(at) !== word) return undefined;
+      at = this.#next(at);
+    }
+    const from = at;
+    for (let depth = 1; depth; at = this.#next(at)) {
+      depth += DEPTH[this.#word(at)] ?? 0;
+      if (depth === 1 && this.#word(at) === ",") return undefined;
+    }
+    if (this.#word(at) !== ")") return undefined;
+    const operand = this.#previous(this.#at);
+    const make = this.#isGiven(operand)
+      ? undefined
+      : columnTypes().get(this.#word(operand));
+    this.#at = from;
+    const list = this.level();
+    this.#at = at + 1;
+    const [name, type] = make ?? ["hub_values", "jsonb"];
+    // As a query of its own it is read once, and not for every row.
+    return `${isNot ? "<> ALL" : "= ANY"}((SELECT ${name}(${list}))::${type}[])`;
+  }
+
+  /** Whether the statement itself gives this name to something. */
+  #isGiven(at: number): boolean {
+    return this.#tokens.some(
+      (_token, other) =>
+        this.#word(other) === "AS" &&
+        this.#word(this.#next(other)) === this.#word(at),
+    );
   }
 
   /** A call whose arguments are first turned into the text of a document. */

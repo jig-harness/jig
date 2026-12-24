@@ -110,6 +110,12 @@ otherwise: comparing a text column with a number is an error there. The
 of expressions that the Hub uses to both engines, over stored values of every
 kind, and compare the answers.
 
+PostgreSQL reads a stored document anew for each value that a statement takes
+from it. Most of the time of a long list went there, so `functions.ts` reads it
+as seldom as it can, and a value that is compared with a word is compared as
+text. A list that comes as one parameter becomes an array, which lets the
+column's index answer.
+
 When you write a statement:
 
 - Ask for the order that the caller relies on. Without `ORDER BY` the engines
@@ -118,6 +124,8 @@ When you write a statement:
 - Name the columns of an `INSERT` into a table whose `rowid` a statement reads.
   There the number is a column of its own.
 - Cast a value from `json_extract` when it goes into a text column.
+- Give a list that is compared with a text column texts only. SQLite finds no
+  number of the list in such a column, and PostgreSQL leaves them out.
 
 The [migration tests](../../tools/design/hub-sqlite.test.ts) build the
 version-1 image from the preserved [version-1 schema](fixtures/hub-v1.sql),

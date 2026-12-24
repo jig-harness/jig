@@ -61,12 +61,28 @@ const expressions: readonly string[] = [
     ]),
   ),
   ...signs.flatMap((sign) => [`n ${sign} 1`, `n ${sign} n`]),
+  // Words that JSON writes without quotes: a stored `true` is 1 for SQLite.
+  ...["true", "false", "null"].flatMap((word) => [`${V}='${word}'`]),
   `${V} IN (1,10)`,
   `${V} IN ('1','a','')`,
   `${V} NOT IN ('1','a')`,
   `${V} IN (SELECT value FROM json_each('[1,"a","10",0]'))`,
   `t IN (SELECT value FROM json_each('["1","a","A"]'))`,
   `n IN (SELECT value FROM json_each('[1,7]'))`,
+  // The same with columns that the Hub's tables have.
+  `EXISTS (SELECT 1 FROM json_each('[1,"a","10",0,2.5,"7 x"]') AS k WHERE revision=k.value)`,
+  `EXISTS (SELECT 1 FROM json_each('["1","b"]') AS k WHERE work_id=k.value)`,
+  ...[`work_id`, `revision`, V].flatMap((left) =>
+    [
+      `[1,"a","10",0,2.5,"7 x"]`,
+      `["1","b",true]`,
+      `[]`,
+      `[null,1,"1"]`,
+    ].flatMap((list) => [
+      `${left} IN (SELECT value FROM json_each('${list}'))`,
+      `${left} NOT IN (SELECT value FROM json_each('${list}'))`,
+    ]),
+  ),
   `(t,body) IN (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each('[["a","{\\"v\\":\\"a\\"}"],[1,"{\\"v\\":1}"]]'))`,
   `n BETWEEN 1 AND 5 AND 1`,
   `n BETWEEN 0 AND 1 OR t='a'`,
@@ -226,11 +242,13 @@ async function engines() {
   const lite: Queries = drizzle(sqlite);
   for (const db of [lite, store.db]) {
     db.run(
-      sql`CREATE TEMP TABLE sample (id BIGINT, body TEXT, n BIGINT, t TEXT)`,
+      sql`CREATE TEMP TABLE sample (id BIGINT, body TEXT, n BIGINT, t TEXT, revision BIGINT, work_id TEXT)`,
     );
     db.run(sql`CREATE INDEX sample_n ON sample(n)`);
     for (const [id, [body, n, t]] of rows.entries())
-      db.run(sql`INSERT INTO sample VALUES (${id},${body},${n},${t})`);
+      db.run(
+        sql`INSERT INTO sample VALUES (${id},${body},${n},${t},${n},${t})`,
+      );
   }
   return {
     lite,
@@ -273,6 +291,16 @@ const rewritten: readonly (readonly [string, readonly string[], string])[] = [
     "SELECT COALESCE(json_extract(a,'$.x'),0) FROM t JOIN u COLLATE BINARY",
     [],
     "SELECT COALESCE(json_extract(a,'$.x'::varchar),to_jsonb(0)) FROM t CROSS JOIN u",
+  ],
+  [
+    "SELECT json_extract(a,'$.x')='open' AND json_extract(a,'$.x')='true' AND json_extract(a,'$.x')='1'",
+    [],
+    "SELECT hub_text(a,'$.x'::varchar)='open'::varchar AND json_extract(a,'$.x'::varchar)='true'::varchar AND json_extract(a,'$.x'::varchar)='1'::varchar",
+  ],
+  [
+    "SELECT 1 FROM t WHERE work_id NOT IN (SELECT value FROM json_each($1)) AND other IN (SELECT value FROM json_each($2))",
+    ["::varchar", "::varchar"],
+    "SELECT 1 FROM t WHERE work_id <> ALL((SELECT hub_texts($1::varchar))::text[]) AND other = ANY((SELECT hub_values($2::varchar))::jsonb[])",
   ],
   [
     "INSERT OR IGNORE INTO t VALUES ('it''s -- 1',$1)",

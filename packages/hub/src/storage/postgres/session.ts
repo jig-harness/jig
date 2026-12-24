@@ -89,6 +89,8 @@ export function openSession(
     client_connection_check_interval: "1s",
     // The Hub's statements are short: compiling one costs more than it saves.
     jit: "off",
+    // Planning anew for each set of parameters costs more than it saves too.
+    plan_cache_mode: "force_generic_plan",
   };
   let backend: Row | undefined;
   try {
