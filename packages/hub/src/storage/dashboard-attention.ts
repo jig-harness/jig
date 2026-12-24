@@ -6,8 +6,9 @@ import { controlInForce } from "./controls-in-force.ts";
 import { waitingDispatch } from "./offers.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { managedPullRoster } from "./followup.ts";
-import { managedPullsOf, openedPullEffect } from "./publication.ts";
-import { settlementOf } from "./pull-settlement.ts";
+import { openedByWork, openedPullEffect } from "./publication.ts";
+import { storedSettlementBody } from "./pull-settlement.ts";
+import { newestTaken } from "./pull-takeover.ts";
 import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
 import { repairWaitDeadlinesAfter } from "./round-waits.ts";
 import { parseStoredJson } from "./records.ts";
@@ -115,25 +116,50 @@ function labelSubjects(db: Queries, repositoryIds: readonly WorkRepository[]) {
   `);
 }
 
-/** The open issues whose newest pull request of an attempt was merged. A person
- * decides on the rest, so they stay after the follow-up is done. */
+/** The open issues whose newest pull request was merged, whether an attempt
+ * opened it or it was handed over. A person decides on the rest, so they stay
+ * after the follow-up is done. The number of reads is fixed. */
 function restSubjects(db: Queries, repositoryIds: readonly WorkRepository[]) {
+  const taken = newestTaken(db);
+  const takenFor = [...taken.keys()].flatMap((issue) => {
+    const ref = sourceItemOf(issue);
+    return ref ? [[ref.partition, ref.item]] : [];
+  });
   const open = db
     .all<SourceItemRef>(sql`
-      SELECT DISTINCT i.p AS partition,i.item FROM effect AS e
-        JOIN work_order AS o ON o.p=e.p AND o.work_id=e.work_id
-        JOIN source_item AS i ON i.p=json_extract(o.target,'$[0]')
-          AND i.item=json_extract(o.target,'$[1]')
-      WHERE ${openedPullEffect} AND e.work_id LIKE 'issue:%'
-        AND i.source_kind='issue' AND i.closed_ms IS NULL
+      WITH published(p,item) AS (
+        SELECT json_extract(o.target,'$[0]'),json_extract(o.target,'$[1]')
+          FROM effect AS e JOIN work_order AS o ON o.p=e.p AND o.work_id=e.work_id
+          WHERE ${openedPullEffect} AND e.work_id LIKE 'issue:%'
+        UNION SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
+          FROM json_each(${JSON.stringify(takenFor)}))
+      SELECT i.p AS partition,i.item FROM published AS o
+        CROSS JOIN source_item AS i ON i.p=o.p AND i.item=o.item
+      WHERE i.source_kind='issue' AND i.closed_ms IS NULL
         AND i.source_state IS NOT 'closed'
         AND (i.workflow IS NULL OR i.workflow NOT IN ('done','cancelled'))
         AND ${within(repositoryIds)}`)
     .flatMap((ref) => workIdOf(ref) ?? []);
-  return [...managedPullsOf(db, open)].flatMap(([issue, pulls]) => {
-    const pull = sourceItemOf(pulls.at(-1)?.pullId ?? "");
-    return pull && settlementOf(db, pull)?.outcome === "merged" ? [issue] : [];
+  if (open.length === 0) return [];
+  const opened = new Map(
+    openedByWork(db, open).map(({ workId, pullId }) => [workId, pullId]),
+  );
+  const newest = open.flatMap((issue) => {
+    const pullId = taken.get(issue) ?? opened.get(issue);
+    const pull = pullId === undefined ? undefined : sourceItemOf(pullId);
+    return pullId && pull ? [{ issue, pullId, pull }] : [];
   });
+  const merged = new Set(
+    db
+      .all<SourceItemRef>(sql`
+        SELECT i.p AS partition,i.item
+        FROM ${workFromRefs(newest.map(({ pull }) => pull))}
+        WHERE json_extract(${storedSettlementBody},'$.outcome')='merged'`)
+      .flatMap((ref) => workIdOf(ref) ?? []),
+  );
+  return newest.flatMap(({ issue, pullId }) =>
+    merged.has(pullId) ? [issue] : [],
+  );
 }
 
 /** The roster omits a subject only in the absence of unfinished work. Read

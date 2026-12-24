@@ -78,6 +78,16 @@ export type TakenPull = Takeover & {
 export const allTaken = (db: Queries): readonly TakenPull[] =>
   allTakenRows(db).flatMap(takenPull);
 
+/** The newest pull request that was taken over for each work, also one with a
+ * damaged record, in one read. */
+export const newestTaken = (db: Queries): ReadonlyMap<string, string> =>
+  new Map(
+    allTakenRows(db).flatMap(({ p: partition, entity: item, binding }) => {
+      const pullId = workIdOf({ partition, item });
+      return pullId ? [[binding, pullId] as const] : [];
+    }),
+  );
+
 interface TakenRow {
   readonly p: string;
   readonly entity: string;

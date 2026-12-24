@@ -3,7 +3,7 @@
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { holdsWork } from "./lapse.ts";
 import { linkedPullOpen } from "./linked-pulls.ts";
-import { restMayStart } from "./merged-rest.ts";
+import { restMayStart, takeoverInTheWay } from "./merged-rest.ts";
 import { madeEffect, managedPulls } from "./publication.ts";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
@@ -73,7 +73,7 @@ function pullLocationFor(
 
 /** What the pull requests of earlier attempts leave for a retry. */
 interface PublicationStanding {
-  /** There is one, so only a retry that a person asked for starts the work. */
+  /** There is one, so only a retry that was asked for starts the work. */
   readonly published: boolean;
   readonly obstacle?: PublicationObstacle;
   /** One of them was merged, so a retry goes on with the rest of the issue. */
@@ -131,8 +131,12 @@ function publicationStanding(
       pull?.source_state !== "closed" ||
       !readUpToDate(tx, { partition, target });
   }
+  // One that was handed over has no attempt that opened it.
+  blocked ||= takeoverInTheWay(tx, workId, nowMs, false);
   if (blocked) return { published, obstacle: { code: "already-published" } };
-  return { published, ...(mergedPart ? { mergedPart } : {}) };
+  return mergedPart || takeoverInTheWay(tx, workId, nowMs, true)
+    ? { published: true, mergedPart: true }
+    : { published };
 }
 
 export const retryPublicationObstacle = (

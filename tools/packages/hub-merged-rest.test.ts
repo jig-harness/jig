@@ -197,6 +197,37 @@ function retry(on: On, headers: Record<string, string>, key: string) {
   );
 }
 
+/** What the Hub answers a service token that asks for another attempt. */
+async function serviceRetry(on: On) {
+  let answer: unknown;
+  await on.store().decideViewerWork("service-retry", (rows) => {
+    answer = rows.record({
+      requestId: "service-retry",
+      key: "service-retry",
+      principalId: "robot",
+      principalKind: "service",
+      workId: ISSUE_WORK,
+      attempt: null,
+      action: "retry",
+      requestRevision: 1,
+      repoId: REPO,
+      arguments: { attempt: 1 },
+      reason: null,
+      payloadDigest: `sha256:${"0".repeat(64)}`,
+      outcome: { ok: true },
+    });
+    return { keep: answer === undefined, value: true };
+  });
+  return answer;
+}
+
+/** A pull request that somebody else opened is handed over and merged. */
+async function handedOverPart(on: On) {
+  show(on.reads, { more: CLOSES });
+  await on.takeOver();
+  await on.read({ more: { ...CLOSES, ...merged } });
+}
+
 /** The issue gets the pickup label, and the Hub looks for work once. */
 async function pickUp(on: On) {
   on.scratch.advance(1_000);
@@ -302,26 +333,7 @@ test("only a person resumes the rest", async () => {
   await firstPart(on);
   await on.read({ more: merged });
   await followedUp(on);
-  let refusedAs: unknown;
-  await on.store().decideViewerWork("service-retry", (rows) => {
-    refusedAs = rows.record({
-      requestId: "service-retry",
-      key: "service-retry",
-      principalId: "robot",
-      principalKind: "service",
-      workId: ISSUE_WORK,
-      attempt: null,
-      action: "retry",
-      requestRevision: 1,
-      repoId: REPO,
-      arguments: { attempt: 1 },
-      reason: null,
-      payloadDigest: `sha256:${"0".repeat(64)}`,
-      outcome: { ok: true },
-    });
-    return { keep: refusedAs === undefined, value: true };
-  });
-  expect(refusedAs).toMatchObject({ code: "person-required" });
+  expect(await serviceRetry(on)).toMatchObject({ code: "person-required" });
   expect(await on.claim(ISSUE_WORK)).toBe("not offered");
 });
 
@@ -402,16 +414,45 @@ test("a hold on the rest is released, and then the rest waits for a person", asy
 
 test("a person starts the rest after a pull request that was handed over is merged", async () => {
   await using on = await world();
-  show(on.reads, { more: CLOSES });
-  await on.takeOver();
-  await on.read({ more: { ...CLOSES, ...merged } });
+  await handedOverPart(on);
   // Until its follow-up is done, it may still close the issue.
   await expect(on.dispatch()).rejects.toEqual(refusal("already-published"));
   await followedUp(on);
+  expect(isOnDashboard(on)).toBe(true);
   await pickUp(on);
   expect(await on.claim(ISSUE_WORK)).toBe("not offered");
   await on.dispatch();
   expect(await claimed(on)).toMatchObject({ attempt: 1 });
+});
+
+test("only a person tries the rest again after a pull request that was handed over", async () => {
+  await using on = await world();
+  await on.dispatch();
+  expect(await on.end(await claimed(on), "failed")).toMatchObject({ ok: true });
+  await handedOverPart(on);
+  const headers = await browser(on.hub);
+  expect(await retry(on, headers, "before-followup")).toEqual(
+    refused(409, "budget-exhausted"),
+  );
+  await followedUp(on);
+  expect(await serviceRetry(on)).toMatchObject({ code: "person-required" });
+  expect((await retry(on, headers, "resume")).status).toBe(200);
+  await on.dispatch();
+  expect(await claimed(on)).toMatchObject({ attempt: 2 });
+});
+
+test("the rest stays on the dashboard after an attempt without a pull request and one that was handed over", async () => {
+  await using on = await world();
+  await on.dispatch();
+  expect(await on.complete(await claimed(on))).toMatchObject({ ok: true });
+  expect(isOnDashboard(on)).toBe(false);
+  await handedOverPart(on);
+  await followedUp(on);
+  expect(isOnDashboard(on)).toBe(true);
+  expect((await rowOf(on)).reason).toContain(RESUME);
+  expect((await retry(on, await browser(on.hub), "resume")).status).toBe(200);
+  await on.dispatch();
+  expect(await claimed(on)).toMatchObject({ attempt: 2 });
 });
 
 test("a merged pull request of somebody else is named beside a failed attempt, which can be tried again", async () => {
