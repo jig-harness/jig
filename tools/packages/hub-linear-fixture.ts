@@ -8,7 +8,10 @@ import { createScriptedClock } from "../../packages/hub/src/core/__tests__/scrip
 import { isRefusal } from "../../packages/hub/src/core/source-bindings/refusals.ts";
 import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
 import type { SourceSubject } from "../../packages/hub/src/core/source-bindings/subjects.ts";
-import type { IntakeDefect } from "../../packages/hub/src/intake/index.ts";
+import type {
+  IntakeDefect,
+  LabelledRepositories,
+} from "../../packages/hub/src/intake/index.ts";
 import { object } from "../../packages/hub/src/server/wire.ts";
 import { connectSources } from "../../packages/hub/src/program/sources.ts";
 import {
@@ -33,6 +36,8 @@ import { LOCATION } from "./source-bindings/github-registry.ts";
 export const INSTANCE = "test-hub";
 export const REPO_ID = "1001";
 export const REPO = "example-owner/sample";
+export const OTHER_REPO_ID = "1002";
+export const OTHER_REPO = "example-owner/other";
 export const WORKSPACE = LOCATION.trackerInstanceIds[0] ?? "org-1";
 export const TEAM = "team-1";
 export const LINEAR_PARTITION = trackerPartition(WORKSPACE);
@@ -338,6 +343,63 @@ export function startStandInLinear(
   };
 }
 
+const TEAM_SUBJECT: SourceSubject = {
+  kind: "tracker",
+  trackerInstanceId: WORKSPACE,
+  trackerNamespace: TEAM,
+};
+
+/** Bind the second repository, and confirm `confirmed` for the team. */
+async function bindLabelled(
+  bindings: ReturnType<typeof createSourceBindings>,
+  confirmed: readonly string[],
+) {
+  const { forgeId, ownerId } = LOCATION;
+  const [first, ...others] = confirmed.map((repoId) => ({
+    forgeId,
+    ownerId,
+    repoId,
+  }));
+  if (!first) throw new HubFixtureError("a bound team has a repository");
+  const bound = [
+    await bindings.activate(
+      { kind: "repository", forgeId, ownerId, repoId: OTHER_REPO_ID },
+      { instanceId: INSTANCE, unresolvedSends: 0 },
+    ),
+    await bindings.transfer(TEAM_SUBJECT, {
+      fromInstanceId: INSTANCE,
+      toInstanceId: INSTANCE,
+      expectedGeneration: 1,
+      drained: true,
+      unresolvedSends: 0,
+      trackerBinding: {
+        targetRepository: first,
+        ...(others.length > 0 ? { moreRepositories: others } : {}),
+        namespaceKey: "ENG",
+        namespaceName: "Engineering",
+      },
+    }),
+  ];
+  for (const answer of bound)
+    if (isRefusal(answer)) throw new HubFixtureError(answer.reason);
+}
+
+/** What the Hub is set up with: one repository, or two for a labelled team. */
+const repositoriesOf = (isLabelled: boolean) =>
+  [
+    { repositoryId: REPO_ID, repoId: REPO },
+    { repositoryId: OTHER_REPO_ID, repoId: OTHER_REPO },
+  ].slice(0, isLabelled ? 2 : 1);
+
+/** The stand-in GitHub knows one repository. A query about the second gets the
+ * same answers under the second one's name and ID. */
+async function answerForOther(response: Response): Promise<Response> {
+  const text = (await response.text())
+    .replaceAll(REPO, OTHER_REPO)
+    .replaceAll(`"databaseId":${REPO_ID}`, `"databaseId":${OTHER_REPO_ID}`);
+  return new Response(text, response);
+}
+
 export async function openLinearHub(
   options: {
     callsPerHour?: number;
@@ -348,25 +410,31 @@ export async function openLinearHub(
     linearPickupLabel?: string;
     overrideLinear?: OverrideLinear;
     bindTeam?: boolean;
+    /** The team goes to several repositories by label. The Hub then reads a
+     * second one, and a person confirmed those of `confirmed` for the team. */
+    labelled?: {
+      readonly mapping: LabelledRepositories;
+      readonly confirmed: readonly string[];
+    };
   } = {},
 ) {
   const linearServer = startStandInLinear({
     pageSize: options.pageSize ?? 2,
     override: options.overrideLinear,
   });
-  const apis = await openSources(INSTANCE);
+  const { labelled } = options;
+  const served = repositoriesOf(labelled !== undefined);
+  const apis = await openSources(INSTANCE, undefined, {
+    unmanaged: served.slice(1).map(({ repositoryId }) => repositoryId),
+  });
+  const bindings = createSourceBindings({
+    store: apis.registry.store({ as: "admin" }),
+    location: LOCATION,
+    nowMs: apis.registry.clock.nowMs,
+  });
+  if (labelled) await bindLabelled(bindings, labelled.confirmed);
   if (options.bindTeam === false) {
-    const bindings = createSourceBindings({
-      store: apis.registry.store({ as: "admin" }),
-      location: LOCATION,
-      nowMs: apis.registry.clock.nowMs,
-    });
-    const subject: SourceSubject = {
-      kind: "tracker",
-      trackerInstanceId: WORKSPACE,
-      trackerNamespace: TEAM,
-    };
-    const moved = await bindings.transfer(subject, {
+    const moved = await bindings.transfer(TEAM_SUBJECT, {
       fromInstanceId: INSTANCE,
       toInstanceId: "other-hub",
       expectedGeneration: 1,
@@ -385,6 +453,13 @@ export async function openLinearHub(
     ...rawSources,
     github: {
       ...rawSources.github,
+      repositories: rawSources.github.repositories.flatMap((first) =>
+        served.map(({ repositoryId, repoId }) => ({
+          ...first,
+          name: repoId.slice(repoId.indexOf("/") + 1),
+          repositoryId,
+        })),
+      ),
       ...(options.githubCallsPerHour
         ? { callsPerHour: options.githubCallsPerHour }
         : {}),
@@ -398,13 +473,13 @@ export async function openLinearHub(
       ...(options.linearPickupLabel
         ? { pickupLabel: options.linearPickupLabel }
         : {}),
-      teamRepositories: { [TEAM]: REPO_ID },
+      teamRepositories: { [TEAM]: labelled?.mapping ?? REPO_ID },
     },
   });
   const secrets = readSourceSecrets(parsed);
   const scratch = enrollmentScratch();
   const hub = await openHub(scratch, INSTANCE, {
-    repositories: [{ repositoryId: REPO_ID, repoId: REPO }],
+    repositories: served,
   });
   const clock = createScriptedClock({ wallMs: scratch.clock.now() });
   const defects: IntakeDefect[] = [];
@@ -425,13 +500,17 @@ export async function openLinearHub(
       if (host === "api.linear.app") {
         return await fetch(new URL(pathname + search, linearServer.url), init);
       }
-      return await fetch(
+      const answer = await fetch(
         new URL(
           `/${host}${pathname}${search}`,
           apis.start.env.JIG_TEST_SOURCES_URL,
         ),
         init,
       );
+      return host === "api.github.com" &&
+        /"name":"other"/.test(String(init.body))
+        ? await answerForOther(answer)
+        : answer;
     } finally {
       inFlight -= 1;
       requestsDone += 1;
@@ -466,8 +545,12 @@ export async function openLinearHub(
   const intake = connectIntake();
 
   const host = openHost(scratch, hub);
-  await host.join({ ...request, scope: SCOPE });
-  await hub.hub.addPartition(repoPartition("github.com", REPO_ID));
+  await host.join({
+    ...request,
+    scope: { ...SCOPE, repositories: served.map(({ repoId }) => repoId) },
+  });
+  for (const { repositoryId } of served)
+    await hub.hub.addPartition(repoPartition("github.com", repositoryId));
   await hub.hub.addPartition(trackerPartition("github.com"));
   await hub.hub.addPartition(LINEAR_PARTITION);
 

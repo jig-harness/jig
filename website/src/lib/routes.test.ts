@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { anchorFor, entriesFor, parseGlossary } from "./glossary.ts";
 import { REPO_URL, resolveHref, siteRoute } from "./routes.ts";
+import { headingId } from "./view.ts";
 
 const repoRoot = join(import.meta.dir, "../../..");
 
@@ -102,16 +103,16 @@ describe("resolveHref", () => {
     );
   });
 
-  test("points a getting-started section of the plugin README at getting started", () => {
+  test("points every section of the plugin README at the plugin guide", () => {
     expect(resolveHref("#install-the-plugin", "plugin/README.md")).toBe(
-      "/adopt/#install-the-plugin",
+      "/adopt/plugin/#install-the-plugin",
     );
     expect(
       resolveHref(
         "../plugin/README.md#set-up-from-an-agent-session",
         "docs/x.md",
       ),
-    ).toBe("/adopt/#set-up-from-an-agent-session");
+    ).toBe("/adopt/plugin/#set-up-from-an-agent-session");
     expect(resolveHref("../plugin/README.md#where-it-works", "docs/x.md")).toBe(
       "/adopt/plugin/#where-it-works",
     );
@@ -141,22 +142,48 @@ describe("resolveHref", () => {
       ),
     ).toBe("/whats-new/#rm-item-10");
     expect(resolveHref("#the-loop-that-sharpens-it", "FACTORY.md")).toBe(
-      "/factory/learning-loop/#learning",
+      "/docs/how-it-works/#the-loop-that-sharpens-it",
     );
     expect(resolveHref("#what-stays-with-a-person", "FACTORY.md")).toBe(
-      "/factory/#person",
+      "/docs/how-it-works/#what-stays-with-a-person",
     );
     expect(resolveHref("#with-nobody-at-the-keyboard", "FACTORY.md")).toBe(
-      "/factory/unattended/#unattended",
+      "/docs/how-it-works/#with-a-hub",
     );
     expect(resolveHref("FACTORY.md#the-line", "README.md")).toBe(
-      "/factory/line/#line",
+      "/docs/how-it-works/#the-line",
     );
     // A link written against a heading FACTORY.md had before still lands.
     expect(
       resolveHref("FACTORY.md#execution-the-work-item-line", "README.md"),
-    ).toBe("/factory/line/#line");
+    ).toBe("/docs/how-it-works/#the-line");
   });
+});
+
+test("a link to any heading FACTORY.md had lands on one it has", () => {
+  const document = readFileSync(join(repoRoot, "FACTORY.md"), "utf8");
+  const headings = [...document.matchAll(/^#{2,3} (.+)$/gm)].map((m) =>
+    headingId(m[1] ?? ""),
+  );
+  const former = [
+    "with-nobody-at-the-keyboard",
+    "the-outcome-log-and-its-dashboard",
+    "contended-areas-one-at-a-time",
+    "a-factory-of-agents-runs-on-scaffolding",
+    "two-levels-and-a-loop-around-them",
+    "design-and-planning-the-feature-pipeline",
+    "execution-the-work-item-line",
+    "the-learning-loop-wraps-both",
+    "what-jig-leaves-to-the-platform",
+  ];
+  expect(headings.length).toBeGreaterThan(8);
+  for (const anchor of [...headings, ...former]) {
+    const [page, id] = resolveHref(`FACTORY.md#${anchor}`, "README.md").split(
+      "#",
+    );
+    expect({ anchor, page }).toEqual({ anchor, page: "/docs/how-it-works/" });
+    expect(headings, anchor).toContain(id ?? "");
+  }
 });
 
 describe("glossary", () => {

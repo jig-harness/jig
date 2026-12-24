@@ -161,6 +161,7 @@ function windowLabel(window: AccountBudgetWindow) {
   if (length === 18_000_000) return "Five-hour limit";
   if (length && length % 86_400_000 === 0)
     return `${length / 86_400_000}-day limit`;
+  if (window.name === "monthly") return "Monthly limit";
   return window.name === "weekly" ? "Long limit" : "Short limit";
 }
 

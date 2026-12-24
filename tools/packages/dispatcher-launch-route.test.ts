@@ -4,6 +4,7 @@ import { expect, test } from "bun:test";
 import {
   launchSelection,
   routedLaunch,
+  spendWait,
 } from "../../packages/dispatcher/src/host/attempt-route.ts";
 import type { LaunchLedger } from "../../packages/dispatcher/src/host/attempt.ts";
 import type { Seat } from "../../packages/dispatcher/src/host/seats.ts";
@@ -126,4 +127,45 @@ test("an older Hub can accept the route without the account alias", async () => 
     { runner: "sample", supplier: "anthropic", account: "Cedar" },
     { runner: "sample", supplier: "anthropic" },
   ]);
+});
+
+test("a metered launch says so and is never asked for with less", async () => {
+  const runner = { ...signedInSeat.runner(), metered: true } as const;
+  const selection = launchSelection(
+    { ...signedInSeat, runner: () => runner },
+    {},
+  );
+  expect(selection.route).toMatchObject({ account: "Cedar", metered: true });
+  const { ledger, routes } = hubAnswering("invalid-request");
+  const outcome = await routedLaunch(ledger, {}).perform(
+    lease,
+    { effectKind: "launch", target: { ...target, ...selection } },
+    unused,
+  );
+  expect(routes).toEqual([selection.route]);
+  // A Hub from before the spend caps could not hold the account to one.
+  expect(spendWait(outcome, runner)).toEqual({
+    reason: "The Hub cannot hold this metered account to a spend cap",
+    retryMs: 3_600_000,
+  });
+  expect(spendWait(outcome, seat.runner())).toBeUndefined();
+});
+
+test("a launch refused for its account's budget waits as long as the Hub says", () => {
+  const refused = {
+    state: "not-started",
+    code: "budget-exhausted",
+    reason: "Spent",
+    retryMs: 5,
+  };
+  expect(spendWait(refused, seat.runner())).toEqual({
+    reason: "Spent",
+    retryMs: 5,
+  });
+  for (const other of [
+    { state: "running" },
+    { ...refused, code: "lease-lost" },
+    { ...refused, state: "uncertain" },
+  ])
+    expect(spendWait(other, seat.runner())).toBeUndefined();
 });

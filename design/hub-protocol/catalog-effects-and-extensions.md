@@ -32,6 +32,16 @@ digest of any brief guidance text the worker was given. The `model` field
 holds the configured launch model. These fields describe the launch and carry
 no authority to change which work the host can take.
 
+An account may have a spend cap in the Hub's configuration. The reservation of
+a launch on it then takes the ceiling of one run from the account's day, in the
+same decision and over all hosts, until the run's whole usage is reported and
+priced. When the day has no room for one more ceiling, the Hub answers
+`budget-exhausted` with its reason and `meta.retryMs`. It answers the same when
+the route says `metered` and the account has no cap, and when the cap has no
+price for the model. Launches already admitted go on. A dispatcher never sends a
+`metered` launch again with fewer fields: a Hub that refuses the field cannot
+hold the account to a cap.
+
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Dispatcher / Trusted Host Publisher → Hub · `host`

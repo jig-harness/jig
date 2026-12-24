@@ -231,7 +231,7 @@ function buildSpans(
   const rows = readEvidence(
     tx,
     sql`o.p=${ref.partition} AND +o.source='forge' AND o.binding=${ref.item}
-      ORDER BY o.observed_ms ASC, o.revision ASC`,
+      ORDER BY o.observed_ms ASC, o.revision ASC, o.event_id ASC`,
   );
   const spans = spansOf(
     rows.map(parseForgeStep).filter((step) => step !== null),
@@ -271,7 +271,7 @@ const readReviewPages = (tx: Queries, ref: SourceItemRef) =>
     readEvidence(
       tx,
       sql`o.p=${ref.partition} AND +o.source='forge-review-page' AND o.binding=${ref.item} AND ${newestSql}
-        ORDER BY o.observed_ms ASC`,
+        ORDER BY o.observed_ms ASC, o.event_id ASC`,
     ),
   );
 
@@ -323,7 +323,7 @@ const readThreads = (tx: Queries, ref: SourceItemRef) =>
     readEvidence(
       tx,
       sql`o.p=${ref.partition} AND +o.source='forge-thread' AND o.binding=${ref.item}
-        ORDER BY o.observed_ms ASC, o.revision ASC`,
+        ORDER BY o.observed_ms ASC, o.revision ASC, o.event_id ASC`,
     ),
   );
 
@@ -426,7 +426,7 @@ function failedChecksForSha(
   const rows = readEvidence(
     tx,
     sql`o.p=${partition} AND +o.source='ci' AND o.binding=${binding}
-      ORDER BY o.observed_ms ASC, o.revision ASC`,
+      ORDER BY o.observed_ms ASC, o.revision ASC, o.event_id ASC`,
   );
   if (rows.length === 0) return undefined;
   const checks = new Map<string, string>();

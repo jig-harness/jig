@@ -1,0 +1,13 @@
+---
+// A section's pages as links, the one the reader is on marked: the header's
+// drop-down and the bar under it.
+import type { NavLink } from "../lib/site.ts";
+
+interface Props {
+  pages: readonly NavLink[];
+  mark: (page: NavLink) => "page" | "true" | undefined;
+}
+const { pages, mark } = Astro.props;
+---
+
+{pages.map((p) => <a href={p.href} aria-current={mark(p)}>{p.label}</a>)}

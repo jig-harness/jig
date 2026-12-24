@@ -54,8 +54,7 @@ PostgreSQL in the same change: without its list the Hub package does not pass
 its type check. On a real server the
 [schema tests](../../tools/packages/hub-postgres-schema.test.ts) then compare
 columns and their order, types, keys, foreign keys, indexes and the number of
-checks at every version, and refuse the same bad rows on both engines. Nothing
-in the Hub opens a PostgreSQL store yet.
+checks at every version, and refuse the same bad rows on both engines.
 
 Two differences hold for every step. An `INTEGER` column is a `BIGINT`, because
 PostgreSQL's `INTEGER` ends at 32 bits. An index over a text in a stored

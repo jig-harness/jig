@@ -1,43 +1,35 @@
 ---
-// One reference document rendered whole, with a side index of its sections:
-// the plugin's configuration reference, its extending guide and its map of
-// the deterministic and reasoned parts.
-import Base from "../layouts/Base.astro";
+// One reference document rendered whole, with its sections beside it: the
+// plugin's configuration reference, its extending guide and its map of the
+// parts that are scripts and the parts that are a model.
+import Reading from "../layouts/Reading.astro";
 import { md } from "../lib/markdown.ts";
-import { REPO_URL } from "../lib/routes.ts";
 import { read } from "../lib/site.ts";
 import { sections, titleLine, withoutTitle } from "../lib/source.ts";
 import { headingId } from "../lib/view.ts";
-import SideIndex from "./SideIndex.astro";
 
 interface Props {
   from: string;
   description: string;
-  eyebrow: string;
+  /** The page's headline, when the document's title is not it. */
+  heading?: string;
+  /** The page's title, when the document's own is not it. */
+  title?: string;
+  /** What the page says before the document, HTML. */
+  lead?: string;
 }
-
-const { from, description, eyebrow } = Astro.props;
+const { from, description, heading, title, lead } = Astro.props;
 const text = read(from);
-const parts = sections(text);
-const html = await md(withoutTitle(text), from);
-const title = titleLine(text);
+const parts = sections(text).slice(1);
 ---
 
-<Base title={title} description={description}>
-  <section class="page wrap with-side">
-    <SideIndex title="On this page" items={parts.slice(1).map((p) => ({ label: p.title.replace(/[`*]/g, ""), href: `#${headingId(p.title)}` }))} />
-    <article class="main" style="--main-max:860px">
-      <span class="eyebrow">{eyebrow}</span>
-      <h1 class="display">{title}</h1>
-      <div class="prose" set:html={html} />
-      <p class="source"><a class="out" href={`${REPO_URL}/blob/main/${from}`}>Source: {from}</a></p>
-    </article>
-  </section>
-</Base>
-
-<style>
-  h1 {
-    font-size: clamp(30px, 3.2vw, 46px);
-    margin: 12px 0 16px;
-  }
-</style>
+<Reading
+  title={title ?? titleLine(text)}
+  heading={heading}
+  lead={lead}
+  description={description}
+  sections={parts.map((p) => ({ label: p.title.replace(/[`*]/g, ""), href: `#${headingId(p.title)}` }))}
+  source={from}
+>
+  <div class="prose" set:html={await md(withoutTitle(text), from)} />
+</Reading>

@@ -6,3 +6,6 @@ dist/
 !.dev.vars.example
 .env*
 !.env.example
+
+# Built from packages/app by scripts/build-demo.ts.
+public/dashboard/demo/app/

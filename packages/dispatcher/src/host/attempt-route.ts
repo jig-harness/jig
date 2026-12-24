@@ -104,7 +104,8 @@ export function launchSelection(
   signIn: Readonly<Record<string, string>>,
   briefProfile?: string,
 ): Pick<LaunchTarget, "model" | "route" | "runnerChoice"> {
-  const { name, kind, model, effort, supplier, account } = seat.runner();
+  const { name, kind, model, effort, supplier, account, metered } =
+    seat.runner();
   const { tier } = seat.route;
   const runnerChoice = seat.reason();
   const custom = signIn.ANTHROPIC_BASE_URL || signIn.OPENCODE_BASE_URL;
@@ -114,6 +115,7 @@ export function launchSelection(
     route: {
       runner: name,
       ...(account === undefined ? {} : { account: account.name }),
+      ...(metered ? { metered } : {}),
       ...(effort === undefined ? {} : { effort }),
       ...(tier === undefined ? {} : { tier }),
       supplier: supplier ?? (custom ? "custom" : DEFAULT_SUPPLIERS[kind]),
@@ -122,12 +124,37 @@ export function launchSelection(
   };
 }
 
+/** How long a runner waits for a Hub that knows no spend caps. */
+const NO_CAPS_MS = 3_600_000;
+
+/** Why the runner's account may not start a launch now, and for how long, when
+ * its spend cap is what kept the launch from starting. */
+export function spendWait(
+  outcome: Awaited<ReturnType<LaunchLedger["perform"]>>,
+  { metered }: Runner,
+): { reason: string; retryMs?: number } | undefined {
+  if (outcome.state !== "not-started") return undefined;
+  const { code, reason, retryMs } = outcome;
+  if (code === "budget-exhausted")
+    return {
+      reason: reason ?? "The account has no budget left",
+      ...(retryMs === undefined ? {} : { retryMs }),
+    };
+  return metered && code === "invalid-request"
+    ? {
+        reason: "The Hub cannot hold this metered account to a spend cap",
+        retryMs: NO_CAPS_MS,
+      }
+    : undefined;
+}
+
 /** The attempts whose Hub refused the route. */
 const withoutRoute = new WeakSet<object>();
 const withoutAccount = new WeakSet<object>();
 
 /** Retry with the fields an older Hub understands. The next attempt tries
- * the complete route again in case the Hub has been upgraded. */
+ * the complete route again in case the Hub has been upgraded. A metered launch
+ * never retries with less: without its route no Hub could hold it to a cap. */
 export function routedLaunch(
   ledger: LaunchLedger,
   attempt: object,
@@ -135,6 +162,7 @@ export function routedLaunch(
   return {
     async perform(lease, effect, ...steps) {
       const { route, ...target } = effect.target;
+      if (route?.metered) return await ledger.perform(lease, effect, ...steps);
       if (route && !withoutRoute.has(attempt)) {
         const { account, ...earlierRoute } = route;
         if (account !== undefined && !withoutAccount.has(attempt)) {
