@@ -13,6 +13,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -478,15 +479,16 @@ ${probe}`;
 /**
  * Runs the mount probe on a snapshot of the target's proc entries: `status`,
  * each thread's `task/<tid>/stat`, and a `task/<tid>/mountinfo` for the
- * threads `tables` names, readable (with the given lines, or empty),
- * denied, or absent. `between` runs between the probe's two listings of the
+ * threads `tables` names, readable with the given lines or refused to
+ * everyone (a link to itself); a thread without one has its table refused
+ * as a thread gone (ENOENT). `between` runs between the probe's two listings of the
  * threads. The process's mount table cannot be opened, and the real PID
  * still answers kill -0.
  */
 function probeSnapshot(
   status: string,
   threads: Record<string, string> = {},
-  tables: Readonly<Record<string, "opens" | "denied" | readonly string[]>> = {},
+  tables: Readonly<Record<string, "refused" | readonly string[]>> = {},
   between = "",
 ) {
   const proc = mkdtempSync(join(tmpdir(), "mount-probe-proc-"));
@@ -500,14 +502,9 @@ function probeSnapshot(
       writeFileSync(join(entry, "task", tid, "stat"), stat);
       const table = join(entry, "task", tid, "mountinfo");
       const content = tables[tid];
-      if (content !== undefined)
-        writeFileSync(
-          table,
-          Array.isArray(content)
-            ? content.map((line) => `${line}\n`).join("")
-            : "",
-        );
-      if (content === "denied") chmodSync(table, 0);
+      if (content === "refused") symlinkSync("mountinfo", table);
+      else if (content !== undefined)
+        writeFileSync(table, content.map((line) => `${line}\n`).join(""));
     }
     const argv = mountsArgv([pid]);
     argv[2] = String(argv[2])
@@ -754,14 +751,22 @@ test.skipIf(process.platform !== "linux")(
 
 // A thread left unread may have unshared a mount namespace that holds the
 // tree, so one live thread's readable table does not answer for the process.
-const UNREAD_THREADS: [string, Record<string, string>][] = [
-  ["whose mount table cannot be read", {}],
-  ["whose stat cannot be read", { "202": "" }],
+const UNREAD_THREADS: [
+  string,
+  Record<string, string>,
+  Record<string, "refused">,
+][] = [
+  [
+    "whose mount table is refused but not as released",
+    {},
+    { "202": "refused" },
+  ],
+  ["whose stat cannot be read", { "202": "" }, {}],
 ];
 
 test.skipIf(process.platform !== "linux").each(UNREAD_THREADS)(
   "a live thread %s still blocks collection beside one whose table opens",
-  (_, unread) => {
+  (_, unread, refused) => {
     const pid0 = String(process.pid);
     const { pid, nested } = probeSnapshot(
       "State:\tZ (zombie)\nThreads:\t3\n",
@@ -771,7 +776,7 @@ test.skipIf(process.platform !== "linux").each(UNREAD_THREADS)(
         "202": threadStat("202", "R", RUNNING_FLAGS),
         ...unread,
       },
-      { "201": ["92 90 8:2 /dev/trees/app /workspace"] },
+      { "201": ["92 90 8:2 /dev/trees/app /workspace"], ...refused },
     );
     expect("unknown" in nested && nested.unknown).toBe(
       `process ${pid}'s working directory and mounts cannot be read`,
@@ -779,8 +784,10 @@ test.skipIf(process.platform !== "linux").each(UNREAD_THREADS)(
   },
 );
 
+// An exiting thread can start no thread and make no mount, so a table of
+// its that still opens is a true reading of what it holds.
 test.skipIf(process.platform !== "linux")(
-  "a live thread's mount table does not excuse an exiting thread whose table still opens",
+  "an exiting thread whose mount table opens is judged by it while its leader exits",
   () => {
     const pid0 = String(process.pid);
     const { pid, nested } = probeSnapshot(
@@ -790,11 +797,57 @@ test.skipIf(process.platform !== "linux")(
         "201": threadStat("201", "R", RUNNING_FLAGS),
         "202": threadStat("202", "R", RUNNING_FLAGS | EXITING),
       },
-      { "201": ["92 90 8:2 /dev/trees/app /workspace"], "202": "opens" },
+      {
+        "201": ["91 90 8:2 / /"],
+        "202": ["91 90 8:2 / /", "92 90 8:3 /dev/trees/app /workspace"],
+      },
     );
-    expect("unknown" in nested && nested.unknown).toBe(
-      `process ${pid}'s working directory and mounts cannot be read`,
+    expect(nested).toMatchObject({
+      processes: [
+        {
+          pid,
+          mounts: expect.arrayContaining([
+            expect.objectContaining({ device: "8:3", root: "/dev/trees/app" }),
+          ]),
+        },
+      ],
+    });
+  },
+);
+
+// A thread read as live from its stat may exit before its table is opened;
+// a table refused as released (the thread gone, or past its working
+// directory and namespaces) holds nothing, so the others answer.
+test.skipIf(process.platform !== "linux")(
+  "a thread whose table is refused as released after its stat read live is passed over",
+  () => {
+    const pid0 = String(process.pid);
+    const { pid, nested } = probeSnapshot(
+      "State:\tZ (zombie)\nThreads:\t3\n",
+      {
+        [pid0]: threadStat(pid0, "Z", RUNNING_FLAGS | EXITING),
+        "201": threadStat("201", "R", RUNNING_FLAGS),
+        "202": threadStat("202", "R", RUNNING_FLAGS),
+      },
+      { "201": ["92 90 8:2 /dev/trees/app /workspace"] },
     );
+    expect(nested).toEqual({
+      own: expect.any(Array),
+      processes: [
+        {
+          pid,
+          mounts: [
+            {
+              id: "92",
+              parent: "90",
+              device: "8:2",
+              root: "/dev/trees/app",
+              point: "/workspace",
+            },
+          ],
+        },
+      ],
+    });
   },
 );
 
@@ -813,14 +866,9 @@ test.skipIf(process.platform !== "linux").each([
     {},
   ],
   [
-    "an exiting thread whose own mount table still opens",
-    BOTH_EXITING,
-    { "101": "opens" },
-  ],
-  [
     "an exiting thread whose own mount table is refused for another reason",
     BOTH_EXITING,
-    { "101": "denied" },
+    { "101": "refused" },
   ],
   ["a thread whose stat cannot be read", { ...BOTH_EXITING, "101": "" }, {}],
   ["a live process", { "100": threadStat("100", "R", RUNNING_FLAGS) }, {}],
@@ -829,7 +877,6 @@ test.skipIf(process.platform !== "linux").each([
 ] as const)(
   "an unreadable mount table still blocks collection for %s",
   (_name, threads, tables) => {
-    // Run as root, the denied table opens, which blocks collection too.
     const { pid, nested } = probeSnapshot(
       "State:\tR (running)\nThreads:\t2\n",
       threads,

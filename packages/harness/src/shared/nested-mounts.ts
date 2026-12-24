@@ -2,8 +2,8 @@
  * Whether a process of a nested PID namespace (a container's), whose working
  * directory the kernel hides from its owner, may work in a tree all the
  * same: its mounts say so. `/proc/<pid>/mountinfo` stays readable where the
- * working directory is not (and every live thread's table is read where the
- * leader's has gone as it exits), and names each mount's source as a device
+ * working directory is not (and every thread's table that opens is read
+ * where the leader's has gone as it exits), and names each mount's source as a device
  * and a directory on it, so a tree bound into a container is recognized
  * wherever the container mounts it. The tree gets the same kind of name from
  * the probe's own mounts.
@@ -34,8 +34,8 @@ export type SetAside = readonly NestedMounts[] | { unknown: string };
  * and of every pid argument, each section closed by a return code (`0` read,
  * `1` exited, or every thread exiting with its own mount table released,
  * `2` unreadable without proof of exit). When the process's own table is
- * refused because its leader has begun to exit, every live thread's table is
- * printed instead. Run as `sh -c <probe> mounts <pid>...`.
+ * refused because its leader has begun to exit, every thread's table that
+ * opens is printed instead. Run as `sh -c <probe> mounts <pid>...`.
  */
 const MOUNT_PROBE = `read_mounts() {
   if {
@@ -96,9 +96,12 @@ leader_exiting() {
 live_mounts() {
   # The leader's own mount table is released before the group is gone, while
   # another thread may still run with the process's mounts. A thread may
-  # unshare its own mount namespace, so print every live thread's table; a
-  # thread that has begun to exit must have released its own, as all_released
-  # requires.
+  # unshare its own mount namespace, so print every thread's table that
+  # opens, exiting or not: it is a true reading of the mounts that thread
+  # holds. A table refused as released_table names belongs to a thread past
+  # its working directory and namespaces, or gone since its stat was read,
+  # which holds nothing; any other refusal, or a stat that cannot be read,
+  # leaves the process unread.
   pid=$1
   leader_exiting "$pid" || return 1
   found=
@@ -109,16 +112,11 @@ live_mounts() {
       [ -e "$task" ] && return 1
       continue
     fi
-    set -f
-    set -- \${line##*) }
-    set +f
-    case "\${7:-}" in ''|*[!0-9]*) return 1 ;; esac
-    if [ "$(( $7 & 4 ))" -ne 0 ]; then
+    if read_mounts "$task/mountinfo"; then
+      found=1
+    else
       released_table "$task" || return 1
-      continue
     fi
-    read_mounts "$task/mountinfo" || return 1
-    found=1
   done
   [ -n "$found" ]
 }
