@@ -1641,7 +1641,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "3d77edb056a85b66fec104af1fb5cc391bae9847fe2aea58867e0caed60aaf50",
+      "specSha256": "b0ba9555b157331b5c09f6689d382a11b74c55b86aa82ddd932ee4be8cac8e6d",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
       "unchangedReason": "The bounded models have no escalated state, and they treat a proof as valid or not: which names a valid one compares, and whose word ends the effects of a revoked host, also once it is enrolled again, are below them. The Lean admission model, which has the state, lets an administrator end any launch, so it proves more than the Hub allows. That the Hub itself or a dashboard operator may name the outcome of a write uses the same operator decision, so no modeled rule reads who decides."

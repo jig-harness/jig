@@ -90,7 +90,7 @@ function waiting(effect: Partial<Described>, reader = forge, fails = false) {
 
 test("a pull request that only looks like the one that was sent stays a question", async () => {
   const { writes, decided } = waiting({
-    effectKind: "pr.write",
+    effectKind: "forge.write",
     target: opening,
   });
   expect(await writes.again(ID, BOUNDS)).toBe(false);

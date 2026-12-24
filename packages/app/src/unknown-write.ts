@@ -20,7 +20,7 @@ const SAID: Readonly<Record<WriteAnswer, string>> = {
 const STEADY_MS = 150;
 
 const ELSEWHERE =
-  "Jig cannot look at this destination itself, so it cannot take an answer here. Whoever runs the hub can settle it there with resolve-effect.";
+  "Jig cannot look at this destination itself, so it cannot take an answer here. Whoever runs Jig can settle it with resolve-effect.";
 
 function problem(error: unknown): string {
   const code = error instanceof ViewerError ? error.code : undefined;
@@ -120,7 +120,7 @@ export class UnknownWrite {
       // An answer's own message says more than that the next look failed.
       this.#message ??=
         error instanceof ViewerError && error.code === "not-found"
-          ? "This hub does not take an answer to this write here. Whoever runs it can settle the write with resolve-effect."
+          ? "Jig takes no answer to this write here. Whoever runs Jig can settle it with resolve-effect."
           : diagnostic(error, "Jig could not look at the destination.");
     } finally {
       if (!signal.aborted) {
@@ -170,7 +170,7 @@ export class UnknownWrite {
         h("h3", "", "What was sent"),
         ...list(sent),
         sentAtMs === null
-          ? h("p", "muted", "The hub never let the machine begin it.")
+          ? h("p", "muted", "Jig never let the machine begin it.")
           : h("p", "muted", "Handed over ", timestamp(sentAtMs)),
       ),
       shown &&
