@@ -64,10 +64,12 @@ wait_for() {
   fail "timed out after ${deadline}s waiting for $what" "$out"
 }
 
+# The server keeps its statistics on every database in shared memory, and the
+# storage tests make one for each test.
 docker network create "$name" >&2
 docker run -d --name "$primary" --network "$name" -p "127.0.0.1:$port:5432" \
   -e POSTGRES_USER="$owner" -e POSTGRES_DB="$database" \
-  -e POSTGRES_HOST_AUTH_METHOD=trust --tmpfs /var/lib/postgresql \
+  -e POSTGRES_HOST_AUTH_METHOD=trust --tmpfs /var/lib/postgresql --shm-size 256m \
   "$image" -c wal_level=replica -c max_wal_senders=5 >&2 ||
   fail "could not start the primary"
 # Docker chooses and binds the host port together when the port is omitted.

@@ -24,7 +24,11 @@ const POSTGRES_FIXTURE_SOURCES: Readonly<Record<string, ReadonlySet<string>>> =
   };
 
 /** Dual-backend helpers that fall back to SQLite when JIG_HUB_POSTGRES_TEST_URL is unset. */
-const DUAL_BACKEND_FIXTURES = new Set(["tools/packages/hub-offers-fixture.ts"]);
+const DUAL_BACKEND_FIXTURES = new Set([
+  "tools/packages/hub-offers-fixture.ts",
+  // Loaded only when hub-postgres-storage.test.ts asks for this engine.
+  "tools/packages/hub-postgres-engine.ts",
+]);
 
 // Bun's local ESM resolution order (matching scripts/import-graph.ts).
 const MODULE_EXTENSIONS = [

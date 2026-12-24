@@ -27,6 +27,8 @@ const address = process.env.JIG_HUB_POSTGRES_TEST_URL;
 
 /** Every character that JSON writes in a way of its own, and some it doesn't. */
 const odd = `${Array.from({ length: 31 }, (_, at) => String.fromCharCode(at + 1)).join("")}"\\/\u007f\u0080\u2028\u2029é𝒳`;
+/** With the one that PostgreSQL's text can't hold. */
+const oddest = `${odd}\0\\u0000`;
 const event = (family: string, entity: string, body: string, revision = 1) =>
   sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
     VALUES ('directory',${family},${entity},${revision},${odd},${Number.MAX_SAFE_INTEGER},${body})`;
@@ -89,14 +91,14 @@ const decisions: readonly (readonly [string, readonly SQL[]])[] = [
   [
     "directory",
     [
-      event("access", odd, `{"text":${JSON.stringify(odd)}}`),
+      event("access", oddest, `{"text":${JSON.stringify(oddest)}}`),
       event("access", "b", "{}"),
     ],
   ],
   [
     "directory",
     [
-      sql`UPDATE event_record SET body='{"n":1}',binding='' WHERE family='access' AND entity=${odd}`,
+      sql`UPDATE event_record SET body='{"n":1}',binding='' WHERE family='access' AND entity=${oddest}`,
     ],
   ],
   [

@@ -33,6 +33,8 @@ import {
   sourcePosition,
   trusted,
   unchanged,
+  databaseAt,
+  onPostgres,
 } from "./hub-storage-fixture.ts";
 
 test("refuses a foreign instance, absent bootstrap heads and unsafe stored integers", () => {
@@ -86,7 +88,7 @@ test("refuses a foreign instance, absent bootstrap heads and unsafe stored integ
     code: "invalid-database",
   });
   expect((badGeneration as Error).message).toMatch(/instance_root\.generation/);
-  expect((badGeneration as Error).cause).toBeInstanceOf(Error);
+  if (!onPostgres) expect((badGeneration as Error).cause).toBeInstanceOf(Error);
   f.db.exec("UPDATE instance_root SET generation=1");
   f.db.exec("DELETE FROM partition_head WHERE p='work'");
   expect(() => openHubStorage(f.config)).toThrow(/work partition/);
@@ -96,6 +98,8 @@ test("refuses a foreign instance, absent bootstrap heads and unsafe stored integ
   f.db.exec(
     `INSERT INTO partition_head VALUES ('directory','directory',0,NULL,NULL)`,
   );
+  // PostgreSQL's number check: hub-postgres-store.test.ts.
+  if (onPostgres) return;
   f.db
     .query("INSERT INTO source_fence VALUES (?,'target',9007199254740993)")
     .run(repoPartition("forge", "repository"));
@@ -105,7 +109,7 @@ test("refuses a foreign instance, absent bootstrap heads and unsafe stored integ
   f.db.exec("UPDATE source_fence SET latest=9007199254740991");
   using store = openHubStorage(f.config);
   expect(store.partitionHead("directory")?.sequence).toBe(0);
-  using verified = new Database(f.config.databasePath, { readonly: true });
+  using verified = databaseAt(f.config.databasePath, { readonly: true });
   expect(verified.query("PRAGMA journal_mode").values()[0]).toEqual(["wal"]);
 });
 
@@ -125,7 +129,9 @@ test("rolls back the source record, fence, refresh obligation and head together"
     name: "HubStorageError",
     code: "storage-error",
   });
-  expect((failure as HubStorageError).cause).toBeInstanceOf(SQLiteError);
+  expect((failure as HubStorageError).cause).toBeInstanceOf(
+    onPostgres ? Error : SQLiteError,
+  );
   expect((failure as HubStorageError).cause).toHaveProperty(
     "message",
     "forced rollback",
@@ -236,35 +242,40 @@ test("refreshes a stable work order and invalidates prior offers without resetti
   expect(store.claimWork(claimInput("next"))).toEqual(accepted);
 });
 
-test("a contended writer returns the SQLite code as a typed refusal", () => {
-  using f = fixture();
-  const { db, sqlite } = connect(f.config);
-  using connection = sqlite;
-  connection.exec("PRAGMA busy_timeout=0");
-  const write = gatedWriter(db);
-  f.db.exec("BEGIN IMMEDIATE");
-  try {
-    const refusal = write("tracker:tracker", [], () => accepted);
-    expect(refusal).toEqual({
-      ok: false,
-      code: "busy",
-      sqliteCode: "SQLITE_BUSY",
-      sqliteErrno: 5,
-    });
-    expect(Object.keys(refusal)).not.toContain("cause");
-    if (refusal.ok || refusal.code !== "busy")
-      throw new TypeError("expected a busy refusal");
-    expect(refusal.cause).toBeInstanceOf(Error);
-    expect((refusal.cause as Error).message).toMatch(/locked/i);
-  } finally {
-    f.db.exec("ROLLBACK");
-  }
-  expect(
-    f.db
-      .query("SELECT applied_seq FROM partition_head WHERE p='tracker:tracker'")
-      .get(),
-  ).toEqual({ applied_seq: 0 });
-});
+test.skipIf(onPostgres)(
+  "a contended writer returns the SQLite code as a typed refusal",
+  () => {
+    using f = fixture();
+    const { db, sqlite } = connect(f.config);
+    using connection = sqlite;
+    connection.exec("PRAGMA busy_timeout=0");
+    const write = gatedWriter(db);
+    f.db.exec("BEGIN IMMEDIATE");
+    try {
+      const refusal = write("tracker:tracker", [], () => accepted);
+      expect(refusal).toEqual({
+        ok: false,
+        code: "busy",
+        sqliteCode: "SQLITE_BUSY",
+        sqliteErrno: 5,
+      });
+      expect(Object.keys(refusal)).not.toContain("cause");
+      if (refusal.ok || refusal.code !== "busy")
+        throw new TypeError("expected a busy refusal");
+      expect(refusal.cause).toBeInstanceOf(Error);
+      expect((refusal.cause as Error).message).toMatch(/locked/i);
+    } finally {
+      f.db.exec("ROLLBACK");
+    }
+    expect(
+      f.db
+        .query(
+          "SELECT applied_seq FROM partition_head WHERE p='tracker:tracker'",
+        )
+        .get(),
+    ).toEqual({ applied_seq: 0 });
+  },
+);
 
 test("records host status and monotonic checkpoints only under the current propagated grant", () => {
   using f = fixture();
@@ -689,61 +700,71 @@ function competingClaim(
 }
 
 for (const target of [branch, assignment]) {
-  test(`one of two independent writers wins the ${target.kind} claim`, async () => {
-    using f = fixture();
-    using store = openHubStorage(f.config);
-    expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
-    propagate(store, "work");
-    const position = sourcePosition(store);
-    expect(offer(store, "a", position, target)).toEqual(accepted);
-    const rival =
-      target.kind === "tracker-assignment"
-        ? { ...target, sourceInstanceId: "another-source" }
-        : target;
-    expect(offer(store, "b", position, rival)).toEqual(accepted);
-    const before = store.partitionHead("work")?.sequence ?? -1;
-    const configPath = join(f.dir, "bunfig.toml");
-    writeFileSync(configPath, "");
-    using a = competingClaim(f.config, configPath, "a");
-    using b = competingClaim(f.config, configPath, "b");
-    expect(await Promise.all([a.line(), b.line()])).toEqual(["ready", "ready"]);
-    // Both connections are open and verified; release both contenders at once
-    // so their claim decisions race on the SQLite writer lock. Contention
-    // itself is witnessed deterministically by the single-writer test above.
-    a.child.stdin.end();
-    b.child.stdin.end();
-    expect(await Promise.all([a.line(), b.line()])).toEqual([
-      "claiming",
-      "claiming",
-    ]);
-    await Promise.all([
-      expectSpawnExited(a.child, 0),
-      expectSpawnExited(b.child, 0),
-    ]);
-    const outcomes = (await Promise.all([a.line(), b.line()])).map(
-      (line) => JSON.parse(line) as Decision,
-    );
-    expect(outcomes).toContainEqual(accepted);
-    // A scheduled-out writer can hold the SQLite lock past the loser's busy
-    // timeout. Both children have exited, so retry that same losing claim
-    // against the committed winner to check the exclusive target itself.
-    const settled = outcomes.map((decision, index) => {
-      if (!decision.ok && decision.code === "busy") {
-        return store.claimWork(claimInput(index === 0 ? "a" : "b"));
-      }
-      return decision;
-    });
-    expect(settled).toContainEqual({
-      ok: false,
-      code: "exclusive-target-conflict",
-    });
-    expect(store.partitionHead("work")?.sequence).toBe(before + 1);
-    expect(
-      f.db.query("SELECT resource_kind FROM exclusive_target").values(),
-    ).toEqual([[target.kind]]);
-    expect(f.db.query("SELECT count(*) FROM attempt").values()).toEqual([[1]]);
-    expect(
-      f.db.query("SELECT sum(remaining) FROM work_order").values(),
-    ).toEqual([[1]]);
-  }, 10_000);
+  // Two on PostgreSQL: hub-postgres-store.test.ts.
+  test.skipIf(onPostgres)(
+    `one of two independent writers wins the ${target.kind} claim`,
+    async () => {
+      using f = fixture();
+      using store = openHubStorage(f.config);
+      expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
+      propagate(store, "work");
+      const position = sourcePosition(store);
+      expect(offer(store, "a", position, target)).toEqual(accepted);
+      const rival =
+        target.kind === "tracker-assignment"
+          ? { ...target, sourceInstanceId: "another-source" }
+          : target;
+      expect(offer(store, "b", position, rival)).toEqual(accepted);
+      const before = store.partitionHead("work")?.sequence ?? -1;
+      const configPath = join(f.dir, "bunfig.toml");
+      writeFileSync(configPath, "");
+      using a = competingClaim(f.config, configPath, "a");
+      using b = competingClaim(f.config, configPath, "b");
+      expect(await Promise.all([a.line(), b.line()])).toEqual([
+        "ready",
+        "ready",
+      ]);
+      // Both connections are open and verified; release both contenders at once
+      // so their claim decisions race on the SQLite writer lock. Contention
+      // itself is witnessed deterministically by the single-writer test above.
+      a.child.stdin.end();
+      b.child.stdin.end();
+      expect(await Promise.all([a.line(), b.line()])).toEqual([
+        "claiming",
+        "claiming",
+      ]);
+      await Promise.all([
+        expectSpawnExited(a.child, 0),
+        expectSpawnExited(b.child, 0),
+      ]);
+      const outcomes = (await Promise.all([a.line(), b.line()])).map(
+        (line) => JSON.parse(line) as Decision,
+      );
+      expect(outcomes).toContainEqual(accepted);
+      // A scheduled-out writer can hold the SQLite lock past the loser's busy
+      // timeout. Both children have exited, so retry that same losing claim
+      // against the committed winner to check the exclusive target itself.
+      const settled = outcomes.map((decision, index) => {
+        if (!decision.ok && decision.code === "busy") {
+          return store.claimWork(claimInput(index === 0 ? "a" : "b"));
+        }
+        return decision;
+      });
+      expect(settled).toContainEqual({
+        ok: false,
+        code: "exclusive-target-conflict",
+      });
+      expect(store.partitionHead("work")?.sequence).toBe(before + 1);
+      expect(
+        f.db.query("SELECT resource_kind FROM exclusive_target").values(),
+      ).toEqual([[target.kind]]);
+      expect(f.db.query("SELECT count(*) FROM attempt").values()).toEqual([
+        [1],
+      ]);
+      expect(
+        f.db.query("SELECT sum(remaining) FROM work_order").values(),
+      ).toEqual([[1]]);
+    },
+    10_000,
+  );
 }

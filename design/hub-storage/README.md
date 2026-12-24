@@ -103,6 +103,16 @@ personal credentials or worker secrets.
   the connection closes, within about 25 seconds when the machine vanished,
   and after a minute when the Hub stands still.
 
+A PostgreSQL text can't hold the character NUL, and people write the texts that
+the Hub stores. The character U+FDD0 stands for it there, and `\ufdd0` for its
+escape in a document. The connection exchanges them on the way in and out, and a
+text that already has one of the two is refused. Such a text sorts elsewhere
+than in SQLite, which no statement of the Hub relies on.
+
+`bun test tools/packages/hub-postgres-storage.test.ts` runs the storage tests
+of the SQLite file once more on PostgreSQL. A test that is about the file
+itself, SQLite's driver or its query plan is left out there.
+
 A rehearsal of a recovery, and proof after a crash that this is the database the
 last run wrote, still need a SQLite file. No Hub can be configured to open
 PostgreSQL yet.

@@ -10,6 +10,7 @@ import {
   type Queries,
   readHead,
   safeInteger,
+  storedInteger,
   type StoreEngine,
   storeWriter,
 } from "../connection.ts";
@@ -28,7 +29,7 @@ export interface PostgresStoreConfig extends PostgresServer {
   readonly instance: Instance;
 }
 
-const postgresEngine = (
+export const postgresEngine = (
   transaction: StoreEngine["transaction"],
 ): StoreEngine => ({ transaction, headLock: sql` FOR UPDATE`, refusal });
 
@@ -45,7 +46,7 @@ export function requireInstance(db: Queries, pin: Instance) {
     !root ||
     root.instance_id !== pin.instanceId ||
     // Each restore moves the stored generation past the provisioned one.
-    safeInteger(root.generation, "instance_root.generation", 1) <
+    storedInteger(root.generation, "instance_root.generation", 1) <
       pin.generation ||
     root.manifest_digest !== pin.manifestDigest
   )
