@@ -401,6 +401,69 @@ test("a Hub that knows no monthly window keeps the rest of the account report", 
   expect(client.acceptsExecutionPlace()).toBe(true);
 });
 
+test("a Hub that knows window durations but no monthly window keeps the durations", async () => {
+  using scratch = enrollmentScratch();
+  const tried: string[] = [];
+  await using hub = await openHub(scratch, "old-monthly-durations", {
+    status: (handle) => (input) => {
+      tried.push(JSON.stringify(input.message));
+      if (tried.at(-1)?.includes('"monthly"'))
+        throw new RequestRefusal("invalid-request");
+      return handle(input);
+    },
+  });
+  const host = openHost(scratch, hub);
+  await host.join();
+  const client = hostHub(host.state, scratch.clock);
+  const resetsAtMs = scratch.clock.now() + 3_600_000;
+  await client.status({
+    hostSampleSeq: 1,
+    sampledAtMs: scratch.clock.now(),
+    availableSlots: 1,
+    activeAttempts: 0,
+    degraded: false,
+    usableSlots: 1,
+    stageSlots: { pickup: 1, repair: 0, review: 0, followup: 0 },
+    accountBudgets: [
+      {
+        name: "Claude",
+        provider: "anthropic",
+        shared: false,
+        readAtMs: scratch.clock.now(),
+        limitUntilMs: null,
+        windows: [
+          {
+            name: "weekly",
+            usedPercent: 20,
+            reservePercent: null,
+            resetsAtMs,
+            durationMs: 604_800_000,
+          },
+        ],
+      },
+      {
+        name: "Go",
+        provider: "opencode",
+        shared: false,
+        readAtMs: scratch.clock.now(),
+        limitUntilMs: null,
+        windows: [
+          {
+            name: "monthly",
+            usedPercent: 12,
+            reservePercent: null,
+            resetsAtMs,
+          },
+        ],
+      },
+    ],
+  });
+  expect(tried).toHaveLength(2);
+  expect(tried[1]).not.toContain('"monthly"');
+  expect(tried[1]).toContain('"durationMs":604800000');
+  expect(client.acceptsExecutionPlace()).toBe(true);
+});
+
 test("an idle OpenCode Go account is read again, and no other OpenCode address is taken for Go", async () => {
   const reads = join(scratch, "go-idle-reads");
   writeFileSync(reads, "");
