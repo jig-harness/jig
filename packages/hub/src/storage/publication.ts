@@ -1,6 +1,12 @@
 // Scope: how far an attempt's result has come on its way to a pull request,
 // read from what its host reported and from the effects the Hub admitted.
-import { itemFacts, type PullOpenings, runKey, lacks } from "./item-facts.ts";
+import {
+  itemFacts,
+  lacks,
+  once,
+  type PullOpenings,
+  runKey,
+} from "./item-facts.ts";
 import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import {
@@ -425,6 +431,47 @@ export function managedPulls(
   ];
 }
 
+/** Every effect that opened a pull request, by its number and by the work that
+ * did. No index leads to them, so a pinned reader looks through them once. */
+const openingEffects = (db: Queries) =>
+  once(db, ["opening-effects"], () => {
+    const found = new Map<string, number[]>();
+    // An ID is compared with the number as text, so one stored as a number
+    // is not found by it.
+    for (const { effect, work_id, number } of db.all<{
+      effect: bigint;
+      work_id: string;
+      number: ExtractedJson;
+    }>(
+      sql`SELECT e.rowid AS effect,e.work_id,${openedPullNumber} AS number
+        FROM effect AS e WHERE ${openedPullEffect}`,
+    ))
+      for (const key of typeof number === "string"
+        ? [work_id, number]
+        : [work_id]) {
+        const effects = found.get(key) ?? [];
+        effects.push(storedInteger(effect, "effect row"));
+        found.set(key, effects);
+      }
+    return found;
+  });
+
+/** Matches the effects that opened one of these pull requests, or any for this
+ * work. */
+function opensAmong(
+  db: Queries,
+  ids: readonly string[],
+  numbers: readonly string[],
+) {
+  if (!db.pinned)
+    return sql`${openedPullEffect}
+      AND (e.work_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
+        OR ${openedPullNumber} IN (SELECT value FROM json_each(${JSON.stringify(numbers)})))`;
+  const effects = openingEffects(db);
+  const rows = [...ids, ...numbers].flatMap((key) => effects.get(key) ?? []);
+  return sql`e.rowid IN (SELECT value FROM json_each(${JSON.stringify([...new Set(rows)])}))`;
+}
+
 /** `managedPulls` of many items, in two reads however many there are. */
 export function managedPullsOf(
   db: Queries,
@@ -433,12 +480,7 @@ export function managedPullsOf(
   const numbers = ids.flatMap((id) =>
     id.startsWith("pull:") ? [id.slice(id.lastIndexOf(":") + 1)] : [],
   );
-  const opened = readOpenedPulls(
-    db,
-    undefined,
-    sql`(e.work_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
-      OR ${openedPullNumber} IN (SELECT value FROM json_each(${JSON.stringify(numbers)})))`,
-  );
+  const opened = openedPullsBy(db, opensAmong(db, ids, numbers));
   const taken = allTaken(db).map(({ pullId, issue: workId, repo: repoId }) => ({
     workId,
     pullId,
@@ -643,6 +685,13 @@ const preparedPulls = (db: Queries, id: string) => {
   return facts?.openings.get(id)?.pulls ?? facts?.opened.get(id);
 };
 
+const openedPullsBy = (db: Queries, sought: SQL, pullId?: string) =>
+  readOpeningRows(db, sought).flatMap((row) => {
+    const openedId = pullId ?? pullIdFromOpening(row);
+    const opened = openedId && openedPullOf(row, openedId);
+    return opened ? [opened] : [];
+  });
+
 function readOpenedPulls(
   db: Queries,
   id?: string,
@@ -654,9 +703,5 @@ function readOpenedPulls(
   const sought = pullId
     ? opensPull(db, pullId)
     : sql`${openedPullEffect} AND ${id === undefined ? among : sql`e.work_id=${id}`}`;
-  return readOpeningRows(db, sought).flatMap((row) => {
-    const openedId = pullId ?? pullIdFromOpening(row);
-    const opened = openedId && openedPullOf(row, openedId);
-    return opened ? [opened] : [];
-  });
+  return openedPullsBy(db, sought, pullId);
 }
