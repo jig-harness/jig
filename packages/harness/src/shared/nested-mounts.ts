@@ -209,6 +209,15 @@ function parseMounts(lines: readonly string[]): Mount[] | null {
   return mounts;
 }
 
+/** The pids one `mountsArgv` run proved exited, or exiting with every thread's working directory released; none when the run failed. */
+export function exitedPids(result: RunResult): Set<string> {
+  if (result.status !== 0) return new Set();
+  const gone = /^==pid:(\d+)==\n==rc:1==$/gm;
+  return new Set(
+    [...result.stdout.matchAll(gone)].map(([, pid]) => pid as string),
+  );
+}
+
 /**
  * What one `mountsArgv` run read, a process that vanished left out, or why
  * it is no answer.

@@ -10,3 +10,5 @@ release: patch
   still runs, the process is judged by every thread's mount table that still
   opens; a thread whose table is refused because it has exited holds nothing,
   and a process whose mounts still cannot be read leaves the answer unknown.
+  An ordinary process that is ending, whose working directory is already gone
+  while it is still listed, is passed over once it proves to have exited.
