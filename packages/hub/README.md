@@ -1589,6 +1589,15 @@ a recorded approval if a dispatcher leaves the list.
 The viewer needs a human dashboard sign-in with `work.read` and
 `work.operate` scoped to the repository.
 
+Set `"sourceInstanceClaimKeys": true` in the Hub configuration to have each
+stored claim on a tracker issue name the source instance the issue belongs to.
+It is off by default: the Hub reads claims in both forms, but a release from
+before this setting refuses an offer that names the instance. Turn it on only
+when you no longer need to return to such a release. Turning it off again
+changes new claims only: the database and the recovery log keep the claims that
+name the instance, and an earlier release can't open them. A Hub with two
+sources of one kind refuses to start while it is off.
+
 Set `"agentQuestions": true` in the Hub configuration and restart it to let
 agents on verified hosts ask a person. A question already waiting can still
 be answered with the switch off while the isolation proof holds. An agent that

@@ -270,7 +270,7 @@ export function runCommits(
             folded_fence=excluded.folded_fence,folded_commits=excluded.folded_commits`,
           [next.fence, next.commits, folded.fence, folded.commits],
         );
-        sqlite.run("COMMIT");
+        observeLoopPass("storage.local-flush", () => sqlite.run("COMMIT"));
         commits = next.commits;
         try {
           // The run file's fsync is a second flush, apart from the COMMIT.

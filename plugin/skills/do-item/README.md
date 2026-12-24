@@ -317,8 +317,8 @@ the installed skill's absolute path for `${CLAUDE_SKILL_DIR}` before running a c
 JSON and comment bodies are read from files, so no Git Bash utilities are needed.
 Codex delegates with its subagent tool and the routed agent's instructions,
 falling back to the current session when that tool is unavailable. The drive
-uses Codex's pass command, started in a terminal tab or through its managed
-background command tool; see [how to start it](../drive-pr/README.md#how-to-start-it)
+uses Codex's pass command, started in a terminal tab or its own background
+session. See [how to start it](../drive-pr/README.md#how-to-start-it)
 for session lifetime and model overrides.
 
 Run every TypeScript script through `bun`, from the consumer repository's
@@ -352,8 +352,10 @@ rounds, through drive-pr's `arm-drive.ts`, the same way `/jig:drive-pr`
 does. `do_item.arm_drive` in the
 [configuration](../../CONFIGURATION.md#do_item) says how: `auto`, the
 default, opens a terminal tab of the pull request's workspace where the
-session can (in Orca, below) and uses the session's background execution
-elsewhere; `tab`, `background` and `print` (the command only) choose one.
+session can (in Orca, below) and launches the drive in its own background
+session elsewhere. `tab`, `background` and `print` (the command only) choose
+one. For unmanaged work, the pickup passes `--local` to arm the local loop
+with that same preference and the current session's harness.
 A Claude Code round uses `drive.pass_model`
 ([configuration](../../CONFIGURATION.md#drive)), defaulting to `sonnet`
 (given as `claude-sonnet-5-5` on a compatible subscription client, and as
@@ -494,16 +496,14 @@ running beside it. The tab closes when the drive ends, unless the drive
 parked or failed and needs you. The tab is a fresh login shell of yours, so `bun`,
 `claude` and the Claude account or profile the drive uses come from it, not
 from the session. If Orca cannot open the tab, or the tab's drive does not
-show up in time, the drive starts in the background as it does elsewhere,
-and the skill says why. On a Windows host the drive always starts in the
-background: Orca's tab there can run `cmd.exe` or PowerShell, and the
-command is written for a POSIX shell.
+show up in time, the skill reports why and falls back to the detached
+launcher. A detached drive keeps running after the pickup exits and
+reports its progress in the driver log and ledger.
 
-A pass `jig dispatch` started has no background to start it in. When the
-drive cannot start in a tab, it records the pull request as its result, says
-in its closing report that the drive is unarmed and gives the command; the
-dispatcher then drives the pull request only where `dispatch.adopt` is
-enabled or you put the `drive` label on it.
+When a pass `jig dispatch` started cannot open a tab for the drive, it records
+the pull request as its result and reports the unstarted command. The
+dispatcher drives the pull request where `dispatch.adopt` is enabled or you
+put the `drive` label on it.
 
 When your pre-push hook runs its tests under the host's shared test lock,
 a push can be refused only because the hook's wait for that lock ran out:

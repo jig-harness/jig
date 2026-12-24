@@ -8,21 +8,29 @@ dispatcher cannot use it. With this built, a team keeps its code on GitHub
 and its issues in Jira Cloud, and the Hub serves those issues as it serves
 Linear's.
 
-This is the design of [plan.md](plan.md) item 65. Step 1 of its
-[build order](#build-order) is built.
+This is the design of [plan.md](plan.md) item 65. Steps 1 and 2 of its
+[build order](#build-order) are built.
 
 ## What it starts from
 
 **The Hub's core is neutral; its edges are not.** Issue identity, offers,
 leases, blockers and the checks of who may start work do not depend on the
-tracker. The code around them does: the configuration has one field for
-GitHub and one for Linear, the scheduler wires the Linear lister by name,
-the transport speaks GraphQL only, and the webhook verifier knows two
-signature headers. What kind of source an issue comes from is read from its
-source instance's ID in one place
+tracker. The code around them chooses by the kind of source, which is read
+from the source instance's ID in one place
 ([`source-kind.ts`](../packages/protocol/src/source-kind.ts)): a Jira site's
 is `jira.<cloudId>`. The dispatcher refuses an issue of a kind it has no
-tracker for.
+tracker for. In the Hub, the settings file keeps one entry per kind
+(`sources.github`, `sources.linear`). The subjects the Hub serves and the
+pickup labels come from one list of typed sources
+([`sources-config.ts`](../packages/hub/src/program/sources-config.ts)), and
+the breaker keys, the tracker's lister and the webhook's route and signature
+check are each chosen by kind. What only one kind has is still built from
+that kind's own entry: its reader, its share of the budget, its credential
+files, its webhook handler and how its issues map to a repository. A new
+kind brings its own. A source with a REST API reads through
+[`rest-transport.ts`](../packages/hub/src/adapters/sources/rest-transport.ts),
+which shares the breaker, the budget and the quota wait with the GraphQL
+sources. Only GitHub and Linear are configured kinds so far.
 
 **The Jira adapter lives where the Hub may not read it.** It is in
 [`packages/harness/src/shared/tracker/jira/`](../packages/harness/src/shared/tracker/jira/),
@@ -180,11 +188,14 @@ and Linear issues as before.
    "GitHub, else Linear" tests; the tracker-assignment claim key includes
    the source instance, and leases and offers stored without it keep
    counting; the app accepts issue identifiers that are not UUIDs. An
-   earlier release cannot read an offer stored with the new key. Proved by
+   earlier release cannot read an offer stored with the new key, so the Hub
+   stores the key without the instance until `sourceInstanceClaimKeys` is
+   on. A later release turns it on, once the release to return to reads
+   both keys. Two sources of one kind need it on. Proved by
    every GitHub and Linear suite passing unchanged, and by a fake third
    source carried through offer, lease and claim.
-2. **Source kinds in the Hub's configuration.** The configuration lists
-   typed sources instead of one field per tracker; the scheduler picks each
+2. **Source kinds in the Hub's configuration.** The Hub reads its settings
+   file, unchanged, as a list of typed sources; the scheduler picks each
    source's lister from its kind; the request type and transport admit
    REST beside GraphQL; the webhook verifier and routes are chosen by kind.
    Proved by the same suites unchanged, the install test, and a fake REST

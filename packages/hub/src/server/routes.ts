@@ -35,6 +35,7 @@ import { PUSH_ROUTES } from "@jig/protocol/web-push";
 import { RequestRefusal } from "./refusal.ts";
 import { digestHex, isNonNegativeInteger } from "./startup.ts";
 import type { HubListener, HubPrincipal, WebhookSource } from "./types.ts";
+import { WEBHOOK_SOURCES } from "./webhook-events.ts";
 import { object } from "./wire.ts";
 
 type Audience = "host" | "integration" | "browser" | "cli" | "mcp";
@@ -201,7 +202,7 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
     name: "push",
     routes: PUSH_ROUTES,
   });
-  for (const source of ["github", "linear"] as const) {
+  for (const source of WEBHOOK_SOURCES) {
     addRoute(tables.webhooks, `/webhooks/${source}`, "POST", {
       audience: "native",
       name: source,

@@ -2,8 +2,6 @@
 // offers to its host, what it keeps of the ones that wait, and when it looks
 // again. The evaluator's own rules have their suite beside it.
 import { expect, test } from "bun:test";
-import { randomBytes } from "node:crypto";
-import { issueNames } from "../../packages/hub/src/program/pickup-input.ts";
 import {
   createPickups,
   startPickups,
@@ -13,120 +11,32 @@ import {
   issueTarget,
   type ScopeAnswer,
 } from "../../packages/hub/src/intake/index.ts";
-import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
+import { REPO_ID } from "./hub-intake-fixture.ts";
 import {
   claim,
   deliver,
   feedOf,
   ISSUE,
   OFFER_MS,
-  openOffers,
   PARTITION,
   stop,
   WORK_ID,
 } from "./hub-offers-fixture.ts";
-import { baseAnswer, issueAnswer, list, outage } from "./hub-read-fixture.ts";
+import {
+  blockedBy,
+  LABEL,
+  openPickups,
+  type Pickups,
+  signal,
+  target,
+  workId,
+} from "./hub-pickups-fixture.ts";
+import { baseAnswer, list, outage } from "./hub-read-fixture.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { openHost, request, signedBy } from "./hub-enrollment-fixture.ts";
 import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
 import type { ViewerReadContext } from "../../packages/hub/src/core/viewer/ports.ts";
-
-const LABEL = "pickup";
-const MARKED = list([{ name: LABEL }]);
-const { signal } = new AbortController();
-const target = (number: number) => issueTarget(String(REPO_ID), String(number));
-const workId = (number: number) => `issue:${FORGE}:${REPO_ID}:${number}`;
-const blockedBy = (...numbers: number[]) =>
-  list(
-    numbers.map((number) => ({
-      number,
-      repository: { databaseId: REPO_ID },
-    })),
-  );
-
-type Fields = Record<string, unknown>;
-
-/** A Hub whose issues a test sets. Each change has a later update time. */
-async function openPickups(join = true) {
-  const offers = await openOffers();
-  const { hub, reads, scratch, source, inTurn } = offers;
-  if (join) await offers.join();
-  const issues = new Map<number, Fields>();
-  const started = scratch.clock.now();
-  let changes = 0;
-  reads.answer("JigIssue", ({ variables }) =>
-    issueAnswer({
-      number: variables.number,
-      ...issues.get(variables.number as number),
-    }),
-  );
-  const options = () => ({
-    storage: hub.hub,
-    clock: {
-      wallMs: scratch.clock.now,
-      sleep: async () => {
-        await Bun.sleep(1);
-        return "elapsed" as const;
-      },
-    },
-    random: randomBytes,
-    source,
-    label: LABEL,
-    inTurn,
-  });
-  const set = (number: number, fields: Fields) => {
-    changes += 1;
-    const updatedAt = Temporal.Instant.fromEpochMilliseconds(
-      started + changes * 1_000,
-    ).toString();
-    issues.set(number, { labels: MARKED, updatedAt, ...fields });
-  };
-  return {
-    ...offers,
-    options,
-    set,
-    /** Change an issue at the source, and let the Hub read it. */
-    async change(number: number, fields: Fields = {}) {
-      set(number, fields);
-      const result = await reads.refresher.refresh({
-        partition: PARTITION,
-        target: target(number),
-      });
-      expect(result).toEqual({ kind: "refreshed" });
-    },
-    evaluate: () => createPickups(options()).evaluate(signal),
-    /** The open offers of the host, by work ID. */
-    async offered() {
-      const { events } = await offers.feed.poll(null);
-      return events.map(({ payload }) =>
-        "workId" in payload ? payload.workId : "",
-      );
-    },
-    /** What is stored about a marked issue. */
-    stored(number: number) {
-      const { workIdOf } = issueNames(source);
-      const issue = hub.hub
-        .pickupWork({
-          partition: PARTITION,
-          repositoryIds: [String(REPO_ID)],
-          label: LABEL,
-          workIdOf,
-        })
-        .issues.find((found) => found.workId === workId(number));
-      if (!issue) throw new HubFixtureError("the issue is not marked");
-      return issue;
-    },
-    reasons(number: number) {
-      return this.stored(number).record.waiting?.reasons.map(
-        ({ code }) => code,
-      );
-    },
-    [Symbol.asyncDispose]: () => offers[Symbol.asyncDispose](),
-  };
-}
-
-type Pickups = Awaited<ReturnType<typeof openPickups>>;
 
 test("a marked issue is offered once, and the offer and a wait outlive a restart", async () => {
   await using pickups = await openPickups();

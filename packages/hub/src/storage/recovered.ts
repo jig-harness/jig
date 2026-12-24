@@ -727,7 +727,7 @@ export async function recoverStorage(
       read,
       mutate,
       now,
-      config.repositories,
+      config,
     );
     // Object.assign keeps its types up to three sources, so combine in groups.
     const directory = directoryOperations(read, mutate, now);
@@ -779,14 +779,14 @@ export async function recoverStorage(
     const decisions = Object.assign(
       work,
       Object.assign(
-        claimOperations(writer.mutate, read, now, held, config.repositories),
-        offerOperations(writer.mutate, read, now, held),
+        claimOperations(writer.mutate, read, now, held, config),
+        offerOperations(writer.mutate, read, now, held, config),
         resultOperations(writer.mutate, now),
         Object.assign(
           pickupOperations(writer.mutate, read, now),
           roundOfferOperations(writer.mutate, read, now, held),
           Object.assign(
-            followupOfferOperations(writer.mutate, read, now, held),
+            followupOfferOperations(writer.mutate, read, now, held, config),
             takeOverOperations(writer.mutate, read, now, held),
             ownerPrioritiesOperations(writer.mutate, read, now),
             priorityFactOperations(read, now),

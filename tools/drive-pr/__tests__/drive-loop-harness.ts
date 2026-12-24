@@ -23,6 +23,10 @@ import {
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 import { shellQuote } from "../../../plugin/shared/cli.ts";
 import { worktreePathKey } from "../../../packages/harness/src/skills/drive-pr/lib/state/actor.ts";
+import {
+  type Ledger,
+  parseLedger,
+} from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger.ts";
 import { driveDb } from "../../../packages/harness/src/skills/drive-pr/lib/state/db.ts";
 import { lockNameOfTreeKey } from "../../../packages/harness/src/skills/drive-pr/lib/state/store.ts";
 import { lockRow, putLock, readStateCommandInProcess } from "./state-rows.ts";
@@ -37,6 +41,17 @@ export const skipLongDriveFixture = skipsOnWindows(
   "fixture-throughput",
   "the multi-round or long-CI driver fixture exceeds 30 seconds on native Windows",
 );
+
+/** The last drive ledger the stand-in forge was sent. */
+export function lastLedger(dir: string): Ledger {
+  const bodies = readFileSync(join(dir, "posted.jsonl"), "utf8")
+    .split(/(?=\{"body":)/)
+    .filter((post) => post.includes("drive-pr-ledger-data"))
+    .map((post) => (JSON.parse(post) as { body: string }).body);
+  const parsed = parseLedger(bodies.at(-1) ?? "");
+  if (parsed?.kind !== "ledger") throw new Error("no ledger was posted");
+  return parsed.ledger;
+}
 
 /**
  * Wait for actual pass readiness; the budget includes fixture startup, which
