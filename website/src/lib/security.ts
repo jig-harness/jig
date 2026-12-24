@@ -24,8 +24,8 @@ export const FOLLOWED: readonly Followed[] = [
     title: "Code goes to your model provider and to GitHub",
     session:
       "Your agent sends the code it reads to the model provider you chose. It pushes branches to GitHub with your account.",
-    hub: "Code goes to the same two places, and setup scripts can reach package registries. When you open a change, the hub passes it from GitHub to your browser.",
-    gap: "We found no code that sends yours to Jig's maker or stores it on the hub. Nobody has confirmed this with a network test.",
+    hub: "The same, and setup scripts reach package registries. The hub passes a change you open to your browser.",
+    gap: "We found nothing that sends your code to Jig's maker or the hub, but a bug report or an agent's question can quote it. No network test confirms this.",
   },
   {
     id: "credentials",
@@ -67,12 +67,12 @@ export const HOSTILE: readonly Step[] = [
   {
     id: "hand-over",
     title: "It hands over a harmful change",
-    text: "The publisher opens a draft, or updates the pull request being repaired. Only protected files, such as workflows, wait for a person, and your team can switch that off. Your checks may run the rest unread.",
+    text: "The publisher opens a draft, or updates the pull request being repaired. Only protected files, such as workflows, wait for a person, and your team can switch that off. Your checks may run the rest unread, with any secrets they hold.",
   },
   {
     id: "merge",
     title: "A person decides about the merge",
-    text: "The hub merges nothing unless a person asks for it. If the review, the checks and that person all miss the harm, it reaches your main branch.",
+    text: "The hub merges nothing unless a person asks for it. If your team allows Merge when ready, one request also covers what agents push in the next seven days. Harm that everyone misses reaches your main branch.",
   },
 ];
 
@@ -213,6 +213,11 @@ export const POINTS: readonly Point[] = [
 export const SECURITY_EVIDENCE = {
   follow: [
     {
+      says: "A bug report to Jig's maker waits for a person",
+      file: "plugin/skills/jig/SKILL.md",
+      holds: "a person confirms every report before it is filed",
+    },
+    {
       says: "A session runs with the person's own credentials",
       file: "SECURITY.md",
       holds: "Jig's skills run scripts on your machine, as you.",
@@ -345,6 +350,16 @@ export const SECURITY_EVIDENCE = {
       file: "docs/architecture/hub.md",
       holds:
         "Dashboard merges are off by default and require a viewer with `work.merge`",
+    },
+    {
+      says: "Merge when ready also covers later repairs, for seven days",
+      file: HUB_GUIDE,
+      holds: "seven days and follows repair pushes the Hub can prove",
+    },
+    {
+      says: "Checks can run scripts from an unread change",
+      file: HUB_GUIDE,
+      holds: "List any scripts or action helpers that branch-push",
     },
   ],
   review: [
