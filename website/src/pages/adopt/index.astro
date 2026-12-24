@@ -1,172 +1,138 @@
 ---
-import SideIndex from "../../components/SideIndex.astro";
-import SkillCommand from "../../components/SkillCommand.astro";
-import Base from "../../layouts/Base.astro";
-import { md } from "../../lib/markdown.ts";
-import { START_SECTIONS } from "../../lib/plugin-guide.ts";
-import { REPO_URL } from "../../lib/routes.ts";
-import { read } from "../../lib/site.ts";
-import { sections } from "../../lib/source.ts";
-import { headingId } from "../../lib/view.ts";
-
-const FROM = "plugin/README.md";
-const parts = sections(read(FROM));
-const take = (title: string) => parts.find((p) => p.title === title)?.body ?? "";
-const demote = (body: string) => body.replace(/^### /gm, "#### ");
-const [agentSource, ...stationSources] = START_SECTIONS;
-const agentHtml = await md(take(agentSource), FROM);
-// The stations from nothing installed to a first audit, each a section of
-// the plugin's README; the last, the audit itself, is this page's own.
-const TITLES: Record<string, string> = {
-  Requirements: "What you need",
-  "Install the plugin": "Install once per machine user",
-  "Use a skill": "Use a skill",
-  "Configure a repository": "Configure the repository",
-};
-const stations = await Promise.all(
-  stationSources.map(async (source, i) => ({
-    source,
-    title: TITLES[source] ?? source,
-    id: `st-${i + 1}`,
-    html: await md(demote(take(source)), FROM),
-  })),
-);
-const auditStation = `st-${stations.length + 1}`;
+// The visitor's page: install Jig, run the audit, what comes back, what to do
+// next. Everything longer is in the plugin guide and the two adoption guides.
+import AuditMap from "../../components/adopt/AuditMap.astro";
+import AuditReport from "../../components/adopt/AuditReport.astro";
+import InstallPanel from "../../components/adopt/InstallPanel.astro";
+import FormerAnchors from "../../components/FormerAnchors.astro";
+import Relay from "../../layouts/Relay.astro";
 ---
 
-<Base title="Get started with Jig" description="Hand the setup to your agent, or do it yourself: from nothing installed to your first audit, then the guide for your repository.">
-  <section class="page wrap with-side">
-    <SideIndex
-      title="Getting started"
-      items={[
-        { label: "Hand it to your agent", href: `#${headingId(agentSource)}` },
-        ...stations.map((s, i) => ({ label: s.title, href: `#${s.id}`, num: String(i + 1) })),
-        { label: "Run your first audit", href: `#${auditStation}`, num: String(stations.length + 1) },
-        { label: "Then follow your guide", href: "#guides" },
-      ]}
-    />
-    <article class="main">
-      <span class="eyebrow">Adopt Jig · getting started</span>
-      <h1 class="display">From nothing installed to your first audit.</h1>
-      <p class="lede-p">
-        To adopt Jig, install the jig plugin once per machine user, run its audit on your repository, then follow the
-        guide for an existing repository or a new project, one module at a time. The audit writes one file, its record
-        <code>.config/jig-audit.yaml</code>; nothing else in your repository changes until you choose what to adopt.
-      </p>
-
-      <section class="agent" id={headingId(agentSource)}>
-        <span class="eyebrow">The quick way</span>
-        <h2>Hand it to your agent</h2>
-        <div class="prose" set:html={agentHtml} />
-      </section>
-
-      <h2 class="yourself">Or do it yourself</h2>
-      {
-        stations.map((s, i) => (
-          <section class="station" id={s.id}>
-            <span class="anchor" id={headingId(s.source)} />
-            <h3><span class="num">{i + 1}</span>{" "}{s.title}</h3>
-            <div class="prose" set:html={s.html} />
-          </section>
-        ))
-      }
-      <section class="station" id={auditStation}>
-        <h3><span class="num">{stations.length + 1}</span>{" "}Run your first audit</h3>
-        <p>In the repository, start a session and run:</p>
-        <SkillCommand name="audit" />
-        <p>On a first audit it asks which profile you aim for. What you will see is one self-contained HTML sheet: where you stand against each module, and what to do first.</p>
-      </section>
-
-      <section class="guides" id="guides">
-        <h2>Then follow your guide</h2>
-        <p>The sheet ranks what to adopt first. The guide for your kind of repository says how far to take it.</p>
-        <div class="cards">
-          <a class="card" href="/adopt/existing/">
-            <span class="card-name">Existing repository →</span>
-            <span>Choose a profile, then climb one rung at a time, in the order the audit ranks.</span>
-          </a>
-          <a class="card" href="/adopt/greenfield/">
-            <span class="card-name">New project →</span>
-            <span>Run the kickoff, each phase handing over to the module that governs it.</span>
-          </a>
-        </div>
-      </section>
-      <p class="source"><a class="out" href={`${REPO_URL}/blob/main/${FROM}`}>Source: {FROM}</a> · <a href="/adopt/plugin/">The rest of the plugin guide</a> · <a href="/adopt/configuration/">Every configuration field</a></p>
-    </article>
+<Relay
+  title="Install Jig"
+  description="Install Jig in Claude Code or Codex, run the audit on your repository, and see what to do with the result."
+>
+  <section class="opening">
+    <div class="wrap two">
+      <div class="text">
+        <h1 class="display">Install Jig and audit your <em>repository</em></h1>
+        <p class="lede">
+          Jig is a plugin for Claude Code and Codex. Its audit shows how your repository works today and what would help
+          your agents most. You decide what changes.
+        </p>
+        <p class="needs" id="requirements">
+          You need Bun, git and the GitHub CLI, signed in. <a href="/adopt/plugin/#requirements">Check the versions</a>
+        </p>
+      </div>
+      <InstallPanel />
+    </div>
   </section>
-</Base>
+
+  <section class="band wrap" id="audit">
+    <FormerAnchors ids={["st-1", "st-2", "st-3", "st-4", "st-5"]} />
+    <div class="head-row">
+      <h2 class="display">What happens during an audit</h2>
+      <p class="lede">Your agent reads and scores the repository. You decide which changes it makes.</p>
+    </div>
+    <AuditMap />
+  </section>
+
+  <section class="band wrap" id="report">
+    <h2 class="display">What the report tells you</h2>
+    <AuditReport />
+  </section>
+
+  <section class="band wrap" id="guides">
+    <FormerAnchors ids={["ways", "configure-a-repository"]} />
+    <h2 class="display">What to do next</h2>
+    <div class="next">
+      <div class="panel">
+        <h3>In an existing repository</h3>
+        <p>
+          Start with the first recommendation in the report and leave the rest for later. When that change is merged and
+          the team is used to it, take the next one. The guide helps you choose how far to go.
+        </p>
+        <a class="btn" href="/adopt/existing/">Read the guide</a>
+      </div>
+      <div class="panel">
+        <h3>In a new project</h3>
+        <p>
+          There is little to audit yet. Go through the kickoff first: it takes you from an idea to requirements, a
+          repository with working checks, and issues that are ready to build.
+        </p>
+        <a class="btn outline" href="/adopt/greenfield/">Read the kickoff guide</a>
+      </div>
+    </div>
+    <p class="more">
+      <a class="go" href="/adopt/configuration/">Configure a repository</a>
+      <a class="go" href="/adopt/plugin/">Update or remove Jig</a>
+      <a class="go" href="/adopt/plugin/#troubleshooting">Solve a problem</a>
+      <a class="go" href="/features/">See what Jig includes</a>
+    </p>
+  </section>
+</Relay>
 
 <style>
-  h1 {
-    font-size: clamp(30px, 3.2vw, 46px);
-    margin: 12px 0 16px;
+  .opening {
+    border-bottom: 1px solid var(--line);
+    background: radial-gradient(ellipse at 75% 46%, color-mix(in srgb, var(--raised) 85%, transparent), transparent 63%);
   }
-  .lede-p {
-    margin: 0;
-    max-width: 70ch;
-    font-size: 18px;
-  }
-  .anchor {
-    display: block;
-  }
-  .agent {
-    margin-top: 28px;
-    padding: 18px 20px;
-    background: var(--accent-soft);
-    border-radius: var(--r-card);
-  }
-  .agent h2,
-  .yourself,
-  .guides h2 {
-    font-family: var(--serif);
-    font-weight: 500;
-    font-size: 26px;
-    margin: 4px 0 12px;
-  }
-  .yourself {
-    margin-top: 40px;
-  }
-  .station {
-    border-top: 1px solid var(--line);
-    padding-top: 14px;
-    margin-top: 28px;
-  }
-  .station h3 {
-    font-family: var(--serif);
-    font-weight: 500;
-    font-size: 22px;
-    margin: 0 0 12px;
-    display: flex;
-    gap: 12px;
-    align-items: baseline;
-  }
-  .station > p {
-    max-width: 70ch;
-  }
-  .guides {
-    margin-top: 44px;
-  }
-  .cards {
+  .two {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-    gap: 12px;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr);
+    gap: clamp(32px, 5vw, 76px);
+    align-items: center;
+    padding-block: clamp(44px, 5.4vw, 82px);
   }
-  .card {
+  .two > :global(*) {
+    min-width: 0;
+  }
+  h1.display {
+    margin: 0 0 22px;
+    font-size: clamp(42px, 5vw, 72px);
+  }
+  .needs {
+    margin: 22px 0 0;
+    color: var(--muted);
+  }
+  .next {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+    gap: 20px;
+    margin-top: 30px;
+  }
+  .next .panel {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 16px;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-card);
-    background: var(--card);
-    color: var(--ink);
-    text-decoration: none;
+    align-items: flex-start;
+    padding: clamp(22px, 2.6vw, 36px);
   }
-  .card:hover {
-    border-color: var(--accent);
+  .next h3 {
+    margin: 0 0 10px;
+    font-size: 26px;
+    letter-spacing: -0.035em;
   }
-  .card-name {
-    font-weight: 600;
-    font-size: 17px;
+  .next p {
+    max-width: 56ch;
+    margin: 0 0 22px;
+    color: var(--muted);
+    line-height: 1.6;
+  }
+  .next .btn {
+    margin-top: auto;
+  }
+  .more {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 32px;
+    margin: 30px 0 0;
+  }
+  #report > h2 {
+    margin-bottom: 34px;
+  }
+  @media (max-width: 860px) {
+    .two {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>

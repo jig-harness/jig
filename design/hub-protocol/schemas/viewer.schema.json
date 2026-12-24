@@ -4074,6 +4074,36 @@
             }
           ]
         },
+        "failedChecks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true
+        },
+        "unread": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "comparison",
+              "pull",
+              "checks",
+              "policy",
+              "threads",
+              "reviews",
+              "mergeability",
+              "branch-rules"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
         "comparison": {
           "type": "object",
           "required": ["baseSha", "files", "checks"],

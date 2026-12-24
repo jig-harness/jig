@@ -4,6 +4,8 @@
 // the feed is read. Replaying a decision writes the same entry again.
 import { sql } from "drizzle-orm/sql";
 import { READINESS_ATTEMPT } from "./readiness-attempt.ts";
+import { REPO_PROVIDER_POLICY } from "./repo-provider-policy.ts";
+import { REPAIR_PLACE_WAIT } from "./round-waits.ts";
 import { ATTEMPT_CONTACT } from "./attempt-contact.ts";
 import type { Queries } from "./connection.ts";
 import { kindOf } from "./measurement/model.ts";
@@ -19,6 +21,10 @@ export interface FeedChange {
   /** Pull requests whose row changed only in what a review moves, or in how long
    * something on it holds. Such changes are sent together. */
   readonly waiting?: readonly string[];
+  /** Repository scope entries in the old or the new grant of a host. */
+  readonly hostGrantScopes?: readonly string[];
+  /** Repository scope entries whose observed dispatch policy changed. */
+  readonly providerPolicyScopes?: readonly string[];
   /** Work whose review measurements alone changed. */
   readonly rounds?: readonly string[];
   /** Work whose order, offer or attempt changed. */
@@ -206,12 +212,25 @@ function optionalFeedItems(
   };
 }
 
+function hostRepositoryScopes(row: StoredCells | null): readonly string[] {
+  if (
+    typeof row?.incarnation !== "string" ||
+    typeof row.scope_body !== "string"
+  )
+    return [];
+  const body = parseStoredJson(row.scope_body) as
+    | { scope?: string[] }
+    | undefined;
+  return body?.scope?.filter((entry) => entry.startsWith("repository:")) ?? [];
+}
+
 export function feedChangeOf(
   writes: readonly RowWrite[],
 ): FeedChange | undefined {
   const items = new Set<string>();
   const waiting = new Set<string>();
   const rounds = new Set<string>();
+  const providerPolicyScopes = new Set<string>();
   const work = new Set<string>();
   const targets = new Set<string>();
   const left = new Map<string, string>();
@@ -255,11 +274,14 @@ export function feedChangeOf(
   /** A pull request that was handed over links two items as well. A read
    * that failed or came back decides whether the present round is known. */
   function event(row: StoredCells) {
+    if (row.family === REPO_PROVIDER_POLICY)
+      providerPolicyScopes.add(`repository:${row.entity}`);
     if (row.family === ATTEMPT_CONTACT) attempt(String(row.entity));
     if (
       row.family === "pull-takeover" ||
       row.family === "pull-settlement" ||
-      row.family === "mergeability-attempt"
+      row.family === "mergeability-attempt" ||
+      row.family === REPAIR_PLACE_WAIT
     )
       touch(row.p, row.entity);
     if (row.family === READINESS_ATTEMPT) add(waiting, row.p, row.entity);
@@ -347,7 +369,19 @@ export function feedChangeOf(
     }
   }
   if (!writes.length) return undefined;
+  const hostGrantScopes = new Set(
+    writes
+      .filter(({ table }) => table === "access_revision")
+      .flatMap(({ before, after }) => [
+        ...hostRepositoryScopes(before),
+        ...hostRepositoryScopes(after),
+      ]),
+  );
   return {
+    ...(hostGrantScopes.size ? { hostGrantScopes: [...hostGrantScopes] } : {}),
+    ...(providerPolicyScopes.size
+      ? { providerPolicyScopes: [...providerPolicyScopes] }
+      : {}),
     ...issueReadFlags(writes),
     items: [...items],
     ...optionalFeedItems(waiting, rounds),

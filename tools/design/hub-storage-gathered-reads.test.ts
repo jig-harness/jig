@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
@@ -8,7 +8,12 @@ import {
   type SourceTarget,
 } from "../../packages/hub/src/storage/index.ts";
 import { recoveryRows } from "../../packages/hub/src/storage/row-changes.ts";
-import { accepted, fixture } from "./hub-storage-fixture.ts";
+import {
+  accepted,
+  fixture,
+  databaseAt,
+  onPostgres,
+} from "./hub-storage-fixture.ts";
 import { open, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 import {
   delivery,
@@ -104,7 +109,7 @@ test("the writes of one pass in one partition are one decision, which replay res
   );
   if (!next.ok) assert.fail(next.code);
   using recovered = next.value;
-  using restored = new Database(databasePath, {
+  using restored = databaseAt(databasePath, {
     readonly: true,
     safeIntegers: false,
   });
@@ -228,35 +233,38 @@ test("a write that changes nothing answers so beside one that changes", async ()
   expect(sequence(hub)).toBe(before + 1);
 });
 
-test("the capture check counts the changes a rolled-back savepoint undid", () => {
-  using f = fixture();
-  // The Hub's writer reads integers as BigInt, as the check expects.
-  using db = new Database(f.config.databasePath, { safeIntegers: true });
-  const capture = recoveryRows(db).capture();
-  const total = () =>
-    db.query<{ n: bigint }, []>("SELECT total_changes() AS n").get()?.n ?? 0n;
-  const insert = (number: number) =>
-    db.run(
-      `INSERT INTO source_item (p,item,source_kind,source_state,repo,pr_number,
+test.skipIf(onPostgres)(
+  "the capture check counts the changes a rolled-back savepoint undid",
+  () => {
+    using f = fixture();
+    // The Hub's writer reads integers as BigInt, as the check expects.
+    using db = databaseAt(f.config.databasePath, { safeIntegers: true });
+    const capture = recoveryRows(db).capture();
+    const total = () =>
+      db.query<{ n: bigint }, []>("SELECT total_changes() AS n").get()?.n ?? 0n;
+    const insert = (number: number) =>
+      db.run(
+        `INSERT INTO source_item (p,item,source_kind,source_state,repo,pr_number,
       family_revision,evidence_rev,presence,author)
       VALUES (?,?,'pull','open','repository',?,'{}',1,'{}','robot')`,
-      [pull.partition, `["pull",${number}]`, number],
-    );
-  db.run("BEGIN IMMEDIATE");
-  try {
-    const changes = capture(pull.partition);
-    const before = total();
-    db.run("SAVEPOINT undone");
-    insert(1);
-    db.run("ROLLBACK TO undone");
-    db.run("RELEASE undone");
-    const discarded = total() - before;
-    insert(2);
-    expect(() => changes()).toThrow();
-    const kept = JSON.parse(new TextDecoder().decode(changes(discarded)));
-    expect(kept).toHaveLength(1);
-    expect(JSON.parse(kept[0].after_row)).toContain('["pull",2]');
-  } finally {
-    db.run("ROLLBACK");
-  }
-});
+        [pull.partition, `["pull",${number}]`, number],
+      );
+    db.run("BEGIN IMMEDIATE");
+    try {
+      const changes = capture(pull.partition);
+      const before = total();
+      db.run("SAVEPOINT undone");
+      insert(1);
+      db.run("ROLLBACK TO undone");
+      db.run("RELEASE undone");
+      const discarded = total() - before;
+      insert(2);
+      expect(() => changes()).toThrow();
+      const kept = JSON.parse(new TextDecoder().decode(changes(discarded)));
+      expect(kept).toHaveLength(1);
+      expect(JSON.parse(kept[0].after_row)).toContain('["pull",2]');
+    } finally {
+      db.run("ROLLBACK");
+    }
+  },
+);

@@ -215,6 +215,38 @@ test("the runtime gives program its new file without re-running other legs", asy
   });
 });
 
+test("a file that cannot be read stops only the shard that would run it", async () => {
+  await withFixture((root) => {
+    writeFileSync(join(root, NEW_FILE), "const broken = ;");
+    for (const name of ["first-run", "hub-postgres"])
+      expectSpawnExit(runFixture(root, name), 0);
+    const program = runFixture(root, "program");
+    expectSpawnExit(program, 1);
+    expect(program.stderr).toContain(NEW_FILE);
+    writeCases(root, NEW_FILE, [NEW_CASE]);
+    // Both match a rule for unnamed files, but other shards name them.
+    for (const file of ["first-run.test.ts", "hub-postgres-store.test.ts"])
+      writeFileSync(join(root, "tools/packages", file), "const broken = ;");
+    for (const name of ["program", "hub-postgres"])
+      expectSpawnExit(runFixture(root, name), 0);
+  });
+}, 30_000);
+
+test("a failed fixture run asks no container for its log", async () => {
+  await withFixture((root) => {
+    const docker = join(root, "docker");
+    writeFileSync(docker, "#!/bin/sh\ntouch docker-called\n");
+    chmodSync(docker, 0o755);
+    const failed = runFixture(root, "first-run", {
+      GITHUB_ACTIONS: "true",
+      PATH: `${root}:${process.env.PATH ?? ""}`,
+      PROBE_FAIL: NEW_CASE,
+    });
+    expectSpawnExit(failed, 1);
+    expect(existsSync(join(root, "docker-called"))).toBe(false);
+  });
+}, 15_000);
+
 test("the package runner clears a failed unit its suite left behind", async () => {
   await withFixture((root) => {
     const shard = PACKAGE_SHARDS.find(

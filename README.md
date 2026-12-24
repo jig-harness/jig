@@ -2,18 +2,40 @@
 
 # Jig Harness
 
-Jig is the rules a repository's AI coding agents follow, the step-by-step
-procedures they run and the checks their work must pass. As a
-[harness](GLOSSARY.md), it carries each change from pickup to merge. What one session learns, the next one keeps.
+**From issue to merge.**
 
-**A jig for AI coding agents: modular delivery practices, shared skills and gates, and an auditor that scores your repository.**
+Jig is a plugin for Claude Code and Codex. With it, your coding agent can take
+an issue to a pull request that is ready to merge. It brings your team's rules,
+tests and review to every change. The agent fixes what fails, or stops and asks
+you a question. You decide when to merge.
+
+Jig consists of the rules the agents follow, the step-by-step procedures they
+run and the checks their work must pass. Together they are a
+[harness](GLOSSARY.md): it carries each change from pickup to merge and keeps
+what a session learned for the next one.
 
 Jig Harness, Jig for short, takes its name from the workshop: a jig holds
 the work and guides the tool so every cut comes out the same. Jig does that
 for agents with checks every change must pass,
 called [gates](GLOSSARY.md#quality-gate), and instructions an agent loads for one job,
-called [skills](GLOSSARY.md). Every practice is a tool-independent rule
-first, mapped to your tools second. You adopt it one module at a time.
+called [skills](GLOSSARY.md). Each practice is written as a rule that names no
+tool, with a mapping to the tools you use. You adopt it one module at a time.
+
+## How a team runs it
+
+A team starts its agents by hand, or lets a server hand out the work.
+
+- **In your session.** You start an agent on your own machine. It follows the
+  rules your team keeps in the repository, so every colleague's agent works the
+  same way. It builds the change and works through review. No server runs.
+- **With a hub.** A server your team runs hands out the work, on one
+  [machine](GLOSSARY.md#machine) or many. It starts work by itself and asks
+  you when a change needs a decision.
+
+The [hub](GLOSSARY.md#hub) runs Jig's own development and has no public
+release. The [version you can install](CHANGELOG.md) runs Jig in your session.
+Where a hub runs, and how it hears of a change, are
+[settings of the hub](FACTORY.md#with-a-hub).
 
 ## Jig as a software factory
 
@@ -23,26 +45,7 @@ out. Jig's factory is one line, and agents run most of its stations. An
 agent takes a work item from the issue tracker, builds it and opens a pull
 request. The review rounds then run with nobody watching, and a bounded
 repair round settles a red build or a conflict with the base. A person
-merges. A follow-up then settles what the merge leaves open.
-
-Jig comes in two steps. In the first, Jig runs in your session: on a
-repository no hub manages, you start the skills yourself, and no server
-runs. In the second, Jig runs with a [hub](GLOSSARY.md#hub), a server your
-team runs. It starts the work by itself, on one
-[machine](GLOSSARY.md#machine) or many. It restarts a review that stopped on
-something a machine can settle. It tells a person about each stop only a
-person can settle.
-
-Two settings shape the second step, and neither is a level above the other.
-One is where the hub runs: on your machine or on your server. The other is
-how it hears of a change for each source: at once through
-[webhooks](GLOSSARY.md), or by looking on a schedule. A private hub can take
-webhooks too.
-
-The published release is v0.442.6, from the line before the new hub. Its
-skills run in your session, a timer program runs them on one machine, and
-its optional service does not schedule work. The hub on `main` that schedules
-work has no public release.
+merges by default. A follow-up then settles what the merge leaves open.
 
 The line stands on agent [scaffolding](GLOSSARY.md), and building it is most
 of what Jig provides:
@@ -66,18 +69,18 @@ Every term of art in this repository has a plain definition in
 
 ## Ways to use this repo
 
-1. **Greenfield template** — starting a new project: follow
+1. **Start a new project.** Follow
    [adoption/greenfield.md](adoption/greenfield.md), which combines a structured
    kickoff methodology ([seeds/project-kickoff/](seeds/project-kickoff/)) with
    day-one module adoption.
-2. **Brownfield upgrade** — improving an existing project: start with an
+2. **Improve an existing repository.** Start with an
    **audit** ([`/jig:audit`](plugin/skills/audit/README.md)) that scores the repository against the module
    map and produces a prioritized, actionable report, then adopt modules one
    maturity level at a time ([adoption/brownfield.md](adoption/brownfield.md)).
-3. **Reference** — cherry-pick a single pattern (e.g., generated-artifact
-   freshness gates) from its module.
-4. **Shared tooling** — use Jig's agent skills in any repository without
-   copying them. Install the `jig` plugin once per machine user for Claude
+3. **Use a single pattern.** Copy one, such as the check that generated files
+   are up to date, from its module.
+4. **Use the skills.** They work in any repository without being copied into
+   it. Install the `jig` plugin once per machine user for Claude
    Code or Codex and commit only your repository's values. See
    [plugin/README.md](plugin/README.md).
 
@@ -94,7 +97,7 @@ Every term of art in this repository has a plain definition in
 | [GOVERNANCE.md](GOVERNANCE.md), [SECURITY.md](SECURITY.md), [TRADEMARK.md](TRADEMARK.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Who decides, how to report a vulnerability, what you may do with the name, how we treat each other |
 | [docs/](docs/README.md) | Jig's own documents: kinds, decision records, defaults |
 | [design/](design/README.md) | Designs of roadmap items, until they are built |
-| [principles/](principles/) | The seven design principles behind everything here |
+| [principles/](principles/) | The design principles behind everything here |
 | [modules/](modules/) | The practice modules, each independently adoptable |
 | [profiles/](profiles/) | Module compositions: Solo/Lite, Team/Standard, Regulated/Strict |
 | [adoption/](adoption/) | Greenfield and brownfield adoption paths |

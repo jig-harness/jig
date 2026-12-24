@@ -20,6 +20,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import { followupOfAttempt } from "./followup.ts";
+import { recordSpend, type SpendCaps } from "./launch-spend.ts";
 import { foldWorkResult, type WorkResult } from "./measurement/report.ts";
 import { endHeldWishes, endWishesAtNewGate } from "./merge-wish-rows.ts";
 import { holdForAnswer, questionRefusal, storedQuestion } from "./questions.ts";
@@ -307,7 +308,11 @@ function priorResult(
   return undefined;
 }
 
-export function resultOperations(mutate: RecoveryMutation, now: () => number) {
+export function resultOperations(
+  mutate: RecoveryMutation,
+  now: () => number,
+  spendCaps: SpendCaps = new Map(),
+) {
   return {
     /**
      * Record what a host reports of its attempt. The host may have restarted,
@@ -366,6 +371,7 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
             result,
             receivedAtMs: nowMs,
           });
+          recordSpend(tx, spendCaps, result);
           if (
             open &&
             result.resultKind === "proposal" &&

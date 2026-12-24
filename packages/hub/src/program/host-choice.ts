@@ -9,7 +9,7 @@ import type { AllowedProviders, TestPostgres } from "@jig/protocol/contract";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import type { HostStage } from "../storage/host-stages.ts";
 import type { DeclineReason } from "../storage/offer-declines.ts";
-import type { HostLoad } from "../storage/host-load.ts";
+import { type HostLoad, recentHostFeed } from "../storage/host-load.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import {
   grantedHosts,
@@ -18,8 +18,6 @@ import {
   OFFER_MS,
 } from "./issue-offers.ts";
 
-/** A host asks for its feed at least every 30 s while it runs. */
-const PRESENT_MS = 120_000;
 /** Two normal feed polls, including time to read the issue and claim. */
 const SHARED_OFFER_MS = 60_000;
 
@@ -102,8 +100,17 @@ export function hostChoice(storage: Storage, nowMs: number) {
   };
   const servingRepo = (repo: string) =>
     hosts.filter(({ scope }) => scope.repositories.includes(repo));
-  const present = ({ hostId }: StoredEnrollment) =>
-    !several || (storage.feedAskedAt(hostId) ?? -Infinity) > nowMs - PRESENT_MS;
+  const present = ({ hostId }: StoredEnrollment, takenOver = false) =>
+    (!several && !takenOver) ||
+    recentHostFeed(storage.feedAskedAt(hostId), nowMs);
+
+  const connectedFor = (
+    host: StoredEnrollment,
+    takenOver: boolean,
+    stage: HostStage,
+  ) =>
+    loadOf(host.hostId).ready &&
+    present(host, takenOver && (stage === "repair" || stage === "review"));
 
   /** Apply repository requirements before ranking the hosts with free slots. */
   function capableHosts(
@@ -151,14 +158,14 @@ export function hostChoice(storage: Storage, nowMs: number) {
     if (!hosts.length) return { why: "no-host" };
     const serving = servingRepo(repo);
     if (!serving.length) return { why: "outside-scope" };
-    const connected = serving.filter(
-      (host) => loadOf(host.hostId).ready && present(host),
+    const connected = serving.filter((host) =>
+      connectedFor(host, takenOver, stage),
     );
     if (!connected.length) return { why: "grant-unavailable" };
     const answers = workId !== undefined && storage.hasAnswers(workId);
     const ready = connected.filter(
-      ({ hostId }) =>
-        (!takenOver || storage.takesOverPulls(hostId)) &&
+      ({ hostId, grantRevision }) =>
+        (!takenOver || storage.takesOverPulls(hostId, grantRevision)) &&
         (!answers || storage.carriesQuestions(hostId)),
     );
     if (!ready.length) return { why: "hosts-outdated" };

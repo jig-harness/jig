@@ -72,6 +72,15 @@ export {
   type LinearReader,
   type LinearReaderOptions,
 } from "./linear-reader.ts";
+export {
+  confirmedIds,
+  type LabelledRepositories,
+  mappedRepositories,
+  type RouteRefusal,
+  routeIssue,
+  routeRefusalText,
+  type TeamRepositories,
+} from "./team-repositories.ts";
 export { issueTarget, parseTarget } from "./targets.ts";
 export {
   createSourceRefresher,
