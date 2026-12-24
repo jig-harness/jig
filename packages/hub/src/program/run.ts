@@ -455,6 +455,8 @@ async function serve(
   };
   // Ends the held polls before the listeners wait for their requests.
   using _feed = feed;
+  // Begins once the feed is sure to end with the Hub.
+  void feed.warmUp();
   const takeOver = createTakeOver({
     storage: authority,
     clock,
