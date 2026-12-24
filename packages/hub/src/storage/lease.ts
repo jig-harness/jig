@@ -175,6 +175,9 @@ function markLeaseReleased(
     reason === "runner-tool-unavailable"
   )
     returnRunnerBudget(tx, workId, attempt, nowMs);
+  // A launch the account had no budget for never ran.
+  if (reason === "runner-budget-exhausted")
+    returnPickupBudget(tx, workId, attempt, reason);
   if (reason === "source-ineligible" && !hasLaunchEffect(tx, workId, attempt))
     recordSourceIneligible(tx, workId, attempt, leaseId, nowMs);
   if (

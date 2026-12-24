@@ -21,6 +21,7 @@ import { HubFixtureError } from "./hub-server-data.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import { within } from "./hub-server-inbox.ts";
 import { disposableDatabase } from "./postgres-test-database.ts";
+import { documentedGrants } from "./recovery-log/documented-grants.ts";
 
 const root = join(import.meta.dirname, "../..");
 const loopback = { hostname: "127.0.0.1", port: 0 };
@@ -48,11 +49,7 @@ export async function provisionAnchor(address: string) {
     const { owner } = database;
     for (const file of SQL_FILES)
       await owner.unsafe(await Bun.file(join(root, file)).text()).simple();
-    const readme = await Bun.file(join(root, "packages/hub/README.md")).text();
-    const grants = readme.match(/```sql\n([\s\S]*?)\n```/)?.[1];
-    if (!grants)
-      throw new HubFixtureError("Missing documented PostgreSQL grants");
-    await owner.unsafe(grants).simple();
+    await owner.unsafe(await documentedGrants()).simple();
     await owner`INSERT INTO public.coordinator VALUES ('hub', 1, 0)`;
     for (const partition of ["directory", "work"])
       await owner`INSERT INTO public.anchor_head VALUES ('hub', ${partition}, 0, ${EMPTY_RECOVERY_CHECKPOINT.digest})`;

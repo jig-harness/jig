@@ -304,3 +304,48 @@ test("a projected crossing is presented as an estimate until it is observed", as
     view.fleet.dispose();
   }
 });
+
+test("an OpenCode Go account names its monthly window and when each resets", async () => {
+  const go: AccountBudget = {
+    name: "Go",
+    provider: "opencode",
+    shared: true,
+    readAtMs: NOW - 60_000,
+    limitUntilMs: null,
+    windows: [
+      {
+        name: "weekly",
+        usedPercent: 40,
+        reservePercent: 30,
+        resetsAtMs: NOW + 50 * 3_600_000,
+        durationMs: 7 * 86_400_000,
+      },
+      {
+        name: "monthly",
+        usedPercent: 12,
+        reservePercent: null,
+        resetsAtMs: NOW + 400 * 3_600_000,
+      },
+    ],
+  };
+  const view = setup({ fleetScope: "all", health: { accounts: [go] } });
+  try {
+    await view.settled();
+    const detail = view.fleet.root.querySelector<HTMLDetailsElement>(
+      "details.account-budget",
+    );
+    if (!detail) throw new Error("account has no disclosure");
+    detail.open = true;
+    const windows = [...detail.querySelectorAll(".budget-window")].map(
+      (window) => window.textContent ?? "",
+    );
+    expect(windows).toHaveLength(2);
+    expect(windows[0]).toContain("Weekly limit");
+    expect(windows[1]).toContain("Monthly limit");
+    expect(windows[1]).toContain("88% left");
+    expect(windows[1]).toContain("Resets");
+    expect(windows[1]).not.toContain("Short limit");
+  } finally {
+    view.fleet.dispose();
+  }
+});

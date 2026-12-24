@@ -21,6 +21,8 @@ export type LogFieldSpec =
   | "finite"
   /** A bounded identifier token that carries no secret shape and no prose. */
   | "identifier"
+  /** A pull's work ID, which can be longer than a general identifier. */
+  | "pull-id"
   /** One of the event's closed code set. */
   | { readonly codes: readonly string[] }
   /** One of the event's closed label domain. */
@@ -65,6 +67,7 @@ const EVENT = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/;
 const TRACE_ID = /^[0-9a-f]{32}$/;
 const SPAN_ID = /^[0-9a-f]{16}$/;
 const FIELD_NAME = /^[a-z][A-Za-z0-9]{0,39}$/;
+const PULL_ID = /^pull:[A-Za-z0-9._-]+:[A-Za-z0-9._-]+:[1-9][0-9]{0,14}$/;
 
 /**
  * Names that say a field holds a secret, free text or private location. Matched
@@ -142,6 +145,13 @@ function allowedValue(
   spec: LogFieldSpec,
   value: unknown,
 ): LogField | undefined {
+  if (spec === "pull-id")
+    return typeof value === "string" &&
+      value.length <= 128 &&
+      PULL_ID.test(value) &&
+      scrub(value) === value
+      ? value
+      : undefined;
   if (typeof spec === "string") return scalarField(spec, value);
   return closedValue("codes" in spec ? spec.codes : spec.labels, value);
 }

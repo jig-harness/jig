@@ -177,10 +177,10 @@ export function linearRoute(
       "linear-team-unserved",
       `This host does not serve Linear team ${work.teamId}`,
     );
-  if (team.repository !== repo)
+  if (!team.repositories.includes(repo))
     return refuseRoute(
       "linear-team-mismatch",
-      `Linear team ${work.teamId} maps to ${team.repository}, not ${repo}`,
+      `Linear team ${work.teamId} maps to ${team.repositories.join(", ")}, not ${repo}`,
     );
   return { route: { work, org, team } };
 }

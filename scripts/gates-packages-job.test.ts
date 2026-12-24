@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -508,6 +509,217 @@ posixOnly("the PostgreSQL setup accepts an explicit host port", () => {
     "postgres://hub_owner@127.0.0.1:15432/jig_hub_test\n",
   );
 });
+
+// Docker Hub refuses a pull now and then (403 on its token endpoint).
+// The image is absent here unless STUB_CACHED is set, so the script pulls it
+// itself: at most three tries with a growing pause, each try bounded, and
+// nothing started unless one succeeds. A stubbed `sleep` records the pauses
+// instead of waiting them; the bound itself runs on the real clock.
+const PINNED = `18-alpine@sha256:${"a".repeat(64)}`;
+
+function runPullScript(
+  refusals: number,
+  extraEnv: Record<string, string> = {},
+  withoutTimeout = false,
+) {
+  const dir = mkdtempSync(join(tmpdir(), "jig-hub-postgres-pull-"));
+  try {
+    const bin = join(dir, "bin");
+    const calls = join(dir, "calls");
+    mkdirSync(bin);
+    writeFileSync(calls, "");
+    // A PATH with only the tools the script and its stubs need, and no
+    // timeout(1), as on a host without GNU coreutils.
+    const tools = join(dir, "tools");
+    mkdirSync(tools);
+    for (const tool of ["bash", "grep", "perl"]) {
+      const found = Bun.which(tool);
+      if (found) symlinkSync(found, join(tools, tool));
+    }
+    writeFileSync(
+      join(bin, "sleep"),
+      `#!/usr/bin/env bash\necho "sleep $*" >> "$STUB_CALLS"\n`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(bin, "docker"),
+      `#!/usr/bin/env bash
+echo "docker $*" >> "$STUB_CALLS"
+case "$1" in
+  inspect) exit 1 ;;
+  image)
+    [ "$2" = inspect ] && [ "$3" = 'postgres:${PINNED}' ] && [ -n "\${STUB_CACHED:-}" ] ;;
+  pull)
+    [ "$2" = 'postgres:${PINNED}' ] || exit 2
+    n=$(grep -c '^docker pull' "$STUB_CALLS")
+    if [ "$n" -le "$STUB_REFUSALS" ]; then
+      if [ "\${STUB_PULL_HANG:-}" = ignore-alarm ]; then trap '' ALRM; fi
+      if [ -n "\${STUB_PULL_HANG:-}" ]; then exec /bin/sleep 30; fi
+      echo 'Error response from daemon: Head: failed to fetch oauth token: 403 Forbidden' >&2
+      exit 1
+    fi
+    echo pulled ;;
+  run)
+    case "$*" in *' --pull=never postgres:${PINNED} '*) echo stub-id ;; *) exit 3 ;; esac ;;
+  port) echo '127.0.0.1:46127' ;;
+  *)
+    case "$*" in *pg_stat_replication*) echo 'sb|sync';; *) echo stub-id;; esac ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    const result = Bun.spawnSync(
+      ["bash", join(ROOT, "tools/packages/start-hub-postgres.sh")],
+      {
+        env: {
+          PATH: `${bin}:${withoutTimeout ? tools : process.env.PATH}`,
+          STUB_CALLS: calls,
+          STUB_REFUSALS: String(refusals),
+          HUB_POSTGRES_DEADLINE_SECONDS: "1",
+          HUB_POSTGRES_VERSION: PINNED,
+          ...extraEnv,
+        },
+        timeout: 60_000,
+      },
+    );
+    return {
+      exitCode: result.exitCode,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+      calls: readFileSync(calls, "utf8").trim().split("\n").filter(Boolean),
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const verbs = (calls: string[]) =>
+  calls
+    .filter((c) => !c.startsWith("docker image inspect"))
+    .map((c) => /^(docker \w+|sleep \S+)/.exec(c)?.[1] ?? c)
+    .filter((c) => /^(docker (pull|network|run)|sleep)/.test(c));
+
+posixOnly(
+  "the PostgreSQL setup pulls the pinned image again after a refused pull",
+  () => {
+    const result = runPullScript(2);
+    expectSpawnExit(result, 0, "start-hub-postgres.sh");
+    expect(result.stdout).toBe(
+      "postgres://hub_owner@127.0.0.1:46127/jig_hub_test\n",
+    );
+    // Growing pauses between the tries, all before anything starts, and the
+    // containers start with the pulled image and no pull of their own.
+    expect(verbs(result.calls)).toEqual([
+      "docker pull",
+      "sleep 10",
+      "docker pull",
+      "sleep 20",
+      "docker pull",
+      "docker network",
+      "docker run",
+      "docker run",
+    ]);
+    expect(result.stderr).toContain(`pull 1 of 3 of postgres:${PINNED}`);
+    expect(result.stderr).toContain("pull 1 of 3 exited 1");
+    expect(result.stderr).toContain("pull 2 of 3 exited 1");
+    expect(result.stderr).toContain("trying again in 10s");
+    expect(result.stderr).toContain("trying again in 20s");
+  },
+);
+
+posixOnly(
+  "the PostgreSQL setup fails closed after three refused pulls and starts nothing",
+  () => {
+    const result = runPullScript(3, { GITHUB_ACTIONS: "true" });
+    expectSpawnExit(result, 1, "start-hub-postgres.sh");
+    expect(result.stdout).toBe("");
+    expect(verbs(result.calls)).toEqual([
+      "docker pull",
+      "sleep 10",
+      "docker pull",
+      "sleep 20",
+      "docker pull",
+    ]);
+    expect(result.stderr).toContain(
+      `::error::could not pull postgres:${PINNED} after 3 tries`,
+    );
+    expect(result.stderr).toContain("403 Forbidden");
+  },
+);
+
+posixOnly(
+  "the PostgreSQL setup bounds each pull try",
+  () => {
+    const started = performance.now();
+    const result = runPullScript(3, {
+      STUB_PULL_HANG: "1",
+      HUB_POSTGRES_PULL_SECONDS: "1",
+    });
+    expectSpawnExit(result, 1, "start-hub-postgres.sh");
+    for (const n of [1, 2, 3])
+      expect(result.stderr).toMatch(
+        new RegExp(`pull ${n} of 3 exited (124|137) \\(timed out after 1s\\)`),
+      );
+    expect(verbs(result.calls).filter((c) => c === "docker pull")).toHaveLength(
+      3,
+    );
+    // Three bounded tries, not three 30-second hangs.
+    expect(performance.now() - started).toBeLessThan(20_000);
+  },
+  30_000,
+);
+
+// The Docker CLI ignores SIGALRM, so the fallback must stop the command with
+// the signals timeout(1) sends, not an alarm of the command's own.
+posixOnly(
+  "the PostgreSQL setup bounds each pull try without timeout(1)",
+  () => {
+    const started = performance.now();
+    const result = runPullScript(
+      3,
+      { STUB_PULL_HANG: "ignore-alarm", HUB_POSTGRES_PULL_SECONDS: "1" },
+      true,
+    );
+    expectSpawnExit(result, 1, "start-hub-postgres.sh");
+    for (const n of [1, 2, 3])
+      expect(result.stderr).toContain(
+        `pull ${n} of 3 exited 124 (timed out after 1s)`,
+      );
+    expect(performance.now() - started).toBeLessThan(20_000);
+  },
+  30_000,
+);
+
+posixOnly("the PostgreSQL setup does not pull an image it already has", () => {
+  const result = runPullScript(3, { STUB_CACHED: "1" });
+  expectSpawnExit(result, 0, "start-hub-postgres.sh");
+  expect(verbs(result.calls)).toEqual([
+    "docker network",
+    "docker run",
+    "docker run",
+  ]);
+});
+
+posixOnly(
+  "the PostgreSQL setup refuses another registry or an unbounded pull before calling Docker",
+  () => {
+    for (const env of [
+      { HUB_POSTGRES_VERSION: "evil.example:5000/postgres" },
+      { HUB_POSTGRES_VERSION: "18@sha256:short" },
+      { HUB_POSTGRES_PULL_SECONDS: "0" },
+      { HUB_POSTGRES_PULL_SECONDS: "1m" },
+      { HUB_POSTGRES_PULL_SECONDS: "301" },
+    ]) {
+      const result = runPullScript(0, env);
+      expectSpawnExit(
+        result,
+        1,
+        `start-hub-postgres.sh ${JSON.stringify(env)}`,
+      );
+      expect(result.calls).toEqual([]);
+    }
+  },
+);
 
 test("the recovery gate runs after a merge, with a server, time for its verdict and no way to pass unseen", () => {
   const { jobs } = load(

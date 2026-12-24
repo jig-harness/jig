@@ -12,10 +12,13 @@ import {
   type SourceHistory,
 } from "../core/source-bindings/extension.ts";
 import {
+  confirmedRepositories,
+  MAX_CONFIRMED_REPOSITORIES,
   type ModeRecord,
-  sameTargetRepository,
+  confirmsRepository,
   serializeModeRecord,
   type TrackerBinding,
+  withRepository,
 } from "../core/source-bindings/mode-record.ts";
 import {
   type SourceSubject,
@@ -103,6 +106,9 @@ export interface SourceBindingChange {
   readonly actor: string;
   /** The repository that a team's issues are worked in, when one is mapped. */
   readonly trackerBinding?: TrackerBinding | undefined;
+  /** A person confirms the repository of `trackerBinding` beside those that the
+   * team is bound for already. */
+  readonly addsRepository?: boolean | undefined;
 }
 
 /** The namespace a registry would hold the source for: a forge account or a
@@ -466,26 +472,37 @@ export function sourceBindingOperations(
   return {
     /** Bind a source here. The owner's first one records the owner with it. */
     bindSource(input: SourceBindingChange): Promise<Decision> {
-      const { subject, instanceId, actor, trackerBinding } = input;
+      const { subject, instanceId, actor, trackerBinding, addsRepository } =
+        input;
       return mutate("directory", [], (db) => {
         const owner = readOwner(db, ownerOf(subject));
         if (owner && !answersFor(owner.record, subject, epoch))
           return refuse("person-required");
         const latest = readBinding(db, subject);
-        // Work of the repository it was bound for may still be open.
-        if (isBound(latest))
-          return sameTargetRepository(
-            latest?.trackerBinding?.targetRepository,
-            trackerBinding?.targetRepository,
+        const bound = isBound(latest) ? latest?.trackerBinding : undefined;
+        if (isBound(latest)) {
+          const isKnown = trackerBinding
+            ? confirmsRepository(bound, trackerBinding.targetRepository)
+            : bound === undefined;
+          if (isKnown) return unchanged;
+          // Work of the repository it was bound for may still be open.
+          if (
+            !addsRepository ||
+            !bound ||
+            confirmedRepositories(bound).length >= MAX_CONFIRMED_REPOSITORIES
           )
-            ? unchanged
-            : refuse("stale-revision");
+            return refuse("stale-revision");
+        }
+        const kept =
+          bound && trackerBinding
+            ? withRepository(bound, trackerBinding.targetRepository)
+            : trackerBinding;
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
         if (!owner) keepOwner(db, subject, actor, nowMs);
         keepBinding(db, input, nowMs, () => ({
           mode: "managed",
           pinnedInstanceId: instanceId,
-          ...(trackerBinding ? { trackerBinding } : {}),
+          ...(kept ? { trackerBinding: kept } : {}),
         }));
         return changed;
       });

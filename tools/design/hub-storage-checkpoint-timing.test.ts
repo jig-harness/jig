@@ -16,71 +16,79 @@ import {
 } from "../../packages/hub/src/recovery-log/sqlite.ts";
 import { runCommits } from "../../packages/hub/src/storage/origin.ts";
 import { entry } from "../packages/recovery-log/sqlite-process.ts";
-import { grant } from "./hub-storage-fixture.ts";
+import { grant, onPostgres } from "./hub-storage-fixture.ts";
 import { open, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 
-test("the SQLite checkpoint is measured apart from its caller", () => {
-  using fixture = recoveryFixture();
-  const queries = fixture.db.query.bind(fixture.db);
-  let time = 0;
-  using trackedQueries = spyOn(fixture.db, "query").mockImplementation(
-    (query) => {
-      if (query === "PRAGMA wal_checkpoint(TRUNCATE)") time += 150;
-      return queries(query);
-    },
-  );
-  const samples: LoopStall[] = [];
-  using _stalls = enableLoopStalls({
-    now: () => time,
-    emit: (sample) => samples.push(sample),
-    schedule: () => () => undefined,
-  });
-  observeLoopPass("request.authenticate", () => {
-    time += 10;
-    runCommits(fixture.db, fixture.config.databasePath, 2, undefined);
-  });
-  _stalls[Symbol.dispose]();
-  expect(trackedQueries).toHaveBeenCalledWith(
-    "PRAGMA wal_checkpoint(TRUNCATE)",
-  );
-  expect(samples).toEqual([
-    { name: "storage.wal-checkpoint", milliseconds: 150, rows: 0, bytes: 0 },
-  ]);
-});
-
-test("a local commit's flush and its checkpoint each account for their own time", () => {
-  using fixture = recoveryFixture();
-  const { db } = fixture;
-  const file = runCommits(db, fixture.config.databasePath, 2, undefined);
-  const run = db.run.bind(db);
-  const query = db.query.bind(db);
-  let time = 0;
-  using runs = spyOn(db, "run").mockImplementation((statement, ...bindings) => {
-    if (statement === "COMMIT") time += 200;
-    return run(statement, ...bindings);
-  });
-  using queries = spyOn(db, "query").mockImplementation((statement) => {
-    if (statement === "PRAGMA wal_checkpoint(TRUNCATE)") time += 300;
-    return query(statement);
-  });
-  const samples: LoopStall[] = [];
-  {
+test.skipIf(onPostgres)(
+  "the SQLite checkpoint is measured apart from its caller",
+  () => {
+    using fixture = recoveryFixture();
+    const queries = fixture.db.query.bind(fixture.db);
+    let time = 0;
+    using trackedQueries = spyOn(fixture.db, "query").mockImplementation(
+      (query) => {
+        if (query === "PRAGMA wal_checkpoint(TRUNCATE)") time += 150;
+        return queries(query);
+      },
+    );
+    const samples: LoopStall[] = [];
     using _stalls = enableLoopStalls({
       now: () => time,
       emit: (sample) => samples.push(sample),
+      schedule: () => () => undefined,
     });
     observeLoopPass("request.authenticate", () => {
-      db.run("BEGIN IMMEDIATE");
-      expect(file.commit()).toBe(0);
+      time += 10;
+      runCommits(fixture.db, fixture.config.databasePath, 2, undefined);
     });
-  }
-  expect(runs).toHaveBeenCalledWith("COMMIT");
-  expect(queries).toHaveBeenCalledWith("PRAGMA wal_checkpoint(TRUNCATE)");
-  expect(samples.sort((a, b) => a.name.localeCompare(b.name))).toEqual([
-    { name: "storage.local-flush", milliseconds: 200, rows: 0, bytes: 0 },
-    { name: "storage.wal-checkpoint", milliseconds: 300, rows: 0, bytes: 0 },
-  ]);
-});
+    _stalls[Symbol.dispose]();
+    expect(trackedQueries).toHaveBeenCalledWith(
+      "PRAGMA wal_checkpoint(TRUNCATE)",
+    );
+    expect(samples).toEqual([
+      { name: "storage.wal-checkpoint", milliseconds: 150, rows: 0, bytes: 0 },
+    ]);
+  },
+);
+
+test.skipIf(onPostgres)(
+  "a local commit's flush and its checkpoint each account for their own time",
+  () => {
+    using fixture = recoveryFixture();
+    const { db } = fixture;
+    const file = runCommits(db, fixture.config.databasePath, 2, undefined);
+    const run = db.run.bind(db);
+    const query = db.query.bind(db);
+    let time = 0;
+    using runs = spyOn(db, "run").mockImplementation(
+      (statement, ...bindings) => {
+        if (statement === "COMMIT") time += 200;
+        return run(statement, ...bindings);
+      },
+    );
+    using queries = spyOn(db, "query").mockImplementation((statement) => {
+      if (statement === "PRAGMA wal_checkpoint(TRUNCATE)") time += 300;
+      return query(statement);
+    });
+    const samples: LoopStall[] = [];
+    {
+      using _stalls = enableLoopStalls({
+        now: () => time,
+        emit: (sample) => samples.push(sample),
+      });
+      observeLoopPass("request.authenticate", () => {
+        db.run("BEGIN IMMEDIATE");
+        expect(file.commit()).toBe(0);
+      });
+    }
+    expect(runs).toHaveBeenCalledWith("COMMIT");
+    expect(queries).toHaveBeenCalledWith("PRAGMA wal_checkpoint(TRUNCATE)");
+    expect(samples.sort((a, b) => a.name.localeCompare(b.name))).toEqual([
+      { name: "storage.local-flush", milliseconds: 200, rows: 0, bytes: 0 },
+      { name: "storage.wal-checkpoint", milliseconds: 300, rows: 0, bytes: 0 },
+    ]);
+  },
+);
 
 test("a recovery append attributes synchronous work and leaves asynchronous wait out", async () => {
   using fixture = recoveryFixture();
@@ -265,52 +273,56 @@ test("lock wait, flush and fold of one append are told apart and add up in Healt
   expect(worst).toMatchObject({ name: "loop.combined", milliseconds: 400 });
 });
 
-test("the run file's flush is measured apart from the local commit", () => {
-  using fixture = recoveryFixture();
-  const { db, config } = fixture;
-  const file = runCommits(db, config.databasePath, 2, undefined);
-  const run = db.run.bind(db);
-  const openFile = fs.openSync;
-  const fsync = fs.fsyncSync;
-  const runFiles = new Set<number>();
-  let time = 0;
-  using _runs = spyOn(db, "run").mockImplementation(
-    (statement, ...bindings) => {
-      if (statement === "COMMIT") time += 150;
-      return run(statement, ...bindings);
-    },
-  );
-  using _opens = spyOn(fs, "openSync").mockImplementation((...args) => {
-    const opened = openFile(...args);
-    if (String(args[0]) === `${config.databasePath}-run`) runFiles.add(opened);
-    return opened;
-  });
-  using fsyncs = spyOn(fs, "fsyncSync").mockImplementation((descriptor) => {
-    if (runFiles.has(descriptor)) time += 250;
-    return fsync(descriptor);
-  });
-  const samples: LoopStall[] = [];
-  {
-    using _stalls = enableLoopStalls({
-      now: () => time,
-      emit: (sample) => samples.push(sample),
+test.skipIf(onPostgres)(
+  "the run file's flush is measured apart from the local commit",
+  () => {
+    using fixture = recoveryFixture();
+    const { db, config } = fixture;
+    const file = runCommits(db, config.databasePath, 2, undefined);
+    const run = db.run.bind(db);
+    const openFile = fs.openSync;
+    const fsync = fs.fsyncSync;
+    const runFiles = new Set<number>();
+    let time = 0;
+    using _runs = spyOn(db, "run").mockImplementation(
+      (statement, ...bindings) => {
+        if (statement === "COMMIT") time += 150;
+        return run(statement, ...bindings);
+      },
+    );
+    using _opens = spyOn(fs, "openSync").mockImplementation((...args) => {
+      const opened = openFile(...args);
+      if (String(args[0]) === `${config.databasePath}-run`)
+        runFiles.add(opened);
+      return opened;
     });
-    observeLoopPass("request.authenticate", () => {
-      db.run("BEGIN IMMEDIATE");
-      expect(file.commit()).toBe(0);
+    using fsyncs = spyOn(fs, "fsyncSync").mockImplementation((descriptor) => {
+      if (runFiles.has(descriptor)) time += 250;
+      return fsync(descriptor);
     });
-  }
-  expect(fsyncs).toHaveBeenCalled();
-  expect(runFiles.size).toBe(1);
-  expect(
-    samples
-      .filter(({ name }) => name !== "storage.wal-checkpoint")
-      .sort((a, b) => a.name.localeCompare(b.name)),
-  ).toEqual([
-    { name: "storage.local-flush", milliseconds: 150, rows: 0, bytes: 0 },
-    { name: "storage.run-file-flush", milliseconds: 250, rows: 0, bytes: 0 },
-  ]);
-});
+    const samples: LoopStall[] = [];
+    {
+      using _stalls = enableLoopStalls({
+        now: () => time,
+        emit: (sample) => samples.push(sample),
+      });
+      observeLoopPass("request.authenticate", () => {
+        db.run("BEGIN IMMEDIATE");
+        expect(file.commit()).toBe(0);
+      });
+    }
+    expect(fsyncs).toHaveBeenCalled();
+    expect(runFiles.size).toBe(1);
+    expect(
+      samples
+        .filter(({ name }) => name !== "storage.wal-checkpoint")
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    ).toEqual([
+      { name: "storage.local-flush", milliseconds: 150, rows: 0, bytes: 0 },
+      { name: "storage.run-file-flush", milliseconds: 250, rows: 0, bytes: 0 },
+    ]);
+  },
+);
 
 /** Append to a log that has a synchronous copy. `delay` returns the
  * milliseconds that one statement takes on the log's or the copy's file. */

@@ -1,0 +1,208 @@
+---
+// A figure that tells something in steps. It plays once when it comes into
+// view; a press on a number shows that step and leaves it there. The drawing
+// (the slot) is written as it stands after the last step, and its parts say
+// which step they belong to:
+//   data-from="3"                 comes at step 3 and stays
+//   data-from="1" data-until="2"  is gone after step 2, and from the still
+//   class="ghost"                 its outline stands there before its step
+// A drawing may also follow `data-step` on the figure. The text of the step
+// stands under the drawing, in a place as tall as the longest.
+// scripts/walk.ts moves it.
+import RunButton from "./RunButton.astro";
+import type { Step } from "../lib/architecture.ts";
+
+interface Props {
+  id: string;
+  /** What the figure shows, for a screen reader. */
+  label: string;
+  steps: readonly Step[];
+  /** On a wide window the text stands beside the drawing. */
+  beside?: boolean;
+}
+const { id, label, steps, beside = false } = Astro.props;
+---
+
+<div class:list={["board", "walk", { beside }]} id={id} role="group" aria-label={label} data-picks data-walk data-step={steps.length}>
+  <div class="field"><slot /></div>
+  <div class="tell">
+    <span class="dwell" data-dwell aria-hidden="true"></span>
+    <div class="controls">
+      <div class="numbers">
+        {steps.map((s, i) => <button type="button" data-pick={s.id} disabled aria-label={`Step ${i + 1}: ${s.title}`}>{i + 1}</button>)}
+      </div>
+      <RunButton />
+    </div>
+    <ol class="stack">
+      {
+        steps.map((s) => (
+          <li data-for={s.id} id={s.id}>
+            <h3 class="display">{s.title}</h3>
+            <p>{s.text}</p>
+          </li>
+        ))
+      }
+    </ol>
+  </div>
+</div>
+
+<script>
+  import "../scripts/walk.ts";
+</script>
+
+<style>
+  .field {
+    padding: clamp(16px, 2.2vw, 30px) clamp(12px, 2vw, 28px);
+  }
+  .tell {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px clamp(24px, 4vw, 60px);
+    align-items: start;
+    padding: clamp(18px, 2vw, 28px) clamp(18px, 3vw, 44px) clamp(20px, 2.2vw, 30px);
+    border-top: 1px solid var(--line);
+  }
+  /* How long this step still stands. */
+  .dwell {
+    position: absolute;
+    inset: -1px 0 auto;
+    height: 1px;
+    background: var(--accent);
+    transform: scaleX(0);
+    transform-origin: left;
+  }
+  .controls {
+    order: 2;
+    display: none;
+    align-items: center;
+    gap: 14px;
+  }
+  :global(.live) .controls {
+    display: flex;
+  }
+  /* The numbers hang on one wire, as stations do. */
+  .numbers {
+    position: relative;
+    display: flex;
+    gap: 10px;
+  }
+  .numbers::before {
+    content: "";
+    position: absolute;
+    inset: 50% 12px auto;
+    height: 2px;
+    background: color-mix(in srgb, var(--accent) 45%, var(--card));
+  }
+  .numbers button {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    border: 1.5px solid var(--accent);
+    border-radius: 50%;
+    background: var(--card);
+    color: var(--accent);
+    font: 600 14px var(--mono);
+    cursor: pointer;
+  }
+  .numbers button:hover {
+    box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 40%, transparent);
+  }
+  .numbers button[aria-pressed="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
+    box-shadow: 0 0 22px color-mix(in srgb, var(--accent) 40%, transparent);
+  }
+  ol {
+    margin: 0;
+    padding: 0 0 0 1.3em;
+  }
+  :global(.live) ol {
+    padding: 0;
+    list-style: none;
+  }
+  li + li {
+    margin-top: 14px;
+  }
+  :global(.live) li + li {
+    margin-top: 0;
+  }
+  li p {
+    max-width: 66ch;
+    margin: 6px 0 0;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  @media (width > 1080px) and (scripting: enabled) {
+    .beside .tell {
+      grid-template-columns: minmax(0, 1fr);
+      align-content: start;
+      gap: 22px;
+      padding: 26px 28px;
+    }
+    .beside .controls {
+      order: 0;
+      justify-content: space-between;
+    }
+    /* The bar runs along the text's own top edge. */
+    .beside .dwell {
+      inset: 0 0 auto;
+    }
+  }
+  @media (width <= 900px) {
+    .tell {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .controls {
+      order: 0;
+      justify-content: space-between;
+    }
+  }
+  @media (width <= 420px) {
+    .numbers {
+      gap: 5px;
+    }
+    .numbers button {
+      width: 31px;
+      height: 34px;
+      border-radius: 17px;
+      font-size: 13px;
+    }
+  }
+</style>
+
+<style is:global>
+  /* What a step has not reached is out of the picture; what it brings draws
+     itself in, once. */
+  .walk [data-until] {
+    visibility: hidden;
+  }
+  .walk.walks [data-from] {
+    visibility: hidden;
+  }
+  .walk.walks [data-from].shown {
+    visibility: visible;
+  }
+  .walk.walks .ghost[data-from]:not(.shown) {
+    visibility: visible;
+    opacity: 0.2;
+  }
+  .walk.walks .ghost[data-from]:not(.shown) :is(text, .icon) {
+    visibility: hidden;
+  }
+  .walk.forward [data-from].now > * {
+    animation: appear 0.45s 0.5s both;
+  }
+  .walk.forward [data-from].now > .wire {
+    animation: none;
+  }
+  .walk.forward [data-from].now .draw {
+    animation: draw 0.75s ease-in-out both;
+  }
+  .walk.forward [data-from].now .tip-head {
+    animation: appear 0.2s 0.6s both;
+  }
+</style>

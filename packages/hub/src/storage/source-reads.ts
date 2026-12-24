@@ -23,6 +23,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { observePlaceAfterRead } from "./drive-rounds.ts";
 import { completeDeliveryRefresh } from "./delivery-receipts.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { checksReported } from "./measurement/checks.ts";
@@ -431,6 +432,12 @@ function commitRead(
     ...(issueType === undefined ? {} : { issueType }),
   });
   addInvalidation(tx, partition, target, confirmed);
+  if (input.pullReadiness && coverage === "complete")
+    observePlaceAfterRead(
+      tx,
+      { partition, item: target },
+      now?.() ?? observedAtMs,
+    );
 }
 
 function isGapReason(value: unknown): value is CoverageGapReason {

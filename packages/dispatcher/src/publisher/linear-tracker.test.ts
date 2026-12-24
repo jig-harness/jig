@@ -27,7 +27,7 @@ test("a Linear follow-up knows how many commits its pull request had", async () 
       org: {
         tokenFile: "/nonexistent",
         endpoint: origin,
-        teams: { team: { repository: "sample/widgets" } },
+        teams: { team: { repositories: ["sample/widgets"] } },
       },
     },
   } as unknown as PublisherSettings;

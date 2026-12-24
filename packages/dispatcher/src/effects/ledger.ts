@@ -97,6 +97,10 @@ type EffectOutcome =
       readonly state: "not-started" | "uncertain";
       readonly code: string;
       readonly reported: boolean;
+      /** Why the hub refused the reservation, in its own words. */
+      readonly reason?: string;
+      /** When the hub says that asking again can help. */
+      readonly retryMs?: number;
     }
   /** Every try failed. Only a person decides on another. */
   | { readonly state: "waiting-for-person"; readonly tries: number };
@@ -210,6 +214,15 @@ function outcome(effect: EffectTry): EffectOutcome {
       return { state: "uncertain", code: "crash-after-handoff", reported };
   }
   return { state: "not-started", code: code ?? step, reported };
+}
+
+/** The outcome with what the hub said of its refusal. The journal keeps only
+ * the code, so a later look at the same try has no more than that. */
+function explained(ended: EffectOutcome, refusal?: HubRefusal): EffectOutcome {
+  if (ended.state !== "not-started" || refusal?.code !== ended.code)
+    return ended;
+  const { message: reason, retryMs } = refusal;
+  return { ...ended, reason, ...(retryMs === undefined ? {} : { retryMs }) };
 }
 
 export function effectLedger(options: LedgerOptions) {
@@ -572,7 +585,11 @@ export function effectLedger(options: LedgerOptions) {
     begun: EffectTry,
     digest: string,
     signal?: AbortSignal,
-  ): Promise<{ expiresAtMs?: number; effect: EffectTry }> {
+  ): Promise<{
+    expiresAtMs?: number;
+    effect: EffectTry;
+    refusal?: HubRefusal;
+  }> {
     let effect = begun;
     try {
       const { request } = begun;
@@ -623,6 +640,7 @@ export function effectLedger(options: LedgerOptions) {
       )
         return {
           effect: journal.move(effect, "not-started", { code }),
+          refusal: error,
         };
       if (step === "consuming")
         return { effect: journal.burn(effect, now(), code) };
@@ -701,13 +719,16 @@ export function effectLedger(options: LedgerOptions) {
       effectDigest: digest,
     } as Reserve;
     const { incarnation } = options.identity();
-    const { expiresAtMs, effect } = await admit(
+    const { expiresAtMs, effect, refusal } = await admit(
       journal.begin(slot, incarnation, request),
       digest,
       reservationSignal,
     );
     if (expiresAtMs === undefined)
-      return outcome(await close(effect, reservationSignal));
+      return explained(
+        outcome(await close(effect, reservationSignal)),
+        refusal,
+      );
     try {
       if (beforeHandOver) await beforeHandOver();
     } catch (error) {

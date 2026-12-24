@@ -3,6 +3,7 @@
  * scaffolding jobs are called, where it sits in the factory, a skill's
  * command, an ordinal.
  */
+import { REFERENCE } from "./factory-anchors.ts";
 import { jobsByModule } from "./data/factory.ts";
 import { factory } from "./data/index.ts";
 
@@ -25,7 +26,7 @@ function verificationTag(jobs: string[]): JobTag | null {
   if (!sides.length) return null;
   return {
     label: `verification · ${sides.join(" + ")}`,
-    href: "/factory/scaffolding/#job-verification",
+    href: `${REFERENCE}#what-it-stands-on`,
     note: sides.map((j) => JOB_NOTE[j]).join("; "),
   };
 }
@@ -37,14 +38,14 @@ export function jobTags(moduleId: string): JobTag[] {
     jobs.includes(job)
       ? {
           label: job,
-          href: `/factory/scaffolding/#job-${job}`,
+          href: `${REFERENCE}#what-it-stands-on`,
           note: JOB_NOTE[job] ?? "",
         }
       : null;
   const many: JobTag | null = jobs.includes("many")
     ? {
         label: "many agents at once",
-        href: "/factory/scaffolding/#scaffolding-many",
+        href: `${REFERENCE}#what-it-stands-on`,
         note:
           moduleId === "M12"
             ? "workspaces that do not collide"
@@ -65,19 +66,19 @@ export function factoryPlace(
   if (part("Deciding what to build")?.modules.includes(moduleId))
     return {
       label: "Factory · deciding what to build",
-      href: "/factory/design/",
+      href: `${REFERENCE}#deciding-what-to-build`,
     };
   if (part("The line")?.modules.includes(moduleId))
     return { label: "Factory · the line", href: "/factory/line/" };
   if (moduleId === "M8")
     return {
       label: "Factory · the loop that sharpens it",
-      href: "/factory/learning-loop/",
+      href: `${REFERENCE}#the-loop-that-sharpens-it`,
     };
   if (f.platform.some((p) => p.modules.includes(moduleId)))
     return {
       label: "Factory · what the platform supplies",
-      href: "/factory/#platform",
+      href: `${REFERENCE}#what-the-platform-supplies`,
     };
   return null;
 }
@@ -107,26 +108,4 @@ export function headingId(text: string): string {
     .replace(/[^\p{L}\p{N}\s_-]/gu, "")
     .trim()
     .replace(/\s/g, "-");
-}
-
-const NUMBER_WORDS = [
-  "zero",
-  "one",
-  "two",
-  "three",
-  "four",
-  "five",
-  "six",
-  "seven",
-  "eight",
-  "nine",
-  "ten",
-  "eleven",
-  "twelve",
-];
-
-/** A count as prose writes it: `3` -> `three`, `Three` with `capital`. */
-export function countWord(n: number, capital = false): string {
-  const word = NUMBER_WORDS[n] ?? String(n);
-  return capital ? word.charAt(0).toUpperCase() + word.slice(1) : word;
 }

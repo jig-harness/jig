@@ -37,9 +37,9 @@ Its message starts with "Switched on by Kit until 27 Dec." for the switch or
 | `merged` | Merged | GitHub confirmed 9f8e7d6. | None |
 | `ended` | Switch ended, Changed or Not merged | The end reason below | What is on offer now |
 | **Waiting for** (heading Waiting or Auto-merge on) | | | |
-| `evidence` | Checking again | The main branch changed. Waiting for fresh checks. · Otherwise: "Waiting for fresh facts from GitHub." | The switch |
+| `evidence` | Checking again | The main branch changed. Waiting for fresh checks. · Otherwise: "Waiting for fresh facts from GitHub." Then what the Hub's last read could not see, where it says: "Jig could not read the checks and which branch rule on GitHub holds it back." | The switch |
 | `checks` | | checks to finish; after a push, checks on the new commit | The switch |
-| `check-failed` | | a failed check to be fixed | The switch |
+| `check-failed` | | a failed check to be fixed; then the failed checks by name, where the Hub names them: "Failed checks: gates, lint." | The switch |
 | `conflict` | | a conflict to be fixed | The switch |
 | `threads` | | review | The switch |
 | `approval` | | approval | The switch |
@@ -70,7 +70,7 @@ Its message starts with "Switched on by Kit until 27 Dec." for the switch or
 | Hub not reached | | Can't reach the Hub. Last update on 18 Dec 2026 at 14:05 UTC. Merge controls are off. | Disabled |
 | **Why it ended** (Switch ended for the switch, Not merged for a single press; each starts "Nothing merged.") | | | |
 | `withdrawn` | Switch ended | You switched off this request. | What is on offer now |
-| `check-failed` | Switch ended | A required check failed. | What is on offer now |
+| `check-failed` | Switch ended | A required check failed. Then the checks failing in the current read, where the Hub names them: "Failing now: gates." | What is on offer now |
 | `conflict` | Switch ended | This pull request has a merge conflict. | What is on offer now |
 | `head-moved` | Changed | The commit changed from b3af109 to d71c06a. Review the new commit. | Merge when ready · Off |
 | `pushed-by-other` | Switch ended | Kit pushed d71c06a. Review the new commit before switching on again. | Merge when ready · Off |

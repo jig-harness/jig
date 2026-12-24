@@ -1,0 +1,36 @@
+---
+// Plays the figure it stands in again, from the start (scripts/motion.ts).
+// Put it inside the element that carries `data-play`.
+---
+
+<button type="button" class="replay" data-replay hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 9A8 8 0 1 0 20 12.500M20 4v5h-5" /></svg>Replay
+</button>
+
+<style>
+  .replay {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: var(--tap);
+    padding: 0 6px;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: 700 14px var(--sans);
+    cursor: pointer;
+  }
+  .replay:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+  svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+</style>

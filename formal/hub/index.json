@@ -1597,7 +1597,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "d12700aa953ec69c893eaf6b1c3ca7afc057b85d2844172cd436480b92b251da",
+      "specSha256": "e0cc7f56030481a75a77f8f5e8cc85db2cf2a06536f16394c48e48bf716ddaf2",
       "disposition": "modeled",
       "rules": [
         "access",
@@ -1606,7 +1606,7 @@
         "recovery",
         "review-pages"
       ],
-      "unchangedReason": "The route fields, including the configured account alias and the brief guidance digest, carry optional measurements. The added text states which facts the publisher rechecks at their sources before a conflict round's push (head, hold labels, protected paths, base ancestry) and lets that round reserve after a base advance that keeps its merged base commit. The model abstracts source rechecks into the host precondition and binds the effect to the same attempt, lease, target and admission transitions, with the same recovery transitions."
+      "unchangedReason": "The route fields, including the configured account alias and the brief guidance digest, carry optional measurements. The added text states which facts the publisher rechecks at their sources before a conflict round's push (head, hold labels, protected paths, base ancestry) and lets that round reserve after a base advance that keeps its merged base commit. The model abstracts source rechecks into the host precondition and binds the effect to the same attempt, lease, target and admission transitions, with the same recovery transitions. A spend cap only refuses more reservations; an admitted one takes the same transitions."
     },
     {
       "id": "OP-EFF-02",
@@ -1957,10 +1957,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "042cb421b187fa44c436331739cb90542aa40932fc38cae344339b499c5494f6",
+      "specSha256": "e4f94f04c75c55fa88071e7de2806470b2cd61e435c534de98152cfff04e738f",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
-      "unchangedReason": "Health displays the remaining coding-tool hold using the time of the status sample. Scheduling still consumes the reported usable capacity."
+      "unchangedReason": "An OpenCode Go account adds a monthly usage window, which a Hub that refuses it receives without. Health only displays it; scheduling and recovery use the same status fields as before."
     },
     {
       "id": "OP-HOST-04",
@@ -1990,10 +1990,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "a705266362e722f35e6549a4f79fb3936d55d9a174684331628de136a1acacf1",
+      "specSha256": "4c1554636443a96c81fdd4f759e88071c506d7b3329b48dbcd541b936ea23230",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The release returns a pickup try after a known startup refusal, and can name when a follow-up may be offered again. The publication model only tracks the close of the lease and settlement of effects."
+      "unchangedReason": "The release returns a pickup try after a known startup refusal, and can name when a follow-up may be offered again. The publication model only tracks the close of the lease and settlement of effects. The same reason after a refusal by the Hub itself changes only which tries are counted."
     },
     {
       "id": "OP-HOST-07",
@@ -2589,11 +2589,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "24af7229f196ba682093b6ecf7251d8dd7164aeb34737f07f5bd2997b41580b1",
+      "specSha256": "d7d675cd23c6319aab7e4771037abe6feaf99f30a8a164573cca391ac024080d",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "The read-only answer leaves the wait reason, the Inbox item and the named holds out for a viewer that did not ask for them; no decision or stored state changes."
+      "unchangedReason": "Naming the failed checks and the unread facts of the last read, for a viewer that asks for them, adds no permission, decision or stored state change."
     },
     {
       "id": "OP-VIEW-19",

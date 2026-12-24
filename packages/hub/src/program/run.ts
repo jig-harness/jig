@@ -1,7 +1,6 @@
 import { reviewerHealthFor, reviewerHealthSummary } from "./reviewer-health.ts";
 import { enableLoopStalls, observeLoopPass } from "../adapters/loop-stalls.ts";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
 import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import { createRecoveredWorkProjection } from "../adapters/viewer/recovered-work-projection.ts";
@@ -11,9 +10,7 @@ import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { hostFeed } from "../offers/feed.ts";
 import { LOG_FAULT_CODES } from "../recovery-log/sqlite.ts";
 import { startHub } from "../server.ts";
-import { verifyStored } from "../storage/connection.ts";
-import { inspectDatabase } from "../storage/origin.ts";
-import { isProvisioned } from "../storage/program.ts";
+import { databaseOf } from "../storage/database.ts";
 import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
@@ -23,7 +20,7 @@ import {
   viewerRepositories,
 } from "./connectors-config.ts";
 import { createDispatch } from "./dispatch.ts";
-import { checked, diagnostic, Refusal } from "./failure.ts";
+import { checked, checkedAsync, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
 import {
   githubCloseLabelsFor,
@@ -32,7 +29,11 @@ import {
   takeTurns,
 } from "./issue-offers.ts";
 import { providerRefusalFor } from "./provider-policy.ts";
-import { startAdoptions } from "./adoptions.ts";
+import {
+  ADOPTION_LOG_EVENTS,
+  logAdoption,
+  startAdoptions,
+} from "./adoptions.ts";
 import { startFollowups } from "./followups.ts";
 import { startLapses } from "./lapses.ts";
 import { startInboxUpkeep } from "./inbox-upkeep.ts";
@@ -94,23 +95,14 @@ function viewerPickupLabels(source: IssueSource | undefined): string[] {
 
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
-function requireProvisioned(storage: Config["storage"]) {
-  const { databasePath } = storage;
-  // A log that a replaced database left behind is not part of its successor.
-  if (
-    existsSync(databasePath) &&
-    checked(
-      "storage-unavailable",
-      () => inspectDatabase(databasePath).foreignLog,
-    )
-  )
+async function requireProvisioned(storage: Config["storage"]) {
+  const database = checked("storage-unavailable", () => databaseOf(storage));
+  if (await checkedAsync("storage-unavailable", database.isCopy))
     throw Refusal.restore();
-  const ready = checked("storage-unavailable", () =>
-    isProvisioned(databasePath),
-  );
-  if (!ready) throw new Refusal("unprovisioned-database");
+  if (!(await checkedAsync("storage-unavailable", database.isProvisioned)))
+    throw new Refusal("unprovisioned-database");
   // Refuse a foreign or damaged database before the anchor's fence moves.
-  checked("storage-unavailable", () => verifyStored(storage));
+  await checkedAsync("storage-unavailable", database.verify);
 }
 
 // One deadline over the whole stop (listeners, storage, and logger flush),
@@ -196,7 +188,7 @@ async function serve(
 ) {
   const { storage, server, expectedManifestDigest, expectedPackageDigest } =
     config;
-  observeLoopPass("startup.verify", () => requireProvisioned(storage));
+  await observeLoopPass("startup.verify", () => requireProvisioned(storage));
   const packageDigest = observeLoopPass("startup.package", () =>
     checked("package-incompatible", measurePackage),
   );
@@ -509,26 +501,7 @@ async function serve(
     clock,
     source: issueSource,
     takeOver,
-    onAnswer: (workId, refused) =>
-      logger.log({
-        level: refused ? "warn" : "info",
-        event: refused ? "hub.pull-not-taken-over" : "hub.pull-taken-over",
-        fields: { workId, ...(refused ? { code: refused.code } : {}) },
-      }),
-    onFull: (workId, holders) => {
-      if (holders.length === 0)
-        logger.log({
-          level: "warn",
-          event: "hub.repair-full",
-          fields: { workId },
-        });
-      for (const holder of holders)
-        logger.log({
-          level: "warn",
-          event: "hub.repair-full",
-          fields: { workId, holder },
-        });
-    },
+    onAnswer: logAdoption(logger),
     onDefect: () =>
       logger.log({
         level: "error",
@@ -671,9 +644,7 @@ export async function run(command: "start" | "provision", args: string[]) {
           },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
-        "hub.pull-taken-over": { workId: "identifier" },
-        "hub.pull-not-taken-over": { workId: "identifier", code: "identifier" },
-        "hub.repair-full": { workId: "identifier", holder: "identifier" },
+        ...ADOPTION_LOG_EVENTS,
         "hub.attempt-lapsed": {
           hostId: "identifier",
           attempt: "finite",

@@ -1,18 +1,24 @@
 // The Hub's store on PostgreSQL. Both engines run the same contract cases. The
 // rest breaks the connection at each statement of a decision and asks what is
 // known afterwards.
+import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
+import { Worker } from "node:worker_threads";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import {
   connect,
   gatedWriter,
+  type Queries,
   readHead,
 } from "../../packages/hub/src/storage/connection.ts";
 import { directoryOperations } from "../../packages/hub/src/storage/directory.ts";
+import { readEndedWork } from "../../packages/hub/src/storage/measurement/host-metrics.ts";
 import {
   openPostgresStorage,
   provisionPostgres,
 } from "../../packages/hub/src/storage/postgres/connection.ts";
+import { migratePostgresHub } from "../../packages/hub/src/storage/postgres/schema.ts";
+import { awaitCount } from "../../packages/hub/src/storage/postgres/standstill.ts";
 import {
   type ContractEngine,
   contractCases,
@@ -20,6 +26,10 @@ import {
   orders,
 } from "../design/hub-storage-contract-cases.ts";
 import { accepted, fixture, instance } from "../design/hub-storage-fixture.ts";
+import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
+import { terms } from "./hub-viewer-requests.ts";
+import { openWork, SECRETS, WIDGETS } from "./hub-work-fixture.ts";
+import { endAttempts, seedWorkList } from "./hub-work-list-scale-fixture.ts";
 import { type Break, cutProxy } from "./postgres-cut-proxy.ts";
 import { disposableDatabase } from "./postgres-test-database.ts";
 
@@ -120,7 +130,14 @@ for (const at of steps)
         if (landed) {
           expect(decide(), how).toEqual(accepted);
           expected.push(how);
-        } else
+        } else if (how === "request-lost" || how === "answer-lost")
+          // No answer in time, and the lost session left nothing.
+          expect(decide(), how).toEqual({
+            ok: false,
+            code: "busy",
+            postgresCode: "deadline",
+          });
+        else
           expect(decide, how).toThrow(
             expect.objectContaining({ code: "storage-error" }),
           );
@@ -204,6 +221,39 @@ for (const at of ["pg_terminate_backend", "pg_xact_status"])
   );
 
 test.skipIf(!address)(
+  "a decision that outlives an unanswered statement is refused as one that waited too long",
+  async () => {
+    await using store = await postgres();
+    await using proxy = await cutProxy(store.database.url);
+    // Long enough for the statements before that one, also on a busy machine.
+    using hub = await openPostgresStorage({
+      ...store.config,
+      url: proxy.url.href,
+      timeoutMs: 5 * STANDSTILL,
+    });
+    await proxy.breakAt({ at: "AS unanswered", how: "answer-lost" });
+    await turn();
+    // As a gathered decision does: one part fails, and the others go on.
+    expect(
+      hub.mutate("work", [], (tx) => {
+        order(tx, "slow");
+        tx.run("SAVEPOINT part");
+        expect(() => tx.all("SELECT 1 AS unanswered")).toThrow(
+          "no answer within",
+        );
+        tx.run("ROLLBACK TO part");
+        return accepted;
+      }),
+    ).toEqual({ ok: false, code: "busy", postgresCode: "deadline" });
+    expect(await proxy.broken()).toBe(true);
+    await turn();
+    expect(orders(hub.db)).toEqual([]);
+    expect(hub.mutate("work", [], work("next"))).toEqual(accepted);
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
   "many statements together keep the Hub waiting no longer than one may",
   async () => {
     await using store = await postgres(STANDSTILL);
@@ -226,23 +276,18 @@ test.skipIf(!address)(
     await turn();
     expect(orders(hub.db)).toEqual([]);
     await turn();
-    let code: string | undefined;
+    // Refused between two statements, or lost in the middle of one.
     expect(
-      waited(() => {
-        try {
-          const refused = hub.mutate("work", [], (tx) => {
+      waited(() =>
+        expect(
+          hub.mutate("work", [], (tx) => {
             order(tx, "slow");
             many(tx);
             return accepted;
-          });
-          code = "code" in refused ? refused.code : undefined;
-        } catch (error) {
-          code = (error as { code?: string }).code;
-        }
-      }),
+          }),
+        ).toMatchObject({ ok: false, code: "busy" }),
+      ),
     ).toBeLessThan(STANDSTILL);
-    // Refused between two statements, or lost in the middle of one.
-    expect(code).toBeOneOf(["busy", "storage-error"]);
     await turn();
     expect(orders(hub.db)).toEqual([]);
     expect(hub.partitionHead("work")?.sequence).toBe(0);
@@ -250,6 +295,30 @@ test.skipIf(!address)(
   },
   60_000,
 );
+
+test("being woken for the last answer doesn't end the wait for the next one", async () => {
+  const flag = new Int32Array(new SharedArrayBuffer(4));
+  const worker = new Worker(
+    `const { workerData: flag } = require("node:worker_threads");
+    const pause = (ms) =>
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    while (!Atomics.notify(flag, 0)) pause(1);
+    pause(50);
+    Atomics.add(flag, 0, 1);
+    Atomics.notify(flag, 0);`,
+    { eval: true, workerData: flag },
+  );
+  try {
+    awaitCount(flag, 0, 20_000);
+    expect(Atomics.load(flag, 0)).toBe(1);
+    // Nobody counts on from here, so this wait ends at its limit.
+    const from = performance.now();
+    awaitCount(flag, 1, 100);
+    expect(performance.now() - from).toBeGreaterThanOrEqual(99);
+  } finally {
+    await worker.terminate();
+  }
+});
 
 test.skipIf(!address)(
   "a Hub that itself stood still in a decision undoes it and goes on",
@@ -386,7 +455,10 @@ test.skipIf(!address)(
       `ALTER DATABASE ${name} SET timezone = 'Asia/Tokyo'`,
     );
     await proxy.breakAt({ at: "UPDATE partition_head", how: "answer-lost" });
-    expect(() => hub.mutate("work", [], work("lost"))).toThrow();
+    expect(hub.mutate("work", [], work("lost"))).toMatchObject({
+      ok: false,
+      code: "busy",
+    });
     const [sessions] = await store.database
       .owner`SELECT count(*) AS n FROM pg_stat_activity WHERE datname=current_database() AND state LIKE 'idle in transaction%'`;
     expect(Number(sessions.n)).toBe(0);
@@ -395,7 +467,14 @@ test.skipIf(!address)(
 );
 
 test("a deadline that isn't one is refused before a connection is opened", async () => {
-  for (const timeoutMs of [Number.POSITIVE_INFINITY, Number.NaN, 0, -1, 1.5])
+  for (const timeoutMs of [
+    Number.POSITIVE_INFINITY,
+    Number.NaN,
+    0,
+    99,
+    -1,
+    1.5,
+  ])
     for (const open of [openPostgresStorage, provisionPostgres])
       expect(
         await open({
@@ -438,10 +517,108 @@ test.skipIf(!address)(
       );
     await provisionPostgres(store.config);
     await store.database
+      .owner`INSERT INTO partition_head VALUES ('host:other','tracker',0,NULL,NULL)`;
+    expect(
+      await openPostgresStorage(store.config).then(() => "opened", String),
+    ).toMatch(/invalid tracker partition identity/);
+    await store.database.owner`DELETE FROM partition_head WHERE p='host:other'`;
+    // Its own Hub, an earlier release, must still open what was refused here.
+    await using older = await disposableDatabase(
+      address ?? "",
+      "storage",
+      [],
+      "C",
+    );
+    await migratePostgresHub(older.owner, { target: 5 });
+    await older.owner`INSERT INTO instance_root VALUES (1,'other',1,'d',0)`;
+    expect(
+      await provisionPostgres({
+        ...store.config,
+        url: older.url.href,
+      }).then(() => "opened", String),
+    ).toMatch(/identity mismatch/);
+    expect([
+      ...(await older.owner`SELECT version::int AS version FROM hub_schema`),
+    ]).toEqual([{ version: 5 }]);
+    await store.database
       .owner`UPDATE partition_head SET applied_seq=9007199254740992 WHERE p='work'`;
     expect(
       await openPostgresStorage(store.config).then(() => "opened", String),
     ).toMatch(/invalid Hub integer: partition_head/);
+  },
+  60_000,
+);
+
+/** The rows that a machine's day is read from, as SQLite holds them. */
+const DAY_ROWS = {
+  access_revision: "1",
+  partition_head: "kind='repo'",
+  source_item: "evidence_rev BETWEEN 4848 AND 4851",
+  offer: "1",
+  observation: "1",
+} as const;
+
+test.skipIf(!address)(
+  "PostgreSQL reads a machine's day as SQLite does",
+  async () => {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    seedWorkList(hub);
+    const machine = "e".repeat(32);
+    // 4848 and 4849 belong to the first repository, 4850 and 4851 to the other.
+    endAttempts(hub, machine, scratch.clock.now(), 4848, 4851, 2);
+    await hub.admin.allowViewer({
+      ...terms,
+      repositories: [WIDGETS.repoId, SECRETS.repoId],
+      capabilities: ["work.read", "health.read"],
+      fleetScope: "all",
+    });
+    await using store = await postgres();
+    using lite = new Database(hub.config.databasePath, { safeIntegers: true });
+    // The fixture's offers stand without their work orders, as SQLite lets
+    // them; the copy keeps them so.
+    await store.database.owner.begin(async (tx) => {
+      await tx`SET LOCAL session_replication_role=replica`;
+      for (const [table, where] of Object.entries(DAY_ROWS)) {
+        const rows = lite
+          .query<Record<string, unknown>, []>(
+            `SELECT * FROM ${table} WHERE ${where}`,
+          )
+          .all();
+        if (!rows[0]) continue;
+        const columns = Object.keys(rows[0]).join(",");
+        const body = JSON.stringify(rows, (_key, value) =>
+          typeof value === "bigint" ? String(value) : value,
+        );
+        await tx.unsafe(
+          `INSERT INTO ${table} (${columns}) SELECT ${columns}
+          FROM json_populate_recordset(NULL::${table},$1::text::json) ON CONFLICT DO NOTHING`,
+          [body],
+        );
+      }
+    });
+    using pg = await openPostgresStorage(store.config);
+    const grant = lite
+      .query<{ subject: string; grant_rev: bigint }, []>(
+        "SELECT subject,grant_rev FROM access_revision WHERE p='work'",
+      )
+      .get();
+    for (const repositories of [[WIDGETS, SECRETS], [WIDGETS]])
+      for (const outcome of ["failed", "completed", "aborted"] as const) {
+        const reader = {
+          subject: grant?.subject ?? "",
+          grantRevision: Number(grant?.grant_rev),
+          repositories,
+        };
+        const day = (tx: Queries) =>
+          readEndedWork(tx, reader, machine, outcome, scratch.clock.now());
+        const want = day(drizzle(lite));
+        expect(want).toMatchObject({ ok: true });
+        expect("attempts" in want && want.attempts.size).toBe(
+          outcome === "aborted" ? 0 : 2 * repositories.length,
+        );
+        expect(day(pg.db), `${outcome} ${repositories.length}`).toEqual(want);
+      }
   },
   60_000,
 );
