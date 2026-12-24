@@ -453,7 +453,12 @@ export const SECURITY_EVIDENCE = {
       holds: "Encrypt the file and store it away from the Hub machine.",
     },
     {
-      says: "New dependencies wait three days and run no install scripts",
+      says: "No dependency may run a script when it is installed",
+      file: ".config/supply-chain-policy.yaml",
+      holds: "allow: []",
+    },
+    {
+      says: "New versions of dependencies wait three days",
       file: ".config/supply-chain-policy.yaml",
       holds: "cooldown: # A release must be this old",
     },

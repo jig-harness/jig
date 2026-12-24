@@ -605,9 +605,9 @@ The [epic](https://github.com/jig-harness/jig/issues/1019) holds the work.
    **Dashboard** with its demo
    ([#4954](https://github.com/jig-harness/jig/issues/4954)), and Adopt and the
    reference pages in the new look, all on the shared parts.
-4. **Later**: Models and learning, and Why Jig. **Security** is built, and goes live
-   once every code-scanning alert has a verdict and no confirmed serious one
-   is open.
+4. **Later**: Models and learning, and Why Jig. **Security** is built. Before
+   merging it, the maintainer checks that every code-scanning alert has a
+   verdict and that no confirmed serious one is open.
 
 Every merge to `main` publishes the site, so items 2 and 3 reach `main` in one
 merge. Their branches are joined on one branch first, and the pull request of
