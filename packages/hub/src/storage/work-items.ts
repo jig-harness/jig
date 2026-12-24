@@ -473,18 +473,8 @@ export function workItemOperations(
           }
         : undefined;
     }
-    return {
-      rounds: repair.rounds,
-      decision: repair.decision,
-      ...(repair.place ? { place: repair.place } : {}),
-      ...(repair.reviewExpiresAtMs === undefined
-        ? {}
-        : { reviewExpiresAtMs: repair.reviewExpiresAtMs }),
-      ...(repair.reviewPermissionSkipped
-        ? { reviewPermissionSkipped: true }
-        : {}),
-      ...(repair.newest ? { newest: repair.newest } : {}),
-    };
+    const { ref: _ref, waitToRecord: _waitToRecord, ...view } = repair;
+    return view;
   }
 
   /** Active Hub-written refusal hold for this work, including legacy `{}` rows. */
