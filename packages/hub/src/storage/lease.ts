@@ -14,6 +14,7 @@ import {
 import { roundHeld, roundOfAttempt, roundRuns } from "./drive-rounds.ts";
 import { grantContinues } from "./enrollment-records.ts";
 import { followupOfAttempt, issueControls } from "./followup.ts";
+import { recordFollowupWait } from "./followup-waits.ts";
 import { giveBackInterruptedTry, writeUnderWay } from "./lapse.ts";
 import {
   pullRepositoryId,
@@ -86,6 +87,8 @@ export interface LeaseRelease extends HeldLease, KeyedRequest {
   readonly hostId: string;
   readonly authorityGeneration: number;
   readonly reason: string;
+  /** When the request limit that ended the attempt lets work go on. */
+  readonly retryAtMs?: number;
   readonly nowMs: number;
 }
 
@@ -417,12 +420,18 @@ export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
      * held, so a host that lost its process can give the work back. */
     releaseLease(request: LeaseRelease) {
       checkLease(request);
-      const { hostId, leaseId, workId, attempt, reason } = request;
+      const { hostId, leaseId, workId, attempt, reason, retryAtMs } = request;
       const identity = replayIdentity(
         hostId,
         "OP-HOST-06",
         request,
-        { leaseId, workId, attempt, reason },
+        {
+          leaseId,
+          workId,
+          attempt,
+          reason,
+          ...(retryAtMs === undefined ? {} : { retryAtMs }),
+        },
         safeInteger(request.nowMs, "release time"),
       );
       return mutate(
@@ -440,6 +449,13 @@ export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
           if (lease?.host_id !== hostId) return refuse("not-found");
           if (lease.terminal === null)
             markLeaseReleased(tx, request, lease, nowMs);
+          // Another host waits as well when the lease ended before this came.
+          if (
+            reason === "tracker-rate-limited" &&
+            retryAtMs !== undefined &&
+            followupOfAttempt(tx, workId, attempt)
+          )
+            recordFollowupWait(tx, workId, attempt, retryAtMs, nowMs);
           recordAttemptContact(tx, workId, attempt, nowMs);
           const value: LeaseReleaseReceipt = {
             leaseId,

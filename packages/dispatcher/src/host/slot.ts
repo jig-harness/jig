@@ -76,6 +76,8 @@ export type Held =
       readonly offer: Offer;
       readonly grant: Grant;
       readonly reason: ReleaseReason;
+      /** When a request limit lets the work go on, on the Hub's clock. */
+      readonly retryAtMs?: number | undefined;
       /** What the attempt used, if no report of it was made. */
       readonly measured?: Measured | undefined;
       /** The directory identity and what the dispatcher knows of its exit. */
@@ -88,6 +90,7 @@ export type Held =
       readonly grant: Grant;
       readonly cleanup: CleanupNote;
       readonly reason: ReleaseReason;
+      readonly retryAtMs?: number | undefined;
       readonly releasedAtMs?: number | undefined;
     };
 

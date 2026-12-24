@@ -95,7 +95,12 @@ export function attemptCleanup(
     if (held.releasedAtMs !== undefined) return held.releasedAtMs;
     let releasedAtMs: number;
     try {
-      releasedAtMs = await hub.release(held.grant, held.reason, signal);
+      releasedAtMs = await hub.release(
+        held.grant,
+        held.reason,
+        held.retryAtMs,
+        signal,
+      );
     } catch (error) {
       if (!(error instanceof HubRefusal) || !closedLease(error.code))
         throw error;
@@ -327,13 +332,17 @@ export function attemptRelease(
     }
   }
 
-  async function returnLease(grant: Grant, reason: ReleaseReason) {
+  async function returnLease(
+    grant: Grant,
+    reason: ReleaseReason,
+    retryAtMs: number | undefined,
+  ) {
     const { workId, attempt } = grant;
     let releasedAtMs: number | undefined;
     const isBack = await untilSettled(
       async () => {
         await ledger?.recover();
-        releasedAtMs = await hub.release(grant, reason);
+        releasedAtMs = await hub.release(grant, reason, retryAtMs);
       },
       signal,
       (code) => {
@@ -351,8 +360,13 @@ export function attemptRelease(
     grant: Grant,
     reason: ReleaseReason,
     locallyEnded = true,
+    namedRetryAtMs?: number,
   ) {
     const previous = slot.read();
+    // The next process names the time that this one saved.
+    const retryAtMs =
+      namedRetryAtMs ??
+      (previous?.phase === "ending" ? previous.retryAtMs : undefined);
     const note = cleanupNote(
       previous,
       grant,
@@ -364,6 +378,7 @@ export function attemptRelease(
       offer,
       grant,
       reason,
+      retryAtMs,
       measured,
       cleanup: note,
     });
@@ -371,7 +386,7 @@ export function attemptRelease(
     const cleanup = locallyEnded
       ? await removeAtRelease(previous, offer, grant, note)
       : note;
-    const releasedAtMs = await returnLease(grant, reason);
+    const releasedAtMs = await returnLease(grant, reason, retryAtMs);
     if (measured)
       await untilSettled(
         fewTimes(async () => ports.measure?.(grant, measured)),
@@ -389,6 +404,7 @@ export function attemptRelease(
         offer,
         grant,
         reason,
+        retryAtMs,
         cleanup,
         releasedAtMs,
       });

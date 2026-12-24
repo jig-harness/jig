@@ -16,6 +16,7 @@ import { publisherDirectory } from "../publisher/publications.ts";
 import type { HostConfig } from "./config.ts";
 import { clip, CUT, type Issue, IssueIneligible, readIssue } from "./issue.ts";
 import { ProgramFailed, runTool } from "./process.ts";
+import { untilLimited } from "./request-limit.ts";
 import type { Offer } from "./slot.ts";
 import type { Evidence } from "./workspace.ts";
 
@@ -255,26 +256,31 @@ export function readFollowupEvidence(
     isRunning?: boolean,
   ) => Promise<T>,
 ) {
-  return (signal: AbortSignal, timeoutMs: number, isRunning: boolean) =>
-    withHolds(
-      repo,
-      target.mergeSha,
-      { signal, timeoutMs },
-      (holdLabels, remaining) =>
-        readMergeWithThreads(
-          () =>
-            hub.world(workId, true, {
-              signal: remaining.signal,
-              deadlineMs: remaining.timeoutMs,
-            }),
-          evidenceRevision,
-          config,
-          repo,
-          target,
-          remaining,
-          readLinear,
-          holdLabels,
-        ),
-      isRunning,
-    );
+  return (signal: AbortSignal, timeoutMs: number, isRunning: boolean) => {
+    const readNow = () =>
+      withHolds(
+        repo,
+        target.mergeSha,
+        { signal, timeoutMs },
+        (holdLabels, remaining) =>
+          readMergeWithThreads(
+            () =>
+              hub.world(workId, true, {
+                signal: remaining.signal,
+                deadlineMs: remaining.timeoutMs,
+              }),
+            evidenceRevision,
+            config,
+            repo,
+            target,
+            remaining,
+            readLinear,
+            holdLabels,
+          ),
+        isRunning,
+      );
+    return isRunning
+      ? readNow()
+      : untilLimited(config, { signal, timeoutMs }, readNow);
+  };
 }
