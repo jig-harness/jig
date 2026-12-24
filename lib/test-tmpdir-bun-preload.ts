@@ -174,7 +174,7 @@ const scope = scopeTestTmpdir({
       // A nested run given another home still watches its parents' real state.
       [JIG_TEST_STATE_REAL_DIR_ENV]: formatRealStateDirs([
         realStateDir,
-        ...parseRealStateDirs(inheritedReal),
+        ...(parseRealStateDirs(inheritedReal) ?? []),
       ]),
     };
     for (const [name, value] of Object.entries(scoped))

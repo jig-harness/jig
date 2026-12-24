@@ -24,6 +24,7 @@ import {
   guardLogReader,
   guardRealStatePath,
   homeOf,
+  machineStateDir,
 } from "../plugin/shared/jig-home.ts";
 import { hostIdFile } from "../plugin/shared/liveness.ts";
 import { defaultRunTabDeps } from "../packages/harness/src/shared/orca-tabs.ts";
@@ -335,6 +336,24 @@ test("the guard watches a real state directory whose name holds the path delimit
   expect(() =>
     guardRealStatePath(join(dir, "home", "budget.sqlite"), env),
   ).not.toThrow();
+});
+
+test("a real state value naming no directory leaves the guard watching this home's", () => {
+  const dir = mkdtempSync(join(outerScope.root, "guard-malformed."));
+  const home = join(dir, "home");
+  const other = join(dir, "other", ".local", "state", "jig");
+  const store = join(machineStateDir(home), "tracker", "budget.sqlite");
+  for (const value of ["[]", '[""]', JSON.stringify([other, 1])]) {
+    const env = {
+      HOME: home,
+      USERPROFILE: home,
+      JIG_TEST_STATE_GUARD: join(dir, "guard.log"),
+      JIG_TEST_STATE_REAL_DIR: value,
+    };
+    expect(() => guardRealStatePath(store, env)).toThrow(
+      "real state directory",
+    );
+  }
 });
 
 test("the fixture exemption under one watched directory does not exempt a store another forbids", () => {

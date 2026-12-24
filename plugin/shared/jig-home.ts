@@ -229,22 +229,29 @@ export function formatRealStateDirs(dirs: readonly string[]): string {
 /**
  * The real state directories a {@link JIG_TEST_STATE_REAL_DIR_ENV} value
  * names: a JSON array of paths, or else the value itself as one path.
+ * Undefined when it names none: an empty value, or a JSON array that is empty
+ * or holds anything but non-empty strings.
  */
-export function parseRealStateDirs(value: string | undefined): string[] {
+export function parseRealStateDirs(
+  value: string | undefined,
+): string[] | undefined {
   const text = value?.trim() ?? "";
+  if (text === "") return undefined;
   if (text.startsWith("[")) {
+    let parsed: unknown;
     try {
-      const parsed: unknown = JSON.parse(text);
-      if (
-        Array.isArray(parsed) &&
-        parsed.every((dir) => typeof dir === "string")
-      )
-        return parsed.filter((dir) => dir !== "");
+      parsed = JSON.parse(text);
     } catch {
-      // Not an array: a directory whose name starts with a bracket.
+      // Not JSON: a directory whose name starts with a bracket.
+      return [text];
     }
+    return Array.isArray(parsed) &&
+      parsed.length > 0 &&
+      parsed.every((dir) => typeof dir === "string" && dir !== "")
+      ? parsed
+      : undefined;
   }
-  return text === "" ? [] : [text];
+  return [text];
 }
 
 /** Where `path` lies under the real state directory, as spelled or through links; null when outside. */
@@ -266,9 +273,11 @@ function realStateEntry(real: string, path: string): string | null {
 export function guardRealStatePath(path: string, env: Env = process.env): void {
   const log = trimmed(env[JIG_TEST_STATE_GUARD_ENV]);
   if (log === undefined) return;
-  const reals = parseRealStateDirs(
-    trimmed(env[JIG_TEST_STATE_REAL_DIR_ENV]) ?? realStateDir(env),
-  );
+  // A value naming no directory falls back to this home's, so a malformed
+  // value never leaves the guard watching nothing.
+  const reals = parseRealStateDirs(env[JIG_TEST_STATE_REAL_DIR_ENV]) ?? [
+    realStateDir(env),
+  ];
   // Each root judges the fixture exemption for itself: a path exempt under
   // one root may still be an ordinary store under another.
   const forbidden = reals.some((real) => {
