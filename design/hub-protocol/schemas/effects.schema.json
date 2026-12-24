@@ -54,6 +54,10 @@
             "account": {
               "$ref": "common.schema.json#/$defs/accountBudgetName"
             },
+            "metered": {
+              "const": true,
+              "type": "boolean"
+            },
             "effort": {
               "enum": ["low", "medium", "high", "max"],
               "type": "string"

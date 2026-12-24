@@ -135,6 +135,51 @@ describe("dispatcher account waits", () => {
     expect(runners.skippedRunners()).toEqual([]);
   });
 
+  test("a spend cap holds back every runner on its account, and names itself", () => {
+    const account = { name: "Cedar", provider: "anthropic", shared: false };
+    const config = parseHostConfig({
+      ...BASE_CONFIG,
+      state: mkdtempSync(join(scratch, "spend-cap-")),
+      runners: [
+        { ...claude, account, metered: true },
+        { ...codex, account },
+        { ...codex, name: "spare" },
+      ],
+    });
+    const [capped, peer, spare] = config.runners;
+    if (!capped || !peer || !spare) throw new Error("three runners");
+    let time = nowMs;
+    const runners = openRunners({
+      config,
+      unitSignIn: {},
+      clock: { ...clock, now: () => time },
+      log: () => undefined,
+      changed: () => undefined,
+    });
+    runners.spendCapped(capped, "Spent for today", 600_000);
+    expect(config.runners.map(runners.isUsable)).toEqual([false, false, true]);
+    expect(runners.spendCapOn([capped, peer])).toBe("Spent for today");
+    expect(runners.spendCapOn([capped, spare])).toBeUndefined();
+    expect(runners.capacityUntil([capped, peer])).toBe(nowMs + 600_000);
+    time += 600_000;
+    expect(runners.isUsable(capped)).toBe(true);
+    expect(runners.spendCapOn([capped])).toBeUndefined();
+  });
+
+  test("a metered runner names the account it bills", () => {
+    const read = (runner: object) => () =>
+      parseHostConfig({
+        ...BASE_CONFIG,
+        state: scratch,
+        runners: [{ ...claude, ...runner }],
+      }).runners[0];
+    const account = { name: "Cedar", provider: "anthropic" };
+    expect(read({ account, metered: true })()).toMatchObject({ metered: true });
+    expect(read({ account, metered: false })()).not.toHaveProperty("metered");
+    expect(read({ metered: true })).toThrow("needs the public");
+    expect(read({ account, metered: "yes" })).toThrow("true or false");
+  });
+
   test("a cleared but unsettled refusal does not revive", async () => {
     const state = mkdtempSync(join(scratch, "independent-"));
     let time = nowMs;

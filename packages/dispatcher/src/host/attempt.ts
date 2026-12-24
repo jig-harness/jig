@@ -62,10 +62,10 @@ import {
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
 import { PROCEDURES, readRoundEvidence, roundOf } from "./round.ts";
-import { offerRoutes, routedLaunch } from "./attempt-route.ts";
+import { offerRoutes, routedLaunch, spendWait } from "./attempt-route.ts";
 import { launchGuidance } from "./guidance.ts";
 import { type Decline, offerRefusals } from "./attempt-refusal.ts";
-import { RequestLimited, retryAtOf } from "./request-limit.ts";
+import { RequestLimited, retryAtOf, SpendCapped } from "./request-limit.ts";
 import type { AttemptRunners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
 import {
@@ -141,7 +141,13 @@ export interface LaunchLedger {
     handOver: () => Promise<HandedOver>,
     beforeHandOver?: () => Promise<void>,
     beforeReserve?: () => Promise<void>,
-  ): Promise<{ readonly state: string; readonly code?: string }>;
+  ): Promise<{
+    readonly state: string;
+    readonly code?: string;
+    /** What the hub said of its refusal, and when asking again can help. */
+    readonly reason?: string;
+    readonly retryMs?: number;
+  }>;
   exited(
     workId: string,
     attempt: number,
@@ -637,6 +643,11 @@ export function hostAttempts(
     await session?.end();
     const { state, code } = outcome;
     log("launch-refused", { workId, attempt, state, code });
+    const wait = spendWait(outcome, seat.runner());
+    if (wait) {
+      runners.spendCapped(seat.runner(), wait.reason, wait.retryMs);
+      throw new SpendCapped(wait.reason);
+    }
     if (workflow === "pickup" && mayStartLater(outcome))
       throw new IssueIneligible(`The launch was not admitted: ${code}`);
     return undefined;

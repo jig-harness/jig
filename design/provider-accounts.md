@@ -685,6 +685,11 @@ subscription account has neither: its limit is the vendor's.
   (millionths of a US dollar) and the cap is compared in the same unit, so
   neither a float nor a currency string sits in a row.
 
+- **In the Hub.** A Hub keeps one day's total per account for all of its hosts.
+  Its configuration holds the caps and the prices, and the reservation of a
+  launch is where a run takes its ceiling
+  ([packages/hub/README.md](../packages/hub/README.md#spend-caps-for-metered-accounts)).
+
 ### Usage windows
 
 A flat-rate plan has no cap of Jig's: the vendor bounds it in **usage

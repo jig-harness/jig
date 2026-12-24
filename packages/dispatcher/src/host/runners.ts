@@ -379,6 +379,36 @@ export function openRunners(options: RunnersOptions) {
     tell();
   }
 
+  /** The spend cap, by runner, that the Hub named for a runner's account. */
+  const caps = new Map<string, { reason: string; untilMs: number }>();
+
+  /** Pass over every runner on the account until the Hub may admit a launch. */
+  function spendCapped(
+    { name, account }: Runner,
+    reason: string,
+    retryMs = UNKNOWN_MS,
+  ) {
+    const untilMs = clock.now() + Math.max(retryMs, SHORTEST_MS);
+    for (const runner of config.runners) {
+      if (
+        runner.name !== name &&
+        (account === undefined || runner.account?.name !== account.name)
+      )
+        continue;
+      caps.set(runner.name, { reason, untilMs });
+      if ((skips.get(runner.name)?.untilMs ?? 0) < untilMs)
+        skip(runner, "limit", reason, untilMs);
+    }
+  }
+
+  /** What to say when a spend cap keeps back every one of `candidates`. */
+  function spendCapOn(candidates: readonly Runner[]): string | undefined {
+    const found = candidates.map(({ name }) => caps.get(name));
+    return found.every((cap) => cap && cap.untilMs > clock.now())
+      ? found[0]?.reason
+      : undefined;
+  }
+
   function expireSkip(runner: Runner, now: number): boolean {
     const skipped = skips.get(runner.name);
     if (!skipped) return false;
@@ -849,6 +879,8 @@ export function openRunners(options: RunnersOptions) {
       ),
     canLaunch,
     accountWaiting,
+    spendCapped,
+    spendCapOn,
     skippedRunners,
     needsSkipCheck: () =>
       reported.size > 0 ||
@@ -929,6 +961,8 @@ export type AttemptRunners = Pick<
   | "toolRetryAt"
   | "canLaunch"
   | "accountWaiting"
+  | "spendCapped"
+  | "spendCapOn"
   | "capacityUntil"
   | "ready"
   | "learn"

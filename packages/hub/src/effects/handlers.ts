@@ -241,7 +241,16 @@ export function effectHandlers(
             : {}),
         },
       );
-      if (!result.ok) return refused(message, payload, result.code);
+      if (!result.ok) {
+        if ("reason" in result)
+          throw new RequestRefusal(
+            "budget-exhausted",
+            result.retryMs,
+            undefined,
+            result.reason,
+          );
+        return refused(message, payload, result.code);
+      }
       const { workId, attempt, effectKind } = payload;
       return reply(context, message, "effect.reserved", {
         ...result.value,

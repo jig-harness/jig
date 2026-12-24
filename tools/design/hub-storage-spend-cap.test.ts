@@ -1,0 +1,484 @@
+// Scope: the daily spend cap of a metered account in Hub storage. Two hosts
+// launch on one account; what they start, finish, report or never start decides
+// whether the next launch of the day fits.
+import { strict as assert } from "node:assert";
+import { expect, test } from "bun:test";
+import type { SpendCaps } from "../../packages/hub/src/storage/launch-spend.ts";
+import {
+  type RecoveredHubStorage,
+  trackerPartition,
+} from "../../packages/hub/src/storage/index.ts";
+import {
+  effectDigest,
+  journalGenesis,
+} from "../../packages/protocol/src/effect-journal.ts";
+import {
+  accepted,
+  grant,
+  observation,
+  trusted,
+} from "./hub-storage-fixture.ts";
+import {
+  chainLink,
+  type Fixture,
+  initial,
+  open,
+  recoveryFixture,
+  runner,
+} from "./hub-storage-recovery-fixture.ts";
+import { DAY, DAY_ONE, HOUR, NOON } from "./hub-measurement-fixture.ts";
+
+const DOLLAR = 1_000_000;
+const FOREVER = DAY_ONE + 2_000 * DAY;
+const other = { ...runner, hostId: "2".repeat(32) };
+const hosts = [runner, other];
+const price = {
+  input: DOLLAR,
+  output: 4 * DOLLAR,
+  cacheRead: DOLLAR / 10,
+  cacheWrite: 2 * DOLLAR,
+};
+
+const capsOf = (daily = 10, perRun = 2.5, timeZone = "UTC"): SpendCaps =>
+  new Map([
+    [
+      "Cedar",
+      {
+        dailyMicros: daily * DOLLAR,
+        perRunMicros: perRun * DOLLAR,
+        timeZone,
+        prices: new Map([["model-a", price]]),
+      },
+    ],
+  ]);
+
+type Route = NonNullable<
+  Extract<
+    Parameters<RecoveredHubStorage["reserveEffect"]>[0]["target"],
+    { workflow: string }
+  >["route"]
+>;
+const metered: Route = { runner: "sample", account: "Cedar", metered: true };
+
+async function cappedHub(
+  f: Fixture,
+  spendCaps: SpendCaps | undefined = capsOf(),
+  clock = { ms: NOON },
+) {
+  const { databasePath, instance } = f.config;
+  const hub = await open(
+    {
+      ...f,
+      config: {
+        databasePath,
+        instance,
+        ...(spendCaps ? { spendCaps } : {}),
+      },
+    },
+    { now: () => clock.ms },
+  );
+  for (const { hostId } of hosts) {
+    expect(
+      await hub.recordDirectoryGrant({
+        ...grant,
+        subject: hostId,
+        expiresAtMs: FOREVER,
+        destinations: ["work"],
+      }),
+    ).toEqual(accepted);
+    expect(
+      await hub.applyDirectoryGrant({
+        subject: hostId,
+        revision: grant.revision,
+        destination: "work",
+      }),
+    ).toEqual(accepted);
+  }
+  expect(
+    await hub.recordSourceObservation({
+      ...trusted,
+      kind: "tracker",
+      observation,
+    }),
+  ).toEqual(accepted);
+  const input = hub.nextSourceInvalidation(
+    trackerPartition(observation.sourceInstanceId),
+  );
+  assert(input);
+  const inputs = [input];
+  expect(await hub.applySourceInvalidation(input)).toEqual(accepted);
+  expect(await hub.confirmSourceInvalidation(input, clock.ms)).toEqual(
+    accepted,
+  );
+  let count = 0;
+  const seqs = new Map<string, { seq: number; prev: string }>();
+
+  /** Claim a new piece of work on `host` and ask for its launch. */
+  async function ask(
+    host = runner,
+    route: Route | null = metered,
+    model = "model-a",
+  ) {
+    count += 1;
+    const id = count.toString(16).padStart(32, "0");
+    const workId = `issue:tracker:${count}`;
+    expect(
+      await hub.recordWorkOffer({
+        ...host,
+        workId,
+        offerId: `offer-${count}`,
+        target: "target",
+        evidenceRevision: 1,
+        evaluation: 1,
+        remaining: 1,
+        expiresAtMs: FOREVER,
+        targets: [
+          {
+            kind: "branch",
+            sourceInstanceId: "forge",
+            repositoryId: "repository",
+            ref: `refs/heads/${workId}`,
+          },
+        ],
+        inputs,
+      }),
+    ).toEqual(accepted);
+    const base = {
+      ...host,
+      nowMs: clock.ms,
+      workId,
+      attempt: 1,
+      leaseId: id,
+      authorityGeneration: 1,
+      expectedEvidenceRevision: 1,
+      id: `wire-${count}`,
+    };
+    expect(
+      await hub.claimWork({
+        ...base,
+        offerId: `offer-${count}`,
+        evaluationGeneration: 1,
+        idempotencyKey: `claim-${count}`,
+        expiresAtMs: FOREVER,
+      }),
+    ).toMatchObject(accepted);
+    const target = {
+      workflow: "pickup",
+      model,
+      ...(route ? { route } : {}),
+      workspaceDigest: `sha256:${"1".repeat(64)}`,
+      bindingAuthorityGeneration: 1,
+    } as const;
+    const effect = { effectKind: "launch", target } as const;
+    const request = {
+      ...base,
+      ...effect,
+      reservationId: id,
+      idempotencyKey: `reserve-${count}`,
+      effectDigest: effectDigest({ ...effect, workId, attempt: 1 }),
+      evidenceDeadlineAtMs: clock.ms + HOUR,
+    };
+    return { base, id, request, reply: await hub.reserveEffect(request) };
+  }
+
+  type Launch = Awaited<ReturnType<typeof ask>>;
+  const settle = async (
+    { base, id }: Launch,
+    key: string,
+    appliedProof: object,
+  ) => {
+    const settled = await hub.settleEffect(
+      {
+        ...base,
+        reservationId: id,
+        invocationId: id,
+        id: `${key}-${id}`,
+        idempotencyKey: `${key}-${id}`,
+        nowMs: clock.ms,
+      },
+      { resolution: "confirmed-applied", appliedProof } as Parameters<
+        typeof hub.settleEffect
+      >[1],
+    );
+    expect(settled).toMatchObject({ ok: true });
+  };
+
+  return {
+    hub,
+    clock,
+    ask,
+    /** Ask for a launch that must be admitted, and start its worker. */
+    async start(host = runner) {
+      const launch = await ask(host);
+      expect(launch.reply).toMatchObject({ ok: true });
+      const { base, id } = launch;
+      const at = seqs.get(host.hostId) ?? {
+        seq: 0,
+        prev: journalGenesis({
+          instanceId: initial.instanceId,
+          hostId: host.hostId,
+          incarnation: host.boot,
+        }),
+      };
+      const link = chainLink(at.seq + 1, at.prev, "consume-pending", id, id);
+      seqs.set(host.hostId, { seq: link.seq, prev: link.entryDigest });
+      expect(
+        await hub.consumeEffect({
+          ...base,
+          reservationId: id,
+          invocationId: id,
+          journalTipSeq: link.seq,
+          journalTipDigest: link.entryDigest,
+          anchorExtension: [link],
+        }),
+      ).toMatchObject({ ok: true });
+      await settle(launch, "started", {
+        kind: "launch-started",
+        workerRunId: `run-${id}`,
+        startedAtMs: clock.ms,
+      });
+      return launch;
+    },
+    exit: (launch: Launch) =>
+      settle(launch, "exited", {
+        kind: "launch-exited",
+        workerRunId: `run-${launch.id}`,
+        exitCode: 0,
+        zeroLiveProcesses: true,
+        exitedAtMs: clock.ms,
+      }),
+    async report(
+      { base }: Launch,
+      tokens: {
+        input?: number;
+        output?: number;
+        cacheRead?: number;
+        cacheWrite?: number;
+      },
+      {
+        coverage = "complete",
+        model = "model-a",
+        key = "report",
+      }: {
+        coverage?: "complete" | "partial";
+        model?: string;
+        key?: string;
+      } = {},
+    ) {
+      const { input = 0, output = 0, cacheRead = 0, cacheWrite = 0 } = tokens;
+      const reply = await hub.recordWorkResult({
+        id: `${key}-${base.workId}`,
+        authorityGeneration: 1,
+        nowMs: clock.ms,
+        hostId: base.hostId,
+        result: {
+          idempotencyKey: `${key}-${base.workId}`,
+          workId: base.workId,
+          attempt: 1,
+          leaseId: base.leaseId,
+          resultKind: "terminal",
+          outcome: "completed",
+          evidenceRevision: 1,
+          completedAtMs: clock.ms,
+          runEvidence: {
+            runId: `run-${base.workId}`,
+            stage: "implement",
+            coverage,
+            billingClass: "metered",
+            includesChildren: false,
+          },
+          usage: {
+            inputTokens: input,
+            outputTokens: output,
+            tokenBreakdown: [
+              {
+                provider: "sample",
+                model,
+                stage: "implement",
+                inputTokens: input,
+                outputTokens: output,
+                cacheReadTokens: cacheRead,
+                cacheWriteTokens: cacheWrite,
+                startedAtMs: clock.ms,
+                endedAtMs: clock.ms,
+              },
+            ],
+          },
+        },
+      });
+      expect(reply).toMatchObject({ ok: true });
+    },
+  };
+}
+
+const REACHED = "The account has reached its daily spend cap";
+const refused = (reason: string, retryMs: number) =>
+  ({ ok: false, code: "spend-cap", reason, retryMs }) as const;
+const reached = (retryMs: number) => refused(REACHED, retryMs);
+const admitted = { ok: true, changed: true };
+
+test("two hosts share one daily total, and runs under way go on", async () => {
+  using f = recoveryFixture();
+  const m = await cappedHub(f);
+  const running = [];
+  for (const host of [runner, other, runner, other])
+    running.push(await m.start(host));
+  // Four runs at $2.50 may use the whole $10.
+  for (const host of hosts)
+    expect((await m.ask(host)).reply).toEqual(reached(600_000));
+  const [first] = running;
+  assert(first);
+  await m.exit(first);
+  // It used $0.50, so $2 of its ceiling is free again: not enough for a run.
+  await m.report(first, { input: 100_000, output: 100_000 });
+  expect((await m.ask(other)).reply).toEqual(reached(600_000));
+});
+
+test("a whole price replaces the ceiling of its run and makes room", async () => {
+  using f = recoveryFixture();
+  const m = await cappedHub(f, capsOf(5.3));
+  const first = await m.start();
+  await m.start(other);
+  expect((await m.ask()).reply).toEqual(reached(600_000));
+  // 1M cached reads at $0.10 with cache writes of $0.20: nothing like $2.50.
+  await m.report(first, { cacheRead: 1_000_000, cacheWrite: 100_000 });
+  await m.exit(first);
+  const rows = f.db
+    .query<{ body: string }, []>(
+      "SELECT body FROM event_record WHERE family='launch-spend' ORDER BY entity",
+    )
+    .all();
+  expect(JSON.parse(rows[0]?.body ?? "")).toMatchObject({
+    runs: { "run-issue:tracker:1": { micros: 300_000, whole: true } },
+  });
+  expect((await m.ask()).reply).toMatchObject(admitted);
+});
+
+test("usage that is partial or has no price counts at the ceiling or above it", async () => {
+  for (const [tokens, options, next] of [
+    [{ input: 1_000 }, { coverage: "partial" }, admitted],
+    [{ input: 1_000 }, { model: "model-b" }, admitted],
+    // $3 of a partial report is above the ceiling and leaves $2 of $5.
+    [{ input: 3_000_000 }, { coverage: "partial" }, reached(12 * HOUR)],
+  ] as const) {
+    using f = recoveryFixture();
+    const m = await cappedHub(f, capsOf(5));
+    const run = await m.start();
+    await m.report(run, tokens, options);
+    await m.exit(run);
+    expect((await m.ask(other)).reply).toMatchObject(next);
+    if (next === admitted)
+      expect((await m.ask(other)).reply).toMatchObject({ ok: false });
+  }
+});
+
+test("a repeated, smaller or later report never adds to a run or takes from it", async () => {
+  using f = recoveryFixture();
+  const m = await cappedHub(f, capsOf(4.9));
+  const run = await m.start();
+  await m.report(run, { input: 2_400_000 }, { key: "one" });
+  await m.report(run, { input: 2_400_000 }, { key: "two" });
+  await m.report(run, { input: 1 }, { key: "three", coverage: "partial" });
+  await m.exit(run);
+  expect((await m.ask()).reply).toMatchObject(admitted);
+});
+
+test("an overrun counts in full and waits for the account's next day", async () => {
+  using f = recoveryFixture();
+  // 12:00 UTC is 13:00 in Amsterdam, whose day ends an hour before UTC's.
+  const m = await cappedHub(f, capsOf(10, 2.5, "Europe/Amsterdam"));
+  const run = await m.start();
+  await m.report(run, { input: 9_000_000 });
+  await m.exit(run);
+  expect((await m.ask()).reply).toEqual(reached(11 * HOUR));
+  m.clock.ms += 11 * HOUR - 1;
+  expect((await m.ask()).reply).toEqual(reached(1));
+  m.clock.ms += 1;
+  expect((await m.ask(other)).reply).toMatchObject(admitted);
+});
+
+test("a run that goes on past midnight counts on both days", async () => {
+  using f = recoveryFixture();
+  const m = await cappedHub(f, capsOf(2.5));
+  const run = await m.start();
+  m.clock.ms += DAY;
+  expect((await m.ask()).reply).toEqual(reached(600_000));
+  await m.exit(run);
+  expect((await m.ask()).reply).toEqual(reached(12 * HOUR));
+  m.clock.ms += DAY;
+  expect((await m.ask()).reply).toMatchObject(admitted);
+});
+
+test("a launch that never started gives its ceiling back", async () => {
+  using f = recoveryFixture();
+  const m = await cappedHub(f, capsOf(2.5));
+  const { reply } = await m.ask();
+  expect(reply).toMatchObject(admitted);
+  expect((await m.ask(other)).reply).toEqual(reached(600_000));
+  // The reservation lives a minute, and no worker can start on it after that.
+  m.clock.ms += 60_000;
+  expect((await m.ask(other)).reply).toMatchObject(admitted);
+});
+
+test("the same request again takes no second share of the day", async () => {
+  using f = recoveryFixture();
+  const m = await cappedHub(f, capsOf(5));
+  const { request, reply } = await m.ask();
+  expect(reply).toMatchObject(admitted);
+  expect(await m.hub.reserveEffect(request)).toMatchObject({
+    ok: true,
+    changed: false,
+  });
+  expect((await m.ask(other)).reply).toMatchObject(admitted);
+});
+
+test("a metered launch needs a cap for its account and a price for its model", async () => {
+  using f = recoveryFixture();
+  const m = await cappedHub(f);
+  const noCap = refused(
+    "The Hub has no spend cap for this metered account",
+    HOUR,
+  );
+  const { account: _, ...unnamed } = metered;
+  expect((await m.ask(runner, { ...metered, account: "Birch" })).reply).toEqual(
+    noCap,
+  );
+  expect((await m.ask(runner, unnamed)).reply).toEqual(noCap);
+  expect((await m.ask(runner, metered, "model-b")).reply).toEqual(
+    refused("The account's spend cap has no price for this model", HOUR),
+  );
+});
+
+test("a Hub without caps, or an account paid by plan, launches as before", async () => {
+  using f = recoveryFixture();
+  const m = await cappedHub(f, new Map());
+  for (const route of [
+    null,
+    { runner: "sample" },
+    { runner: "sample", account: "Cedar" },
+  ])
+    expect((await m.ask(runner, route)).reply).toMatchObject(admitted);
+  expect(
+    f.db.query("SELECT 1 FROM event_record WHERE family='launch-spend'").all(),
+  ).toEqual([]);
+});
+
+test("a pickup that the cap kept from starting gets its try back", async () => {
+  using f = recoveryFixture();
+  const m = await cappedHub(f, capsOf(2.5));
+  await m.start();
+  const { base, reply } = await m.ask(other);
+  expect(reply).toEqual(reached(600_000));
+  expect(
+    await m.hub.releaseLease({
+      ...base,
+      idempotencyKey: "release",
+      reason: "runner-budget-exhausted",
+    }),
+  ).toMatchObject({ ok: true });
+  expect(
+    f.db
+      .query("SELECT remaining FROM work_order WHERE work_id=?")
+      .get(base.workId),
+  ).toEqual({ remaining: 1 });
+});

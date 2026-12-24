@@ -43,6 +43,7 @@ import {
   sameTrackerWrite,
   withinFollowup,
 } from "./followup.ts";
+import { reserveSpend, type SpendCaps } from "./launch-spend.ts";
 import { madeEffect } from "./publication.ts";
 import { checkDutyLease } from "./owner-leases.ts";
 import type { RecoveryMutation } from "./recovered.ts";
@@ -567,6 +568,7 @@ export function effectOperations(
   sign: SignUnderFence,
   now: () => number,
   pickupLabels: readonly string[] = [],
+  spendCaps: SpendCaps = new Map(),
 ) {
   const ready = (tx: Queries, input: EffectAttempt, target: EffectTarget) =>
     readyAttempt(tx, input, target, pickupLabels);
@@ -709,6 +711,8 @@ export function effectOperations(
             !hasDraftPush(tx, request)
           )
             return conflict("effect-forbidden");
+          const overspent = reserveSpend(tx, spendCaps, { ...request, nowMs });
+          if (overspent) return overspent;
           bindPublisherLease(tx, input, current.attempt.boot);
           tx.run(sql`INSERT INTO effect(p,reservation,work_id,attempt_no,effect_kind,target_body,digest,expires_ms,status,evidence)
           VALUES ('work',${reservationId},${workId},${attempt},${effectKind},${body},${effectDigest},${expiresAtMs},'reserved','{}')`);

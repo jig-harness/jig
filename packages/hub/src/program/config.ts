@@ -13,6 +13,7 @@ import {
   isOrigin,
 } from "../server/startup.ts";
 import type { HubAddress, HubListener } from "../server/types.ts";
+import { readSpendCaps } from "./spend-caps.ts";
 import { sourceInstanceClaimKeysOption } from "./claim-keys.ts";
 import { ConfigurationError, exact, path } from "./fields.ts";
 import { readConnectors } from "./connectors-config.ts";
@@ -158,6 +159,7 @@ function splitFields(value: unknown) {
     pushFrontTermDays,
     rollout,
     sourceInstanceClaimKeys,
+    spendCaps,
     ...input
   } = value as Record<string, unknown>;
   const sources =
@@ -187,6 +189,7 @@ function splitFields(value: unknown) {
       sourceInstanceClaimKeys,
       sources ? configuredSubjects(sources) : [],
     ),
+    spendCaps: readSpendCaps(spendCaps),
     trustsFront,
   };
 }
@@ -220,6 +223,7 @@ function readBase(value: unknown) {
     pushFrontTermDays,
     rollout,
     sourceInstanceClaimKeys,
+    spendCaps,
   } = splitFields(value);
   exact(input, [
     ...(trustsFront ? ["frontSecretFile"] : []),
@@ -282,6 +286,7 @@ function readBase(value: unknown) {
       ),
       repositories: mergeRepositories(sources),
       sourceInstanceClaimKeys,
+      spendCaps,
     },
     recoveryLogPath,
     recoveryCopyPath,

@@ -790,7 +790,7 @@ export async function recoverHubStorage(
       Object.assign(
         claimOperations(writer.mutate, read, now, held, config),
         offerOperations(writer.mutate, read, now, held, config),
-        resultOperations(writer.mutate, now),
+        resultOperations(writer.mutate, now, config.spendCaps),
         Object.assign(
           pickupOperations(writer.mutate, read, now),
           roundOfferOperations(writer.mutate, read, now, held),
@@ -879,6 +879,7 @@ export async function recoverHubStorage(
         writer.sign,
         now,
         config.pickupLabels,
+        config.spendCaps,
       ),
       Object.assign(
         settlementOperations(writer.mutate, read, fence.instanceId, now),
