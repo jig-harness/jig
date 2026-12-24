@@ -1,4 +1,5 @@
 import { closeSync, constants, fstatSync, openSync, writeSync } from "node:fs";
+import { isatty } from "node:tty";
 
 // One deadline over the whole stop: listeners, recovery log, database and the
 // logger's flush. A close that stalls past it ends the process, so a stop
@@ -18,10 +19,22 @@ export const LAST_LINES_MS = 1_000;
  * spawned child's, the journal's) non-blocking, so a write to it fails while
  * its reader lags. A pipe inherited from a shell stays blocking, and a write
  * to a full one would wait in the kernel past any bound: such a pipe is opened
- * again, non-blocking, which leaves the flags its other holders share alone. */
+ * again, non-blocking, which leaves the flags its other holders share alone.
+ * A terminal whose output is stopped (Ctrl+S) blocks the same way. One that
+ * belongs to another user (`sudo -u`) cannot be opened again: write to it as
+ * it is, rather than lose the records. */
 function lastLinesTarget() {
-  if (!fstatSync(2).isFIFO()) return 2;
-  return openSync("/proc/self/fd/2", constants.O_WRONLY | constants.O_NONBLOCK);
+  const terminal = isatty(2);
+  if (!terminal && !fstatSync(2).isFIFO()) return 2;
+  try {
+    return openSync(
+      "/proc/self/fd/2",
+      constants.O_WRONLY | constants.O_NONBLOCK | constants.O_NOCTTY,
+    );
+  } catch (error) {
+    if (terminal) return 2;
+    throw error;
+  }
 }
 
 /** Write text to standard error synchronously, as the last act before the

@@ -468,9 +468,37 @@ function openSocketPair(): { read: number; write: number } {
   }
 }
 
+/** A terminal's two ends: a person's Hub writes to one, and Ctrl+S stops it. */
+function openTerminal(): { read: number; write: number } {
+  const { symbols, close } = dlopen("libc.so.6", {
+    openpty: { args: ["ptr", "ptr", "ptr", "ptr", "ptr"], returns: "int" },
+  });
+  try {
+    const ends = new Int32Array(2);
+    const made = symbols.openpty(ptr(ends), ptr(ends, 4), null, null, null);
+    const [read, write] = ends;
+    if (made !== 0 || read === undefined || write === undefined)
+      throw new Error("a terminal could not be made");
+    return { read, write };
+  } finally {
+    close();
+  }
+}
+
+/** Read once. A terminal whose writer is gone answers EIO, not an end. */
+function readSome(fd: number, buffer: Buffer): number {
+  try {
+    return readSync(fd, buffer);
+  } catch (error) {
+    if ((error as { code?: unknown }).code === "EIO") return 0;
+    throw error;
+  }
+}
+
 const STDERR_KINDS = [
   { kind: "blocking pipe", mode: "blocking", open: openPipe },
   { kind: "non-blocking socket", mode: "non-blocking", open: openSocketPair },
+  { kind: "terminal", mode: "blocking", open: openTerminal },
 ] as const;
 
 async function withFullStderr(
@@ -506,7 +534,7 @@ async function withFullStderr(
     let text = "";
     const buffer = Buffer.alloc(1 << 16);
     for (;;) {
-      const read = readSync(pipe.read, buffer);
+      const read = readSome(pipe.read, buffer);
       if (read === 0) break;
       text += buffer.toString("utf8", 0, read);
     }
