@@ -82,11 +82,14 @@ export const runnerProvider = ({ account, baseUrl, kind }: Runner) =>
 export const isOpencodeGoPath = (baseUrl: string) =>
   /^\/zen\/go(?:\/|$)/.test(new URL(baseUrl).pathname);
 
-const isOpencodeGo = (runner: Runner) =>
-  runner.kind === "opencode" &&
-  runner.baseUrl !== undefined &&
-  runnerProvider(runner) === "opencode" &&
-  isOpencodeGoPath(runner.baseUrl);
+/** An OpenCode Go plan at OpenCode's own address. A configured provider
+ * cannot make another gateway's address count as one. */
+const isOpencodeGo = ({ kind, baseUrl, account }: Runner) =>
+  kind === "opencode" &&
+  baseUrl !== undefined &&
+  gatewayProvider(baseUrl) === "opencode" &&
+  (account?.provider ?? "opencode") === "opencode" &&
+  isOpencodeGoPath(baseUrl);
 
 /** Whether the runner's program or provider can say how much is used. */
 export const publishesLimit = (runner: Runner) =>

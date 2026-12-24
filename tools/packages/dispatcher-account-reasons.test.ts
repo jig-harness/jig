@@ -400,3 +400,74 @@ test("a Hub that knows no monthly window keeps the rest of the account report", 
   expect(tried[1]).not.toContain('"monthly"');
   expect(client.acceptsExecutionPlace()).toBe(true);
 });
+
+test("an idle OpenCode Go account is read again, and no other OpenCode address is taken for Go", async () => {
+  const reads = join(scratch, "go-idle-reads");
+  writeFileSync(reads, "");
+  const go: Runner = {
+    ...RUNNER,
+    name: "go-idle",
+    kind: "opencode",
+    model: "opencode-go/kimi-k2",
+    signIn: join(scratch, "go-idle.key"),
+    baseUrl: "https://opencode.ai/zen/go/v1",
+  };
+  const zen: Runner = {
+    ...go,
+    name: "zen-idle",
+    signIn: join(scratch, "zen-idle.key"),
+    baseUrl: "https://opencode.ai/zen/v1",
+  };
+  const elsewhere: Runner = {
+    ...go,
+    name: "elsewhere",
+    signIn: join(scratch, "elsewhere.key"),
+    baseUrl: "https://gateway.example/zen/go/v1",
+    account: { name: "Elsewhere", provider: "opencode", shared: false },
+  };
+  const reading = JSON.stringify({
+    schema: "jig-runner-limits/v1",
+    state: "ok",
+    resetsAtMs: null,
+    reason: "read",
+    windows: [
+      { name: "weekly", usedPercent: 20, resetsAtMs: nowMs + 86_400_000 },
+    ],
+  });
+  const seen = openRunners({
+    config: {
+      harness: harness(
+        `basename "$JIG_OPENCODE_KEY_FILE" >> ${reads}; echo '${reading}'`,
+      ),
+      runners: [go, zen, elsewhere],
+    },
+    unitSignIn: {},
+    clock,
+    log: () => undefined,
+    changed: () => undefined,
+  });
+  const started = nowMs;
+  try {
+    expect(await seen.refreshBudgets(signal)).toBe(true);
+    nowMs = started + 300_000;
+    await seen.refreshBudgets(signal);
+    expect(readFileSync(reads, "utf8")).toBe("go-idle.key\ngo-idle.key\n");
+    expect(
+      seen
+        .accountBudgets()
+        .map(({ name, readAtMs, noReading }) => [name, readAtMs, noReading]),
+    ).toEqual([
+      ["go-idle", nowMs, undefined],
+      ["zen-idle", null, "no-limit-published"],
+      ["Elsewhere", null, "no-limit-published"],
+    ]);
+    // A reading the gateway gives anyway is not shown as OpenCode Go's.
+    expect(await seen.ready(elsewhere, signal)).toBeDefined();
+    expect(seen.accountBudgets()[2]).toMatchObject({
+      windows: [],
+      noReading: "no-limit-published",
+    });
+  } finally {
+    nowMs = started;
+  }
+});

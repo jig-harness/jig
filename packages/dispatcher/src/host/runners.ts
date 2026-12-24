@@ -677,10 +677,14 @@ export function openRunners(options: RunnersOptions) {
   }
 
   /** Whether to read the account when nothing starts on it. A sign-in that may
-   * not read its usage is asked once, and again when its file changes. */
+   * not read its usage is asked once, and again when its file changes. Other
+   * OpenCode plans than Go are read only to end a learned wait. */
   function canRefreshBudget(runner: Runner): boolean {
     if (runner.kind === "opencode")
-      return waits.get(accountOf(runner)).wait !== undefined;
+      return (
+        publishesLimit(runner) ||
+        waits.get(accountOf(runner)).wait !== undefined
+      );
     if (!canTrackBudget(runner)) return false;
     if (
       runner.quotaSource ||
