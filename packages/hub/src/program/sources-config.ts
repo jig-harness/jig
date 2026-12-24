@@ -4,7 +4,6 @@
 import { sourceKindOf } from "@jig/protocol/source-kind";
 import type { TargetRepository } from "../core/source-bindings/mode-record.ts";
 import { createPrivateKey, sign } from "node:crypto";
-import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   type ConfiguredRegistry,
@@ -757,13 +756,23 @@ function appToken({
   };
 }
 
-/** Read the webhook secrets, and prove that every token can be read. */
+/** Check a token file that can still be missing: the other sources do not wait
+ * for it. */
+function laterToken(file: string): void {
+  try {
+    storedToken(file, 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+/** Read the webhook secrets, and prove that every token that has to be there
+ * can be read. */
 export function readSourceSecrets(config: SourcesConfig): SourceSecrets {
   const { github, linear, jira, registryTokenFile: shared } = config;
   if (shared !== undefined) storedToken(shared);
   if (linear) storedToken(linear.tokenFile, 0o600);
-  // The token of a Jira site can come later. Its other sources do not wait.
-  if (jira && existsSync(jira.tokenFile)) storedToken(jira.tokenFile, 0o600);
+  if (jira) laterToken(jira.tokenFile);
   // A link or a copy would give one owner's credential to another as well.
   const owners = (github?.owners ?? []).map(
     ({ tokenFile }) => storedToken(tokenFile).token,

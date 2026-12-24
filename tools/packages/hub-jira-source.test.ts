@@ -484,6 +484,6 @@ test("a wait that Jira names beyond its hourly window is tried again after an ho
   await world.pass(() => jira.requests.length > 0);
   const asked = jira.requests.length;
   const heldMs = clock.wallMs();
-  await world.pass(() => jira.requests.length > asked, 80 * MINUTE);
+  await world.pass(() => jira.requests.length > asked, 68 * MINUTE);
   expect(clock.wallMs() - heldMs).toBeGreaterThan(55 * MINUTE);
 });
