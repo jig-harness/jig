@@ -376,6 +376,12 @@ port. `HUB_POSTGRES_VERSION` sets the image tag and
 `HUB_POSTGRES_DEADLINE_SECONDS` sets the timeout for each wait. The cluster
 owner is `hub_owner`.
 
+A registry refuses a pull now and then. When Docker does not have the image,
+the script pulls it first: at most 3 tries, 10 and then 20 seconds apart, each
+bounded by `HUB_POSTGRES_PULL_SECONDS` (default 30). Each failed try is logged,
+and the script exits 1 without starting anything when the last one fails. A
+digest-pinned `HUB_POSTGRES_VERSION` is pulled by that digest.
+
 ## Recovery gate
 
 A Hub that lost its database must come back without repeating work it already

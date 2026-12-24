@@ -11,13 +11,19 @@
 # Environment: HUB_POSTGRES_VERSION (image tag, default 18-alpine),
 # HUB_POSTGRES_NAME (container and network name prefix, default
 # jig-hub-postgres), HUB_POSTGRES_PORT (override Docker's automatic host
-# port allocation), HUB_POSTGRES_DEADLINE_SECONDS (each wait, default 60).
+# port allocation), HUB_POSTGRES_DEADLINE_SECONDS (each wait, default 60),
+# HUB_POSTGRES_PULL_SECONDS (each pull try, default 30).
+#
+# A registry refuses a pull now and then, so the script pulls an image it does
+# not have itself: at most 3 tries, 10 and then 20 seconds apart, each try
+# bounded where timeout(1) exists, about two minutes in all. It starts nothing unless a try succeeds.
 set -euo pipefail
 
 image="postgres:${HUB_POSTGRES_VERSION:-18-alpine}"
 name="${HUB_POSTGRES_NAME:-jig-hub-postgres}"
 port="${HUB_POSTGRES_PORT:-}"
 deadline="${HUB_POSTGRES_DEADLINE_SECONDS:-60}"
+pull_seconds="${HUB_POSTGRES_PULL_SECONDS:-30}"
 primary="$name-primary"
 standby="$name-standby"
 # The cluster superuser is the database owner and is not named postgres, so
@@ -64,6 +70,37 @@ wait_for() {
   fail "timed out after ${deadline}s waiting for $what" "$out"
 }
 
+# pull_image: pulls $image unless Docker has it, retrying a refused or
+# stalled try; exits 1 after the last one.
+pull_image() {
+  local tries=3 try=1 pause=10 status
+  if docker image inspect "$image" >/dev/null 2>&1; then return 0; fi
+  while :; do
+    log "pull $try of $tries of $image"
+    status=0
+    if command -v timeout >/dev/null; then
+      timeout "$pull_seconds" docker pull "$image" >&2 || status=$?
+    else
+      docker pull "$image" >&2 || status=$?
+    fi
+    if [ "$status" -eq 0 ]; then return 0; fi
+    if [ "$status" -eq 124 ]; then
+      log "pull $try of $tries timed out after ${pull_seconds}s"
+    else
+      log "pull $try of $tries exited $status"
+    fi
+    if [ "$try" -ge "$tries" ]; then break; fi
+    log "trying again in ${pause}s"
+    sleep "$pause"
+    try=$((try + 1))
+    pause=$((pause * 2))
+  done
+  local message="could not pull $image after $tries tries; nothing was started"
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error::$message" >&2; else log "$message"; fi
+  exit 1
+}
+
+pull_image
 docker network create "$name" >&2
 docker run -d --name "$primary" --network "$name" -p "127.0.0.1:$port:5432" \
   -e POSTGRES_USER="$owner" -e POSTGRES_DB="$database" \
