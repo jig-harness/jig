@@ -309,9 +309,10 @@ export async function runHost(
         const reason = await settle(held);
         if (reason === "worker-exit-pending") {
           log("claim-waiting-for-exit", { workId, attempt });
+          const leave = seats.hold();
           void keepTrack({
             renewNow: () => undefined,
-            ended: waitForWorkerExit(slot, held),
+            ended: waitForWorkerExit(slot, held).finally(leave),
           });
         } else if (reason)
           await attempts.release(slot, held.offer, held.grant, reason);

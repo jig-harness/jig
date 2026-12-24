@@ -159,10 +159,29 @@ test.each([
     const { host } = world;
     const { offer, grant } = await host.claimNewest();
     const claim: ClaimRecord = {};
-    const { linear } = host;
-    if (!linear) throw new Error("The host has no Linear publisher");
+    const { linear, ledger } = host.ports;
+    if (!linear || !ledger)
+      throw new Error("The host has no Linear publisher or ledger");
     const stop = new AbortController();
     await linear.claim(offer, grant, stop.signal, claim);
+    const workerRunId = "a".repeat(32);
+    expect(
+      await ledger.perform(
+        grant,
+        {
+          effectKind: "launch",
+          target: {
+            workflow: "pickup",
+            model: "claude-opus-5-5",
+            workspaceDigest: `sha256:${"a".repeat(64)}`,
+            bindingAuthorityGeneration: grant.authorityGeneration,
+          },
+        },
+        async () => ({
+          applied: { kind: "launch-started", workerRunId, startedAtMs: now() },
+        }),
+      ),
+    ).toMatchObject({ state: "running" });
     const out = join(host.config.attempts, grant.leaseId, OUTPUT);
     mkdirSync(out, { recursive: true });
     writeFileSync(join(out, "patch"), "work the agent saved");
@@ -195,7 +214,16 @@ test.each([
       },
       lease,
       (...args) => linear.undoClaim(grant, claim, ...args),
-      async () => stop.abort("host-shutdown"),
+      async () => {
+        await ledger.exited(grant.workId, grant.attempt, {
+          kind: "launch-exited",
+          workerRunId,
+          zeroLiveProcesses: true,
+          exitCode: 0,
+          exitedAtMs: now(),
+        });
+        stop.abort("host-shutdown");
+      },
     );
     expect(reason).toBe(resumable ? undefined : "host-shutdown");
     expect(world.issue).toMatchObject(
@@ -249,12 +277,17 @@ test.each([
       }
       await recover();
     });
+    using status = spyOn(world.host.hub, "status");
     const stop = new AbortController();
     const loop = runHost(
       { ...world.host.ports, takeOver: world.host.takeOver },
       stop.signal,
     );
     try {
+      if (!saved) {
+        await until(() => status.mock.calls.length > 0);
+        expect(status.mock.calls[0]?.[0].activeAttempts).toBe(1);
+      }
       await until(() => released(world) !== undefined);
     } finally {
       stop.abort();
