@@ -48,10 +48,10 @@ drive them to convergence. Who merges depends on what the change touches.
   maintainer can withdraw the grant at any time.
 - **[Reserved changes](../../GLOSSARY.md#reserved-change): only after the
   maintainer's own approval** of that pull request. Reserved are changes to
-  security, sign-in or authorization, releases, workflows (`.github/`), the licence, governance or the merge rules
-  themselves. What makes a pull request ready to merge is part of the merge
-  rules. Releases means how a version is made, published or moved to a
-  channel; a routine change that a later version contains stays routine. An
+  security, sign-in or authorization, releases, workflows (`.github/`), the
+  licence, governance or the merge rules themselves. What makes a pull
+  request ready to merge is part of the merge rules. Releases means how a
+  version is made, published or moved to a channel; a routine change that a later version contains stays routine. An
   agent checks a reserved change, says what it found and leaves the pull
   request open. Neither its verdict nor green checks stand in for the
   approval, which is a
@@ -124,12 +124,12 @@ reserved change needs the maintainer's approval on either route.
 
 ## Extraction (decisions-become-checks)
 
-GitHub does not enforce who merges: branch protection on `main` requires the
-`gates` check and every review thread resolved, and forbids force-pushes and
-deleting the branch, but requires no approving review. So the independent
-check and the maintainer's approval rest on the instructions agents follow,
-not on a rule GitHub applies. The delegated path
-instead requires the policy, dedicated identity and exact-head evidence
+GitHub does not enforce who merges. `main`'s ruleset requires a pull request
+with the `gates` check green, the AI review finished and every review thread
+resolved, and forbids force-pushes and deleting the branch, but requires no
+approving review. So the independent check and the maintainer's approval rest
+on the instructions agents follow, not on a rule GitHub applies. The delegated
+path instead requires the policy, dedicated identity and exact-head evidence
 ADR-0030 defines. `scripts/check-branch-protection.ts` checks the branch policy
 by hand (reading the setting needs an administrator's login, which CI lacks).
 
@@ -204,10 +204,10 @@ write route this needs and for asking from a phone.
 
 Touches the title, description, introduction, Decision, Alternatives,
 Consequences and Extraction. Until now a person merged every pull request to
-Jig outside ADR-0030's delegated class. An agent merges a routine one after an independent check, under the
-maintainer's grant. Changes to security, sign-in or authorization, releases,
-workflows, the licence, governance and the merge rules themselves merge only
-after the maintainer's own approval.
+Jig outside ADR-0030's delegated class. An agent merges a routine one after an
+independent check, under the maintainer's grant. Changes to security, sign-in
+or authorization, releases, workflows, the licence, governance and the merge
+rules themselves merge only after the maintainer's own approval.
 
 - **The supply-chain control of v1.2 changes with it.** For a routine change
   the control is the independent check. For a reserved one it is the

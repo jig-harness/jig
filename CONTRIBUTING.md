@@ -481,7 +481,8 @@ what it skips and why: the Markdown gates leave vendored material (`seeds/`),
 everything, vendored material and templates included, except test `fixtures/`
 and its own pattern file.
 
-`main`'s ruleset requires a pull request with the `gates` check green and
+`main`'s ruleset requires a pull request with the `gates` check green, the AI
+review finished and
 every review thread resolved, and forbids force-pushes and deleting the
 branch. It requires nothing more: no approving review and
 no up-to-date branch, which would cost a pull, a push and a full CI run on
