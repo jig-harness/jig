@@ -13,6 +13,12 @@ import {
 
 const TEAM_SIZE = 3_000;
 const PASS_MS = 300_000;
+// The case reads all TEAM_SIZE seeded issues: the inventory scan lists every
+// ID and the listing passes settle their facts. A loaded CI runner took
+// 60.5 s for that work, so bound the wall timeout by the seeded team (30 s
+// setup plus 50 ms per issue) with a wide margin; env.pass still bounds the
+// wait by fake-clock steps.
+const CASE_MS = 30_000 + TEAM_SIZE * 50;
 
 type LinearHub = Awaited<ReturnType<typeof openLinearHub>>;
 const issueId = (index: number) => `iss-${10_000 + index}`;
@@ -85,8 +91,23 @@ test.each(["during the first listing", "between listing passes"])(
       },
     ]);
   },
-  60_000,
+  CASE_MS,
 );
+
+test("a missed listing deadline reports how far the listing got", async () => {
+  await using env = await openLinearHub({ pageSize: 50 });
+  seed(env, 120);
+  await using _running = env.intake.start();
+  let message = "";
+  try {
+    await env.pass(() => false, 1_000);
+  } catch (error) {
+    message = String(error);
+  }
+  expect(message).toContain("condition not met after 1000ms");
+  expect(message).toContain('"openIssue":3');
+  expect(message).toContain('"lastOpenCursor":"page-100"');
+});
 
 test("reports the requested team when the open-issue reply is incomplete", async () => {
   await using env = await openLinearHub({

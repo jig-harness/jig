@@ -556,6 +556,30 @@ export async function openLinearHub(
 
   const feed = feedOf(host, hub, scratch);
 
+  /** How far the Linear listing got, for a deadline that expires. */
+  function listingProgress() {
+    const pages = { openIssue: 0, marked: 0, changed: 0, inventory: 0 };
+    let lastOpenCursor: string | null = null;
+    for (const { operation, variables } of linearServer.requests) {
+      if (operation === "JigLinearOpenIssues") {
+        pages.openIssue += 1;
+        lastOpenCursor =
+          typeof variables.cursor === "string" ? variables.cursor : null;
+      } else if (operation === "JigLinearMarkedIssues") pages.marked += 1;
+      else if (operation === "JigLinearChangedIssues") pages.changed += 1;
+      else if (operation === "JigLinearIssues") pages.inventory += 1;
+    }
+    const saved = hub.hub.linearListingProgress(LINEAR_PARTITION, TEAM);
+    return {
+      pages,
+      lastOpenCursor,
+      savedBackfill: saved.backfill
+        ? (saved.backfill.cursor ?? "complete")
+        : null,
+      savedChanges: saved.changes ? (saved.changes.cursor ?? "complete") : null,
+    };
+  }
+
   return {
     linearServer,
     apis,
@@ -582,7 +606,7 @@ export async function openLinearHub(
       }
       if (check()) return limitMs;
       throw new HubFixtureError(
-        `condition not met after ${limitMs}ms; defects=${JSON.stringify(defects)}`,
+        `condition not met after ${limitMs}ms; defects=${JSON.stringify(defects)}; listing=${JSON.stringify(listingProgress())}`,
       );
     },
     async [Symbol.asyncDispose]() {
