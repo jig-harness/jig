@@ -209,7 +209,19 @@ test("an old backup brings back no host, host key or wider host grant that ended
     await expect(oldKey.status()).rejects.toMatchObject(ended);
     for (const host of [rotated, narrowed, demoted])
       expect(await host.status()).toMatchObject({ grantRevision: 2 });
-    if (!admits) return;
+    if (!admits) {
+      // While it waits, the restored Hub gives nobody a repository.
+      for (const [host, repository] of [
+        [narrowed, OTHER],
+        [demoted, WIDGETS],
+        [narrowed, WIDGETS],
+      ] as const)
+        expect(await own(host, repository)).toEqual({
+          ok: false,
+          code: "grant-unavailable",
+        });
+      return;
+    }
     expect(await own(narrowed, OTHER)).toEqual({
       ok: false,
       code: "outside-scope",
