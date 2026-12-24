@@ -140,13 +140,25 @@ pull_image() {
 }
 
 pull_image
+# The standby streams through the physical replication slot sb, which
+# pg_basebackup creates and -R names in its settings: the primary keeps every
+# WAL segment the standby has not received yet, also while it is disconnected
+# or behind. Without the slot a checkpoint removed such a segment, the standby
+# could never catch up, and as the one synchronous standby it stopped every
+# commit (#5112). Data and WAL live in tmpfs, that is in the runner's memory
+# (16 GB on a public repository's ubuntu-latest; Docker sets no tmpfs size).
+# max_slot_wal_keep_size bounds what the slot keeps to 1 GB beyond max_wal_size
+# (1 GB by default), so the primary's WAL stays near 2 GB: a standby that falls
+# further behind loses its slot (wal_status lost) and the shard says so,
+# rather than the tmpfs filling the runner's memory.
 # The server keeps its statistics on every database in shared memory, and the
 # storage tests make one for each test.
 docker network create "$name" >&2
 docker run -d --name "$primary" --network "$name" -p "127.0.0.1:$port:5432" \
   -e POSTGRES_USER="$owner" -e POSTGRES_DB="$database" \
   -e POSTGRES_HOST_AUTH_METHOD=trust --tmpfs /var/lib/postgresql --shm-size 256m \
-  --pull=never "$image" -c wal_level=replica -c max_wal_senders=5 >&2 ||
+  --pull=never "$image" -c wal_level=replica -c max_wal_senders=5 \
+  -c max_slot_wal_keep_size=1GB >&2 ||
   fail "could not start the primary"
 # Docker chooses and binds the host port together when the port is omitted.
 if ! binding=$(docker port "$primary" 5432/tcp) || [[ ! $binding =~ ^127\.0\.0\.1:[0-9]+$ ]]; then
@@ -162,7 +174,7 @@ docker exec "$primary" psql -U "$owner" -d "$database" -qc "select pg_reload_con
 
 docker run -d --name "$standby" --network "$name" --tmpfs /var/lib/postgresql \
   --user postgres --entrypoint sh --pull=never "$image" -c \
-  "mkdir -p -m 700 /var/lib/postgresql/d && pg_basebackup -h $primary -U $owner -D /var/lib/postgresql/d -R -d 'host=$primary user=$owner application_name=sb' && exec postgres -D /var/lib/postgresql/d" >&2 ||
+  "mkdir -p -m 700 /var/lib/postgresql/d && pg_basebackup --create-slot --slot=sb -h $primary -U $owner -D /var/lib/postgresql/d -R -d 'host=$primary user=$owner application_name=sb' && exec postgres -D /var/lib/postgresql/d" >&2 ||
   fail "could not start the standby"
 wait_for "the standby to accept queries" "$standby" "" "select 1"
 
