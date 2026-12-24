@@ -1,7 +1,7 @@
 // Scope: how many statements the Hub sends to its database for one call. On
 // SQLite a statement costs microseconds; on a database server each one is a
 // round trip that the whole Hub waits for (ADR-0016, 2026-12-23). The limits
-// leave a little room above the 63, 607 and 7 that were counted last.
+// leave a little room above the 63, 408 and 7 that were counted last.
 import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import {
@@ -124,6 +124,6 @@ test("a list of 1,000 open pull requests stays near the statements counted for A
   // Read a hundred items at a time, not one by one.
   const first = await page();
   expect(first).toBeGreaterThan(0);
-  expect(first).toBeLessThan(700);
+  expect(first).toBeLessThan(420);
   expect(await page()).toBeLessThan(10);
 }, 60_000);
