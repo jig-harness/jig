@@ -69,6 +69,7 @@ import { OpenWorkActions } from "./open-work-actions.ts";
 import { parseServedRelayBuild, RELAY_BUILD_HEADER } from "./sw-policy.ts";
 import { workReadOptions, type Positioned } from "./open-view.ts";
 import { deviceNow } from "./wall-time.ts";
+import { withKnownIcons } from "./icon-keep.ts";
 
 export type { LiveState };
 
@@ -344,7 +345,7 @@ export class LiveViewer {
       if (sofar) {
         this.#partial = true;
         this.#superseded = true;
-        this.#view = sofar;
+        this.#view = withKnownIcons(sofar, this.#view, deviceNow());
         this.#dataVersion += 1;
       }
     }
@@ -931,7 +932,8 @@ export class LiveViewer {
   }
 
   #commit(given: CommittedView, phase: Phase, confirmed = false): void {
-    const view = confirmed ? this.#start.trusted(given) : given;
+    const answer = confirmed ? this.#start.trusted(given) : given;
+    const view = withKnownIcons(answer, this.#view, deviceNow());
     if (viewChanged(view, this.#view)) this.#dataVersion += 1;
     this.#view = view;
     if (confirmed) {
