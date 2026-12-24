@@ -572,6 +572,31 @@ export interface RoundView {
   };
 }
 
+/** What Work says of the rounds of a pull request. The takeover still owns its
+ * open attempt when the comparison changes. */
+export function roundView(
+  db: Queries,
+  workId: string,
+  nowMs: number,
+  options: RoundStateOptions,
+  newest:
+    | { readonly attempt: { number: number; terminal: unknown } }
+    | undefined,
+): RoundView | undefined {
+  const state = roundState(db, workId, nowMs, options);
+  if (state) {
+    const { ref: _ref, waitToRecord: _waitToRecord, ...view } = state;
+    return view;
+  }
+  return newest?.attempt.terminal === null && takeoverOfWork(db, workId)
+    ? {
+        rounds: newest.attempt.number,
+        decision: { kind: "wait", reason: "working" },
+        place: "attempt",
+      }
+    : undefined;
+}
+
 /** Whether the earlier line keeps the Hub from a pull request that was taken
  * over. Its own ones carry no record of that line. */
 export function heldElsewhere(

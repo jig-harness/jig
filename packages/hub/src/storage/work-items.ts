@@ -10,7 +10,7 @@ import {
 } from "../core/eligibility/index.ts";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
-import { roundState, type RoundView } from "./drive-rounds.ts";
+import { type RoundView, roundView } from "./drive-rounds.ts";
 import type { RepairServing } from "./host-load.ts";
 import { linkedWork } from "./linked-work.ts";
 import {
@@ -28,7 +28,7 @@ import {
   openedPullNumber,
 } from "./publication.ts";
 import { pullJudgment } from "./pull-readiness.ts";
-import { everTaken, takeoverOfWork } from "./pull-takeover.ts";
+import { everTaken } from "./pull-takeover.ts";
 import { type RepoHoldLabels, repoHoldLabels } from "./repo-hold-labels.ts";
 import { keptEvents } from "./source-history.ts";
 import { type DeclineReason, lastDecline } from "./offer-declines.ts";
@@ -452,31 +452,6 @@ export function workItemOperations(
     };
   }
 
-  function repairOf(
-    workId: string,
-    nowMs: number,
-    newest: ReturnType<typeof newestAttempt>,
-    sharedOpenings?: SharedPullOpenings,
-  ): WorkItem["repair"] {
-    const repair = roundState(db, workId, nowMs, {
-      openings: sharedOpenings?.rounds,
-      served,
-    });
-    if (!repair) {
-      const activeAttempt = newest?.attempt;
-      // The takeover still owns its open attempt when the comparison changes.
-      return activeAttempt?.terminal === null && takeoverOfWork(db, workId)
-        ? {
-            rounds: activeAttempt.number,
-            decision: { kind: "wait", reason: "working" },
-            place: "attempt",
-          }
-        : undefined;
-    }
-    const { ref: _ref, waitToRecord: _waitToRecord, ...view } = repair;
-    return view;
-  }
-
   /** Active Hub-written refusal hold for this work, including legacy `{}` rows. */
   function refusalHoldField(
     workId: string,
@@ -559,7 +534,13 @@ export function workItemOperations(
     const running = newest?.attempt.terminal === null;
     const judgment = pullJudgment(db, item, nowMs);
     const published = managed?.has(workId) ?? has("published");
-    const repair = repairOf(workId, nowMs, newest, sharedOpenings);
+    const repair = roundView(
+      db,
+      workId,
+      nowMs,
+      { openings: sharedOpenings?.rounds, served },
+      newest,
+    );
     return {
       workId,
       item,
