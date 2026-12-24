@@ -262,3 +262,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
  * PostgreSQL store has one, and every other file goes to the walkthroughs. */
 export const shardOfUnnamed = (file: string) =>
   /\/(?:hub-)?postgres-[^/]+$/.test(file) ? "hub-postgres" : "program";
+
+/** The shards that `shardOfUnnamed` can give a file to; no other looks for one. */
+export const SHARDS_FOR_UNNAMED: ReadonlySet<string> = new Set([
+  "hub-postgres",
+  "program",
+]);
