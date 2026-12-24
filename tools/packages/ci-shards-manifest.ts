@@ -225,6 +225,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           ],
           "tools/packages/recovery-log/hub-start.test.ts": [
             "a start refuses a log that lost or changed anything below its checkpoint",
+            "a start refuses retained PostgreSQL payload damage after rehearsal",
             "a start that another start overtakes refuses before it serves",
             "every pause logs its code, partition and entry once, and nothing else",
             "a start verifies a log of 400,000 entries over a 10 ms round trip",

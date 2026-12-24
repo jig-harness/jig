@@ -20,6 +20,11 @@ import {
   expectSpawnExit,
   expectSpawnKilled,
 } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  enableLoopStalls,
+  type LoopStall,
+  observeLoopPass,
+} from "../../../packages/hub/src/adapters/loop-stalls.ts";
 import { entryDigest } from "../../../packages/hub/src/recovery-log/integrity.ts";
 import {
   EMPTY_RECOVERY_CHECKPOINT,
@@ -164,6 +169,37 @@ test("the handle of a serving Hub cannot move the fence or change an entry", asy
     "DELETE FROM recovery_payload",
   ])
     expect(() => db.run(statement)).toThrow("append-only");
+});
+
+test("the scan of the retained log counts toward the pass that reads it", async () => {
+  create();
+  await append(3);
+  using log = openSqliteRecoveryLog(path);
+  const localHead = await readHead(log);
+  const stalls: LoopStall[] = [];
+  let time = 0;
+  {
+    using _monitor = enableLoopStalls({
+      emit: (stall) => stalls.push(stall),
+      limitMs: 0,
+      now: () => (time += 1),
+    });
+    await observeLoopPass("startup.recovery", async () => {
+      // A start reaches the scan only after it waited for the coordinator.
+      await new Promise(setImmediate);
+      stalls.length = 0;
+      await log.readTail({ ...initialFence, partition: "work", localHead });
+    });
+  }
+  expect(stalls).toEqual([
+    {
+      name: "startup.recovery",
+      milliseconds: expect.any(Number),
+      rows: 3,
+      bytes: expect.any(Number),
+    },
+  ]);
+  expect(stalls[0]?.bytes).toBeGreaterThan(0);
 });
 
 test("a refused entry leaves neither its payload nor its evidence", async () => {
