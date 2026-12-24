@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -15,8 +16,11 @@ import {
   launchCheckouts,
   studyCheckouts,
 } from "./checkouts.ts";
+import { objectsDirectory } from "./history-git.ts";
 import { gitIn } from "./test-repo.ts";
 
+/** More blank lines than boundary discovery reads of one Git metadata file. */
+const PADDING = "\n".repeat(64 * 1024 + 1);
 const directoryLinkType = process.platform === "win32" ? "junction" : "dir";
 
 function verified(result: ReturnType<typeof checkoutBoundaries>): string[] {
@@ -99,6 +103,49 @@ describe("checkoutBoundaries", () => {
 
     expect(judgeCheckouts(paths, root)).toMatchObject({ ok: false });
   });
+
+  test("refuses a registered checkout whose Git pointer is too large to verify", () => {
+    const root = makeRoot();
+    const { gitDir, linked } = repositoryWithWorktree(root, false);
+    const pointer = join(linked, ".git");
+    writeFileSync(pointer, readFileSync(pointer, "utf8") + PADDING);
+    expect(objectsDirectory(pointer)).toEqual({
+      ok: true,
+      value: join(gitDir, "objects"),
+    });
+
+    const paths = studyCheckouts({ git_dir: pointer, catalogs: [] });
+    expect(judgeCheckouts(paths, root)).toMatchObject({ ok: false });
+  });
+
+  test.each([".git", "commondir"] as const)(
+    "excludes every checkout of the repository history reads through an oversized %s file",
+    (oversized) => {
+      const root = makeRoot();
+      const { gitDir, linked, mainBoundary } = repositoryWithWorktree(
+        root,
+        false,
+      );
+      const elsewhere = join(root, "elsewhere");
+      mkdirSync(elsewhere);
+      const pointer = join(elsewhere, ".git");
+      if (oversized === ".git") {
+        writeFileSync(pointer, `gitdir: ${gitDir}\n${PADDING}`);
+      } else {
+        mkdirSync(pointer);
+        writeFileSync(join(pointer, "commondir"), gitDir + PADDING);
+      }
+      expect(objectsDirectory(pointer)).toEqual({
+        ok: true,
+        value: join(gitDir, "objects"),
+      });
+
+      const paths = studyCheckouts({ git_dir: pointer, catalogs: [] });
+      expect(verified(judgeCheckouts(paths, root)).sort()).toEqual(
+        [elsewhere, linked, mainBoundary].sort(),
+      );
+    },
+  );
 
   test("maps ordinary clones, bare repos, linked worktrees and symlinks to their checkout boundaries", () => {
     const root = makeRoot();

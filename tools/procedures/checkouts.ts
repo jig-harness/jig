@@ -21,6 +21,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { swallow } from "../../plugin/shared/errors.ts";
 import { failed, ok, type Outcome } from "../../plugin/shared/outcome.ts";
 import { treeAbove } from "./grants.ts";
+import { objectsDirectory } from "./history-git.ts";
 
 /** Maximum pointer hops (`gitdir:` / `commondir`) followed per checkout path. */
 const MAX_HOPS = 8;
@@ -239,6 +240,12 @@ export function checkoutBoundaries(
     visited: new Set(),
   };
   visitCheckoutPaths(paths, search);
+  // Include the repository that history reads, even through a `.git` file or
+  // `commondir` that the bounded search above does not follow.
+  for (const path of paths) {
+    const objects = isFullPath(path) ? objectsDirectory(path) : null;
+    if (objects?.ok) visitGitPath(dirname(objects.value), true, search, 0);
+  }
   for (const dir of search.gitDirs) {
     if (!addRegisteredWorktrees(dir, search.boundaries))
       return unverifiedCheckout();
