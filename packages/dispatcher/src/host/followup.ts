@@ -13,6 +13,7 @@ import type { HostHub } from "./hub.ts";
 import { linearWorkOf } from "./linear-claim.ts";
 import { marksOf } from "../publisher/marks.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
+import { ghCall, type GhCallValues } from "../gh-calls.ts";
 import type { HostConfig } from "./config.ts";
 import { clip, CUT, type Issue, IssueIneligible, readIssue } from "./issue.ts";
 import { ProgramFailed } from "./process.ts";
@@ -89,14 +90,21 @@ async function read(
   holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
   now: () => number = Date.now,
 ): Promise<Evidence> {
-  const print = (path: string) =>
-    readGitHub(gh, `repos/${repo}/${path}`, limits, now);
-  const ask = async (path: string): Promise<unknown> =>
-    JSON.parse(await print(path));
+  const print = (args: readonly string[]) => readGitHub(gh, args, limits, now);
+  const ask = async (
+    name:
+      | "followupPullRead"
+      | "followupIssueRead"
+      | "followupCommentsRead"
+      | "followupFiledIssuesRead",
+    values: GhCallValues,
+  ): Promise<unknown> => JSON.parse(await print(ghCall(name, values)));
   // A hold label on a merged pull request is left alone: some repositories set
   // `jig:hold` after merge to keep an older dispatcher from repeating work, so
   // only holds on the issue (or Hub controls) keep a follow-up from launching.
-  const pull = object(await ask(`pulls/${prNumber}`));
+  const pull = object(
+    await ask("followupPullRead", { repo, pr: String(prNumber) }),
+  );
   const { head, base, merged, merge_commit_sha: merge, title, body } = pull;
   const { ref, sha: headSha } = object(head);
   const branch = text(ref);
@@ -143,7 +151,10 @@ async function read(
     issue,
     labels,
     comments: counted,
-  } = await readIssue(gh, repo, itemId, limits, itself, print);
+  } = await readIssue(gh, repo, itemId, limits, itself, {
+    includeHeaders: true,
+    run: print,
+  });
   requireUnheld(labels, holdLabels, itself);
   const mergedAt = Temporal.Instant.from(text(pull.merged_at));
   // The last page may hold only a few of them, so the one before it counts too.
@@ -152,18 +163,22 @@ async function read(
   for (const page of last > 1 ? [last - 1, last] : [last])
     written.push(
       ...list(
-        await ask(
-          `issues/${itemId}/comments?per_page=${FOLLOWUP_COMMENTS}&page=${page}`,
-        ),
+        await ask("followupCommentsRead", {
+          repo,
+          item: itemId,
+          perPage: String(FOLLOWUP_COMMENTS),
+          page: String(page),
+        }),
       ),
     );
   const comments = written.slice(-FOLLOWUP_COMMENTS).map(commentOf);
   const directory = publisherDirectory(state);
   const { key } = marksOf(directory, repo, prNumber, mergeSha);
   const filed = list(
-    await ask(
-      `issues?state=all&sort=created&direction=desc&per_page=100&since=${mergedAt}`,
-    ),
+    await ask("followupFiledIssuesRead", {
+      repo,
+      since: String(mergedAt),
+    }),
   )
     .filter((one) => text(one.body).includes(key))
     .map((one) => `- #${Number(one.number)} ${text(one.title)}`);

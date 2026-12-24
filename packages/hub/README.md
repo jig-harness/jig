@@ -977,6 +977,31 @@ its forge. `state` must be the directory the host was enrolled with.
 `execution` stands for one agent at a time. Name `runners` instead to run
 [several](#several-agents-at-once).
 
+### A credential wrapper for the host's gh
+
+A deployment may point the host's `gh` at a credential wrapper that supplies
+its read token and admits only the GitHub reads the dispatcher makes. The
+dispatcher program ships the admission half as `gh-wrapper`: run
+`main.js gh-wrapper <absolute path of the real gh> -- "$@"`. It admits only the
+argument vectors listed in
+[`packages/dispatcher/src/gh-calls.ts`](../dispatcher/src/gh-calls.ts) — the
+`gh api` REST read paths and `gh api graphql` with a query and thread ids —
+and refuses every other argument vector with
+`limited to configured GitHub reads`. Name the real `gh` by its absolute path
+so the wrapper never finds itself on `PATH`. A deployment's own wrapper that
+supplies the credential must apply the same admission rules; the host's checks
+refuse a release whose call shapes it would not admit before the release is
+installed.
+
+With the programs at `/opt/jig/<commit>` and the real `gh` at `/usr/bin/gh`,
+the wrapper script named in `host.json`'s `gh` is:
+
+```sh
+#!/bin/sh
+exec /path/to/bun --no-env-file /opt/jig/<commit>/dispatcher/main.js \
+  gh-wrapper /usr/bin/gh -- "$@"
+```
+
 The dispatcher and everything it starts run in one systemd user unit:
 
 ```sh

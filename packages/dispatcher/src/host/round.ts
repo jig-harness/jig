@@ -8,6 +8,7 @@ import {
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
+import { ghCall, type GhCallName, type GhCallValues } from "../gh-calls.ts";
 import type { HostConfig } from "./config.ts";
 import { hubUnreachable } from "./hub.ts";
 import { clip, CUT, IssueIneligible } from "./issue.ts";
@@ -170,17 +171,16 @@ export function roundReader(
   limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
   holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
 ) {
-  const api = (...args: string[]) =>
-    runTool(gh, ["api", ...args], { ...limits, maxBytes: MAX_BYTES });
+  const call = (name: GhCallName, values: GhCallValues) =>
+    runTool(gh, ghCall(name, values), { ...limits, maxBytes: MAX_BYTES });
 
   /** One GitHub read for rounds that fetch no review threads (`ci.repair` and
    * `conflict.resolve`), refusing closed or held pull requests before launch. */
   async function checkPullState(target: PullTarget) {
-    const printed = await api(
-      "--method",
-      "GET",
-      `repos/${repo}/pulls/${target.prNumber}`,
-    );
+    const printed = await call("roundPullRead", {
+      repo,
+      pr: String(target.prNumber),
+    });
     let raw: unknown;
     try {
       raw = JSON.parse(printed);
@@ -200,8 +200,10 @@ export function roundReader(
 
   async function threadsOf(asked: readonly Thread[], target: PullTarget) {
     if (!asked.length) return [];
-    const ids = asked.flatMap(({ threadId }) => ["-f", `ids[]=${threadId}`]);
-    const printed = await api("graphql", "-f", `query=${QUERY}`, ...ids);
+    const printed = await call("roundThreadsRead", {
+      query: QUERY,
+      thread: asked.map(({ threadId }) => threadId),
+    });
     const { data } = object(JSON.parse(printed));
     const nodes = list(object(data).nodes);
     return asked.map((thread) =>
@@ -216,9 +218,12 @@ export function roundReader(
   }
 
   /** Undefined when GitHub or gh does not give it. */
-  async function given(...args: string[]): Promise<string | undefined> {
+  async function given(
+    name: GhCallName,
+    values: GhCallValues,
+  ): Promise<string | undefined> {
     try {
-      return await api(...args);
+      return await call(name, values);
     } catch (error) {
       if (!(error instanceof ProgramFailed) || limits.signal.aborted)
         throw error;
@@ -229,18 +234,17 @@ export function roundReader(
   /** A job's log has colors, which gh prints only when it is told to. A gh
    * that is too old to be told prints them anyway. */
   async function jobLog(id: string): Promise<string | undefined> {
-    const path = `repos/${repo}/actions/jobs/${id}/logs`;
-    const log = await given("--allow-escape-sequences", path);
-    return log ?? (await given(path));
+    const log = await given("roundJobLogWithEscape", { repo, job: id });
+    return log ?? (await given("roundJobLog", { repo, job: id }));
   }
 
   async function attemptJobs(run: number, attempt: number) {
-    const path = `repos/${repo}/actions/runs/${run}/attempts/${attempt}/jobs?per_page=100`;
-    const pages = await given("--paginate", "--slurp", path);
+    const values = { repo, run: String(run), attempt: String(attempt) };
+    const pages = await given("roundAttemptJobsPaged", values);
     if (pages !== undefined)
       return list(JSON.parse(pages)).flatMap((page) => list(page.jobs));
     // Keep diagnostics from the first page even when later pages are unavailable.
-    const first = await given(path);
+    const first = await given("roundAttemptJobsFirstPage", values);
     return list(first && object(JSON.parse(first)).jobs);
   }
 
@@ -253,7 +257,7 @@ export function roundReader(
     asked: ReadonlySet<string>,
   ): Promise<JobLog[]> {
     const own = await jobLog(id);
-    const printed = await given(`repos/${repo}/actions/jobs/${id}`);
+    const printed = await given("roundJobRead", { repo, job: id });
     const job = object(printed && JSON.parse(printed));
     // Somebody may have run the failed jobs again since.
     const { run_id: run, run_attempt: tried } = job;
@@ -292,7 +296,7 @@ export function roundReader(
     if (provider === "github-actions")
       return logExcerpt(await runLogs(runId, checkName, asked));
     const { output } = object(
-      JSON.parse(await api(`repos/${repo}/check-runs/${runId}`)),
+      JSON.parse(await call("roundCheckRunRead", { repo, check: runId })),
     );
     const { title, summary, text } = object(output);
     return logExcerpt([

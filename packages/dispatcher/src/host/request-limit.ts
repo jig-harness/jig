@@ -65,15 +65,15 @@ function waitIn(headers: Headers, now: () => number): number | undefined {
 const isLimit = ({ exit }: ToolFailed) =>
   /rate limit|abuse detection|HTTP 429/i.test(exit?.stderr ?? "");
 
-/** Read a path of GitHub's REST API with the host's gh. A refusal for a request
- * limit says how long that limit lasts. */
+/** Read a GitHub REST path with the host's gh, from the argv `gh-calls.ts`
+ * built with `--include`. A refusal for a request limit says how long that
+ * limit lasts. */
 export async function readGitHub(
   gh: string,
-  path: string,
+  args: readonly string[],
   limits: Limits,
   now: () => number,
 ): Promise<string> {
-  const args = ["api", "--include", "--method", "GET", path];
   try {
     return answerOf(await runTool(gh, args, limits)).body;
   } catch (error) {
