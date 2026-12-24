@@ -7,7 +7,8 @@ import type {
   WorkRetryRequest,
   WorkStopRequest,
 } from "@jig/protocol/contract";
-import { compareStrings, sha256 } from "./authority.ts";
+import { sha256 } from "./authority.ts";
+import { compareStrings } from "./sorted.ts";
 import {
   type Awaitable,
   refuse,

@@ -3,6 +3,7 @@
 // Two parts never add up to a pair that neither gives, so whatever serves a
 // viewer asks here and never combines the lists of an access itself.
 import type { ViewerCapability } from "@jig/protocol/contract";
+import { uniqueSorted } from "./sorted.ts";
 import type { AccessPart, ViewerAccess } from "./ports.ts";
 
 export type HeldAccess = Pick<
@@ -96,8 +97,8 @@ const widestFleet = (
 
 /** The union of these parts, for what they give together and nothing more. */
 export function joined(parts: readonly AccessPart[]): AccessPart {
-  const all = <T>(list: (part: AccessPart) => readonly T[]) =>
-    [...new Set(parts.flatMap(list))].sort();
+  const all = <T extends string>(list: (part: AccessPart) => readonly T[]) =>
+    uniqueSorted(parts.flatMap(list));
   return {
     repositories: all((part) => part.repositories),
     capabilities: all((part) => part.capabilities),

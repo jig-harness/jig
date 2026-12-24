@@ -12,6 +12,7 @@ import {
   type ViewerTokenDirectory,
   type ViewerTokenRecord,
 } from "./ports.ts";
+import { uniqueSorted } from "./sorted.ts";
 
 const TOKEN = /^[A-Za-z0-9_-]{1,4096}$/;
 const encoder = new TextEncoder();
@@ -32,12 +33,6 @@ function tokenCredential(authorization: string | null): string | undefined {
   )?.[1];
   return raw && TOKEN.test(raw) ? raw : undefined;
 }
-
-export const compareStrings = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
-export const uniqueSorted = <T extends string>(values: readonly T[]): T[] =>
-  [...new Set(values)].sort(compareStrings);
 
 export const intersect = <T extends string>(
   left: readonly T[],

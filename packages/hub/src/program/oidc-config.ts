@@ -2,6 +2,7 @@
 // do what: its issuer, and what each mapped group gives.
 import type { ViewerCapability } from "@jig/protocol/contract";
 import type { GroupGrant } from "../core/viewer/group-access.ts";
+import { uniqueSorted } from "../core/viewer/sorted.ts";
 import { exact, fail, list } from "./fields.ts";
 
 // `work.merge` needs the person's GitHub login and `fleet.admin` a decision per
@@ -68,24 +69,24 @@ function groupGrant(value: unknown): GroupGrant {
     repositories:
       repositories === "all"
         ? "all"
-        : [
-            ...list(
+        : uniqueSorted(
+            list(
               repositories,
               "oidc groupGrants repositories",
               MAX_REPOSITORIES,
               repository,
               itself,
             ),
-          ].sort(),
-    capabilities: [
-      ...list(
+          ),
+    capabilities: uniqueSorted(
+      list(
         capabilities,
         "oidc groupGrants capabilities",
         CAPABILITIES.length + 2,
         capability,
         itself,
       ),
-    ].sort(),
+    ),
     fleetScope,
   };
 }

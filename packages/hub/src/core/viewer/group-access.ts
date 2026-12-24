@@ -1,6 +1,7 @@
 // Scope: what the groups a provider verified at sign-in give: the mapping of
 // the running Hub applied to them. Each mapped group is a part of its own.
 import type { ViewerCapability } from "@jig/protocol/contract";
+import { uniqueSorted } from "./sorted.ts";
 import type { FleetScope } from "./ports.ts";
 
 export interface GroupGrant {
@@ -52,7 +53,7 @@ export function groupsOf(
   )
     return none("malformed");
   if (value.length > MAX_GROUPS) return none("too-many");
-  return { groups: [...new Set(value)].sort() };
+  return { groups: uniqueSorted(value) };
 }
 
 export type GroupPart = Omit<GroupGrant, "group" | "repositories"> & {

@@ -8,13 +8,8 @@ import type {
   ViewerTokenRevokedReply,
 } from "@jig/protocol/contract";
 import { holdsOn } from "./access.ts";
-import {
-  hex,
-  intersect,
-  sha256,
-  tokenProblem,
-  uniqueSorted,
-} from "./authority.ts";
+import { hex, intersect, sha256, tokenProblem } from "./authority.ts";
+import { uniqueSorted } from "./sorted.ts";
 import {
   refuse,
   succeed,
