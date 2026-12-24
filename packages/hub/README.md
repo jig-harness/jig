@@ -297,6 +297,10 @@ other kind and proves the copy. It works the same in both directions.
 1. Write a second configuration, for example `hub-postgres.json`: the first one
    with only the [database's fields](#the-database-in-postgresql) changed. The
    recovery log stays the same one.
+   Give `statePath` the first one's `databasePath`: the devices of
+   [Web Push](#web-push-notifications) are in a file beside it, `<databasePath>.push`, which
+   `transfer` doesn't copy. On the way back to a new file, copy that file to
+   the new name while the Hub is stopped.
 2. Stop the Hub with SIGTERM, wait until it has ended by itself, and keep it
    from starting again. After a crash, start it once more and stop it.
 3. Make the new database and fill it:
