@@ -15,7 +15,7 @@ const report: SignInReport = {
   issuer: ISSUER,
   names: [{ issuer: ISSUER, viewers: ["oidc:one"] }],
   frontViewers: ["front:owner@example.test"],
-  groups: { signIns: 3, missing: 0, malformed: 0, "too-many": 0 },
+  groups: { signIns: 3, missing: 0, malformed: 0, "too-many": 0, unmapped: 0 },
 };
 const discovery = {
   issuer: ISSUER,
@@ -128,7 +128,39 @@ test("a Hub without company sign-in has nothing to check", async () => {
   ]);
 });
 
-const tally = { signIns: 4, missing: 0, malformed: 0, "too-many": 0 };
+test("the only grant for the front is named, since doctor does not know the owner", async () => {
+  const front = async (frontViewers: readonly string[]) =>
+    (await said({ report: { frontViewers } })).findings.find(
+      ({ check }) => check === "front",
+    );
+  expect(await front(["front:bo@example.test"])).toMatchObject({
+    level: "ok",
+    text: "Only front:bo@example.test may come in through the front without signing in. If that is not the owner, revoke it.",
+  });
+  expect(await front([])).toMatchObject({
+    level: "ok",
+    text: "Nobody may come in through the front without signing in.",
+  });
+});
+
+test("some people without a mapped group are no fault, and are counted", async () => {
+  const { findings } = await said({
+    report: { groups: { ...tally, unmapped: 1 } },
+  });
+  expect(findings.at(-1)).toEqual({
+    level: "ok",
+    check: "groups",
+    text: "Every sign-in since the Hub started named its groups (4). 1 had no group that groupGrants names.",
+  });
+});
+
+const tally = {
+  signIns: 4,
+  missing: 0,
+  malformed: 0,
+  "too-many": 0,
+  unmapped: 0,
+};
 test.each<[what: string, world: World, says: string]>([
   [
     "authMode",
@@ -143,7 +175,12 @@ test.each<[what: string, world: World, says: string]>([
   [
     "an unknown setting",
     { oidc: { clientSecret: SECRET } },
-    "fail settings: In oidc: clientSecret is unknown",
+    "fail settings: In oidc: 1 unknown field",
+  ],
+  [
+    "a secret as the name of a setting",
+    { oidc: { [SECRET]: true } },
+    "fail settings: In oidc: 1 unknown field",
   ],
   [
     "the issuer",
@@ -295,6 +332,16 @@ test.each<[what: string, world: World, says: string]>([
     "no groups claim",
     { report: { groups: { ...tally, missing: 4 } } },
     "fail groups: Of 4 sign-ins since the Hub started, 4 named no groups",
+  ],
+  [
+    "groups that nobody mapped",
+    { report: { groups: { ...tally, unmapped: 4 } } },
+    "warn groups: None of the 4 sign-ins since the Hub started had a group that groupGrants names",
+  ],
+  [
+    "no groups for one and no mapped group for the others",
+    { report: { groups: { ...tally, missing: 1, unmapped: 3 } } },
+    "warn groups: Of 4 sign-ins since the Hub started, 1 named no groups, 3 had no group that groupGrants names",
   ],
   [
     "groups cut off for one",

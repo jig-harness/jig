@@ -65,14 +65,27 @@ test("the names that another issuer made are told until each is dealt with", asy
   // The old grant is revoked, and the old revocation is lifted without terms.
   await hub.admin.revokeViewer({ viewer: ada, actor });
   await allow(ben, hub, { capabilities: [], repositories: [] });
-  expect(names()).toEqual({ [NEXT]: [ada, ...renamed].toSorted() });
+  expect(names()).toEqual({ [NEXT]: renamed });
+
+  // Back under the first issuer, its own old names need nothing.
+  scratch.advance(MINUTE);
+  issuer = ISSUER;
+  await hub.restart();
+  scratch.advance(MINUTE);
+  expect(names()).toEqual({ [NEXT]: renamed });
 }, 30_000);
 
 test("each sign-in is counted by what became of its groups, and each front grant is named", async () => {
   using scratch = enrollmentScratch();
   const provider = await signInProvider();
   await using hub = await openWork(scratch, { oidc: provider.oidc });
-  const none = { signIns: 0, missing: 0, malformed: 0, "too-many": 0 };
+  const none = {
+    signIns: 0,
+    missing: 0,
+    malformed: 0,
+    "too-many": 0,
+    unmapped: 0,
+  };
   expect(hub.admin.signIn()).toMatchObject({
     issuer: ISSUER,
     frontViewers: [terms.viewer],
@@ -95,6 +108,7 @@ test("each sign-in is counted by what became of its groups, and each front grant
     missing: 1,
     malformed: 1,
     "too-many": 1,
+    unmapped: 1,
   });
 
   const bo = "front:bo@example.com";

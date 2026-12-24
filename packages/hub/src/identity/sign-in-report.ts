@@ -1,22 +1,28 @@
 // Scope: what the running Hub knows about signing in with the company's
 // provider that its settings cannot say: the names that another issuer made,
 // who still comes in through the front, and whether the provider named groups.
-import type { GroupProblem } from "../core/viewer/group-access.ts";
+import type { GroupLack } from "../core/viewer/group-access.ts";
 import { hasTerms } from "../storage/viewers.ts";
 import type { IdentityContext } from "./context.ts";
 import { isFrontPrincipal, viewerName } from "./viewer-names.ts";
 
-/** How often a sign-in since the Hub started named groups it could not use. */
-export interface GroupTally extends Readonly<Record<GroupProblem, number>> {
+/** How often the groups of a sign-in since the Hub started gave nothing. */
+export interface GroupTally extends Readonly<Record<GroupLack, number>> {
   readonly signIns: number;
 }
 
 export function groupTally() {
-  const counts = { signIns: 0, missing: 0, malformed: 0, "too-many": 0 };
+  const counts = {
+    signIns: 0,
+    missing: 0,
+    malformed: 0,
+    "too-many": 0,
+    unmapped: 0,
+  };
   return {
-    count(problem: GroupProblem | undefined): void {
+    count(lack: GroupLack | undefined): void {
       counts.signIns += 1;
-      if (problem) counts[problem] += 1;
+      if (lack) counts[lack] += 1;
     },
     now: (): GroupTally => ({ ...counts }),
   };

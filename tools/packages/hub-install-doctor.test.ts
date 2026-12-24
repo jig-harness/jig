@@ -59,8 +59,28 @@ test.each<[what: string, status: object, says: string]>([
     { ...web(8450), AllowFunnel: { [`${HOST}:8450`]: true } },
     "fail host name: Tailscale Funnel is enabled.",
   ],
-  ["no front", other, "fail host name: Tailscale Serve does not lead port"],
-  ["nothing", {}, "fail host name: Tailscale Serve does not lead port"],
+  [
+    "the front under another host name only",
+    {
+      ...web(8450),
+      Web: {
+        "other.example.ts.net:8450": {
+          Handlers: { "/": { Proxy: `unix:${SOCKET}` } },
+        },
+      },
+    },
+    `fail host name: Tailscale Serve does not lead ${HOST}, port 8450, to the front.`,
+  ],
+  [
+    "no front",
+    other,
+    `fail host name: Tailscale Serve does not lead ${HOST}, port 8450`,
+  ],
+  [
+    "nothing",
+    {},
+    `fail host name: Tailscale Serve does not lead ${HOST}, port 8450`,
+  ],
 ])("the dashboard's host name with %s", (_what, status, says) => {
   const { level, check, text } = hostNameFinding(
     JSON.stringify(status),

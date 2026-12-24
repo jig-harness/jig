@@ -43,6 +43,10 @@ function issuerNames(db: Queries, nowMs: number): readonly IssuerName[] {
           ]
         : [];
     });
+  const issuerAt = (occurredMs: bigint) => {
+    const atMs = storedInteger(occurredMs, "event_record.occurred_ms");
+    return starts.find((one) => one.atMs <= atMs)?.issuer;
+  };
   const times = new Map(
     db
       .all<{ entity: string; first: bigint; last: bigint }>(
@@ -57,13 +61,10 @@ function issuerNames(db: Queries, nowMs: number): readonly IssuerName[] {
     if (!written) return [];
     const isRevoked = status === "revoked";
     if (!isRevoked && !(hasTerms(viewer) && expiresAtMs > now)) return [];
+    const issuer = issuerAt(written.first);
     // Revoking an old name after a change of issuer is how it is cleared.
-    const atMs = storedInteger(
-      isRevoked ? written.last : written.first,
-      "event_record.occurred_ms",
-    );
-    const start = starts.find((one) => one.atMs <= atMs);
-    return start ? [{ principalId, issuer: start.issuer }] : [];
+    const isCleared = isRevoked && issuerAt(written.last) !== issuer;
+    return issuer && !isCleared ? [{ principalId, issuer }] : [];
   });
 }
 

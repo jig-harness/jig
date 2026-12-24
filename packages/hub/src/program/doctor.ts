@@ -204,23 +204,45 @@ function issuerOf({ issuer }: OidcSettings, report: SignInReport): Finding {
     : ok("issuer", "Every stored name was made under this issuer.");
 }
 
+/** The Hub does not know which person is the owner, so the operator judges it. */
 function frontOf({ frontViewers }: SignInReport): Finding {
+  const [only] = frontViewers;
   return frontViewers.length > 1
     ? warn(
         "front",
         `${people(frontViewers.length)} may come in through the front without signing in: ${frontViewers.join(", ")}. Only the owner should. Revoke the others, who keep what they have under their company name.`,
       )
-    : ok("front", "Nobody but the owner has a grant for the front.");
+    : ok(
+        "front",
+        only
+          ? `Only ${only} may come in through the front without signing in. If that is not the owner, revoke it.`
+          : "Nobody may come in through the front without signing in.",
+      );
 }
 
-const PROBLEMS = {
+const LACKS = {
   missing: "named no groups",
   malformed: "named groups in a form that the Hub does not read",
   "too-many": "came with more groups than the provider sends",
+  unmapped: "had no group that groupGrants names",
 } as const satisfies Partial<Record<keyof GroupTally, string>>;
 
 const FILTER =
   "Set the provider's groups claim filter for this application, so that it sends the groups meant for the Hub under the name in groupClaim";
+
+/** Somebody without a mapped group is no fault, but everybody may be one. */
+function mappedOf(signIns: number, unmapped: number): Finding {
+  if (unmapped === signIns)
+    return warn(
+      "groups",
+      `None of the ${signIns} sign-ins since the Hub started had a group that groupGrants names. Compare the groups in groupGrants with what the provider sends. ${FILTER}.`,
+    );
+  const without = unmapped ? ` ${unmapped} ${LACKS.unmapped}.` : "";
+  return ok(
+    "groups",
+    `Every sign-in since the Hub started named its groups (${signIns}).${without}`,
+  );
+}
 
 /** Whether the provider sends groups shows only in what it sent. */
 function groupsOf(settings: OidcSettings, groups?: GroupTally): Finding {
@@ -234,20 +256,14 @@ function groupsOf(settings: OidcSettings, groups?: GroupTally): Finding {
       "groups",
       `Not known until somebody has signed in since the Hub started. ${FILTER}.${scope}`,
     );
-  const { signIns } = groups;
-  const wrong = (["missing", "malformed", "too-many"] as const).filter(
-    (problem) => groups[problem],
-  );
-  if (!wrong.length)
-    return ok(
-      "groups",
-      `Every sign-in since the Hub started named its groups (${signIns}).`,
-    );
-  const count = wrong.reduce((sum, problem) => sum + groups[problem], 0);
-  const text = `Of ${signIns} sign-ins since the Hub started, ${wrong
-    .map((problem) => `${groups[problem]} ${PROBLEMS[problem]}`)
-    .join(", ")}. These count as no groups. ${FILTER}.${scope}`;
-  return count === signIns ? fail("groups", text) : warn("groups", text);
+  const { signIns, unmapped } = groups;
+  const unread = groups.missing + groups.malformed + groups["too-many"];
+  if (!unread) return mappedOf(signIns, unmapped);
+  const lacks = (["missing", "malformed", "too-many", "unmapped"] as const)
+    .filter((lack) => groups[lack])
+    .map((lack) => `${groups[lack]} ${LACKS[lack]}`);
+  const text = `Of ${signIns} sign-ins since the Hub started, ${lacks.join(", ")}. These get nothing from a group. ${FILTER}.${scope}`;
+  return unread === signIns ? fail("groups", text) : warn("groups", text);
 }
 
 async function hubFindings(

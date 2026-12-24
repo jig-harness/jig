@@ -55,12 +55,18 @@ export function hostNameFinding(
   const port = Number(url.port || 443);
   const front = serveState(status, frontSocket, port);
   if (front.state === "conflict") return hostName("fail", `${front.reason}.`);
-  if (front.state === "absent")
+  const served: unknown = JSON.parse(status);
+  // The route of another host name on this port does not serve the dashboard's.
+  const isServed =
+    isRecord(served) &&
+    isRecord(served.Web) &&
+    Object.hasOwn(served.Web, `${url.hostname}:${port}`);
+  if (front.state === "absent" || !isServed)
     return hostName(
       "fail",
-      `Tailscale Serve does not lead port ${port} to the front.`,
+      `Tailscale Serve does not lead ${url.hostname}, port ${port}, to the front.`,
     );
-  const others = [...new Set(servedPorts(JSON.parse(status)))]
+  const others = [...new Set(servedPorts(served))]
     .filter((one) => one !== port)
     .toSorted((a, b) => a - b);
   return others.length

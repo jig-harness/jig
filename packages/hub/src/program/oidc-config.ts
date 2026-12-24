@@ -137,17 +137,17 @@ const FIELDS = [
   "groupGrants",
 ];
 
-/** Which fields of `oidc` are missing and which it should not have. */
+/** Which fields of `oidc` are missing, and how many it should not have. The name
+ * of an unknown field is not told: it may be a secret in the wrong place. */
 export function wrongFields(value: unknown): readonly string[] {
   const names =
     typeof value === "object" && value !== null ? Object.keys(value) : [];
+  const unknown = names.filter((name) => !FIELDS.includes(name)).length;
   return [
     ...FIELDS.filter((name) => !names.includes(name)).map(
       (name) => `${name} is missing`,
     ),
-    ...names
-      .filter((name) => !FIELDS.includes(name))
-      .map((name) => `${name} is unknown`),
+    ...(unknown ? [`${unknown} unknown field${unknown > 1 ? "s" : ""}`] : []),
   ];
 }
 
