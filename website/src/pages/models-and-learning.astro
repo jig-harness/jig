@@ -21,8 +21,8 @@ import "../styles/board.css";
     <div class="opening">
       <h1 class="display">Choose which model does <em>which work.</em></h1>
       <p class="lede">
-        Your repository holds rules that give each issue a level of model, from its kind, its size and its risk.
-        The figure uses the rules Jig comes with, and your team can change each one.
+        Jig has rules that give each issue a level of model, from its kind, its size and its risk. The figure shows them
+        as Jig ships them, and your team can change each one.
       </p>
     </div>
     <ModelChoice />
@@ -31,15 +31,16 @@ import "../styles/board.css";
         <h2>Who decides in your session</h2>
         <p>
           You do. Jig says which model the rules would choose, and why, but the agent keeps the model you started it
-          with.
+          with. The review rounds Jig starts afterwards run on Sonnet or Terra unless you choose another.
         </p>
         <a class="go" href="/adopt/configuration/#routing">Read every rule and how to change it</a>
       </div>
       <div>
         <h2>Who decides with a hub</h2>
         <p>
-          A hub is a server your team runs that hands out the work. The rules choose the level. Whoever runs a machine
-          lists its accounts, with the model of each and the levels it may take.
+          A hub is a server your team runs that hands out the work. Whoever runs a
+          machine lists its accounts, with the model of each and the levels it may take. Where accounts have levels, the
+          rules choose the level of a new issue.
         </p>
         <HubNote />
       </div>
@@ -57,7 +58,7 @@ import "../styles/board.css";
         <h2>When you pay by use</h2>
         <p>
           The hub needs a daily amount for an account that is marked as paid by use. When the amount is spent, no new
-          agent starts. Agents at work still finish, so a day can cost more, and no single request has a fixed limit.
+          agent starts on that account. Agents at work still finish, so a day can cost more, and no single request has a fixed limit.
         </p>
       </div>
       <div>

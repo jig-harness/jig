@@ -63,7 +63,7 @@ export const REASONS = {
   sensitive: {
     level: "complex",
     title: "A complex issue",
-    text: "It changes a database, a public interface or how personal data is used. That alone puts it on the highest level.",
+    text: "A label says that it changes a database, a public interface or how personal data is used. That alone puts it on the highest level.",
   },
 } as const satisfies Record<
   string,

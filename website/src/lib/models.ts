@@ -16,12 +16,12 @@ export const ACCOUNT_STEPS: readonly Step[] = [
   {
     id: "limit",
     title: "Account A reaches its limit",
-    text: "The machine starts nothing new on it until the limit resets. An agent that is already working goes on. If the provider stops it, that attempt is over and a person can grant another.",
+    text: "The machine starts nothing new on it until the limit resets, or for an hour if it does not know the time. An agent that is already working goes on. If the provider stops it, that attempt is over and a person can grant another.",
   },
   {
     id: "other",
     title: "The next issue goes to account B",
-    text: "The machine takes an account that has room and may do this level of work. If no account has room, the issue waits.",
+    text: "The machine takes an account that has room and may do this level of work. If no account has room, an issue with your team's label waits.",
   },
   {
     id: "rounds",
@@ -31,7 +31,7 @@ export const ACCOUNT_STEPS: readonly Step[] = [
   {
     id: "person",
     title: "Then a person takes over",
-    text: "The hub starts no more rounds on this pull request, and the dashboard says that it waits for a person.",
+    text: "The hub starts no more rounds for comments and checks, and the dashboard says that it waits for a person. Merge conflicts have five rounds of their own.",
   },
 ];
 
@@ -101,7 +101,7 @@ export const TURNS = {
   Note: [
     "requirements",
     "The mistake is written down",
-    "At the end of its work an agent notes what went wrong, and which instruction, check or review should have prevented it. Your team turns these notes on first.",
+    "After more than three review rounds, or when you ask, an agent notes what went wrong, and which instruction, check or review should have prevented it. Your team turns these notes on first.",
     "An agent, or a person who saw it",
     "A note that names the kind of mistake",
   ],
@@ -122,7 +122,7 @@ export const TURNS = {
   Try: [
     "publisher",
     "A new check is tried on old code",
-    "It has to find the mistake in the code as it was before the correction. It also has to stay quiet on code that is right.",
+    "It should find the mistake in the code as it was before the correction, and stay quiet on code that is right.",
     "An agent",
     "Test cases that stay with the check",
   ],
@@ -136,14 +136,14 @@ export const TURNS = {
   Use: [
     "agent",
     "The rule counts for every agent",
-    "It reaches your repository as a pull request, and every later change is held to it. Whether mistakes come back less often is not known: Jig counts them, but has no trend to show yet.",
+    "It reaches your repository as a pull request. If it is a check that blocks, every later change has to pass it. Whether mistakes come back less often is not known: Jig counts them, but has no trend to show yet.",
     "Every agent, on every change",
-    "Hits and false alarms to judge the rule by",
+    "A rule your team can judge by its hits and false alarms",
   ],
   Withdraw: [
     "drive",
     "A rule can be taken back",
-    "When a check raises too many false alarms, or another one finds the same mistakes, its owner can remove it. They write down what is lost and when it should come back.",
+    "When another check finds the same mistakes, its owner can remove it and writes down what is lost and when it should come back. A check with too many false alarms can stay as advice if another one still blocks.",
     "The person who owns the check",
     "The reason, and when to bring it back",
   ],
