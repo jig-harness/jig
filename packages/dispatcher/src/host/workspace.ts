@@ -34,6 +34,24 @@ const inTurn = takeTurns();
 export const WORKSPACE = "workspace";
 export const OUTPUT = "output";
 
+export function offeredCheckout({ target }: Offer): string {
+  switch (target.targetKind) {
+    case "pickup":
+      return target.baseSha;
+    case "followup":
+      return target.mergeSha;
+    case "pr-branch":
+      return target.headSha;
+  }
+}
+
+export function worktreeRecord(listed: string, tree: string) {
+  return listed
+    .split("\0\0")
+    .map((part) => part.split("\0"))
+    .find(([path]) => path === `worktree ${tree}`);
+}
+
 const sha256 = (text: string) =>
   `sha256:${createHash("sha256").update(text).digest("hex")}`;
 
@@ -82,10 +100,15 @@ function cloneAccess(git: string, clone: string, timeoutMs = GIT_MS) {
     args: readonly string[],
     signal: AbortSignal,
     env?: Readonly<Record<string, string>>,
+    guard?: () => boolean,
   ) =>
     raceAbort(
       inTurn(clone, () => {
         if (signal.aborted) throw new ToolFailed("The read timed out");
+        if (guard?.() === false)
+          throw new ProgramFailed(
+            "The attempt directory changed before Git ran",
+          );
         return runTool(
           git,
           ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args],
@@ -309,6 +332,7 @@ export function attemptWorkspace(
     async create(
       { sha, base }: { sha: string; base: string },
       signal: AbortSignal,
+      checkedOut?: () => void,
     ): Promise<void> {
       mkdirSync(join(root, OUTPUT), { recursive: true, mode: 0o700 });
       mkdirSync(join(root, "snapshots"), { mode: 0o700 });
@@ -324,6 +348,7 @@ export function attemptWorkspace(
         );
       });
       await checkout(sha, signal);
+      checkedOut?.();
       await prepareWorkspace(root, at, setup, signal, { registries });
     },
 
@@ -364,7 +389,69 @@ export function attemptWorkspace(
       removeTree(root);
       await inClone(["worktree", "prune"], AbortSignal.timeout(GIT_MS));
     },
+
+    /** After moving the attempt, repair only the registration that followed its
+     * worktree. A restart can leave the pointer at either path. */
+    async repairMovedRegistration(
+      original: string,
+      head: string,
+      signal: AbortSignal,
+      guard: () => boolean,
+    ) {
+      const tree = join(root, WORKSPACE);
+      const listed = await inClone(
+        ["worktree", "list", "--porcelain", "-z"],
+        signal,
+      );
+      const moved = worktreeRecord(listed, tree);
+      if (moved) {
+        expectDetached(moved, head);
+        return;
+      }
+      const prior = worktreeRecord(listed, join(original, WORKSPACE));
+      expectDetached(prior, head);
+      await inClone(
+        ["worktree", "repair", "--", tree],
+        signal,
+        undefined,
+        guard,
+      );
+    },
+
+    /** Let Git refuse a dirty or locked worktree. The caller collects the
+     * rest of the attempt after revalidating its directory. */
+    async removeRegistration(
+      head: string,
+      signal: AbortSignal,
+      guard: () => boolean,
+    ) {
+      const tree = join(root, WORKSPACE);
+      const registration = worktreeRecord(
+        await inClone(["worktree", "list", "--porcelain", "-z"], signal),
+        tree,
+      );
+      if (!registration) return;
+      expectDetached(registration, head);
+      await inClone(
+        ["-c", "core.fsmonitor=false", "worktree", "remove", "--", tree],
+        signal,
+        undefined,
+        guard,
+      );
+    },
   };
+}
+
+function expectDetached(
+  registration: readonly string[] | undefined,
+  head: string,
+) {
+  if (
+    !registration?.includes("detached") ||
+    !registration.includes(`HEAD ${head}`) ||
+    registration.some((field) => /^locked( |$)/.test(field))
+  )
+    throw new ProgramFailed("The leftover worktree registration changed");
 }
 
 export type Workspace = ReturnType<typeof attemptWorkspace>;

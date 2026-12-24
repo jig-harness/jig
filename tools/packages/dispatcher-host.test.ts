@@ -281,7 +281,10 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       await second.event("following");
       expect(isolatedProcesses(suite)).toEqual([]);
       expect(terminalOf(world)).toEqual(["released:host-shutdown"]);
-      expect(world.leftovers()).toEqual([]);
+      expect(world.slots()).toMatchObject([
+        { phase: "cleanup", cleanup: { exitObserved: true } },
+      ]);
+      expect(world.leftovers().length).toBeGreaterThan(0);
       // The work itself goes on, as a new attempt.
       planAgent(suite, PICKUP);
       await world.offer({ offerId: hex("c"), evaluation: 2 });

@@ -304,6 +304,17 @@ that must happen outside this PR for the change to fully land, for example:
 - communications: an announcement, a customer email, a status-page update;
 - a follow-up issue to file for a deliberate scope cut.
 
+**Never put a closing keyword before another issue's reference in prose.** GitHub
+closes every issue named after a closing keyword (`close`/`closes`/`closed`,
+`fix`/`fixes`/`fixed`, `resolve`/`resolves`/`resolved`) anywhere in a pull
+request's description when it merges — including a step in `## Out-of-tree
+follow-ups`. Only an issue the pull request delivers (or a member of its work
+batch) may follow one. To mention another issue, write plain wording that puts
+the reference before the verb — `#123 can then be closed`, not `close #123
+afterwards`, which still matches GitHub's closing keyword — or use `Refs #123`.
+`mark-ready.ts` checks the forge's own closing references before marking Ready
+and refuses, naming each extra issue, until the closing reference is removed.
+
 **Scope carve-out from a planned GitHub epic (exact):** Do this before the
 pull-request opening step, so the PR opens with the placement in its body; for
 a carve-out found after the PR is open, file it the same way and edit the
