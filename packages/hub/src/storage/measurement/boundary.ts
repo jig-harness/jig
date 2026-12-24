@@ -118,14 +118,15 @@ export function workBoundaries(
     .flatMap(({ inputs }) => inputs)
     .filter(({ partition }) => !partition.startsWith("repo:"))
     .map(({ partition, target }) => [partition, target]);
-  const repositories = new Map(
-    tx
-      .all<{ p: string; item: string; repo: string | null }>(
+  const rows = tracked.length
+    ? tx.all<{ p: string; item: string; repo: string | null }>(
         sql`SELECT p,item,repo FROM source_item WHERE (p,item) IN
           (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
             FROM json_each(${JSON.stringify(tracked)}))`,
       )
-      .map(({ p, item, repo }) => [itemKey(p, item), repo]),
+    : [];
+  const repositories = new Map(
+    rows.map(({ p, item, repo }) => [itemKey(p, item), repo]),
   );
   const found = new Map<string, Boundary[]>();
   for (const { workId, inputs } of offered) {

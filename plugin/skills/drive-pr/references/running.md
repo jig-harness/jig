@@ -265,9 +265,11 @@ is idempotent in the only way that matters.
 shows its passes there while it runs. The tab closes once the drive ends
 with nothing for a person (the successful or retryable stops in the
 [drive exits chapter](../../../protocol/drive-exits.md)), and arming the pull request again
-closes an earlier tab that is idle, so a finished drive is read from what
-follows, as one armed in the background is. One armed in the background
-outlives the session that spawned it, so its console is not where you look:
+closes an earlier tab that is idle. A pickup's detached drive outlives the
+pickup session and writes its console output to `drive-arm-<PR>.out` in the
+clone's state directory. The running drive cuts that file in place past 10
+megabytes, keeping its start and its latest 4 megabytes. These handles work
+for either launch:
 
 - **Driver log** — every line the driver prints is also appended to
   `<state dir>/drive-pr-<PR>.log`, in the clone's directory, each line
@@ -278,10 +280,9 @@ outlives the session that spawned it, so its console is not where you look:
   holding the drive's locks moves it, and a single write larger than the
   bound keeps only its last 10 megabytes. The driver's
   narrative only: round decisions, refusals, mark-Ready outcomes, the terminal
-  state. The pass streams to whatever spawned the drive and is deliberately
-  not captured — routing it through a pipe would change `run()`'s close
-  semantics, and a detached descendant of the pass holding the pipe open
-  would wedge the round.
+  state. Pass output streams to the tab or the launch output file where
+  either exists. Routing pass output through a pipe would change
+  `run()`'s close semantics if a descendant held the pipe open.
 - **Fleet listing** — `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives` lists
   every drive lock in this clone's state universe with repository, owner, liveness (by
   exactly the rule recovery uses — `lib/claim.ts`), worktree, start time,

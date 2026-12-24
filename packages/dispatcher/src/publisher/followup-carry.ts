@@ -1,7 +1,11 @@
 // Scope: making the writes of a follow-up in order, and checking the live
 // base and issue right before claiming or sending each move.
 import { publicationRefusalCode } from "@jig/protocol/publication-preview";
-import { closingAnswer } from "../../../../plugin/shared/operator-steps.ts";
+import {
+  closingAnswer,
+  type MergedIssue,
+  owedStep,
+} from "../../../../plugin/shared/operator-steps.ts";
 import type { AppliedProof, TrackerTarget } from "./effects.ts";
 import {
   closeDigest,
@@ -110,10 +114,34 @@ function sameStateLabels(
     );
 }
 
+/** Keep the inputs to owedStep, including whether the tracker showed them. */
+function operatorEvidence(issue: MergedIssue) {
+  return {
+    labels: new Set(issue.labels),
+    body: issue.body,
+    labelsIncomplete: issue.labelsIncomplete,
+    bodyIncomplete: issue.bodyIncomplete,
+  };
+}
+
+type OperatorEvidence = ReturnType<typeof operatorEvidence>;
+
+function sameOperatorEvidence(
+  previous: OperatorEvidence | undefined,
+  issue: MergedIssue,
+): boolean {
+  return (
+    previous !== undefined &&
+    previous.body === issue.body &&
+    Boolean(previous.labelsIncomplete) === Boolean(issue.labelsIncomplete) &&
+    Boolean(previous.bodyIncomplete) === Boolean(issue.bodyIncomplete) &&
+    previous.labels.symmetricDifference(new Set(issue.labels)).size === 0
+  );
+}
+
 /** Run a command before reserving the write so checkout, setup and execution
- * do not spend the admission deadline. After admission, check that the answer
- * is still for the managed tip and the same issue. The label/checklist path
- * reads the issue at handover instead. */
+ * do not spend the admission deadline. An issue that still owes work at
+ * handover needs an answer for the current managed tip and issue evidence. */
 function closeCheck(
   tracker: FollowupTracker,
   { issue }: PreparedFollowup,
@@ -121,7 +149,9 @@ function closeCheck(
   signal: AbortSignal,
   write: TrackerWrite & { action: "state-transition" },
 ) {
-  let checked: { baseSha: string; key: string } | undefined;
+  let checked:
+    | { baseSha: string; key: string; evidence: OperatorEvidence | undefined }
+    | undefined;
   const rules = () => currentRules(readRules);
   return {
     async beforeReserve() {
@@ -131,10 +161,15 @@ function closeCheck(
       const shown = await tracker.issue(issue, undefined, signal);
       if (shown.isClosed) return;
       const key = shown.issueKey ?? `#${issue}`;
+      const evidence = operatorEvidence(shown);
       const answer = await closingAnswer(shown, manualOpsLabel, () => ask(key));
       if (!answer.closes)
         throw new FollowupChanged(`The issue stays open: ${answer.why}`);
-      checked = { baseSha, key };
+      checked = {
+        baseSha,
+        key,
+        evidence: answer.checked ? evidence : undefined,
+      };
     },
     async beforeHandOver() {
       const current = await rules();
@@ -148,6 +183,13 @@ function closeCheck(
         )
           throw new FollowupChanged(
             "The managed policy or issue changed before the close",
+          );
+        if (
+          owedStep(shown, current.manualOpsLabel) &&
+          !sameOperatorEvidence(checked.evidence, shown)
+        )
+          throw new FollowupChanged(
+            "The issue's operator step evidence changed before the close",
           );
         return;
       }

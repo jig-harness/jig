@@ -34,15 +34,30 @@ const KNOWN = new Set([
   "Reaction",
 ]);
 
-const HEADER = { github: "x-github-event", linear: "linear-event" } as const;
+/** The kinds of source with a webhook route, `/webhooks/<kind>`, and the header
+ * in which each names the event. */
+const EVENT_HEADER = {
+  github: "x-github-event",
+  linear: "linear-event",
+} as const;
+
+export type WebhookSource = keyof typeof EVENT_HEADER;
+
+export const WEBHOOK_SOURCES = Object.keys(
+  EVENT_HEADER,
+) as readonly WebhookSource[];
+
+/** The kind whose route a path is. */
+export const webhookSourceOf = (path: string): WebhookSource | "unknown" =>
+  WEBHOOK_SOURCES.find((source) => path === `/webhooks/${source}`) ?? "unknown";
 
 /** The kind the route's own sender names; another sender's header is not
  * read. */
 export function webhookEventOf(
   headers: Headers,
-  source: keyof typeof HEADER | "unknown",
+  source: WebhookSource | "unknown",
 ): string {
-  const event = source === "unknown" ? null : headers.get(HEADER[source]);
+  const event = source === "unknown" ? null : headers.get(EVENT_HEADER[source]);
   if (event === null) return "unknown";
   return KNOWN.has(event) ? event : "other";
 }

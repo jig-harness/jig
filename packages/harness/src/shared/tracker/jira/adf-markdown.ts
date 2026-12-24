@@ -36,6 +36,9 @@ const sameMark = (a: AdfMark, b: AdfMark) =>
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
+/** Whether `ms` is a moment `isoFromMs` can write. */
+export const isMoment = (ms: number) => Math.abs(ms) <= 8.64e15;
+
 /** Text escaped so the inline reader takes it as text. */
 function escapeText(text: string, inTable: boolean): string {
   return [...text]
@@ -63,7 +66,7 @@ const ATOMS: Record<string, (a: Record<string, unknown>) => string> = {
   status: (a) => str(a.text),
   date: (a) => {
     const ms = Number(a.timestamp);
-    return Number.isFinite(ms) ? isoFromMs(ms).slice(0, 10) : "";
+    return isMoment(ms) ? isoFromMs(ms).slice(0, 10) : "";
   },
 };
 

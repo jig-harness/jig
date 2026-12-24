@@ -4,6 +4,7 @@ import { issueSourceKind } from "@jig/protocol/source-kind";
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
+  type ClaimKeyConfig,
   type Decision,
   first,
   type Queries,
@@ -54,6 +55,7 @@ function decide(
   terms: FollowupTerms,
   nowMs: number,
   held: HeldSources,
+  namesSource?: boolean,
 ): Decision {
   const { workId, offerId, grantRevision } = terms;
   const state = followupState(tx, workId, nowMs);
@@ -74,7 +76,15 @@ function decide(
   } as const;
   if (held(tx, [...sourceIds([target]), sourceId(forgeId, repositoryId)]))
     return refuse("recovery-paused");
-  const stored = recordPullOffer(tx, terms, nowMs, ref, target, { followup });
+  const stored = recordPullOffer(
+    tx,
+    terms,
+    nowMs,
+    ref,
+    target,
+    { followup },
+    namesSource,
+  );
   if (!stored.ok) return stored;
   const { evidenceRevision, evaluation, expiresAtMs } = stored;
   const baseBranch = openingBase(tx, ref);
@@ -108,6 +118,7 @@ export function followupOfferOperations(
   read: Queries,
   now: () => number,
   held: HeldSources,
+  { sourceInstanceClaimKeys: namesSource }: ClaimKeyConfig = {},
 ) {
   return {
     /** The merge this host is currently authorized to follow up. */
@@ -170,7 +181,7 @@ export function followupOfferOperations(
     /** Offer the follow-up of a merged pull request, if it is due now. */
     offerFollowup(terms: FollowupTerms) {
       return decidePullOffer(mutate, now, terms, (tx, nowMs) =>
-        decide(tx, terms, nowMs, held),
+        decide(tx, terms, nowMs, held, namesSource),
       );
     },
   };

@@ -4,6 +4,7 @@ import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // own that finishes notices and reads what deliveries left stale, and each scan
 // and each listing of a repository's open issues has one too, so a busy source holds up no other. No loop runs a pass beside
 // itself, and a stop ends them all between two steps.
+import { type SourceKind, sourceKindOf } from "@jig/protocol/source-kind";
 import type { HubClock } from "../core/clock.ts";
 import { inventoryTarget, trackerPartition } from "../storage/index.ts";
 import {
@@ -34,8 +35,9 @@ export interface ScheduleOptions extends WorkNotice {
   };
   /** Lists the open issues of a repository, when a source is one. */
   readonly lister?: IssueLister;
-  /** Lists the open issues of a Linear team, when a source is one. */
-  readonly linearLister?: IssueLister;
+  /** What lists the open issues of a tracker's namespace, by the kind of the
+   * tracker. A tracker of a kind without one is only scanned. */
+  readonly trackerListers?: ReadonlyMap<SourceKind, IssueLister | undefined>;
   readonly pulls?: IssueLister;
   readonly mergeability?: MergeabilityOptions;
   /** Refreshes each GitHub repository's visual icon when unseen or moved. */
@@ -330,7 +332,16 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
             listLoop(source, options.pulls, PULL_MS, "source-pulls"),
             listLoop(source, options.icons, LIST_MS, "source-icons"),
           ]
-        : [listLoop(source, options.linearLister, LIST_MS, "source-tracker")]),
+        : [
+            listLoop(
+              source,
+              options.trackerListers?.get(
+                sourceKindOf(subject.trackerInstanceId),
+              ),
+              LIST_MS,
+              "source-tracker",
+            ),
+          ]),
       ...source.scans.flatMap((target) => {
         const { partition } = target;
         // Sources on one tracker share a partition, which one loop serves.
