@@ -8,7 +8,7 @@ import { readEndedWork } from "../../packages/hub/src/storage/measurement/host-m
 import type { WorkListReply } from "../../packages/protocol/src/contract/entry.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import { asAlice, ask, frame, hello, terms } from "./hub-viewer-requests.ts";
-import { openWork, SECRETS, WIDGETS } from "./hub-work-fixture.ts";
+import { openWork, SECRETS, storeWork, WIDGETS } from "./hub-work-fixture.ts";
 import { endAttempts, seedWorkList } from "./hub-work-list-scale-fixture.ts";
 
 const MACHINE = "e".repeat(32);
@@ -20,13 +20,18 @@ const fleet = {
   fleetScope: "all",
 } as const;
 
-async function list(hub: TestHub, filter: object, limit = 50) {
+async function list(
+  hub: TestHub,
+  filter: object,
+  limit = 50,
+  order?: typeof sort,
+) {
   const reply = await ask(
     hub,
     "feed",
     "/feed/work/list",
     asAlice,
-    frame("work.list", { filter, sort, limit }),
+    frame("work.list", { filter, sort: order, limit }),
   );
   return reply;
 }
@@ -81,6 +86,53 @@ test("a figure's items are those a reader may see, and the count leaves nothing 
   expect(refused.payload).toMatchObject({ code: "outside-scope" });
 }, 60_000);
 
+test("a machine's day refuses corrupt stored boundaries", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  seedWorkList(hub);
+  endAttempts(hub, MACHINE, scratch.clock.now(), 4848, 4848, 2);
+  await hub.admin.allowViewer(fleet);
+  using stored = new Database(hub.config.databasePath, {
+    readonly: true,
+    safeIntegers: true,
+  });
+  const [grant] = stored
+    .query<{ subject: string; grant_rev: bigint }, []>(
+      "SELECT subject,grant_rev FROM access_revision WHERE p='work'",
+    )
+    .all();
+  const day = () =>
+    readEndedWork(
+      drizzle(stored),
+      {
+        subject: grant?.subject ?? "",
+        grantRevision: Number(grant?.grant_rev),
+        repositories: [WIDGETS],
+      },
+      MACHINE,
+      "failed",
+      scratch.clock.now(),
+    );
+  for (const boundary of ['["another/repo"]', "[]", "{}", '["1001",1]', "["]) {
+    storeWork(hub, (db) => {
+      db.run("UPDATE observation SET boundary=? WHERE host_id=?", [
+        boundary,
+        MACHINE,
+      ]);
+    });
+    if (boundary === '["another/repo"]' || boundary === "[]")
+      expect(day()).toMatchObject({
+        ok: true,
+        partial: true,
+        attempts: new Map(),
+      });
+    else
+      expect(day).toThrow(
+        expect.objectContaining({ code: "invalid-database" }),
+      );
+  }
+});
+
 const bytesOf = (rows: readonly unknown[]) =>
   rows.reduce<number>(
     (sum, row) =>
@@ -121,17 +173,25 @@ function countRows() {
   });
 }
 
-test("at 12,000 ended attempts of a day a figure's page reads no more rows or bytes than the whole list", async () => {
+async function checkDayReadBudget(
+  _name: string,
+  order: typeof sort | undefined,
+) {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   seedWorkList(hub);
+  // Give the machine nearly every candidate, so the comparison also measures
+  // a day whose work barely narrows the list.
+  storeWork(hub, (db) => {
+    db.run("DELETE FROM source_item WHERE evidence_rev BETWEEN 4100 AND 5096");
+  });
   // One machine ended every attempt of the day: three on each of 4,000 issues.
   endAttempts(hub, MACHINE, scratch.clock.now(), 100, 4099, 3);
   await hub.admin.allowViewer(fleet);
   using counted = countRows();
   const measured = async (filter: object, limit: number) => {
     counted.reset();
-    const reply = await list(hub, filter, limit);
+    const reply = await list(hub, filter, limit, order);
     expect(reply.status).toBe(200);
     return {
       rows: counted.rows,
@@ -171,7 +231,10 @@ test("at 12,000 ended attempts of a day a figure's page reads no more rows or by
     runs: counted.runs,
     bytes: counted.bytes,
   };
-  expect(figure.page.endedAttempts).toEqual({ attempts: 8_000, items: 4_000 });
+  expect(figure.page.endedAttempts).toEqual({
+    attempts: 8_000,
+    items: 4_000,
+  });
   expect(figure.page.items).toHaveLength(50);
   console.log(
     JSON.stringify({
@@ -186,4 +249,13 @@ test("at 12,000 ended attempts of a day a figure's page reads no more rows or by
   // The day, within the page, adds a few statements and one row of items.
   expect(figure.runs).toBeLessThanOrEqual(whole.runs + 5);
   expect(dayRows.rows).toBeLessThanOrEqual(8);
-}, 120_000);
+}
+
+test.each([
+  ["default", undefined],
+  ["priority", sort],
+] as const)(
+  "at 12,000 ended attempts (%s order) a figure's page reads no more rows or bytes than the whole list",
+  checkDayReadBudget,
+  120_000,
+);

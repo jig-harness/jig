@@ -48,6 +48,7 @@ import type {
 import { type WorkHold, workHolds } from "./controls-in-force.ts";
 import { blockingControls } from "./work.ts";
 import {
+  latestGrantTimes,
   newestAttempt,
   refusalMessage,
   type WorkAttempt,
@@ -723,13 +724,9 @@ export function workItemOperations(
   ) {
     const nowMs = now();
     const grants = updatedTimes
-      ? new Map(
-          db
-            .all<{ work_id: string; granted_ms: bigint }>(sql`
-          SELECT work_id,granted_ms FROM attempt AS a WHERE a.p='work'
-          AND attempt_no=(SELECT MAX(attempt_no) FROM attempt
-            WHERE p=a.p AND work_id=a.work_id)`)
-            .map(({ work_id, granted_ms }) => [work_id, Number(granted_ms)]),
+      ? latestGrantTimes(
+          db,
+          matching.map(({ workId }) => workId),
         )
       : undefined;
     const newestRead = ({ ref, readinessExpires }: Candidate) => {
@@ -741,12 +738,12 @@ export function workItemOperations(
       matching.map((candidate) => [candidate.workId, candidate]),
     );
     const { page, remaining } = select(
-      matching.map((candidate) => ({
+      matching.map((candidate, index) => ({
         ...candidate,
         updatedAtMs: grants
           ? Math.max(
               candidate.sourceChangedMs,
-              grants.get(candidate.workId) ?? 0,
+              grants[index] ?? 0,
               newestRead(candidate),
             )
           : candidate.changedAtMs,

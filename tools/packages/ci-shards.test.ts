@@ -868,6 +868,21 @@ test.concurrent("scripts/check-package-shards.ts passes as a standalone CLI", as
   await expectSpawnExited(proc, 0, args.join(" "));
 });
 
+test("the after-merge walkthroughs share the two PostgreSQL program deadlines", () => {
+  const file = "tools/packages/after-merge.test.ts";
+  const program = PACKAGE_SHARDS.find((shard) => shard.name === "program");
+  if (!program) throw new Error("program shard is missing");
+  const halves = planPackageHalves(program.phases);
+  const runs = halves.map(
+    (half) => half.find((batch) => batch.files.includes(file))?.selection,
+  );
+  expect(runs.map((selection) => selection?.include)).toEqual([true, false]);
+  expect(runs[0]?.names).toContain(
+    "settle five queued merges through one host slot",
+  );
+  expect(validatePackageHalves(program.phases, halves)).toEqual([]);
+});
+
 test("a newly discovered PostgreSQL file runs whole in one half and omissions fail", () => {
   const added = "tools/packages/new-walkthrough.test.ts";
   const program = withDiscoveredPackageTests(PACKAGE_SHARDS, [added]).find(

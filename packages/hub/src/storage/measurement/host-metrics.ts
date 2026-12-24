@@ -19,6 +19,7 @@ import {
   fields,
   newestSql,
   readEvidence,
+  storedBoundary,
 } from "./model.ts";
 import { DAY_MS } from "./periods.ts";
 import { type TokenLine, tokenLines } from "./run-parts.ts";
@@ -249,10 +250,8 @@ function endedWorkOf(
   // the reader may see, as `sight.of` judges it. The stored boundary, when
   // there is one, replaces the repositories of the offers; the offers with
   // their forge partitions are always judged as well.
-  const visible = (column: SQL) => sql`(
-    ${column} IS NOT NULL
-    AND json_valid(${column})
-    AND json_type(${column})='array'
+  const visible = (column: SQL) => sql`(CASE WHEN json_valid(${column}) THEN
+    json_type(${column})='array'
     AND json_array_length(${column})>0
     AND NOT EXISTS (
       SELECT 1 FROM json_each(${column}) AS b
@@ -264,14 +263,18 @@ function endedWorkOf(
               SELECT value FROM json_each(${JSON.stringify(sight.visible.names)}))
           END
     )
-  )`;
+  ELSE 0 END)`;
   const sourceVisible = visible(
     sql`CASE WHEN e.boundary IS NOT NULL THEN e.boundary ELSE f.inputs END`,
   );
   const qualifiedVisible = visible(sql`f.qualified`);
-  // `finished` and both of `maySee`'s input boundaries in one read, a row per
-  // work order and recorded boundary. An input without a repository reads as ''.
-  const [summary] = tx.all<{ items: string | null; partial: bigint | number }>(
+  // Group by work and recorded boundary before reducing to one summary row.
+  // An offer input without a repository reads as an empty string.
+  const [summary] = tx.all<{
+    items: string | null;
+    partial: bigint | number;
+    invalid_boundary: string | null;
+  }>(
     sql`WITH ended AS (SELECT o.work_id,o.boundary,
         SUM(json_type(o.details,'$.disputedBy') IS NULL) AS attempts,
         SUM(json_type(o.details,'$.disputedBy') IS NOT NULL) AS disputed
@@ -304,17 +307,28 @@ function endedWorkOf(
       GROUP BY e.work_id)
     SELECT
       (SELECT json_group_object(work_id,attempts) FROM shown) AS items,
+      (SELECT e.boundary FROM ended AS e
+        WHERE e.work_id IS NOT NULL AND e.attempts>0 AND e.boundary IS NOT NULL
+          AND CASE WHEN json_valid(e.boundary) THEN
+            json_type(e.boundary)<>'array'
+              OR EXISTS (SELECT 1 FROM json_each(e.boundary) WHERE type<>'text')
+            ELSE 1 END
+        LIMIT 1) AS invalid_boundary,
       EXISTS (
         SELECT 1 FROM ended AS e LEFT JOIN offered AS f ON f.work_id=e.work_id
         WHERE e.work_id IS NULL OR e.disputed>0
           OR (e.attempts>0 AND NOT (${sourceVisible} AND ${qualifiedVisible}))
       ) AS partial`,
   );
-  const parsed = summary?.items ? parseStoredJson(summary.items) : undefined;
-  const attempts = new Map<string, number>();
-  if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
-    for (const [workId, count] of Object.entries(parsed))
-      attempts.set(workId, storedInteger(count, "observation count"));
+  // Decode the corrupt sample with the same error as an individual stored row.
+  storedBoundary(summary?.invalid_boundary ?? null);
+  const items = fields(parseStoredJson(summary?.items ?? undefined));
+  const attempts = new Map(
+    Object.entries(items ?? {}).map(([workId, count]) => [
+      workId,
+      storedInteger(count, "observation count"),
+    ]),
+  );
   return { attempts, partial: Boolean(summary?.partial) };
 }
 

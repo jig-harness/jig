@@ -48,6 +48,16 @@ const splitFiles: Readonly<
     ],
     seconds: [248, 248],
   },
+  "tools/packages/after-merge.test.ts": {
+    names: [
+      "settle five queued merges through one host slot",
+      "a follow-up killed at every step after its agent files, comments and closes once (reserve)",
+      "leave the issue of a pull request closed without a merge to a person",
+    ],
+    // The queued merges took 100s in CI. Divide the rest of the 365s
+    // file estimate between the two halves.
+    seconds: [175, 190],
+  },
   "tools/packages/repair-rounds.test.ts": {
     names: [
       "Chromium approves installed repair rounds and refuses a moved head",
@@ -114,7 +124,6 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/hub-connector-program.test.ts": 27,
   "tools/packages/hub-dispatch-program.test.ts": 8,
   "tools/packages/hub-restore-bindings.test.ts": 3,
-  "tools/packages/after-merge.test.ts": 365,
   "tools/packages/hub-takeover-program.test.ts": 115,
   "tools/packages/hub-merge-readiness.test.ts": 8,
   "tools/packages/hub-retry.test.ts": 10,
