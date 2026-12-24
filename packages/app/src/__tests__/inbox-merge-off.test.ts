@@ -46,6 +46,7 @@ test("a ready card says that merging through Jig is off and links to GitHub", ()
       "Merge on GitHub",
     );
     expect(text().split(OFF)).toHaveLength(2);
+    expect(text()).not.toContain("Merge “");
     expect(standing()?.querySelector("a")?.getAttribute("href")).toBe(PULL_URL);
     expect(standing()?.querySelector("button")).toBeNull();
     view.dispose();
@@ -89,6 +90,9 @@ test.each([
       );
       expect(guidance()).toBe(WITHHELD);
       expect(text()).toContain(reason);
+      expect(text()).toContain("“Export report” can’t be merged here now");
+      expect(text()).not.toContain("Merge “");
+      expect(text()).not.toContain("Its checks and review");
       expect(text()).not.toContain(OFF);
       view.dispose();
     }),
@@ -119,7 +123,7 @@ test("a ready card without fresh facts asks nothing, says when they were read an
     const heading = () => view.detail.querySelector("h2")?.textContent;
     expect(heading()).toBe("“Export report” waits for fresh facts from GitHub");
     expect(text()).toContain("Jig last read it in full");
-    expect(text()).toContain("so it offers no merge yet");
+    expect(text()).toContain("so there is no Merge button now");
     for (const claim of [PROMISE, "Its checks and review", "Merge “", OFF])
       expect(text()).not.toContain(claim);
     expect(standing()?.querySelector("a")?.getAttribute("href")).toBe(PULL_URL);
@@ -131,5 +135,37 @@ test("a ready card without fresh facts asks nothing, says when they were read an
     await until(() => standing()?.querySelector("button") !== null);
     expect(heading()).toBe("Merge “Export report”?");
     expect(text()).toContain(PROMISE);
+    view.dispose();
+  }));
+
+test("missing facts keep the GitHub link beside the switch and promise no button", () =>
+  withStorage(async () => {
+    const { view, text, standing } = await answered({
+      button: "none",
+      whenReady: "off",
+      waitsFor: ["evidence", "checks"],
+    });
+    expect(standing()?.querySelector('[role="switch"]')).not.toBeNull();
+    expect(standing()?.querySelector("a")?.getAttribute("href")).toBe(PULL_URL);
+    expect(text()).not.toContain("The button comes");
+    view.dispose();
+  }));
+
+test("a card whose merge is under way keeps its question", () =>
+  withStorage(async () => {
+    const { view, text } = await answered({
+      button: "none",
+      wish: {
+        stage: "waiting",
+        requestId: "wish-1",
+        mode: "merge",
+        askedBy: "kit",
+        askedAtMs: 1,
+        endsAtMs: 2,
+        headSha: "a".repeat(40),
+      },
+    });
+    expect(text()).toContain("Merge “Export report”?");
+    expect(text()).toContain("Cancel merge");
     view.dispose();
   }));

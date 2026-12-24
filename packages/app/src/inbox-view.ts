@@ -33,11 +33,11 @@ import {
 } from "./inbox-settle.ts";
 import { InboxMessages } from "./inbox-messages.ts";
 import {
-  factsTitleOf,
   mergeWithheld,
   nextOf,
   titleOf,
   whyOf,
+  withheldTitleOf,
 } from "./inbox-words.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { answerRepo, type PersonalWrites } from "./personal-write.ts";
@@ -604,17 +604,20 @@ export class InboxView {
     const may = this.#mayPress(item);
     const press = this.#settlement && pressOf(item);
     const withheld = may ? this.#settlement?.withheld(press) : undefined;
-    const unread = withheld === "facts";
+    const title = withheld ? withheldTitleOf(item, withheld) : titleOf(item);
     paint(this.#ask, [
-      h("h2", "", revealProse(unread ? factsTitleOf(item) : titleOf(item))),
-      unread
-        ? h(
-            "p",
-            "muted inbox-why",
-            "Jig last read it in full ",
-            timestamp(item.createdAtMs),
-          )
-        : h("p", "muted inbox-why", whyOf(item)),
+      h("h2", "", revealProse(title)),
+      ...(withheld ? [] : [h("p", "muted inbox-why", whyOf(item))]),
+      ...(withheld === "facts"
+        ? [
+            h(
+              "p",
+              "muted inbox-why",
+              "Jig last read it in full ",
+              timestamp(item.createdAtMs),
+            ),
+          ]
+        : []),
     ]);
     const allowed = withheld ? mergeWithheld[withheld] : nextOf(item);
     const said = press && !may ? NO_ACCESS : allowed;

@@ -259,14 +259,18 @@ export class MergeActions {
   }
 
   /** Why the Hub's answer brings no Merge button, once it is here: facts from
-   * GitHub are missing or old, or what stands here says why. */
+   * GitHub are missing or old, or what stands here says why. A merge under way
+   * withholds nothing: it was asked for. */
   get withheld(): Withheld | undefined {
     const item = this.#item;
     if (!item || this.#comparable(item)) return undefined;
-    return this.#isShown(item) &&
-      !item.unavailable &&
-      (!item.wish || item.wish.stage === "ended") &&
-      item.waitsFor.includes("evidence")
+    if (!this.#isShown(item)) return "stated";
+    const { wish, unavailable: cannot, waitsFor } = item;
+    if (wish && !["ended", "needs-person"].includes(wish.stage))
+      return undefined;
+    return !cannot &&
+      wish?.stage !== "needs-person" &&
+      waitsFor.includes("evidence")
       ? "facts"
       : "stated";
   }
@@ -717,7 +721,10 @@ export class MergeActions {
     if (!this.#allowed) return [];
     const { wish } = item;
     if (item.whenReady === "off" && item.headSha && item.baseRef && item.title)
-      return [this.#switch(false, () => this.#switchOn(item))];
+      return [
+        this.#switch(false, () => this.#switchOn(item)),
+        ...(item.waitsFor.includes("evidence") ? this.#onGitHub(item) : []),
+      ];
     const shown = wish?.stage !== "needs-person" && confirmation(item);
     if (shown) return [mergeAction(() => this.#open(shown))];
     if (item.button === "merge")
@@ -728,24 +735,31 @@ export class MergeActions {
           "The full comparison is unavailable. Review this pull request on GitHub.",
         ),
       ];
+    return this.#onGitHub(item);
+  }
+
+  /** The pull request on GitHub, where a person goes on from here. */
+  #onGitHub({ unavailable: cannot, waitsFor, wish }: MergeControl) {
     const url = this.#target?.url;
     if (
-      url &&
-      (item.unavailable === "held" ||
-        item.unavailable === "no-merge-identity" ||
-        item.unavailable === "too-many-protected-paths" ||
-        item.waitsFor.includes("evidence") ||
-        item.wish?.stage === "needs-person")
+      !url ||
+      !(
+        cannot === "held" ||
+        cannot === "no-merge-identity" ||
+        cannot === "too-many-protected-paths" ||
+        waitsFor.includes("evidence") ||
+        wish?.stage === "needs-person"
+      )
     )
-      return [
-        sourceLink(
-          item.unavailable === "held"
-            ? "Remove the hold label on GitHub"
-            : "View on GitHub",
-          url,
-        ),
-      ];
-    return [];
+      return [];
+    return [
+      sourceLink(
+        cannot === "held"
+          ? "Remove the hold label on GitHub"
+          : "View on GitHub",
+        url,
+      ),
+    ];
   }
 
   #retryButton(): HTMLElement[] {
