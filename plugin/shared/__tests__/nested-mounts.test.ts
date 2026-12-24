@@ -9,6 +9,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -19,6 +20,7 @@ import { join } from "node:path";
 import { expectSpawnExited } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   mountsArgv,
+  type NestedMounts,
   nestedAnswer,
   readNestedMounts,
 } from "../../../packages/harness/src/shared/nested-mounts.ts";
@@ -595,6 +597,127 @@ test.skipIf(process.platform !== "linux")(
       ],
     });
   },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "a process whose leader exited is judged by every live thread's mount table",
+  () => {
+    // A thread may unshare its mount namespace (unshare(2), CLONE_NEWNS), so
+    // the first live thread's table need not show what a later one mounts.
+    const pid0 = String(process.pid);
+    const { pid, nested } = probeSnapshot(
+      "State:\tZ (zombie)\nThreads:\t3\n",
+      {
+        [pid0]: threadStat(pid0, "Z", RUNNING_FLAGS | EXITING),
+        "201": threadStat("201", "R", RUNNING_FLAGS),
+        "202": threadStat("202", "S", RUNNING_FLAGS),
+      },
+      {
+        "201": ["91 90 8:2 / /"],
+        "202": ["91 90 8:2 / /", "92 90 8:3 /dev/trees/app /workspace"],
+      },
+    );
+    expect(nested).toMatchObject({
+      processes: [
+        {
+          pid,
+          mounts: expect.arrayContaining([
+            expect.objectContaining({ device: "8:2", root: "/" }),
+            expect.objectContaining({
+              device: "8:3",
+              root: "/dev/trees/app",
+            }),
+          ]),
+        },
+      ],
+    });
+    // The tree on 8:3 is held by that later thread.
+    const own = [
+      { id: "1", parent: "0", device: "8:9", root: "/", point: "/" },
+      {
+        id: "2",
+        parent: "1",
+        device: "8:3",
+        root: "/dev/trees",
+        point: "/srv/trees",
+      },
+    ];
+    expect(
+      nestedAnswer(
+        [
+          {
+            own,
+            processes: (nested as NestedMounts).processes,
+          },
+        ],
+        ["/srv/trees/app"],
+      ),
+    ).toEqual({ unknown: expect.stringContaining(`process ${pid} `) });
+  },
+);
+
+// Linux keeps a zombie leader's task/ listing while another thread runs,
+// whatever proc_pid_task(5) says of older kernels: the probe must find the
+// live thread's mounts on the real kernel, not only on a snapshot.
+test.skipIf(
+  process.platform !== "linux" ||
+    (process.arch !== "x64" && process.arch !== "arm64"),
+)(
+  "a real process whose leader thread exited is judged by its live threads' mounts",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "leader-exit-"));
+    const script = join(dir, "leader-exit.ts");
+    // The leader ends itself with the raw exit system call, which ends only
+    // the calling thread; Bun's other threads keep the process alive.
+    writeFileSync(
+      script,
+      `import { dlopen, FFIType } from "bun:ffi";
+const libc = dlopen("libc.so.6", { syscall: { args: [FFIType.i64, FFIType.i64], returns: FFIType.i64 } });
+console.log(process.pid);
+setTimeout(() => libc.symbols.syscall(${process.arch === "arm64" ? 93 : 60}, 0), 50);
+`,
+    );
+    const child = Bun.spawn([process.execPath, script], {
+      cwd: dir,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const pid = String(child.pid);
+    try {
+      const until = performance.now() + 10_000;
+      const state = () => {
+        try {
+          return /^State:\s+(\S)/m.exec(
+            readFileSync(`/proc/${pid}/status`, "utf8"),
+          )?.[1];
+        } catch {
+          return undefined;
+        }
+      };
+      while (state() !== "Z" && performance.now() < until) await Bun.sleep(20);
+      expect(state()).toBe("Z");
+      // The process's own table is gone with its leader; its threads still list.
+      expect(() => readFileSync(`/proc/${pid}/mountinfo`)).toThrow();
+      expect(readdirSync(`/proc/${pid}/task`).length).toBeGreaterThan(1);
+      const read = Bun.spawnSync(mountsArgv([pid]), { cwd: "/" });
+      const nested = readNestedMounts(
+        [pid],
+        result(
+          read.exitCode ?? 1,
+          read.stdout.toString(),
+          read.stderr.toString(),
+        ),
+      );
+      expect("unknown" in nested).toBe(false);
+      const { own, processes } = nested as NestedMounts;
+      // The child shares this test's mount namespace.
+      expect(processes).toEqual([{ pid, mounts: expect.arrayContaining(own) }]);
+    } finally {
+      child.kill("SIGKILL");
+      await child.exited;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  20_000,
 );
 
 test.skipIf(process.platform !== "linux")(

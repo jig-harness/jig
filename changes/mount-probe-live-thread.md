@@ -7,5 +7,5 @@ release: patch
 - `jig gc` and the idle-worktree check no longer report an unused worktree as
   in use when a process in a nested PID namespace is ending. When the
   process's leader has exited and released its own mount table while a thread
-  still runs, the process is judged by that thread's mounts, and a process
-  whose mounts still cannot be read leaves the answer unknown.
+  still runs, the process is judged by every live thread's mounts, and a
+  process whose mounts still cannot be read leaves the answer unknown.
