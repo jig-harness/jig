@@ -1,5 +1,6 @@
 ---
 import ExecutionLevel from "../../components/factory/ExecutionLevel.astro";
+import HubStatus from "../../components/HubStatus.astro";
 import Plate from "../../components/Plate.astro";
 import Relay from "../../layouts/Relay.astro";
 import { factory } from "../../lib/data/index.ts";
@@ -24,6 +25,7 @@ const note = FACTORY_PAGE_NOTES["/factory/line/"] ?? "";
       </div>
       <span class="intro-plate" style="flex-basis: clamp(360px, 48%, 640px)"><Plate name="line" width="100%" /></span>
     </div>
+    <HubStatus />
     <ExecutionLevel />
   </section>
 </Relay>

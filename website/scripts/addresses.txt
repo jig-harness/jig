@@ -6,6 +6,20 @@
 # Not listed: files under /_astro/, whose names change with every build, and
 # the pictures of the retired dashboard, which only the site itself showed.
 /
+/#close-h
+/#dash-h
+/#dashboard
+/#day-one
+/#factory
+/#factory-h
+/#limits
+/#map
+/#map-h
+/#problems
+/#problems-h
+/#run
+/#run-h
+/#ways-h
 /404.html
 /adopt/
 /adopt/configuration/
@@ -38,8 +52,14 @@
 /factory/llms.txt
 /factory/scaffolding/
 /factory/unattended/
+/factory/unattended/#tick-cap
+/factory/unattended/#unattended
+/factory/unattended/#unattended-accounts-and-their-usage-limits
 /factory/unattended/#unattended-contended-areas-one-at-a-time
 /factory/unattended/#unattended-the-outcome-log-and-its-dashboard
+/factory/unattended/#unattended-what-it-never-does
+/factory/unattended/#unattended-what-it-starts
+/factory/unattended/#unattended-what-reaches-a-person
 /favicon.svg
 /features/
 /features/#a-line-that-runs-with-nobody-at-the-keyboard

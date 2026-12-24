@@ -5,6 +5,7 @@
 // section in the document's order, and what is on the roadmap.
 import "../../styles/factory.css";
 import ActorLine from "../ActorLine.astro";
+import FormerAnchors from "../FormerAnchors.astro";
 import SectionHead from "../SectionHead.astro";
 import HubFigure from "./HubFigure.astro";
 import { factory } from "../../lib/data/index.ts";
@@ -39,12 +40,13 @@ const parts = await Promise.all(
 ---
 
   <SectionHead id="unattended" label="With a hub" note="a server the team runs" />
+  <FormerAnchors ids={["tick-cap"]} />
   <HubFigure starts={starts} />
 
   {
     parts.map((p) => (
       <>
-        {(FORMER[p.id] ?? []).map((id) => <span id={id} />)}
+        <FormerAnchors ids={FORMER[p.id] ?? []} />
         <SectionHead id={p.id} label={p.title} />
         {p.kind === "starts" && (
           <div class="unattended-part">

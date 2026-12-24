@@ -3,6 +3,7 @@
 // the hub is, and the audit a repository starts with. The headline, the
 // sentences under it, what Jig is and the two steps are README.md's; the
 // example is lib/change.ts's.
+import FormerAnchors from "../components/FormerAnchors.astro";
 import HubStatus from "../components/HubStatus.astro";
 import RouteArt from "../components/RouteArt.astro";
 import SkillCommand from "../components/SkillCommand.astro";
@@ -16,14 +17,18 @@ const r = readme();
 const inline = (text: string) => mdInline(text, "README.md");
 const deck = await inline(r.opening.deck);
 const statement = await inline(r.opening.statement);
-/** Where each of README's two steps goes on the site, in its order. */
-const STEP_LINKS = [
-  { href: "/adopt/", text: "Install Jig" },
-  { href: "/factory/unattended/", text: "What a hub adds" },
-];
-if (r.steps.length !== STEP_LINKS.length)
-  throw new Error(`README.md: "Two steps" must list ${STEP_LINKS.length} steps`);
-const steps = await Promise.all(r.steps.map(async (s, i) => ({ ...s, html: await inline(s.body), link: STEP_LINKS[i] })));
+/** Where each of README's two steps goes on the site, by its lead. */
+const STEP_LINKS: Record<string, { href: string; text: string }> = {
+  "In your session": { href: "/adopt/", text: "Install Jig" },
+  "With a hub": { href: "/factory/unattended/", text: "What a hub adds" },
+};
+const steps = await Promise.all(
+  r.steps.map(async (s) => {
+    const link = STEP_LINKS[s.lead];
+    if (!link) throw new Error(`README.md: "Two steps" lists "${s.lead}", which the home page has no link for`);
+    return { ...s, html: await inline(s.body), link };
+  }),
+);
 /** What stays with a person, each with the page that says it in full. */
 const LIMITS = [
   { lead: "The merge", text: "A person merges by default. A team may let Jig merge under a policy it approves.", href: "/factory/#person" },
@@ -46,7 +51,8 @@ const LIMITS = [
   </section>
 
   <section class="wrap band" aria-labelledby="change-head">
-    <h2 id="change-head">One change, six steps</h2>
+    <FormerAnchors ids={["problems", "problems-h", "run", "run-h"]} />
+    <h2 id="change-head">One change from issue to merge</h2>
     <p class="lead">An invented example, {EXAMPLE.ref}: a team wants to export its contacts. Each step leaves a record the next one reads.</p>
     <ol class="change">
       {
@@ -69,6 +75,7 @@ const LIMITS = [
   </section>
 
   <section class="wrap band" aria-labelledby="steps-head">
+    <FormerAnchors ids={["factory", "factory-h", "dashboard", "dash-h"]} />
     <h2 id="steps-head">Two steps</h2>
     <p class="lead">The first is enough for a team that starts its agents by hand.</p>
     <div class="steps">
@@ -77,7 +84,7 @@ const LIMITS = [
           <article>
             <h3><span class="n">{i + 1}</span>{s.lead}</h3>
             <p set:html={s.html} />
-            <p class="go"><a href={s.link?.href}>{s.link?.text}</a></p>
+            <p class="go"><a href={s.link.href}>{s.link.text}</a></p>
           </article>
         ))
       }
@@ -88,8 +95,9 @@ const LIMITS = [
 
   <section class="wrap band audit" id="audit" aria-labelledby="audit-head">
     <div>
+      <FormerAnchors ids={["day-one"]} />
       <h2 id="audit-head">Start with an audit</h2>
-      <p class="lead">The audit reads your repository and scores it, practice by practice. You get one report: where you stand, and what to do first. It writes one file, its record, and changes nothing else.</p>
+      <p class="lead">The audit reads your repository and scores it, practice by practice. You get one report: where you stand, and what to do first. It writes one record there and changes nothing else in it.</p>
       <p class="more"><a href="/adopt/">Install Jig and run your first audit</a></p>
     </div>
     <div class="audit-cmd">
@@ -99,6 +107,7 @@ const LIMITS = [
   </section>
 
   <section class="wrap band" aria-labelledby="limits-head">
+    <FormerAnchors ids={["limits"]} />
     <h2 id="limits-head">What stays with you</h2>
     <ul class="limits">
       {
@@ -111,8 +120,9 @@ const LIMITS = [
       }
     </ul>
     <div class="what">
+      <FormerAnchors ids={["map", "map-h", "ways-h", "close-h"]} />
       <p set:html={statement} />
-      <p class="more"><a href="/features/">What you get</a> <a href="/modules/">The modules behind it</a> <a href="/docs/">All documents</a></p>
+      <p class="more"><a href="/features/">What you get</a> <a href="/modules/">The modules behind it</a> <a href="/adopt/#ways">Ways to use Jig</a> <a href="/docs/">All documents</a></p>
     </div>
   </section>
 </Relay>

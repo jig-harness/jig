@@ -401,6 +401,18 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
     );
   });
 
+  test("refuses a hub section that lost a part, or a start with no station", () => {
+    expect(() =>
+      parseFactory(text.replace("## With a hub", "## Something else")),
+    ).toThrow(/has no opening paragraphs/);
+    expect(() =>
+      parseFactory(text.replace("### What it never does", "### Limits")),
+    ).toThrow(/What it never does/);
+    expect(() =>
+      parseFactory(text.replace("**A pickup**", "**A start**")),
+    ).toThrow(/"A start", which HUB_STARTS/);
+  });
+
   test("names no roadmap item by number in a sentence", () => {
     const prose = text.replace(/\]\([^)]*\)/g, "]");
     expect(prose).not.toMatch(/\bitems? \d+\b/i);
