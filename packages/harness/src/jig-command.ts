@@ -48,6 +48,7 @@ async function parserFor(argv: readonly string[]) {
     l.skill,
     own(gcCommand),
     l.hub,
+    l.modelCheck,
     l.stdio,
     own(budgetCommand),
   );

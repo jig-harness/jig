@@ -1,0 +1,124 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { withLedgerPath } from "../../../plugin/shared/outbound/ledger.ts";
+import {
+  PUBLISHERS,
+  type Publisher,
+} from "../../../packages/harness/src/models/upkeep/publishers.ts";
+import { observePublisher } from "../../../packages/harness/src/models/upkeep/read.ts";
+
+const scratch: string[] = [];
+afterEach(() => {
+  for (const dir of scratch.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+
+const isolatedPublisher: typeof observePublisher = (...args) => {
+  const home = mkdtempSync(join(tmpdir(), "jig-publisher-fixture-"));
+  scratch.push(home);
+  return withLedgerPath(join(home, "budget.sqlite"), () =>
+    observePublisher(...args),
+  );
+};
+
+function source(supplier: string, coverage: Publisher["coverage"]): Publisher {
+  const match = PUBLISHERS.find(
+    (each) => each.supplier === supplier && each.coverage === coverage,
+  );
+  if (!match) throw new Error(`no ${coverage} publisher for ${supplier}`);
+  return match;
+}
+
+const openai = source("openai", "lifecycle");
+const content = [
+  "## Upcoming deprecations",
+  "| Shutdown date | Affected model | Status | Recommended replacement | Notice date |",
+  "| --- | --- | --- | --- | --- |",
+  "| **Jan 23, 2027** | `example-old` | Deprecated | `example-new` | Oct 1, 2026 |",
+].join("\n");
+
+test("exact shutdown rows ignore notice dates, suggested replacements and tentative dates", () => {
+  expect(openai.parse(content)).toEqual([
+    { model: "example-old", retiresOn: "2027-01-23" },
+  ]);
+  expect(
+    source("anthropic", "lifecycle").parse(
+      [
+        "## Model status",
+        "| API model name | Current state | Deprecated | Tentative retirement date |",
+        "| --- | --- | --- | --- |",
+        "| claude-example-1 | Active | N/A | Not sooner than January 23, 2027 |",
+        "| claude-example-2 | Deprecated | December 23, 2026 | January 23, 2027 |",
+      ].join("\n"),
+    ),
+  ).toEqual([
+    { model: "claude-example-1" },
+    { model: "claude-example-2", retiresOn: "2027-01-23" },
+  ]);
+});
+
+test("supplier models retain their provider ID and exact maker", () => {
+  expect(
+    source("opencode-go", "model-list").parse(
+      JSON.stringify({
+        data: [{ id: "glm-example", canonical_id: "zhipuai/glm-example" }],
+      }),
+    ),
+  ).toEqual([{ model: "opencode-go/glm-example", maker: "Z.ai" }]);
+});
+
+test("reuses daily evidence, revalidates with its validator and keeps stale evidence on failure", async () => {
+  const dates = ["2026-12-24", "2026-12-25", "2026-12-26"] as const;
+  const bodies = [
+    new Response(content, { headers: { etag: '"fixture"' } }),
+    new Response(null, { status: 304 }),
+    new Response(null, { status: 503 }),
+  ];
+  const validators: (string | null)[] = [];
+  const fixture = (async (_input: unknown, options?: RequestInit) => {
+    validators.push(new Headers(options?.headers).get("If-None-Match"));
+    return bodies.shift() ?? new Response(null, { status: 500 });
+  }) as unknown as typeof fetch;
+  const first = await isolatedPublisher(openai, dates[0], undefined, fixture);
+  const same = await isolatedPublisher(openai, dates[0], first, fixture);
+  const second = await isolatedPublisher(openai, dates[1], same, fixture);
+  const stale = await isolatedPublisher(openai, dates[2], second, fixture);
+  expect(validators).toEqual([null, '"fixture"', '"fixture"']);
+  expect(same).toEqual(first);
+  expect(second.observation).toMatchObject({
+    status: "fresh",
+    observedOn: dates[1],
+  });
+  expect(stale.observation).toMatchObject({
+    status: "stale",
+    observedOn: dates[1],
+    failure: "server-fault",
+    models: [{ model: "example-old", retiresOn: "2027-01-23" }],
+  });
+});
+
+test("an unrecognized page or an oversized response cannot become a fresh list", async () => {
+  const malformed = (async () =>
+    new Response("<html>sign in</html>")) as unknown as typeof fetch;
+  const tooBig = (async () =>
+    new Response(" ".repeat(1_100_000))) as unknown as typeof fetch;
+  for (const [fixture, failure] of [
+    [malformed, "invalid"],
+    [tooBig, "too-costly"],
+  ] as const) {
+    const result = await isolatedPublisher(
+      openai,
+      "2026-12-24",
+      undefined,
+      fixture,
+    );
+    expect(result.observation).toMatchObject({
+      status: "unavailable",
+      observedOn: null,
+      models: [],
+      failure,
+    });
+  }
+});

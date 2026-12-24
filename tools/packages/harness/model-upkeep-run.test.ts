@@ -1,0 +1,179 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { jobFiles } from "../../../packages/harness/src/gc/scheduler/scheduler.ts";
+import type { Publisher } from "../../../packages/harness/src/models/upkeep/publishers.ts";
+import {
+  keptObservations,
+  keptResult,
+  modelUpkeepDir,
+} from "../../../packages/harness/src/models/upkeep/records.ts";
+import { runModelUpkeep } from "../../../packages/harness/src/models/upkeep/run.ts";
+import { modelJobSpec } from "../../../packages/harness/src/models/upkeep/timer.ts";
+import { withLedgerPath } from "../../../plugin/shared/outbound/ledger.ts";
+
+const catalog = new URL(
+  "../../../packages/harness/src/models/catalog.yaml",
+  import.meta.url,
+);
+
+const publisher: Publisher = {
+  source: "https://example.com/model-lifecycle",
+  maker: "Anthropic",
+  supplier: "anthropic",
+  coverage: "lifecycle",
+  parse: (body) =>
+    body === "fixture notice"
+      ? [{ model: "claude-fixture-1", retiresOn: "2027-01-19" }]
+      : [],
+};
+
+test("a daily check records its evidence and result without changing inputs", async () => {
+  const home = mkdtempSync(join(tmpdir(), "jig-model-check-"));
+  try {
+    const settings = join(home, "host.json");
+    const profiles = join(home, "models.yaml");
+    const configured = JSON.stringify({
+      runners: [{ kind: "claude", model: "claude-fixture-1" }],
+      defaults: { review: "preview" },
+      assignments: { pickup: "standard" },
+      accounts: [{ name: "fixture" }],
+    });
+    const overlay =
+      "version: 1\nmodels:\n  claude-opus-5-5:\n    name: Installation Opus\n";
+    writeFileSync(profiles, overlay);
+    writeFileSync(settings, configured);
+    const shippedBefore = readFileSync(catalog, "utf8");
+    let requests = 0;
+    const fetchImpl = (async () => {
+      requests++;
+      return new Response("fixture notice");
+    }) as unknown as typeof fetch;
+    const input = {
+      home,
+      day: "2026-12-24",
+      publishers: [publisher],
+      fetchImpl,
+    };
+    const ledger = join(home, "outbound.sqlite");
+    const run = (runnersFile?: string) =>
+      withLedgerPath(ledger, () =>
+        runModelUpkeep({
+          ...input,
+          ...(runnersFile === undefined ? {} : { runnersFile }),
+        }),
+      );
+    const baseline = await run();
+    expect(baseline).toMatchObject({ ok: true, value: { newWarnings: [] } });
+    const first = await run(settings);
+    const repeated = await run(settings);
+    const warning = {
+      maker: "Anthropic",
+      supplier: "anthropic",
+      model: "claude-fixture-1",
+      source: publisher.source,
+      retiresOn: "2027-01-19",
+      observedOn: input.day,
+    };
+    expect(first).toMatchObject({
+      ok: true,
+      value: { reused: false, newWarnings: [warning] },
+    });
+    expect(repeated).toMatchObject({
+      ok: true,
+      value: { reused: true, newWarnings: [] },
+    });
+    expect(requests).toBe(1);
+    const dir = modelUpkeepDir(home);
+    expect(keptObservations(dir)).toMatchObject({
+      schema: "jig-model-observations/v1",
+      reads: [
+        {
+          observation: {
+            source: publisher.source,
+            status: "fresh",
+            observedOn: input.day,
+          },
+        },
+      ],
+    });
+    expect(keptResult(dir)).toMatchObject({
+      schema: "jig-model-check-result/v1",
+      day: input.day,
+      runnersChecked: true,
+      warnings: [warning],
+    });
+    expect(readFileSync(catalog, "utf8")).toBe(shippedBefore);
+    expect(readFileSync(profiles, "utf8")).toBe(overlay);
+    expect(readFileSync(settings, "utf8")).toBe(configured);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("model-check is a distinct harness command and its timer points at that command", () => {
+  const cli = Bun.spawnSync({
+    cmd: [
+      process.execPath,
+      "packages/harness/src/main.ts",
+      "model-check",
+      "--help",
+    ],
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expectSpawnExit(cli, 0);
+  expect(cli.stdout.toString()).toContain("usage: jig model-check");
+
+  const spec = modelJobSpec("/fixture/jig home", "/fixture/host.json");
+  const files = jobFiles("systemd", {
+    spec,
+    command: ["/fixture/jig", ...spec.args],
+    env: spec.env ?? {},
+  });
+  expect(spec.schedule).toEqual({ hour: 4 });
+  expect(files["jig-model-check.service"]).toContain(
+    '"/fixture/jig" "model-check" "--runner-settings" "/fixture/host.json"',
+  );
+});
+
+test("conflicting publisher dates remain evidence without issuing a warning", async () => {
+  const home = mkdtempSync(join(tmpdir(), "jig-model-conflict-"));
+  try {
+    const first = {
+      ...publisher,
+      parse: () => [{ model: "claude-opus-5-5", retiresOn: "2027-01-19" }],
+    };
+    const second = {
+      ...first,
+      source: "https://example.net/model-lifecycle",
+      parse: () => [{ model: "claude-opus-5-5", retiresOn: "2027-01-20" }],
+    };
+    const fetchImpl = (async () =>
+      new Response("fixture notice")) as unknown as typeof fetch;
+    const result = await withLedgerPath(join(home, "outbound.sqlite"), () =>
+      runModelUpkeep({
+        home,
+        publishers: [first, second],
+        day: "2026-12-24",
+        fetchImpl,
+      }),
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        newWarnings: [],
+        result: {
+          conflictingNotices: [
+            { retiresOn: "2027-01-19" },
+            { retiresOn: "2027-01-20" },
+          ],
+        },
+      },
+    });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
