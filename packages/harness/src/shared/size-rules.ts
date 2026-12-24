@@ -91,7 +91,13 @@ function configGeneratedRules(
   warnings: string[],
 ): UncountedRule[] {
   const section = overlay.resolve_conflicts;
-  if (!isRecord(section)) return [];
+  if (section === undefined || section === null) return [];
+  if (!isRecord(section)) {
+    warnings.push(
+      "resolve_conflicts must be a mapping; ignored for size exclusions",
+    );
+    return [];
+  }
   const generated = section.generated ?? [];
   if (!Array.isArray(generated)) {
     warnings.push(
@@ -120,9 +126,10 @@ function catalogOutputRules(
   entry: unknown,
   warnings: string[],
 ): UncountedRule[] {
-  if (!isRecord(entry) || !Array.isArray(entry.outputs)) return [];
+  if (!isRecord(entry) || entry.outputs === undefined) return [];
   const outputs = entry.outputs;
   if (
+    !Array.isArray(outputs) ||
     outputs.length === 0 ||
     outputs.some(
       (p) =>
@@ -165,8 +172,24 @@ export async function readGeneratedRules(
 ): Promise<UncountedRule[]> {
   const rules = configGeneratedRules(baseOverlay, warnings);
   const drive = baseOverlay.drive;
-  if (!isMapping(drive) || typeof drive.change_areas_catalog !== "string")
+  if (drive === undefined || drive === null) return rules;
+  if (!isMapping(drive)) {
+    warnings.push(
+      `drive at ${baseLabel} must be a mapping; ignored for size exclusions`,
+    );
     return rules;
+  }
+  if (
+    drive.change_areas_catalog === undefined ||
+    drive.change_areas_catalog === null
+  )
+    return rules;
+  if (typeof drive.change_areas_catalog !== "string") {
+    warnings.push(
+      `drive.change_areas_catalog at ${baseLabel} is not a repository-relative path; ignored for size exclusions`,
+    );
+    return rules;
+  }
   const relPath = drive.change_areas_catalog.trim();
   if (relPath === "" || isAbsolute(relPath)) {
     warnings.push(
@@ -233,6 +256,12 @@ export async function readCommitUncountedRules(
   let baseOverlay: Record<string, unknown>;
   try {
     const parsed = load(overlayFile.content);
+    if (parsed !== null && parsed !== undefined && !isMapping(parsed)) {
+      warnings.push(
+        `${OVERLAY_RELPATH} at ${label} is not a mapping; applying built-in exclusions only`,
+      );
+      return builtIn;
+    }
     baseOverlay = isMapping(parsed) ? parsed : {};
   } catch (error) {
     swallow(

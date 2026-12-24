@@ -884,7 +884,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
     });
   });
 
-  it("withholds convergence when base size exclusions cannot be read", async () => {
+  it("withholds convergence and refuses the park when base size exclusions cannot be read", async () => {
     const { repo, base, overlayPath, git } = makeRepo("", {
       ".config/jig.yaml": `${BASE_OVERLAY.replace(
         "drive:\n",
@@ -918,6 +918,17 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
     expect(result.json.state).toBe("INDETERMINATE");
     expect(result.json.sizeBudget).toBeNull();
     expect(result.stderr).toContain("could not be read for size exclusions");
+
+    // The park cannot verify a count either, so it records none.
+    const state = freshState(999);
+    state.rounds = 1;
+    writeState(fx.stateDir, "999", state);
+    const park = runDriveState(repo, overlayPath, fx.dir, fx.stateDir, [
+      ...["park-budget", "999", "--round", "1", "--head", head],
+      ...["--changed-lines", "999", "--budget", "200"],
+    ]);
+    expectSpawnExit(park, 1);
+    expect(park.stderr).toContain("refusing to park an unverified");
   });
 
   it("converges with unmeasured sizeBudget when base policy cannot be read, and fails closed when size_budget itself is invalid", async () => {

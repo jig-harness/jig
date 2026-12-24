@@ -19,7 +19,11 @@ import {
   fail,
   isGitSha,
 } from "../../../../../../../plugin/shared/drive/cli.ts";
-import { gitCallTimeoutSeconds } from "../../../../../../../plugin/shared/drive/proc.ts";
+import {
+  git,
+  gitCallTimeoutSeconds,
+  gitIdentityEnv,
+} from "../../../../../../../plugin/shared/drive/proc.ts";
 import { cachedRepoView } from "../gh-conditional.ts";
 import { totalLines } from "../status/growth.ts";
 import { sizeBudgetSetting } from "../status/growth-config.ts";
@@ -102,6 +106,22 @@ async function verifyOpenOnHead(
   return { baseHead: snap.snapshot.baseRefOid };
 }
 
+/** Whether every one of `shas` is a commit in the local repository at `root`. */
+async function commitsPresent(
+  root: string,
+  shas: readonly string[],
+): Promise<boolean> {
+  for (const sha of shas) {
+    const res = await git(["cat-file", "-e", `${sha}^{commit}`], {
+      cwd: root,
+      env: gitIdentityEnv(),
+      timeoutSec: gitCallTimeoutSeconds(),
+    });
+    if (res.code !== 0) return false;
+  }
+  return true;
+}
+
 async function verifyLocalDiffIfPresent(
   baseHead: string,
   head: string,
@@ -110,6 +130,7 @@ async function verifyLocalDiffIfPresent(
 ): Promise<void> {
   if (baseHead === "") return;
   const root = (process.env.DRIVE_PR_WORKTREE ?? "").trim() || process.cwd();
+  if (!(await commitsPresent(root, [baseHead, head]))) return;
   const from = await readMeasuredBase(
     root,
     baseHead,
@@ -117,7 +138,12 @@ async function verifyLocalDiffIfPresent(
     (warning) => process.stderr.write(`park-budget: ${warning}\n`),
   );
   const tree = from === null ? null : await measureHead(from, head);
-  if (tree === null) return;
+  if (tree === null) {
+    fail(
+      1,
+      `park-budget: the diff ${baseHead.slice(0, 12)}...${head.slice(0, 12)} is present but cannot be measured by the base's size exclusions; refusing to park an unverified --changed-lines ${changedLines}`,
+    );
+  }
   const measured = totalLines(tree);
   if (measured <= budget) {
     fail(

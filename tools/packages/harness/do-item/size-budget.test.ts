@@ -331,6 +331,67 @@ describe("measureChangeZ and repository exclusion rules", () => {
   });
 });
 
+describe("readCommitUncountedRules on malformed section shapes", () => {
+  const catalog = (generated: string) =>
+    [
+      "areas:",
+      "  gen:",
+      '    paths: ["gen/**"]',
+      "    generated:",
+      generated,
+      "",
+    ].join("\n");
+  const cases: Array<[string, string, string | null]> = [
+    ["a root that is not a mapping", "- one\n- two\n", null],
+    [
+      "resolve_conflicts that is not a mapping",
+      "resolve_conflicts: invalid\n",
+      null,
+    ],
+    ["drive that is not a mapping", "drive: invalid\n", null],
+    [
+      "a drive.change_areas_catalog that is not a string",
+      "drive:\n  change_areas_catalog: 3\n",
+      null,
+    ],
+    [
+      "catalog outputs that are not a list",
+      "drive:\n  change_areas_catalog: areas.yaml\n",
+      catalog("      - outputs: gen/out.ts"),
+    ],
+  ];
+  for (const [what, overlay, areas] of cases) {
+    it(`warns on ${what}`, async () => {
+      const dir = mkdtempSync(join(tmpdir(), "change-size-shape-"));
+      try {
+        mkdirSync(join(dir, ".config"), { recursive: true });
+        writeFileSync(join(dir, ".config/jig.yaml"), overlay);
+        if (areas !== null) writeFileSync(join(dir, "areas.yaml"), areas);
+        const git = (...args: string[]) => {
+          const r = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+          if (r.status !== 0) throw new Error(r.stderr);
+          return r.stdout.trim();
+        };
+        git("init", "-q");
+        git("config", "user.email", "t@example.com");
+        git("config", "user.name", "t");
+        git("add", ".");
+        git("commit", "-q", "-m", "init");
+        const warnings: string[] = [];
+        await readCommitUncountedRules(
+          dir,
+          git("rev-parse", "HEAD"),
+          "HEAD",
+          warnings,
+        );
+        expect(warnings).toHaveLength(1);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
 describe("measureChange across a counted and an uncounted path", () => {
   const rules = [
     { pattern: "vendor", kind: "vendor" as const, why: "a vendored path" },
