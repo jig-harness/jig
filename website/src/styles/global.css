@@ -518,6 +518,14 @@ h3.display {
   border-bottom: 1px solid var(--line);
   vertical-align: top;
 }
+/* A word in a cell stays whole; only code may break, so a column of short
+   names is as wide as its longest name. */
+.prose :is(th, td) {
+  overflow-wrap: break-word;
+}
+.prose td code {
+  overflow-wrap: anywhere;
+}
 
 /* A fenced code block: its language, a Copy button, the code. */
 .code {
