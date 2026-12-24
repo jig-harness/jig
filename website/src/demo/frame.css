@@ -1,0 +1,19 @@
+
+/* The demo on the website: what belongs to a real account and device is left
+   out, and a line says so. */
+.demo-note:empty {
+  display: none;
+}
+.demo-note {
+  position: fixed;
+  z-index: 100;
+  inset: auto 12px 12px;
+  margin: 0 auto;
+  width: fit-content;
+  max-width: 420px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--background);
+  font-size: 14px;
+}
