@@ -280,7 +280,10 @@ function rowReason(
       place.join(" "),
     );
   }
-  return fitted(context, [...failed, ...place, lastSentence].filter(Boolean).join(" "));
+  return fitted(
+    context,
+    [...failed, ...place, lastSentence].filter(Boolean).join(" "),
+  );
 }
 
 /** A completion claim also reveals something about every child repository. */

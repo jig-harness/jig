@@ -167,28 +167,10 @@ export function createAdoptions({
    * the last full set told, so a full limit is logged once per change. */
   let full: string | undefined;
 
-  return async (stopping: AbortSignal): Promise<void> => {
-    if (!source || storage.quarantine().active) return;
-    const { forgeId, repositories } = source;
-    let room =
-      MAX_IN_REPAIR - (await countRepairHolders(source, storage, stopping));
-    // A refused one uses up a place in this look, since it was read as well.
-    let blocked: string | undefined;
-    for (const repository of repositories) {
-      const { takeOverAuthors: authors = [] } = repository;
-      const repo = repoName(repository);
-      const due = authors.length ? dueOf(repository, authors) : [];
-      for (const { number, workId } of due) {
-        if (stopping.aborted) return;
-        if (room <= 0) {
-          blocked ??= workId;
-          continue;
-        }
-        room -= 1;
-        const request = { repo, number: String(number), actor: ACTOR, authors };
-        await adopt(workId, request, stopping);
-      }
-    }
+  function reportFull(
+    { forgeId, repositories }: IssueSource,
+    blocked?: string,
+  ) {
     if (blocked === undefined) {
       full = undefined;
       return;
@@ -213,6 +195,31 @@ export function createAdoptions({
       ),
       holderIds,
     );
+  }
+
+  return async (stopping: AbortSignal): Promise<void> => {
+    if (!source || storage.quarantine().active) return;
+    const { repositories } = source;
+    let room =
+      MAX_IN_REPAIR - (await countRepairHolders(source, storage, stopping));
+    // A refused one uses up a place in this look, since it was read as well.
+    let blocked: string | undefined;
+    for (const repository of repositories) {
+      const { takeOverAuthors: authors = [] } = repository;
+      const repo = repoName(repository);
+      const due = authors.length ? dueOf(repository, authors) : [];
+      for (const { number, workId } of due) {
+        if (stopping.aborted) return;
+        if (room <= 0) {
+          blocked ??= workId;
+          continue;
+        }
+        room -= 1;
+        const request = { repo, number: String(number), actor: ACTOR, authors };
+        await adopt(workId, request, stopping);
+      }
+    }
+    reportFull(source, blocked);
   };
 }
 
