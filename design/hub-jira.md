@@ -173,8 +173,8 @@ of credential reports its scopes is part of the live proof below.
 
 ## Build order
 
-Each step is one pull request and changes nothing a running Hub does until
-step 4.
+Each step is one pull request. Until step 4, a running Hub serves GitHub
+and Linear issues as before.
 
 1. **Room for a third source in identity.** A source kind replaces the
    "GitHub, else Linear" tests; the tracker-assignment claim key includes
@@ -235,5 +235,6 @@ assignee; that site settles both first.
 ## Review
 
 Reviewed on 2026-12-24 by an independent session with fresh context, which
-wrote neither the design nor its first step, at commit `a46ff98712`, against
-the code of step 1 and the Jira adapter.
+wrote neither the design nor its first step: the design at commit
+`a46ff98712`, checked against the Jira adapter there and the pull request
+that builds step 1.
