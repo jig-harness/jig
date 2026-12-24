@@ -25,7 +25,7 @@ import type { HubClock } from "../core/clock.ts";
 import { repositoriesWith } from "../core/viewer/access.ts";
 import type { GroupAccess } from "../core/viewer/group-access.ts";
 import type { LiveViewerGrant } from "../core/viewer/ports.ts";
-import type { GithubRefusals } from "../program/credential-refusals.ts";
+import type { SourceRefusals } from "../program/credential-refusals.ts";
 import type { SourcesConfig } from "../program/sources-config.ts";
 import { FEED_DECISIONS } from "../storage/feed-changes.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
@@ -111,8 +111,8 @@ export interface PushDeliveryOptions {
   readonly transport: PushTransport;
   readonly repositories: readonly BoundRepository[];
   readonly sources?: SourcesConfig;
-  /** The owners' tokens GitHub refuses now. */
-  readonly refusals?: GithubRefusals | undefined;
+  /** The credentials a source refuses now. */
+  readonly refusals?: SourceRefusals | undefined;
   /** What the running mapping gives the provider's groups. */
   readonly groups?: GroupAccess | undefined;
   readonly clock: HubClock;

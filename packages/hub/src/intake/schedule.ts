@@ -57,6 +57,9 @@ export interface SourceSchedule extends AsyncDisposable {
   /** The sources that nothing is read from, because the last check did not find
    * them served, and those that refused or put off their last listing. */
   short(): readonly ConfiguredSource[];
+  /** When every listing of a source last came through, the oldest of them.
+   * Undefined until each has once since the start. */
+  readAt(source: ConfiguredSource): number | undefined;
 }
 
 /** Deliveries for one item within this time lead to one more read of it. */
@@ -109,6 +112,11 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   const refused = new Set<ConfiguredSource>();
   /** The sources whose last listing by a lister came to nothing. */
   const unlisted = new Map<IssueLister, Set<ConfiguredSource>>();
+  /** When each listing or scan last came through, by source. */
+  const readTimes = new Map<
+    IssueLister | ScanTarget,
+    Map<ConfiguredSource, number>
+  >();
   const bindAlarm = wakeable(clock);
   /** The partitions that have their refresh loop. */
   const read = new Set<string>();
@@ -176,6 +184,26 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     }
   }
 
+  function noteRead(part: IssueLister | ScanTarget, source: ConfiguredSource) {
+    const times = readTimes.get(part) ?? new Map<ConfiguredSource, number>();
+    readTimes.set(part, times.set(source, options.nowMs()));
+  }
+
+  /** What tells how old a source's facts are: its listings, or its hourly
+   * scans when nothing lists it. */
+  function readParts({ subject, scans }: ConfiguredSource) {
+    const listers =
+      subject.kind === "repository"
+        ? [options.lister, options.pulls]
+        : [
+            options.trackerListers?.get(
+              sourceKindOf(subject.trackerInstanceId),
+            ),
+          ];
+    const used = listers.filter((lister) => lister !== undefined);
+    return used.length > 0 ? used : scans;
+  }
+
   async function refreshOnce(partition: string): Promise<void> {
     // Carrying obligations over takes no read, so a long backlog must not hold
     // up the reads a delivery named. The pass still ends with its drain.
@@ -207,7 +235,11 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
 
   /** Scan once. Answers how long to wait for the next scan: from the start of
    * this one, or until the hold that stopped it ends. */
-  async function scanOnce({ partition, scope }: ScanTarget): Promise<number> {
+  async function scanOnce(
+    source: ConfiguredSource,
+    target: ScanTarget,
+  ): Promise<number> {
+    const { partition, scope } = target;
     const startedAtMs = clock.monotonicMs();
     let dueAtMs = startedAtMs + RETRY_MS;
     await step(partition, async () => {
@@ -218,8 +250,10 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
         // The listing finds new issues. Only this finds a pull no delivery named.
         ...(scope.kind === "pulls" ? { readOpen: true } : {}),
       });
-      if (result.kind === "completed") dueAtMs = startedAtMs + SCAN_MS;
-      else if (result.kind === "refused")
+      if (result.kind === "completed") {
+        dueAtMs = startedAtMs + SCAN_MS;
+        noteRead(target, source);
+      } else if (result.kind === "refused")
         onDefect({ stage: "refresh", partition, cause: result.code });
       else if (result.holdUntilAtMs !== undefined)
         dueAtMs = Math.min(
@@ -241,7 +275,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
       // A source without its partitions has nothing to scan into.
       const wait = unbound.has(source)
         ? IDLE_MS
-        : await observeLoopPass("source-scan", () => scanOnce(target));
+        : await observeLoopPass("source-scan", () => scanOnce(source, target));
       await clock.sleep(wait, signal);
     }
   }
@@ -260,7 +294,10 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
       const behind = unlisted.get(lister) ?? new Set();
       unlisted.set(lister, behind);
       if (short) behind.add(source);
-      else behind.delete(source);
+      else {
+        behind.delete(source);
+        noteRead(lister, source);
+      }
       if (holdUntilAtMs !== null) hold = holdUntilAtMs - options.nowMs();
     });
     return Math.min(Math.max(0, due - clock.monotonicMs(), hold), SCAN_MS);
@@ -404,6 +441,15 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     short: () => [
       ...refused.union(new Set([...unlisted.values()].flatMap((s) => [...s]))),
     ],
+    readAt(source) {
+      const times = readParts(source).map((part) =>
+        readTimes.get(part)?.get(source),
+      );
+      const known = times.filter((time) => time !== undefined);
+      return known.length > 0 && known.length === times.length
+        ? Math.min(...known)
+        : undefined;
+    },
     async [Symbol.asyncDispose]() {
       stopping.abort();
       await Promise.all([running, confirming]);

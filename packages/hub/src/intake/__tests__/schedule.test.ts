@@ -371,3 +371,39 @@ test("nine busy repositories share one governed query per owner slot", async () 
     await watching;
   }
 });
+
+test("a source is as old as its last listing that came through", async () => {
+  let short = false;
+  const { clock, schedule } = await open({
+    sources: [BUSY],
+    list: () => ({ read: 0, holdUntilAtMs: null, ...(short ? { short } : {}) }),
+  });
+  const first = schedule.readAt(BUSY);
+  expect(first).toBe(clock.wallMs());
+  short = true;
+  await clock.advance(5 * MINUTE_MS);
+  expect(schedule.short()).toEqual([BUSY]);
+  expect(schedule.readAt(BUSY)).toBe(first);
+  short = false;
+  await clock.advance(5 * MINUTE_MS);
+  expect(schedule.readAt(BUSY)).toBe(clock.wallMs());
+  await schedule[Symbol.asyncDispose]();
+});
+
+test("a tracker nothing lists is as old as its last whole scan", async () => {
+  const TEAM = configuredSource({
+    kind: "tracker",
+    trackerInstanceId: "other.instance",
+    trackerNamespace: "team",
+  });
+  let result: ScanResult = { kind: "refused", code: "busy" };
+  const { clock, schedule } = await open({
+    sources: [TEAM],
+    scan: async () => result,
+  });
+  expect(schedule.readAt(TEAM)).toBeUndefined();
+  result = COMPLETED;
+  await clock.advance(5 * MINUTE_MS);
+  expect(schedule.readAt(TEAM)).toBe(clock.wallMs());
+  await schedule[Symbol.asyncDispose]();
+});

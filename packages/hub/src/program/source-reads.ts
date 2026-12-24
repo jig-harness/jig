@@ -1,0 +1,211 @@
+// Scope: what Health says of the reads of each configured source: whether they
+// work, how old they are, and how long its deliveries took to have an effect.
+// It follows the configured sources, so a new kind of tracker needs nothing
+// here.
+import type { ViewerHealthSummary } from "@jig/protocol/contract";
+import { type SourceKind, sourceKindOf } from "@jig/protocol/source-kind";
+import { type ConfiguredSource, scopeNamespace } from "../intake/index.ts";
+import type { RecoveredHubStorage } from "../storage/index.ts";
+import type { SourceRefusals } from "./credential-refusals.ts";
+import { type DeliveryTimes, itemsKey } from "./delivery-times.ts";
+import type { SourcesConfig } from "./sources-config.ts";
+import { REFUSED_TOKEN_REASON } from "./token-renewal-health.ts";
+import { refusedKeyReason } from "./tracker-credentials.ts";
+
+type SourceRead = NonNullable<ViewerHealthSummary["sourceReads"]>[number];
+type State = SourceRead["state"];
+
+/** Entries that a health summary may hold, as the contract allows. */
+const MAX_ENTRIES = 64;
+const MINUTE_MS = 60_000;
+/** The worst first. */
+const STATES: readonly State[] = ["refused", "failing", "waiting", "ok"];
+const UNMAPPED = "no-repository";
+const FAILING =
+  "The last check or listing of this source did not come through. The Hub tries again by itself.";
+
+export interface SourceReadsOptions {
+  readonly config: Pick<SourcesConfig, "github">;
+  readonly sources: readonly ConfiguredSource[];
+  readonly storage: Pick<RecoveredHubStorage, "lastScannedAtMs">;
+  readonly refusals: SourceRefusals;
+  /** The sources that are not read now. */
+  readonly short: () => readonly ConfiguredSource[];
+  /** When a source's listings last came through since the start. */
+  readonly readAt: (source: ConfiguredSource) => number | undefined;
+  readonly deliveries: {
+    lastHour(keys: Iterable<string>): DeliveryTimes | undefined;
+  };
+  readonly nowMs: () => number;
+}
+
+/** The sources of one kind whose items go to one repository, or those of a
+ * tracker that go to none, which every viewer may see. */
+interface Group {
+  readonly kind: SourceKind;
+  readonly repositoryId: string | null;
+  readonly name: string;
+  readonly sources: ConfiguredSource[];
+}
+
+const kindOf = ({ subject }: ConfiguredSource): SourceKind =>
+  sourceKindOf(
+    subject.kind === "repository" ? subject.forgeId : subject.trackerInstanceId,
+  );
+
+const repositoriesOf = ({
+  subject,
+  targetRepositories,
+}: ConfiguredSource): readonly (string | null)[] =>
+  subject.kind === "repository"
+    ? [subject.repoId]
+    : (targetRepositories?.map(({ repoId }) => repoId) ?? [null]);
+
+function groupsOf(
+  config: SourceReadsOptions["config"],
+  sources: readonly ConfiguredSource[],
+): readonly Group[] {
+  const names = new Map<string | null, string>(
+    config.github?.repositories.map(({ repositoryId, owner, name }) => [
+      repositoryId,
+      `${owner}/${name}`,
+    ]),
+  );
+  names.set(null, UNMAPPED);
+  const groups = new Map<string, Group>();
+  for (const source of sources)
+    for (const repositoryId of repositoriesOf(source)) {
+      const name = names.get(repositoryId);
+      if (name === undefined) continue;
+      const kind = kindOf(source);
+      const key = JSON.stringify([kind, repositoryId]);
+      const group = groups.get(key) ?? {
+        kind,
+        repositoryId,
+        name,
+        sources: [],
+      };
+      group.sources.push(source);
+      groups.set(key, group);
+    }
+  return [...groups.values()];
+}
+
+export function createSourceReads({
+  config,
+  sources,
+  storage,
+  refusals,
+  short,
+  readAt,
+  deliveries,
+  nowMs,
+}: SourceReadsOptions) {
+  const groups = groupsOf(config, sources);
+  /** The scans an earlier run completed, asked for once. */
+  const earlier = new Map<ConfiguredSource, number | null>();
+
+  function scannedAt(source: ConfiguredSource): number | null {
+    const known = earlier.get(source);
+    if (known !== undefined) return known;
+    const times = source.scans.map(({ partition, scope }) =>
+      storage.lastScannedAtMs(partition, scope),
+    );
+    const ended = times.filter((time) => time !== undefined);
+    const at =
+      ended.length > 0 && ended.length === times.length
+        ? Math.min(...ended)
+        : null;
+    earlier.set(source, at);
+    return at;
+  }
+
+  const readAtMs = (source: ConfiguredSource) =>
+    readAt(source) ?? scannedAt(source);
+
+  function stateOf(
+    source: ConfiguredSource,
+    unread: ReadonlySet<ConfiguredSource>,
+  ): State {
+    const { subject } = source;
+    const refusedSince =
+      subject.kind === "repository"
+        ? refusals.githubSince(subject.ownerId)
+        : refusals.trackerSince(kindOf(source));
+    if (refusedSince !== undefined) return "refused";
+    if (unread.has(source)) return "failing";
+    return readAtMs(source) === null ? "waiting" : "ok";
+  }
+
+  function reasonOf(state: State, kind: SourceKind): string | null {
+    if (state === "refused")
+      return kind === "github" ? REFUSED_TOKEN_REASON : refusedKeyReason(kind);
+    return state === "failing" ? FAILING : null;
+  }
+
+  function entryOf(
+    { kind, name, sources: read }: Group,
+    state: State,
+  ): SourceRead {
+    const times = read.map(readAtMs);
+    const known = times.filter((time) => time !== null);
+    const took = deliveries.lastHour(
+      read.flatMap(({ scans }) =>
+        scans.map(({ partition, scope }) =>
+          itemsKey(partition, scopeNamespace(scope)),
+        ),
+      ),
+    );
+    return {
+      source: kind,
+      name,
+      state,
+      readAtMs: known.length === times.length ? Math.min(...known) : null,
+      reason: reasonOf(state, kind),
+      ...(took ? { deliveries: took } : {}),
+    };
+  }
+
+  /** Health is asked for often and sent again when it changed. The times move
+   * with every read, so they are renewed once a minute, or with a state. */
+  let kept:
+    | { readonly key: string; readonly entries: readonly SourceRead[] }
+    | undefined;
+
+  function current(): readonly SourceRead[] {
+    const unread = new Set(short());
+    const states = groups.map(({ sources: read }) => {
+      const found = new Set(read.map((source) => stateOf(source, unread)));
+      return STATES.find((state) => found.has(state)) ?? "waiting";
+    });
+    const key = JSON.stringify([Math.floor(nowMs() / MINUTE_MS), states]);
+    if (kept?.key !== key)
+      kept = {
+        key,
+        entries: groups.map((group, index) =>
+          entryOf(group, states[index] ?? "waiting"),
+        ),
+      };
+    return kept.entries;
+  }
+
+  /** The sources whose items go to one of these repositories, worst first. */
+  return (seen: ReadonlySet<string>): SourceRead[] => {
+    if (seen.size === 0) return [];
+    const entries = current();
+    return groups
+      .flatMap(({ repositoryId }, index) => {
+        const entry = entries[index];
+        return entry && (repositoryId === null || seen.has(repositoryId))
+          ? [entry]
+          : [];
+      })
+      .sort(
+        (a, b) =>
+          STATES.indexOf(a.state) - STATES.indexOf(b.state) ||
+          a.name.localeCompare(b.name) ||
+          a.source.localeCompare(b.source),
+      )
+      .slice(0, MAX_ENTRIES);
+  };
+}

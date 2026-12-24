@@ -5,6 +5,7 @@
 // Health and the token alarm read it, so an operator hears of a refused
 // credential through the Hub and Web Push, which need nothing from the source
 // that refused.
+import type { SourceKind } from "@jig/protocol/source-kind";
 import type { CredentialVerdict } from "../adapters/sources/http.ts";
 
 /** GitHub reads, the registry read for one owner or for all of them through a
@@ -33,13 +34,14 @@ export interface CredentialRefusals {
   /** Whether GitHub has answered both the owner's reads and its registry
    * token since the start: either may be the one refused. */
   githubKnown(ownerId: string): boolean;
+  /** Since when a tracker of this kind refuses the Hub's one key for it. */
+  trackerSince(kind: SourceKind): number | undefined;
+  /** Whether that tracker has answered since the start. */
+  trackerKnown(kind: SourceKind): boolean;
 }
 
-/** What Health and the token alarm read of GitHub's refusals. */
-export type GithubRefusals = Pick<
-  CredentialRefusals,
-  "githubSince" | "githubKnown"
->;
+/** What Health and the token alarm read of the refusals. */
+export type SourceRefusals = Omit<CredentialRefusals, "of">;
 
 export function createCredentialRefusals({
   nowMs,
@@ -50,7 +52,7 @@ export function createCredentialRefusals({
 }): CredentialRefusals {
   const since = new Map<string, number>();
   const heard = new Set<string>();
-  const keyOf = (source: CredentialSource, ownerId: string | null) =>
+  const keyOf = (source: SourceKind, ownerId: string | null) =>
     JSON.stringify([source, ownerId]);
   /** The credentials one owner is read with: its own, and a shared registry's. */
   const ownedBy = (ownerId: string) => [
@@ -83,5 +85,7 @@ export function createCredentialRefusals({
       heard.has(keyOf("github", ownerId)) &&
       (heard.has(keyOf("registry", ownerId)) ||
         heard.has(keyOf("registry", null))),
+    trackerSince: (kind) => since.get(keyOf(kind, null)),
+    trackerKnown: (kind) => heard.has(keyOf(kind, null)),
   };
 }
