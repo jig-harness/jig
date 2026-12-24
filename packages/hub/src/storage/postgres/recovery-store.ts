@@ -170,7 +170,7 @@ function postgresStore(server: PostgresServer, fence: number): RecoveryStore {
   };
 }
 
-export const openPostgresStore =
+const openPostgresStore =
   (config: PostgresStoreConfig): OpenRecoveryStore =>
   async (fence) => {
     const server = serverOf(config);
