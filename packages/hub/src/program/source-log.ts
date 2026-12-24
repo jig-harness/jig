@@ -7,6 +7,7 @@ import type {
 } from "../core/log-record.ts";
 import { safeIdentifier } from "../core/redact.ts";
 import type { IntakeDefect } from "../intake/index.ts";
+import type { CredentialChange } from "./credential-refusals.ts";
 import { parseTarget } from "../intake/targets.ts";
 import { commitSha, stableId } from "../intake/values.ts";
 import { parseStoredJson } from "../storage/records.ts";
@@ -39,7 +40,35 @@ export const SOURCE_LOG_EVENTS = {
     targetKind: { labels: ["pull", "commit", "issue", "pulls", "issues"] },
     itemId: "identifier",
   },
+  "hub.source-credential": {
+    source: { labels: ["github", "registry", "linear"] },
+    ownerId: "identifier",
+    state: { codes: ["refused", "answered"] },
+    action: { codes: ["replace-token"] },
+    sinceMs: "finite",
+  },
 } satisfies LogEventRegistry;
+
+/** A source began or stopped refusing one of the Hub's credentials, with
+ * what the operator does about it. It names no token or file. */
+export function sourceCredential({
+  source,
+  ownerId,
+  refused,
+  sinceMs,
+}: CredentialChange): LogInput {
+  return {
+    level: refused ? "warn" : "info",
+    event: "hub.source-credential",
+    fields: {
+      source,
+      ...(ownerId === null ? {} : { ownerId }),
+      state: refused ? "refused" : "answered",
+      ...(refused ? { action: "replace-token" } : {}),
+      sinceMs,
+    },
+  };
+}
 
 /** Preserve a readable identifier when the shared logger accepts it, or emit a
  * bounded deterministic digest for valid stable IDs the scrubber rejects. */

@@ -55,6 +55,9 @@ interface Target {
   readonly occurrenceId?: string;
 }
 
+/** Why a card's Merge button does not come. */
+export type Withheld = "facts" | "stated";
+
 type Send = (signal: AbortSignal) => Promise<unknown>;
 type Wish = MergeWishRequest["payload"];
 
@@ -149,6 +152,7 @@ function activeStatus(
 function unavailableHeading(reason: NonNullable<MergeControl["unavailable"]>) {
   if (reason === "held") return "On hold";
   if (reason === "pull-closed") return "Closed";
+  if (reason === "no-merge-identity") return "Merge on GitHub";
   if (reason === "failed-check") return "Problems found";
   if (
     ["protected-paths", "needs-computer", "too-many-protected-paths"].includes(
@@ -210,10 +214,17 @@ export class MergeActions {
   #wasReadable = false;
 
   readonly #recorded: ((workId: string) => void) | undefined;
+  readonly #painted: (() => void) | undefined;
 
-  /** `recorded` hears of each merge request the Hub has recorded. */
-  constructor(viewer: LiveViewer, recorded?: (workId: string) => void) {
+  /** `recorded` hears of each merge request the Hub has recorded, `painted`
+   * of each change of what stands here. */
+  constructor(
+    viewer: LiveViewer,
+    recorded?: (workId: string) => void,
+    painted?: () => void,
+  ) {
     this.#recorded = recorded;
+    this.#painted = painted;
     this.#viewer = viewer;
     this.#state = viewer.state;
     this.root.setAttribute("aria-live", "polite");
@@ -245,6 +256,23 @@ export class MergeActions {
   /** A request is on its way, or the Hub's answer to it is being read. */
   get busy(): boolean {
     return this.#sending;
+  }
+
+  /** Why the Hub's answer brings no Merge button, once it is here: facts from
+   * GitHub are missing or old, or what stands here says why. A merge under way
+   * withholds nothing: it was asked for. */
+  get withheld(): Withheld | undefined {
+    const item = this.#item;
+    if (!item || this.#comparable(item)) return undefined;
+    if (!this.#isShown(item)) return "stated";
+    const { wish, unavailable: cannot, waitsFor } = item;
+    if (wish && !["ended", "needs-person"].includes(wish.stage))
+      return undefined;
+    return !cannot &&
+      wish?.stage !== "needs-person" &&
+      waitsFor.includes("evidence")
+      ? "facts"
+      : "stated";
   }
 
   dispose(): void {
@@ -693,7 +721,10 @@ export class MergeActions {
     if (!this.#allowed) return [];
     const { wish } = item;
     if (item.whenReady === "off" && item.headSha && item.baseRef && item.title)
-      return [this.#switch(false, () => this.#switchOn(item))];
+      return [
+        this.#switch(false, () => this.#switchOn(item)),
+        ...(item.waitsFor.includes("evidence") ? this.#onGitHub(item) : []),
+      ];
     const shown = wish?.stage !== "needs-person" && confirmation(item);
     if (shown) return [mergeAction(() => this.#open(shown))];
     if (item.button === "merge")
@@ -704,23 +735,31 @@ export class MergeActions {
           "The full comparison is unavailable. Review this pull request on GitHub.",
         ),
       ];
+    return this.#onGitHub(item);
+  }
+
+  /** The pull request on GitHub, where a person goes on from here. */
+  #onGitHub({ unavailable: cannot, waitsFor, wish }: MergeControl) {
     const url = this.#target?.url;
     if (
-      url &&
-      (item.unavailable === "held" ||
-        item.unavailable === "no-merge-identity" ||
-        item.unavailable === "too-many-protected-paths" ||
-        item.wish?.stage === "needs-person")
+      !url ||
+      !(
+        cannot === "held" ||
+        cannot === "no-merge-identity" ||
+        cannot === "too-many-protected-paths" ||
+        waitsFor.includes("evidence") ||
+        wish?.stage === "needs-person"
+      )
     )
-      return [
-        sourceLink(
-          item.unavailable === "held"
-            ? "Remove the hold label on GitHub"
-            : "View on GitHub",
-          url,
-        ),
-      ];
-    return [];
+      return [];
+    return [
+      sourceLink(
+        cannot === "held"
+          ? "Remove the hold label on GitHub"
+          : "View on GitHub",
+        url,
+      ),
+    ];
   }
 
   #retryButton(): HTMLElement[] {
@@ -831,5 +870,6 @@ export class MergeActions {
       ...this.#retryButton(),
       ...mergeBranchQueue(item),
     );
+    this.#painted?.();
   }
 }

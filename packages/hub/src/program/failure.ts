@@ -25,7 +25,10 @@ const restoreHint =
   "this database came from a backup or cannot be told from one. Stop the Hub, then run: main.js restore <configuration>";
 
 const unsafeHint =
-  "this database and the recovery log disagree, or the log is damaged. Stop the Hub, put back a backup of this Hub's database, then run: main.js restore <configuration>";
+  "this database and the recovery log disagree, or the log is damaged. When the lines above name a kind of entry, a newer release may have written it: go on with that release. Otherwise stop the Hub, put back a backup of this Hub's database, then run: main.js restore <configuration>";
+
+const rehearsalHint =
+  "this release cannot restore this database with this recovery log. The lines above say what stopped it. Nothing was changed. When they name a kind of entry, the release that wrote it has no way back to this one";
 
 const busyHint = "the Hub is busy writing; try again";
 
@@ -73,6 +76,9 @@ export class Refusal extends Error {
   }
   static unsafe(cause?: unknown) {
     return new Refusal("recovery-unsafe", cause, unsafeHint);
+  }
+  static rehearsal(cause: unknown) {
+    return new Refusal("recovery-unsafe", cause, rehearsalHint);
   }
   static busy(cause?: unknown, detail = busyHint) {
     return new Refusal("hub-busy", cause, detail);

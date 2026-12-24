@@ -3246,6 +3246,16 @@
             },
             "idempotencyKey": {
               "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "oneOf": [
+                {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "additionalProperties": false

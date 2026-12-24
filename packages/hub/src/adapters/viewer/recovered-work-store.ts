@@ -23,6 +23,13 @@ import {
   type ViewerWorkDecision,
   type ViewerWorkRows,
 } from "../../storage/index.ts";
+import {
+  asSentence,
+  pullOpenReason,
+  type PullReader,
+  type PullsInTheWay,
+  pullsAfterReading,
+} from "../../viewer/linked-pulls.ts";
 
 export interface RecoveredViewerWorkOptions {
   /** The Hub's storage after `recoverHubStorage`: one writer, one recovery log. */
@@ -31,6 +38,10 @@ export interface RecoveredViewerWorkOptions {
   verifyAccess(access: ViewerAccess): ViewerResult<undefined>;
   /** The repository a work item belongs to, or undefined when none is known. */
   repositoryOf(workId: string): string | undefined;
+  /** Reads a pull request in the way of a retry again when its state may be
+   * out of date, and names it. Without it a retry is refused on what the Hub
+   * last read, and the refusal names no repository. */
+  pullReader?: PullReader | undefined;
 }
 
 const verbs = {
@@ -107,6 +118,14 @@ function failure(code: StorageRefusal): ViewerFailure {
   }
 }
 
+const NO_PULL_READER: PullReader = { nameOf: () => undefined };
+
+const pullOpenRefusal = (
+  inTheWay: PullsInTheWay,
+  reader: PullReader,
+): ViewerFailure =>
+  refuse("budget-exhausted", asSentence(pullOpenReason(inTheWay, reader)));
+
 function isRecordedReceipt(value: unknown): value is RequestReceipt {
   return (
     isJsonObject(value) &&
@@ -138,6 +157,7 @@ export function createRecoveredViewerWorkStore(
   options: RecoveredViewerWorkOptions,
 ): ViewerWorkStore {
   const { storage, verifyAccess, repositoryOf } = options;
+  const pullReader = options.pullReader ?? NO_PULL_READER;
   return {
     async write<T>(
       access: ViewerAccess,
@@ -145,6 +165,8 @@ export function createRecoveredViewerWorkStore(
       signal: AbortSignal,
       decide: (transaction: WorkRequestTransaction) => ViewerResult<T>,
     ): Promise<ViewerResult<T>> {
+      /** The work whose retry a pull request in the way refused. */
+      let pullOpen: string | undefined;
       const decision = (
         rows: ViewerWorkRows,
       ): ViewerWorkDecision<ViewerResult<T>> => {
@@ -231,6 +253,7 @@ export function createRecoveredViewerWorkStore(
                 : { attribution: decision.attribution }),
             });
             if (refusal === undefined) return succeed(undefined);
+            if (refusal.code === "pull-open") pullOpen = request.payload.workId;
             return refusal.code === "person-required"
               ? refuse(
                   "outside-scope",
@@ -241,8 +264,30 @@ export function createRecoveredViewerWorkStore(
         });
         return { value, keep: value.ok };
       };
-      const outcome = await storage.decideViewerWork(identity.key, decision);
-      return outcome.ok ? outcome.value : failure(outcome.code);
+      const attempt = async () => {
+        pullOpen = undefined;
+        const outcome = await storage.decideViewerWork(identity.key, decision);
+        return outcome.ok ? outcome.value : failure(outcome.code);
+      };
+      const first = await attempt();
+      const workId = pullOpen;
+      if (workId === undefined) return first;
+      // A pull request read before its last change may have closed since.
+      const inTheWay = await pullsAfterReading(
+        storage,
+        pullReader,
+        workId,
+        signal,
+      );
+      if (inTheWay.pulls.length > 0)
+        return pullOpenRefusal(inTheWay, pullReader);
+      const second = await attempt();
+      return pullOpen === undefined
+        ? second
+        : pullOpenRefusal(
+            { pulls: storage.linkedPullsInTheWay(pullOpen), unread: [] },
+            pullReader,
+          );
     },
     findRequest(requestId: string, signal: AbortSignal) {
       if (signal.aborted)
