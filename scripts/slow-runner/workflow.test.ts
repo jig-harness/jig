@@ -115,9 +115,9 @@ test("the note waits for every job it judges, writes nothing on GitHub and block
   expect(jobs.gates?.needs).not.toContain("slow-runner-note");
 });
 
-test("a re-run of gates cancels no newer run of its pull request", () => {
-  expect(workflow("gates.yml").concurrency?.["cancel-in-progress"]).toBe(
-    `\${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}`,
+test("a re-run of gates shares no group with a newer run of its pull request", () => {
+  expect(workflow("gates.yml").concurrency?.group).toBe(
+    `gates-\${{ github.event.label.name && github.event.label.name != 'ci:hold' && format('mirror-{0}', github.run_id) || github.run_attempt > 1 && format('rerun-{0}', github.run_id) || github.event_name == 'pull_request' && github.ref || github.sha }}`,
   );
 });
 

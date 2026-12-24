@@ -99,11 +99,11 @@ permissions:
 # checked at its tip): the release workflow (release.yml) tags a release commit
 # only once its own `gates` check passed, and the merges into hub-1.0 reach
 # main tested whole.
-# A re-run cancels nothing: a newer run in its group is the one that counts, and
-# the re-run waits behind it.
+# A re-run is keyed by its own run too: in the shared group it could cancel, or
+# take the waiting place of, a newer run, which is the one that counts.
 concurrency:
-  group: gates-${{ github.event.label.name && github.event.label.name != 'ci:hold' && format('mirror-{0}', github.run_id) || github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+  group: gates-${{ github.event.label.name && github.event.label.name != 'ci:hold' && format('mirror-{0}', github.run_id) || github.run_attempt > 1 && format('rerun-{0}', github.run_id) || github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   areas:
