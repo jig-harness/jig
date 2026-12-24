@@ -3,12 +3,13 @@
  * backlog blob decoded, the summary bullets parsed, and the backlog split by
  * the disposition the reviewer gave each entry.
  */
+import { DecodeError } from "../guards.ts";
 import { ADDRESSED_MARKER } from "../summary-answer-blocks.ts";
 import {
   fingerprintOf,
   MARKER_SAFE_FINGERPRINT,
 } from "./finding-fingerprint.ts";
-import { withoutFencedExamples } from "./markdown-examples.ts";
+import { unfencedLines, withoutFencedExamples } from "./markdown-examples.ts";
 
 export interface BacklogEntry {
   fingerprint: string;
@@ -82,6 +83,22 @@ export function decodeBacklog(body: string): BacklogEntry[] {
     seen.add(entry.fingerprint as string);
     return backlogEntryOf(entry);
   });
+}
+
+/** The backlog of a whole summary, where a marker inside a code block or a code
+ * span is an example and no record. Throws as `decodeBacklog` does. */
+export function decodeUnfencedBacklog(body: string): BacklogEntry[] {
+  const markers = [...unfencedLines(body)]
+    .map((line) => line.replace(/(`+)[^`]*\1/g, ""))
+    .filter((line) => /<!--\s*ai-review-backlog/i.test(line))
+    .join("\n");
+  if (markers && !/<!--\s*ai-review-backlog\s*:/.test(markers))
+    throw new DecodeError(
+      "the review summary",
+      "ai-review-backlog",
+      "is held under another marker",
+    );
+  return decodeBacklog(markers);
 }
 
 /** Entry `i` of the blob, once its required fields hold; `fail` otherwise. */

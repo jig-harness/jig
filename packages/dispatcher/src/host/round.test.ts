@@ -117,6 +117,7 @@ const encoded = (value: unknown) =>
 test("a reviewer's summary is read whole, without what a reader does not see", async () => {
   const body = [
     "<!-- ai-code-review -->",
+    "```md\n<!-- ai-review-backlog: ??? -->\n```",
     ...Array.from({ length: 300 }, (_, at) => `- note ${at} ${"x".repeat(40)}`),
     "- `src/a.ts:12` — **high** — The lock is never released.",
     `- one line ${"🔒".repeat(9_000)} its end`,

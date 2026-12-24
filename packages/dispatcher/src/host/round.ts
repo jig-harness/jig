@@ -8,7 +8,7 @@ import {
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
-import { decodeBacklog } from "../../../../plugin/shared/review-summary/backlog.ts";
+import { decodeUnfencedBacklog } from "../../../../plugin/shared/review-summary/backlog.ts";
 import { dropped } from "../../../../plugin/shared/dropped.ts";
 import { ghCall, type GhCallName, type GhCallValues } from "../gh-calls.ts";
 import type { HostConfig } from "./config.ts";
@@ -83,7 +83,7 @@ const SUMMARY_NOTE =
  * the page sees. The Hub counts them, so the worker needs their words. */
 function recordedFindings(body: string): readonly string[] {
   try {
-    return decodeBacklog(body)
+    return decodeUnfencedBacklog(body)
       .filter(({ severity }) => /^(?:blocker|high)$/i.test(severity))
       .map(
         ({ path, line, severity, comment: said }) =>

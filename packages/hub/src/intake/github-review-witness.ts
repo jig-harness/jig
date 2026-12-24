@@ -1,5 +1,6 @@
 // Treat review bodies as data. Persist only whether the configured GitHub
 // reviewer vouched for this head and when it last reported.
+import { unfencedLines } from "../../../../plugin/shared/review-summary/markdown-examples.ts";
 import type { MergePolicy } from "../core/pull-readiness.ts";
 import { object } from "../server/wire.ts";
 import { members, wholeList } from "./graphql.ts";
@@ -16,21 +17,6 @@ export function isReviewer(author: unknown, witness: ReviewWitness): boolean {
     ? actor.__typename === "Bot" &&
         witness.logins.includes(loginOf(actor.login))
     : witness.logins.includes(actor.login.toLowerCase());
-}
-
-/** The lines of a comment that stand in no fenced code block. */
-export function* unfencedLines(body: string) {
-  let fence: string | undefined;
-  for (const line of body.split("\n")) {
-    const boundary = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (boundary) {
-      if (!fence) fence = boundary;
-      else if (boundary.startsWith(fence) && line.trim() === boundary)
-        fence = undefined;
-      continue;
-    }
-    if (!fence) yield line;
-  }
 }
 
 function summarySha(body: string, marker: string): string | undefined {

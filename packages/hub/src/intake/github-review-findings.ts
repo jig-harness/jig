@@ -10,8 +10,7 @@ import type {
 } from "../core/pull-readiness.ts";
 import { object } from "../server/wire.ts";
 import {
-  type BacklogEntry,
-  decodeBacklog,
+  decodeUnfencedBacklog,
   parseBodyFindings,
 } from "../../../../plugin/shared/review-summary/backlog.ts";
 import {
@@ -34,7 +33,6 @@ import {
   currentSummaries,
   isReviewer,
   reviewsAtHead,
-  unfencedLines,
 } from "./github-review-witness.ts";
 import { instantMs, text, type Json } from "./values.ts";
 
@@ -147,16 +145,6 @@ function withoutThread<T extends Reported>(
   );
 }
 
-function backlogOf(body: string): readonly BacklogEntry[] {
-  const markers = [...unfencedLines(body)]
-    .map((line) => line.replace(/(`+)[^`]*\1/g, ""))
-    .filter((line) => /<!--\s*ai-review-backlog/i.test(line))
-    .join("\n");
-  if (markers && !/<!--\s*ai-review-backlog\s*:/.test(markers))
-    throw new Unreadable("The held findings have another marker");
-  return decodeBacklog(markers);
-}
-
 /** How many held findings the summary shows to a reader. */
 function shownBacklog(body: string): number {
   const shown = /<b>Beyond this PR<\/b> — (\d+) finding/.exec(
@@ -177,7 +165,7 @@ function inJigFormat(
   anchors: Anchors,
   head: unknown,
 ): readonly Found[] {
-  const backlog = backlogOf(body);
+  const backlog = decodeUnfencedBacklog(body);
   if (shownBacklog(body) > backlog.length)
     throw new Unreadable("The summary shows findings that it does not record");
   const login = String(author.login);
@@ -239,6 +227,24 @@ function isKnownRabbitLayout(body: string, sections: number): boolean {
   );
 }
 
+const isSevere = (severity: string) =>
+  severity === "blocker" || severity === "high";
+
+/** Whether the section where CodeRabbit confirms what it looked at, whose
+ * entries nobody counts, or anything after it reads as a severe finding. */
+function hidesSevere(body: string, isSevereLine: (line: string) => boolean) {
+  const lines = body.split("\n");
+  const start = lines.findIndex((line) =>
+    /additional comments[ \t]*(?:\(\d+\)|:[ \t]*\d+)/i.test(line),
+  );
+  return (
+    start !== -1 &&
+    lines
+      .slice(start)
+      .some((line) => isSevereLine(line.replace(/^[> \t]+/, "")))
+  );
+}
+
 function inCodeRabbitFormat(
   { body, author }: Summary,
   policy: MergePolicy,
@@ -269,6 +275,11 @@ function inCodeRabbitFormat(
       carried: false,
     };
   });
+  if (
+    !found.some(({ severity }) => isSevere(severity)) &&
+    hidesSevere(body, (line) => isSevere(severityIn(line, login, formats)))
+  )
+    throw new Unreadable("A section that nobody counts has a severe finding");
   return withoutThread(found, found, open);
 }
 

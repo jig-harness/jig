@@ -472,6 +472,18 @@ test("a reviewer with a format of its own is read in that format", async () => {
     );
     expect(judged(on)).toMatchObject({ unread: ["findings"] });
   }
+  // The section of confirmations is no finding, unless it holds a severe one.
+  const confirmed = (words: string) =>
+    said(
+      `**Actionable comments posted: 0**\n\n<details>\n<summary>🔇 Additional comments (1)</summary>\n\n${words}\n</details>`,
+    );
+  await on.read({}, confirmed("`12-14`: The major version is right."));
+  expect(judged(on)).toMatchObject(READY);
+  await on.read(
+    {},
+    confirmed("_🎯 Functional Correctness_ | _🔴 Critical_ | _⚡ Quick win_"),
+  );
+  expect(judged(on)).toMatchObject({ unread: ["findings"] });
   await on.read({}, said("Something else entirely."));
   expect(judged(on)).toMatchObject({ unread: ["findings"] });
   // It counts a comment that is not there.
