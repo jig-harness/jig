@@ -13,6 +13,7 @@ import {
 } from "./personal-write.ts";
 import { proseLine } from "./prose.ts";
 import { relayHref } from "./routes.ts";
+import { IN_WORDS } from "./structured-answer.ts";
 
 export interface SendOffer {
   readonly subject: string;
@@ -39,6 +40,11 @@ function picked(write: PreparedWrite) {
         ({ id }) => id === write.pick.optionId,
       )
     : undefined;
+}
+
+/** Whether the answer is in the person's own words, its line then the preview. */
+function inWords(write: PreparedWrite): boolean {
+  return write.kind === "answer" && write.pick.optionId === IN_WORDS;
 }
 
 function requestCount(count: number): string {
@@ -209,6 +215,9 @@ export class SendPanel {
     return [
       ...(kind === "answer" ? [h("h3", "", "Decision receipt")] : []),
       ...(option ? [h("strong", "", `You · ${option.name}`)] : []),
+      ...(inWords(outcome.attempt)
+        ? [h("strong", "", "You · in your own words")]
+        : []),
       h(
         "p",
         "good send-step",
@@ -231,11 +240,12 @@ export class SendPanel {
     const { kind, sender, target, warning, write, requests } = prepared;
     const hosted = kind === "dispatch" && prepared.hosted === true;
     const option = picked(prepared);
+    const answer = option !== undefined || inWords(prepared);
     return [
       h(
         "h3",
         "",
-        option
+        answer
           ? "Confirm your answer"
           : hosted
             ? "Confirm dispatch"
@@ -274,7 +284,7 @@ export class SendPanel {
       h(
         "div",
         "detail-actions",
-        this.#action(option ? "Edit answer" : "Cancel", () => {
+        this.#action(answer ? "Edit answer" : "Cancel", () => {
           this.cancel();
           this.#render();
         }),
