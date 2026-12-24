@@ -25,7 +25,7 @@ export const FOLLOWED: readonly Followed[] = [
     session:
       "Your agent sends the code it reads to the model provider you chose. It pushes branches to GitHub with your account.",
     hub: "The same, and setup scripts reach package registries. The hub passes a change you open to your browser.",
-    gap: "We found nothing that sends your code to Jig's maker or the hub, but a bug report or an agent's question can quote it. No network test confirms this.",
+    gap: "We found nothing that sends your code to Jig's maker or keeps it on the hub, but a bug report or an agent's question can quote it. No network test confirms this.",
   },
   {
     id: "credentials",
