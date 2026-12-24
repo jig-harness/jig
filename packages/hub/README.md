@@ -2058,7 +2058,10 @@ qualify. On upgrade, the first startup with this behavior establishes the date
 for authors already listed. Removing an author and restarting the Hub ends that
 period of eligibility. The pull request and its issue can each hold or stop
 the follow-up. An earlier follow-up marker on the pull request also keeps it
-from being offered again.
+from being offered again. Right before the offer, and again before the host
+starts its agent, the Hub reads the pull request and its issue once more. If
+it cannot read them, or cannot see all their labels, it offers and starts
+nothing until a later read succeeds.
 
 The Hub reads the pull request once more before it takes it over, and the checks
 are those of the command. The log says `hub.pull-taken-over`, or

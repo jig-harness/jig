@@ -13,6 +13,7 @@ import { RequestRefusal } from "../server/refusal.ts";
 import { ENDS_PASS } from "../intake/issue-listing.ts";
 import { MERGE_LOOKBACK_MS } from "../storage/merge-author-policy.ts";
 import { pullItem } from "../storage/source-facts.ts";
+import type { SourceTarget } from "../storage/source-model.ts";
 import { repoPartition } from "../storage/records.ts";
 import { sourceItemOf } from "../storage/work-id.ts";
 import { RefusedCommand } from "./administration-input.ts";
@@ -69,28 +70,68 @@ export function verifiedFollowupThreads(
       storage.adoptedFollowupSource(forgeId, repositoryId, number, mergeSha);
     const adopted = source();
     if (adopted) {
-      const { partition, target, issue } = adopted;
-      // A launch waits on these reads, so they use the reserved share.
-      const refreshed = await refresher.refresh(
-        { partition, target },
+      const read = await readAdoptedMerge(
+        { forgeId, refresher },
+        repositoryId,
+        number,
+        adopted,
         signal,
-        "pickup",
       );
-      if (
-        refreshed.kind !== "refreshed" ||
-        !(await readLinkedIssue(
-          { forgeId, refresher },
-          repositoryId,
-          number,
-          issue,
-          signal,
-          "pickup",
-        )) ||
-        source()?.blocked !== false
-      )
+      if (!read || source()?.blocked !== false)
         throw new RequestRefusal("stale-revision");
     }
     return read(repositoryId, number, mergeSha, signal);
+  };
+}
+
+/** Read an adopted merge and its linked issue again. An offer or a launch waits
+ * on these reads, so they use the reserved share. */
+async function readAdoptedMerge(
+  from: Pick<IssueSource, "forgeId"> & {
+    readonly refresher: Pick<SourceRefresher, "refresh">;
+  },
+  repositoryId: string,
+  number: number,
+  { partition, target, issue }: SourceTarget & { readonly issue: string },
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  const { kind } = await from.refresher.refresh(
+    { partition, target },
+    signal,
+    "pickup",
+  );
+  return (
+    kind === "refreshed" &&
+    (await readLinkedIssue(from, repositoryId, number, issue, signal, "pickup"))
+  );
+}
+
+/** Whether the follow-up of a merge may be offered as far as a new read goes.
+ * Nobody tells the Hub of every label, so it reads an adopted merge again right
+ * before the offer, and the storage decides on what that read kept. A merge
+ * whose offer was refused is read again only after a while. */
+export function freshMergeForOffer(
+  storage: Pick<RecoveredHubStorage, "adoptedMergeSource">,
+  clock: Pick<HubClock, "wallMs">,
+  source: Pick<IssueSource, "forgeId" | "refresher">,
+) {
+  const readAtMs = new Map<string, number>();
+  return async (workId: string, signal: AbortSignal): Promise<boolean> => {
+    const adopted = storage.adoptedMergeSource(workId);
+    if (!adopted) return true;
+    const nowMs = clock.wallMs();
+    for (const [known, atMs] of readAtMs)
+      if (atMs + AGAIN_MS <= nowMs) readAtMs.delete(known);
+    if (readAtMs.has(workId)) return false;
+    readAtMs.set(workId, nowMs);
+    const [, , repositoryId = "", number] = workId.split(":");
+    return readAdoptedMerge(
+      source,
+      repositoryId,
+      Number(number),
+      adopted,
+      signal,
+    );
   };
 }
 

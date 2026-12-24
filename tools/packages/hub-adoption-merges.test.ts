@@ -1,6 +1,5 @@
 // Scope: the merges of the authors that the configuration lists: the Hub
 // follows each one up once, whether or not it ever repaired it.
-import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { digestBytes } from "../../packages/hub/src/recovery-log/integrity.ts";
@@ -430,32 +429,9 @@ test("a pull request hold label blocks offering and a new label stops its lease"
     status: "work-stopped",
     stopReason: "hold",
   });
-  const nowMs = on.scratch.clock.now();
-  const launch = {
-    workId: lease.workId,
-    attempt: lease.attempt,
-    effectKind: "launch",
-    target: {
-      workflow: "followup.execute",
-      model: "local",
-      workspaceDigest: `sha256:${"e".repeat(64)}`,
-      bindingAuthorityGeneration: 1,
-    },
-  } as const;
-  expect(
-    await on.store().reserveEffect({
-      ...on.host(),
-      ...launch,
-      id: "reserve-followup",
-      reservationId: "d".repeat(32),
-      leaseId: lease.leaseId,
-      authorityGeneration: 1,
-      expectedEvidenceRevision: lease.evidenceRevision,
-      nowMs,
-      evidenceDeadlineAtMs: nowMs + 30_000,
-      effectDigest: effectDigest(launch),
-    }),
-  ).toMatchObject({ code: "stale-evidence" });
+  expect(await on.reserveLaunch(lease)).toMatchObject({
+    code: "stale-evidence",
+  });
 });
 
 test.each([

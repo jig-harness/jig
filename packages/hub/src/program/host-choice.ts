@@ -259,6 +259,43 @@ export async function choosePickupHost(
 
 export type HostChoices = ReturnType<typeof hostChoice>;
 
+/** The work that an offer to a host is for. */
+interface WantedHost {
+  readonly repo: string;
+  readonly prefer?: string | undefined;
+  readonly avoid?: string | undefined;
+  readonly workId: string;
+  readonly takenOver?: boolean;
+  readonly stage?: HostStage;
+  readonly allowedProviders?: AllowedProviders | null | undefined;
+  readonly testPostgres?: TestPostgres | undefined;
+}
+
+/** The host that the work would go to now. */
+export const hostFor = (
+  choices: HostChoices,
+  {
+    repo,
+    prefer,
+    avoid,
+    workId,
+    takenOver,
+    stage = "pickup",
+    allowedProviders,
+    testPostgres,
+  }: WantedHost,
+): HostChoice =>
+  choices.pick(
+    repo,
+    prefer,
+    workId,
+    takenOver,
+    stage,
+    allowedProviders,
+    testPostgres,
+    avoid,
+  );
+
 /** Choose a host for one offer and record the offer, in one turn, so that no
  * other offer takes the slot in between. Reports why no host could take it
  * or whether the offer was recorded. */
@@ -272,25 +309,7 @@ export const offerToHost = (
     readonly clock: { readonly wallMs: () => number };
     readonly inTurn: InTurn;
   },
-  {
-    repo,
-    prefer,
-    avoid,
-    workId,
-    takenOver,
-    stage = "pickup",
-    allowedProviders,
-    testPostgres,
-  }: {
-    readonly repo: string;
-    readonly prefer?: string | undefined;
-    readonly avoid?: string | undefined;
-    readonly workId: string;
-    readonly takenOver?: boolean;
-    readonly stage?: HostStage;
-    readonly allowedProviders?: AllowedProviders | null | undefined;
-    readonly testPostgres?: TestPostgres | undefined;
-  },
+  wanted: WantedHost,
   offer: (
     host: StoredEnrollment,
     lifetimeMs: number,
@@ -298,17 +317,8 @@ export const offerToHost = (
 ): Promise<boolean | NoHost | DeclineReason> =>
   inTurn(async () => {
     const choices = hostChoice(storage, clock.wallMs());
-    const chosen = choices.pick(
-      repo,
-      prefer,
-      workId,
-      takenOver,
-      stage,
-      allowedProviders,
-      testPostgres,
-      avoid,
-    );
+    const chosen = hostFor(choices, wanted);
     return chosen.host
-      ? (await offer(chosen.host, choices.lifetime(repo))).ok
+      ? (await offer(chosen.host, choices.lifetime(wanted.repo))).ok
       : chosen.why;
   });

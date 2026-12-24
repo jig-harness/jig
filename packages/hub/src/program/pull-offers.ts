@@ -5,7 +5,12 @@ import type { HubClock } from "../core/clock.ts";
 import type { HostStage } from "../storage/host-stages.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import type { PullOfferTerms } from "../storage/pull-offer.ts";
-import { hostChoice, NO_ALLOWED_RUNNER, offerToHost } from "./host-choice.ts";
+import {
+  hostChoice,
+  hostFor,
+  NO_ALLOWED_RUNNER,
+  offerToHost,
+} from "./host-choice.ts";
 import {
   type InTurn,
   type IssueSource,
@@ -43,38 +48,51 @@ interface PullWork {
   readonly pass: "rounds" | "followups";
   due: RecoveredHubStorage["roundsToOffer"];
   stage: (workId: string) => HostStage;
+  /** Reads the work again before an offer that a host has room for. False
+   * makes no offer. */
+  reread?: (workId: string, signal: AbortSignal) => Promise<boolean>;
   offer: (terms: PullOfferTerms) => Promise<{ readonly ok: boolean }>;
 }
 
 async function offerPull(
   options: PullOfferOptions,
-  { stage, offer }: PullWork,
+  { stage, reread, offer }: PullWork,
   repo: string,
   workId: string,
   allowedProviders: AllowedProviders | null | undefined,
+  signal: AbortSignal,
 ) {
-  const { storage, random } = options;
-  const result = await offerToHost(
-    options,
-    {
-      repo,
-      workId,
-      allowedProviders,
-      ...hostPreference(storage, workId),
-      takenOver: storage.isTakenOver(workId),
-      stage: stage(workId),
-    },
-    ({ hostId, boot, grantRevision }, lifetimeMs) =>
-      offer({
-        workId,
-        hostId,
-        boot,
-        grantRevision,
-        offerId: random(16).toString("hex"),
-        lifetimeMs,
-        ...(allowedProviders ? { allowedProviders } : {}),
-      }),
-  );
+  const { storage, clock, random } = options;
+  const wanted = {
+    repo,
+    workId,
+    allowedProviders,
+    ...hostPreference(storage, workId),
+    takenOver: storage.isTakenOver(workId),
+    stage: stage(workId),
+  };
+  const toHost = () =>
+    offerToHost(
+      options,
+      wanted,
+      ({ hostId, boot, grantRevision }, lifetimeMs) =>
+        offer({
+          workId,
+          hostId,
+          boot,
+          grantRevision,
+          offerId: random(16).toString("hex"),
+          lifetimeMs,
+          ...(allowedProviders ? { allowedProviders } : {}),
+        }),
+    );
+  /** The read comes before the turn, which other offers wait for. */
+  const afterRead = async (read: NonNullable<PullWork["reread"]>) => {
+    const chosen = hostFor(hostChoice(storage, clock.wallMs()), wanted);
+    if (!chosen.host) return chosen.why;
+    return (await read(workId, signal)) && !signal.aborted && (await toHost());
+  };
+  const result = await (reread ? afterRead(reread) : toHost());
   if (result === "provider-not-allowed")
     await keepWorkProviderRefusal(storage, workId, NO_ALLOWED_RUNNER);
 }
@@ -103,7 +121,8 @@ async function offerPullWork(
     for (const workId of work)
       if (policy.reason)
         await keepWorkProviderRefusal(storage, workId, policy.reason);
-      else await offerPull(options, pull, repo, workId, policy.providers);
+      else
+        await offerPull(options, pull, repo, workId, policy.providers, signal);
   }
 }
 

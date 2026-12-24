@@ -1,5 +1,6 @@
 // Scope: a Hub whose configuration lists pull request authors, with the look
 // that takes their pull requests over.
+import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import type { LogInput } from "../../packages/hub/src/core/log-record.ts";
 import {
   createAdoptions,
@@ -90,6 +91,35 @@ export async function openAdoption(
       await look(never);
     },
     isTaken: () => on.store().isTakenOver(PULL_WORK),
+    /** The host asks to launch the follow-up it claimed. */
+    reserveLaunch(
+      lease: Exclude<Awaited<ReturnType<typeof on.claim>>, string>,
+    ) {
+      const nowMs = on.scratch.clock.now();
+      const launch = {
+        workId: lease.workId,
+        attempt: lease.attempt,
+        effectKind: "launch",
+        target: {
+          workflow: "followup.execute",
+          model: "local",
+          workspaceDigest: `sha256:${"e".repeat(64)}`,
+          bindingAuthorityGeneration: 1,
+        },
+      } as const;
+      return on.store().reserveEffect({
+        ...on.host(),
+        ...launch,
+        id: "reserve-followup",
+        reservationId: "d".repeat(32),
+        leaseId: lease.leaseId,
+        authorityGeneration: 1,
+        expectedEvidenceRevision: lease.evidenceRevision,
+        nowMs,
+        evidenceDeadlineAtMs: nowMs + 30_000,
+        effectDigest: effectDigest(launch),
+      });
+    },
   });
 }
 

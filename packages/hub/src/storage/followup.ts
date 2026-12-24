@@ -42,6 +42,7 @@ import {
   repoHoldLabels,
   sourceIneligibleUntil,
 } from "./repo-hold-labels.ts";
+import { completeMergeRead } from "./merge-evidence.ts";
 import { hasRetrySlot } from "./retry.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { readUpToDate } from "./source-reads.ts";
@@ -135,7 +136,14 @@ export function followupControls(
     : controls;
 }
 
-/** A read still covers the merge of a newly adopted pull, with no marker from
+/** Whether the newest read of an adopted merge covers the merge and all its
+ * labels. A fresh read that missed some may have missed a hold. */
+export function adoptedMergeWhole(tx: Queries, ref: SourceItemRef): boolean {
+  const item = sourceItemOperations(tx).sourceItem(ref.partition, ref.item);
+  return !!item && completeMergeRead(tx, item, 0, true) !== undefined;
+}
+
+/** A whole read covers the merge of a newly adopted pull, with no marker from
  * another dispatcher. Older work keeps its existing evidence rules. */
 function adoptedMergeStands(
   tx: Queries,
@@ -146,8 +154,7 @@ function adoptedMergeStands(
   return (
     !ref ||
     takeoverOf(tx, ref)?.actor !== CONFIGURED_MERGE_ACTOR ||
-    (readUpToDate(tx, { partition: ref.partition, target: ref.item }) &&
-      !followedUpElsewhere(tx, ref, mergeSha))
+    (adoptedMergeWhole(tx, ref) && !followedUpElsewhere(tx, ref, mergeSha))
   );
 }
 
@@ -292,11 +299,7 @@ function followupHeld(
   const target = canonicalJson([ref.partition, ref.item]);
   const issueRef = sourceItemOf(followup.issue);
   const adopted = takeoverOf(tx, ref)?.actor === CONFIGURED_MERGE_ACTOR;
-  if (
-    adopted &&
-    !readUpToDate(tx, { partition: ref.partition, target: ref.item })
-  )
-    return true;
+  if (adopted && !adoptedMergeWhole(tx, ref)) return true;
   if (
     adopted &&
     followup.issue !== workId.replace(/^pull:/, "issue:") &&

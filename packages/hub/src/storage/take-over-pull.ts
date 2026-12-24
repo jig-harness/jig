@@ -14,14 +14,13 @@ import {
   safeInteger,
   unchanged,
 } from "./connection.ts";
-import { followupMayLaunch } from "./followup.ts";
+import { adoptedMergeWhole, followupMayLaunch } from "./followup.ts";
 import { newestConfirmation } from "./source-events.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { roundState } from "./drive-rounds.ts";
 import type { RepairServing } from "./host-load.ts";
 import { holdsWork } from "./lapse.ts";
 import { mergeAuthors, MERGE_LOOKBACK_MS } from "./merge-author-policy.ts";
-import { settlementOf } from "./pull-settlement.ts";
 import { opensPull } from "./publication.ts";
 import { readinessFacts } from "./pull-readiness.ts";
 import {
@@ -40,6 +39,7 @@ import { quarantined, repoPartition } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceId } from "./source-bindings.ts";
 import { pullItem } from "./source-facts.ts";
+import { completeMergeRead } from "./merge-evidence.ts";
 import { readUpToDate } from "./source-reads.ts";
 import { observedPlaceWait, recordPlaceWait } from "./round-waits.ts";
 import { sourceItemOperations } from "./source-items.ts";
@@ -338,32 +338,6 @@ function inEligibilityWindow(
   );
 }
 
-function completeMergeRead(
-  tx: Queries,
-  item: SourceItemView,
-  nowMs: number,
-  mayBeOlder: boolean,
-) {
-  const facts = readinessFacts(tx, item, nowMs, mayBeOlder);
-  const settlement = settlementOf(tx, item);
-  const { comparison, pullLabels, state } = item.families;
-  if (
-    !facts?.mergeSha ||
-    facts.author === undefined ||
-    settlement?.outcome !== "merged" ||
-    facts.mergeSha !== settlement.mergeSha ||
-    comparison?.coverage !== "complete"
-  )
-    return undefined;
-  const sameRead = [pullLabels, state].every(
-    (family) => family?.revision === comparison.revision,
-  );
-  return sameRead &&
-    readUpToDate(tx, { partition: item.partition, target: item.item })
-    ? facts
-    : undefined;
-}
-
 /** Whether a merge can be adopted. `later` says that another read or time alone
  * can change the answer, and `never` that only a change at GitHub can. It needs
  * no permission to push to the old head branch. Its evidence must still
@@ -540,8 +514,8 @@ export function takeOverOperations(
     },
 
     /** A recent merge is read again when it changed, when its trusted read
-     * failed, or while it could still be adopted: its evidence expires before
-     * the next listing. Other managed pulls keep their own polling path. */
+     * failed or an adopted one's missed something, or while it could still be
+     * adopted: its evidence expires before the next listing. Other managed pulls keep their own polling path. */
     listedMergeNeedsRead(
       forgeId: string,
       repositoryId: string,
@@ -564,10 +538,14 @@ export function takeOverOperations(
           return false;
         const ref = { partition, target };
         const last = newestConfirmation(read, ref)?.body.sourceUpdatedAtMs;
-        return (
+        if (
           typeof last !== "number" ||
           last < updatedAtMs ||
-          !readUpToDate(read, ref) ||
+          !readUpToDate(read, ref)
+        )
+          return true;
+        if (taken) return !adoptedMergeWhole(read, { partition, item: target });
+        return (
           mergeStanding(
             read,
             { partition, item: target },
@@ -576,6 +554,19 @@ export function takeOverOperations(
             true,
           ) !== "never"
         );
+      });
+    },
+
+    /** The merge and the issue behind it that the Hub reads again right
+     * before it offers the follow-up. Undefined unless it adopted the merge. */
+    adoptedMergeSource(workId: string) {
+      return readQuery(() => {
+        const ref = sourceItemOf(workId);
+        const takeover = ref && takeoverOf(read, ref);
+        if (!ref || takeover?.actor !== CONFIGURED_MERGE_ACTOR)
+          return undefined;
+        const { partition, item: target } = ref;
+        return { partition, target, issue: takeover.issue };
       });
     },
 
