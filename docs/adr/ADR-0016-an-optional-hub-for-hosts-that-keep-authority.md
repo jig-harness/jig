@@ -479,7 +479,10 @@ with it:
 A session, a grant and a revocation stay decisions of the hub's directory,
 written through the recovery log
 ([v1.13](#2026-12-20--the-recovery-log-is-a-sqlite-file-by-default-v113)), so
-a restore cannot bring back a revoked session. GitHub OAuth, host
+restoring the database cannot bring back a revoked session; a snapshot of the
+whole disk could, and v1.13 rules that a Hub is never started from one. A
+person the administrator revoked stays refused at sign-in whatever their
+groups at the provider, until the administrator grants them again. GitHub OAuth, host
 self-enrollment, contributor mode and teams follow the first delivery.
 [design/hub-enterprise-auth.md](../../design/hub-enterprise-auth.md#the-hosted-hub-what-is-live-and-company-sign-in-first)
 has the steps, the threats and what stays out.
