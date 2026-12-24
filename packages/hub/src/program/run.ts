@@ -52,6 +52,7 @@ import {
   familyOf,
   faultFields,
   SOURCE_LOG_EVENTS,
+  sourceCredential,
   sourceDefect,
 } from "./source-log.ts";
 import { mergeRepositories } from "./sources-config.ts";
@@ -275,18 +276,7 @@ async function serve(
               event: "hub.source-budget-exhausted",
               fields: { source, retryAtMs },
             }),
-          onCredential: ({ source, ownerId, refused, sinceMs }) =>
-            logger.log({
-              level: refused ? "warn" : "info",
-              event: "hub.source-credential",
-              fields: {
-                source,
-                ...(ownerId === null ? {} : { ownerId }),
-                state: refused ? "refused" : "answered",
-                ...(refused ? { action: "replace-token" } : {}),
-                sinceMs,
-              },
-            }),
+          onCredential: (change) => logger.log(sourceCredential(change)),
         })
       : undefined;
   const connectors = connectConnectors({
@@ -686,13 +676,6 @@ export async function run(command: "start" | "provision", args: string[]) {
         "hub.source-budget-exhausted": {
           source: "identifier",
           retryAtMs: "finite",
-        },
-        "hub.source-credential": {
-          source: { labels: ["github", "linear"] },
-          ownerId: "identifier",
-          state: { codes: ["refused", "answered"] },
-          action: { codes: ["replace-token"] },
-          sinceMs: "finite",
         },
         "hub.measurement": {
           family: { labels: ["repository", "tracker", "work"] },

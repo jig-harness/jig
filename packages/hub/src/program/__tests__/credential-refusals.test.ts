@@ -13,6 +13,8 @@ import {
   type CredentialChange,
   createCredentialRefusals,
 } from "../credential-refusals.ts";
+import { projectLogRecord } from "../../core/log-record.ts";
+import { SOURCE_LOG_EVENTS, sourceCredential } from "../source-log.ts";
 import type { SourcesConfig } from "../sources-config.ts";
 import { inspectTokenRenewals } from "../token-renewal-health.ts";
 
@@ -169,5 +171,48 @@ describe("a refused GitHub owner through Web Push", () => {
     expect(ingest(config).committed).toEqual([
       [{ ownerId: OWNER, alarmed: false }],
     ]);
+  });
+});
+
+describe("the log of a refused credential", () => {
+  test("keeps every field, and says what to do only while refused", () => {
+    const logged = (change: CredentialChange) =>
+      projectLogRecord(sourceCredential(change), 9_000, SOURCE_LOG_EVENTS);
+    expect(
+      logged({
+        source: "github",
+        ownerId: OWNER,
+        refused: true,
+        sinceMs: 1_000,
+      }),
+    ).toEqual({
+      entry: {
+        atMs: 9_000,
+        level: "warn",
+        event: "hub.source-credential",
+        fields: {
+          source: "github",
+          ownerId: OWNER,
+          state: "refused",
+          action: "replace-token",
+          sinceMs: 1_000,
+        },
+      },
+      droppedFields: 0,
+    });
+    expect(
+      logged({
+        source: "linear",
+        ownerId: null,
+        refused: false,
+        sinceMs: 1_000,
+      }),
+    ).toMatchObject({
+      entry: {
+        level: "info",
+        fields: { source: "linear", state: "answered", sinceMs: 1_000 },
+      },
+      droppedFields: 0,
+    });
   });
 });

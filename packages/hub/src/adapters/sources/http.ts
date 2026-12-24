@@ -337,6 +337,17 @@ function credentialVerdict(
     : undefined;
 }
 
+/** Tell the transport what one answer says about its credential. */
+function toldCredential(
+  { onCredential }: SendOptions,
+  status: number,
+  answer: SendResult<HttpAnswer>,
+): SendResult<HttpAnswer> {
+  const verdict = credentialVerdict(status, answer);
+  if (verdict !== undefined) onCredential?.(verdict);
+  return answer;
+}
+
 async function githubAnswer(
   options: SendOptions,
   request: HttpRequest,
@@ -441,12 +452,13 @@ async function sendAs(
         ),
       ),
     } as BunFetchRequestInit);
-    const answer = githubBudget
-      ? await githubAnswer(options, request, response, resource)
-      : await readAnswer(response, request, clock.wallMs());
-    const verdict = credentialVerdict(response.status, answer);
-    if (verdict !== undefined) options.onCredential?.(verdict);
-    return answer;
+    return toldCredential(
+      options,
+      response.status,
+      githubBudget
+        ? await githubAnswer(options, request, response, resource)
+        : await readAnswer(response, request, clock.wallMs()),
+    );
   } catch {
     // The request got no answer. Its own error can name an address, and the
     // class is all a caller may learn.
