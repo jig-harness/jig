@@ -12,6 +12,7 @@ import {
 import { join } from "node:path";
 import type { HostClock } from "@jig/protocol/hub-client";
 import { DISPATCHER_SUBGROUP } from "../effects/runtime.ts";
+import type { GhArgs } from "../gh-calls.ts";
 
 const OUTPUT_LIMIT = 4 << 20;
 
@@ -343,6 +344,15 @@ export async function endLeftover(
 }
 
 /** Run a program to its end and return what it printed. */
+/** Run the host's `gh` with a vector `ghCall` built from gh-calls.ts. It is
+ * the only way the host runs `gh`, so a credential wrapper that admits that
+ * table admits every call. */
+export const runGh = (
+  gh: string,
+  args: GhArgs,
+  options: Parameters<typeof runTool>[2],
+): Promise<string> => runTool(gh, args, options);
+
 export function runTool(
   program: string,
   args: readonly string[],

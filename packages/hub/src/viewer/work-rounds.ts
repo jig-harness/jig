@@ -3,6 +3,8 @@
 // Reads directly from the Hub's measurement store under the viewer's current
 // grant, preserving measured (including zero), absent, withheld, and withdrawn
 // states so unread rounds stay gaps and narrowed grants withhold at once.
+import { measurementReader } from "../adapters/viewer/measurement-reader.ts";
+import { repositoriesWith } from "../core/viewer/access.ts";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { WorkRoundsRequest } from "@jig/protocol/work-rounds";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
@@ -17,7 +19,6 @@ import type {
   RecoveredHubStorage,
 } from "../storage/index.ts";
 import { repoPartition } from "../storage/records.ts";
-import { viewerSubject } from "../storage/viewers.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 
 export type SnapshotRoundRow = ViewerRowUpdate & {
@@ -36,14 +37,18 @@ function readerOf(
   access: ViewerAccess,
   repositories: readonly BoundRepository[],
 ): MeasurementReader {
-  const allowed = new Set(access.repositories.map((r) => r.toLowerCase()));
-  return {
-    subject: viewerSubject(access.principalId),
-    grantRevision: access.grantRevision,
-    repositories: repositories.filter((repo) =>
-      allowed.has(repo.repoId.toLowerCase()),
-    ),
-  };
+  return measurementReader(access, readable(access, repositories));
+}
+
+/** The bound repositories whose work the viewer may read. */
+function readable(
+  access: ViewerAccess,
+  repositories: readonly BoundRepository[],
+) {
+  const allowed = new Set(
+    repositoriesWith(access, "work.read").map((name) => name.toLowerCase()),
+  );
+  return repositories.filter(({ repoId }) => allowed.has(repoId.toLowerCase()));
 }
 
 /** The same rows with the review rounds of their pull requests, read once for
@@ -59,10 +64,7 @@ export function withReviewRounds(
   const names = new Map(
     repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
   );
-  const allowed = new Set(access.repositories.map((r) => r.toLowerCase()));
-  const roundRepos = repositories.filter((repo) =>
-    allowed.has(repo.repoId.toLowerCase()),
-  );
+  const roundRepos = readable(access, repositories);
   const isRoundPull = (workId: string, repoId: string) => {
     const [, forge = "", id = ""] = workId.split(":");
     return roundRepos.some(

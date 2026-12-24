@@ -887,6 +887,34 @@ test("three holders keep a fourth from being taken over, and the full limit is t
   ]);
 });
 
+test("every blocked pull is told once per holder set, and a new one again", async () => {
+  await using on = await openAdoption();
+  const green = new Set<number>();
+  const shown = (n: number): Shown => ({
+    check: green.has(n) ? "SUCCESS" : "FAILURE",
+  });
+  const full = (n: number, held: readonly number[]) =>
+    `${workOf(n)} repair-full by ${held.map(workOf).join(" ")}`;
+  await pullNumbers(on, [1, 2, 3, 4, 5], shown);
+  await on.look();
+  await on.look();
+  const first = [1, 2, 3].map((n) => `${workOf(n)} taken`);
+  expect(on.told).toEqual([...first, full(4, [1, 2, 3]), full(5, [1, 2, 3])]);
+  // A new due pull is told; the two that waited before are not told again.
+  await pullNumbers(on, [6], shown);
+  await on.look();
+  expect(on.told.slice(5)).toEqual([full(6, [1, 2, 3])]);
+  // A holder frees its place: 4 takes it, 5 and 6 are told the new holders.
+  green.add(2);
+  await pullNumbers(on, [2], shown);
+  await on.look();
+  await on.look();
+  const next = [`${workOf(4)} taken`, full(5, [1, 3, 4]), full(6, [1, 3, 4])];
+  expect(on.told.slice(6)).toEqual(next);
+  expect(on.store().pullsInRepair(FORGE, String(REPO_ID))).toBe(3);
+  expect(on.entries).toHaveLength(on.told.length);
+});
+
 test("an open Work feed hears when an earlier-line repair place expires", async () => {
   await using on = await openAdoption();
   const store = on.store();

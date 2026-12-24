@@ -330,7 +330,15 @@ module loaded before the program (`hub-sources-preload.ts`) answers for GitHub
 and Linear on loopback. `hub-dispatch-program.test.ts` enrolls a host and offers
 it one issue with the command and one by its label. `hub-connector-program.test.ts`
 enrolls a private connector, sends its reports beside such deliveries and narrows
-its grant while one commits. The Hub's adapter refuses to start without a connected
+its grant while one commits. `hub-shipped-routes.test.ts` reads
+the route tables and the handlers of the installed Hub while it runs, and
+compares each route, with its method, tool and handler, with the operation
+registry. It then asks all four listeners for those paths, for the retired ones
+and for the plain paths written in the program, and expects an answer from the
+mounted routes and `/ready` alone. What only one side has fails, unless the
+test's own lists name it: what is served ahead of its scope or beside the
+registry, and what is mounted without a
+handler. The Hub's adapter refuses to start without a connected
 synchronous standby, so the tests need a primary and a standby (a second server that confirms each
 write before it counts as committed), not one server. They skip when
 `JIG_HUB_POSTGRES_TEST_URL` is unset. The `packages` job in CI starts the pair
@@ -347,7 +355,8 @@ JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh) &&
   bun run test --parallel=1 ./tools/packages/hub-program.test.ts \
     ./tools/packages/hub-sources-program.test.ts \
     ./tools/packages/hub-dispatch-program.test.ts \
-    ./tools/packages/hub-connector-program.test.ts
+    ./tools/packages/hub-connector-program.test.ts \
+    ./tools/packages/hub-shipped-routes.test.ts
 ```
 
 Each walkthrough provisions and drops its own database. Walkthroughs can
@@ -407,13 +416,14 @@ stopped and fails, and the evidence is written all the same.
 | --- | --- | --- |
 | `bootstrap` | A new, empty installed Hub admits nothing before its first quarantine (the wait before a new or restored Hub admits work) ends, then enrolls a host and grants its first work once. | Anything about a restore. |
 | `restore` (`drill.test.ts`) | A killed Hub that lost its database comes back from an older backup and the recovery log. A retry, a stop, an uncertain push and a narrowed viewer grant, all missing from the backup, each take effect once. The old coordinator can no longer append, commit or sign. Requests and cursors from before the restore are refused or start over. The Hub admits work again only after the deadline and once the uncertain push is settled. | A restore on another machine, a lost recovery log, or a real source: GitHub and Linear are stand-ins. |
-| `restore` (`log-damage.test.ts`) | With an entry missing, a payload missing or changed, or the log unreachable, a start and a restore open no listener, and a Hub that already serves answers `503 recovery-paused` to a claim. | Damage by someone who also rewrites the log's digests. While the Hub serves, only damage to the newest decision about work is tried. |
+| `restore` (`log-damage.test.ts`) | With an entry missing, a payload missing or changed, or the log unreachable, a start and a restore open no listener, and a Hub that already serves answers `503 recovery-paused` to a claim. A restore over a sound decision of a later release, which this one cannot represent, is refused and changes nothing. | Damage by someone who also rewrites the log's digests. While the Hub serves, only damage to the newest decision about work is tried. |
+| `restore` (`old-backup.test.ts`) | A token, a sign-in, a viewer, a host, a host's key and a wider host grant that ended after the backup stay ended when that backup is restored, also for a second time. What was not withdrawn goes on. | The installed program: this runs the Hub's own listeners and storage in one process, with the log in a file. |
 | `probe-owner` | Which process may send the one request that tests a failing dependency, and what a replaced owner may still settle. | The limits of a real provider. |
 | `fresh-clone` | What a new clone of a repository that a Hub manages may still do without that Hub. | That a person's `registries.json` is true. When it says there is no registry although one is kept under another name than the conventional one, or on another branch, the harness believes it and the work goes ahead. Four cases marked as failing show that. |
 | `model-replay` | The storage code follows the formal models' recovery traces, and each seeded fault is caught. | States outside the recorded traces, and the rest of a case that stops at a step another issue still owes. The check's report names each. |
 
-The `bootstrap` and `restore` suites run the installed Hub on both of its logs,
-the one in a file and the one in PostgreSQL. Without a PostgreSQL server they
+The `bootstrap` suite, the drill and the log damage suite run the installed Hub on
+both of its logs, the one in a file and the one in PostgreSQL. Without a PostgreSQL server they
 leave out its cases, and the report names them. With `JIG_HUB_POSTGRES_TEST_URL`
 set, a skipped case fails the gate. The log in a file is damaged as a disk does
 that returns wrong bytes, and made unreachable by a process that keeps its

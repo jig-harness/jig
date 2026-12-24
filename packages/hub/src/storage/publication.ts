@@ -490,30 +490,78 @@ export function managedPullsOf(
     pullId,
     repoId,
   }));
+  return managedAmong(ids, opened, taken);
+}
+
+type TakenPull = Pick<ManagedPull, "workId" | "pullId" | "repoId">;
+
+/** The opened and taken pull requests of each item. Each list is looked
+ * through once, whatever the number of items. */
+export function managedAmong(
+  ids: readonly string[],
+  opened: readonly OpenedPull[],
+  taken: readonly TakenPull[],
+): ReadonlyMap<string, readonly ManagedPull[]> {
+  const openedByPull = positions(opened, ({ pullId }) => [pullId]);
+  const openedByWork = positions(opened, ({ workId }) => [workId]);
+  // An issue's own repository counts for its pull request too, also when its
+  // offer named another one. No part of an ID holds a colon, so the forge, the
+  // repository and the number joined by colons name one pull request.
+  const openedInScope = positions(opened, ({ workId, pullId }) => {
+    const [kind, forge, repository, ...rest] = workId.split(":");
+    const end = pullId.lastIndexOf(":");
+    return kind === "issue" && rest.length && end >= 0
+      ? [`${forge}:${repository}:${pullId.slice(end + 1)}`]
+      : [];
+  });
+  const takenByPull = positions(taken, ({ pullId }) => [pullId]);
+  const takenByWork = positions(taken, ({ workId }) => [workId]);
   return new Map(
     ids.map((id) => {
       const [kind, forge, repository, number] = id.split(":");
-      // An issue's own repository counts for its pull request too, also when
-      // its offer named another one.
-      const openedBy = ({ workId, pullId }: OpenedPull) =>
-        pullId === id ||
-        (workId.startsWith(`issue:${forge}:${repository}:`) &&
-          pullId.endsWith(`:${number}`));
       const own =
         kind === "pull"
-          ? opened.filter(openedBy).map((pull) => ({ ...pull, pullId: id }))
-          : opened.filter(({ workId }) => workId === id);
+          ? inOrder(opened, [
+              openedByPull.get(id),
+              openedInScope.get(`${forge}:${repository}:${number}`),
+            ]).map((pull) => ({ ...pull, pullId: id }))
+          : inOrder(opened, [openedByWork.get(id)]);
       return [
         id,
         [
           ...own,
-          ...taken.filter(({ workId, pullId }) =>
-            kind === "pull" ? pullId === id : workId === id,
-          ),
+          ...inOrder(taken, [
+            (kind === "pull" ? takenByPull : takenByWork).get(id),
+          ]),
         ],
       ] as const;
     }),
   );
+}
+
+/** Where each key stands in the rows. */
+function positions<T>(
+  rows: readonly T[],
+  keysOf: (row: T) => readonly string[],
+): ReadonlyMap<string, readonly number[]> {
+  const at = new Map<string, number[]>();
+  rows.forEach((row, n) => {
+    for (const key of keysOf(row)) {
+      const found = at.get(key);
+      if (found) found.push(n);
+      else at.set(key, [n]);
+    }
+  });
+  return at;
+}
+
+/** The rows at these places, once each, in the order of the rows. */
+function inOrder<T>(
+  rows: readonly T[],
+  places: readonly (readonly number[] | undefined)[],
+): T[] {
+  const all = places.flatMap((found) => found ?? []);
+  return [...new Set(all)].sort((a, b) => a - b).map((n) => rows[n] as T);
 }
 
 /** Every pull request that an attempt opened, in one read. */

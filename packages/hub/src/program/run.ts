@@ -233,6 +233,12 @@ async function serve(
   await observeLoopPass("startup.admission", async () => {
     const settled = await authority.settleHubStart(hubDigest);
     if (!settled.ok) throw new Refusal("recovery-unavailable", settled);
+    // People whom a changed group mapping narrows get a new revision before
+    // anything they asked for under the wider one is served.
+    const adopted = await authority.adoptGroupGrants(
+      config.oidc?.groupGrants ?? [],
+    );
+    if (!adopted.ok) throw new Refusal("recovery-unavailable", adopted);
     // A stop between a revocation and its last partition left work to finish.
     const resumed = await authority.resumeGrants();
     if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
@@ -300,6 +306,10 @@ async function serve(
     signingKey: config.signingKey,
     dashboardOrigin: server.dashboardOrigin,
     now: clock.wallMs,
+    oidc: config.oidc && {
+      ...config.oidc,
+      served: () => workRepositories.map(({ repoId }) => repoId),
+    },
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     ...(intake?.forge ? { forge: intake.forge } : {}),
     followupThreads,
@@ -558,6 +568,7 @@ async function serve(
       storage: authority,
       repositories: nativeRepositories,
       sources,
+      groups: identity.viewers.groups,
       clock,
       config: pushConfig,
       store: pushStore,

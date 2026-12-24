@@ -1,7 +1,7 @@
 // Scope: pure, portable validation and Hub request mapping helpers for
 // OP-EXT-02 (`chat.slack.action`). Strictly separate from OP-EXT-01
 // notifications.
-import { compareStrings } from "../viewer/authority.ts";
+import { compareStrings } from "../viewer/sorted.ts";
 import type {
   LiveViewerGrant,
   ViewerAccess,

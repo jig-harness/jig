@@ -57,7 +57,8 @@ const SHOWN = 20;
  * first run, if it cannot: it timed out, was killed or left processes
  * running, was cut off or could not start, left a trace over the `maxBytes`
  * the audit reads (not read for its end), or ended with a different exit
- * than the first run's trace shows.
+ * than the first run's trace shows. `env` is the environment the first run
+ * had, when it was not the inherited one.
  */
 export async function repeatTraced(
   run: TracedCommand<string | string[]>,
@@ -65,11 +66,12 @@ export async function repeatTraced(
   before: number | undefined,
   exitNow: () => number | undefined,
   maxBytes = MAX_TRACE_BYTES,
+  env?: Record<string, string | undefined>,
 ): Promise<string | undefined> {
   if (before === undefined) return "has no first run whose end the trace shows";
   let result: Awaited<ReturnType<typeof runShell>>;
   try {
-    result = await runShell(run.command, { cwd: root });
+    result = await runShell(run.command, { cwd: root, env });
   } catch (error) {
     return `could not start (${error instanceof Error ? error.message : String(error)})`;
   }
@@ -92,19 +94,21 @@ export async function repeatTraced(
  * `audit()`'s violations for the traced run `run`, which is repeated while a
  * lost call is all that is wrong (`auditWithRetries`). A repeat stands in for
  * the first run only when it ends as the first run's trace shows it ending
- * (`repeatTraced`); that exit is read before a repeat overwrites the trace.
+ * (`repeatTraced`), in `env` when the first run had its own; that exit is
+ * read before a repeat overwrites the trace.
  */
 export function auditTracedRun(
   run: TracedCommand<string | string[]>,
   root: string,
   audit: () => Violation[],
   maxBytes = MAX_TRACE_BYTES,
+  env?: Record<string, string | undefined>,
 ): Promise<Violation[]> {
   const exitNow = () => rootExit(readFileSync(run.trace, "utf8"));
   let first: { exit: number | undefined } | undefined;
   return auditWithRetries(audit, () => {
     first ??= { exit: exitNow() };
-    return repeatTraced(run, root, first.exit, exitNow, maxBytes);
+    return repeatTraced(run, root, first.exit, exitNow, maxBytes, env);
   });
 }
 
