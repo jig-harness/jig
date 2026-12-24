@@ -10,6 +10,7 @@ import {
 import { bounded } from "../core/bounded-wait.ts";
 import { type Deadline, startDeadline } from "../core/clock.ts";
 import { type Outcome, failed, ok } from "../core/outcome.ts";
+import type { TrackerBinding } from "../core/source-bindings/mode-record.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import {
   type CoverageGapReason,
@@ -65,6 +66,8 @@ export interface SourceAnswer {
 /** An answer, with the authority generation the source was verified at. */
 export interface SourcePage extends SourceAnswer {
   readonly authorityGeneration: number;
+  /** What the source's binding says of a tracker namespace at that generation. */
+  readonly trackerBinding?: TrackerBinding;
 }
 
 /** Sends one request and classifies what came back. Errors about an item leave
@@ -247,7 +250,14 @@ export function startRead<Page = PageRequest>(
   });
   let generation = origin?.authorityGeneration;
   let lastSentAtMs = origin?.lastSentAtMs ?? null;
+  let trackerBinding: TrackerBinding | undefined;
   let additionalGenerations: readonly number[] | undefined;
+
+  /** What an answer says of the binding that it was read under. */
+  const provedBy = (authorityGeneration: number) => ({
+    authorityGeneration,
+    ...(trackerBinding === undefined ? {} : { trackerBinding }),
+  });
 
   /** The generation the source is served at, which no page may change. */
   async function verified(
@@ -294,6 +304,7 @@ export function startRead<Page = PageRequest>(
       return unread("outside-scope", null, undefined, false);
     generation ??= answer.authorityGeneration;
     additionalGenerations ??= answer.generations;
+    trackerBinding ??= answer.trackerBinding;
     return generation === answer.authorityGeneration
       ? ok(generation)
       : unread("outside-scope", null, undefined, false);
@@ -375,7 +386,7 @@ export function startRead<Page = PageRequest>(
           return unread("cancelled", null, undefined, true);
         if (deadline.expired())
           return unread("deadline-passed", null, undefined, true);
-        return ok({ ...outcome.value, authorityGeneration: served.value });
+        return ok({ ...outcome.value, ...provedBy(served.value) });
       }
       const { code, held, waitMs, requests } = outcome.failure;
       return unread(

@@ -146,7 +146,11 @@ const commands: Readonly<
   },
   ...effectCommands,
   "bind-source-bind": (operations, input) =>
-    bindingsOf(operations).bind(text(input, "target"), text(input, "actor")),
+    bindingsOf(operations).bind(
+      text(input, "target"),
+      text(input, "actor"),
+      input.repository === undefined ? undefined : text(input, "repository"),
+    ),
   "bind-source-remove": (operations, input) =>
     bindingsOf(operations).remove(text(input, "target"), text(input, "actor")),
   "bind-source-read": (operations, input) =>

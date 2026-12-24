@@ -402,6 +402,17 @@ test("rounds released before their agent started reach a person once three come 
   expect(on.due()).toEqual([]);
 });
 
+test("rounds that their agent's account had no budget for never count", async () => {
+  await using on = await pullOnHub();
+  const head = "b".repeat(40);
+  await on.read({ "thread-1": 1 }, readAtHead(head));
+  for (let tries = 0; tries < 4; tries++) {
+    await releaseBeforeStart(on, "runner-budget-exhausted");
+    await on.read({ "thread-1": 1 }, readAtHead(head));
+    expect(on.due()).toEqual([ROUND]);
+  }
+});
+
 /** Let a host refuse the round for a hold that each read of the Hub misses. */
 async function refuseAtSource(
   on: Awaited<ReturnType<typeof pullOnHub>>,

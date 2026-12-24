@@ -38,6 +38,9 @@ export interface ListedIssue {
   readonly parentIssueRef?: IssueDependencyRef;
   /** Null when the listing could not show the whole blocker set. */
   readonly blockedBy?: readonly IssueDependencyRef[] | null;
+  /** The repository it belongs to by its listed labels, or null for none. An
+   * issue that is stored for another one is read again. */
+  readonly expectedRepositoryId?: string | null;
   /** A closed issue discovered by the change poll only matters if we knew it. */
   readonly closed?: boolean;
 }
@@ -232,9 +235,10 @@ export function sourceListingOperations(db: Queries) {
           (!issue.closed && (item.epicWorkRetryAtMs ?? Infinity) <= now)
         )
           return true;
+        const { expectedRepositoryId = listing.expectedRepositoryId } = issue;
         if (
-          listing.expectedRepositoryId !== undefined &&
-          (item.repositoryId !== listing.expectedRepositoryId ||
+          expectedRepositoryId !== undefined &&
+          (item.repositoryId !== expectedRepositoryId ||
             latestGap(db, { partition: p, target })?.open)
         )
           return true;

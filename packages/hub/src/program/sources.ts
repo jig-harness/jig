@@ -108,7 +108,8 @@ import {
   readToken,
   type SourcesConfig,
   type SourceSecrets,
-  targetRepositoryOf,
+  targetRepositoriesOf,
+  teamTargets,
 } from "./sources-config.ts";
 
 import {
@@ -363,11 +364,13 @@ function mappedLinearSource(
 ) {
   if (!github || !linear?.teamRepositories) return undefined;
   const teams = Object.entries(linear.teamRepositories).flatMap(
-    ([teamId, repositoryId]) => {
-      const matched = github.repositories.find(
-        (known) => known.repositoryId === repositoryId,
-      );
-      return matched ? [{ teamId, repository: matched }] : [];
+    ([teamId, mapping]) => {
+      const repositories = teamTargets({ github, linear }, teamId);
+      const [repository] = repositories;
+      if (!repository) return [];
+      return typeof mapping === "string"
+        ? [{ teamId, repository }]
+        : [{ teamId, repository, labelled: { mapping, repositories } }];
     },
   );
   return teams.length > 0
@@ -528,7 +531,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     nowMs,
   );
   const sources = configuredSubjects(config).map((subject) =>
-    configuredSource(subject, targetRepositoryOf(config, subject)),
+    configuredSource(subject, targetRepositoriesOf(config, subject)),
   );
   const storedHere = (subject: SourceSubject) =>
     storage.storedSource(subject, storage.fence.recoveryEpoch);
@@ -686,7 +689,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       reader: linearReader,
       refresher,
       pickupLabel: linear.pickupLabel,
-      repositoryFor: (teamId) => linear.teamRepositories?.[teamId] ?? null,
+      isMapped: (teamId) => linear.teamRepositories?.[teamId] !== undefined,
     });
 
   const trackerListers = new Map([["linear", linearLister]]);

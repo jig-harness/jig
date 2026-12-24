@@ -57,6 +57,7 @@ import {
   requireDispatchHost,
   requireStartable,
   resolveBase,
+  routedTarget,
 } from "../viewer/work-dispatch.ts";
 
 export interface DispatchOptions {
@@ -359,11 +360,11 @@ export function createDispatch(options: DispatchOptions) {
       : [];
     const targets = items.flatMap(({ namespace, itemId }) => {
       const workId = `issue:${linear?.organizationId}:${namespace}:${itemId}`;
-      const target = source && dispatchTarget(workId, source);
+      const target = source && dispatchTarget(workId, source, storage);
       return target ? [target] : [];
     });
-    const [target, other] = targets;
-    if (!source || !target)
+    const [known, other] = targets;
+    if (!source || !known)
       throw new RefusedCommand(
         "not-found",
         "no Linear team that maps to a repository of this Hub has an issue with this key",
@@ -373,10 +374,11 @@ export function createDispatch(options: DispatchOptions) {
         "several-issues",
         "the Hub has read several Linear issues with this key; dispatch one from Work",
       );
-    const { repository, number, issue, label } = target;
-    const repo = repoName(repository);
     if (storage.quarantine().active)
       throw new RequestRefusal("quarantine-active");
+    const target = await routedTarget(storage, source, known, signal);
+    const { repository, number, issue, label } = target;
+    const repo = repoName(repository);
     await boundTarget(source, target, signal);
     const free = storage.offerObstacle(issue.work);
     if (!free.ok) throw mapDispatchRefusal(free.code);
@@ -481,7 +483,7 @@ export async function reofferDispatches(
       ).host
     )
       return;
-    if (!(await stillBound(source, repository, workId))) return;
+    if (!(await stillBound(storage, source, repository, workId))) return;
     const policy = await readProviderPolicy(source, repository, signal);
     if (policy.reason)
       return keepWorkProviderRefusal(storage, workId, policy.reason);
@@ -631,6 +633,7 @@ async function renewDispatch(
 }
 
 async function stillBound(
+  storage: Pick<RecoveredHubStorage, "sourceItem">,
   source: IssueSource,
   repository: GithubRepository,
   workId: string,
@@ -643,14 +646,13 @@ async function stillBound(
   const [, tracker, namespace] = workId.split(":");
   if (tracker === source.forgeId) return namespace === repository.repositoryId;
   const linear = source.linear;
+  if (!linear || tracker !== linear.organizationId || !namespace) return false;
+  const target = dispatchTarget(workId, source, storage);
+  // The labels may name another repository since the issue was dispatched.
   if (
-    !linear ||
-    tracker !== linear.organizationId ||
-    !namespace ||
-    !linear.teams.some(
-      ({ teamId, repository: target }) =>
-        teamId === namespace && target.repositoryId === repository.repositoryId,
-    )
+    !target ||
+    target.refusal ||
+    target.repository.repositoryId !== repository.repositoryId
   )
     return false;
   const bound = await source.scope.check(
