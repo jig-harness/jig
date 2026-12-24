@@ -198,11 +198,17 @@ function geminiLifecycle(body: string): ModelEvidence[] | null {
   const provisional =
     /\bshutdown dates\b[^.!?]{0,150}\bearliest possible\b/i.test(clean);
   const result: ModelEvidence[] = [];
-  for (const [heading, ...rows] of htmlTables(body)) {
-    if (heading?.[0] !== "Model") continue;
-    const shutdownColumn = heading.indexOf("Shutdown date");
-    if (shutdownColumn < 1) continue;
-    const notices = geminiTable(rows, shutdownColumn, provisional);
+  for (const rows of htmlTables(body)) {
+    const heading = rows.findIndex(
+      (cells) => cells[0] === "Model" && cells.includes("Shutdown date"),
+    );
+    const columns = rows[heading];
+    if (columns === undefined) continue;
+    const notices = geminiTable(
+      rows.slice(heading + 1),
+      columns.indexOf("Shutdown date"),
+      provisional,
+    );
     if (notices === null) return null;
     result.push(...notices);
   }

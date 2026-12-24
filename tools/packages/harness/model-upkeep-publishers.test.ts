@@ -235,6 +235,21 @@ test("lifecycle language drift does not look like a DeepSeek withdrawal or a fir
   ).toEqual([{ model: "gemini-fixture-1" }]);
 });
 
+test("Gemini reads the shutdown heading after a table grouping row", () => {
+  const gemini = source("gemini-api", "lifecycle");
+  const page = [
+    "<table><tr><th>Model</th><th>Shutdown date</th></tr>",
+    "<tr><td>gemini-fixture-1</td><td>January 10, 2027</td></tr></table>",
+    '<table><tr><th colspan="2">Next generation</th></tr>',
+    "<tr><th>Model</th><th>Shutdown date</th></tr>",
+    "<tr><td>gemini-fixture-2</td><td>February 11, 2027</td></tr></table>",
+  ].join("\n");
+  expect(gemini.parse(page)).toEqual([
+    { model: "gemini-fixture-1", retiresOn: "2027-01-10" },
+    { model: "gemini-fixture-2", retiresOn: "2027-02-11" },
+  ]);
+});
+
 test("Alibaba retains a regional date without treating it as a supplier-wide shutdown", () => {
   const page = [
     "## Models scheduled for retirement",
