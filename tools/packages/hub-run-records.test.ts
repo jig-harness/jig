@@ -375,7 +375,7 @@ test("a report or a charge recorded for a hidden repository stays out", () => {
   const [pickup] = readOf(db, notHidden)().runs;
   expect(pickup?.streams).toBeNull();
   expect(pickup?.unknown.streams).toBe("withheld");
-  expect(pickup?.observed).toEqual({ models: [], evidence: "none" });
+  expect(pickup?.observed).toEqual({ models: [], evidence: "withheld" });
   expect(pickup?.cost.confirmed).toBeNull();
   expect(pickup?.unknown.confirmed).toBe("withheld");
 });
@@ -415,7 +415,7 @@ test("the facts of a pull request the reader cannot see stay off the issue's run
   });
 });
 
-test("first publication and charge sharing count runs the reader does not get", () => {
+test("an opening by the second run is no first publication, and both runs share the charge", () => {
   using db = new Database(":memory:");
   migrateHub(db);
   launch(db, ISSUE, 1, "pickup");

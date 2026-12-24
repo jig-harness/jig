@@ -121,7 +121,7 @@ export interface RunRecord {
   /** The models the run's report named, in order of name. */
   readonly observed: {
     readonly models: readonly string[];
-    readonly evidence: "reported" | "mixed" | "none";
+    readonly evidence: "reported" | "mixed" | "none" | "withheld";
   };
   readonly issueType: string | null;
   readonly issueSize: string | null;
@@ -311,17 +311,17 @@ function observedOf(
     db,
     sql`o.p='work' AND o.work_id=${row.work_id} AND o.attempt_no=${row.attempt_no}
       AND o.parent_id IS NULL AND ${newestSql}`,
-  ).filter(
-    (report) =>
-      !isDisputed(report) && maySee(scope.sight, scope.boundaries, report),
-  );
+  ).filter((report) => !isDisputed(report));
+  // A partial set of models would read as the whole one.
+  if (reports.some((report) => !maySee(scope.sight, scope.boundaries, report)))
+    return { models: [], evidence: "withheld" };
   const models = [
     ...new Set(
       reports.flatMap((report) =>
         tokenLines(db, report).map(({ model }) => model),
       ),
     ),
-  ].sort();
+  ].sort((a, b) => a.localeCompare(b));
   const evidence =
     models.length > 1 ? "mixed" : models.length === 1 ? "reported" : "none";
   return { models, evidence };
@@ -445,17 +445,15 @@ export function readRunRecords(
   };
   const visible = (workId: string) =>
     sight.of(boundaries.qualifiedInputs(workId)) === "visible";
-  const started = launches(db, [issue, ...pullIds]);
+  // Purged runs leave no trace, not even in the counts; withheld ones count.
+  const started = launches(db, [issue, ...pullIds]).filter(
+    (row) => !purged(row.work_id, Number(row.started)),
+  );
   const runsOf = new Map<string, number>();
   for (const { work_id } of started)
     runsOf.set(work_id, (runsOf.get(work_id) ?? 0) + 1);
-  let withheld = 0;
-  const rows = started.filter((row) => {
-    if (purged(row.work_id, Number(row.started))) return false;
-    if (visible(row.work_id)) return true;
-    withheld += 1;
-    return false;
-  });
+  const rows = started.filter((row) => visible(row.work_id));
+  const withheld = started.length - rows.length;
   const charges = chargesOf(db, [...runsOf.keys()], sight, boundaries);
   const issueAttempts = started
     .filter((row) => row.work_id === issue)
