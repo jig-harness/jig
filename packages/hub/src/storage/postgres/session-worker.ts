@@ -2,6 +2,7 @@
 // waits for each answer. It decides nothing: it sends what it is given.
 import { type MessagePort, workerData } from "node:worker_threads";
 import { type PostgresServer, serverOf } from "./server.ts";
+import { storedRow } from "./values.ts";
 
 export interface SessionRequest {
   readonly text: string;
@@ -24,10 +25,6 @@ function answer(reply: SessionReply) {
   Atomics.notify(flag, 0);
 }
 
-/** Every whole number is a bigint, as the Hub's SQLite connection gives it. */
-const stored = (value: unknown) =>
-  typeof value === "number" && Number.isInteger(value) ? BigInt(value) : value;
-
 function failed(error: unknown): SessionReply {
   const { errno, message } = error as { errno?: unknown; message?: unknown };
   // Only the server gives a five-character code. Class 08 and 57P end the
@@ -48,13 +45,7 @@ port.on("message", async ({ text, params }: SessionRequest) => {
     const rows: Record<string, unknown>[] = await (params.length
       ? query
       : query.simple());
-    answer({
-      rows: rows.map((row) =>
-        Object.fromEntries(
-          Object.entries(row).map(([name, value]) => [name, stored(value)]),
-        ),
-      ),
-    });
+    answer({ rows: rows.map(storedRow) });
   } catch (error) {
     answer(failed(error));
   }

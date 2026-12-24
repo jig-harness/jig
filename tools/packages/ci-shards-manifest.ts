@@ -218,6 +218,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "a PostgreSQL database sorts identifiers and folds case by bytes, as SQLite does",
             "an upgrade that is interrupted leaves the earlier version, and one that ends keeps its rows",
             "a foreign, later or altered database is refused unchanged",
+            "provisioning replaces the functions that an earlier Hub left",
             "a database whose text does not sort by bytes is refused",
             "a PostgreSQL index takes every document that SQLite takes and finds each run once",
             "a PostgreSQL column holds every whole number that SQLite's holds",
