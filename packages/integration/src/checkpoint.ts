@@ -30,6 +30,8 @@ export type Pending = {
   nextCursor: Cursor;
   done: boolean;
   gap: boolean;
+  /** The last time the Hub returned `invalid-request` for this saved page. */
+  invalidRequestAtMs?: number;
   /** The recorded gap this page was read for. */
   repairOf?: string;
 };
@@ -139,6 +141,7 @@ function validPending(value: unknown): boolean {
       validCursor(value.nextCursor) &&
       typeof value.done === "boolean" &&
       typeof value.gap === "boolean" &&
+      timestamp(value.invalidRequestAtMs) &&
       (value.repairOf === undefined || typeof value.repairOf === "string"))
   );
 }

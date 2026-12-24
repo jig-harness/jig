@@ -131,6 +131,16 @@ describe("a refused batch", () => {
         pending: { request: JSON.parse(sent[0] ?? "") },
       });
 
+      const short = {
+        ...run,
+        limits: { ...run.limits, minReadIntervalMs: 200, timeoutMs: 100 },
+      };
+      expect(await poll(short)).toMatchObject({
+        status: "rate-limited",
+        pages: 0,
+      });
+      expect(sent).toHaveLength(2);
+
       refuse = false;
       expect(await poll(run)).toMatchObject({
         status: "complete",
@@ -141,6 +151,61 @@ describe("a refused batch", () => {
       expect(sent).toHaveLength(4);
       expect(sent[2]).toBe(sent[0]);
       expect(sent[3]).not.toBe(sent[0]);
+    });
+  });
+
+  test("a repair rereads the range of an invalid page after the source is corrected", async () => {
+    await fixture(async (options) => {
+      let corrected = false;
+      const revisions: number[] = [];
+      const run: PollOptions = {
+        ...options,
+        source: {
+          kind: "observations",
+          readCost: 1,
+          async readPage({ cursor }) {
+            expect(cursor).toBeNull();
+            return {
+              kind: "tracker.observed",
+              observations: [
+                { ...tracker("item-1"), sourceRevision: corrected ? 2 : 1 },
+              ],
+              nextCursor: "end",
+              done: true,
+            };
+          },
+        },
+        async send(wire, signal) {
+          const request = read(
+            wire,
+            "tracker.observed",
+          ) as TrackerObservedRequest;
+          const revision = request.payload.observations[0]?.sourceRevision ?? 0;
+          revisions.push(revision);
+          if (revision === 1)
+            return refusal(request.kind, request.id, "invalid-request");
+          return options.send(wire, signal);
+        },
+      };
+      expect(await poll(run)).toMatchObject({
+        status: "invalid-request",
+        openGaps: 0,
+      });
+      corrected = true;
+      const clock = options.clock;
+      if (!clock) throw new Error("expected a controlled clock");
+      const correctedClock = {
+        ...clock,
+        wallMs: () => clock.wallMs() - 60_000,
+      };
+      expect(
+        await poll({ ...run, clock: correctedClock, repair: true }),
+      ).toMatchObject({
+        status: "complete",
+        openGaps: 0,
+        lastRepair: { method: "range-read" },
+      });
+      expect(revisions).toEqual([1, 2]);
     });
   });
 
@@ -219,9 +284,13 @@ describe("a refused batch", () => {
     },
   );
 
-  test.each(["invalid-request", "key-reused"] as const)(
-    "settles a refused inventory page according to the %s refusal",
-    async (code) => {
+  test.each([
+    ["invalid-request", false],
+    ["invalid-request", true],
+    ["key-reused", false],
+  ] as const)(
+    "settles an inventory page refused with %s and boundary expiry=%s",
+    async (code, expires) => {
       await fixture(async (options) => {
         let starts = 0;
         let refuse = true;
@@ -288,13 +357,29 @@ describe("a refused batch", () => {
           });
           expect(stored.pending).toBeDefined();
           expect(stored.scan).toBeDefined();
+          if (expires) {
+            await options.clock?.wait(900_000, new AbortController().signal);
+            expect(await poll(run)).toMatchObject({
+              status: "scan-boundary-expired",
+              openGaps: 1,
+            });
+            const expired = JSON.parse(
+              await readFile(options.checkpointPath, "utf8"),
+            );
+            expect(expired).toMatchObject({
+              gaps: [expect.objectContaining({ reason: "incomplete-scan" })],
+            });
+            expect(expired.pending).toBeUndefined();
+            expect(expired.scan).toBeUndefined();
+            expect(submits).toHaveLength(1);
+          }
           refuse = false;
           expect(await poll(run)).toMatchObject({
             status: "complete",
             openGaps: 0,
           });
-          expect(starts).toBe(1);
-          expect(submits[1]).toBe(submits[0]);
+          expect(starts).toBe(expires ? 2 : 1);
+          if (!expires) expect(submits[1]).toBe(submits[0]);
         } else {
           expect(first).toMatchObject({
             status: code,

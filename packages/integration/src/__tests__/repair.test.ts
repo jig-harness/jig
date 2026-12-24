@@ -324,7 +324,7 @@ describe("a recorded gap", () => {
     });
   });
 
-  test("retries an ambiguous refusal of a repair page with its gap intact", async () => {
+  test("an ambiguous refusal during repair leaves the gap without blocking the next sync", async () => {
     await fixture(async (options) => {
       const missing = new Set([2]);
       const { run } = paged(options, missing);
@@ -355,13 +355,19 @@ describe("a recorded gap", () => {
         repairOf: expect.any(String),
       });
 
+      expect(await poll(run)).toMatchObject({
+        status: "incomplete",
+        openGaps: 1,
+      });
+      expect(await missingRanges(run)).toEqual([["2", "3"]]);
+      expect((await stored(run)).pending).toBeUndefined();
       refuse = false;
       expect(await poll(repair)).toMatchObject({
         status: "complete",
         openGaps: 0,
       });
       expect(sent).toHaveLength(2);
-      expect(sent[1]).toBe(sent[0]);
+      expect(sent[1]).not.toBe(sent[0]);
     });
   });
 

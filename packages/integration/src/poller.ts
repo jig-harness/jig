@@ -489,6 +489,16 @@ async function pollPages(
     pending: Pending,
     error: unknown,
   ): PollResult | undefined {
+    if (
+      error instanceof PollStopped &&
+      error.code === "invalid-request" &&
+      error.operation === "hub-refusal"
+    ) {
+      save({
+        ...state,
+        pending: { ...pending, invalidRequestAtMs: clock.wallMs() },
+      });
+    }
     if (!(error instanceof BatchRefused)) throw error;
     const inventory = pending.request.kind.startsWith("intake.inventory.");
     const failure = reportFailure(error, onDiagnostic);
@@ -626,22 +636,38 @@ async function pollPages(
     return undefined;
   }
 
+  async function waitForPace(pause: number): Promise<PollResult | undefined> {
+    if (pause >= deadlineAt - clock.monotonicMs())
+      return result("rate-limited");
+    await bounded(deadline, "read-pace", () => clock.wait(pause, deadline));
+    return undefined;
+  }
+
+  function rereadInvalidPage(pending: Pending): PollResult | undefined {
+    const next = { ...state };
+    delete next.pending;
+    if (pending.repairOf === undefined)
+      return settlePage(next, { ...pending, gap: true });
+    save(next);
+    return undefined;
+  }
+
+  function savedPace(at: number | undefined): number {
+    const now = clock.wallMs();
+    // A wall clock corrected after a refusal can precede the saved timestamp.
+    return at === undefined || at > now
+      ? 0
+      : limits.minReadIntervalMs - (now - at);
+  }
+
   async function prepareNextPage(): Promise<PollResult | undefined> {
-    const savedPause =
-      state.lastReadAtMs === undefined
-        ? 0
-        : state.lastReadAtMs + limits.minReadIntervalMs - clock.wallMs();
+    const savedPause = savedPace(state.lastReadAtMs);
     const elapsedPause =
       lastReadElapsedMs === undefined
         ? 0
         : lastReadElapsedMs + limits.minReadIntervalMs - clock.monotonicMs();
     const pause = Math.max(savedPause, elapsedPause);
-    if (pause >= deadlineAt - clock.monotonicMs())
-      return result("rate-limited");
-    if (pause > 0) {
-      await bounded(deadline, "read-pace", () => clock.wait(pause, deadline));
-      return undefined;
-    }
+    if (pause > 0) return waitForPace(pause);
 
     if (source.kind === "inventory" && !state.scan) {
       preparePending(startScan(target));
@@ -650,13 +676,30 @@ async function pollPages(
     return readNextPage();
   }
 
+  async function resumePending(
+    pending: Pending,
+  ): Promise<PollResult | undefined> {
+    if (pending.invalidRequestAtMs !== undefined) {
+      const pause = savedPace(pending.invalidRequestAtMs);
+      if (pause > 0) return waitForPace(pause);
+      // An explicit repair can reread a refused range. A paused repair
+      // already has a gap and does not have to hold up the ordinary sync.
+      if (
+        source.kind === "observations" &&
+        (repair || pending.repairOf !== undefined)
+      )
+        return rereadInvalidPage(pending);
+    }
+    return acceptPending(pending);
+  }
+
   async function pollPage(): Promise<PollResult | undefined> {
     if (deadline.aborted || clock.monotonicMs() >= deadlineAt)
       return result("deadline-passed");
     const { pending, scan } = state;
     if (scan && scan.boundary.expiresAtMs <= clock.wallMs())
       throw new PollStopped("scan-boundary-expired");
-    if (pending) return acceptPending(pending);
+    if (pending) return resumePending(pending);
     if (repair && !dueGap())
       return result(whole(state) ? "complete" : "incomplete");
     if (source.readCost > limits.maxSpend - spend) return result("spend-limit");

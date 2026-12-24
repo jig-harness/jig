@@ -103,3 +103,12 @@ includes `invalid-request` even when it names the request. The Hub uses that
 code for causes such as an incompatible request, a wrong route or an
 `observedAtMs` more than 30 seconds ahead of its clock. A page that fails
 validation before it is sent also stops the run.
+
+After `invalid-request`, the poller paces retries using `minReadIntervalMs`.
+If the run's deadline cannot fit the wait, it
+returns `rate-limited` and keeps the request. After correcting an invalid
+observation at its source, run with `repair: true` to read the refused range
+again. The poller saves the range as a gap before replacing the pending
+request. A failed repair already has a recorded gap, so an ordinary poll can
+resume from its own cursor. When a pending inventory scan expires, a fresh
+scan can read the corrected inventory.
