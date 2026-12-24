@@ -687,9 +687,11 @@ test.skipIf(!address)(
     ) =>
       tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments,disposition)
         VALUES ('work',${id},${target},${action},'person',1,${JSON.stringify(body)},NULL)`);
+    /** A read of the pull request, from which the schema keeps its heads. */
     const change = (tx: Queries, atMs: number, seen: string, state = "open") =>
-      tx.run(sql`INSERT INTO head_change(p,binding,observed_ms,revision,event_id,head,state)
-        VALUES (${ref.partition},${ref.item},${atMs},1,'read',${seen},${state})`);
+      tx.run(sql`INSERT INTO observation(p,source,event_id,revision,binding,observed_ms,coverage,details)
+        VALUES (${ref.partition},'forge',${`read-${atMs}`},${atMs},${ref.item},${atMs},'complete',
+          ${JSON.stringify({ trust: "trusted", observation: { headSha: seen, state } })})`);
     const asked = (tx: Queries) =>
       askedOneMoreRoundAt(tx, ref, work, head, round);
     /** Every step of a request's life, as this engine reads it. */
@@ -697,7 +699,11 @@ test.skipIf(!address)(
       const target = JSON.stringify([ref.partition, ref.item]);
       tx.run(sql`INSERT INTO work_order (p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
         VALUES ('work',${work},${target},1,1,1,'{}')`);
-      change(tx, askedAtMs - 1, "b".repeat(40));
+      tx.run(
+        sql`INSERT INTO partition_head VALUES (${ref.partition},'repo',0,NULL,NULL)`,
+      );
+      change(tx, askedAtMs - 2, "b".repeat(40));
+      change(tx, askedAtMs - 1, head);
       const seen: unknown[] = [asked(tx)];
       for (const [id, named, atMs] of [
         ["r1", round, askedAtMs],
@@ -713,13 +719,13 @@ test.skipIf(!address)(
         tx.all(askedRoundDeadlinesAfter(askedAtMs, HOUR)),
         tx.all(askedRoundDeadlinesAfter(askedAtMs + HOUR, HOUR)),
       );
-      for (const [atMs, head, state] of [
+      for (const [atMs, shown, state] of [
         [askedAtMs, "c".repeat(40), "open"],
-        [askedAtMs + 1, "a".repeat(40), "closed"],
+        [askedAtMs + 1, head, "closed"],
       ] as const) {
-        change(tx, atMs, head, state);
+        change(tx, atMs, shown, state);
         seen.push(asked(tx));
-        tx.run(sql`DELETE FROM head_change WHERE observed_ms>=${askedAtMs}`);
+        tx.run(sql`DELETE FROM observation WHERE observed_ms>=${askedAtMs}`);
       }
       endStoppedRounds(tx);
       seen.push(asked(tx));

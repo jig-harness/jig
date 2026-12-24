@@ -5,7 +5,7 @@
 // the request. Where the rounds stopped because a wait expired, the request
 // starts that wait again.
 import { sql } from "drizzle-orm/sql";
-import { first, type Queries } from "./connection.ts";
+import { first, type Queries, storedInteger } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { inboxSubjectId } from "./work-id.ts";
@@ -37,13 +37,14 @@ export function askedOneMoreRoundAt(
   headSha: string,
   roundId: string,
 ): number | undefined {
-  const askedAtMs = first<{ placed: number | null }>(
+  const placed = first<{ placed: bigint | null }>(
     db,
-    sql`SELECT CAST(max(json_extract(r.arguments,'$.recordedAtMs')) AS REAL) AS placed
+    sql`SELECT max(CAST(json_extract(r.arguments,'$.recordedAtMs') AS INTEGER)) AS placed
       FROM control_request AS r
       WHERE ${standing} AND r.target=${workId} AND ${named}=${roundId}`,
   )?.placed;
-  if (askedAtMs === null || askedAtMs === undefined) return undefined;
+  if (placed === null || placed === undefined) return undefined;
+  const askedAtMs = storedInteger(placed, "one more round request time");
   const ended = first(
     db,
     sql`SELECT 1 FROM head_change AS c
