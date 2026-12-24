@@ -754,12 +754,13 @@ export class MergeActions {
     return ["Checking again", offline];
   }
 
-  /** What the heading shows, for whoever waits on the pane: the Hub's answer,
-   * a request on its way, or a wait for Jig. */
-  #shows(): "answered" | "sending" | "checking" {
+  /** What the heading shows, for whoever waits on the pane: a request on its
+   * way, the forge's silence the work row reports, the Hub's answer to Merge,
+   * or a wait for Jig. */
+  #shows(): "sending" | "unanswered" | "answered" | "checking" {
     if (this.#sending || this.#retry) return "sending";
-    if (this.#live && (this.#target?.unanswered || this.#item))
-      return "answered";
+    if (this.#live && this.#target?.unanswered) return "unanswered";
+    if (this.#live && this.#item) return "answered";
     return "checking";
   }
 

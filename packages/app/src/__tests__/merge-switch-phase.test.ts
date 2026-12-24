@@ -87,5 +87,13 @@ test("the pane records whether its heading shows the Hub's answer", async () => 
   answer();
   await until(() => recorded() !== "checking", 2_000).catch(() => undefined);
   expect(recorded()).toBe("answered");
+  // The forge's silence comes from the work row, not from the Merge read.
+  actions.update(fixture.set({}), {
+    workId: pull.workId,
+    repoId: pull.repoId,
+    prNumber: 7,
+    unanswered: "GitHub did not answer.",
+  });
+  expect(recorded()).toBe("unanswered");
   actions.dispose();
 });
