@@ -430,7 +430,7 @@ function decideWithRequest(
   const more = decideRound(db, ref, beyond, rounds, counted);
   if (more.kind !== "round") return standing;
   if (askedAtMs !== undefined) {
-    if (lastReadAtMs(db, item) >= askedAtMs) return { decision: more };
+    if (lastReadAtMs(db, item) > askedAtMs) return { decision: more };
     if (nowMs < readByMs)
       return {
         decision: { kind: "wait", reason: "evidence" },

@@ -652,6 +652,7 @@ test("storage itself refuses one more round to a service", async () => {
   });
   expect(on.due()).toEqual([]);
   expect(await decide("human")).toEqual({ ok: true, value: undefined });
+  await on.read();
   expect(on.due()).toEqual([PULL]);
 });
 
@@ -660,9 +661,9 @@ test("one more round waits for a read that began after the press", async () => {
   const { hub, scratch } = on;
   const alice = await browser(hub);
   const shown = await snapshot(hub);
-  scratch.advance(1000);
+  // The last read began in this very millisecond, before the press. Its facts
+  // are still fresh, and start nothing.
   expect((await oneMore(on, shown, "ask", alice)).status).toBe(200);
-  // The facts of before the press are still fresh, and start nothing.
   expect(on.due()).toEqual([]);
   expect(await on.offer()).toMatchObject({ ok: false });
   expect((await snapshot(hub)).card).toBeUndefined();
