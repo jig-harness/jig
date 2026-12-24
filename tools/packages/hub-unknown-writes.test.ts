@@ -239,6 +239,9 @@ test("a person says that it did not arrive, on what they saw, and is named for i
   expect(await on.inbox()).toEqual([]);
   expect(await wordsOf(on.hub, on.reservationId)).toMatchObject({
     externalCheckSummary: expect.stringContaining("7".repeat(10)),
+    destinationExclusionProof: expect.stringMatching(
+      /^It was handed over more than 10 minutes .* moves the branch only from where it was/,
+    ),
   });
   expect(await on.settle("arrived", evidence)).toMatchObject(
     refused(409, "stale-revision"),

@@ -74,14 +74,14 @@ const summaryOf = (reading: WriteReading) =>
     .toWellFormed();
 
 /** Why nothing of a missing write can still depart, and none can arrive. */
-const absenceOf = ({ hostRevoked, invocationId }: Described) => ({
+const absenceOf = ({ effectKind, hostRevoked, invocationId }: Described) => ({
   senderExclusionProof: hostRevoked
     ? "The host is revoked. The person who answered confirmed that its machine is off or that nothing on it still sends this write."
     : "The host itself reported the write as ended without an answer, and the person who answered confirmed that nothing still sends it.",
   destinationExclusionProof:
     invocationId === null
       ? "The Hub never let the machine begin this write."
-      : `It was handed over more than ${ARRIVES_WITHIN_MS / 60_000} minutes before the answer, longer than a host waits for any request, and GitHub did not show it then.`,
+      : `It was handed over more than ${ARRIVES_WITHIN_MS / 60_000} minutes before the answer, longer than a host waits for any request, and GitHub did not show it then.${effectKind === "git.push" ? " Should Git still go on with this push, its lease moves the branch only from where it was before, so it cannot be made twice." : ""}`,
 });
 
 export function unknownWrites({ hub, forge, now }: UnknownWritesOptions) {
