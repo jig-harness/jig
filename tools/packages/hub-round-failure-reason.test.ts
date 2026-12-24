@@ -1,0 +1,153 @@
+// Scope: what Work says of a repair round that failed: the reason its host
+// gave, cleaned and bounded, or one plain sentence when it gave none. A
+// failed round never shows the reason of the round before it.
+import { strict as assert } from "node:assert";
+import { expect, test } from "bun:test";
+import type { WorkShowReply } from "../../packages/protocol/src/contract/entry.ts";
+import { exited, launch, launched } from "./hub-effects-fixture.ts";
+import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
+import { pullOnHub, readAtHead, REPO, ROUND } from "./hub-rounds-fixture.ts";
+
+type On = Awaited<ReturnType<typeof pullOnHub>>;
+
+const withHost = { ...asAlice, "x-jig-attempt-decline": "1" };
+const asBob = { ...withHost, "x-jig-viewer": "bob@example.com" };
+
+/** Start a round on the head that was read last and fail it with `summary`. */
+async function failRound(on: On, summary?: string, more: object = {}) {
+  expect(await on.offer()).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  expect(
+    await on.ledger.perform(
+      lease,
+      { ...launch, target: { ...launch.target, workflow: "review.respond" } },
+      async () => ({
+        applied: { ...launched, startedAtMs: on.scratch.clock.now() },
+      }),
+    ),
+  ).toMatchObject({ state: "running" });
+  expect(
+    await on.ledger.exited(lease.workId, lease.attempt, {
+      ...exited,
+      exitedAtMs: on.scratch.clock.now(),
+    }),
+  ).toMatchObject({ state: "applied" });
+  const nowMs = on.scratch.clock.now();
+  expect(
+    await on.hub.hub.recordWorkResult({
+      hostId: on.enrollment.hostId,
+      id: `failed-${lease.attempt}`,
+      authorityGeneration: 1,
+      nowMs,
+      result: {
+        workId: lease.workId,
+        attempt: lease.attempt,
+        leaseId: lease.leaseId,
+        idempotencyKey: `failed-${lease.attempt}`,
+        resultKind: "terminal",
+        outcome: "failed",
+        evidenceRevision: lease.evidenceRevision,
+        completedAtMs: nowMs,
+        ...(summary === undefined ? {} : { summary }),
+        ...more,
+      },
+    }),
+  ).toMatchObject({ ok: true });
+  return lease.attempt;
+}
+
+async function shown(on: On, headers: Record<string, string> = withHost) {
+  const { status, payload } = await ask(
+    on.hub,
+    "feed",
+    "/feed/work/show",
+    headers,
+    frame("work.show", { workId: ROUND }),
+  );
+  expect(status).toBe(200);
+  return (payload as unknown as WorkShowReply["payload"]).row;
+}
+
+async function roundOnHub() {
+  const on = await pullOnHub();
+  await on.hub.admin.allowViewer({
+    ...terms,
+    repositories: [REPO],
+    capabilities: ["work.read", "fleet.read"],
+    fleetScope: "all",
+  });
+  await on.hub.admin.allowViewer({
+    ...terms,
+    viewer: "front:bob@example.com",
+    repositories: [REPO],
+  });
+  await on.read({ "thread-1": 1 });
+  return on;
+}
+
+test.each([
+  "The patch changes nothing",
+  "internal-defect: the checkout had no branch",
+  "The harness ended without an answer",
+])(
+  "a failed repair round shows the reason its host gave (%s)",
+  async (reason) => {
+    await using on = await roundOnHub();
+    const attempt = await failRound(on, reason);
+    const row = await shown(on);
+    expect(row.attemptDecline).toBe(reason);
+    expect(row.reason).toStartWith(`Repair round ${attempt} (`);
+    expect(row.reason).toContain(" failed.");
+    expect(row.reason).not.toContain("ended: failed");
+    const other = await shown(on, asBob);
+    expect(other).not.toHaveProperty("attemptDecline");
+    expect(JSON.stringify(other)).not.toContain(reason);
+  },
+);
+
+test("a failed round's reason is shortened and cleaned like an agent's decline", async () => {
+  await using on = await roundOnHub();
+  const words = "**Needs a decision** <b>first</b> [file](https://example.com)";
+  await failRound(on, `${words}\x1b[31m\n\u202e${"x".repeat(600)}`);
+  const row = await shown(on);
+  expect(row.attemptDecline).toBe(`${words}  ${"x".repeat(600)}`.slice(0, 512));
+});
+
+test.each([undefined, "", " \n "])(
+  "a repair round that failed without a reason says so plainly (%p)",
+  async (summary) => {
+    await using on = await roundOnHub();
+    const attempt = await failRound(on, summary);
+    const row = await shown(on);
+    expect(row).not.toHaveProperty("attemptDecline");
+    expect(row.reason).toStartWith(`Repair round ${attempt} (`);
+    expect(row.reason).toContain(" failed and gave no reason.");
+    expect((await shown(on, asBob)).reason).toStartWith(
+      `Repair round ${attempt} ended.`,
+    );
+  },
+);
+
+test("a failed round never shows the reason of the round before it", async () => {
+  await using on = await roundOnHub();
+  const first = await failRound(on, "The patch changes nothing");
+  expect((await shown(on)).attemptDecline).toBe("The patch changes nothing");
+  await on.read({ "thread-1": 1 }, readAtHead("b".repeat(40)));
+  const second = await failRound(on);
+  expect(second).toBeGreaterThan(first);
+  const row = await shown(on);
+  expect(row).not.toHaveProperty("attemptDecline");
+  expect(JSON.stringify(row)).not.toContain("changes nothing");
+  expect(row.reason).toContain(`Repair round ${second} (`);
+  expect(row.reason).toContain(" failed and gave no reason.");
+});
+
+test("a round whose comparison moved shows its refusal once", async () => {
+  await using on = await roundOnHub();
+  const moved = "The base branch moved";
+  await failRound(on, moved, { roundComparisonMoved: true });
+  const row = await shown(on);
+  expect(row).not.toHaveProperty("attemptDecline");
+  expect(row.reason).toStartWith(moved);
+});

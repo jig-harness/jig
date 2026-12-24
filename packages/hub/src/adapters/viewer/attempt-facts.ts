@@ -373,6 +373,23 @@ function notStartedText(
 const askedText = (work: WorkItem) =>
   `${capital(nameOf(work))}${agentOf(work)} asked a person${work.attempt?.question ? " and waits for the answer" : ""}.`;
 
+/** How the newest attempt ended, when nothing more particular is known. A
+ * failed repair round's own reason is shown beside it, never the reason of a
+ * round before it. */
+function endedText(
+  work: WorkItem,
+  terminal: string,
+  hostVisible: boolean,
+): string {
+  const name = capital(nameOf(work));
+  if (!hostVisible) return `${name} ended.`;
+  if (terminal === "failed" && work.item.kind === "pull")
+    return `${name}${agentOf(work)} ${work.attempt?.attemptDecline ? "failed." : "failed and gave no reason."}`;
+  return SHORT_CODE.test(terminal)
+    ? `${name}${agentOf(work)} ended: ${terminal}.`
+    : `${name} ended.`;
+}
+
 function endText(
   work: WorkItem,
   terminal: string,
@@ -388,11 +405,7 @@ function endText(
     return [notStartedText(work, terminal, hostVisible)];
   if (hostVisible && isPublished(work)) return resultText(work);
   if (hostVisible && terminal === "asked") return [askedText(work)];
-  return [
-    hostVisible && SHORT_CODE.test(terminal)
-      ? `${capital(nameOf(work))}${agentOf(work)} ended: ${terminal}.`
-      : `${capital(nameOf(work))} ended.`,
-  ];
+  return [endedText(work, terminal, hostVisible)];
 }
 
 const unattemptedText = ({ refusalHold }: WorkItem): string[] =>

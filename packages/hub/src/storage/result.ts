@@ -238,17 +238,40 @@ function refusedAs({ outcome, summary = "" }: TerminalResult): {
 }
 
 /** The host prefixes an agent's decline with its refusal code. */
-function failedDecline({ outcome, summary = "" }: TerminalResult) {
+const DECLINE =
+  /^(?:stale-revision|effect-forbidden|outside-scope|dependency-unavailable): /;
+
+/** Whether a failed attempt is a repair round whose reason is kept nowhere
+ * else: a follow-up keeps its own summary, and a refusal is kept on its own. */
+function ownRoundReason(
+  tx: Queries,
+  result: TerminalResult,
+  unasked: Unasked | undefined,
+) {
+  const { workId, attempt } = result;
+  if (
+    unasked ||
+    ("roundComparisonMoved" in result && result.roundComparisonMoved)
+  )
+    return false;
+  return workId.startsWith("pull:") && !followupOfAttempt(tx, workId, attempt);
+}
+
+/** The reason a failed attempt gave: an agent's decline, and on a repair round
+ * any reason its host gave. */
+function failedDecline(
+  tx: Queries,
+  result: TerminalResult,
+  unasked: Unasked | undefined,
+) {
+  const { outcome, summary = "" } = result;
   if (outcome !== "failed") return undefined;
-  const code =
-    /^(?:stale-revision|effect-forbidden|outside-scope|dependency-unavailable): /.exec(
-      summary,
-    );
-  if (!code) return undefined;
+  const code = DECLINE.exec(summary);
+  if (!code && !ownRoundReason(tx, result, unasked)) return undefined;
   const clean = oneLine(summary)
     .replace(/[\p{Zl}\p{Zp}]/gu, " ")
     .trimEnd();
-  return clean.length > code[0].length ? clean : undefined;
+  return clean.trim().length > (code?.[0].length ?? 0) ? clean : undefined;
 }
 
 /** Close the attempt. An effect that may still act keeps the attempt's targets
@@ -267,12 +290,12 @@ function closeAttempt(
     outcome === "failed" && result.summary?.startsWith(checkoutPrefix)
       ? oneLine(result.summary.slice("stale-revision: ".length))
       : undefined;
-  const attemptDecline = failedDecline(result);
   const roundComparisonMoved =
     outcome === "failed" &&
     "roundComparisonMoved" in result &&
     result.roundComparisonMoved &&
     workId.startsWith("pull:");
+  const attemptDecline = failedDecline(tx, result, unasked);
   const followupSummary = summaryOfFollowup(tx, result);
   const { refusal, ...agentRefusal } = refusedAs(result);
   const details = {
