@@ -2163,6 +2163,30 @@ head as it was, the Hub offers no more and [Work](#follow-the-work) says that a
 person takes over. A round counts once it was claimed, also when its host
 stopped. A commit that someone else pushes lifts the second limit.
 
+The Inbox then shows a card that says why the rounds stopped and links to the
+pull request. So it does when a wait expired, which says that Jig could not read
+the pull request and since when, or when machines keep finding the
+pull request held or closed. A person whose grant allows `work.operate` on the
+repository has two answers there, and a service has none:
+
+- **One more round** makes exactly one more round due at the head the card
+  shows. The Hub refuses it once the head, the newest attempt or the state has
+  changed, while an attempt runs, and while nobody knows how an effect ended. A
+  new head, the start of that round or a later stop ends the request. Until then
+  an offer that no machine claims in time is made again. After a wait expired,
+  the Hub reads the pull request again at once and waits another hour for the
+  answer. A round follows only if the head still needs one, and the card comes
+  back when the hour passes without an answer. The card has no such button
+  while no round could start, for instance while the reviewer is silent.
+- **Stop here** stops the pull request. The Hub starts no more work on it and
+  does not merge it. Work shows the stop, and a person releases it there. The
+  release alone starts no round beyond the limits, also when somebody had asked
+  for one more before the stop.
+
+The Hub keeps both as requests in the name of the person, so they outlast a
+restart and a restore. The card leaves the Inbox once the Hub reads that the
+pull request was merged or closed, wherever that happened.
+
 In repositories named by `resolveThreads` in `publisher.json`, the publisher
 resolves a thread when the round reports it as fixed, the fix is on the branch,
 and the round has replied. A thread that was only answered, declined, or left

@@ -76,7 +76,7 @@ function failure(code: StorageRefusal): ViewerFailure {
     case "attempts-exhausted":
       return refuse(
         "budget-exhausted",
-        "The Hub itself decides on the repair rounds of a pull request.",
+        "The Hub itself decides on the repair rounds of a pull request. Once they stopped, a person can ask for one more on its Inbox card.",
       );
     case "hold-ended":
       return refuse(

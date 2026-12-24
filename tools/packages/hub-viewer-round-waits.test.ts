@@ -104,7 +104,9 @@ test.each(["checks", "reviewer", "review-witness", "evidence"] as const)(
     expect(added.inboxUpdates).toEqual([
       expect.objectContaining({
         workId: PULL,
-        summary: expect.stringContaining(noticeReason),
+        summary: expect.stringContaining(
+          reason === "evidence" ? "could not read" : noticeReason,
+        ),
       }),
     ]);
     expect(added.updates).toContainEqual(
@@ -186,7 +188,7 @@ test("an unanswered readiness fetch only ages the head it asked about", async ()
   expect(expired.inboxUpdates).toEqual([
     expect.objectContaining({
       workId: PULL,
-      summary: expect.stringContaining("evidence"),
+      summary: expect.stringContaining("could not read"),
     }),
   ]);
   const inboxId = expired.inboxUpdates?.[0]?.inboxId;
@@ -235,7 +237,7 @@ test("a missing witness does not age a reviewer wait while a review point is act
   expect(expired.inboxUpdates).toEqual([
     expect.objectContaining({
       workId: PULL,
-      summary: expect.stringContaining("evidence"),
+      summary: expect.stringContaining("could not read"),
     }),
   ]);
 });

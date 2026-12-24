@@ -7,7 +7,7 @@ import { fleetScopeOn, hostsOn } from "../../core/viewer/access.ts";
 import { createHash } from "node:crypto";
 import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
-import type { RoundDecision } from "../../drives/round.ts";
+import type { RepairReadWait, RoundDecision } from "../../drives/round.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
 import { prepareFrom } from "../../storage/prepare-items.ts";
 import type { ReadTurn } from "../../storage/viewer-read.ts";
@@ -26,6 +26,7 @@ import {
   isFollowup,
   isPublished,
   ROUND_WAIT_EXPIRED,
+  time,
 } from "./attempt-facts.ts";
 import {
   inConflict,
@@ -228,7 +229,18 @@ const ROUND_HANDOFFS: Record<
     "Machines find it held or closed, Jig does not — needs a person",
 };
 
-function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
+/** What did not come in time. A pull request that Jig could not read says
+ * nothing about its repairs, so its card says since when. */
+const expiredText = ({ repair }: WorkItem, waitingFor: RepairReadWait) =>
+  waitingFor === "evidence" && repair?.waitSinceMs !== undefined
+    ? `Jig could not read enough of it from GitHub since ${time(repair.waitSinceMs)}`
+    : ROUND_WAIT_EXPIRED[waitingFor];
+
+function roundEntry(
+  work: WorkItem,
+  repoId: string,
+  hostVisible: boolean,
+): RankedItem | undefined {
   const decision = work.repair?.decision;
   if (!work.open || decision?.kind !== "person") return undefined;
   const { reason } = decision;
@@ -243,7 +255,7 @@ function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   );
   const summary =
     decision.reason === "wait-expired"
-      ? `${ROUND_WAIT_EXPIRED[decision.waitingFor]} — needs a person`
+      ? `${expiredText(work, decision.waitingFor)} — needs a person`
       : ROUND_HANDOFFS[decision.reason];
   return {
     rank: 2,
@@ -251,9 +263,12 @@ function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
       inboxId,
       workId: work.workId,
       repoId,
-      occurrenceId: inboxId,
+      // A request for one more round names this, so without it the card asks
+      // for none.
+      occurrenceId: work.repair?.oneMoreRound ?? inboxId,
       category: "budget-exhausted",
       summary: clipSummary(`${summary}: ${itemName(work)}`),
+      ...(expired ? {} : attemptDeclineOf(work, hostVisible)),
       createdAtMs: expired?.deadlineAtMs ?? Math.max(0, work.changedAtMs),
     },
   };
@@ -574,7 +589,7 @@ export function createInboxItems({
       publicationEntry(work, repoId, hostVisible, nowMs),
       refusalHoldEntry(work, repoId),
       questionEntry(work, repoId),
-      roundEntry(work, repoId),
+      roundEntry(work, repoId, hostVisible),
       followupEntry(work, repoId),
       mergeReadyEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       humanMergeBlockerEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),

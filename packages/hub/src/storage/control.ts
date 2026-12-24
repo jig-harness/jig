@@ -21,7 +21,13 @@ import type { RecoveryMutation } from "./recovered.ts";
 import { canonicalJson, decidedNow, parseStoredJson } from "./records.ts";
 import { checkReplay, saveReplay } from "./replay.ts";
 import { reasonEvidence } from "./request-reason.ts";
+import { asksOneMoreRound } from "./one-more-round.ts";
 import { grantRetrySlot } from "./retry.ts";
+import {
+  admitOneMoreRound,
+  openPullOrder,
+  unofferedPull,
+} from "./round-requests.ts";
 import {
   liftHold,
   type ReleasableHold,
@@ -141,13 +147,23 @@ function readState(
   workId: string,
   nowMs: number,
 ): ViewerWorkState | undefined {
-  const order = first<{
+  const stored = first<{
     target: string;
     evidence_rev: bigint;
   }>(
     tx,
     sql`SELECT target,evidence_rev FROM work_order WHERE p='work' AND work_id=${workId}`,
   );
+  const order = stored
+    ? {
+        target: stored.target,
+        evidenceRevision: storedInteger(
+          stored.evidence_rev,
+          "work_order.evidence_rev",
+          1,
+        ),
+      }
+    : unofferedPull(tx, workId, nowMs);
   if (!order) return undefined;
   const newest = first<{ attempt_no: bigint }>(
     tx,
@@ -162,11 +178,7 @@ function readState(
     attempt ? storedInteger(attempt.attempt_no, "attempt.attempt_no", 1) : null;
   const blocking = blockingControls(tx, workId, order.target, nowMs);
   return {
-    evidenceRevision: storedInteger(
-      order.evidence_rev,
-      "work_order.evidence_rev",
-      1,
-    ),
+    evidenceRevision: order.evidenceRevision,
     activeAttempt: numberOf(active),
     newestAttempt: numberOf(newest),
     held: blocking.includes("hold"),
@@ -252,13 +264,17 @@ function recordRequest(
       "invalid-input",
       "a request's reason is no stored argument",
     );
+  const { expectedInboxId } = request.arguments;
+  const moreRound = action === "retry" && asksOneMoreRound(expectedInboxId);
   if (
-    (action === "stop" || action === "release") &&
+    (action === "stop" || action === "release" || moreRound) &&
     request.principalKind !== "human"
   )
     return refuse("person-required");
   identifier(requestId);
   safeInteger(request.requestRevision, "request revision", 1);
+  if (action === "hold" || action === "stop" || moreRound)
+    openPullOrder(tx, workId, nowMs);
   const order = first<{ target: string }>(
     tx,
     sql`SELECT target FROM work_order WHERE p='work' AND work_id=${identifier(workId)}`,
@@ -269,7 +285,9 @@ function recordRequest(
   if (kept) return kept;
   let attempt = request.attempt;
   if (action === "retry") {
-    const granted = grantRetrySlot(tx, workId, request.arguments);
+    const granted = moreRound
+      ? admitOneMoreRound(tx, workId, expectedInboxId, nowMs)
+      : grantRetrySlot(tx, workId, request.arguments);
     if (!granted.ok) return granted;
     attempt = granted.attempt;
   }

@@ -1,0 +1,141 @@
+// Scope: the Inbox card of a pull request whose repair rounds stopped: why, one
+// more round, a stop, and the way to GitHub.
+import { expect, test } from "bun:test";
+import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
+import { labelOf, titleOf, whyOf } from "../inbox-words.ts";
+import { until, useDocument } from "./dom.ts";
+import { inbox, pull, publication } from "./inbox-fixture.ts";
+
+useDocument();
+
+const OPERATE = ["work.read", "work.operate"];
+const ONE_MORE = `one-more-round:${pull.workId}:${"a".repeat(40)}:2`;
+const stopped: ViewerInboxItem = {
+  ...publication,
+  inboxId: `round:${pull.workId}:2:no-progress`,
+  occurrenceId: ONE_MORE,
+  workId: pull.workId,
+  category: "budget-exhausted",
+  summary: "Two repair rounds made no progress: PR #7 · Export report",
+};
+const row: ViewerRowUpdate = {
+  ...pull,
+  state: "waiting",
+  url: "https://github.com/example/sample/pull/7",
+  reason: "Two repair rounds in a row left the commit as it was.",
+};
+const buttons = (root: HTMLElement) =>
+  [...root.querySelectorAll<HTMLElement>("button")]
+    .filter((one) => !one.closest("[hidden]"))
+    .map(({ textContent }) => textContent);
+
+test("the card says why the rounds stopped, what the last one said, and links to GitHub", async () => {
+  const { view } = await inbox(
+    OPERATE,
+    { ...stopped, attemptDecline: "outside-scope: The fix is elsewhere." },
+    row,
+  );
+  const text = view.detail.textContent ?? "";
+  expect(text).toContain("because two in a row left the commit as it was");
+  expect(text).toContain(row.reason as string);
+  expect(text).toContain(
+    "The last round said: outside-scope: The fix is elsewhere.",
+  );
+  expect(
+    [...view.detail.querySelectorAll("a")]
+      .find(({ textContent }) => textContent?.startsWith("Open the pull"))
+      ?.getAttribute("href"),
+  ).toBe(row.url as string);
+  expect(buttons(view.detail)).toEqual(["One more round", "Stop here"]);
+  view.dispose();
+});
+
+test.each([
+  ["Two repair rounds made no progress", "two in a row"],
+  ["Repair limit reached — needs a person", "used all the rounds"],
+  [
+    "Machines find it held or closed, Jig does not — needs a person",
+    "held or closed on GitHub",
+  ],
+  ["The checks did not finish in time — needs a person", "checks of this"],
+  ["The reviewer did not report in time — needs a person", "the reviewer of"],
+  [
+    "Jig did not get enough evidence in time — needs a person",
+    "No repair failed",
+  ],
+  ["Something newer", "Jig recorded no reason"],
+])("%s has a sentence of its own", (lead, said) => {
+  expect(whyOf({ ...stopped, summary: `${lead}: PR #7 · Export` })).toContain(
+    said,
+  );
+});
+
+test("a pull request that Jig could not read says since when, and that no repair failed", async () => {
+  const unread = {
+    ...stopped,
+    summary:
+      "Jig could not read enough of it from GitHub since 2026-12-24T19:20:00Z — needs a person: PR #7 · Export report",
+  };
+  expect(titleOf(unread)).toBe("Read “Export report” again?");
+  expect(labelOf(unread)).toBe("Not read from GitHub");
+  expect(whyOf(unread)).toMatch(
+    /could not read this pull request from GitHub since .*2026.*No repair failed\.$/,
+  );
+  const { view } = await inbox(OPERATE, unread, row);
+  expect(buttons(view.detail)).toEqual(["One more round", "Stop here"]);
+  expect(view.detail.textContent).toContain(
+    "read the pull request from GitHub again",
+  );
+  view.dispose();
+});
+
+test("one more round asks first, then names the commit and attempt shown", async () => {
+  const { view, press, sent, set } = await inbox(OPERATE, stopped, row);
+  await press("One more round");
+  expect(sent).toEqual([]);
+  expect(view.detail.textContent).toContain("exactly one more repair round");
+  await press("Ask for one round");
+  await until(() => sent.length > 0);
+  expect(sent).toEqual([
+    ["work.retry", expect.objectContaining({ expectedInboxId: ONE_MORE })],
+  ]);
+  set([], row);
+  await until(() =>
+    (view.detail.textContent ?? "").includes("You · One more round"),
+  );
+  view.dispose();
+});
+
+test("stop here stops the whole drive", async () => {
+  const { view, press, sent } = await inbox(OPERATE, stopped, row);
+  await press("Stop here");
+  expect(view.detail.textContent).toContain("releases the stop in Work");
+  await press("Stop the rounds");
+  await until(() => sent.length > 0);
+  expect(sent).toEqual([
+    [
+      "work.stop",
+      expect.objectContaining({ workId: pull.workId, scope: "drive" }),
+    ],
+  ]);
+  view.dispose();
+});
+
+test("a card that no round can follow offers only the stop", async () => {
+  const { view } = await inbox(
+    OPERATE,
+    { ...stopped, occurrenceId: stopped.inboxId },
+    row,
+  );
+  expect(buttons(view.detail)).toEqual(["Stop here"]);
+  expect(view.detail.textContent).toContain("cannot start another round");
+  view.dispose();
+});
+
+test("who may not operate the work sees the card without the buttons", async () => {
+  const { view } = await inbox(["work.read"], stopped, row);
+  expect(view.detail.textContent).toContain("two in a row");
+  expect(view.detail.textContent).toContain("Your access does not allow this");
+  expect(buttons(view.detail)).toEqual([]);
+  view.dispose();
+});

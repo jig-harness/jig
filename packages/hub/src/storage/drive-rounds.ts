@@ -63,6 +63,7 @@ import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { RELEASED_BEFORE_START } from "./unstarted.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
+import { askedOneMoreRoundAt, oneMoreRoundId } from "./one-more-round.ts";
 import {
   observedPlaceWait,
   recordPlaceWait,
@@ -374,7 +375,7 @@ function decideRound(
       (round.baseBranch === undefined || round.baseBranch === pull.baseBranch),
   );
   if (refused) return { kind: "wait", reason: "comparison-refused" };
-  if (refusedAtSource(db, ref, rounds, pull.headSha))
+  if (!facts.oneMore && refusedAtSource(db, ref, rounds, pull.headSha))
     return { kind: "person", reason: "refused-at-source" };
   const reviewer = configuredReviewer(readiness?.policy);
   if (
@@ -385,6 +386,64 @@ function decideRound(
     return { kind: "wait", reason: "reviewer-silent" };
   return next;
 }
+
+/** The decision, and what a request for one more round names where a person can
+ * still ask for one: the rounds stopped, and one more could start now. */
+function decideWithRequest(
+  db: Queries,
+  ref: SourceItemRef,
+  workId: string,
+  facts: RoundFacts,
+  rounds: readonly EarlierRound[],
+  counted: readonly EarlierRound[],
+  roundId: string,
+): { readonly decision: RoundDecision; readonly oneMoreRound?: string } {
+  const decision = decideRound(db, ref, facts, rounds, counted);
+  if (decision.kind !== "person") return { decision };
+  const more = decideRound(
+    db,
+    ref,
+    { ...facts, oneMore: true },
+    rounds,
+    counted,
+  );
+  if (more.kind !== "round") return { decision };
+  return askedOneMoreRoundAt(db, workId, roundId) === undefined
+    ? { decision, oneMoreRound: roundId }
+    : { decision: more };
+}
+
+/** A wait that expired goes on for as long again once a person asked for one
+ * more round: the Hub reads the pull request first. */
+function afterRequest(
+  db: Queries,
+  workId: string,
+  decided: RoundDecision,
+  waiting: ReturnType<typeof roundWaitHandoff>,
+  roundId: string,
+  nowMs: number,
+): ReturnType<typeof roundWaitHandoff> & {
+  readonly oneMoreRound?: string;
+  readonly waitSinceMs?: number;
+} {
+  const { decision, since } = waiting;
+  if (decision.kind !== "person" || decision.reason !== "wait-expired")
+    return waiting;
+  const askedAtMs = askedOneMoreRoundAt(db, workId, roundId);
+  const deadlineAtMs = Math.max(
+    decision.deadlineAtMs,
+    askedAtMs === undefined ? 0 : askedAtMs + REPAIR_READ_BOUND_MS,
+  );
+  if (nowMs < deadlineAtMs) return { ...waiting, decision: decided };
+  return {
+    decision: { ...decision, deadlineAtMs },
+    oneMoreRound: roundId,
+    ...(since === undefined ? {} : { since, waitSinceMs: since }),
+  };
+}
+
+const newestAttemptOf = (rounds: readonly EarlierRound[]): number =>
+  rounds.at(-1)?.attempt ?? 0;
 
 /** Whether any of these has such a row, or undefined when that isn't known of
  * each of them. */
@@ -511,14 +570,26 @@ export function roundState(
     counted,
     nowMs,
   );
-  const waiting = roundWaitHandoff(
+  const newestAttempt = newestAttemptOf(rounds);
+  const roundId = oneMoreRoundId(workId, managed.pull.headSha, newestAttempt);
+  const { decision: decided, ...limited } = decideWithRequest(
     db,
     ref,
-    managed.pull.headSha,
-    decideRound(db, ref, facts, rounds, counted),
+    workId,
+    facts,
+    rounds,
+    counted,
+    roundId,
+  );
+  const waiting = afterRequest(
+    db,
+    workId,
+    decided,
+    roundWaitHandoff(db, ref, managed.pull.headSha, decided, nowMs),
+    roundId,
     nowMs,
   );
-  const { decision, since } = waiting;
+  const { decision, since, ...expired } = waiting;
   const task = counted.at(-1)?.round.task;
   const newest = task && { task, number: roundsLike(task, bound) };
   const place =
@@ -542,6 +613,9 @@ export function roundState(
   return {
     ref,
     rounds: rounds.length,
+    newestAttempt,
+    ...limited,
+    ...expired,
     ...reviewPermissionFields(read, facts.readiness, nowMs),
     decision,
     waitToRecord,
@@ -567,6 +641,10 @@ export interface RoundView {
   /** How many rounds were started. */
   readonly rounds: number;
   readonly decision: RoundDecision;
+  /** What a request for one more round names, where a person can ask for it. */
+  readonly oneMoreRound?: string;
+  /** Since when a wait that expired goes on. */
+  readonly waitSinceMs?: number;
   readonly reviewPermissionSkipped?: true;
   readonly reviewExpiresAtMs?: number;
   /** Why a taken-over pull request holds one of the bounded repair places. */
@@ -591,7 +669,12 @@ export function roundView(
 ): RoundView | undefined {
   const state = roundState(db, workId, nowMs, options);
   if (state) {
-    const { ref: _ref, waitToRecord: _waitToRecord, ...view } = state;
+    const {
+      ref: _ref,
+      waitToRecord: _waitToRecord,
+      newestAttempt: _newestAttempt,
+      ...view
+    } = state;
     return view;
   }
   return newest?.attempt.terminal === null && takeoverOfWork(db, workId)

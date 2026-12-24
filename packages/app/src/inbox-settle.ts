@@ -6,9 +6,10 @@ import { kindOf } from "./inbox-words.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { MergeActions } from "./merge-actions.ts";
 import { PublicationReview } from "./publication-review.ts";
+import { oneMoreRoundOf } from "./round-card.ts";
 import { relayHref } from "./routes.ts";
 
-export type Press = "Publish" | "Retry" | "Release" | "Merge";
+export type Press = "Publish" | "Retry" | "Release" | "Merge" | "Round";
 
 type RowRead = {
   key: string;
@@ -28,6 +29,8 @@ export function pressOf(item: ViewerInboxItem | undefined): Press | undefined {
         : undefined;
     case "refused":
       return "Release";
+    case "round":
+      return "Round";
     case "merge-ready":
       return "Merge";
     default:
@@ -50,7 +53,16 @@ export function mayPress(state: LiveState, press: Press): boolean {
 /** The request that settles the item, bound to what the item stands for. */
 function settles(item: ViewerInboxItem) {
   const { inboxId, occurrenceId } = item;
-  return pressOf(item) === "Release"
+  const press = pressOf(item);
+  if (press === "Round") {
+    const oneMore = oneMoreRoundOf(item);
+    return {
+      verb: "round",
+      inboxId,
+      ...(oneMore === undefined ? {} : { oneMore }),
+    } as const;
+  }
+  return press === "Release"
     ? ({
         verb: "release",
         inboxId,
@@ -66,17 +78,20 @@ export class InboxSettlement {
   readonly #merge: MergeActions;
   #rowRead: RowRead | undefined;
 
-  /** `recorded` hears of each press the Hub has recorded. */
+  /** `recorded` hears of each press the Hub has recorded, and what its button
+   * said where the card has several. */
   constructor(
     viewer: LiveViewer,
-    recorded: (workId: string, press: Press) => void,
+    recorded: (workId: string, press: Press, said?: string) => void,
   ) {
     this.#viewer = viewer;
     this.#publication = new PublicationReview(viewer, (workId) =>
       recorded(workId, "Publish"),
     );
-    this.#actions = new HubActions(viewer, (workId, verb) =>
-      recorded(workId, verb === "release" ? "Release" : "Retry"),
+    this.#actions = new HubActions(viewer, (workId, verb, round) =>
+      round
+        ? recorded(workId, "Round", round)
+        : recorded(workId, verb === "release" ? "Release" : "Retry"),
     );
     this.#merge = new MergeActions(viewer, (workId) =>
       recorded(workId, "Merge"),
@@ -89,6 +104,7 @@ export class InboxSettlement {
         return [this.#publication.root];
       case "Retry":
       case "Release":
+      case "Round":
         return [this.#actions.root];
       case "Merge":
         return [this.#merge.root, this.#merge.dialog];
@@ -112,7 +128,7 @@ export class InboxSettlement {
       publish,
       publication?.occurrenceId ?? publication?.inboxId,
     );
-    const asked = on("Retry") ?? on("Release");
+    const asked = on("Retry") ?? on("Release") ?? on("Round");
     this.#actions.update(
       state,
       this.#rowOf(state, asked),
