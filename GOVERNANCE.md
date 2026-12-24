@@ -21,24 +21,29 @@ below stay with a person whatever an agent proposes.
 
 ## Who merges
 
-- **Routine changes** are merged by an agent, after an independent check: a
-  session that did not write the change reads it and finds it sound. The
+- **Routine changes** may be merged by an agent, after an independent check:
+  a session that did not write the change reads it as it will be merged and
+  finds it sound. The session that wrote a change never merges it. The
   maintainer grants this and can withdraw it at any time.
-- **These changes** merge only after the maintainer's own approval of that
+- **Reserved changes** merge only after the maintainer's own approval of that
   pull request:
   - security;
   - sign-in or authorization;
-  - releases;
+  - releases: how a version is made, published or moved to a channel, not
+    every change that a later version contains;
   - workflows (`.github/`);
   - the licence;
   - governance, which includes this page;
   - the merge rules themselves, which include what makes a pull request ready
     to merge.
 
-A change that may belong to the second group is treated as if it does. An
-agent checks such a change, says what it found and leaves the pull request
-open. [ADR-0003](docs/adr/ADR-0003-a-person-merges.md) records the rule and
-what GitHub enforces of it.
+A change that may be reserved is treated as reserved. An agent checks it,
+says what it found and leaves the pull request open. A pull request from
+outside the maintainers is merged by a maintainer, who checks its sign-off.
+The grant does not reach the decisions in the next section: a pull request
+that carries one of them waits for the person's decision too.
+[ADR-0003](docs/adr/ADR-0003-a-person-merges.md) has the rule in full and what
+GitHub enforces of it.
 
 ## What stays with a person
 

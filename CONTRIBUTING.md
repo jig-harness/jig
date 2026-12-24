@@ -158,13 +158,17 @@ Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECY
    run.
 4. The pull request may merge once a round after Ready has settled: every
    reviewer has reported on the current head, no thread or summary finding is
-   left unanswered, and the required checks are green. An agent the
-   maintainer has set to do so merges a routine change after an independent
-   check, never one it wrote. A change to security, sign-in or authorization,
-   releases, workflows, the licence, governance or the merge rules waits for
-   the maintainer's own approval
-   ([ADR-0003](docs/adr/ADR-0003-a-person-merges.md)). The dispatcher on
-   `main`'s release merges only a head admitted under
+   left unanswered, and the required checks are green. Who merges is
+   [ADR-0003](docs/adr/ADR-0003-a-person-merges.md#decision)'s, read from
+   `main`: a session the maintainer has set to merge may merge a routine
+   change it did not write, after an independent check of the current head.
+   A change that is or may be in one of the record's reserved groups waits
+   for the maintainer's own approval, and a maintainer merges a pull request
+   from outside the maintainers. `/jig:drive-pr`, a pickup and the other passes
+   Jig starts never merge. `jig:hold` keeps the dispatcher off a pull
+   request and does not say who may merge it; one the maintainer wants left
+   open says so in words, and no agent merges it. The dispatcher on `main`'s
+   release merges only a head admitted under
    [ADR-0030](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
 5. Maintainers: after the merge, run `/jig:followup <PR>`
    ([followup](plugin/skills/followup/README.md)), or let a scheduler

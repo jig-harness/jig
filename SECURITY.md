@@ -31,12 +31,12 @@ what the configuration names, so the configuration is as sensitive as a
 script.
 
 Most machines install the plugin from a
-[release channel](plugin/README.md#release-channels), not from `main`. A
-routine change to Jig may be merged by an agent, after a check by a session
-that did not write it. A change to security, sign-in or authorization,
-releases, workflows, the licence, governance or the merge rules merges only
-after the maintainer's own approval
-([ADR-0003](docs/adr/ADR-0003-a-person-merges.md)). These are working rules:
+[release channel](plugin/README.md#release-channels), not from `main`. Under
+the maintainer's grant, an agent may merge a routine change to Jig that it did
+not write, after an independent check of the commit it merges. A change to
+security, sign-in or authorization, the release process, workflows, the
+licence, governance or the merge rules merges only after the maintainer's own
+approval ([ADR-0003](docs/adr/ADR-0003-a-person-merges.md)). These are working rules:
 GitHub requires green checks and resolved review threads, not an approving
 review. The dispatcher's
 [delegated merge](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
