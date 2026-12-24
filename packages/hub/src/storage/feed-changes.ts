@@ -35,6 +35,9 @@ export interface FeedChange {
   readonly work: readonly string[];
   /** What a hold or a stop names: work, or the target of some. */
   readonly targets: readonly string[];
+  /** The orders that waited for one of those targets at the decision. An entry
+   * of an earlier version does not say. */
+  readonly held?: readonly string[];
   /** Only existing issue observations changed. The Inbox may reuse its read
    * if none of its subjects changed. */
   readonly onlyIssueReads?: true;
@@ -342,6 +345,15 @@ function hostRepositoryScopes(row: StoredCells | null): readonly string[] {
   return body?.scope?.filter((entry) => entry.startsWith("repository:")) ?? [];
 }
 
+/** The orders that wait for one of these targets now. */
+export function ordersOn(db: Queries, targets: ReadonlySet<string>) {
+  if (!targets.size) return [];
+  return db.all<{ workId: string; target: string }>(
+    sql`SELECT work_id AS "workId",target FROM work_order WHERE p='work'
+      AND target IN (SELECT value FROM json_each(${JSON.stringify([...targets])}))`,
+  );
+}
+
 export function feedChangeOf(
   writes: readonly RowWrite[],
   db: Queries,
@@ -501,7 +513,9 @@ export function feedChangeOf(
         ...hostRepositoryScopes(after),
       ]),
   );
+  const held = ordersOn(db, targets).map(({ workId }) => workId);
   return {
+    ...(held.length ? { held } : {}),
     ...(hostGrantScopes.size ? { hostGrantScopes: [...hostGrantScopes] } : {}),
     ...(providerPolicyScopes.size
       ? { providerPolicyScopes: [...providerPolicyScopes] }

@@ -4,6 +4,7 @@ import { connect } from "../../packages/hub/src/storage/connection.ts";
 import {
   FEED_DECISIONS,
   type FeedChange,
+  feedChangeOf,
 } from "../../packages/hub/src/storage/feed-changes.ts";
 import { feedOperations } from "../../packages/hub/src/storage/feed.ts";
 import { openHubStorage } from "../../packages/hub/src/storage/index.ts";
@@ -41,6 +42,7 @@ function openFeed(f: ReturnType<typeof fixture>) {
   });
   let serial = 0;
   return {
+    db,
     since: feed.feedAdmittedSince,
     decide(change: Partial<FeedChange>) {
       serial += 1;
@@ -90,11 +92,23 @@ test("a hold counts for the work it names and the orders that wait for it", () =
     "INSERT INTO work_order VALUES ('work',?,'shared-target',1,1,NULL,1,'{}')",
     [PULL],
   );
+  const hold = {
+    table: "control_request",
+    before: null,
+    after: { target: "shared-target" },
+  } as unknown as Parameters<typeof feedChangeOf>[0][number];
+  expect(feedChangeOf([hold], feed.db)?.held).toEqual([PULL]);
   feed.decide({ targets: [ISSUE] });
   feed.decide({ targets: ["shared-target"] });
   feed.decide({ hostGrantScopes: ["repository:owner/repository"] });
   expect(feed.since(0, ["repository"])?.admitted).toEqual([2]);
   expect(feed.since(0, ["other"])?.admitted).toEqual([1]);
+
+  // An entry that names its orders counts for those, whoever waits now.
+  feed.decide({ targets: ["shared-target"], held: [ISSUE] });
+  feed.decide({ targets: ["shared-target"], held: [PULL] });
+  expect(feed.since(3, ["repository"])?.admitted).toEqual([5]);
+  expect(feed.since(3, ["other"])?.admitted).toEqual([4]);
 });
 
 test("a serial that the feed no longer reaches back to has no answer", () => {

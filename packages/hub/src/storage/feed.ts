@@ -16,7 +16,7 @@ import {
   dashboardUnfinishedWork,
   dashboardDeadline,
 } from "./dashboard-attention.ts";
-import { FEED_DECISIONS, type FeedChange } from "./feed-changes.ts";
+import { FEED_DECISIONS, type FeedChange, ordersOn } from "./feed-changes.ts";
 import type { RepairHostsChanged } from "./host-load.ts";
 import { changedRepairPlaces } from "./repair-place-feed.ts";
 import type { managedPullRoster } from "./followup.ts";
@@ -316,17 +316,6 @@ export function feedOperations(
     );
   }
 
-  /** The orders that wait for each of these targets. */
-  function ordersFor(targets: ReadonlySet<string>) {
-    const held = targets.size
-      ? db.all<{ id: string; target: string }>(
-          sql`SELECT work_id AS id,target FROM work_order WHERE p='work'
-            AND target IN (SELECT value FROM json_each(${list(targets)}))`,
-        )
-      : [];
-    return gathered(held.map(({ id, target }) => [target, id] as const));
-  }
-
   /** The decisions of these that changed work in the repositories. It walks
    * back from now, so each change counts for the repository its item was in
    * then, whenever the question is asked. */
@@ -337,9 +326,26 @@ export function feedOperations(
     }[],
     repositoryIds: readonly WorkRepository[],
   ): readonly number[] {
-    const orders = ordersFor(
-      new Set(entries.flatMap(({ change }) => change.targets)),
+    // Only an entry of an earlier version leaves its orders to be looked up.
+    const orders = gathered(
+      ordersOn(
+        db,
+        new Set(
+          entries.flatMap(({ change }) => (change.held ? [] : change.targets)),
+        ),
+      ).map(({ workId, target }) => [target, workId] as const),
     );
+    const moves = new Map<string, boolean>();
+    /** Whether hosts and rules of this scope decide a repair place that the
+     * reader sees. */
+    const movesPlace = (scope: string) => {
+      const known =
+        moves.get(scope) ??
+        changedRepairPlaces(db, 0, 0, repositoryIds, undefined, [scope])
+          .length > 0;
+      moves.set(scope, known);
+      return known;
+    };
     const named = entries.map(({ serial, change }) => ({
       serial,
       change,
@@ -349,7 +355,8 @@ export function feedOperations(
         ...(change.rounds ?? []),
         ...change.work,
         ...change.targets,
-        ...change.targets.flatMap((target) => orders.get(target) ?? []),
+        ...(change.held ??
+          change.targets.flatMap((target) => orders.get(target) ?? [])),
       ],
     }));
     const places = placesOf(new Set(named.flatMap(({ workIds }) => workIds)));
@@ -367,9 +374,7 @@ export function feedOperations(
       if (
         workIds.some((workId) => admits(workId, places.get(workId))) ||
         left.some(([workId, repositoryId]) => admits(workId, repositoryId)) ||
-        (scopes.length > 0 &&
-          changedRepairPlaces(db, 0, 0, repositoryIds, undefined, scopes)
-            .length > 0)
+        scopes.some(movesPlace)
       )
         found.push(serial);
       for (const [workId, repositoryId] of left)

@@ -9,6 +9,7 @@ import {
   type ReadPosition,
 } from "../../packages/app/src/view-position.ts";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
+import { FEED_DECISIONS } from "../../packages/hub/src/storage/feed-changes.ts";
 import {
   VIEW_IDLE_MS,
   viewPositions,
@@ -196,6 +197,41 @@ test("work, holds and links on a viewer's items move the position", async () => 
   expect(PULL).toContain(WIDGETS.repositoryId);
 });
 
+test("a viewer who does not read is followed for as long as the feed goes on", () => {
+  let serial = 0;
+  let decided = () => {};
+  const asked: number[] = [];
+  const positions = viewPositions({
+    hub: {
+      feedPosition: (atMs: number) => ({ serial, atMs }),
+      feedAdmittedSince(since: number) {
+        asked.push(serial - since);
+        return serial - since > FEED_DECISIONS
+          ? undefined
+          : { serial, admitted: since < 7 && serial >= 7 ? [7] : [] };
+      },
+      onDecision(listener: () => void) {
+        decided = listener;
+        return () => {};
+      },
+    } as unknown as Parameters<typeof viewPositions>[0]["hub"],
+    repositories: [WIDGETS],
+    now: () => 1_000,
+  });
+  const access = {
+    principalId: "alice",
+    capabilities: ["work.read"],
+    repositories: [WIDGETS.repoId],
+  } as unknown as ViewerAccess;
+  const first = positions.of(access, { serial, atMs: 1_000 });
+  while (serial < 2 * FEED_DECISIONS + 10) {
+    serial += 1;
+    decided();
+  }
+  expect(positions.of(access, { serial, atMs: 1_000 })).toBe(first + 1);
+  expect(Math.max(...asked)).toBeLessThan(FEED_DECISIONS / 2);
+});
+
 const accessOf = async (hub: TestHub): Promise<ViewerAccess> => {
   const { scopeDigest } = (await hello(hub, asAlice)).payload;
   return {
@@ -237,6 +273,14 @@ test("a position never goes back over a restart, an idle hour or a gap", async (
 
   nowMs += VIEW_IDLE_MS + 1;
   expect(positions.of(access, at())).toBeGreaterThan(restarted);
+
+  // A start is after every count of a Hub that decided often and briefly.
+  for (const more of [1, 2, 3, 4, 5])
+    await keepIssue(hub, ISSUE, nowMs + more, { title: `Often ${more}` });
+  const often = positions.of(access, at());
+  nowMs += 1;
+  positions = open();
+  expect(positions.of(access, at())).toBeGreaterThan(often);
 
   // The feed keeps a bounded number of decisions.
   const beforeGap = positions.of(access, at());
