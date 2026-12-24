@@ -66,13 +66,13 @@ export interface AdoptionOptions {
 }
 
 export const ADOPTION_LOG_EVENTS = {
-  "hub.pull-taken-over": { workId: "identifier" },
+  "hub.pull-taken-over": { workId: "pull-id" },
   "hub.pull-not-taken-over": {
-    workId: "identifier",
+    workId: "pull-id",
     code: "identifier",
-    holder1: "identifier",
-    holder2: "identifier",
-    holder3: "identifier",
+    holder1: "pull-id",
+    holder2: "pull-id",
+    holder3: "pull-id",
   },
 } as const;
 
@@ -179,7 +179,9 @@ export function createAdoptions({
     const after = repositories.flatMap(({ repositoryId }) =>
       storage.pullsHoldingPlaces(forgeId, repositoryId),
     );
-    const holderIds = after.map(({ workId }) => workId).sort();
+    const holderIds = after
+      .map(({ workId }) => workId)
+      .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
     if (holderIds.length < MAX_IN_REPAIR) {
       full = undefined;
       return;

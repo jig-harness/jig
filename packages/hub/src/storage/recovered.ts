@@ -51,7 +51,7 @@ import {
   feedChangeOf,
   recordFeedChange,
 } from "./feed-changes.ts";
-import { type FeedPosition, feedOperations } from "./feed.ts";
+import type { FeedPosition } from "./feed.ts";
 import { accountBudgetOperations } from "./account-budgets.ts";
 import { recoveredReaders } from "./account-use-reader.ts";
 import { hostOperations } from "./host.ts";
@@ -81,7 +81,7 @@ import {
   clearPushSeedCapture,
 } from "./push-seed.ts";
 import { hostCapacityStorage } from "./host-capacity.ts";
-import { hostLoadOperations, repairServing } from "./host-load.ts";
+import { hostLoadOperations } from "./host-load.ts";
 import { lapseOperations } from "./lapse.ts";
 import { leaseOperations, WORK_LEASE_MS } from "./lease.ts";
 import { ownerLeaseOperations } from "./owner-leases.ts";
@@ -726,11 +726,9 @@ export async function recoverHubStorage(
     const writer = coordinatorWriter(connection, options, now, cycles);
     activeWriter = writer;
     const load = hostLoadOperations(read, now);
-    const served = repairServing(load);
-    const readers = recoveredReaders(config.databasePath, read, writer, served);
+    const readers = recoveredReaders(config.databasePath, read, writer, load);
     activeReaders = readers;
-    const { readViewer } = readers;
-    const feed = feedOperations(read, writer.keepDerived);
+    const { feed, readViewer, serves: served } = readers;
     const held = heldSources(fence.recoveryEpoch, config.registrySources);
     const mutate: Mutate<Promise<Decision>> = writer.mutate;
     // A recovered Hub claims by request key, so the unkeyed claim is left out.

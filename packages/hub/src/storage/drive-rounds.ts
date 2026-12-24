@@ -47,6 +47,7 @@ import {
   earlierLineHold,
   takenNumbers,
   type Takeover,
+  takeoverOf,
   takeoverOfWork,
 } from "./pull-takeover.ts";
 import { canonicalJson, parseStoredJson, repoPartition } from "./records.ts";
@@ -59,8 +60,12 @@ import {
 import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { RELEASED_BEFORE_START } from "./unstarted.ts";
-import { sourceItemOf } from "./work-id.ts";
-import { observedPlaceWait, roundWaitHandoff } from "./round-waits.ts";
+import { sourceItemOf, workIdOf } from "./work-id.ts";
+import {
+  observedPlaceWait,
+  recordPlaceWait,
+  roundWaitHandoff,
+} from "./round-waits.ts";
 
 /** An effect that may still act, or whose end only a person can say. */
 const UNSETTLED = sql.raw(
@@ -450,7 +455,7 @@ function placeOfRound(
 
 interface RoundStateOptions {
   readonly assumed?: Takeover;
-  readonly openings?: readonly Opening[];
+  readonly openings?: readonly Opening[] | undefined;
   readonly served?: RepairServing | undefined;
 }
 
@@ -513,6 +518,19 @@ export function roundState(
     ...(place ? { place } : {}),
     ...(newest ? { newest } : {}),
   };
+}
+
+/** Record the decision on a whole pull read, including a wait that ended
+ * between adoption looks. The repository transaction already owns this item. */
+export function observePlaceAfterRead(
+  db: Queries,
+  ref: SourceItemRef,
+  nowMs: number,
+): void {
+  const workId = workIdOf(ref);
+  if (!workId || !takeoverOf(db, ref)) return;
+  const state = roundState(db, workId, nowMs);
+  recordPlaceWait(db, ref, state?.waitToRecord ?? null, nowMs);
 }
 
 export interface RoundView {

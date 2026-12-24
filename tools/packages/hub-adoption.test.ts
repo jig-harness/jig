@@ -2,12 +2,17 @@
 // takes one over only once it needs work, and leaves every other one alone.
 import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
-import type { LogInput } from "../../packages/hub/src/core/log-record.ts";
 import {
+  type LogInput,
+  projectLogRecord,
+} from "../../packages/hub/src/core/log-record.ts";
+import {
+  ADOPTION_LOG_EVENTS,
   createAdoptions,
   logAdoption,
 } from "../../packages/hub/src/program/adoptions.ts";
 import { REPAIR_READ_BOUND_MS } from "../../packages/hub/src/drives/round.ts";
+import { RefusedCommand } from "../../packages/hub/src/program/administration-input.ts";
 import { createTakeOver } from "../../packages/hub/src/program/take-over.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import {
@@ -440,15 +445,33 @@ test("adoption and Work agree when a machine stops polling, returns, or drops ta
     );
   expect(places()).toEqual([{ workId: PULL_WORK, place: "round" }]);
   expect(await workPlace()).toBe("round");
-  on.scratch.advance(120_000);
+  const now = on.scratch.clock.now;
+  on.scratch.advance(60_000);
   await on.read({ check: "FAILURE", more: BOT });
+  const before = store.feedPosition(now());
+  const changedRows = (since: typeof before) =>
+    store.readViewer(
+      now,
+      async (view) => view.feedChanges(since, now(), REPOSITORY_IDS)?.work,
+    );
+  on.scratch.advance(60_000);
+  expect((await changedRows(before))?.has(PULL_WORK)).toBe(true);
   expect(store.roundStage(PULL_WORK)).toBe("repair");
   expect(places()).toEqual([]);
   expect(await workPlace()).toBeUndefined();
+  const beforeReturn = store.feedPosition(now());
+  // A feed request can arrive in the same millisecond as the viewer position.
   await on.feed.poll(null, { takenOverPulls: true });
+  on.scratch.advance(1);
+  expect((await changedRows(beforeReturn))?.has(PULL_WORK)).toBe(true);
   expect(places()).toEqual([{ workId: PULL_WORK, place: "round" }]);
   expect(await workPlace()).toBe("round");
+  const beforeCapabilityChange = store.feedPosition(now());
+  on.scratch.advance(1);
   await on.feed.poll(null);
+  expect((await changedRows(beforeCapabilityChange))?.has(PULL_WORK)).toBe(
+    true,
+  );
   expect(places()).toEqual([]);
   expect(await workPlace()).toBeUndefined();
 });
@@ -479,11 +502,9 @@ test("a new round wait gets its own hour and a changed comparison does not exten
   await on.look();
   expect(decision()).toEqual({ kind: "wait", reason: "earlier-line" });
   expect(places()).toEqual([]);
-  // A read that shows the line stopped ends the wait, so the next one is new.
+  // The intervening read ends the wait even if adoption sees neither change.
   await on.read({ check: "FAILURE", head: "9".repeat(40), more: BOT });
-  await on.look();
   await wait("9".repeat(40));
-  await on.look();
   expect(places()).toHaveLength(1);
   on.scratch.advance(REPAIR_READ_BOUND_MS + 1);
   await on.hub.restart();
@@ -540,6 +561,57 @@ test("three holders keep a fourth from being taken over, and the full limit is t
       },
     },
   ]);
+});
+
+test("an open Work feed hears when an earlier-line repair place expires", async () => {
+  await using on = await openAdoption();
+  const store = on.store();
+  await on.sees({ check: "FAILURE", more: BOT });
+  const now = on.scratch.clock.now;
+  const wait = () =>
+    on.read({
+      check: "FAILURE",
+      comments: [ledger(on.at(), { beatSeconds: 2400 })],
+      more: BOT,
+    });
+  await wait();
+  await on.look();
+  // Refresh forge evidence just before the wait's hour ends. A recent host and
+  // a fresh read still serve this pull when the wait itself ends.
+  on.scratch.advance(REPAIR_READ_BOUND_MS - 5_000);
+  await on.feed.poll(null, { takenOverPulls: true });
+  await wait();
+  expect(store.pullsHoldingPlaces(FORGE, String(REPO_ID))).toEqual([
+    { workId: PULL_WORK, place: "read" },
+  ]);
+  const before = store.feedPosition(now());
+  on.scratch.advance(6_000);
+  const changes = await store.readViewer(now, async (view) =>
+    view.feedChanges(before, now(), REPOSITORY_IDS),
+  );
+  expect(changes?.work.has(PULL_WORK)).toBe(true);
+  expect(store.pullsHoldingPlaces(FORGE, String(REPO_ID))).toEqual([]);
+});
+
+test("adoption logging preserves long pull IDs and still drops secret-shaped values", () => {
+  const workId = `pull:${"forge.".repeat(14)}example:123456789012345:12345678901234`;
+  const holder = workId.replace(/4$/, "5");
+  const secretShape = `pull:github.com:ghp_${"1".repeat(30)}:7`;
+  const entries: LogInput[] = [];
+  logAdoption({ log: (entry) => void entries.push(entry) })(
+    workId,
+    new RefusedCommand("repair-full", "Repair places are full"),
+    [holder, secretShape],
+  );
+  const entry = entries[0];
+  assert(entry);
+  expect(projectLogRecord(entry, 0, ADOPTION_LOG_EVENTS).entry?.fields).toEqual(
+    {
+      workId,
+      code: "repair-full",
+      holder1: holder,
+    },
+  );
 });
 
 test("a pull request keeps its place while its attempt or its checks run", async () => {

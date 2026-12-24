@@ -27,7 +27,7 @@ import { workIdOf } from "./work-id.ts";
 
 type Pull = Extract<TrustedRead, { kind: "forge" }>["observation"];
 const WAIT_MS = REPAIR_READ_BOUND_MS;
-const REPAIR_PLACE_WAIT = "repair-place-wait";
+export const REPAIR_PLACE_WAIT = "repair-place-wait";
 export const PULL_READINESS = "pull-readiness";
 
 interface Wait {

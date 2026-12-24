@@ -3,7 +3,8 @@ import { setImmediate } from "node:timers/promises";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type AccountUse, accountUseOperations } from "./account-use.ts";
 import type { Queries } from "./connection.ts";
-import type { RepairServing } from "./host-load.ts";
+import { feedOperations } from "./feed.ts";
+import { type RepairContact, repairPresence } from "./host-load.ts";
 import { observedQueries } from "./observed-queries.ts";
 import { keepStatements } from "./statements.ts";
 import { readerQueue, viewerRead } from "./viewer-read.ts";
@@ -88,8 +89,9 @@ export function recoveredReaders(
   databasePath: string,
   read: Queries,
   writer: Writer,
-  served: RepairServing,
+  contact: RepairContact,
 ) {
+  const presence = repairPresence(contact);
   const stopReaders = new AbortController();
   const admitted = readerQueue();
   const readViewer = viewerRead(
@@ -97,7 +99,7 @@ export function recoveredReaders(
     writer.mutate,
     writer.keepDerived,
     writer.foldLog,
-    served,
+    presence,
     admitted,
   );
   const use = accountUseOperations(read);
@@ -114,6 +116,8 @@ export function recoveredReaders(
   };
   return {
     readViewer,
+    feed: feedOperations(read, writer.keepDerived, presence.changedHosts),
+    serves: presence.serves,
     accountUse: { accountUse: use.accountUse, readAccountUse },
     abort,
     async stop() {

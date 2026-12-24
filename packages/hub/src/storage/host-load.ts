@@ -71,24 +71,37 @@ export type RepairServing = (
   nowMs: number,
 ) => boolean;
 
-type Contact = Pick<
+export type RepairHostsChanged = (
+  fromMs: number,
+  toMs: number,
+) => ReadonlySet<string>;
+
+export interface RepairPresence {
+  readonly serves: RepairServing;
+  readonly changedHosts: RepairHostsChanged;
+}
+
+export type RepairContact = Pick<
   ReturnType<typeof hostLoadOperations>,
-  "feedAskedAt" | "takesOverPulls"
+  "feedAskedAt" | "takesOverPulls" | "repairHostsChanged"
 >;
 
 /** A taken-over pull needs a recent feed from a host with a current grant and
  * the capability to carry it on. A temporarily full host can still serve it. */
-export function repairServing(contact: Contact): RepairServing {
-  return (db, repo, nowMs) =>
-    readEnrollments(db).some(
-      ({ role, status, scope, hostId, boot, grantRevision }) =>
-        role === "dispatcher" &&
-        status === "active" &&
-        scope.repositories.includes(repo.toLowerCase()) &&
-        recentHostFeed(contact.feedAskedAt(hostId), nowMs) &&
-        contact.takesOverPulls(hostId) &&
-        hostGrantMatches(db, "work", { hostId, boot, grantRevision, nowMs }),
-    );
+export function repairPresence(contact: RepairContact): RepairPresence {
+  return {
+    serves: (db, repo, nowMs) =>
+      readEnrollments(db).some(
+        ({ role, status, scope, hostId, boot, grantRevision }) =>
+          role === "dispatcher" &&
+          status === "active" &&
+          scope.repositories.includes(repo.toLowerCase()) &&
+          recentHostFeed(contact.feedAskedAt(hostId), nowMs) &&
+          contact.takesOverPulls(hostId) &&
+          hostGrantMatches(db, "work", { hostId, boot, grantRevision, nowMs }),
+      ),
+    changedHosts: contact.repairHostsChanged,
+  };
 }
 
 /** The newest status of the host's present process. */
@@ -172,6 +185,19 @@ function loadOf(
 export function hostLoadOperations(read: Queries, now: () => number) {
   const askedAt = new Map<string, number>();
   const takesOver = new Set<string>();
+  const takeoverChangedAt = new Map<string, number>();
+  const repairHostsChanged: RepairHostsChanged = (fromMs, toMs) => {
+    const changed = new Set<string>();
+    for (const [hostId, changedAtMs] of takeoverChangedAt) {
+      const expiresAtMs = (askedAt.get(hostId) ?? -Infinity) + PRESENT_MS;
+      // A host can contact the Hub in the same millisecond as the viewer read.
+      const contacted = changedAtMs >= fromMs && changedAtMs <= toMs;
+      const expired =
+        takesOver.has(hostId) && expiresAtMs > fromMs && expiresAtMs <= toMs;
+      if (contacted || expired) changed.add(hostId);
+    }
+    return changed;
+  };
   const carries = new Set<string>();
   let announced = 0;
   return {
@@ -260,11 +286,11 @@ export function hostLoadOperations(read: Queries, now: () => number) {
       carriesQuestions = false,
     ): void {
       const nowMs = safeInteger(now(), "Hub clock");
-      if (
-        !recentHostFeed(askedAt.get(hostId), nowMs) ||
-        takesOver.has(hostId) !== takesOverPulls
-      )
-        announced += 1;
+      const wasCapable = takesOver.has(hostId);
+      const wasPresent = recentHostFeed(askedAt.get(hostId), nowMs);
+      if (!wasPresent || wasCapable !== takesOverPulls) announced += 1;
+      if ((takesOverPulls && !wasPresent) || wasCapable !== takesOverPulls)
+        takeoverChangedAt.set(hostId, nowMs);
       askedAt.set(hostId, nowMs);
       if (takesOverPulls) takesOver.add(hostId);
       else takesOver.delete(hostId);
@@ -276,6 +302,9 @@ export function hostLoadOperations(read: Queries, now: () => number) {
      * changes what it takes over. That is no decision, yet it can give waiting
      * work its host. */
     hostsAnnounced: (): number => announced,
+
+    /** Takeover service can change between two Work reads without a decision. */
+    repairHostsChanged,
 
     /** Whether the host said so in its last feed request. An older host cannot
      * read such an offer, and says nothing. */
