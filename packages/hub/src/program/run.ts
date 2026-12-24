@@ -345,6 +345,7 @@ async function serve(
   const feed = feedReads({
     ...views,
     pickupLabels,
+    warmUp: true,
     budgetHealth,
     sourceHealth: (ids) => ({
       ...externalHealth(ids),

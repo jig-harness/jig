@@ -41,6 +41,9 @@ export interface FeedReadOptions {
     | undefined;
   readonly pickupLabels?: readonly string[];
   readonly repoIcons?: Pick<RepoIconStore, "iconsFor" | "onChange"> | undefined;
+  /** Read one first page for nobody as soon as the feed is made, so the first
+   * viewer after a start finds the statements prepared and the code compiled. */
+  readonly warmUp?: boolean;
 }
 
 /** Collect a burst of review pages into one change batch per open poll. */
@@ -54,6 +57,9 @@ type Route = "viewer.changes" | "viewer.snapshot" | "host.capacity";
 
 export interface FeedReads extends Disposable {
   readonly handlers: Readonly<Record<Route, HubHandler>>;
+  /** Whether the warm-up read its page through. A viewer's request ends it,
+   * and so does a failure, which the viewer's own read then meets. */
+  readonly warmed: Promise<boolean>;
 }
 
 export function feedReads({
@@ -65,6 +71,7 @@ export function feedReads({
   sourceHealth,
   repoIcons,
   pickupLabels,
+  warmUp = false,
 }: FeedReadOptions): FeedReads {
   const feed = createRecoveredFeed({
     storage: hub,
@@ -79,6 +86,13 @@ export function feedReads({
   });
   const admit = viewerLimiter(now);
   const ended = new AbortController();
+  const warming = new AbortController();
+  const warmed = warmUp
+    ? feed.warm(AbortSignal.any([warming.signal, ended.signal])).then(
+        () => true,
+        () => false,
+      )
+    : Promise.resolve(false);
   /** When each viewer's held poll last began to read, on the monotonic clock. */
   const heldReads = new Map<string, number>();
 
@@ -108,6 +122,8 @@ export function feedReads({
   }
 
   function enter({ principalId }: ViewerAccess, isPoll: boolean): () => void {
+    // The viewer is read at once rather than after a page for nobody.
+    warming.abort();
     const admitted = admit(principalId, isPoll);
     if (typeof admitted === "function") return admitted;
     throw new RequestRefusal(
@@ -354,6 +370,7 @@ export function feedReads({
         }
       },
     },
+    warmed,
     /** Refuse held polls so they cannot confirm rows as the Hub stops. */
     [Symbol.dispose]: () => ended.abort(),
   };

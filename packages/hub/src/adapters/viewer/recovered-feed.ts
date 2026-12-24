@@ -30,6 +30,7 @@ import type {
 } from "../../storage/index.ts";
 import { dashboardRosters } from "./dashboard-roster.ts";
 import { dashboardState } from "./dashboard-state.ts";
+import { warmFeed } from "./feed-warm-up.ts";
 import { heldFeedBatches, splitBatch } from "./feed-batch.ts";
 import {
   canSeeHealth,
@@ -869,6 +870,22 @@ export function createRecoveredFeed({
   }
 
   return {
+    /** See `warmFeed`; a viewer's page samples its health the same way. */
+    warm: (signal: AbortSignal) =>
+      warmFeed(
+        {
+          storage,
+          repositories,
+          pickupLabels,
+          recoveryEpoch,
+          maxRows: MAX_ROWS,
+          moment: (access, query) => {
+            health(access, query);
+            return now();
+          },
+        },
+        signal,
+      ),
     hostCapacity: fleet.page,
     positionOf: (cursor: string | null) =>
       cursor && opened<FeedCursor>("viewer.changes", cursor)?.position,
