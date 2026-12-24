@@ -244,12 +244,22 @@ function parentFacts(
     : {};
 }
 
+const minute = (atMs: number) =>
+  `${time(atMs).slice(0, 16).replace("T", " ")} UTC`;
+
 function unansweredText(work: WorkItem): string {
   if (work.pullJudgment?.unansweredSinceMs === undefined) return "";
-  const at = work.pullJudgment.unansweredAtMs;
-  if (at === undefined) return "The forge gave no answer.";
-  const lastAsked = time(at).slice(0, 16).replace("T", " ");
-  return `The forge gave no answer. Last asked ${lastAsked} UTC.`;
+  const { unansweredAtMs: at, notRead } = work.pullJudgment;
+  return [
+    "The forge gave no answer.",
+    ...(at === undefined ? [] : [`Last asked ${minute(at)}.`]),
+    ...(notRead
+      ? [
+          `Jig has not read the pull request since ${minute(notRead.sinceMs)}.`,
+          `The next try is due ${notRead.nextAtMs === null ? "soon" : `after ${minute(notRead.nextAtMs)}`}.`,
+        ]
+      : []),
+  ].join(" ");
 }
 
 function rowReason(

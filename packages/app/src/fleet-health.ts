@@ -637,6 +637,7 @@ export class FleetHealth {
         ? healthFacts(shown, hosts, {
             ...scope,
             live: phase === "live",
+            rows: view.rows.values(),
             known: authority?.capabilities.includes("health.read") ?? false,
           })
         : [],

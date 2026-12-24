@@ -20,6 +20,9 @@ interface ReadinessAttempt {
   /** When the last full readiness request actually left the Hub, or null when
    * none is known to have been sent. */
   readonly asked: number | null;
+  /** When the next full read is due after one that brought no answer, or null
+   * when nothing holds it. Absent when the last full read was answered. */
+  readonly next?: number | null;
 }
 
 const isPull = (target: string) => target.startsWith('["pull",');
@@ -45,7 +48,8 @@ function sameAttempt(
     prior?.watermark === next.watermark &&
     prior.headSha === next.headSha &&
     prior.since === next.since &&
-    prior.asked === next.asked
+    prior.asked === next.asked &&
+    prior.next === next.next
   );
 }
 
@@ -59,6 +63,8 @@ export function noteReadinessAttempt(
     readonly atMs: number;
     readonly askedAtMs: number | null;
     readonly failed: boolean;
+    /** Only for a read that brought no answer. */
+    readonly nextAtMs?: number | null;
   },
 ): boolean {
   if (!isPull(target)) return false;
@@ -86,7 +92,15 @@ export function noteReadinessAttempt(
     change.askedAtMs === null
       ? (prior?.asked ?? null)
       : Math.max(change.askedAtMs, prior?.asked ?? 0);
-  const body = { watermark, headSha, since, asked };
+  // The hold of an older request says nothing about the newest one.
+  const next = overtaken ? prior?.next : change.nextAtMs;
+  const body = {
+    watermark,
+    headSha,
+    since,
+    asked,
+    ...(next === undefined ? {} : { next }),
+  };
   if (sameAttempt(prior, body)) return false;
   appendEvent(tx, {
     partition,
@@ -113,18 +127,17 @@ export function failedReadinessSince(
     : undefined;
 }
 
-/** How long full reads have been unsuccessful, and the last request actually
- * sent, once the wait has reached ten minutes. */
+/** How long full reads have been unsuccessful, the last request actually sent
+ * and when an unread pull is tried again, once the wait has reached ten
+ * minutes. */
 export function unansweredReadiness(
   db: Queries,
   { partition, target }: SourceTarget,
   nowMs: number,
-): { readonly since: number; readonly asked: number | null } | undefined {
+): Pick<ReadinessAttempt, "since" | "asked" | "next"> | undefined {
   const attempt = latestReadinessAttempt(db, { partition, target })?.attempt;
   if (!attempt || attempt.since <= 0) return undefined;
-  return nowMs - attempt.since >= READINESS_UNANSWERED_MS
-    ? { since: attempt.since, asked: attempt.asked }
-    : undefined;
+  return nowMs - attempt.since >= READINESS_UNANSWERED_MS ? attempt : undefined;
 }
 
 /** Each open pull with the newest event of one family, as `i` and `e`. It goes

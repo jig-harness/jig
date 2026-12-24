@@ -5,7 +5,11 @@ import type {
   ViewerBatchReply,
   ViewerSnapshotReply,
 } from "../../packages/protocol/src/contract/entry.ts";
-import { sourceItemOf } from "../../packages/hub/src/storage/index.ts";
+import type { PullReadinessFacts } from "../../packages/hub/src/core/pull-readiness.ts";
+import {
+  type CoverageGapReason,
+  sourceItemOf,
+} from "../../packages/hub/src/storage/index.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import {
   askChanges,
@@ -88,11 +92,19 @@ test.each(["checks", "reviewer", "review-witness", "evidence"] as const)(
       });
     };
     const available = () => hub.hub.roundsToOffer(FORGE, WIDGETS.repositoryId);
+    /** The Hub reads the pull request about once a minute while it waits. */
+    const readFor = async (minutes: number) => {
+      for (let minute = 0; minute < minutes; minute++) {
+        scratch.advance(MINUTE);
+        await read(HEAD_A);
+      }
+    };
     await read(HEAD_A);
     await takeOver(hub, 7);
     expect(available()).toEqual([]);
 
-    scratch.advance(59 * MINUTE);
+    await readFor(58);
+    scratch.advance(MINUTE);
     await read(HEAD_A, "incomplete");
     scratch.advance(MINUTE - 1);
     await read(HEAD_A);
@@ -132,8 +144,7 @@ test.each(["checks", "reviewer", "review-witness", "evidence"] as const)(
     expect(available()).toEqual([PULL]);
 
     await read(HEAD_A);
-    scratch.advance(60 * MINUTE);
-    await read(HEAD_A);
+    await readFor(60);
     const waitingAgain = await snapshot(hub, { views: ["inbox"] });
     expect(waitingAgain.inbox).toEqual([
       expect.objectContaining({
@@ -150,53 +161,172 @@ test.each(["checks", "reviewer", "review-witness", "evidence"] as const)(
   },
 );
 
-test("an unanswered readiness fetch only ages the head it asked about", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openWork(scratch);
+/** A pull request that Jig looks after, and the reads of it that fail. */
+async function openPull(
+  scratch: ReturnType<typeof enrollmentScratch>,
+  waiting: Partial<PullReadinessFacts> = {},
+) {
+  const hub = await openWork(scratch);
   await hub.admin.allowViewer({ ...terms, ...mine });
-  const ready = readyPullFacts();
-  await keepPull(hub, scratch.clock.now(), undefined, {
-    ...ready,
-    readiness: { ...ready.readiness, earlierLine: {} },
-  });
+  const { facts, readiness } = readyPullFacts({ unresolvedThreadCount: 1 });
+  const read = (more: Partial<PullReadinessFacts> = waiting) =>
+    keepPull(hub, scratch.clock.now(), undefined, {
+      facts,
+      readiness: {
+        ...readiness,
+        earlierLine: {},
+        points: [{ id: "thread-1", revision: 1 }],
+        ...more,
+      },
+    });
+  await read();
   await takeOver(hub, 7);
   const ref = sourceItemOf(PULL);
   assert(ref);
-  const failRead = () =>
-    hub.hub.recordReadinessAttempt({
-      ...hub.hub.captureSourceTarget({
-        partition: ref.partition,
-        target: ref.item,
-      }),
-      atMs: scratch.clock.now(),
-      sent: false,
-    });
+  const target = { partition: ref.partition, target: ref.item };
+  return {
+    hub,
+    read,
+    /** The background poll found the hour's request share spent. */
+    async refuse(holdUntilAtMs = scratch.clock.now() + 60 * MINUTE) {
+      const captured = hub.hub.captureSourceTarget(target);
+      expect(
+        await hub.hub.recordReadinessAttempt({
+          ...captured,
+          atMs: scratch.clock.now(),
+          sent: false,
+          holdUntilAtMs,
+        }),
+      ).toMatchObject({ ok: true });
+      return holdUntilAtMs;
+    },
+    async fail(reason: CoverageGapReason, holdUntilAtMs: number | null = null) {
+      expect(
+        await hub.hub.recordCoverageGap({
+          ...target,
+          reason,
+          holdUntilAtMs,
+          observedAtMs: scratch.clock.now(),
+        }),
+      ).toMatchObject({ ok: true, changed: true });
+    },
+    inbox: async () => (await snapshot(hub, { views: ["inbox"] })).inbox,
+    reason: async () =>
+      (await snapshot(hub, { views: ["work"] })).rows.find(
+        ({ workId }) => workId === PULL,
+      )?.reason,
+    decision: () =>
+      hub.hub.workItem(PULL, [WIDGETS.repositoryId])?.repair?.decision,
+  };
+}
 
+const PENDING: Partial<PullReadinessFacts> = {
+  policy: { ...OPEN_POLICY, requiredChecks: ["gates"] },
+};
+const UNDECIDED: Partial<PullReadinessFacts> = { mergeable: "UNKNOWN" };
+const FINISHED: Partial<PullReadinessFacts> = { policy: OPEN_POLICY };
+const minuteOf = (atMs: number) =>
+  `${new Date(atMs).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+test.each(["quota-wait", "budget-exhausted", "server-fault"] as const)(
+  "hours of reads that fail with %s hand no round to a person",
+  async (reason) => {
+    using scratch = enrollmentScratch();
+    const on = await openPull(scratch, PENDING);
+    await using hub = on.hub;
+    for (let hour = 0; hour < 3; hour++) {
+      scratch.advance(MINUTE);
+      if (reason === "budget-exhausted") await on.refuse();
+      else await on.fail(reason);
+      scratch.advance(59 * MINUTE);
+      expect(await on.inbox()).toEqual([]);
+    }
+    await hub.restart();
+    expect(await on.inbox()).toEqual([]);
+    await hub.restart(0, "restore");
+    expect(on.decision()).toEqual({ kind: "wait", reason: "evidence" });
+    await on.read(FINISHED);
+    expect(on.decision()).toMatchObject({ kind: "round" });
+  },
+);
+
+test("a Hub that stood still for hours hands no round to a person when it starts", async () => {
+  using scratch = enrollmentScratch();
+  const on = await openPull(scratch, PENDING);
+  await using hub = on.hub;
+  scratch.advance(3 * 60 * MINUTE);
+  await hub.restart();
+  expect(await on.inbox()).toEqual([]);
+});
+
+test("the first full read after an outage reports checks that never ended", async () => {
+  using scratch = enrollmentScratch();
+  const on = await openPull(scratch, PENDING);
+  await using _hub = on.hub;
+  await on.refuse();
+  scratch.advance(3 * 60 * MINUTE);
+  expect(await on.inbox()).toEqual([]);
+  // The same run is still pending, so it did take longer than the hour.
+  await on.read();
+  const card = (await on.inbox())[0];
+  assert(card);
+  expect(card.summary).toContain("checks");
+  // The card stays the same one while later reads fail or find no change.
+  await on.refuse();
+  scratch.advance(3 * 60 * MINUTE);
+  expect(await on.inbox()).toEqual([card]);
+  await on.read();
+  expect(await on.inbox()).toEqual([card]);
+});
+
+test("time without a read does not count toward an answer GitHub works out on demand", async () => {
+  using scratch = enrollmentScratch();
+  const on = await openPull(scratch, UNDECIDED);
+  await using _hub = on.hub;
+  const readFor = async (minutes: number) => {
+    for (let minute = 0; minute < minutes; minute++) {
+      scratch.advance(MINUTE);
+      await on.read();
+    }
+  };
+  await readFor(20);
+  await on.refuse();
+  scratch.advance(3 * 60 * MINUTE);
+  await on.read();
+  expect(await on.inbox()).toEqual([]);
+  // The last read before the outage counted for as long as it was fresh.
+  await readFor(37);
+  expect(await on.inbox()).toEqual([]);
+  await readFor(1);
+  const card = (await on.inbox())[0];
+  assert(card);
+  expect(card.summary).toContain("evidence");
+  // A gap after the hour does not start another card.
+  scratch.advance(3 * 60 * MINUTE);
+  await on.read();
+  expect(await on.inbox()).toEqual([card]);
+});
+
+test("Work says since when a pull request is not read and when the next try is due", async () => {
+  using scratch = enrollmentScratch();
+  const on = await openPull(scratch, PENDING);
+  await using hub = on.hub;
+  const since = minuteOf(scratch.clock.now());
   scratch.advance(MINUTE);
-  await keepPull(hub, scratch.clock.now(), undefined, {
-    facts: { ...ready.facts, headSha: "d".repeat(40) },
-  });
-  await failRead();
-  scratch.advance(59 * MINUTE);
-  const before = await snapshot(hub, { views: ["inbox"] });
-  expect(before.inbox).toEqual([]);
-  await failRead();
-  scratch.advance(MINUTE);
-  const expired = await changes(hub, before.cursor);
-  expect(expired.inboxUpdates).toEqual([
-    expect.objectContaining({
-      workId: PULL,
-      summary: expect.stringContaining("evidence"),
-    }),
-  ]);
-  const inboxId = expired.inboxUpdates?.[0]?.inboxId;
-  assert(expired.cursor && inboxId);
-  const thirdHead = { ...ready.facts, headSha: "e".repeat(40) };
-  await keepPull(hub, scratch.clock.now(), undefined, { facts: thirdHead });
-  await failRead();
-  const moved = await changes(hub, expired.cursor);
-  expect(moved.inboxRemovals).toEqual([inboxId]);
-  expect(hub.hub.roundsToOffer(FORGE, WIDGETS.repositoryId)).toEqual([]);
+  const next = minuteOf(await on.refuse());
+  scratch.advance(10 * MINUTE);
+  const unread = `Jig has not read the pull request since ${since}. The next try is due after ${next}.`;
+  expect(await on.reason()).toContain(unread);
+  await hub.restart();
+  expect(await on.reason()).toContain(unread);
+  // A later hold moves the next try and nothing else.
+  scratch.advance(55 * MINUTE);
+  const later = minuteOf(await on.refuse());
+  expect(await on.reason()).toContain(
+    `since ${since}. The next try is due after ${later}.`,
+  );
+  await on.read();
+  expect(await on.reason()).not.toContain("has not read");
 });
 
 test("a missing witness does not age a reviewer wait while a review point is actionable", async () => {
@@ -230,44 +360,8 @@ test("a missing witness does not age a reviewer wait while a review point is act
   scratch.advance(MINUTE);
   const stillWaiting = await snapshot(hub, { views: ["inbox"] });
   expect(stillWaiting.inbox).toEqual([]);
+  // Without another read nothing shows that the evidence is late.
   scratch.advance(59 * MINUTE);
-  const expired = await changes(hub, stillWaiting.cursor);
-  expect(expired.inboxUpdates).toEqual([
-    expect.objectContaining({
-      workId: PULL,
-      summary: expect.stringContaining("evidence"),
-    }),
-  ]);
-});
-
-test("Work keeps the source retry time when a repair wait expires", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openWork(scratch);
-  await hub.admin.allowViewer({ ...terms, ...mine });
-  const ready = readyPullFacts();
-  await keepPull(hub, scratch.clock.now(), undefined, {
-    ...ready,
-    readiness: { ...ready.readiness, earlierLine: {} },
-  });
-  await takeOver(hub, 7);
-  const ref = sourceItemOf(PULL);
-  assert(ref);
-  const observedAtMs = scratch.clock.now() + MINUTE;
-  scratch.advance(MINUTE);
-  const holdUntilAtMs = observedAtMs + 61 * MINUTE;
-  expect(
-    await hub.hub.recordCoverageGap({
-      partition: ref.partition,
-      target: ref.item,
-      reason: "incomplete-read",
-      holdUntilAtMs,
-      observedAtMs,
-    }),
-  ).toMatchObject({ ok: true, changed: true });
-  scratch.advance(60 * MINUTE);
-  const snap = await snapshot(hub, { views: ["work"] });
-  const reason = snap.rows.find(({ workId }) => workId === PULL)?.reason;
-  const next = Temporal.Instant.fromEpochMilliseconds(holdUntilAtMs).toString();
-  expect(reason).toMatch(/^Jig did not get enough evidence in time/);
-  expect(reason).toContain(`Jig tries again after ${next}.`);
+  const later = await changes(hub, stillWaiting.cursor);
+  expect(later.inboxUpdates ?? []).toEqual([]);
 });

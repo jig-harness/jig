@@ -410,6 +410,12 @@ export function pullJudgment(
       readonly checkedAtMs?: number;
       readonly unansweredAtMs?: number;
       readonly unansweredSinceMs?: number;
+      /** Since when the Hub has not read the pull at all, and when the next
+       * try is due, or null when nothing holds it. */
+      readonly notRead?: {
+        readonly sinceMs: number;
+        readonly nextAtMs: number | null;
+      };
     })
   | undefined {
   if (
@@ -431,6 +437,14 @@ export function pullJudgment(
       ...(unanswered.asked === null
         ? {}
         : { unansweredAtMs: unanswered.asked }),
+      ...(unanswered.next === undefined
+        ? {}
+        : {
+            notRead: {
+              sinceMs: lastReadAtMs(db, item) || unanswered.since,
+              nextAtMs: unanswered.next,
+            },
+          }),
     };
   if (publisherBasePending(db, item.partition, item.approval?.baseRef))
     return { reasons: ["evidence"], checks: null };

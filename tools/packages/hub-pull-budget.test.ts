@@ -527,20 +527,27 @@ async function expectSkippedReadiness(
       throw new Error(cause);
     },
   });
-  expect(
-    await lister.list(REPOSITORY.repositoryId, new AbortController().signal),
-  ).toMatchObject({ read: 0, short: true });
+  const listed = await lister.list(
+    REPOSITORY.repositoryId,
+    new AbortController().signal,
+  );
+  expect(listed).toMatchObject({ read: 0, short: true });
+  // Each skipped pull keeps when the poll goes on.
+  const next = listed.holdUntilAtMs;
+  expect(next).toBe(reason === "breaker-open" ? at + 900_000 : null);
   expect(counts().requests).toBe(0);
   const attempts = db.query(
-    "SELECT json_extract(body, '$.since') AS since, json_extract(body, '$.asked') AS asked FROM event_record WHERE p=? AND family='readiness-attempt' AND entity=?",
+    "SELECT json_extract(body, '$.since') AS since, json_extract(body, '$.asked') AS asked, json_extract(body, '$.next') AS next FROM event_record WHERE p=? AND family='readiness-attempt' AND entity=?",
   );
   expect(attempts.get(PULL.partition, beyondBatch.target)).toEqual({
     since: at,
     asked: null,
+    next,
   });
   expect(attempts.get(PULL.partition, beyondPassLimit.target)).toEqual({
     since: at,
     asked: null,
+    next,
   });
   expect(attempts.get(PULL.partition, moved)).toBeNull();
   // The skipped pulls are kept as one decision, after the batch's own.

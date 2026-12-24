@@ -103,24 +103,54 @@ export function roundWaitOfRead(
   );
   if (!reason) return undefined;
   const prior = latestEvent(db, ref.partition, PULL_READINESS, ref.item)?.body;
-  const wait =
-    prior?.headSha === pull.headSha
-      ? (prior.roundWait as Wait | undefined)
-      : undefined;
+  const known = waitOn(prior, pull.headSha);
   // An incomplete page of checks or comments cannot prove the known wait
-  // ended. Keep its start until a sufficient read shows a change.
-  if (reason === "evidence" && wait) return wait;
+  // ended. Keep it until a sufficient read shows a change.
+  if (reason === "evidence" && known)
+    return { ...known.wait, since: sinceWhileRead(known, pull.observedAtMs) };
   const evidence = evidenceOf(pull, facts, complete);
-  const continues = wait?.reason === reason && wait.evidence === evidence;
+  const continues =
+    known?.wait.reason === reason && known.wait.evidence === evidence;
   return {
     reason,
     evidence,
-    since: continues ? wait.since : pull.observedAtMs,
+    since: continues ? known.wait.since : pull.observedAtMs,
   };
 }
 
+interface KnownWait {
+  readonly wait: Wait;
+  /** Until when the read that showed the wait speaks for the pull. */
+  readonly freshUntilMs: number;
+}
+
+/** The wait that a stored read of this head shows. */
+function waitOn(
+  read: Readonly<Record<string, unknown>> | undefined,
+  headSha: string,
+): KnownWait | undefined {
+  const wait = read?.roundWait as Wait | undefined;
+  return wait && read?.headSha === headSha
+    ? { wait, freshUntilMs: Number(read.expiresAtMs) }
+    : undefined;
+}
+
+/** Whether the wait lasted its hour while the Hub still read the pull. Time
+ * after the last read went stale says nothing about the pull. */
+const lastedWhileRead = ({ wait, freshUntilMs }: KnownWait) =>
+  wait.since + WAIT_MS <= freshUntilMs;
+
+/** Move the start of a wait past the time without a fresh read. The forge
+ * works some answers out only when asked, so such a wait did not go on then.
+ * One that already reached a person keeps its start, and so its notice. */
+const sinceWhileRead = (known: KnownWait, readAtMs: number) =>
+  lastedWhileRead(known)
+    ? known.wait.since
+    : known.wait.since + Math.max(0, readAtMs - known.freshUntilMs);
+
 /** Use the latest read of this head. A brief gap between reads keeps a known
- * wait in view, and a failed fetch with no read of this head has its own clock. */
+ * wait in view. A wait that no read confirmed for its hour stays with the Hub:
+ * a person cannot make up for a read the Hub itself owes. */
 export function roundWaitHandoff(
   db: Queries,
   ref: SourceItemRef,
@@ -133,20 +163,15 @@ export function roundWaitHandoff(
   if (reason !== "checks" && reason !== "reviewer" && reason !== "evidence")
     return { decision };
   const read = latestEvent(db, ref.partition, PULL_READINESS, ref.item)?.body;
-  const wait =
-    read?.headSha === headSha
-      ? (read.roundWait as Wait | undefined)
-      : undefined;
-  if (wait && (reason === "evidence" || wait.reason === reason))
+  const known = waitOn(read, headSha);
+  if (known && (reason === "evidence" || known.wait.reason === reason))
     return {
-      decision: handoff(decision, wait.reason, wait.since, nowMs),
-      since: wait.since,
+      decision: handoff(decision, known, nowMs),
+      since: known.wait.since,
     };
   const since =
     reason === "evidence" ? failedReadinessSince(db, ref, headSha) : undefined;
-  return since === undefined
-    ? { decision }
-    : { decision: handoff(decision, reason, since, nowMs), since };
+  return since === undefined ? { decision } : { decision, since };
 }
 
 export const observedPlaceWait = (db: Queries, ref: SourceItemRef) =>
@@ -181,12 +206,12 @@ export function recordPlaceWait(
 
 function handoff(
   decision: RoundDecision,
-  waitingFor: RepairReadWait,
-  since: number,
+  known: KnownWait,
   nowMs: number,
 ): RoundDecision {
+  const { reason: waitingFor, since } = known.wait;
   const deadlineAtMs = since + WAIT_MS;
-  return nowMs >= deadlineAtMs
+  return nowMs >= deadlineAtMs && lastedWhileRead(known)
     ? { kind: "person", reason: "wait-expired", waitingFor, deadlineAtMs }
     : decision;
 }
