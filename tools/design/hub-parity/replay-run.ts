@@ -380,9 +380,7 @@ export async function replayRelease(
   const kept = options.missing
     ? provenRuns(parityDir, captured, listed, options.warm)
     : [];
-  const areas = listed.filter(
-    (area) => !kept.some((run) => run.area === area),
-  );
+  const areas = listed.filter((area) => !kept.some((run) => run.area === area));
   const cache = outsideDir(repo, "jig-hub-replay-cache-");
   let root: string | null = null;
   try {
