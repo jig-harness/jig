@@ -26,6 +26,7 @@ import { declinedHosts } from "./offer-declines.ts";
 import { claimable, type PendingOffer } from "./offers.ts";
 import { opensPull } from "./publication.ts";
 import { hostGrantMatches, hostPartition, parseStoredJson } from "./records.ts";
+import { repoProviderPolicy } from "./repo-provider-policy.ts";
 import { RELEASED_BEFORE_START } from "./unstarted.ts";
 
 export interface HostLoad {
@@ -68,6 +69,7 @@ export const recentHostFeed = (askedAtMs: number | undefined, nowMs: number) =>
 export type RepairServing = (
   db: Queries,
   repo: string,
+  stage: HostStage | undefined,
   nowMs: number,
 ) => boolean;
 
@@ -90,18 +92,44 @@ export type RepairContact = Pick<
  * the capability to carry it on. A temporarily full host can still serve it. */
 export function repairPresence(contact: RepairContact): RepairPresence {
   return {
-    serves: (db, repo, nowMs) =>
-      readEnrollments(db).some(
-        ({ role, status, scope, hostId, boot, grantRevision }) =>
-          role === "dispatcher" &&
-          status === "active" &&
-          scope.repositories.includes(repo.toLowerCase()) &&
-          recentHostFeed(contact.feedAskedAt(hostId), nowMs) &&
-          contact.takesOverPulls(hostId, grantRevision) &&
-          hostGrantMatches(db, "work", { hostId, boot, grantRevision, nowMs }),
-      ),
+    serves: (db, repo, stage, nowMs) => {
+      const allowed = repoProviderPolicy(db, repo);
+      return readEnrollments(db).some(
+        (host) =>
+          host.role === "dispatcher" &&
+          host.status === "active" &&
+          host.scope.repositories.includes(repo.toLowerCase()) &&
+          recentHostFeed(contact.feedAskedAt(host.hostId), nowMs) &&
+          contact.takesOverPulls(host.hostId, host.grantRevision) &&
+          hostGrantMatches(db, "work", {
+            hostId: host.hostId,
+            boot: host.boot,
+            grantRevision: host.grantRevision,
+            nowMs,
+          }) &&
+          (stage === undefined ||
+            allowed === null ||
+            runsStage(db, host, repo, stage, allowed)),
+      );
+    },
     changedHosts: contact.repairHostsChanged,
   };
+}
+
+/** Whether the host's last status names a runner the policy allows for the
+ * repository and stage. A full host still serves the round; only its routes
+ * decide whether the scheduler can ever offer it. */
+function runsStage(
+  db: Queries,
+  host: Host,
+  repo: string,
+  stage: HostStage,
+  allowed: readonly string[],
+): boolean {
+  const route = latestStatus(db, host)?.payload.runnerProviderRoutes?.find(
+    (candidate) => candidate.repo.toLowerCase() === repo.toLowerCase(),
+  );
+  return route?.[stage].some((provider) => allowed.includes(provider)) ?? false;
 }
 
 /** The newest status of the host's present process. */

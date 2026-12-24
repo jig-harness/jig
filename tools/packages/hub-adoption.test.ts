@@ -14,8 +14,11 @@ import {
 import { REPAIR_READ_BOUND_MS } from "../../packages/hub/src/drives/round.ts";
 import { RefusedCommand } from "../../packages/hub/src/program/administration-input.ts";
 import { createTakeOver } from "../../packages/hub/src/program/take-over.ts";
-import { repoPartition } from "../../packages/hub/src/storage/index.ts";
-import { openHost, request } from "./hub-enrollment-fixture.ts";
+import {
+  type RecoveredHubStorage,
+  repoPartition,
+} from "../../packages/hub/src/storage/index.ts";
+import { openHost, request, signedBy } from "./hub-enrollment-fixture.ts";
 import {
   BASE,
   FOREIGN_REPO_ID,
@@ -24,6 +27,7 @@ import {
   REPO_ID,
 } from "./hub-intake-fixture.ts";
 import {
+  baseAnswer,
   list,
   person,
   PULL,
@@ -108,6 +112,128 @@ async function openAdoption(
     isTaken: () => on.store().isTakenOver(PULL_WORK),
   });
 }
+
+let statusSeq = 0;
+
+/** Let the host say which providers its runners reach for each stage. */
+async function reportRoutes(
+  on: Awaited<ReturnType<typeof openAdoption>>,
+  routes: readonly {
+    repo: string;
+    pickup: readonly string[];
+    repair: readonly string[];
+    review: readonly string[];
+    followup: readonly string[];
+  }[],
+  slots = 3,
+) {
+  statusSeq += 1;
+  const reply = await signedBy(
+    on.hostState.state.current(),
+    on.hub.pin,
+    on.scratch.clock,
+    "/v1/status",
+    {
+      kind: "host.status",
+      v: 1,
+      id: `status-${statusSeq}`,
+      payload: {
+        hostSampleSeq: statusSeq,
+        sampledAtMs: on.scratch.clock.now(),
+        availableSlots: slots,
+        activeAttempts: 0,
+        degraded: slots === 0,
+        accountWalls: [],
+        ...(slots === 0 ? { usableSlots: 0 } : {}),
+        runnerProviderRoutes: routes,
+      },
+    },
+  )();
+  expect(reply).toMatchObject({ status: 200, kind: "host.status.recorded" });
+}
+
+/** Read the managed base with this provider allow list. */
+async function allowProviders(
+  on: Awaited<ReturnType<typeof openAdoption>>,
+  providers: readonly string[],
+) {
+  on.reads.answer("JigBase", () =>
+    baseAnswer(
+      undefined,
+      {
+        isTruncated: false,
+        text: `dispatch: {allowed_providers: [${providers.join(", ")}]}`,
+      },
+      { target: { oid: "a".repeat(40) } },
+    ),
+  );
+  await on.reads.github.base(REPOSITORY, never);
+}
+
+const routesFor = (repair: readonly string[]) => [
+  {
+    repo: REPO,
+    pickup: ["openai"],
+    repair: [...repair],
+    review: ["anthropic"],
+    followup: [],
+  },
+];
+
+test("a due round holds no place when no serving host has an allowed provider", async () => {
+  await using on = await openAdoption();
+  const store: RecoveredHubStorage = on.store();
+  const places = () => store.pullsHoldingPlaces(FORGE, String(REPO_ID));
+  const workPlace = () =>
+    store.readViewer(
+      on.scratch.clock.now,
+      async (view: unknown) =>
+        (
+          view as {
+            workItem: (
+              workId: string,
+              repositoryIds: readonly string[],
+            ) => { repair?: { place?: string } } | undefined;
+          }
+        ).workItem(PULL_WORK, REPOSITORY_IDS)?.repair?.place,
+    );
+  await reportRoutes(on, routesFor(["anthropic"]));
+  await allowProviders(on, ["openai"]);
+  await on.sees({ check: "FAILURE", more: BOT });
+  expect(store.roundStage(PULL_WORK)).toBe("repair");
+  expect(places()).toEqual([]);
+  expect(await workPlace()).toBeUndefined();
+});
+
+test("a compatible route returns the place, and a full host keeps it", async () => {
+  await using on = await openAdoption();
+  const store: RecoveredHubStorage = on.store();
+  const places = () => store.pullsHoldingPlaces(FORGE, String(REPO_ID));
+  const workPlace = () =>
+    store.readViewer(
+      on.scratch.clock.now,
+      async (view: unknown) =>
+        (
+          view as {
+            workItem: (
+              workId: string,
+              repositoryIds: readonly string[],
+            ) => { repair?: { place?: string } } | undefined;
+          }
+        ).workItem(PULL_WORK, REPOSITORY_IDS)?.repair?.place,
+    );
+  await reportRoutes(on, routesFor(["anthropic"]));
+  await allowProviders(on, ["openai"]);
+  await on.sees({ check: "FAILURE", more: BOT });
+  expect(places()).toEqual([]);
+  await reportRoutes(on, routesFor(["openai"]));
+  expect(places()).toEqual([{ workId: PULL_WORK, place: "round" }]);
+  expect(await workPlace()).toBe("round");
+  // A full host can still be offered the round when a slot frees up.
+  await reportRoutes(on, routesFor(["openai"]), 0);
+  expect(places()).toEqual([{ workId: PULL_WORK, place: "round" }]);
+  expect(await workPlace()).toBe("round");
+});
 
 test("a bot's healthy pull request waits for a person, and a red one gets rounds and one follow-up", async () => {
   await using on = await openAdoption();

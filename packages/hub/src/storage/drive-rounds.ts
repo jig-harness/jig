@@ -25,6 +25,7 @@ import {
 import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
+import { stageOfRound } from "./host-stages.ts";
 import type { RepairServing } from "./host-load.ts";
 import { holdsWork } from "./lapse.ts";
 import {
@@ -465,7 +466,9 @@ function placeOfRound(
   const active = repairPlace(facts, decision, 0, nowMs, false);
   if (active) return active;
   if (decision.kind !== "round" && decision.kind !== "wait") return undefined;
-  if (!served(db, facts.pull.repo, nowMs)) return undefined;
+  const stage =
+    decision.kind === "round" ? stageOfRound(decision.round.task) : undefined;
+  if (!served(db, facts.pull.repo, stage, nowMs)) return undefined;
   if (decision.kind === "round") return "round";
   if (lastReadMs <= nowMs - REPAIR_READ_BOUND_MS) return undefined;
   const prior = since === undefined ? observedPlaceWait(db, ref) : undefined;

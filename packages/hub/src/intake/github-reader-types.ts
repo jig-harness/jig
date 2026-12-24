@@ -53,7 +53,8 @@ export interface GithubReaderOptions extends GovernedSource {
   readonly isTakenOver?: (workId: string) => boolean;
   /** Whether a delivery said that this target's pickup or hold label changed. */
   readonly relabelled?: (target: SourceTarget) => boolean;
-  /** A pull request that carries the mark of a Hub, this one or another. */
+  /** What a read of a repository's managed base records: its reviewer policy
+   * and its dispatch provider policy. */
   readonly onManagedReviewer?: (
     repositoryId: string,
     base: ManagedBase,

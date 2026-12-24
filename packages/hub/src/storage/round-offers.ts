@@ -17,6 +17,7 @@ import {
   roundState,
   type RunningRound,
 } from "./drive-rounds.ts";
+import { stageOfRound } from "./host-stages.ts";
 import { announce } from "./offers.ts";
 import { takeoverOf } from "./pull-takeover.ts";
 import {
@@ -111,7 +112,7 @@ export function roundOfferOperations(
           safeInteger(now(), "Hub clock"),
         )?.decision;
         if (decision?.kind !== "round") return undefined;
-        return decision.round.task === "review.respond" ? "review" : "repair";
+        return stageOfRound(decision.round.task);
       });
     },
 

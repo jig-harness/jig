@@ -117,6 +117,7 @@ import { ownerPrioritiesOperations } from "./owner-priorities.ts";
 import { pickupOperations } from "./pickups.ts";
 import { priorityFactOperations } from "./priority-facts.ts";
 import { repoHoldLabelOperations } from "./repo-hold-labels.ts";
+import { repoProviderPolicyOperations } from "./repo-provider-policy.ts";
 import { operatorOperations } from "./operator-resolution.ts";
 import { questionOperations } from "./questions.ts";
 import { publicationDecisionOperations } from "./publication-decisions.ts";
@@ -931,6 +932,7 @@ export async function recoverHubStorage(
         Object.assign(
           hosts,
           repoHoldLabelOperations(writer.mutate, read),
+          repoProviderPolicyOperations(writer.mutate, read),
           Object.assign(
             Object.assign(
               publicationDecisionOperations(writer.mutate, read, now),

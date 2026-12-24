@@ -682,11 +682,20 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
           storage.isTakenOver(workId) || isByListedAuthor(workId),
         relabelled: (target) => (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
         onManagedReviewer: async (id, base, observedAtMs) => {
-          const configured = github.repositories.find(
+          const repository = github.repositories.find(
             ({ repositoryId }) => repositoryId === id,
-          )?.baseBranch;
-          if (configured !== undefined && configured !== base.baseBranch)
+          );
+          if (
+            repository?.baseBranch !== undefined &&
+            repository.baseBranch !== base.baseBranch
+          )
             return;
+          if (repository)
+            await storage.recordRepoProviderPolicy(
+              `${repository.owner}/${repository.name}`.toLowerCase(),
+              base.allowedProviders ?? null,
+              observedAtMs,
+            );
           if (base.reviewerPolicy !== undefined)
             await storage.recordReviewerBase(
               GITHUB_FORGE,
