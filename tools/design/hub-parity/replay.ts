@@ -255,6 +255,33 @@ function listProblems(
   );
 }
 
+/**
+ * Every workflow a captured release installs that the tree no longer does and
+ * that is on no deletion list: its checks left with its code, and nothing asks
+ * for their replay.
+ */
+export function unlistedDeletions(
+  parityDir: string,
+  workflows: ListedWorkflow[],
+  tree: readonly string[],
+): string[] {
+  const deletions = readDeletions(parityDir);
+  if (typeof deletions === "string") return [];
+  const installed = capturedWorkflows(parityDir);
+  return workflows
+    .filter(
+      ({ id, retirement }) =>
+        retirement === undefined &&
+        installed.has(id) &&
+        !tree.includes(id) &&
+        owner(deletions, id) === null,
+    )
+    .map(
+      ({ id }) =>
+        `${id}: a captured release installs it and this tree does not, but ${DELETIONS_FILE} lists no deletion of it`,
+    );
+}
+
 /** The last captured release's replay record, or the reason it cannot be used. */
 function lastReplay(
   parityDir: string,
