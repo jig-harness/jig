@@ -515,7 +515,7 @@ grow. The added time is calculated for a round trip of 0.5 ms:
 
 - The first page with 1,000 open pull requests takes less than 1 s with the
   database 0.5 ms away. The Hub reads a hundred items together, on both
-  engines. Item by item, the same page took 55,711 statements, or 28 s. The
+  engines. Item by item, the same page took 57,509 statements, or 29 s. The
   whole time is still to be measured on PostgreSQL.
 - No single request keeps the Hub waiting for the database longer than the
   deadline, however many statements it sends.

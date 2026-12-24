@@ -446,7 +446,8 @@ test("items read together are the items read one by one", async () => {
   const meet = (what: string, found: unknown) => {
     if (found) met.set(what, (met.get(what) ?? 0) + 1);
   };
-  for (const seed of [1, 22, 333, 4_444]) {
+  // 888 draws a repair round that the changes since the last read decide.
+  for (const seed of [1, 22, 333, 888, 4_444]) {
     using scratch = enrollmentScratch();
     await using hub = await openWork(scratch);
     const all = seedRecords(hub, seed);
