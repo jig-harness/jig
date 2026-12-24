@@ -443,6 +443,39 @@ describe.skipIf(
       ).toContain("main.js's worker starts a worker of its own");
   });
 
+  test("a worker's program makes no code out of text", () => {
+    const problems = (program: string) =>
+      hubProblems(
+        `${THREADS}new Worker(${JSON.stringify(program)}, { eval: true });\n`,
+      );
+    expect(
+      problems(
+        "class A { constructor(list) { this.first = list[0]; } }\nnew A([1]);",
+      ),
+    ).toBe("");
+    for (const program of [
+      "eval('Bun.fetch(\"http://x\")')",
+      "(0, eval)('1')",
+      "const run = eval; run('1')",
+      "new Function('1')()",
+      "Function('1')()",
+      "globalThis.eval('1')",
+      "globalThis['Function']('1')",
+      "(() => {}).constructor('1')()",
+      "(() => {})['constructor']('1')()",
+      "(() => {})[`constructor`]('1')()",
+      "const name = 'constr' + 'uctor'; (() => {})[name]('1')()",
+      "const { constructor: Make } = () => {}; Make('1')()",
+      "const { ['constr' + 'uctor']: Make } = () => {}; Make('1')()",
+      "Reflect.get(() => {}, 'constructor')('1')()",
+    ])
+      expect({ program, found: problems(program) }).toEqual({
+        program,
+        found: expect.stringContaining("main.js's worker makes code of text"),
+      });
+    expect(problems("import('data:text/javascript,1')")).not.toBe("");
+  });
+
   test("a comment or string holding a require-like example passes", () => {
     expect(
       artifactProblems(

@@ -34,7 +34,7 @@ import {
   propertyName,
   walkAst,
 } from "./artifact-tree.ts";
-import { nestedWorkerProblems, workerPrograms } from "./artifact-workers.ts";
+import { workerProgramProblems, workerPrograms } from "./artifact-workers.ts";
 import { exitProblem } from "./exit-status.ts";
 
 /** What an artifact holds: the program and its manifest. */
@@ -718,7 +718,7 @@ function fileProblems(
   for (const program of workers.programs) {
     const name = `${file}'s worker`;
     check(name, program);
-    problems.push(...nestedWorkerProblems(name, program));
+    problems.push(...workerProgramProblems(name, program));
   }
   return problems;
 }

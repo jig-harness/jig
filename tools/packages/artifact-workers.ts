@@ -41,15 +41,52 @@ export function workerPrograms(
   return { programs, problems: unreadable ? [startMessage(file)] : [] };
 }
 
-/** What is wrong with the workers that a worker's own program starts: one level
- * is all that the check reads, so there may be none. */
-export function nestedWorkerProblems(file: string, text: string): string[] {
-  const { programs, problems } = workerPrograms(file, text);
-  return programs.length || problems.length
-    ? [
-        `${file} starts a worker of its own, which the install test cannot check`,
-      ]
-    : [];
+/**
+ * What a worker's own program may not do beside the rules for every file. No
+ * install test runs it with the network denied, so all of its code must be
+ * readable here: it starts no worker and makes no code out of text.
+ */
+export function workerProgramProblems(file: string, text: string): string[] {
+  const problems: string[] = [];
+  const nested = workerPrograms(file, text);
+  if (nested.programs.length || nested.problems.length)
+    problems.push(
+      `${file} starts a worker of its own, which the install test cannot check`,
+    );
+  const { program } = parseSync(file, text);
+  let makesCode = false;
+  if (isNode(program))
+    walkAst(program, (node) => {
+      if (canMakeCode(node)) makesCode = true;
+    });
+  if (makesCode)
+    problems.push(
+      `${file} makes code of text, or reads a member by a computed name that could (eval, Function, a function's constructor), which the install test cannot check`,
+    );
+  return problems;
+}
+
+const CODE_MAKERS = new Set<unknown>(["eval", "Function", "constructor"]);
+
+/** Whether the node names what turns text into code, or hides which member it reads. */
+function canMakeCode(node: AstNode): boolean {
+  if (node.type === "Identifier")
+    return node.name === "eval" || node.name === "Function";
+  if (node.type === "Literal") return CODE_MAKERS.has(node.value);
+  if (node.type === "MemberExpression")
+    return node.computed
+      ? !isNode(node.property) || typeof node.property.value !== "number"
+      : CODE_MAKERS.has(propertyName(node));
+  return (
+    node.type === "ObjectPattern" &&
+    Array.isArray(node.properties) &&
+    node.properties.some(
+      (property: unknown) =>
+        isNode(property) &&
+        (property.computed ||
+          (isNode(property.key) && CODE_MAKERS.has(property.key.name))),
+    )
+  );
 }
 
 const isThreads = (node: unknown): boolean =>
