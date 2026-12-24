@@ -1,0 +1,127 @@
+---
+// The rest of a security review, one subject a line: what holds, and at its
+// right, in the same size, what is missing. The words and what proves them
+// are in lib/security.ts.
+import type { Point } from "../../lib/security.ts";
+import { REPO_URL } from "../../lib/routes.ts";
+import { SIGNS } from "../../lib/scene.ts";
+
+interface Props {
+  points: readonly Point[];
+}
+const { points } = Astro.props;
+---
+
+<div class="points">
+  <div class="top" aria-hidden="true"><span></span><span class="holds">What holds</span><span class="gap">What is missing</span></div>
+  {
+    points.map((p) => (
+      <section id={p.id}>
+        <div class="subject">
+          <span class="lens"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={SIGNS[p.sign]} /></svg></span>
+          <div>
+            <h3>{p.title}</h3>
+            <a href={`${REPO_URL}/blob/${p.link.at ?? "main"}/${p.link.href}`}>{p.link.label}</a>
+          </div>
+        </div>
+        <div class="said holds"><strong>What holds</strong><p>{p.holds}</p></div>
+        <div class="said gap"><strong>What is missing</strong><p>{p.gap}</p></div>
+      </section>
+    ))
+  }
+</div>
+
+<style>
+  .top,
+  section {
+    display: grid;
+    grid-template-columns: minmax(0, 0.86fr) minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0 clamp(24px, 3.2vw, 46px);
+  }
+  .top {
+    padding-bottom: 10px;
+    font: 600 13px/1.6 var(--mono);
+  }
+  .top .holds,
+  .holds strong {
+    color: var(--accent);
+  }
+  .top .gap,
+  .gap strong {
+    color: var(--amber);
+  }
+  section {
+    padding: 17px 0 18px;
+    border-top: 1px solid var(--line);
+    scroll-margin-top: var(--sticky-top);
+  }
+  .subject {
+    display: flex;
+    gap: 15px;
+  }
+  .lens {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 42px;
+    height: 42px;
+    border: 1.5px solid var(--accent);
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 0, color-mix(in srgb, var(--accent) 24%, var(--card)), var(--card));
+    box-shadow: 0 0 20px color-mix(in srgb, var(--accent) 20%, transparent);
+    color: var(--accent);
+  }
+  svg {
+    width: 45%;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  h3 {
+    margin: 0 0 2px;
+    font-size: 17px;
+    line-height: 1.35;
+    letter-spacing: -0.02em;
+  }
+  a {
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .said p {
+    margin: 0;
+    font-size: 15.5px;
+    line-height: 1.52;
+    text-wrap: pretty;
+  }
+  .said.gap {
+    padding-left: 18px;
+    border-left: 2px solid var(--amber);
+  }
+  .said strong {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  @media (width <= 900px) {
+    .top {
+      display: none;
+    }
+    section {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+      padding: 20px 0;
+    }
+    .said strong {
+      position: static;
+      display: block;
+      width: auto;
+      height: auto;
+      clip: auto;
+      font: 600 13px/1.7 var(--mono);
+    }
+  }
+</style>

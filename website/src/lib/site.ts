@@ -78,7 +78,8 @@ export function hasPage(href: string): boolean {
 }
 
 /**
- * The site's menu: how Jig works, its dashboard, how to adopt it, then the
+ * The site's menu: how Jig works, its dashboard, its security, the models it
+ * uses, how to adopt it, then the
  * reference behind them. The home page is the logo.
  */
 export const NAV: readonly NavEntry[] = [
@@ -87,12 +88,15 @@ export const NAV: readonly NavEntry[] = [
     href: "/factory/",
     pages: [
       { label: "Overview", href: "/factory/" },
+      { label: "Why Jig", href: "/factory/why/" },
       { label: "The line", href: "/factory/line/" },
       { label: "With a hub", href: "/factory/unattended/" },
       { label: "Architecture", href: "/factory/architecture/" },
     ],
   },
   { label: "Dashboard", href: "/dashboard/" },
+  { label: "Security", href: "/security/" },
+  { label: "Models", href: "/models-and-learning/" },
   {
     label: "Adopt",
     href: "/adopt/",

@@ -85,6 +85,37 @@ document.addEventListener("click", (event) => {
   if (figure) replay(figure);
 });
 
+// ---------- a figure that goes on by itself ----------
+/** Fills a figure's bar while its text is read. */
+export const fillBar = (bar: HTMLElement | null, duration: number) =>
+  bar?.animate([{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], {
+    duration,
+  });
+
+/** Plays or holds what a figure waits on; what is over stays over. */
+export function playWhile(
+  goes: boolean,
+  ...waiting: (Animation | undefined)[]
+): void {
+  for (const one of waiting)
+    if (one?.playState === "running" || one?.playState === "paused")
+      goes ? one.play() : one.pause();
+}
+
+/** Says what a press on a figure's own pause control does
+    (components/RunButton.astro). */
+export function labelRun(
+  figure: HTMLElement,
+  run: HTMLButtonElement | null,
+  runs: boolean,
+): void {
+  figure.classList.toggle("halted", !runs);
+  if (!run) return;
+  run.hidden = motion() === "none";
+  run.title = runs ? "Pause motion" : "Play motion";
+  run.setAttribute("aria-label", run.title);
+}
+
 // ---------- figures play when they come into view ----------
 /** Tells a figure when it enters the view and when it has left it. */
 export function watchView(figure: Element, seen: (inView: boolean) => void) {

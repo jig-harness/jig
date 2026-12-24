@@ -13,10 +13,14 @@ export interface Evidence {
   /** A test's whole title (after its last placeholder), a theorem's name, or
       a sentence that must stand in it. */
   holds: string;
+  /** The release tag it is read at. Main when it is absent. */
+  at?: string;
 }
 
 export interface Step {
   id: string;
+  /** What its button shows, where that is not the step's number. */
+  mark?: string;
   title: string;
   text: string;
 }
@@ -278,7 +282,7 @@ export const LOST_CONTACT = [
   {
     when: "A machine cannot reach the hub",
     outcome:
-      "It starts nothing new and sends nothing. A running agent stops shortly before its claim ends. A finished result waits on the machine until the hub answers.",
+      "A running agent stops shortly before its claim ends. A finished result waits on the machine until the hub answers.",
   },
   {
     when: "GitHub's answer to a write is lost",

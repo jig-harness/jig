@@ -17,10 +17,12 @@ interface Props {
   /** What the figure shows, for a screen reader. */
   label: string;
   steps: readonly Step[];
+  /** What the buttons choose, over them. */
+  choice?: string;
   /** On a wide window the text stands beside the drawing. */
   beside?: boolean;
 }
-const { id, label, steps, beside = false } = Astro.props;
+const { id, label, steps, choice, beside = false } = Astro.props;
 ---
 
 <div class:list={["board", "walk", { beside }]} id={id} role="group" aria-label={label} data-picks data-walk data-step={steps.length}>
@@ -28,8 +30,11 @@ const { id, label, steps, beside = false } = Astro.props;
   <div class="tell">
     <span class="dwell" data-dwell aria-hidden="true"></span>
     <div class="controls">
-      <div class="numbers">
-        {steps.map((s, i) => <button type="button" data-pick={s.id} disabled aria-label={`Step ${i + 1}: ${s.title}`}>{i + 1}</button>)}
+      <div>
+        {choice && <span class="choice">{choice}</span>}
+        <div class="numbers">
+          {steps.map((s, i) => <button type="button" data-pick={s.id} disabled aria-label={s.mark ? `${s.mark}: ${s.title}` : `Step ${i + 1}: ${s.title}`}>{s.mark ?? i + 1}</button>)}
+        </div>
       </div>
       <RunButton />
     </div>
@@ -80,6 +85,12 @@ const { id, label, steps, beside = false } = Astro.props;
   }
   :global(.live) .controls {
     display: flex;
+  }
+  .choice {
+    display: block;
+    margin-bottom: 8px;
+    color: var(--muted);
+    font-size: 14px;
   }
   /* The numbers hang on one wire, as stations do. */
   .numbers {
@@ -166,10 +177,56 @@ const { id, label, steps, beside = false } = Astro.props;
       gap: 5px;
     }
     .numbers button {
-      width: 31px;
-      height: 34px;
-      border-radius: 17px;
       font-size: 13px;
+    }
+  }
+  /* On a phone the text and the numbers stand over the drawing, and stay at
+     the window's upper edge while the drawing passes under them. */
+  @media (width <= 760px) {
+    .walk {
+      display: flex;
+      flex-direction: column;
+    }
+    .tell {
+      order: -1;
+      gap: 8px;
+      padding: 14px 18px 8px;
+      border-top: 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .walk:global(.live) .tell {
+      z-index: 3;
+      background: var(--card);
+    }
+    .controls {
+      order: 1;
+    }
+    .dwell {
+      inset: auto 0 -1px;
+    }
+    .numbers {
+      min-width: 0;
+    }
+    .numbers button {
+      flex: 0 1 auto;
+      width: 44px;
+      min-width: 0;
+      height: 40px;
+      border-radius: 20px;
+    }
+    li p {
+      margin-top: 3px;
+      font-size: 15.5px;
+      line-height: 1.5;
+    }
+    .field {
+      padding: 14px 12px;
+    }
+  }
+  @media (width <= 760px) and (height >= 560px) {
+    .walk:global(.live) .tell {
+      position: sticky;
+      top: 0;
     }
   }
 </style>

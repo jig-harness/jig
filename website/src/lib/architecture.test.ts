@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
-import { EVIDENCE } from "./architecture.ts";
+import { type Evidence, EVIDENCE } from "./architecture.ts";
+import { SECURITY_EVIDENCE } from "./security.ts";
 
 const repoRoot = join(import.meta.dir, "../../..");
 const flat = (text: string) => text.replace(/\s+/g, " ");
@@ -36,9 +37,10 @@ function declares(file: string, source: string, holds: string): boolean {
   return flat(source).includes(flat(holds));
 }
 
-describe("the architecture page's evidence", () => {
-  const all = Object.entries(EVIDENCE).flatMap(([figure, evidence]) =>
-    evidence.map((one) => ({ figure, ...one })),
+describe("the evidence of the architecture and security pages", () => {
+  const all = Object.entries({ ...EVIDENCE, ...SECURITY_EVIDENCE }).flatMap(
+    ([figure, evidence]) =>
+      evidence.map((one: Evidence) => ({ figure, ...one })),
   );
   test("a longer title, a comment or a longer theorem name is no declaration", () => {
     const title = "one offer has one winner";
@@ -57,8 +59,23 @@ describe("the architecture page's evidence", () => {
   });
 
   // A renamed or removed test means its figure has to be checked again.
-  test.each(all)("$figure: $file has '$holds'", ({ file, holds }) => {
-    const source = readFileSync(join(repoRoot, file), "utf8");
-    expect(declares(file, source, holds)).toBe(true);
+  test.each(all.filter((one) => !one.at))(
+    "$figure: $file has '$holds'",
+    ({ file, holds }) => {
+      const source = readFileSync(join(repoRoot, file), "utf8");
+      expect(declares(file, source, holds)).toBe(true);
+    },
+  );
+
+  // A release does not change, so a checkout without its tag may skip this.
+  const released = all.flatMap(({ at, ...one }) =>
+    at ? [{ ...one, at }] : [],
+  );
+  test.each(released)("$figure: $file has '$holds' at $at", (one) => {
+    const git = (...args: string[]) =>
+      Bun.spawnSync(["git", "-C", repoRoot, ...args]);
+    if (git("rev-parse", "--verify", "--quiet", one.at).exitCode) return;
+    const source = git("show", `${one.at}:${one.file}`).stdout.toString();
+    expect(declares(one.file, source, one.holds)).toBe(true);
   });
 });

@@ -26,5 +26,8 @@ export default defineConfig({
       "import.meta.env.JIG_REPO_ROOT": JSON.stringify(repoRoot),
       "import.meta.env.JIG_INSTALLABLE": JSON.stringify(installable),
     },
+    // No script or picture is written into a page, so the content security
+    // policy can name the few that are (worker/headers.ts).
+    build: { assetsInlineLimit: 0 },
   },
 });

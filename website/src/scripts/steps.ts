@@ -4,7 +4,15 @@
  * press on a station, or an arrow key on one, takes the light there and leaves
  * it there; Play lets it go on. The address and the page stay as they are.
  */
-import { motion, onMotion, setMotion, watchView } from "./motion.ts";
+import {
+  fillBar,
+  labelRun,
+  motion,
+  onMotion,
+  playWhile,
+  setMotion,
+  watchView,
+} from "./motion.ts";
 
 /** How long a sentence shows: a second to find it, then 15 characters a
  *  second. The light stands at the station first and is on its way to the next
@@ -159,10 +167,7 @@ function setUp(root: HTMLElement): void {
    *  the last one, off the line and in again at its start. */
   function stand(): void {
     const reading = readingTime(lines[at]?.textContent ?? "");
-    waiting = dwell?.animate(
-      [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
-      { duration: reading },
-    );
+    waiting = fillBar(dwell, reading);
     const last = at === machines.length - 1;
     void travel(
       last
@@ -179,10 +184,7 @@ function setUp(root: HTMLElement): void {
 
   /** Holds what runs while the page is paused or the scene is out of view. */
   function hold(): void {
-    const go = motion() === "on" && inView;
-    for (const a of [moving, waiting])
-      if (a && a.playState !== "finished" && a.playState !== "idle")
-        go ? a.play() : a.pause();
+    playWhile(motion() === "on" && inView, moving, waiting);
   }
 
   /** The reader takes over: the light goes to a station and stays. */
@@ -199,13 +201,8 @@ function setUp(root: HTMLElement): void {
 
   /** The middle button: pauses the page, or lets the light go on. */
   function name(): void {
-    const runs = auto && motion() === "on";
-    root.classList.toggle("halted", !runs);
-    if (!run) return;
-    run.hidden = motion() === "none";
+    labelRun(root, run, auto && motion() === "on");
     root.querySelector("[data-hint]")?.removeAttribute("hidden");
-    run.title = runs ? "Pause motion" : "Play motion";
-    run.setAttribute("aria-label", run.title);
   }
 
   run.addEventListener("click", () => {
