@@ -4,6 +4,7 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { WorkListReply } from "../../packages/protocol/src/contract/entry.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
+import { viewerCommands } from "../../packages/hub/src/program/viewer-commands.ts";
 import {
   ISSUER,
   nameOf,
@@ -233,6 +234,33 @@ test("allow without terms lifts a revocation and clears the old terms, only for 
     capabilities: ["work.read"],
   });
   await expect(hub.admin.allowViewer({ ...terms, ...none })).rejects.toThrow();
+});
+
+test("the command allows without a scope only a person of the provider", async () => {
+  using scratch = enrollmentScratch();
+  const { oidc } = oidcSettings(READERS);
+  await using hub = await openWork(scratch, { oidc });
+  const allow = (viewer: string, more: object = {}) =>
+    viewerCommands.allow?.(hub.admin, {
+      viewer,
+      days: 1,
+      actor: "operator",
+      ...more,
+    });
+  await hub.admin.revokeViewer({ viewer: "oidc-subject:one", ...operator });
+  await refusedPage(hub, person("one", ["readers"]));
+  expect(await allow("oidc-subject:one")).toMatchObject({
+    viewer: nameOf("one"),
+    capabilities: [],
+  });
+  await signedIn(hub, "one", ["readers"]);
+  for (const [viewer, more] of [
+    ["front:alice@example.com", {}],
+    ["service:one", {}],
+    ["oidc-subject:one", { scope: {} }],
+    ["oidc-subject:one", { scope: null }],
+  ] as const)
+    expect(() => allow(viewer, more)).toThrow("invalid scope capabilities");
 });
 
 test("a name that is no digest revokes and allows nobody", async () => {

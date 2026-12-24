@@ -454,57 +454,67 @@ test("a group never lends a person's merge right its repositories", async () => 
   expect(await asked(merger, PULL)).toMatchObject({ status: 200 });
 });
 
-test("a waiting merge outlives a sign-in that moves the record's end, and ends with the person's own terms", async () => {
-  using scratch = enrollmentScratch();
-  const { oidc } = oidcSettings(WATCHERS);
-  await using hub = await openWork(scratch, { oidc });
-  const { asked, controls, poll, signed } = await merging(
-    hub,
-    scratch,
-    2 * HOUR,
-  );
-  const merger = await signedIn(hub, "merger", ["watchers"]);
-  expect(await asked(merger, PULL)).toMatchObject({ status: 200 });
-  const revision = hub.hub.findViewer(nameOf("merger"))?.grantRevision ?? 0;
-  scratch.advance(60_000);
-  const again = await signedIn(hub, "merger", ["watchers"]);
-  expect(hub.hub.findViewer(nameOf("merger"))?.grantRevision).toBe(
-    revision + 1,
-  );
-  const [control] = await controls(again, [PULL]);
-  expect(control?.wish?.stage).not.toBe("ended");
-  const requestId = control?.wish?.requestId;
-  assert(requestId);
-  expect(await signed(poll)).toMatchObject({
-    payload: { step: "prepare", target: { forgeLogin: "merger-github" } },
-  });
-  // The session goes on for hours. The merge right doesn't.
-  scratch.advance(2 * HOUR);
-  const late = await signed({ step: "reserve", requestId, evidence: EVIDENCE });
-  expect(late.payload).not.toHaveProperty("reservation");
-  expect((await controls(again, [OTHER_PULL]))[0]).toMatchObject({
-    button: "none",
-  });
-});
+test.each(["merge", "when-ready"] as const)(
+  "a waiting %s outlives a sign-in that moves the record's end, and ends with the person's own terms",
+  async (mode) => {
+    using scratch = enrollmentScratch();
+    const { oidc } = oidcSettings(WATCHERS);
+    await using hub = await openWork(scratch, { oidc });
+    const { asked, controls, poll, signed } = await merging(
+      hub,
+      scratch,
+      2 * HOUR,
+    );
+    const merger = await signedIn(hub, "merger", ["watchers"]);
+    expect(await asked(merger, PULL, mode)).toMatchObject({ status: 200 });
+    const revision = hub.hub.findViewer(nameOf("merger"))?.grantRevision ?? 0;
+    scratch.advance(60_000);
+    const again = await signedIn(hub, "merger", ["watchers"]);
+    expect(hub.hub.findViewer(nameOf("merger"))?.grantRevision).toBe(
+      revision + 1,
+    );
+    const [control] = await controls(again, [PULL]);
+    expect(control?.wish?.stage).not.toBe("ended");
+    const requestId = control?.wish?.requestId;
+    assert(requestId);
+    expect(await signed(poll)).toMatchObject({
+      payload: { step: "prepare", target: { forgeLogin: "merger-github" } },
+    });
+    // The session goes on for hours. The merge right doesn't.
+    scratch.advance(2 * HOUR);
+    const late = await signed({
+      step: "reserve",
+      requestId,
+      evidence: EVIDENCE,
+    });
+    expect(late.payload).not.toHaveProperty("reservation");
+    expect((await controls(again, [OTHER_PULL]))[0]).toMatchObject({
+      button: "none",
+    });
+  },
+);
 
-test("a waiting merge ends when the person's own terms lose the repository", async () => {
-  using scratch = enrollmentScratch();
-  const { oidc } = oidcSettings(READERS);
-  await using hub = await openWork(scratch, { oidc });
-  const { allow, asked, controls, poll, signed } = await merging(
-    hub,
-    scratch,
-    90 * DAY,
-  );
-  const merger = await signedIn(hub, "merger", ["readers"]);
-  expect(await asked(merger, PULL)).toMatchObject({ status: 200 });
-  await allow({ repositories: [SECRETS.repoId] });
-  expect(await signed(poll)).toMatchObject({ payload: { step: "settled" } });
-  // The group still reads the pull request, and the wish on it is over.
-  const [control] = await controls(merger, [PULL]);
-  expect(control).toMatchObject({ workId: PULL, button: "none" });
-  expect(control?.wish?.stage).toBe("ended");
-});
+test.each(["merge", "when-ready"] as const)(
+  "a waiting %s ends when the person's own terms lose the repository",
+  async (mode) => {
+    using scratch = enrollmentScratch();
+    const { oidc } = oidcSettings(READERS);
+    await using hub = await openWork(scratch, { oidc });
+    const { allow, asked, controls, poll, signed } = await merging(
+      hub,
+      scratch,
+      90 * DAY,
+    );
+    const merger = await signedIn(hub, "merger", ["readers"]);
+    expect(await asked(merger, PULL, mode)).toMatchObject({ status: 200 });
+    await allow({ repositories: [SECRETS.repoId] });
+    expect(await signed(poll)).toMatchObject({ payload: { step: "settled" } });
+    // The group still reads the pull request, and the wish on it is over.
+    const [control] = await controls(merger, [PULL]);
+    expect(control).toMatchObject({ workId: PULL, button: "none" });
+    expect(control?.wish?.stage).toBe("ended");
+  },
+);
 
 test("a message goes to the Inbox of a repository that one part both names and operates", async () => {
   using scratch = enrollmentScratch();
