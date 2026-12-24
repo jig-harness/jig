@@ -423,6 +423,7 @@ export function hostAttempts(
         target,
         ports.linear?.readIssue,
         withHolds,
+        clock.now,
       ),
       order: ({ delivery }, runner) => ({
         kind: "followup.execute",

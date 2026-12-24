@@ -10,7 +10,9 @@ import { drizzle } from "drizzle-orm/bun-sqlite";
 import type { HostPorts } from "../../packages/dispatcher/src/host/attempt.ts";
 import { attemptRelease } from "../../packages/dispatcher/src/host/attempt-cleanup.ts";
 import { type Grant, hostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { ToolFailed } from "../../packages/dispatcher/src/host/process.ts";
 import {
+  readGitHub,
   RequestLimited,
   retryAtOf,
   untilLimited,
@@ -62,7 +64,10 @@ async function mergedPull() {
         id: `release-${id}`,
       }),
     state() {
-      using db = new Database(on.hub.config.databasePath, { readonly: true });
+      using db = new Database(on.hub.config.databasePath, {
+        readonly: true,
+        safeIntegers: true,
+      });
       return followupState(drizzle(db), PULL_WORK, on.scratch.clock.now());
     },
   };
@@ -111,28 +116,77 @@ test("a host cannot make a follow-up wait for longer than a day", async () => {
   });
 });
 
+test("a time that passed already still waits a minute, unless the lease lapsed", async () => {
+  await using on = await mergedPull();
+  const lease = await on.claimed();
+  const untilMs = on.now() + MINUTE;
+  expect(await on.release(lease, 1)).toMatchObject({ ok: true });
+  expect(on.state()).toEqual({ kind: "waiting", untilMs });
+  on.scratch.advance(MINUTE);
+  const late = await on.claimed();
+  on.scratch.advance(2 * WORK_LEASE_MS + MINUTE);
+  await on.store().lapseAttempts();
+  expect(await on.release(late, 1)).toMatchObject({ ok: true });
+  expect(on.followups()).toEqual([PULL_WORK]);
+});
+
+test("a wait that is named for an attempt that ended otherwise gives back no try", async () => {
+  await using on = await mergedPull();
+  for (let ends = 0; ends < 3; ends += 1) {
+    expect(on.followups()).toEqual([PULL_WORK]);
+    const lease = await on.claimed();
+    expect(await on.end(lease, "refused-before-launch")).toMatchObject({
+      ok: true,
+      changed: true,
+    });
+    await on.release(lease, on.now() + 9 * MINUTE, `again-${ends}`);
+  }
+  expect(on.state()).toEqual({ kind: "person" });
+}, 60_000);
+
+/** What GitHub says of its limits when it refuses, five minutes ahead of this
+ * machine's clock. */
+const refusals = (nowMs: number) => {
+  const theirs = nowMs + 5 * MINUTE;
+  const date = `Date: ${new Date(theirs).toUTCString()}`;
+  const reset = Math.floor(theirs / 1_000) + 1_800;
+  return {
+    primary: [
+      "API rate limit exceeded for user ID 1. (HTTP 403)",
+      [date, "X-Ratelimit-Remaining: 0", `X-Ratelimit-Reset: ${reset}`],
+    ],
+    secondary: [
+      "You have exceeded a secondary rate limit (HTTP 403)",
+      [
+        date,
+        "Retry-After: 600",
+        "X-Ratelimit-Remaining: 4000",
+        `X-Ratelimit-Reset: ${reset}`,
+      ],
+    ],
+    unnamed: ["You have exceeded a secondary rate limit (HTTP 403)", []],
+  } as const;
+};
+
 test.each([
-  ["primary", "API rate limit exceeded for user ID 1. (HTTP 403)", 0],
-  ["secondary", "You have exceeded a secondary rate limit (HTTP 403)", 4_000],
-])(
+  ["primary", 30 * MINUTE],
+  ["secondary", 10 * MINUTE],
+  ["unnamed", MINUTE],
+] as const)(
   "a %s limit of GitHub gives the follow-up back with the time it ends",
-  async (kind, said, remaining) => {
+  async (kind, waitMs) => {
     await using world = await openPullWorld();
     await world.readIssueOnHub([]);
     await world.readPull({
       state: "MERGED",
       mergeCommit: { oid: world.repo.mergeSha },
     });
-    const now = () => world.scratch.clock.now();
-    const reset = Math.ceil(now() / 1_000) + 1_800;
+    const [said, headers] = refusals(world.scratch.clock.now())[kind];
+    const printed = ["HTTP/2.0 403 Forbidden", ...headers, "", "{}"];
     writeFileSync(
       world.gh.gh,
       `#!/bin/sh
-for last; do :; done
-if [ "$last" = rate_limit ]; then
-  echo '${JSON.stringify({ resources: { core: { remaining, reset } } })}'
-  exit 0
-fi
+printf '%s\\r\\n' ${printed.map((line) => `'${line}'`).join(" ")}
 echo 'gh: ${said}' >&2
 exit 1
 `,
@@ -153,20 +207,16 @@ exit 1
       event: "released",
       details: expect.objectContaining({ reason: "tracker-rate-limited" }),
     });
+    world.scratch.advance(waitMs - 2_000);
     expect(due()).toBe(false);
-    const waits = kind === "primary" ? reset * 1_000 - now() : MINUTE;
-    world.scratch.advance(waits - 1_000);
-    expect(due()).toBe(false);
-    world.scratch.advance(1_000 + (kind === "primary" ? 0 : 5_000));
+    world.scratch.advance(7_000);
     expect(due()).toBe(true);
   },
   60_000,
 );
 
 test("Linear's limit passes the time it names on, and another failure stays as it is", async () => {
-  const limits = { signal: new AbortController().signal, timeoutMs: 1_000 };
-  const reading = (error: Error) =>
-    untilLimited({ gh: "/nonexistent" }, limits, () => Promise.reject(error));
+  const reading = (error: Error) => untilLimited(() => Promise.reject(error));
   await expect(
     reading(new LinearRateLimited(9 * MINUTE)),
   ).rejects.toMatchObject({ waitMs: 9 * MINUTE });
@@ -177,22 +227,38 @@ test("Linear's limit passes the time it names on, and another failure stays as i
   await expect(reading(other)).rejects.toBe(other);
 });
 
-test("the wait is named on the Hub's clock, and lasts a minute at least", () => {
+test("a refusal of GitHub for another reason is no request limit", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "followup-refusal-"));
+  try {
+    const gh = join(directory, "gh");
+    writeFileSync(
+      gh,
+      "#!/bin/sh\necho 'gh: Not Found (HTTP 404)' >&2\nexit 1\n",
+    );
+    chmodSync(gh, 0o755);
+    const limits = {
+      signal: new AbortController().signal,
+      timeoutMs: 10_000,
+    };
+    const error = await untilLimited(() =>
+      readGitHub(gh, "repos/o/r", limits, () => 0),
+    ).catch((failure: unknown) => failure);
+    expect(error).toBeInstanceOf(ToolFailed);
+    expect(error).not.toBeInstanceOf(RequestLimited);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the wait is named on the Hub's clock", () => {
   // This machine's clock is ten minutes behind the Hub's.
   const grant = {
     leaseExpiresAtMs: 1_000_000 + 15 * MINUTE,
     endsAtMs: 1_000_000 + 5 * MINUTE,
   };
-  const at = (limit: RequestLimited) => retryAtOf(limit, grant, 1_000_000);
-  const hubNow = 1_000_000 + 10 * MINUTE;
-  expect(at(new RequestLimited("no time"))).toBe(hubNow + MINUTE);
-  expect(at(new RequestLimited("short", { waitMs: 2 }))).toBe(hubNow + MINUTE);
-  expect(at(new RequestLimited("long", { waitMs: 9 * MINUTE }))).toBe(
-    hubNow + 9 * MINUTE,
-  );
-  expect(at(new RequestLimited("reset", { resetAtMs: 9_000_000 }))).toBe(
-    9_000_000,
-  );
+  expect(
+    retryAtOf(new RequestLimited("limited", 9 * MINUTE), grant, 1_000_000),
+  ).toBe(1_000_000 + 19 * MINUTE);
 });
 
 test("a host that dies while it gives the follow-up back names the same time after its restart", async () => {

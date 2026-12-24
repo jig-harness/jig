@@ -7,25 +7,32 @@ import { canonicalJson } from "./records.ts";
 
 /** One record for each attempt that a request limit ended. */
 export const FOLLOWUP_WAIT = "followup-wait";
+/** The least wait after a host gave its lease back: a follow-up asks several
+ * times, and the time that a limit names may be that of one request. */
+const LEAST_WAIT_MS = 60_000;
 /** The longest wait that a host can ask for. The limits of the trackers start
  * again within an hour, so a later time is a host's mistake. */
-export const MAX_FOLLOWUP_WAIT_MS = 24 * 60 * 60_000;
+const MAX_FOLLOWUP_WAIT_MS = 24 * 60 * 60_000;
 
 const untilMs = sql`CAST(json_extract(body,'$.untilMs') AS INTEGER)`;
 
-/** Keep the wait of an attempt, also of one whose lease ended meanwhile. The
- * first time that a host names for an attempt stands. */
+/** Keep the wait of an attempt whose lease its host gives back, or that lapsed
+ * before the host could say so. Only the lapse can outlast the wait. The first
+ * time that a host names for an attempt stands. */
 export function recordFollowupWait(
   tx: Queries,
   workId: string,
   attempt: number,
   retryAtMs: number,
   nowMs: number,
+  hasLapsed: boolean,
 ): void {
-  const body = canonicalJson({
-    version: 1,
-    untilMs: Math.min(retryAtMs, nowMs + MAX_FOLLOWUP_WAIT_MS),
-  });
+  const least = hasLapsed ? 0 : nowMs + LEAST_WAIT_MS;
+  const untilMs = Math.max(
+    least,
+    Math.min(retryAtMs, nowMs + MAX_FOLLOWUP_WAIT_MS),
+  );
+  const body = canonicalJson({ version: 1, untilMs });
   tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
     VALUES ('work',${FOLLOWUP_WAIT},${workId},${attempt},${workId},${nowMs},${body})
     ON CONFLICT DO NOTHING`);

@@ -15,7 +15,7 @@ import { roundHeld, roundOfAttempt, roundRuns } from "./drive-rounds.ts";
 import { grantContinues } from "./enrollment-records.ts";
 import { followupOfAttempt, issueControls } from "./followup.ts";
 import { recordFollowupWait } from "./followup-waits.ts";
-import { giveBackInterruptedTry, writeUnderWay } from "./lapse.ts";
+import { giveBackInterruptedTry, LAPSED, writeUnderWay } from "./lapse.ts";
 import {
   pullRepositoryId,
   recordSourceIneligible,
@@ -449,13 +449,23 @@ export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
           if (lease?.host_id !== hostId) return refuse("not-found");
           if (lease.terminal === null)
             markLeaseReleased(tx, request, lease, nowMs);
-          // Another host waits as well when the lease ended before this came.
+          // Another host waits as well when the lease lapsed before this came.
+          // An attempt that ended otherwise keeps its end and its try.
+          const hasLapsed = lease.terminal === LAPSED;
           if (
+            (lease.terminal === null || hasLapsed) &&
             reason === "tracker-rate-limited" &&
             retryAtMs !== undefined &&
             followupOfAttempt(tx, workId, attempt)
           )
-            recordFollowupWait(tx, workId, attempt, retryAtMs, nowMs);
+            recordFollowupWait(
+              tx,
+              workId,
+              attempt,
+              retryAtMs,
+              nowMs,
+              hasLapsed,
+            );
           recordAttemptContact(tx, workId, attempt, nowMs);
           const value: LeaseReleaseReceipt = {
             leaseId,

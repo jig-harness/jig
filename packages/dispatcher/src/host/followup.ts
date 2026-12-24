@@ -15,8 +15,8 @@ import { marksOf } from "../publisher/marks.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import type { HostConfig } from "./config.ts";
 import { clip, CUT, type Issue, IssueIneligible, readIssue } from "./issue.ts";
-import { ProgramFailed, runTool } from "./process.ts";
-import { untilLimited } from "./request-limit.ts";
+import { ProgramFailed } from "./process.ts";
+import { readGitHub, untilLimited } from "./request-limit.ts";
 import type { Offer } from "./slot.ts";
 import type { Evidence } from "./workspace.ts";
 
@@ -87,15 +87,12 @@ async function read(
     options: { readonly openOnly: boolean },
   ) => Promise<Issue>,
   holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
+  now: () => number = Date.now,
 ): Promise<Evidence> {
+  const print = (path: string) =>
+    readGitHub(gh, `repos/${repo}/${path}`, limits, now);
   const ask = async (path: string): Promise<unknown> =>
-    JSON.parse(
-      await runTool(
-        gh,
-        ["api", "--method", "GET", `repos/${repo}/${path}`],
-        limits,
-      ),
-    );
+    JSON.parse(await print(path));
   // A hold label on a merged pull request is left alone: some repositories set
   // `jig:hold` after merge to keep an older dispatcher from repeating work, so
   // only holds on the issue (or Hub controls) keep a follow-up from launching.
@@ -146,7 +143,7 @@ async function read(
     issue,
     labels,
     comments: counted,
-  } = await readIssue(gh, repo, itemId, limits, itself);
+  } = await readIssue(gh, repo, itemId, limits, itself, print);
   requireUnheld(labels, holdLabels, itself);
   const mergedAt = Temporal.Instant.from(text(pull.merged_at));
   // The last page may hold only a few of them, so the one before it counts too.
@@ -208,7 +205,7 @@ async function read(
 async function readMergeWithThreads(
   world: () => ReturnType<HostHub["world"]>,
   evidenceRevision: number,
-  ...[config, repo, target, limits, readLinear, holdLabels]: Parameters<
+  ...[config, repo, target, limits, readLinear, holdLabels, now]: Parameters<
     typeof readMerge
   >
 ): Promise<Evidence> {
@@ -219,6 +216,7 @@ async function readMergeWithThreads(
     limits,
     readLinear,
     holdLabels,
+    now,
   );
   const review = await world().catch((error: unknown) => {
     // Older Hubs can still serve the tracker arm.
@@ -255,6 +253,7 @@ export function readFollowupEvidence(
     ) => Promise<T>,
     isRunning?: boolean,
   ) => Promise<T>,
+  now: () => number,
 ) {
   return (signal: AbortSignal, timeoutMs: number, isRunning: boolean) => {
     const readNow = () =>
@@ -276,11 +275,10 @@ export function readFollowupEvidence(
             remaining,
             readLinear,
             holdLabels,
+            now,
           ),
         isRunning,
       );
-    return isRunning
-      ? readNow()
-      : untilLimited(config, { signal, timeoutMs }, readNow);
+    return isRunning ? readNow() : untilLimited(readNow);
   };
 }

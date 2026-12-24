@@ -1990,10 +1990,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "c3d584b659c038cc3568a7fd8bab273ef6299cef5f4dd4fca22a0dbba20521e2",
+      "specSha256": "979d529ee2e196fd8b1df44781fcc13a511cb3638ded8168e72e1611a996933d",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The release returns a pickup try after a known startup refusal. The publication model only tracks the close of the lease and settlement of effects."
+      "unchangedReason": "The release returns a pickup try after a known startup refusal, and can name when a follow-up may be offered again. The publication model only tracks the close of the lease and settlement of effects."
     },
     {
       "id": "OP-HOST-07",
