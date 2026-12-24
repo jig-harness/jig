@@ -73,7 +73,9 @@ export interface LoopPorts extends HostPorts {
 /** How the lease of an attempt ends that an earlier process held. The Hub gives
  * an issue its attempt back if no launch was admitted, so that the next one goes
  * on with a claim that was cut off. */
-const reasonOf = (held: Exclude<Held, { phase: "claiming" }>) => {
+type EndingAttempt = Exclude<Held, { phase: "claiming" | "cleanup" }>;
+
+const reasonOf = (held: EndingAttempt) => {
   if (held.phase === "ending") return held.reason;
   if (held.phase === "launched")
     return (
@@ -243,7 +245,7 @@ export async function runHost(
   /** Finish what an earlier process left of an attempt, and say how its lease
    * ends. An interrupted or unproved end stays available for recovery. */
   async function settle(
-    held: Exclude<Held, { phase: "claiming" }>,
+    held: EndingAttempt,
   ): Promise<ReleaseReason | "worker-exit-pending" | undefined> {
     const refused = held.phase === "launched" ? held.refused : undefined;
     if (refused) runners.learnSaved(refused);
@@ -262,17 +264,15 @@ export async function runHost(
 
   /** Keep the slot while a stopped worker's exit is still unproved. Each
    * pass checks the old lease before writing anything back to Linear. */
-  async function waitForWorkerExit(
-    slot: Slot,
-    held: Exclude<Held, { phase: "claiming" }>,
-  ) {
+  async function waitForWorkerExit(slot: Slot, held: EndingAttempt) {
     for (;;) {
       await pause(RETRY_MS, ending);
       if (ending.aborted) return;
-      await recoverNowAndThen(true);
+      await ports.ledger?.recover();
       const reason = await settle(held);
       if (reason === "worker-exit-pending") continue;
-      if (reason) await attempts.release(slot, held.offer, held.grant, reason);
+      if (reason)
+        await attempts.release(slot, held.offer, held.grant, reason, false);
       return;
     }
   }
@@ -300,7 +300,8 @@ export async function runHost(
     await ports.ledger?.recover();
     for (const slot of left) {
       const held = slot.read();
-      if (!held || held.phase === "claiming") continue;
+      if (!held || held.phase === "claiming" || held.phase === "cleanup")
+        continue;
       const { workId, attempt } = held.grant;
       log("recovered", { workId, attempt, phase: held.phase });
       const resume = held.phase === "launched" && ports.resume?.(held);
@@ -315,7 +316,7 @@ export async function runHost(
             ended: waitForWorkerExit(slot, held).finally(leave),
           });
         } else if (reason)
-          await attempts.release(slot, held.offer, held.grant, reason);
+          await attempts.release(slot, held.offer, held.grant, reason, false);
       }
     }
     // Beside everything else: the chores are optional, so neither a refusal
@@ -329,7 +330,7 @@ export async function runHost(
    * only toward the host's limit. */
   function resumePublication(
     slot: Slot,
-    { offer, grant }: Exclude<Held, { phase: "claiming" }>,
+    { offer, grant }: EndingAttempt,
     resume: NonNullable<ReturnType<ResumePublication>>,
   ) {
     const leave = seats.hold();
@@ -362,7 +363,8 @@ export async function runHost(
           });
           if (!signal.aborted) reason = over ?? reason;
         }
-        if (!ending.aborted) await attempts.release(slot, offer, grant, reason);
+        if (!ending.aborted)
+          await attempts.release(slot, offer, grant, reason, false);
       } finally {
         leave();
       }
@@ -502,18 +504,16 @@ export async function runHost(
   let recovering: Promise<void> | undefined;
   /** Look for the end of every open effect now and then. The feed goes on
    * meanwhile, because a destination may take long to answer. */
-  function recoverNowAndThen(requested = false) {
-    const { ledger } = ports;
-    if (!ledger || (!requested && clock.now() < nextRecovery)) return;
-    if (recovering !== undefined) return recovering;
-    recovering = ledger
-      .recover()
+  function recoverNowAndThen() {
+    if (recovering || clock.now() < nextRecovery) return;
+    recovering = Promise.resolve()
+      .then(() => ports.ledger?.recover())
+      .then(() => attempts.sweepCleanup())
       .then(() => undefined, fail)
       .finally(() => {
         nextRecovery = clock.now() + RECOVER_MS;
         recovering = undefined;
       });
-    return recovering;
   }
 
   let nextProbe = 0;
@@ -616,7 +616,7 @@ export async function runHost(
   function preparePoll() {
     if (!taking) reloadIfAsked();
     status.checkPause();
-    void recoverNowAndThen();
+    recoverNowAndThen();
     mergeNowAndThen();
     learnQuestions();
     learnTestPostgres();
