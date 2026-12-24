@@ -135,17 +135,18 @@ test("start keeps the operator connection out of the configuration", () => {
     const databaseUrlFile = join(dir, "database");
     writeFileSync(databaseUrlFile, `${url}\n`, { mode: 0o600 });
     const statePath = join(dir, "state");
-    const stored = (fields: object, command: "start" | "provision") => {
-      writeFileSync(join(dir, "database.json"), JSON.stringify(fields));
-      return readConfig(join(dir, "database.json"), command).storage;
+    const stored = (fields: object) => {
+      const file = join(dir, "database.json");
+      writeFileSync(file, JSON.stringify(fields));
+      const { storage } = readConfig(file, "start");
+      expect(readConfig(file, "provision").storage).toEqual(storage);
+      return storage;
     };
-    for (const command of ["start", "provision"] as const)
-      expect(
-        stored({ ...without, databaseUrlFile, statePath }, command),
-      ).toMatchObject({ databasePath: statePath, postgres: { url } });
-    expect(stored({ ...without, databasePath }, "start").postgres).toBe(
-      undefined,
-    );
+    expect(stored({ ...without, databaseUrlFile, statePath })).toMatchObject({
+      databasePath: statePath,
+      postgres: { url },
+    });
+    expect(stored({ ...without, databasePath }).postgres).toBe(undefined);
     for (const fields of [
       without,
       { ...without, databaseUrlFile },
@@ -155,11 +156,9 @@ test("start keeps the operator connection out of the configuration", () => {
       { ...without, databaseUrlFile: "relative/url", statePath },
       { ...without, databaseUrlFile, statePath: "relative/state" },
     ])
-      expect(() => stored(fields, "start")).toThrow();
+      expect(() => stored(fields)).toThrow();
     writeFileSync(databaseUrlFile, "mysql://127.0.0.1/hub");
-    expect(() =>
-      stored({ ...without, databaseUrlFile, statePath }, "start"),
-    ).toThrow();
+    expect(() => stored({ ...without, databaseUrlFile, statePath })).toThrow();
     expect(config.server.serviceWorker).toBe(true);
     writeFileSync(
       join(dir, "sw-off.json"),
