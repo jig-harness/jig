@@ -13,6 +13,15 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
+import {
+  COMPANY_OFFER_PATH,
+  COOKIE,
+  type CompanySignInOptions,
+  companyOffer,
+  type Destination,
+  signInLimit,
+  toAuthListener,
+} from "./company-sign-in.ts";
 import { encoder, encodingFor } from "./compress.ts";
 import { verifyHubSocket } from "./files.ts";
 import {
@@ -23,7 +32,7 @@ import {
   signInStep,
 } from "./github-sign-in.ts";
 
-export interface FrontOptions extends SignInOptions {
+export interface FrontOptions extends SignInOptions, CompanySignInOptions {
   /** The Hub's `feed` listener. */
   readonly hubUrl: string;
   /** The Hub's private Unix `feed` socket, when it has one. */
@@ -61,7 +70,8 @@ const SERVE: WayIn = {
 };
 
 /** What a browser may tell the Hub. Both of the front's own headers, any
- * credential and every forwarding header stay behind. */
+ * credential and every forwarding header stay behind. A session's cookie goes
+ * to the Hub's `auth` listener only, as `company-sign-in.ts` says. */
 const PASSED = [
   "accept",
   "content-length",
@@ -168,6 +178,16 @@ function answer(reply: ServerResponse, status: number, text: string): void {
   reply.end(`${text}\n`);
 }
 
+function tooOften(reply: ServerResponse, seconds: number): void {
+  const minutes = Math.ceil(seconds / 60);
+  reply.setHeader("Retry-After", String(seconds));
+  answer(
+    reply,
+    429,
+    `You asked to sign in too often. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
+  );
+}
+
 function watchPage(
   reply: ServerResponse,
   path: string,
@@ -196,14 +216,13 @@ function passOn(
   options: FrontOptions,
   incoming: IncomingMessage,
   reply: ServerResponse,
-  path: string,
   headers: Headers,
-  person: string,
+  { path, query = "", socketPath, identity, unknown }: Destination,
 ): void {
   const pageStatus = watchPage(reply, path, headers[FETCH_MODE]);
-  if (options.hubSocketPath !== undefined) {
+  if (socketPath !== undefined) {
     try {
-      verifyHubSocket(options.hubSocketPath, true);
+      verifyHubSocket(socketPath, true);
     } catch {
       answer(reply, pageStatus(502), "Can’t reach Jig. Try again in a moment.");
       return;
@@ -215,11 +234,9 @@ function passOn(
   const outgoing = request(
     options.hubUrl,
     {
-      path,
+      path: `${path}${query}`,
       method: incoming.method ?? "GET",
-      ...(options.hubSocketPath === undefined
-        ? {}
-        : { socketPath: options.hubSocketPath }),
+      ...(socketPath === undefined ? {} : { socketPath }),
       headers: {
         ...Object.fromEntries(
           passed.flatMap((name) =>
@@ -227,8 +244,7 @@ function passOn(
           ),
         ),
         host: new URL(options.dashboardOrigin).host,
-        "x-jig-front-secret": options.secret,
-        "x-jig-viewer": person,
+        ...identity,
       },
     },
     (answered) => {
@@ -246,6 +262,9 @@ function passOn(
         ...Object.fromEntries(kept),
         ...(encoding
           ? { "content-encoding": encoding, vary: ACCEPT_ENCODING }
+          : {}),
+        ...(unknown && answered.statusCode === 401
+          ? { "set-cookie": unknown }
           : {}),
       });
       answered.on("error", () => reply.destroy());
@@ -290,7 +309,9 @@ export function serveThrough(
     ...way.trusted,
     ACCEPT_ENCODING,
     FETCH_MODE,
+    ...(options.hubAuthSocketPath === undefined ? [] : [COOKIE]),
   ]);
+  const limit = signInLimit(options.signInNow);
   return async (incoming, reply) => {
     const headers = readOnce(incoming.rawHeaders, single);
     if (!headers) return answer(reply, 400, "A header came twice.");
@@ -306,9 +327,25 @@ export function serveThrough(
       return signInStep(options, incoming, reply, asked, headers.origin);
     if (incoming.method === "GET" && asked === OFFER_PATH)
       return signInOffer(options, reply);
+    if (incoming.method === "GET" && asked === COMPANY_OFFER_PATH)
+      return companyOffer(options, reply, headers[COOKIE]);
     const path = served(incoming.method, incoming.url);
+    const auth = toAuthListener(options, incoming, headers, path);
+    if (auth) {
+      const seconds = limit(auth.path, person);
+      return seconds
+        ? tooOften(reply, seconds)
+        : passOn(options, incoming, reply, headers, auth);
+    }
     if (!path) return answer(reply, 404, "Not found.");
-    return passOn(options, incoming, reply, path, headers, person);
+    return passOn(options, incoming, reply, headers, {
+      path,
+      socketPath: options.hubSocketPath,
+      identity: {
+        "x-jig-front-secret": options.secret,
+        "x-jig-viewer": person,
+      },
+    });
   };
 }
 

@@ -46,7 +46,7 @@ function digests(value: unknown): readonly string[] {
 }
 function address(value: unknown, listener: HubListener): HubAddress {
   if (
-    listener === "feed" &&
+    (listener === "feed" || listener === "auth") &&
     typeof value === "object" &&
     value !== null &&
     "path" in value

@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { AccountCard, identity, ProfileMenu } from "../account.ts";
 import { h } from "../dom.ts";
 import type { LiveState } from "../live-viewer.ts";
-import { useDocument } from "./dom.ts";
+import { until, useDocument } from "./dom.ts";
 
 useDocument();
 
@@ -109,6 +109,52 @@ test("Sign out ends this device's notices first, then names the gateway", async 
     // The next person does not read what the last one was told.
     menu.update(stateOf({ ...maya, principalId: "front:bob" }), false);
     expect(menu.root.querySelector(".sign-out > p")?.textContent).toBe("");
+  }
+});
+
+test("Sign out ends a company's session, and says that the provider's goes on", async () => {
+  const ada = { ...maya, principalId: "oidc:0a1b" };
+  for (const [ended, left, words] of [
+    [true, true, "You are signed out."],
+    [false, true, "could not be ended"],
+    [true, false, "Could not sign you out"],
+    [true, "unreachable", "Could not sign you out"],
+  ] as const) {
+    const steps: string[] = [];
+    const session = {
+      end: async () => {
+        steps.push("session");
+        if (left === "unreachable") throw new TypeError("offline");
+        return left;
+      },
+      reload: () => void steps.push("reload"),
+    };
+    const endDevice = async () => {
+      steps.push("notices");
+      return ended;
+    };
+    const menu = new ProfileMenu(h("label"), endDevice, session);
+    const card = new AccountCard(endDevice, session);
+    for (const view of [menu, card]) {
+      view.update(stateOf(ada), false);
+      const leave = view.root.querySelector<HTMLElement>(".sign-out");
+      expect(leave?.hidden).toBe(false);
+      expect(leave?.textContent).toContain("own sign-in stays open");
+      leave?.querySelector("button")?.click();
+      await until(() => leave?.textContent?.includes(words) === true);
+      // The notices need the session, so they end before it.
+      expect(steps.splice(0)).toEqual([
+        "notices",
+        "session",
+        ...(ended && left === true ? ["reload"] : []),
+      ]);
+      expect(leave?.textContent).not.toContain("gateway");
+    }
+    menu.update(stateOf(maya), false);
+    const note = menu.root.querySelector<HTMLElement>(
+      ".sign-out > p:last-child",
+    );
+    expect(note?.hidden).toBe(true);
   }
 });
 

@@ -27,6 +27,31 @@ directories, keeps a completed installation of the same commit, and
 refuses to replace an installation from a different commit. This step
 leaves service setup and hub provisioning to the caller.
 
+## Sign in with your company
+
+`--oidc-file <file>` lets people sign in with the
+[company's identity provider](../../packages/hub/README.md#people-of-the-companys-identity-provider),
+beside the private network's own way in, which the owner keeps. The file is JSON
+and holds the hub's `oidc` settings. Its `clientSecretFile` is the absolute path
+of a file with the client secret alone, mode `0600`, readable by you.
+
+```sh
+bun --no-env-file tools/hub-install/main.ts --key "$HOME/.jig-hub-install/release.key" \
+  --oidc-file "$HOME/.jig-hub-install/oidc.json"
+```
+
+The installer checks the settings before it builds. It copies the secret to a
+file that only the hub's account can read, sets `authMode` to `both`, adds the
+`auth` listener on a private socket, tells the front about it, and restarts both.
+Delete your copy of the secret afterwards.
+
+The option also works on an installation of the same commit that has no company
+sign-in yet: everything else in its settings stays. A later run without the
+option keeps the sign-in. Name the file again to replace the secret or to finish
+an interrupted run. Other changes, such as another group, go into the hub's
+`/etc/jig/hub.json`, followed by a restart; the option refuses settings that
+differ from those there.
+
 ## Owner's chores on an installed single-machine host
 
 A fresh install joins without `--owner-eligible`. The owner role, which the

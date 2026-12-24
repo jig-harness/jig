@@ -487,8 +487,9 @@ release cannot repeat. Go on with this release or a newer one.
 ### Walk through Relay
 
 1. Open the dashboard origin in a browser. The auth listener serves Relay
-   in `hub` and `both` modes. In `front` mode omit the auth listener and route
-   browser requests to the feed listener. Preserve the public Host header.
+   in `hub` and `both` modes, the feed listener in `front` and `both`. In
+   `front` mode omit the auth listener and route browser requests to the feed
+   listener. Preserve the public Host header.
 2. Open `/auth/login` on the auth listener. With the `oidc` settings of
    [the company's identity provider](#people-of-the-companys-identity-provider)
    it sends you there to sign in; without them it answers `not-found`.
@@ -2467,7 +2468,10 @@ one of them can complete it, and the other says to sign in again.
 
 The Hub keeps at most 1,000 sign-ins open, and five per browser. It cannot tell
 apart the people who are not signed in yet, so whatever stands before the `auth`
-listener limits how often each of them may ask.
+listener limits how often each of them may ask. The
+[front for a private network](../front/README.md#sign-in-with-your-company) does,
+and offers the sign-in on the page. It reaches the listener on a Unix socket:
+`"auth": { "path": "<private directory>/auth.sock" }`.
 
 When sign-in fails for a reason that the person cannot repair, the log has
 `hub.sign-in-failed` with a `code`, at most once a minute for each:

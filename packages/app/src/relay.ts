@@ -2,6 +2,7 @@ import { browser } from "@jig/protocol/bindings/browser";
 import { AccountCard, ProfileMenu } from "./account.ts";
 import { Activity } from "./activity.ts";
 import { CommandTokens } from "./command-tokens.ts";
+import { CompanySignIn } from "./company-sign-in.ts";
 import { ConnectionWord, type Said } from "./connection-word.ts";
 import { CredentialVault } from "./credential-vault.ts";
 import { CredentialsView } from "./credentials-view.ts";
@@ -200,6 +201,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   condition.append(conditionText, conditionDiagnostic);
   const detail = new WorkDetail(viewer, new WorkActions(viewer, writes));
   const credentials = new CredentialsView(vault, isPhone);
+  const company = new CompanySignIn();
   const badge = new ReadyBadge();
   const grid = h("div", "view-grid");
   const cover = notice("");
@@ -209,6 +211,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     allWork,
     h("div", "page-heading", h("div", "", title, guidance), quick.root, action),
     condition,
+    company.root,
     cover,
     grid,
     epics,
@@ -555,6 +558,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       filled ||= view !== undefined;
     }
     coverContent(covered, connection.mark === "quiet", shown);
+    company.update(state, route.section === "account");
   }
 
   /** Beside its list an item scrolls on its own, and the next starts at its top. */
