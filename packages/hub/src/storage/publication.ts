@@ -463,10 +463,14 @@ function opensAmong(
   ids: readonly string[],
   numbers: readonly string[],
 ) {
-  if (!db.pinned)
-    return sql`${openedPullEffect}
-      AND (e.work_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
-        OR ${openedPullNumber} IN (SELECT value FROM json_each(${JSON.stringify(numbers)})))`;
+  if (!db.pinned) {
+    const forWork = sql`e.work_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+    // Alone, the work leads to its effects by an index.
+    return numbers.length
+      ? sql`${openedPullEffect} AND (${forWork}
+          OR ${openedPullNumber} IN (SELECT value FROM json_each(${JSON.stringify(numbers)})))`
+      : sql`${openedPullEffect} AND ${forWork}`;
+  }
   const effects = openingEffects(db);
   const rows = [...ids, ...numbers].flatMap((key) => effects.get(key) ?? []);
   return sql`e.rowid IN (SELECT value FROM json_each(${JSON.stringify([...new Set(rows)])}))`;
@@ -520,12 +524,7 @@ export const allOpenedPulls = (db: Queries): readonly OpenedPull[] =>
 export const openedByWork = (
   db: Queries,
   workIds: readonly string[],
-): readonly OpenedPull[] =>
-  readOpenedPulls(
-    db,
-    undefined,
-    sql`e.work_id IN (SELECT value FROM json_each(${JSON.stringify(workIds)}))`,
-  );
+): readonly OpenedPull[] => openedPullsBy(db, opensAmong(db, workIds, []));
 
 interface OpeningRow {
   readonly work_id: string;
@@ -692,16 +691,14 @@ const openedPullsBy = (db: Queries, sought: SQL, pullId?: string) =>
     return opened ? [opened] : [];
   });
 
-function readOpenedPulls(
-  db: Queries,
-  id?: string,
-  among = sql`1`,
-): readonly OpenedPull[] {
+function readOpenedPulls(db: Queries, id?: string): readonly OpenedPull[] {
   const known = id === undefined ? undefined : preparedPulls(db, id);
   if (known) return known;
   const pullId = id?.startsWith("pull:") ? id : undefined;
   const sought = pullId
     ? opensPull(db, pullId)
-    : sql`${openedPullEffect} AND ${id === undefined ? among : sql`e.work_id=${id}`}`;
+    : id === undefined
+      ? openedPullEffect
+      : sql`${openedPullEffect} AND e.work_id=${id}`;
   return openedPullsBy(db, sought, pullId);
 }

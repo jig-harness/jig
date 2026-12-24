@@ -631,3 +631,30 @@ test("one read keeps the facts of a bounded number of items", async () => {
   completeWorkRead(prepareItems(ids));
   expect(itemFacts(pinned)?.prepared.size).toBe(500);
 });
+
+test("many batches look through the effects as often as one", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const ids = seedRecords(hub, 5).map(({ id }) => id);
+  using db = new Database(hub.config.databasePath, {
+    readonly: true,
+    strict: true,
+    safeIntegers: true,
+  });
+  db.run("BEGIN");
+  const plain = drizzle(db);
+  // No index leads to the effects that opened a pull request.
+  const searches = (size: number) => {
+    const { queries, sent } = noting({
+      all: plain.all.bind(plain),
+      run: plain.run.bind(plain),
+      pinned: new Map<string, unknown>(),
+    });
+    const { prepareItems } = workItemOperations(queries, () => NOW);
+    for (let from = 0; from < ids.length; from += size)
+      completeWorkRead(prepareItems(ids.slice(from, from + size)));
+    return sent.filter((text) => text.includes("='pr-open'")).length;
+  };
+  expect(searches(ids.length)).toBeGreaterThan(0);
+  expect(searches(10)).toBe(searches(ids.length));
+});
