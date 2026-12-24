@@ -440,3 +440,23 @@ test("a dispatch that did not show the open attempt is refused as stale, not as 
     ).toMatchObject({ status: 409, code: "exclusivity-held" });
   expect((await env.feed.poll(null)).events).toEqual([]);
 });
+
+test("the offer transaction refuses an attempt the page did not show, also when the earlier read missed it", async () => {
+  await using env = await openDirectDispatch();
+  const expectedEvidenceRevision = await env.seedIssue(12);
+  const none = { expectedEvidenceRevision, attempt: null };
+  expect((await press(env.dispatchRequest(none))).status).toBe(200);
+  await attempt(env, 1, "failed");
+  expect(
+    (await retryPress(env, { expectedEvidenceRevision, attempt: 1 })).status,
+  ).toBe(200);
+  // The route reads the newest attempt before its network reads; the
+  // transaction that records the offer must see it by itself.
+  Object.assign(env.hub.hub, { attemptUnseen: () => false });
+  expect(await press(env.dispatchRequest(none))).toMatchObject({
+    status: 409,
+    code: "stale-revision",
+  });
+  expect((await env.feed.poll(null)).events).toEqual([]);
+  expect(shown(env).remaining).toBe(1);
+});
