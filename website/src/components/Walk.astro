@@ -9,6 +9,7 @@
 // A drawing may also follow `data-step` on the figure. The text of the step
 // stands under the drawing, in a place as tall as the longest.
 // scripts/walk.ts moves it.
+import RunButton from "./RunButton.astro";
 import type { Step } from "../lib/architecture.ts";
 
 interface Props {
@@ -28,7 +29,7 @@ const { id, label, steps } = Astro.props;
       <div class="numbers">
         {steps.map((s, i) => <button type="button" data-pick={s.id} disabled aria-label={`Step ${i + 1}: ${s.title}`}>{i + 1}</button>)}
       </div>
-      <button type="button" class="run" data-run aria-label="Pause motion" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path class="to-pause" d="M6 4h4v16H6zM14 4h4v16h-4z" /><path class="to-play" d="M7 3.5v17L20.5 12Z" /></svg></button>
+      <RunButton />
     </div>
     <ol class="stack">
       {
@@ -112,35 +113,6 @@ const { id, label, steps } = Astro.props;
     background: var(--accent);
     color: var(--on-accent);
     box-shadow: 0 0 22px color-mix(in srgb, var(--accent) 40%, transparent);
-  }
-  .run {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: var(--tap);
-    height: var(--tap);
-    padding: 0;
-    border: 1px solid var(--line-strong);
-    border-radius: 50%;
-    background: none;
-    color: var(--ink);
-    cursor: pointer;
-  }
-  .run:hover {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
-  .run svg {
-    width: 15px;
-    height: 15px;
-    fill: currentColor;
-  }
-  .to-play,
-  :global(.halted) .to-pause {
-    display: none;
-  }
-  :global(.halted) .to-play {
-    display: inline;
   }
   ol {
     margin: 0;

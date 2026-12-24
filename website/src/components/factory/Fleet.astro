@@ -2,7 +2,8 @@
 // The hub, two machines and a few issues. The issues move as the steps say:
 // into the places of the machines, to the person who has to answer, and from
 // a machine that disappeared to the other one. The figure is written as it
-// stands after the last step; `data-step` on the walk places the cards.
+// stands after the last step; `data-step` on the walk places the cards. The
+// steps under it say the same in words, so a screen reader hears those.
 import StationMark from "../scene/StationMark.astro";
 
 const CARDS = [
@@ -19,7 +20,7 @@ const spans = (says: readonly string[]) =>
   });
 ---
 
-<div class="fleet">
+<div class="fleet" aria-hidden="true">
   <svg class="wires wide-only" viewBox="0 0 1200 380" preserveAspectRatio="none" aria-hidden="true">
     <path d="M216 190H408" /><path d="M408 190H470Q494 190 494 166V120Q494 96 518 96H560" /><path class="to-b" d="M408 190H470Q494 190 494 214V262Q494 286 518 286H560" />
     <path class="ask" d="M1104 168V240" />

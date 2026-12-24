@@ -70,7 +70,7 @@ function labelSwitches(): void {
 }
 
 /** Plays a figure again from its start. */
-export function replay(figure: Element): void {
+function replay(figure: Element): void {
   if (motion() === "none") return;
   setMotion("on");
   for (const animation of figure.getAnimations({ subtree: true }))

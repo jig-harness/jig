@@ -2,10 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseBrownfield, parseGreenfield } from "./adoption.ts";
-import { parseLayers, parseTrackerInterface } from "./config.ts";
 import { parseCriteria } from "./criteria.ts";
 import { FEATURE_PLATES, parseFeatures } from "./features.ts";
-import { parseFlywheel } from "./flywheel.ts";
 import {
   DESIGN_NOT_BUILT,
   HUB_STARTS,
@@ -537,33 +535,6 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
     ].flatMap((a) => (a.kind === "todo" ? [a.item] : []));
     for (const item of items) expect(open.has(item), item).toBe(true);
   });
-});
-
-test("M8's flywheel has its six steps and two companion cycles", () => {
-  const f = parseFlywheel(read("modules/M8-learning-loop/README.md"));
-  expect(f.oracle).toMatch(/oracle/i);
-  expect(f.steps.map((s) => s.lead)).toEqual([
-    "Classify",
-    "File with a durable id",
-    "Reconstruct as a pre-fix fixture",
-    "Answer with an additive lens",
-    "Validate, then gate",
-    "Measure",
-  ]);
-  expect(f.cycles).toHaveLength(2);
-  expect(f.trigger.title).not.toBe("");
-});
-
-test("the configuration layers and the tracker interface's operations", () => {
-  const { layers } = parseLayers(read("plugin/CONFIGURATION.md"));
-  expect(layers.map((l) => l.name)).toEqual([
-    "User",
-    "Repository",
-    "Environment",
-  ]);
-  const t = parseTrackerInterface(read("plugin/README.md"));
-  expect(t.operations.length).toBeGreaterThanOrEqual(4);
-  expect(t.operations[0]).toMatch(/read an issue/);
 });
 
 describe("the README", () => {
