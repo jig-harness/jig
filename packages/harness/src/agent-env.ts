@@ -93,15 +93,13 @@ export function agentEnv(
 
 /** An isolated agent's home: new, empty and gone with the isolation. */
 export const AGENT_HOME = "/run/jig/home";
+/** The system's program directories, after the repository's pinned tools. */
+const ISOLATED_PATH = ["/usr/local/bin", "/usr/bin", "/bin"] as const;
+/** The search path of an isolated agent: pinned tools first, then the system's. */
+export const isolatedPath = (pinned: readonly string[] = []): string =>
+  [...new Set([...pinned, ...ISOLATED_PATH])].join(":");
 /** What an isolated agent keeps of the caller's: words about the person and the language, never a path or a proxy. */
 const ISOLATED_KEPT = ["USER", "LOGNAME", "LANG", "LANGUAGE", "TZ", "TERM"];
-const ISOLATED_FIXED: Readonly<Record<string, string>> = {
-  ...FIXED,
-  HOME: AGENT_HOME,
-  PATH: "/usr/local/bin:/usr/bin:/bin",
-  SHELL: "/bin/bash",
-  TMPDIR: "/tmp",
-};
 /** What the isolation's own programs add: where it starts, the way to the model, and the attempt's mark. */
 const ISOLATED_ADDED = ["PWD", "HTTPS_PROXY", "JIG_WORKER_ATTEMPT"];
 
@@ -114,12 +112,17 @@ const isKeptIsolated = (name: string, tool: ToolId): boolean =>
 const isolatedFixed = (
   tool: ToolId,
   opencodeConfig?: string,
+  path = isolatedPath(),
 ): Readonly<Record<string, string>> => ({
   ...isolatedTool(tool)?.settings,
   ...(opencodeConfig === undefined
     ? {}
     : { OPENCODE_CONFIG_CONTENT: opencodeConfig }),
-  ...ISOLATED_FIXED,
+  ...FIXED,
+  HOME: AGENT_HOME,
+  PATH: path,
+  SHELL: "/bin/bash",
+  TMPDIR: "/tmp",
 });
 
 /** The whole environment of an agent that runs isolated. */
@@ -127,13 +130,14 @@ export const isolatedEnv = (
   from: Environment,
   tool: ToolId,
   opencodeConfig?: string,
+  path?: string,
 ): Record<string, string> => ({
   ...Object.fromEntries(
     Object.entries(from).flatMap(([name, value]) =>
       value !== undefined && isKeptIsolated(name, tool) ? [[name, value]] : [],
     ),
   ),
-  ...isolatedFixed(tool, opencodeConfig),
+  ...isolatedFixed(tool, opencodeConfig, path),
 });
 
 /** What is wrong with `env` as the environment of an isolated agent, or undefined. */
@@ -141,8 +145,9 @@ export function isolatedEnvProblem(
   env: Environment,
   tool: ToolId,
   opencodeConfig?: string,
+  path?: string,
 ): string | undefined {
-  const fixed = isolatedFixed(tool, opencodeConfig);
+  const fixed = isolatedFixed(tool, opencodeConfig, path);
   const extra = Object.keys(env).find(
     (name) =>
       !isKeptIsolated(name, tool) &&

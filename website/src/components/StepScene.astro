@@ -40,6 +40,7 @@ const pc = (part: number, whole: number) => `${((part / whole) * 100).toFixed(2)
         ))
       }
     </ol>
+    <p class="hint" data-hint hidden>Press a step to stay with it.</p>
     <button type="button" class="run" data-run aria-label="Pause motion" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path class="to-pause" d="M6 4h4v16H6zM14 4h4v16h-4z" /><path class="to-play" d="M7 3.5v17L20.5 12Z" /></svg></button>
   </div>
 </div>
@@ -89,6 +90,8 @@ const pc = (part: number, whole: number) => `${((part / whole) * 100).toFixed(2)
     line-height: 1.6;
     text-shadow:
       0 0 2px var(--bg),
+      0 0 3px var(--bg),
+      0 0 3px var(--bg),
       0 0 4px var(--bg),
       0 0 6px var(--bg),
       0 0 14px var(--bg);
@@ -151,6 +154,19 @@ const pc = (part: number, whole: number) => `${((part / whole) * 100).toFixed(2)
     margin: 0;
     text-wrap: pretty;
   }
+  /* Said only where the script has made the stations work. */
+  .hint {
+    position: absolute;
+    left: 0;
+    bottom: -26px;
+    margin: 0;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .live .caption {
+    margin-bottom: 30px;
+  }
   .labels button:enabled {
     cursor: pointer;
   }
@@ -201,10 +217,6 @@ const pc = (part: number, whole: number) => `${((part / whole) * 100).toFixed(2)
       margin: -14px -8% 0;
     }
     .labels button {
-    padding: 0;
-    border: 0;
-    background: none;
-    font-family: var(--sans);
       height: 33%;
       transform: translate(-50%, -65%);
       font-size: clamp(12.5px, 3.45vw, 15px);

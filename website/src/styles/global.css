@@ -563,6 +563,8 @@ h3.display {
   color: var(--accent);
   border: 1px solid var(--line-strong);
   border-radius: 999px;
+  /* As wide as "Copied", which it says after a press. */
+  min-width: 74px;
   padding: 5px 9px;
   cursor: pointer;
   flex: none;

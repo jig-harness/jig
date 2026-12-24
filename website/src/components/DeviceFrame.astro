@@ -86,10 +86,11 @@ const { kind, label, class: cls } = Astro.props;
     overflow: hidden;
     background: var(--bg);
   }
-  .screen > :global(:is(img, picture, picture img, iframe)) {
-    display: block;
+  /* No display here: a picture per theme sets its own. */
+  .screen > :global(:is(img, iframe)) {
     width: 100%;
     border: 0;
+    vertical-align: top;
   }
   .phone {
     padding: 7px;
