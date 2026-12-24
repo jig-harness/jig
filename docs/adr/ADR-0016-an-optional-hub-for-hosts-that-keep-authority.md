@@ -344,8 +344,9 @@ the sweep and the alarms, and Effect stays declined.
   what it saves.
 - **Queries limited to what SQLite and PostgreSQL share.** Rejected: it
   forbids JSON functions and makes filtering happen in code, a cost paid
-  now for an adapter no team has asked for; a PostgreSQL adapter accepts
-  rework instead.
+  now for an adapter no team has asked for. What PostgreSQL needs in other
+  words is kept in one place instead
+  ([2026-12-23](#2026-12-23--postgresql-runs-the-same-storage-operations-v120)).
 - **Per-host fixes only.** Conditional reads on each host and each host's
   tick sending a heartbeat to an external monitor close part of the
   problem with no hub: the GitHub side of reads that did not change, and
@@ -890,10 +891,12 @@ cutover. PostgreSQL for managed databases and larger teams is the first
 infrastructure priority afterward. The [database design](../../design/hub-data.md#database-design)
 covers both before implementation. Define one logical model and named,
 atomic changes through [`StoragePort`](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/storage.ts).
-Give each dialect its own [Drizzle](../../GLOSSARY.md#drizzle) schema,
-operations and migrations. Keep the portability gate and register each
-table under [ADR-0013](ADR-0013-records-not-a-daemon.md). Verify the same safety rules
-and replay the same cases against each implementation, including
+Both engines run the same operations, and one place holds what PostgreSQL
+needs in other words, as
+[v1.20](#2026-12-23--postgresql-runs-the-same-storage-operations-v120)
+decided in place of separate implementations. Keep the portability gate and
+register each table under [ADR-0013](ADR-0013-records-not-a-daemon.md). Verify
+the same safety rules and replay the same cases on each engine, including
 [contention](../../design/hub-data.md#benchmark-profiles) in one work
 partition per instance. Serverless deployment remains optional and
 requires its own design. Verify each driver's transaction and recovery
