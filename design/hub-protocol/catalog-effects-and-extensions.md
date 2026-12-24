@@ -474,7 +474,7 @@ past cutover.
     incomplete syncs without widening grants.
 - **State transition / Durable decision point:** Directory partition commits versioned team edges and membership intervals to write-ahead authorization ledger, advancing `grantRevision` and recomputing affected `scopeDigest`s
 - **Allowed effects:** Extends scoped read visibility and analytics slicing without changing cutover wire envelopes or widening execution authority
-- **Transport / Route & Proof:** Deferred post-cutover admin/sync routes and `feed`/`auth` filter extensions
+- **Transport / Route & Proof:** Deferred post-cutover admin/sync routes and `feed`/`auth` filter extensions. Teams without child teams come first, through the [API for agents](README.md#the-api-for-agents)
 - **Limits, Timeouts & Retries:** Bounded tree depth (max 16) and fan-out; cycle-checked atomically
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `outside-scope`, `grant-stale`, `recovery-paused`
 

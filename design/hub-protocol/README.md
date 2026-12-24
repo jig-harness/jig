@@ -375,6 +375,7 @@ forges, trackers and third-party readers already depend on:
 | Agent inbox and outbox context messages | `later` | `OP-EXT-12`–`OP-EXT-13` | Context-only; never grants authority |
 | Advanced analytics comparison queries and paged JSON Lines exports | `later` | `OP-EXT-14` | Pinned revision set, cutoff and `grantRevision` |
 | Hierarchical teams (teams containing teams, read-only `"scoped"` manager visibility, point-in-time attribution, IdP/SCIM/GitHub Teams sync) | `later` | `OP-EXT-15` | Cutover keeps three minimal future-proofing hooks below; zero teams tables or routes ship at cutover |
+| The [API for agents](#the-api-for-agents): export of the Hub's state, a served description, and flat teams written by an administrator's token | `later` | — | Beside the frozen contract. Teams containing teams stay `OP-EXT-15`, comparisons over pinned measurements `OP-EXT-14` |
 | Shared organizational agent scaffolding bundles and host-brokered connectors | `later` | `OP-EXT-16` | Cutover carries optional pinned `contextBundles[]`, logical `requiredConnectors[]`, read-only `contextMounts[]`, `approvedConnectors[]`, and `work.decline` reasons (`bundle-unavailable`, `connector-unapproved`) |
 | Learnings and self-improvement feedback loop | `later` | `OP-EXT-17` | Cutover carries optional strictly advisory `learningSignals[]` on `work.result` and worker replies; aggregates into human-reviewed proposals post-cutover |
 | Hub-managed dispatcher operational overlay config (`host-managed-config.yaml`) | `later` | `OP-EXT-18` | Whole-YAML operational overlay per host under `fleet.admin` with strict dual-side validation and two-file host-sovereign separation; cutover reserves optional config feedback fields on `host.status` |
@@ -414,6 +415,65 @@ can be added post-cutover without breaking clients:
    externalActorId, principalId }` (where `principalId` is nullable until
    identity mapping resolves it), preserving point-in-time human and bot
    attribution for future historical team metrics without backfill.
+
+### The API for agents
+
+Planned, not built. [Two people on one repository](../hub-two-people.md#the-api-for-agents)
+says what it is for, which rules are defaults and which scenarios prove it. This
+section says how it goes over the wire.
+
+It adds calls to the `feed` listener, beside the frozen contract, as
+`health.totals` and `inbox.post` were added: an older Hub answers `404`, and an
+older client never sends them. Each uses the [common envelope](#layer-2-common-json-envelope)
+and the [common rules](#common-schema-and-wire-rules).
+
+| Call | Route | Capability | Idempotency |
+| --- | --- | --- | --- |
+| `api.describe` | `GET /feed/api` | Any valid token | `read-idempotent` |
+| `export.start` | `POST /feed/export/start` | `hub.export`, and what [each collection](../hub-two-people.md#the-export) asks for | `keyed-replay` |
+| `export.page` | `POST /feed/export/page` | The same | `read-idempotent` |
+| `teams.list` | `POST /feed/teams/list` | `fleet.read` or `health.read` | `read-idempotent` |
+| `teams.history` | `POST /feed/teams/history` | `teams.configure` | `read-idempotent` |
+| `teams.create` | `POST /feed/teams` | `teams.configure` | `keyed-replay` |
+| `teams.replace` | `PUT /feed/teams` | `teams.configure` | `keyed-replay` |
+| `teams.remove` | `POST /feed/teams/remove` | `teams.configure` | `keyed-replay` |
+
+- **Proof.** `Authorization: Bearer` with a token of `OP-ID-13`, and nothing else:
+  no session and no front, so no page can be made to send a team write.
+- **Two new capabilities**, `hub.export` and `teams.configure`, join the closed
+  list of `viewer.hello`. A client that does not know a value refuses the whole
+  answer. So readers are upgraded before anybody is given one, as with
+  `work.merge`. `teams.configure` is narrower than `fleet.admin`, which also
+  covers a host's configuration and ownership (`OP-EXT-18`, `OP-EXT-19`).
+  Neither includes the other.
+- **The description** is an [OpenAPI](https://spec.openapis.org/oas/v3.1.0) 3.1
+  document, generated from the definitions in `packages/protocol`. That version
+  uses the JSON Schema draft that the contract already uses.
+- **`export.start`** takes the collections and returns the header: schema
+  version, time, instance, the classes left out, a cursor for `viewer.changes`
+  and the first page cursor. It writes one history record.
+  **`export.page`** returns a `PagedCollection<T>` with at most 200 rows and 1 MiB,
+  within 5 seconds. Rows are ordered by their stable ID, and the cursor is bound as
+  [rule 6](#common-schema-and-wire-rules) says. A cursor ends one hour after
+  `export.start`. It pins no revision set: that is `OP-EXT-14`.
+- **The lane for exports** has two slots for the Hub and one for a viewer, apart
+  from the other viewer slots. A full lane answers `hub-busy` or `rate-limited`
+  with `retryMs`.
+- **A team** is `{ teamId, name, groups[], hostIds[], revision }`: at most 200
+  teams, and 20 group values and 200 hosts in each, which fits the 16 KiB body of
+  `feed`. `teams.create` names no revision. `teams.replace` and `teams.remove` carry
+  `expectedRevision`, and a different one is `stale-revision`.
+- **Order of the checks of a write:** the token and the current grant, then the
+  `idempotencyKey`, then the revision, then the content. An unknown or revoked
+  host is `invalid-request`.
+- **`dryRun: true`** runs the same checks and returns the difference. It
+  uses up no key and writes no history record.
+- **The commit** goes through the directory and its recovery log, with the
+  history record in the same transaction. Whoever it narrows gets a new
+  `grantRevision` in every partition before the reply (`OP-EFF-07`).
+
+`jig hub api`, `jig hub export` and `jig hub teams` are clients of these calls,
+and use the definitions the description is made from.
 
 ### Cutover hooks for shared scaffolding, per-model token metrics and learnings
 

@@ -850,7 +850,9 @@ live test tenant. It runs beside
 the PostgreSQL work, reached only over the private network at first
 ([ADR-0016 v1.21](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-24--company-sign-in-through-oidc-comes-first-on-the-private-network-v121)).
 Teams follow it, starting from the
-[scenarios for two people on one repository](hub-two-people.md).
+[scenarios for two people on one repository](hub-two-people.md), with an
+[API for agents](hub-two-people.md#the-api-for-agents) to export what the Hub has
+and set up teams.
 
 What it will build after that, one pull request per wave:
 
