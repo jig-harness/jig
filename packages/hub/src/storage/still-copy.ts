@@ -39,13 +39,13 @@ export const digests = (path: string): string =>
 
 /** Runs at each moment where another program can change the original, for a
  * test of a file in use. */
-type WhileCopying = (moment: "found" | "copied") => void;
+type WhileCopying = (moment: "found" | "copied", part?: string) => void;
 
 function copyParts(path: string, target: string, moment?: WhileCopying) {
   for (const part of PARTS) {
     rmSync(target + part, { force: true });
     if (!existsSync(path + part)) continue;
-    moment?.("found");
+    moment?.("found", part);
     copyFileSync(path + part, target + part);
     // The mode comes with a copy, and the original may be read-only.
     chmodSync(target + part, 0o600);

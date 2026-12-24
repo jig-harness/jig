@@ -240,9 +240,13 @@ test("a copy waits until nothing writes to the file, and gives up", async () => 
     expect(await copyDuring(Number.POSITIVE_INFINITY)).toBeUndefined();
     // A fold takes the log away after the copy has found it.
     writeFileSync(`${file}-wal`, "to be folded");
-    const folded = await copyStill(file, target, (moment) => {
-      if (moment === "found") rmSync(`${file}-wal`, { force: true });
+    let taken = 0;
+    const folded = await copyStill(file, target, (moment, part) => {
+      if (moment !== "found" || part !== "-wal") return;
+      taken += 1;
+      rmSync(`${file}-wal`);
     });
+    expect(taken).toBe(1);
     expect(folded).toBe(digests(file));
   } finally {
     rmSync(dir, { recursive: true, force: true });
