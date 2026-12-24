@@ -351,3 +351,107 @@ test("a run the reader does not see whole is withheld and counted", () => {
   expect(record.runs.map(({ workId }) => workId)).toEqual([ISSUE]);
   expect(record.withheld).toBe(2);
 });
+
+const HIDDEN = "2002";
+/** Sees every repository but the hidden one. */
+const notHidden = sees(
+  (boundary) => !boundary.some((repo) => repo.includes(HIDDEN)),
+);
+
+test("a report or a charge recorded for a hidden repository stays out", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  delivered(db);
+  db.run("UPDATE observation SET boundary=? WHERE work_id=?", [
+    JSON.stringify([`sample/${HIDDEN}`]),
+    ISSUE,
+  ]);
+  charge(db, "c-hidden", ISSUE, 900_000);
+  db.run("UPDATE charge SET boundary=?", [
+    JSON.stringify([`sample/${HIDDEN}`]),
+  ]);
+  // A visible charge read after the hidden one does not uncover the work's.
+  charge(db, "c-later", ISSUE, 100_000);
+  const [pickup] = readOf(db, notHidden)().runs;
+  expect(pickup?.streams).toBeNull();
+  expect(pickup?.unknown.streams).toBe("withheld");
+  expect(pickup?.observed).toEqual({ models: [], evidence: "none" });
+  expect(pickup?.cost.confirmed).toBeNull();
+  expect(pickup?.unknown.confirmed).toBe("withheld");
+});
+
+test("the facts of a pull request the reader cannot see stay off the issue's run", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  delivered(db);
+  settle(db, 41);
+  db.run(
+    `INSERT INTO offer(p,offer_id,host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload)
+    VALUES('work','o-pull','h','boot',?,1,1,'done',1,?)`,
+    [
+      PULL,
+      JSON.stringify({
+        inputs: [
+          {
+            partition: `repo:["github.com","${HIDDEN}"]`,
+            target: JSON.stringify(["pull", 41]),
+          },
+        ],
+      }),
+    ],
+  );
+  const record = readOf(db, notHidden)();
+  expect(record.runs.map(({ workId }) => workId)).toEqual([ISSUE]);
+  expect(record.withheld).toBe(2);
+  expect(record.runs[0]).toMatchObject({
+    pull: null,
+    merge: null,
+    repairRounds: null,
+  });
+  expect(record.runs[0]?.unknown).toMatchObject({
+    pull: "withheld",
+    merge: "withheld",
+    repairRounds: "withheld",
+  });
+});
+
+test("first publication and charge sharing count runs the reader does not get", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  launch(db, ISSUE, 1, "pickup");
+  launch(db, ISSUE, 2, "pickup");
+  openPull(db, ISSUE, 2, 41);
+  charge(db, "c-issue", ISSUE, 1_000);
+  // The opening run is the issue's second, and both runs share its charge.
+  const [, second] = readOf(db)().runs;
+  expect(second?.firstAttemptPublished).toBe(false);
+  expect(second?.cost.confirmed).toBeNull();
+  expect(second?.unknown.confirmed).toBe("unapportioned");
+});
+
+test("a partial report says so, and every accepted report names its models", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  launch(db, ISSUE, 1, "pickup");
+  report(db, ISSUE, 1, [{ model: MODEL, input: 1, output: 1 }]);
+  db.run("UPDATE observation SET coverage='partial'");
+  const proposal = JSON.stringify(["result", ISSUE, 1, "proposal"]);
+  db.run(
+    `INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,work_id,attempt_no,run_id,details)
+    VALUES('work','host',?,1,'b',150,150,'complete',?,1,'run-p','{}')`,
+    [proposal, ISSUE],
+  );
+  db.run(
+    `INSERT INTO token_line(p,source,event_id,revision,ordinal,provider,model,started_ms,ended_ms,input_tokens,output_tokens)
+    VALUES('work','host',?,1,0,'anthropic','claude-haiku-5-5',100,150,1,1)`,
+    [proposal],
+  );
+  const [run] = readOf(db)().runs;
+  expect(run?.streamsCoverage).toBe("partial");
+  expect(run?.observed).toEqual({
+    models: ["claude-haiku-5-5", MODEL],
+    evidence: "mixed",
+  });
+  // A run without a pull request says why it has no first publication.
+  expect(run?.unknown.firstAttemptPublished).toBe("no-pull");
+});

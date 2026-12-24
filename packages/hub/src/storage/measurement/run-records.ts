@@ -17,11 +17,19 @@ import {
 import { settlementOf } from "../pull-settlement.ts";
 import { parseStoredJson } from "../records.ts";
 import { sourceItemOf } from "../work-id.ts";
-import { boundaryReader, type Sight } from "./boundary.ts";
+import {
+  type BoundaryReader,
+  boundaryReader,
+  maySee,
+  type Sight,
+} from "./boundary.ts";
 import { readCharges } from "./charge-row.ts";
 import { countingReport } from "./delivered.ts";
 import { isPurged, purgedSince } from "./erased.ts";
+import { newestSql, readEvidence } from "./model.ts";
 import { horizons } from "./periods.ts";
+import { tokenLines } from "./run-parts.ts";
+import { isDisputed } from "./samples.ts";
 
 const RUN_RECORDS_SCHEMA = "jig-run-records/v1";
 
@@ -48,7 +56,11 @@ export type Unknown =
   /** No dated price for the run's streams is available here. */
   | "no-price-source"
   /** The run has not ended. */
-  | "running";
+  | "running"
+  /** The reader's grant does not cover every repository the fact is about. */
+  | "withheld"
+  /** The fact was purged. */
+  | "purged";
 
 /** How a run failed, with the account's limits apart from the work's. */
 export type FailureClass =
@@ -123,6 +135,8 @@ export interface RunRecord {
   /** On the run that opened the pull request: the repair runs that started. */
   readonly repairRounds: number | null;
   readonly streams: readonly Stream[] | null;
+  /** How much of the run the counting report covers, as the host said. */
+  readonly streamsCoverage: string | null;
   readonly cost: {
     readonly confirmed: readonly Amount[] | null;
     readonly estimate: null;
@@ -157,7 +171,7 @@ function launches(db: Queries, workIds: readonly string[]) {
     AND e.work_id IN (SELECT value FROM json_each(${JSON.stringify(workIds)}))
     AND e.reservation=(SELECT n.reservation FROM effect AS n WHERE n.p=e.p AND n.work_id=e.work_id
       AND n.attempt_no=e.attempt_no AND n.effect_kind='launch' AND json_extract(n.evidence,'$.startedAtMs') IS NOT NULL
-      ORDER BY n.consumed_ms DESC,n.reservation DESC LIMIT 1)
+      ORDER BY json_extract(n.evidence,'$.startedAtMs') DESC,n.consumed_ms DESC,n.reservation DESC LIMIT 1)
     ORDER BY e.work_id,e.attempt_no`);
 }
 
@@ -177,8 +191,13 @@ interface Scope {
   readonly openings: readonly OpenedPull[];
   readonly firstAttempt: number | undefined;
   readonly keptFromMs: number;
+  /** Every started run of each work order, whether the reader gets it or not. */
   readonly runsOf: ReadonlyMap<string, number>;
-  readonly charges: ReadonlyMap<string, readonly Amount[]>;
+  /** The visible charges of each work order, or withheld when any is hidden. */
+  readonly charges: ReadonlyMap<string, readonly Amount[] | "withheld">;
+  readonly sight: Sight;
+  readonly boundaries: BoundaryReader;
+  readonly pullFacts: (pullId: string) => "visible" | "withheld" | "purged";
 }
 
 type Unknowns = Record<string, Unknown>;
@@ -225,8 +244,22 @@ function publication(
     : null;
   if (row.work_id !== scope.issue || !opening || !pull) {
     const why = row.work_id === scope.issue ? "no-pull" : "on-opening-run";
-    Object.assign(unknown, { merge: why, repairRounds: why });
+    Object.assign(unknown, {
+      firstAttemptPublished: why,
+      merge: why,
+      repairRounds: why,
+    });
     return { pull, ...UNPUBLISHED };
+  }
+  const facts = scope.pullFacts(opening.pullId);
+  if (facts !== "visible") {
+    Object.assign(unknown, {
+      pull: facts,
+      firstAttemptPublished: facts,
+      merge: facts,
+      repairRounds: facts,
+    });
+    return { pull: null, ...UNPUBLISHED };
   }
   return {
     pull,
@@ -236,7 +269,8 @@ function publication(
   };
 }
 
-/** Each stream the counting report billed apart, or null without one. */
+/** Each stream the counting report billed apart, or null without one the
+ * reader may see. */
 function streamsOf(
   db: Queries,
   row: LaunchRow,
@@ -245,26 +279,49 @@ function streamsOf(
   unknown: Unknowns,
 ) {
   const counted = countingReport(db, row.work_id, attempt);
-  if (counted)
-    return counted.lines.map((line) => ({
-      provider: line.provider,
-      model: line.model,
-      inputTokens: line.inputTokens,
-      outputTokens: line.outputTokens,
-      cacheReadTokens: line.cacheReadTokens,
-      cacheWriteTokens: line.cacheWriteTokens,
-      reasoningTokens: line.reasoningTokens,
-    }));
+  if (counted && maySee(scope.sight, scope.boundaries, counted.report))
+    return {
+      streams: counted.lines.map((line) => ({
+        provider: line.provider,
+        model: line.model,
+        inputTokens: line.inputTokens,
+        outputTokens: line.outputTokens,
+        cacheReadTokens: line.cacheReadTokens,
+        cacheWriteTokens: line.cacheWriteTokens,
+        reasoningTokens: line.reasoningTokens,
+      })),
+      streamsCoverage: counted.report.coverage,
+    };
   const startedAtMs = agentRunOf(db, row.work_id, attempt)?.startedAtMs;
-  unknown.streams =
-    (startedAtMs ?? scope.keptFromMs) < scope.keptFromMs
+  unknown.streams = counted
+    ? "withheld"
+    : (startedAtMs ?? scope.keptFromMs) < scope.keptFromMs
       ? "beyond-kept"
       : "not-reported";
-  return null;
+  return { streams: null, streamsCoverage: null };
 }
 
-function observedOf(streams: readonly Stream[] | null): RunRecord["observed"] {
-  const models = [...new Set(streams?.map(({ model }) => model))].sort();
+/** The models that every accepted report of the run the reader may see names. */
+function observedOf(
+  db: Queries,
+  row: LaunchRow,
+  scope: Scope,
+): RunRecord["observed"] {
+  const reports = readEvidence(
+    db,
+    sql`o.p='work' AND o.work_id=${row.work_id} AND o.attempt_no=${row.attempt_no}
+      AND o.parent_id IS NULL AND ${newestSql}`,
+  ).filter(
+    (report) =>
+      !isDisputed(report) && maySee(scope.sight, scope.boundaries, report),
+  );
+  const models = [
+    ...new Set(
+      reports.flatMap((report) =>
+        tokenLines(db, report).map(({ model }) => model),
+      ),
+    ),
+  ].sort();
   const evidence =
     models.length > 1 ? "mixed" : models.length === 1 ? "reported" : "none";
   return { models, evidence };
@@ -286,13 +343,12 @@ function costOf(
 ): RunRecord["cost"] {
   const charged = scope.charges.get(workId);
   const isShared = (scope.runsOf.get(workId) ?? 0) > 1;
-  if (!charged) unknown.confirmed = "not-confirmed";
-  else if (isShared) unknown.confirmed = "unapportioned";
   unknown.estimate = "no-price-source";
-  return {
-    confirmed: charged && !isShared ? sumByCurrency(charged) : null,
-    estimate: null,
-  };
+  if (!charged) unknown.confirmed = "not-confirmed";
+  else if (charged === "withheld") unknown.confirmed = "withheld";
+  else if (isShared) unknown.confirmed = "unapportioned";
+  else return { confirmed: sumByCurrency(charged), estimate: null };
+  return { confirmed: null, estimate: null };
 }
 
 function appliedOf(
@@ -318,21 +374,53 @@ function recordOf(db: Queries, row: LaunchRow, scope: Scope): RunRecord {
     issueType: "not-recorded",
     issueSize: "not-recorded",
   };
-  const streams = streamsOf(db, row, attempt, scope, unknown);
+  const { streams, streamsCoverage } = streamsOf(
+    db,
+    row,
+    attempt,
+    scope,
+    unknown,
+  );
   return {
     workId: row.work_id,
     attempt,
     kind: target.workflow,
     applied: appliedOf(target, unknown),
-    observed: observedOf(streams),
+    observed: observedOf(db, row, scope),
     issueType: null,
     issueSize: null,
     failure: failureOf(row.terminal, unknown),
     ...publication(db, row, attempt, scope, unknown),
     streams,
+    streamsCoverage,
     cost: costOf(row.work_id, scope, unknown),
     unknown,
   };
+}
+
+/** Charges of these work orders the reader may see, grouped by work. A work
+ * order with any charge recorded for a repository the reader cannot see has
+ * its charges withheld. */
+function chargesOf(
+  db: Queries,
+  workIds: readonly string[],
+  sight: Sight,
+  boundaries: BoundaryReader,
+) {
+  const found = new Map<string, Amount[] | "withheld">();
+  for (const charge of readCharges(
+    db,
+    sql`conflicted=0 AND work_id IN (SELECT value FROM json_each(${JSON.stringify(workIds)}))`,
+  )) {
+    const workId = charge.workId ?? "";
+    const seen = found.get(workId) ?? [];
+    const isVisible =
+      sight.of(boundaries.ofWork(charge)) === "visible" &&
+      sight.of(boundaries.qualifiedInputs(workId)) === "visible";
+    if (seen !== "withheld")
+      found.set(workId, isVisible ? [...seen, charge] : "withheld");
+  }
+  return found;
 }
 
 /** One issue's runs for a reader whose sight the caller resolved from its
@@ -350,31 +438,26 @@ export function readRunRecords(
   const pullIds = [...new Set(openings.map(({ pullId }) => pullId))];
   const boundaries = boundaryReader(db);
   const hasPurges = purgedSince(db, 0);
+  const purged = (workId: string, atMs: number) => {
+    if (!hasPurges) return false;
+    const boundary = boundaries.ofInputs(workId);
+    return boundary.length === 0 || isPurged(db, boundary, atMs);
+  };
+  const visible = (workId: string) =>
+    sight.of(boundaries.qualifiedInputs(workId)) === "visible";
+  const started = launches(db, [issue, ...pullIds]);
+  const runsOf = new Map<string, number>();
+  for (const { work_id } of started)
+    runsOf.set(work_id, (runsOf.get(work_id) ?? 0) + 1);
   let withheld = 0;
-  const rows = launches(db, [issue, ...pullIds]).filter((row) => {
-    const boundary = boundaries.ofInputs(row.work_id);
-    if (
-      hasPurges &&
-      (boundary.length === 0 || isPurged(db, boundary, Number(row.started)))
-    )
-      return false;
-    if (sight.of(boundaries.qualifiedInputs(row.work_id)) === "visible")
-      return true;
+  const rows = started.filter((row) => {
+    if (purged(row.work_id, Number(row.started))) return false;
+    if (visible(row.work_id)) return true;
     withheld += 1;
     return false;
   });
-  const runsOf = new Map<string, number>();
-  for (const { work_id } of rows)
-    runsOf.set(work_id, (runsOf.get(work_id) ?? 0) + 1);
-  const seen = [...runsOf.keys()];
-  const charges = Map.groupBy(
-    readCharges(
-      db,
-      sql`conflicted=0 AND work_id IN (SELECT value FROM json_each(${JSON.stringify(seen)}))`,
-    ),
-    ({ workId }) => workId ?? "",
-  );
-  const issueAttempts = rows
+  const charges = chargesOf(db, [...runsOf.keys()], sight, boundaries);
+  const issueAttempts = started
     .filter((row) => row.work_id === issue)
     .map((row) => storedInteger(row.attempt_no, "attempt number", 1));
   const scope: Scope = {
@@ -384,12 +467,22 @@ export function readRunRecords(
     keptFromMs: horizons(nowMs).evidenceMs,
     runsOf,
     charges,
+    sight,
+    boundaries,
+    pullFacts: (pullId) => {
+      if (!visible(pullId)) return "withheld";
+      const { firstAtMs } = startedRepairRounds(db, pullId);
+      return firstAtMs !== null && purged(pullId, firstAtMs)
+        ? "purged"
+        : "visible";
+    },
   };
-  const unassignedCharges = [...charges.entries()]
-    .filter(([workId]) => (runsOf.get(workId) ?? 0) > 1)
-    .flatMap(([workId, amounts]) =>
-      sumByCurrency(amounts).map((amount) => ({ workId, ...amount })),
-    );
+  const unassignedCharges = [...charges.entries()].flatMap(
+    ([workId, amounts]) =>
+      amounts === "withheld" || (runsOf.get(workId) ?? 0) < 2
+        ? []
+        : sumByCurrency(amounts).map((amount) => ({ workId, ...amount })),
+  );
   return {
     schema: RUN_RECORDS_SCHEMA,
     issue,
