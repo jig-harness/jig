@@ -327,11 +327,12 @@ export function attemptDeclineOf(work: WorkItem, hostVisible: boolean) {
   return attemptDecline ? { attemptDecline } : {};
 }
 
-/** What a follow-up wrote before it failed, for viewers who may see the
- * machine that wrote it. The result of a completed one names its own writes. */
+/** What a follow-up wrote, for viewers who may see the machine that wrote it.
+ * A completed one keeps them too: its result can leave out what an earlier try
+ * wrote, and `reason` can be too short for the rest. */
 export function followupWritesOf(work: WorkItem, hostVisible: boolean) {
   const { attempt } = work;
-  return hostVisible && attempt?.followupWrites && !attempt.followupSummary
+  return hostVisible && attempt?.followupWrites
     ? { followupWrites: [...attempt.followupWrites] }
     : {};
 }

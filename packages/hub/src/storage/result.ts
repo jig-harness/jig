@@ -2,7 +2,10 @@ import {
   publicationPreviewBytes,
   publicationRefusalCode,
 } from "@jig/protocol/publication-preview";
-import { leadingWrites } from "@jig/protocol/followup-writes";
+import {
+  leadingWrites,
+  RESULT_SUMMARY_LIMIT,
+} from "@jig/protocol/followup-writes";
 import { matchesRoundPreview } from "./publication-round.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import type { ParkedDecision } from "@jig/protocol/contract";
@@ -186,13 +189,20 @@ function summaryOfFollowup(
   return cleanLines(summary);
 }
 
+/** The lines that arrived whole: a host may have cut the last one of a result
+ * that is as long as it can be. */
+const wholeLines = (summary: string) =>
+  summary.length < RESULT_SUMMARY_LIMIT
+    ? summary
+    : summary.slice(0, Math.max(0, summary.lastIndexOf("\n")));
+
 /** Keep what a follow-up wrote to the tracker, however its attempt ended and
  * also when the result comes after the attempt was closed: the writes stand. */
 function recordFollowupWrites(
   tx: Queries,
   { workId, attempt, summary }: TerminalResult,
 ) {
-  const writes = summary ? leadingWrites(cleanLines(summary)) : [];
+  const writes = summary ? leadingWrites(cleanLines(wholeLines(summary))) : [];
   if (!writes.length || !followupOfAttempt(tx, workId, attempt)) return;
   const stored = first<{ proposal: string | null }>(
     tx,

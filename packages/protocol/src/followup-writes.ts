@@ -2,6 +2,9 @@
 // result, and how the Hub reads them back. The links reach a person also when
 // the follow-up failed after it had written them.
 
+/** The longest summary that a result takes. */
+export const RESULT_SUMMARY_LIMIT = 1_024;
+
 /** The most writes that a Work row links. */
 export const MAX_FOLLOWUP_WRITES = 8;
 

@@ -2413,10 +2413,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "bc3ae4b36b8e627ebfe714785360d9da48a2b991ef1bb7f683aeded7355c0f5a",
+      "specSha256": "f89e9e773977299a9ea39c9b6cde6446072ff3a1ec9bdf4bd5cf4ba5a9b79170",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "Linking what a failed follow-up already wrote, to viewers who may see its host, adds no permission or state transition."
+      "unchangedReason": "Linking what a follow-up already wrote, to viewers who may see its host, adds no permission or state transition."
     },
     {
       "id": "OP-VIEW-03",

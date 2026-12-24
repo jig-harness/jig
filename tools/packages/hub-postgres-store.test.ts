@@ -5,6 +5,7 @@ import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { Worker } from "node:worker_threads";
 import { drizzle } from "drizzle-orm/bun-sqlite";
+import { sql } from "drizzle-orm/sql";
 import {
   connect,
   gatedWriter,
@@ -17,6 +18,7 @@ import {
   openPostgresStorage,
   provisionPostgres,
 } from "../../packages/hub/src/storage/postgres/connection.ts";
+import { newestAttempt } from "../../packages/hub/src/storage/work-attempt.ts";
 import { migratePostgresHub } from "../../packages/hub/src/storage/postgres/schema.ts";
 import { awaitCount } from "../../packages/hub/src/storage/postgres/standstill.ts";
 import {
@@ -545,6 +547,44 @@ test.skipIf(!address)(
     expect(
       await openPostgresStorage(store.config).then(() => "opened", String),
     ).toMatch(/invalid Hub integer: partition_head/);
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "PostgreSQL reads what the tries of a follow-up wrote as SQLite does",
+  async () => {
+    using f = fixture();
+    const { sqlite } = connect(f.config);
+    using _closed = { [Symbol.dispose]: () => sqlite.close() };
+    await using store = await postgres();
+    using pg = await openPostgresStorage(store.config);
+    const url = (number: number) => `https://github.com/a/b/issues/${number}`;
+    const tries = [
+      ["runner", { followupWrites: `Filed ${url(1)}\nCommented ${url(2)}` }],
+      ["another", { followupWrites: `Filed ${url(3)}` }],
+      ["runner", null],
+      ["runner", { followupWrites: `Commented ${url(2)}\nClosed ${url(4)}` }],
+      ["runner", { version: 1 }],
+    ] as const;
+    const read = (mutate: typeof pg.mutate, db: Queries) => {
+      mutate("work", [], (tx) => {
+        order(tx, "pull");
+        for (const [at, [host, proposal]] of tries.entries())
+          tx.run(sql`INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,proposal,terminal,granted_ms)
+            VALUES ('work','pull',${at + 1},${host},'boot',1,${`lease-${at}`},1,${proposal && JSON.stringify(proposal)},'failed',1)`);
+        return accepted;
+      });
+      return newestAttempt(db, "pull", 1)?.attempt.followupWrites;
+    };
+    const lite = drizzle(sqlite);
+    const want = read(gatedWriter(lite), lite);
+    expect(want).toEqual([
+      { what: "Filed", url: url(1) },
+      { what: "Commented", url: url(2) },
+      { what: "Closed", url: url(4) },
+    ]);
+    expect(read(pg.mutate, pg.db)).toEqual(want);
   },
   60_000,
 );

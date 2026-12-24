@@ -1,7 +1,10 @@
 // Scope: a follow-up that wrote to the tracker and then failed: its row in Work
 // links what was written, whichever way the attempt ended.
 import { expect, test } from "bun:test";
-import { terminalResult } from "../../packages/dispatcher/src/publisher/results.ts";
+import {
+  measuredResult,
+  terminalResult,
+} from "../../packages/dispatcher/src/publisher/results.ts";
 import type { Ended } from "../../packages/dispatcher/src/publisher/publications.ts";
 import type { PublicationClaim } from "../../packages/dispatcher/src/publisher/proposal.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
@@ -14,6 +17,7 @@ import {
   REPO,
 } from "./hub-takeover-fixture.ts";
 import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
+import { storeWork } from "./hub-work-fixture.ts";
 
 const OPTED_IN = { "x-jig-followup-writes": "1" };
 
@@ -45,8 +49,22 @@ async function mergedPull() {
     viewer: "front:bob@example.com",
   });
   type Lease = Exclude<Awaited<ReturnType<typeof on.claim>>, string>;
+  const send = async (
+    lease: Lease,
+    result: ReturnType<typeof terminalResult>,
+  ) =>
+    expect(
+      await on.store().recordWorkResult({
+        id: `result-${lease.leaseId}`,
+        hostId: on.host().hostId,
+        authorityGeneration: 1,
+        nowMs: on.scratch.clock.now(),
+        result,
+      } as Parameters<RecoveredHubStorage["recordWorkResult"]>[0]),
+    ).toMatchObject({ ok: true });
   return {
     ...on,
+    send,
     async claimed(): Promise<Lease> {
       expect(await on.offer("offerFollowup")).toMatchObject({ ok: true });
       const lease = await on.claim();
@@ -61,16 +79,8 @@ async function mergedPull() {
         baseSha: MERGE,
         followup: { prNumber: 7 },
       } as unknown as PublicationClaim;
-      const nowMs = on.scratch.clock.now();
-      expect(
-        await on.store().recordWorkResult({
-          id: `result-${lease.leaseId}`,
-          hostId: on.host().hostId,
-          authorityGeneration: 1,
-          nowMs,
-          result: terminalResult({ claim }, { end, endedAtMs: nowMs }),
-        } as Parameters<RecoveredHubStorage["recordWorkResult"]>[0]),
-      ).toMatchObject({ ok: true });
+      const endedAtMs = on.scratch.clock.now();
+      await send(lease, terminalResult({ claim }, { end, endedAtMs }));
     },
     async row(more: Record<string, string> = OPTED_IN, viewer = "alice") {
       const { status, payload } = await ask(
@@ -127,21 +137,105 @@ test("the links stay when the next try ends before it writes, and each is named 
   expect(row.followupWrites).toEqual(WRITES);
 });
 
-test("a completed follow-up names its writes in its result only", async () => {
+test("what another machine wrote is not linked under this one", async () => {
+  await using on = await mergedPull();
+  await on.report(await on.claimed(), {
+    state: "failed",
+    reason: "Commenting on the issue did not succeed",
+    written: [written[0]],
+  });
+  await on.report(await on.claimed(), {
+    state: "failed",
+    reason: "Closing the issue did not succeed",
+    written: [written[1]],
+  });
+  expect((await on.row()).followupWrites).toEqual(WRITES);
+  storeWork(on.hub, (db) => {
+    db.run("UPDATE attempt SET host_id='another' WHERE attempt_no=1");
+  });
+  expect((await on.row()).followupWrites).toEqual(WRITES.slice(1));
+});
+
+test("a completed follow-up keeps the links of an earlier try that its own result leaves out", async () => {
   await using on = await mergedPull();
   await on.report(await on.claimed(), {
     state: "failed",
     reason: "Closing the issue did not succeed",
-    written,
+    written: [written[0]],
   });
   await on.report(await on.claimed(), {
     state: "published",
     pullRequest: 7,
-    written,
+    written: [written[1]],
   });
   const row = await on.row();
-  expect(row.reason).toContain(`Filed ${FILED}`);
-  expect(row).not.toHaveProperty("followupWrites");
+  expect(row.reason).not.toContain(FILED);
+  expect(row.followupWrites).toEqual(WRITES);
+});
+
+test("an attempt that was interrupted while it wrote leaves its links with what it used", async () => {
+  await using on = await mergedPull();
+  const lease = await on.claimed();
+  const nowMs = on.scratch.clock.now();
+  await on.send(
+    lease,
+    measuredResult(
+      lease as Parameters<typeof measuredResult>[0],
+      {
+        usage: {
+          inputTokens: 4,
+          outputTokens: 1,
+          cachedInputTokens: 0,
+          tokenBreakdown: [
+            {
+              provider: "openai",
+              model: "real-model",
+              stage: "followup.execute",
+              inputTokens: 4,
+              outputTokens: 1,
+              startedAtMs: nowMs,
+              endedAtMs: nowMs,
+            },
+          ],
+        },
+        runEvidence: {
+          runId: "run:lease",
+          stage: "followup.execute",
+          coverage: "complete",
+          billingClass: "unknown",
+          includesChildren: true,
+        },
+      },
+      written,
+    ),
+  );
+  expect((await on.row()).followupWrites).toEqual(WRITES);
+});
+
+test("a link that does not fit whole is left out, and one that an older host cut is not linked", async () => {
+  await using on = await mergedPull();
+  const long = `${FILED}?${"x".repeat(930)}`;
+  await on.report(await on.claimed(), {
+    state: "failed",
+    reason: "Closing the issue did not succeed",
+    written: [{ action: "create-followup", url: long }, written[1]],
+  });
+  expect((await on.row()).followupWrites).toEqual([
+    { what: "Filed", url: long },
+  ]);
+  const lease = await on.claimed();
+  const cut = `Commented ${COMMENTED}\nFiled ${FILED}${"y".repeat(1_024)}`;
+  await on.send(lease, {
+    ...terminalResult(
+      { claim: lease as unknown as PublicationClaim },
+      { end: { state: "failed", reason: "x" }, endedAtMs: 0 },
+    ),
+    summary: cut.slice(0, 1_024),
+  });
+  expect((await on.row()).followupWrites).toEqual([
+    { what: "Filed", url: long },
+    { what: "Commented", url: COMMENTED },
+  ]);
 });
 
 test("a result that arrives after its attempt was closed still leaves its links", async () => {
@@ -152,11 +246,14 @@ test("a result that arrives after its attempt was closed still leaves its links"
   expect((await on.row()).followupWrites).toEqual(WRITES);
 });
 
-test("a reason that only talks about links adds none", async () => {
-  await using on = await mergedPull();
-  await on.report(await on.claimed(), {
-    state: "failed",
-    reason: `The tool failed\nFiled ${FILED}`,
-  });
-  expect(await on.row()).not.toHaveProperty("followupWrites");
-});
+test.each([`The tool failed\nFiled ${FILED}`, `Filed ${FILED}`])(
+  "a reason that only talks about links adds none (%j)",
+  async (reason) => {
+    await using on = await mergedPull();
+    await on.report(await on.claimed(), {
+      state: "failed",
+      reason,
+    });
+    expect(await on.row()).not.toHaveProperty("followupWrites");
+  },
+);

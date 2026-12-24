@@ -143,14 +143,14 @@ function elsewhere(
   return links;
 }
 
-/** What a follow-up wrote to the tracker before it failed. */
-const writtenBefore = (
+/** What a follow-up wrote to the tracker, also when it then failed. */
+const trackerWrites = (
   writes: NonNullable<ViewerRowUpdate["followupWrites"]>,
 ) =>
   h(
     "div",
     "followup-writes",
-    h("p", "muted reason", "The follow-up already wrote to the tracker:"),
+    h("p", "muted reason", "The follow-up wrote to the tracker:"),
     h(
       "ul",
       "",
@@ -191,7 +191,7 @@ function recordIntroduction(
     row.reason && reasonText(row.reason),
     row.attemptDecline &&
       h("p", "muted reason attempt-decline", revealProse(row.attemptDecline)),
-    row.followupWrites && writtenBefore(row.followupWrites),
+    row.followupWrites && trackerWrites(row.followupWrites),
     h(
       "p",
       "muted",
