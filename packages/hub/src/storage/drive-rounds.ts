@@ -94,7 +94,7 @@ function countedRounds(
     run = [];
   };
   for (const round of rounds) {
-    if (round.ineligible) continue;
+    if (round.ineligible || round.unfunded) continue;
     if (round.releasedBeforeStart) {
       run.push(round);
       continue;
@@ -137,6 +137,9 @@ interface EarlierRound {
   readonly releasedBeforeStart: boolean;
   /** Such a release because GitHub showed the pull held or closed. */
   readonly ineligible: boolean;
+  /** Such a release because the agent's account had no budget left. The hosts
+   * pass over the account until it has, which bounds these. */
+  readonly unfunded: boolean;
 }
 
 function storedUnrelatedChecks(value: unknown): readonly string[] {
@@ -162,12 +165,14 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
       unrelated: string | null;
       unstarted: bigint;
       ineligible: bigint;
+      unfunded: bigint;
     }>(
       sql`SELECT r.attempt_no,a.granted_ms,json_extract(o.payload,'$.round') AS round,
         json_extract(a.proposal,'$.roundComparisonMoved') AS moved,
         json_extract(a.proposal,'$.unrelatedChecks') AS unrelated,
         ${RELEASED_BEFORE_START} AS unstarted,
-        (a.terminal='released:source-ineligible') AS ineligible
+        (a.terminal='released:source-ineligible') AS ineligible,
+        (a.terminal='released:runner-budget-exhausted') AS unfunded
         FROM attempt_recovery AS r
         JOIN attempt AS a ON a.p=r.p AND a.work_id=r.work_id AND a.attempt_no=r.attempt_no
         JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
@@ -182,6 +187,7 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
       comparisonRefused: Number(row.moved) === 1,
       releasedBeforeStart: row.unstarted === 1n,
       ineligible: row.unstarted === 1n && row.ineligible === 1n,
+      unfunded: row.unstarted === 1n && row.unfunded === 1n,
     }));
 }
 

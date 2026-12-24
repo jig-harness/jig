@@ -7,6 +7,7 @@ import { type SQL, sql } from "drizzle-orm/sql";
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { addedPartitionKind } from "../recovery-log/integrity.ts";
 import { openAlone } from "./alone.ts";
+import type { SpendCaps } from "./launch-spend.ts";
 import { requireHubSchema } from "./schema.ts";
 import { BACKUP_APPLICATION_ID } from "./version.ts";
 
@@ -32,6 +33,8 @@ export interface ListenerStorageConfig {
   /** Whether a stored claim key of a tracker assignment names its source
    * instance. Both forms are read either way. */
   readonly sourceInstanceClaimKeys?: boolean;
+  /** The spend caps of metered accounts, by the account's public name. */
+  readonly spendCaps?: SpendCaps;
 }
 
 export type ClaimKeyConfig = Pick<
@@ -66,6 +69,8 @@ export type StorageRefusal =
   | "revision-conflict"
   | "stale-revision"
   | "exclusive-target-conflict"
+  /** A metered account has no room left for one more run. */
+  | "spend-cap"
   | "stale-evidence"
   /** A change of the source was announced, and nobody has read yet what it is. */
   | "evidence-unread"

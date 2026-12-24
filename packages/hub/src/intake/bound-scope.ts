@@ -2,7 +2,7 @@
 // facts need. A source counts as served only once its registry has bound it
 // here and its partitions exist, so no write can come before its partition.
 import {
-  sameTargetRepository,
+  confirmsRepository,
   type TargetRepository,
 } from "../core/source-bindings/mode-record.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
@@ -24,15 +24,16 @@ export interface ScanTarget {
 export interface ConfiguredSource {
   readonly subject: SourceSubject;
   readonly scans: readonly ScanTarget[];
-  /** For a mapped tracker namespace, the target repository the active binding must pin. */
-  readonly targetRepository?: TargetRepository;
+  /** For a mapped tracker namespace, its target repositories. The active
+   * binding must name one of them. */
+  readonly targetRepositories?: readonly TargetRepository[];
 }
 
 /** A repository keeps its pulls in its own partition and its issues in the
  * one its forge has as a tracker. A team keeps its issues in its tracker's. */
 export function configuredSource(
   subject: SourceSubject,
-  targetRepository?: TargetRepository,
+  targetRepositories?: readonly TargetRepository[],
 ): ConfiguredSource {
   if (subject.kind === "tracker")
     return {
@@ -43,7 +44,7 @@ export function configuredSource(
           scope: { kind: "issues", namespace: subject.trackerNamespace },
         },
       ],
-      ...(targetRepository === undefined ? {} : { targetRepository }),
+      ...(targetRepositories === undefined ? {} : { targetRepositories }),
     };
   return {
     subject,
@@ -100,11 +101,9 @@ export function createBoundScope({
       const answer = await scope.check(subject, priority, signal);
       if (answer.kind !== "served") return answer;
       if (
-        source.targetRepository !== undefined &&
-        !sameTargetRepository(
-          answer.trackerBinding?.targetRepository,
-          source.targetRepository,
-        )
+        source.targetRepositories?.some((target) =>
+          confirmsRepository(answer.trackerBinding, target),
+        ) === false
       )
         return { kind: "outside" };
       return (await addPartitions(source.scans)) ?? answer;

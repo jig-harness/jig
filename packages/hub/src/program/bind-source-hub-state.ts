@@ -2,7 +2,6 @@
 // preview. It reads recorded controls, offers, attempts, and takeovers without
 // writing to the database, and reports nothing before a Hub has provisioned its
 // store.
-import type { GithubRepository } from "../intake/github-reader.ts";
 import { issueTarget } from "../intake/targets.ts";
 import { databaseOf } from "../storage/database.ts";
 import {
@@ -19,18 +18,19 @@ import {
 } from "./bind-source-client.ts";
 import { liveCandidateIssueIds } from "./bind-source-preview.ts";
 import type { ProvisionConfig } from "./config.ts";
+import { type LinearTeamTarget, teamRepositories } from "./issue-offers.ts";
 import { linearIssueNames } from "./pickup-input.ts";
 import { GITHUB_FORGE } from "./sources-config.ts";
 
 export interface HubPickupPreview extends PickupWorkStates {
-  readonly holdLabels: RepoHoldLabels;
+  /** By repository ID. */
+  readonly holdLabels: ReadonlyMap<string, RepoHoldLabels>;
 }
 
 export interface HubPickupPreviewOptions {
   readonly storage: ProvisionConfig["storage"];
   readonly organizationId: string;
-  readonly teamId: string;
-  readonly repository: GithubRepository;
+  readonly team: LinearTeamTarget;
   readonly candidateIssueIds: readonly string[];
   readonly nowMs: () => number;
 }
@@ -43,10 +43,10 @@ async function readHubPickupPreview(
   if (!(await database.isProvisioned())) return undefined;
   const names = linearIssueNames(GITHUB_FORGE, {
     organizationId: options.organizationId,
-    teams: [{ teamId: options.teamId, repository: options.repository }],
+    teams: [options.team],
   });
   const items = options.candidateIssueIds.map((id) =>
-    issueTarget(options.teamId, id),
+    issueTarget(options.team.teamId, id),
   );
   return database.read((db) => {
     const work = pickupReadOperations(db, options.nowMs).pickupWorkStates({
@@ -58,7 +58,12 @@ async function readHubPickupPreview(
       nowMs: work.nowMs,
       states: work.states,
       quarantine: work.quarantine,
-      holdLabels: repoHoldLabels(db, options.repository.repositoryId),
+      holdLabels: new Map(
+        teamRepositories(options.team).map(({ repositoryId }) => [
+          repositoryId,
+          repoHoldLabels(db, repositoryId),
+        ]),
+      ),
     };
   });
 }
@@ -68,13 +73,11 @@ async function readHubPickupPreview(
 export async function readCheckHubPickupPreview(
   options: Omit<HubPickupPreviewOptions, "candidateIssueIds"> & {
     readonly issues: readonly LinearCheckIssue[];
-    readonly teamRepositories: Readonly<Record<string, string>> | undefined;
     readonly pickupLabel: string | undefined;
   },
 ): Promise<HubPickupPreview | undefined> {
   const candidateIssueIds = liveCandidateIssueIds(options.issues, {
-    checkedTeamIds: new Set([options.teamId]),
-    teamRepositories: options.teamRepositories,
+    checkedTeamIds: new Set([options.team.teamId]),
     pickupLabel: options.pickupLabel,
   });
   try {
