@@ -224,7 +224,8 @@ function seedRecords(hub: TestHub, seed: number) {
       db.run(
         "INSERT INTO effect VALUES ('work',?,?,?,?,?,?,'digest',1,?,?,?)",
         [
-          `effect-${serial}`,
+          // Not in the order of the rows, as real ones are not.
+          `effect-${(serial * 7_919) % 10_007}`,
           workId,
           attempt,
           String(serial).padStart(32, "0"),
@@ -563,6 +564,23 @@ test("items read together are the items read one by one", async () => {
           );
         }
     }
+    // Another list of the same read asks for nothing twice, in any order.
+    const again = noting(pinned);
+    const { prepareItems, workItem, linkedItems } = workItemOperations(
+      again.queries,
+      () => NOW,
+    );
+    completeWorkRead(prepareItems(ids.toReversed()));
+    expect(again.sent).toEqual([]);
+    for (const id of ids) {
+      const work = alone.workItem(id, REPOS);
+      expect([id, workItem(id, REPOS)]).toEqual([id, work]);
+      if (work)
+        expect([id, linkedItems(work.item, REPOS)]).toEqual([
+          id,
+          alone.linkedItems(work.item, REPOS),
+        ]);
+    }
   }
   // Every kind of record was met, or the comparison would prove nothing of it.
   expect([...met.keys()].sort()).toEqual(
@@ -588,3 +606,56 @@ test("items read together are the items read one by one", async () => {
     ].sort(),
   );
 }, 60_000);
+
+test("one read keeps the facts of a bounded number of items", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  using db = new Database(hub.config.databasePath, {
+    readonly: true,
+    strict: true,
+    safeIntegers: true,
+  });
+  db.run("BEGIN");
+  const plain = drizzle(db);
+  const pinned = {
+    all: plain.all.bind(plain),
+    run: plain.run.bind(plain),
+    pinned: new Map<string, unknown>(),
+  };
+  const { prepareItems } = workItemOperations(pinned, () => NOW);
+  const ids = Array.from(
+    { length: 2_500 },
+    (_, n) => `pull:github.com:1001:${n + 1}`,
+  );
+  completeWorkRead(prepareItems(ids));
+  expect(itemFacts(pinned)?.prepared.size).toBe(2_000);
+  completeWorkRead(prepareItems(ids));
+  expect(itemFacts(pinned)?.prepared.size).toBe(500);
+});
+
+test("many batches look through the effects as often as one", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const ids = seedRecords(hub, 5).map(({ id }) => id);
+  using db = new Database(hub.config.databasePath, {
+    readonly: true,
+    strict: true,
+    safeIntegers: true,
+  });
+  db.run("BEGIN");
+  const plain = drizzle(db);
+  // No index leads to the effects that opened a pull request.
+  const searches = (size: number) => {
+    const { queries, sent } = noting({
+      all: plain.all.bind(plain),
+      run: plain.run.bind(plain),
+      pinned: new Map<string, unknown>(),
+    });
+    const { prepareItems } = workItemOperations(queries, () => NOW);
+    for (let from = 0; from < ids.length; from += size)
+      completeWorkRead(prepareItems(ids.slice(from, from + size)));
+    return sent.filter((text) => text.includes("='pr-open'")).length;
+  };
+  expect(searches(ids.length)).toBeGreaterThan(0);
+  expect(searches(10)).toBe(searches(ids.length));
+});

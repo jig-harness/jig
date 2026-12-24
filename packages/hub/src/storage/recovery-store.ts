@@ -1,0 +1,122 @@
+// Scope: what the coordinator and a recovery need from the engine that holds the
+// Hub's store. One coordinator serves both engines (ADR-0016, 2026-12-23).
+import type { Database, SQLQueryBindings } from "bun:sqlite";
+import type { SQL } from "drizzle-orm/sql";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import {
+  contention,
+  type Decision,
+  type Queries,
+  type StorageRefusal,
+} from "./connection.ts";
+import { runCommits } from "./origin.ts";
+import { openSqlite } from "./sqlite-reader.ts";
+import { recoveryRows, type RowWrite } from "./row-changes.ts";
+
+type Refusal = Extract<Decision, { ok: false }>;
+
+/** A reader of its own, which can hold one moment over several turns. */
+export interface StoreReader {
+  readonly db: Queries;
+  /** The rows of a query one after another, where the engine can. */
+  rows<Row>(query: SQL): Iterable<Row>;
+  close(): void;
+}
+
+/** What every commit of one run goes through. */
+export interface RunCommits {
+  /** Whether this is still the database that the run's last commit left. */
+  unchanged(): boolean;
+  isLogFull(): boolean;
+  foldFullLog(): void;
+  /** Commit the open transaction and return its number in this run. When it
+   * throws, the transaction left nothing. */
+  commit(): number;
+}
+
+export interface RecoveryStore {
+  /** The writer's own connection, inside its transaction and outside it. */
+  readonly db: Queries;
+  /** Sees committed rows only. */
+  readonly read: Queries;
+  /** Open a transaction that keeps every other writer out. */
+  begin(): void;
+  readonly isOpen: boolean;
+  /** Leave nothing of the open transaction. */
+  rollback(): void;
+  readonly run: RunCommits;
+  /** Write back what an entry recorded. */
+  apply(partition: string, payload: Uint8Array): void;
+  writes(partition: string, payload: Uint8Array): readonly RowWrite[];
+  /** Record from now on what each decision writes. Called once, and before
+   * the first decision. */
+  capture(): (partition: string) => (discarded?: bigint) => Uint8Array;
+  /** The recovery is over and the Hub serves from here on. */
+  serve(): void;
+  openReader(): StoreReader;
+  /** The refusal that stands for an engine's error, if one does. */
+  refusal(error: unknown): Refusal | undefined;
+  close(): void;
+}
+
+export function isPaused(refusal: { readonly code: StorageRefusal }): boolean {
+  return refusal.code === "recovery-paused";
+}
+
+const dialect = new SQLiteSyncDialect();
+
+/** The store in a SQLite file that `connect` opened and checked. */
+export function sqliteStore(
+  databasePath: string,
+  { sqlite, db }: { readonly sqlite: Database; readonly db: Queries },
+  fence: number,
+  main: Parameters<typeof runCommits>[3],
+): RecoveryStore {
+  // Bun SQLite is synchronous. A busy wait could stall an in-process writer
+  // awaiting the anchor. Refuse contention before append and let it finish.
+  sqlite.run("PRAGMA busy_timeout=0");
+  const run = runCommits(sqlite, databasePath, fence, main);
+  const rows = recoveryRows(sqlite);
+  let reader: Database | undefined;
+  let read: Queries | undefined;
+  return {
+    db,
+    get read() {
+      reader ??= openSqlite(databasePath);
+      read ??= drizzle(reader);
+      return read;
+    },
+    begin: () => void sqlite.run("BEGIN IMMEDIATE"),
+    get isOpen() {
+      return sqlite.inTransaction;
+    },
+    rollback: () => void sqlite.run("ROLLBACK"),
+    run,
+    apply: rows.apply,
+    writes: rows.writes,
+    capture: rows.capture,
+    serve: () => undefined,
+    openReader() {
+      const own = openSqlite(databasePath);
+      return {
+        db: drizzle(own),
+        rows<Row>(query: SQL) {
+          const { sql, params } = dialect.sqlToQuery(query);
+          return own
+            .query<Row, SQLQueryBindings[]>(sql)
+            .iterate(...(params as SQLQueryBindings[]));
+        },
+        close: () => own.close(),
+      };
+    },
+    refusal: (error) => {
+      const refused = contention(error);
+      return refused?.ok === false ? refused : undefined;
+    },
+    close() {
+      reader?.close();
+      sqlite.close();
+    },
+  };
+}

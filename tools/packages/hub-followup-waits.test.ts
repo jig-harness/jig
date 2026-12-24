@@ -51,15 +51,20 @@ async function mergedPull() {
     ...on,
     claimed,
     now: () => on.scratch.clock.now(),
-    release: (lease: Lease, retryAtMs: number, id = lease.leaseId) =>
+    release: (
+      lease: Lease,
+      retryAtMs?: number,
+      id = lease.leaseId,
+      reason = "tracker-rate-limited",
+    ) =>
       on.store().releaseLease({
         workId: lease.workId,
         attempt: lease.attempt,
         leaseId: lease.leaseId,
         hostId: on.host().hostId,
         authorityGeneration: 1,
-        reason: "tracker-rate-limited",
-        retryAtMs,
+        reason,
+        ...(retryAtMs === undefined ? {} : { retryAtMs }),
         nowMs: on.scratch.clock.now(),
         id: `release-${id}`,
       }),
@@ -86,6 +91,22 @@ test("no host is offered a follow-up before its request limit ends, also after a
     on.scratch.advance(30 * MINUTE - 1);
     expect(on.followups()).toEqual([]);
     on.scratch.advance(1);
+    expect(on.followups()).toEqual([PULL_WORK]);
+  }
+}, 60_000);
+
+test("a follow-up that its agent's account had no budget for costs no try", async () => {
+  await using on = await mergedPull();
+  for (let ends = 0; ends < 4; ends += 1) {
+    const lease = await on.claimed();
+    expect(
+      await on.release(
+        lease,
+        undefined,
+        lease.leaseId,
+        "runner-budget-exhausted",
+      ),
+    ).toMatchObject({ ok: true });
     expect(on.followups()).toEqual([PULL_WORK]);
   }
 }, 60_000);

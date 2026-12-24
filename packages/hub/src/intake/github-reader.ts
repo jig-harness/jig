@@ -954,10 +954,12 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
         : unread("outside-scope");
     },
     async base(repository, signal) {
-      const answer = await readBase(
-        open(repository, signal, undefined, true),
-        visibleRepository,
-        options.onManagedReviewer,
+      const session = open(repository, signal, undefined, true);
+      const answer = await readBase(session, visibleRepository);
+      await options.onManagedBase?.(
+        repository,
+        answer.ok ? answer.value : null,
+        session.pages.startedAtMs,
       );
       if (answer.ok) rememberBase(repository, answer.value);
       return answer;

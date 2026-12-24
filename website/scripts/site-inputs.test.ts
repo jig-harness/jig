@@ -689,8 +689,6 @@ const RUN_TIME_READS: Record<string, string> = {
     "plugin/protocol/schemas/*.json",
   "website/src/pages/protocol/[chapter].astro: from": "plugin/protocol/*.md",
   "website/src/lib/data/index.ts: `${m.dir}/README.md`": "modules/M*/README.md",
-  "website/src/lib/data/index.ts: `${moduleMeta(id).dir}/mappings.md`":
-    "modules/M*/mappings.md",
   "website/src/lib/data/index.ts: `${CRITERIA_DIR}/${f}`":
     "plugin/skills/audit/criteria/*.yaml",
   "website/src/lib/data/index.ts: `principles/${f}`": "principles/*.md",
@@ -810,7 +808,7 @@ test("an Astro import resolves to a tracked file as the bundler would, or is rep
 
 /**
  * Everything the website's build runs or reads as code: the files Bun's
- * bundler reaches from every script under website/ (its configuration
+ * bundler reaches from the build scripts under website/ (its configuration
  * included), from what the Astro components import and from the audit
  * renderer, and the sources the read analysis covers, which are all of
  * those that are code, so a helper anywhere in the closure has its reads
@@ -827,7 +825,11 @@ async function buildClosure(files: string[]) {
     siteSources(new Map(site.map((f) => [f, text(f)]))),
   );
   const entries = files.filter(
-    (f) => /^website\/.*\.ts$/.test(f) && !f.endsWith(".test.ts"),
+    (f) =>
+      /^website\/.*\.ts$/.test(f) &&
+      !f.endsWith(".test.ts") &&
+      // Chromium captures are an offline generator. Astro reads its committed output.
+      f !== "website/scripts/dashboard-stills.ts",
   );
   entries.push(...astro.code);
   const build = await Bun.build({
@@ -854,7 +856,7 @@ test("Jig's catalog selects the website for every file the site's build reads", 
   expect(astro.unresolved).toEqual([]);
   expect(entries).toContain("website/astro.config.ts");
   expect(entries).toContain("website/src/lib/data/index.ts");
-  expect(entries).toContain("website/src/scripts/module.ts");
+  expect(entries).toContain("website/src/scripts/reading.ts");
   const { patterns, unparsed: unparsedPatterns } = collectionPatterns(sources);
   expect(unparsedPatterns).toEqual([]);
   expect(patterns).toContain("plugin/skills/*/SKILL.md");

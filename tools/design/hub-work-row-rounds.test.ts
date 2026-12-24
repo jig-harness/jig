@@ -608,7 +608,7 @@ test("a snapshot checks cancellation between bounded round reads", async () => {
   using scratch = enrollmentScratch();
   const base = scratch.clock.now();
   await using hub = await opened(scratch);
-  for (let prNumber = 7; prNumber < 59; prNumber++) {
+  for (let prNumber = 7; prNumber < 209; prNumber++) {
     await commitForge(hub, WIDGETS, prNumber, base + HOUR);
   }
   const original = hub.hub.readViewer;
@@ -641,7 +641,7 @@ test("a snapshot checks cancellation between bounded round reads", async () => {
       snapshotQuery,
       asking,
     );
-    expect(batches).toEqual([50, 2]);
+    expect(batches).toEqual([200, 2]);
     expect(checkedBetweenReads).toBe(true);
   } finally {
     hub.hub.readViewer = original;
@@ -743,12 +743,12 @@ test("a page of rows takes as many reads as one row", async () => {
     run: db.run.bind(db),
     all<T>(query: SQL): T[] {
       const { sql: text } = dialect.sqlToQuery(query);
-      if (/LAG\(|family='approval'/.test(text))
+      if (/head_change|family='approval'/.test(text))
         plans.push(
           db
             .all<{ detail: string }>(sql`EXPLAIN QUERY PLAN ${query}`)
             .map(({ detail }) => detail)
-            .filter((line) => /^(SEARCH|SCAN) (o|e|event_record)\b/.test(line)),
+            .filter((line) => /^(SEARCH|SCAN) (c|e|event_record)\b/.test(line)),
         );
       return db.all<T>(query);
     },
@@ -763,4 +763,50 @@ test("a page of rows takes as many reads as one row", async () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("binding=?");
   }
+});
+
+test("reads of one moment and revision count in the order of their events", async () => {
+  using scratch = enrollmentScratch();
+  const base = scratch.clock.now();
+  await using hub = await opened(scratch);
+  for (const at of [1, 2, 3])
+    await commitForge(hub, WIDGETS, 7, base + at * HOUR, {
+      headSha: sha(String(at)),
+    });
+  using stored = new Database(hub.config.databasePath, { safeIntegers: true });
+  // Stored one after the other as 1, 1, 2; their events say 1, 2, 1.
+  const events = [
+    ["a", "1"],
+    ["c", "1"],
+    ["b", "2"],
+  ] as const;
+  // A stored read never changes, so they are stored once more as these.
+  stored.run(
+    "CREATE TEMP TABLE read AS SELECT * FROM observation WHERE source='forge' ORDER BY observed_ms",
+  );
+  stored.run("DELETE FROM observation WHERE source='forge'");
+  for (const [index, [event, head]] of events.entries())
+    stored
+      .query(
+        `UPDATE read SET occurred_ms=?,observed_ms=?,revision=1,event_id=?,
+          details=json_set(details,'$.observation.headSha',?) WHERE rowid=?`,
+      )
+      .run(index, base + HOUR, event, sha(head), index + 1);
+  const { changes } = stored.run(
+    "INSERT INTO observation SELECT * FROM read ORDER BY rowid",
+  );
+  expect(changes).toBe(events.length);
+  const grant = stored
+    .query<{ subject: string; revision: bigint }, []>(
+      "SELECT subject,grant_rev AS revision FROM access_revision WHERE p='work'",
+    )
+    .get();
+  assert(grant, "expected the grant");
+  const reader = {
+    subject: grant.subject,
+    grantRevision: Number(grant.revision),
+    repositories: [WIDGETS],
+  };
+  const found = readRowRounds(drizzle(stored), reader, [pullId(7)], base + DAY);
+  expect(found.get(pullId(7))?.count).toBe(3);
 });

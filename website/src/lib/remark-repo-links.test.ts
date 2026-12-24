@@ -41,7 +41,7 @@ test("every fixed page has the name a link to it by file name reads as", () => {
   expect(para?.children[0]).toMatchObject({
     type: "link",
     url: "/features/",
-    children: [{ type: "text", value: "What you get" }],
+    children: [{ type: "text", value: "What Jig includes" }],
   });
 });
 

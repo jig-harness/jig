@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
@@ -116,6 +123,164 @@ test("an enrollment subprocess that exits silently reports its exit before the j
     rmSync(cwd, { force: true, recursive: true });
   }
 });
+
+/** A dispatcher whose join ends with `refusal` after the approval until its
+ * `succeedsOn`th start, and the Hub's commands that list and approve its
+ * joins, list its hosts and revoke them. Each start counts itself in the file
+ * `tries`. A refused try that `enrolls` "now" leaves its host enrolled, as a
+ * redeem the Hub committed before its deadline passed does; one that enrolls
+ * "late" shows its host from the second hosts listing on, as a redeem that
+ * commits after the Hub's answer does. */
+function joinStandIns(
+  cwd: string,
+  refusal: string,
+  succeedsOn: number,
+  enrolls: "now" | "late" | "" = "",
+) {
+  for (const name of ["dispatcher", "hub"]) mkdirSync(join(cwd, name));
+  writeFileSync(
+    join(cwd, "dispatcher", "main.js"),
+    `const fs = require("node:fs");
+const tries = (fs.existsSync("tries") ? Number(fs.readFileSync("tries", "utf8")) : 0) + 1;
+fs.writeFileSync("tries", String(tries));
+const userCode = "CODE-" + tries;
+console.log(JSON.stringify({ userCode, keyFingerprint: "key", encryptionKeyFingerprint: "box" }));
+const approval = setInterval(() => {
+  if (!fs.existsSync("approved-" + userCode)) return;
+  clearInterval(approval);
+  if (tries < ${succeedsOn}) {
+    if (${JSON.stringify(enrolls)}) fs.writeFileSync(${JSON.stringify(enrolls === "late" ? "late-host-" : "enrolled-host-")} + tries, "");
+    process.stderr.write(${JSON.stringify(refusal)} + " (try " + tries + ")\\n");
+    process.exit(1);
+  }
+  fs.writeFileSync("enrolled-host-" + tries, "");
+  console.log(JSON.stringify({ hostId: "host-" + tries, grantRevision: 1 }));
+}, 10);`,
+  );
+  writeFileSync(
+    join(cwd, "hub", "main.js"),
+    `const fs = require("node:fs");
+const [command, , ...rest] = process.argv.slice(2);
+const tries = Number(fs.readFileSync("tries", "utf8"));
+// The Hub's commands escape what a host named, so no control character shows.
+const show = (value) => console.log(JSON.stringify(value).replace(/[\\u007f-\\uffff]/g, (c) => "\\\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")));
+if (command === "joins")
+  show(Array.from({ length: tries }, (_, index) => ({
+    userCode: "CODE-" + (index + 1),
+    label: "runner \\u009b31m\\u202e\\u{e0041}",
+    status: index + 1 === tries ? "pending" : "approved",
+  })));
+else if (command === "hosts")
+  show(fs.readdirSync(".").filter((name) => name.startsWith("enrolled-")).sort().map((name) => {
+    const hostId = name.slice("enrolled-".length);
+    return { hostId, status: fs.existsSync("revoked-" + hostId) ? "revoked" : "active" };
+  }));
+if (command === "hosts")
+  for (const name of fs.readdirSync(".").filter((name) => name.startsWith("late-")))
+    fs.renameSync(name, "enrolled-" + name.slice("late-".length));
+if (command === "joins" || command === "hosts");
+else if (command === "revoke") {
+  fs.writeFileSync("revoked-" + rest[1], "");
+  show({ hostId: rest[1], alreadyRevoked: false });
+} else if (rest[2] !== "key") {
+  process.stderr.write("invalid-request: the fingerprints do not match (attempt 1)\\n");
+  process.exit(1);
+} else {
+  fs.writeFileSync("approved-" + rest[0], "");
+  show({ status: "approved", hostId: "host-" + tries });
+}`,
+  );
+  return standInPrograms(cwd);
+}
+
+/** The installed programs against the stand-in Hub in `cwd`. */
+const standInPrograms = (cwd: string) =>
+  enrollmentPrograms(cwd, {}, [], {
+    instanceId: "hub",
+    hubUrl: "http://127.0.0.1:1",
+    hubKeyFingerprint: "unused",
+  });
+
+const DEADLINE_PASSED = "deadline-passed: The request deadline has passed";
+
+/** Run `check` in a fresh directory for the stand-in programs. */
+async function inStandInDirectory(check: (cwd: string) => Promise<void>) {
+  const cwd = mkdtempSync(join(tmpdir(), "jig-join-deadline-"));
+  try {
+    await check(cwd);
+  } finally {
+    rmSync(cwd, { force: true, recursive: true });
+  }
+}
+const triesIn = (cwd: string) => readFileSync(join(cwd, "tries"), "utf8");
+
+test("a join whose redeem passed the Hub's request deadline joins again", async () => {
+  await inStandInDirectory(async (cwd) => {
+    const programs = joinStandIns(cwd, DEADLINE_PASSED, 2);
+    expect(await programs.join()).toMatchObject({ hostId: "host-2" });
+    expect(triesIn(cwd)).toBe("2");
+    expect(await programs.administer(["hosts"])).toEqual([
+      { hostId: "host-2", status: "active" },
+    ]);
+  });
+}, 30_000);
+
+test("a host the Hub enrolled past its request deadline is revoked and left out of the hosts", async () => {
+  await inStandInDirectory(async (cwd) => {
+    const programs = joinStandIns(cwd, DEADLINE_PASSED, 2, "now");
+    expect(await programs.join()).toMatchObject({ hostId: "host-2" });
+    expect(existsSync(join(cwd, "revoked-host-1"))).toBe(true);
+    expect(existsSync(join(cwd, "revoked-host-2"))).toBe(false);
+    expect(await programs.administer(["hosts"])).toEqual([
+      { hostId: "host-2", status: "active" },
+    ]);
+    // Another host's programs against the same Hub leave it out as well.
+    expect(await standInPrograms(cwd).administer(["hosts"])).toEqual([
+      { hostId: "host-2", status: "active" },
+    ]);
+  });
+}, 30_000);
+
+test("a host the Hub enrolls only after the next join is revoked when the hosts are listed", async () => {
+  await inStandInDirectory(async (cwd) => {
+    const programs = joinStandIns(cwd, DEADLINE_PASSED, 2, "late");
+    expect(await programs.join()).toMatchObject({ hostId: "host-2" });
+    expect(existsSync(join(cwd, "enrolled-host-1"))).toBe(true);
+    expect(await programs.administer(["hosts"])).toEqual([
+      { hostId: "host-2", status: "active" },
+    ]);
+    expect(existsSync(join(cwd, "revoked-host-1"))).toBe(true);
+  });
+}, 30_000);
+
+test("a join that passes the Hub's request deadline on every try reports each try", async () => {
+  await inStandInDirectory(async (cwd) => {
+    const programs = joinStandIns(cwd, DEADLINE_PASSED, 99);
+    const failure = await programs.join().then(
+      () => assert.fail("the join succeeded"),
+      (error: unknown) => error,
+    );
+    assert(failure instanceof Error);
+    expect(failure.message).toStartWith(
+      "the Hub's request deadline passed on 3 joins\n",
+    );
+    for (const attempt of [1, 2, 3])
+      expect(failure.message).toContain(
+        `stderr: ${DEADLINE_PASSED} (try ${attempt})`,
+      );
+    expect(triesIn(cwd)).toBe("3");
+  });
+}, 30_000);
+
+test("a join the Hub refused for another reason is not tried again", async () => {
+  await inStandInDirectory(async (cwd) => {
+    const programs = joinStandIns(cwd, "join-denied: The join was denied", 2);
+    await expect(programs.join()).rejects.toThrow(
+      /dispatcher join before approval result: stdout closed \(exit 1\)\nstderr: join-denied: The join was denied \(try 1\)/,
+    );
+    expect(triesIn(cwd)).toBe("1");
+  });
+}, 30_000);
 
 for (const name of ["auth", "feed", "host", "webhooks"] as const) {
   test(`restart on a fresh ${name} port and still refuse an explicitly occupied port`, async () => {

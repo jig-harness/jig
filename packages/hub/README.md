@@ -16,11 +16,12 @@ placeholders. All paths must be absolute. `recoveryLogPath` names the file of
 the [recovery log](#the-recovery-log-in-a-file), which needs no database
 server, and `recoveryCopyPath` optionally names its synchronous copy on another
 disk. A team that runs PostgreSQL can
-[keep the log there](#the-recovery-log-in-postgresql) instead. Mount an Ed25519
+[keep the log there](#the-recovery-log-in-postgresql) instead, and
+[the database too](#the-database-in-postgresql). Mount an Ed25519
 private key in Privacy-Enhanced Mail format as a file
 readable only by the service account: start refuses a file that group or others
 can write, or can read unless it sits on a read-only mount that root or the
-service account owns. `provision` does not read it. Keep secret values out of the
+service account owns. `provision` does not read this key. Keep secret values out of the
 configuration. Use the approved lowercase SHA-256 values for the release
 manifest and each package. The package values come from `outputDigest` in
 each trusted build's `.evidence/build.record`. Until signed manifests arrive
@@ -232,6 +233,62 @@ Otherwise set up a new Hub:
 6. Settle by hand what the old Hub had started: its open pull requests and
    branches are still on the forge.
 
+### The database in PostgreSQL
+
+The Hub can keep its own database on a PostgreSQL 18 server. Replace
+`databasePath` in `hub.json` by these two fields:
+
+```json
+{
+  "databaseUrlFile": "/run/secrets/hub-database-url",
+  "statePath": "/var/lib/hub/hub"
+}
+```
+
+- `databaseUrlFile` names a file with the connection URL, under the same rules
+  as the [recovery log's](#the-recovery-log-in-postgresql): a secret file, with
+  a password in the URL, and `verify-full` for any server that isn't on this
+  machine's loopback address. `provision` reads this file too.
+- `statePath` is where the names of the Hub's own files begin: the count of its
+  last commit (`<statePath>-run`), its administration socket and the devices
+  that receive notices. Keep it on a local disk that only the service account
+  can write.
+
+Give the Hub a database of its own, with the C locale. Its login role owns the
+database, because `provision` makes and upgrades the tables:
+
+```sql
+CREATE ROLE hub LOGIN PASSWORD '<password>';
+CREATE DATABASE hub OWNER hub TEMPLATE template0 ENCODING 'UTF8' LOCALE 'C';
+```
+
+Then run `provision` and `start` as above. An upgrade of the Hub runs
+`provision` again before the start.
+
+**Keep the server close.** While the Hub waits for its database it does nothing
+else, so the server belongs on the same machine or in the same data centre, at
+half a millisecond or less. No request waits longer than five seconds: a
+decision that takes longer is undone and refused as busy. After an answer that
+is lost, the Hub finds out whether the decision was stored. When it can't, it
+stops deciding, `/ready` answers 503, and the next start sorts it out.
+
+**Back up with the server's own tools**, `pg_dump` or continuous archiving. The
+Hub's `backup` command copies only a database in a file and refuses here. To
+put one back, stop the Hub, restore the dump into an empty database made as
+above, name it in `databaseUrlFile`, and run:
+
+```sh
+bun --no-env-file --no-install main.js provision hub.json
+bun --no-env-file --no-install main.js restore hub.json
+bun --no-env-file --no-install main.js start hub.json
+```
+
+`provision` upgrades a backup of an earlier release and changes nothing else.
+[Restore](#back-up-and-restore) then replays from the recovery log what the
+backup misses. `start` refuses a restored database, and one whose server lost
+the last commits when another took over, as `restore-required`. A server that
+only restarted, or a standby that has every commit, goes on without a restore.
+
 ### Back up and restore
 
 Take a backup with the `backup` command. The Hub may keep serving. The command
@@ -357,6 +414,21 @@ the new generation, settles any effects it had already started, and claims new
 work once the quarantine ends; no dispatcher restart is needed. The restore
 does not write to a registry, so the generation in a source's own record stays
 as its owner left it.
+
+### Go back to a release with schema 12
+
+A release that keeps the changes of each pull request's head moves the database
+to schema 13, which no earlier release opens. To go back, stop the Hub and run
+this with the newer release:
+
+```sh
+bun --no-env-file --no-install main.js provision hub.json --schema 12
+```
+
+It removes only rows that the Hub can make again from its stored reads, and
+refuses while a Hub serves the database. Then start the older release on the
+same database and recovery log. No decision is lost and no restore is needed.
+`provision` of the newer release brings the database forward again.
 
 ### Go back to the release before schema 8
 
@@ -994,6 +1066,8 @@ agent, with a number of slots:
 | `signIn` | Where the runner's sign-in is, as an absolute path. For `claude` without `baseUrl`, a private file like `agent.env`; without it, `agent.env` itself. For `claude` with `baseUrl`, a required `0600` file whose first line holds the provider's API key (passed as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` set and `ANTHROPIC_API_KEY` empty). For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, `CODEX_HOME` of the dispatcher's environment. For `antigravity`, a required `0700` directory of the host's own where `agy login` ran (never your own home); with `execution` alone, `JIG_ANTIGRAVITY_HOME` of the dispatcher's environment. For `opencode`, a required `0600` key file outside checkouts whose first line holds the provider's API key, passed as `JIG_OPENCODE_KEY_FILE`. |
 | `reserve` | Percentages kept for other consumers in the `short` and `weekly` windows. For example, `{"weekly": 40}` stops new launches at 60% used, until that window resets. |
 | `quotaSource` | For Claude subscriptions, the absolute path to a separate full Claude Code sign-in directory for the same account. Keep it outside every agent's mounted directories and separate from the runner's `signIn`. Refused with `baseUrl`. |
+| `account` | The account the runner bills: its public `name`, its `provider` and an optional `shared`. Runners of one account carry the same name on every host. |
+| `metered` | `true` when the account is paid by use. It needs `account`, and starts nothing until the Hub has a [spend cap](#spend-caps-for-metered-accounts) for that account. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
 | `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`. Include `repair` explicitly to route CI and conflict repairs to Antigravity. |
 | `tiers` | Complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. For pickups, the host checks out the offered base commit and reads the do-item route with user and environment configuration overlays disabled. An unreadable pickup route uses `complex`. Repositories can enable [tiering for reviews and repairs](../../plugin/CONFIGURATION.md#review-and-repair-size). |
@@ -1159,6 +1233,55 @@ apply to work from the dispatcher unit.
 Before rolling back, remove `cpuCores` from `agentLimits` and remove the entire
 `agentLimits` object if it becomes empty. Older dispatchers reject the new field.
 Then restart with the older dispatcher.
+
+#### Spend caps for metered accounts
+
+An account that is paid by use needs a daily cap. Install the matching
+dispatcher on every host first, then name the account and its cap in the Hub
+configuration and restart the Hub:
+
+```json
+"spendCaps": [
+  {
+    "account": "<public account name>",
+    "daily": "10.00",
+    "perRun": "2.50",
+    "timeZone": "UTC",
+    "models": [
+      {
+        "model": "<model>",
+        "input": "0.60",
+        "output": "2.20",
+        "cacheRead": "0.11",
+        "cacheWrite": "0.75"
+      }
+    ]
+  }
+]
+```
+
+Amounts are US dollars in quotes, and prices are per million tokens. A price for
+cached tokens that you leave out counts as the input price; give `cacheWrite`
+when the provider charges more for it. `timeZone` says where the day starts, UTC
+without it. Name each model as the runner does.
+
+The Hub adds up all hosts. A launch takes `perRun` from the day until the run has
+reported its whole usage, which the Hub then prices with these settings. A run
+whose usage is missing, partial or has no price keeps counting at `perRun`, or at
+its known cost when that is more. Runs that were under way when you set the cap
+count too. A run that goes on past midnight counts on both days. When the day has no room for one more `perRun`, no new run starts on the
+account until its next day, or until a run under way turns out cheaper. Runs
+under way always finish, so the last ones can pass the daily amount by what they
+cost above `perRun`. The issue keeps its try and Work says "The account has
+reached its daily spend cap". Another eligible runner takes the work meanwhile.
+
+The Hub sees only the runs it starts. If something else uses the account, set
+`daily` to what may be left for the Hub, and keep a limit at the provider as
+well. The cap holds for every runner that names the account; `"metered": true` on
+the runner makes a missing cap or an older Hub stop its launches. Without
+`spendCaps` nothing changes. A release from before this setting refuses a
+configuration that has it: before you return to one, take out `spendCaps` and the
+metered runners.
 
 ### PostgreSQL for pickup tests
 
@@ -1857,20 +1980,35 @@ the login.
 The Hub reads the pull request once more before it takes it over, and the checks
 are those of the command. The log says `hub.pull-taken-over`, or
 `hub.pull-not-taken-over` with the reason as `code` when that changes. The codes are
-those of the table above, `held` when the issue behind it is held or stopped, and
+those of the table above, `held` when the issue behind it is held or stopped,
 `no-work` or `other-author` when the last read shows that it needs nothing or
-that somebody else opened it. The Hub tries a refused one again after ten
+that somebody else opened it, and `repair-full` when three taken-over pull
+requests hold the repair places. The Hub tries a refused one again after ten
 minutes. For `several-issues`, run the command with `--issue`. The Hub leaves a
 held pull request alone.
 
-At most three are repaired at once, the oldest first. While three pull requests
-that were taken over, in all repositories together, are under repair, the Hub
-adds none of these authors. One is under repair from its first round until the
-checks of its head are over and nothing asks for another round. It keeps its
-place while a round waits for your approval, and while the Hub has no recent
-read of it. A held one gives up its place once its attempt has ended, and so
-does one that used up its rounds. Those you name with the command are taken over
-at any time.
+At most three are repaired at once, the oldest first. While three taken-over
+pull requests across all repositories hold a
+[repair place](../../GLOSSARY.md#repair-place), the Hub pauses automatic
+takeovers. An open repair attempt or pending checks on the head hold a place
+until they end or the Hub hands the wait to a person.
+
+A due round holds a place when a host with a current grant for the repository
+has asked for its feed in the last two minutes and supports taken-over pull
+requests. If the repository limits its providers, that host also needs a runner
+for the round that the policy allows. While the Hub cannot read the policy, no
+due round or wait there holds a place. With such a host, a wait also holds a place while both the wait
+itself and the last read are less than an hour old. When a required check
+has yet to appear and is keeping a repair round from starting, the wait rule
+applies. A pull request remains taken over when its
+place frees and can take a place again when a host returns or a fresh read
+shows a due round. A hold or the round limit frees the place after the active
+attempt ends.
+
+When the limit blocks a due pull request from a listed author, Work shows why
+each holder has its place. The log records `hub.pull-not-taken-over` with
+`repair-full` and the holders once per change. You can still take over a pull
+request with the command.
 
 A Hub of a release that does not know `takeOverAuthors` refuses to start with
 it. Remove the field before you go back.
@@ -2601,15 +2739,18 @@ the Hub reads only the other.
 - **`teamRepositories`** is optional in `linear` (required when `linear.pickupLabel`
   is set). It maps each Linear team ID in `teamIds` to the stable `repositoryId`
   of a configured GitHub repository so that team's issues appear in Work and
-  target that repository when offered. On the host, add a `linear` section to
+  target that repository when offered. A team whose issues belong to several
+  repositories [names them by label](#one-linear-team-for-several-repositories)
+  instead. On the host, add a `linear` section to
   `publisher.json` keyed by `organizationId`, each with its own `0600`
   `tokenFile` (never exposed to the agent) and a `teams` map binding each
-  `teamId` to its `repository`, optional `claim` (`state` and/or `assignee`,
+  `teamId` to its `repository` (one name, or the same
+  `{ "default": …, "byLabel": … }` form with names in place of IDs), optional `claim` (`state` and/or `assignee`,
   where `"viewer"` assigns to the token's user), and optional `settleState`
   (defaults to the team's sole `completed` state). The host reads issue text,
   comments, links, and attachments into the frozen snapshot as untrusted data,
   claims idempotently through the effect ledger, opens the draft pull request
-  in the team's mapped repository with the issue key in the title and commit,
+  in the repository the Hub offered the issue for, if the team maps to it, with the issue key in the title and commit,
   and settles Linear after merge with one comment containing the pull request
   link and one state move. Issues of another team, another organization, or an
   unmapped repository are refused, and so is a claim on an issue that by then is
@@ -2650,6 +2791,43 @@ the Hub reads only the other.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 
+### One Linear team for several repositories
+
+When the issues of one team belong to several repositories, let a label say
+which. Every repository here is one of `sources.github.repositories`, by its
+`repositoryId`:
+
+```json
+"teamRepositories": {
+  "<Linear team ID>": "1001",
+  "<another Linear team ID>": {
+    "default": "1001",
+    "byLabel": { "app": "1001", "docs": "1002" }
+  }
+}
+```
+
+A string sends every issue of the team to that repository. With an object, the
+Hub looks at the issue's labels:
+
+| The issue's labels | Where it is offered |
+| --- | --- |
+| Name one repository of `byLabel` | In that repository. |
+| Name none | In `default`. Without a `default` it is not offered: `repository-unlabelled`. |
+| Name two or more different repositories | Nowhere: `several-repositories`. |
+| Name a repository that nobody [confirmed for the team](#confirming-each-repository-of-a-team) | Nowhere: `repository-unconfirmed`. |
+| Are more than Linear shows in one read | Nowhere until they were all read: `labels-unread`. |
+
+Labels are compared exactly. A label inside a label group counts by its own
+name, without the group's. `byLabel` takes 1 to 100 labels.
+
+An issue still needs the `pickupLabel` to be offered without a command. One that
+waits for its label shows the reason in Work, to the viewers of a confirmed
+repository of the team, and `dispatch` refuses it with the same reason. The Hub
+decides by the labels it read last. A label that changes before a host claims
+the issue changes the repository, and an offer for the earlier one can no longer
+be claimed. An issue that was claimed keeps the repository of its claim.
+
 ### Binding a source
 
 Naming a repository in `sources` does not start any work. The Hub works a
@@ -2668,7 +2846,9 @@ bun main.js bind-source hub.json list
 The Hub reads the source within half a minute, without a restart. A second
 `bind` changes nothing. A team that `teamRepositories` maps to a repository is
 bound for that repository. When you map it to another one, the Hub stops working
-the team until you `remove` the binding and `bind` it again. `list` shows each
+the team until you `remove` the binding and `bind` it again. A team with
+[several repositories](#one-linear-team-for-several-repositories) takes
+[one command for each](#confirming-each-repository-of-a-team). `list` shows each
 configured source: `served`, `not-bound`, `giving-back` or `given-back`
 ([to another dispatcher](#give-a-repository-back)), `restore-unconfirmed`,
 `another-hub`, `registry-required` or why a registry gave no answer, and whether
@@ -2677,6 +2857,38 @@ the binding is in the `hub` or in a `registry`.
 `bind-source hub.json remove example-owner/sample` ends a binding. It is refused
 as `work-open` while an offer, an attempt, an unsettled effect or a dashboard
 merge of the source is open. No offer is made after it.
+
+#### Confirming each repository of a team
+
+The settings say which label means which repository. They do not allow the Hub to
+work there: a person confirms each repository for the team, one command at a
+time, and a label chooses only among the confirmed ones.
+
+```sh
+bun main.js bind-source hub.json bind "<Linear team ID>" example-owner/sample
+bun main.js bind-source hub.json bind "<Linear team ID>" example-owner/docs
+```
+
+Each repository needs its own binding too. A `bind` that does not say which one
+is refused as `repository-required`, and one that `teamRepositories` does not
+name for the team as `repository-not-mapped`. `list` shows for each repository of
+the team whether it is confirmed. `remove` ends the team's binding with all of
+its repositories. To withdraw one, `remove` the team and `bind` it again for the
+others.
+
+**Going back to a release before this one.** The binding of a team with one
+repository is stored as before. Once a second one is confirmed, the record has a
+form that an earlier release reads only in part:
+
+- Give the earlier release settings with a string in `teamRepositories`. It
+  refuses the object, and does not start.
+- When the Hub keeps the binding itself, the earlier release works the team for
+  the repository that was confirmed first. Before you go back, `remove` the team
+  and `bind` it again for one repository with the newer release: a `remove` by
+  the earlier release leaves a history that a registry does not accept later.
+- When a [registry](#binding-and-checking-linear-teams-in-a-registry) holds the
+  binding, the earlier release calls the team's record corrupt and stops
+  that team, also after a `remove`. The other teams and repositories go on.
 
 **What this does not protect against.** The record is inside the Hub, so nothing
 outside stops a second Hub that somebody also binds to the repository, and the two
@@ -2922,7 +3134,11 @@ so it may offer fewer issues. With `--json`, see `linearMatches`,
 `linearExclusions`, and `hubOfferLimitations`.
 
 `bind` pins the target repository by stable ID and records the Linear team's key
-and name. The Hub refuses a binding whose repository mapping changed, and
+and name. For a team with
+[several repositories](#one-linear-team-for-several-repositories), run it once for
+each: the second adds its repository to the same binding, at the next
+generation. `check` then lists every repository of the team and whether it is
+confirmed. The Hub refuses a binding whose repository mapping changed, and
 `bind` and `check` report renamed or archived teams. `bind` and `remove` are
 idempotent when nothing drifted. They select each registry owner's credential
 and use a conditional ref swap. A mid-flight kill leaves either the old or the

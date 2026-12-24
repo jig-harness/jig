@@ -172,10 +172,12 @@ export function offerRefusals(
       reason === "account-wall"
         ? candidates.map(({ name }) => name)
         : undefined;
+    const capped = accounts && runners.spendCapOn(candidates);
     if (
       place(
         workId,
-        detail ??
+        capped ??
+          detail ??
           (accounts ? "An eligible account is unavailable." : undefined),
         untilMs,
         accounts,

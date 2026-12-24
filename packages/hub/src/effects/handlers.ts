@@ -19,6 +19,7 @@ import { reply } from "../identity/joins.ts";
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
 import type { StorageRefusal } from "../storage/connection.ts";
+import type { SpendRefusal } from "../storage/launch-spend.ts";
 import { UNREAD_PROVIDER_POLICY } from "../intake/github-provider-policy.ts";
 import { keepWorkProviderRefusal } from "../storage/provider-refusal.ts";
 import { pullRepositoryId } from "../storage/repo-hold-labels.ts";
@@ -138,6 +139,23 @@ export function effectHandlers(
     };
   }
 
+  /** An account that is out of budget can pay again later, so the host is told
+   * why and when. Any other refusal is about the effect. */
+  function notReserved(
+    message: Parameters<typeof refused>[0],
+    asked: Parameters<typeof refused>[1],
+    result: SpendRefusal | { readonly code: StorageRefusal },
+  ): HubReply {
+    if ("reason" in result)
+      throw new RequestRefusal(
+        "budget-exhausted",
+        result.retryMs,
+        undefined,
+        result.reason,
+      );
+    return refused(message, asked, result.code);
+  }
+
   /** One of this host's own effects. Another host's does not exist for it. */
   function owned(hostId: string, reservationId: string | undefined) {
     const effect =
@@ -241,7 +259,7 @@ export function effectHandlers(
             : {}),
         },
       );
-      if (!result.ok) return refused(message, payload, result.code);
+      if (!result.ok) return notReserved(message, payload, result);
       const { workId, attempt, effectKind } = payload;
       return reply(context, message, "effect.reserved", {
         ...result.value,

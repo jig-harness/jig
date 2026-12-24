@@ -201,7 +201,9 @@ function checkBoardCredential(
     );
   if (optIn.board !== "linear") return;
   const org = Object.values(settings.linear ?? {}).find(({ teams }) =>
-    Object.values(teams).some(({ repository }) => repository === repo),
+    Object.values(teams).some(({ repositories }) =>
+      repositories.includes(repo),
+    ),
   );
   if (!org)
     throw new HubInstallError(

@@ -27,6 +27,8 @@ const address = process.env.JIG_HUB_POSTGRES_TEST_URL;
 
 /** Every character that JSON writes in a way of its own, and some it doesn't. */
 const odd = `${Array.from({ length: 31 }, (_, at) => String.fromCharCode(at + 1)).join("")}"\\/\u007f\u0080\u2028\u2029é𝒳`;
+/** With the one that PostgreSQL's text can't hold, and those that stand for it. */
+const oddest = `${odd}\0\\u0000\uFDD0\\ufdd0\0\uFDD1`;
 const event = (family: string, entity: string, body: string, revision = 1) =>
   sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
     VALUES ('directory',${family},${entity},${revision},${odd},${Number.MAX_SAFE_INTEGER},${body})`;
@@ -84,19 +86,25 @@ const charge = sql.raw(
   "(p,provider,account_id,charge_id,revision,binding,work_id,occurred_ms,merge_ms,amount_micro,currency,conflicted,boundary)",
 );
 
+/** A trusted read of a pull request's head, which the schema's triggers see. */
+const headRead = (revision: number, observedMs: number, digit: string) =>
+  sql`INSERT INTO observation(p,source,event_id,revision,binding,observed_ms,coverage,details)
+    VALUES ('work','forge','pull',${revision},'pull',${observedMs},'complete',
+      ${JSON.stringify({ trust: "trusted", observation: { headSha: digit.repeat(40), state: "open" } })})`;
+
 /** One decision after another: its partition and what it writes. */
 const decisions: readonly (readonly [string, readonly SQL[]])[] = [
   [
     "directory",
     [
-      event("access", odd, `{"text":${JSON.stringify(odd)}}`),
+      event("access", oddest, `{"text":${JSON.stringify(oddest)}}`),
       event("access", "b", "{}"),
     ],
   ],
   [
     "directory",
     [
-      sql`UPDATE event_record SET body='{"n":1}',binding='' WHERE family='access' AND entity=${odd}`,
+      sql`UPDATE event_record SET body='{"n":1}',binding='' WHERE family='access' AND entity=${oddest}`,
     ],
   ],
   [
@@ -130,6 +138,11 @@ const decisions: readonly (readonly [string, readonly SQL[]])[] = [
       ] as const,
   ),
   ["directory", [sql`DELETE FROM pending_delivery WHERE delivery_id='d3'`]],
+  // The kept changes of a head are no part of an entry, also where a read comes
+  // late or goes and the triggers write more rows than the decision did.
+  ["work", [headRead(1, 10, "a"), headRead(2, 20, "b"), headRead(3, 30, "b")]],
+  ["work", [headRead(4, 25, "a")]],
+  ["work", [sql`DELETE FROM observation WHERE source='forge' AND revision<4`]],
   [
     "work",
     [

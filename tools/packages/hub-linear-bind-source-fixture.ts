@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unmanagedRecordText } from "../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
+import type { TeamRepositories } from "../../packages/hub/src/intake/index.ts";
 import { isRecord } from "../../plugin/shared/guards.ts";
 import { buildPackage } from "./build-package.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
@@ -656,7 +657,7 @@ interface WorkspaceOverrides {
   organizationId?: string;
   teamIds?: readonly string[];
   pickupLabel?: string | null;
-  teamRepositories?: Record<string, string> | null;
+  teamRepositories?: Record<string, TeamRepositories> | null;
   linearToken?: string;
   linearTokenMode?: number;
   registryWriteToken?: string;

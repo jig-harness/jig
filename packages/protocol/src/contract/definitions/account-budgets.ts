@@ -24,7 +24,7 @@ export const accountBudgetDefinitions = {
   ),
   accountBudgetWindow: Type.Object(
     {
-      name: Type.Enum(["short", "weekly"], { type: "string" }),
+      name: Type.Enum(["short", "weekly", "monthly"], { type: "string" }),
       group: Type.Optional(
         Type.Enum(["gemini", "claude-gpt"], { type: "string" }),
       ),
