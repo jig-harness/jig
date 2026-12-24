@@ -79,7 +79,6 @@ test("a change moves the position of each viewer whose grant admits it", async (
   expect(aliceAfterBoth).toBeGreaterThan(alice);
   expect(await listed(hub, asBob)).toBeGreaterThan(bobAfterOne);
 
-  // How much else happened makes no difference to how far it moves.
   const step = aliceAfterBoth - alice;
   for (const at of [3, 4, 5])
     await keepIssue(hub, HIDDEN, now + at, { title: `Other ${at}` });
