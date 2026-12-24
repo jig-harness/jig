@@ -1,6 +1,11 @@
-/** A resolution needs the resolving login's reply after the last reviewer post. */
+/**
+ * A resolution needs the resolving login's reply after the last reviewer post.
+ * Where that login is the thread's only author, the comments must prove
+ * themselves an agent's (`agent-thread.ts`).
+ */
 import { fail, failFrom } from "../../../../../plugin/shared/cli.ts";
 import { decodeJson, isRecord } from "../../../../../plugin/shared/guards.ts";
+import { assertAgentThread, type ThreadPull } from "./agent-thread.ts";
 import { ghOrExit } from "./gh.ts";
 import {
   type ResolutionComment,
@@ -24,7 +29,50 @@ function commentEvidence(comment: unknown): ResolutionComment {
   if (!Number.isFinite(at))
     fail(1, "resolve-thread: invalid comment timestamp");
   const body = field(comment, "body");
-  return { author, at, body: typeof body === "string" ? body : null };
+  const id = field(comment, "id");
+  return {
+    id: typeof id === "string" ? id : null,
+    author,
+    at,
+    body: typeof body === "string" ? body : null,
+  };
+}
+
+/** The pull request behind the thread, or null when the answer names it in part. */
+function threadPull(node: unknown): ThreadPull | null {
+  const pull = field(node, "pullRequest");
+  const [first] = [field(field(node, "comments"), "nodes")].flat();
+  const repository = field(field(pull, "repository"), "nameWithOwner");
+  const head = field(pull, "headRefOid");
+  const reviewed = field(field(first, "originalCommit"), "oid");
+  return typeof repository === "string" &&
+    typeof head === "string" &&
+    typeof reviewed === "string"
+    ? { repository, head, reviewed }
+    : null;
+}
+
+/** The pull request behind `threadId`, read before an answer that must prove its fix. */
+export async function readThreadPull(
+  label: string,
+  threadId: string,
+): Promise<ThreadPull> {
+  const value = decodeJson(
+    await ghOrExit(label, [
+      "api",
+      "graphql",
+      "-f",
+      "query=query($threadId:ID!){ node(id:$threadId){ ... on PullRequestReviewThread { pullRequest { headRefOid repository { nameWithOwner } } comments(first:1){ nodes { originalCommit { oid } } } } } }",
+      "-f",
+      `threadId=${threadId}`,
+    ]),
+    isRecord,
+    `the pull request of thread ${threadId}`,
+  );
+  return (
+    threadPull(field(field(value, "data"), "node")) ??
+    fail(1, `${label}: cannot read the pull request of thread ${threadId}`)
+  );
 }
 
 async function readPage(threadId: string, cursor: string | null) {
@@ -32,7 +80,7 @@ async function readPage(threadId: string, cursor: string | null) {
     "api",
     "graphql",
     "-f",
-    "query=query($threadId:ID!,$cursor:String){ viewer { login } node(id:$threadId){ ... on PullRequestReviewThread { id comments(first:100,after:$cursor){ nodes { author { login __typename } authorAssociation body createdAt } pageInfo { hasNextPage endCursor } } } } }",
+    "query=query($threadId:ID!,$cursor:String){ viewer { login } node(id:$threadId){ ... on PullRequestReviewThread { id pullRequest { headRefOid repository { nameWithOwner } } comments(first:100,after:$cursor){ nodes { id originalCommit { oid } author { login __typename } authorAssociation body createdAt } pageInfo { hasNextPage endCursor } } } } }",
     "-f",
     `threadId=${threadId}`,
   ];
@@ -69,6 +117,7 @@ async function readPage(threadId: string, cursor: string | null) {
   return {
     viewer,
     comments: nodes.map(commentEvidence),
+    pull: threadPull(node),
     cursor: more ? text(field(page, "endCursor")) : null,
   };
 }
@@ -119,18 +168,25 @@ export async function assertResolutionReply(threadId: string): Promise<void> {
     next: 0,
   };
   let viewer = "";
+  let pull: ThreadPull | null = null;
+  const comments: ResolutionComment[] = [];
   for (;;) {
     const page = await readPage(threadId, cursor);
     if (viewer && viewer !== page.viewer)
       fail(1, "resolve-thread: resolving identity changed during pagination");
     viewer = page.viewer;
     latest = latestCommentTimes(page.comments, viewer, latest);
+    // The finding is on the first page, and with it the commit it was written on.
+    if (cursor === null) pull = page.pull;
+    comments.push(...page.comments);
     cursor = page.cursor;
     if (cursor === null) break;
     if (seen.has(cursor))
       fail(1, "resolve-thread: repeated comment cursor; refusing resolution");
     seen.add(cursor);
   }
+  if (latest.other.position < 0 && latest.reply.position >= 0)
+    return assertAgentThread(viewer, comments, pull);
   if (latest.other.position < 0 || !isLater(latest.reply, latest.other)) {
     fail(
       6,

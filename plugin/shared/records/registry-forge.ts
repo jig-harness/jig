@@ -101,6 +101,16 @@ export const FORGE: RecordKind[] = [
       "A reply on a review thread. Its last-line marker says the thread was answered and is deliberately left unresolved, the reply asks a question and carries no outcome, or its outcome is provisional and a person may reverse it. A marker counts only as the reply's last line, and does not prove who wrote it.",
   },
   {
+    name: "agent-review-comment",
+    medium: "forge",
+    owner: "harness:shared/review-threads/agent-mark.ts",
+    at: "the last line of a review comment that `open-thread` or `reply-to-thread --fix-commit` posted",
+    markers: ["jig:agent-comment"],
+    version: 0,
+    meaning:
+      "An agent's own review comment, posted under a login a person also uses: a finding with its station and run, or an answer with its fixing commit and the test that failed first. A signature under a secret of the writing machine binds the marker to that comment and its text, so a copied marker proves nothing. A thread that one login wrote alone is resolved only where every comment in it verifies.",
+  },
+  {
     name: "deferred-section",
     medium: "forge",
     owner: `${RRC}lib/pr-body.ts`,
