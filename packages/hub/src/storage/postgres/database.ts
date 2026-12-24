@@ -27,7 +27,7 @@ import {
   recoverPostgresStorage,
 } from "./recovery-store.ts";
 import { postgresRecoveryRows } from "./row-changes.ts";
-import { requirePostgresHub } from "./schema.ts";
+import { NUMBERED_TABLES, requirePostgresHub } from "./schema.ts";
 import { serverOf } from "./server.ts";
 import { standstill } from "./standstill.ts";
 
@@ -126,6 +126,23 @@ export function postgresDatabase(
     isLastRuns: async (recorded) =>
       isLastRun(databasePath, recorded, () => read(progress)),
     read: async (run) => read(run),
+    fill(write) {
+      const deciding = writing();
+      const { db } = deciding;
+      try {
+        deciding.begin(ALONE);
+        write(db, sql`OVERRIDING SYSTEM VALUE`);
+        for (const table of NUMBERED_TABLES)
+          db.all(
+            sql.raw(`SELECT setval(pg_get_serial_sequence('${table}','rowid'),max(rowid)) AS last
+              FROM ${table} HAVING max(rowid) IS NOT NULL`),
+          );
+        const { fence } = progress(db);
+        deciding.commit(() => progress(db).fence === fence);
+      } finally {
+        deciding.close();
+      }
+    },
     rehearse: (options) =>
       rehearseStore(config, options, async () => {
         await verify();

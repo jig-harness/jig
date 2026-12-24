@@ -5,24 +5,18 @@
 // CI's checks leg) a modelled stage that runs is traced, and a read outside
 // its model is a finding, so the model the planner skips by is never
 // narrower than what the stage reads.
-import { readFileSync } from "node:fs";
 import { runShell, type ShellResult } from "../lib/bounded-shell.ts";
 import {
   couldNotCheck,
   type Finding,
   reportFindings,
 } from "../lib/findings.ts";
-import { repeatTraced } from "./check-generated-files.ts";
+import { auditTracedRun } from "./check-generated-files.ts";
 import { type Plan, STAGE_MODELS } from "./gates-scope.ts";
 import { stageScope } from "./gates-scope-base.ts";
 import type { RunnableStage } from "./gates-runner.ts";
 import { checkInputs, type ModelEntry, workingTree } from "./scope-inputs.ts";
-import {
-  auditTraceFile,
-  auditWithRetries,
-  rootExit,
-  tracedCommand,
-} from "./trace-reads.ts";
+import { auditTraceFile, tracedCommand } from "./trace-reads.ts";
 
 const RULE = "stage-inputs";
 const MODELS = "scripts/gates-scope.ts";
@@ -106,14 +100,12 @@ async function runAudited(
     );
     const tree = workingTree(root);
     const inputs = checkInputs(tree, [model]);
-    const exitNow = () => rootExit(readFileSync(run.trace, "utf8"));
-    let first: { exit: number | undefined } | undefined;
-    const violations = await auditWithRetries(
+    const violations = await auditTracedRun(
+      run,
+      root,
       () => auditTraceFile(run.trace, inputs, tree, root),
-      () => {
-        first ??= { exit: exitNow() };
-        return repeatTraced(run, root, first.exit, exitNow, env);
-      },
+      undefined,
+      env,
     );
     if (!violations.length) {
       console.log(`${RULE}: OK — ${model.check} read only its inputs`);
