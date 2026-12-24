@@ -45,7 +45,11 @@ import { createRolloutCommands, rolloutOptions } from "./rollout-commands.ts";
 import { reserveListeners } from "./ports.ts";
 import { provisionHub } from "./provision.ts";
 import { connectRecovery } from "./recovery.ts";
-import { armShutdownDeadline, listenerDrainMs } from "./shutdown.ts";
+import {
+  armShutdownDeadline,
+  listenerDrainMs,
+  reportShutdownDeadline,
+} from "./shutdown.ts";
 import { connectPriorities } from "./priorities-command.ts";
 import { createTakeOver } from "./take-over.ts";
 import { connectSources } from "./sources.ts";
@@ -158,15 +162,8 @@ function createShutdownDeadline(
           0,
           Math.ceil(clock.monotonicMs() - startedAtMs),
         );
-        // Bypass the bounded logger and write both lines together before
-        // SIGKILL, so a stalled flush cannot lose the running step.
-        const running = JSON.stringify({
-          event: "hub.shutdown-step",
-          step,
-          milliseconds,
-        });
-        const deadline = JSON.stringify({ event: "hub.shutdown-deadline" });
-        console.error(`${running}\n${deadline}`);
+        // Bypass the bounded logger, so a stalled flush cannot lose the step.
+        reportShutdownDeadline(step, milliseconds);
         process.kill(process.pid, "SIGKILL");
       });
     },
@@ -365,12 +362,13 @@ async function serve(
   const rollout = rolloutOptions(config, hubDigest);
   let pushDelivery: PushDeliveryHandle | undefined;
   const getPushDelivery = () => pushDelivery;
-  using provider = connectProvider(config, {
+  const provider = connectProvider(config, {
     clock,
     logger,
     recoveryEpoch: anchor.recovery.recoveryEpoch,
     served: () => workRepositories.map(({ repoId }) => repoId),
   });
+  await using _provider = stopStep(track, "shutdown.close-provider", provider);
   const identityOptions = {
     hub: authority,
     rollout,

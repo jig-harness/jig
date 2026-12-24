@@ -1,11 +1,50 @@
+import { writeSync } from "node:fs";
+
 // One deadline over the whole stop: listeners, recovery log, database and the
 // logger's flush. A close that stalls past it ends the process, so a stop
-// never outlives the configured limit.
+// never outlives the configured limit by more than `LAST_LINES_MS`.
 export function armShutdownDeadline(ms: number, expire: () => void) {
   const timer = setTimeout(expire, ms);
   // Only a still-busy process needs the deadline; an idle one exits by itself.
   timer.unref();
   return { cancel: () => clearTimeout(timer) };
+}
+
+/** How long the records before the deadline's kill may wait for a lagging
+ * reader of standard error. */
+export const LAST_LINES_MS = 1_000;
+
+/** Write text to standard error synchronously, as the last act before the
+ * process kills itself. The runtime makes a socket on standard error (a
+ * spawned child's, the journal's) non-blocking, so one write fails while the
+ * reader lags. Retry briefly, then give up: a stalled reader must not hold
+ * back the kill. Returns whether all of the text was written. */
+function writeLastLines(text: string, boundMs = LAST_LINES_MS) {
+  const bytes = Buffer.from(text);
+  const until = performance.now() + boundMs;
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  let written = 0;
+  while (written < bytes.length) {
+    try {
+      written += writeSync(2, bytes, written);
+    } catch (error) {
+      const full = (error as { code?: unknown }).code === "EAGAIN";
+      if (!full || performance.now() >= until) return false;
+      Atomics.wait(nap, 0, 0, 2);
+    }
+  }
+  return true;
+}
+
+/** Name the stop step still running, then the deadline, on adjacent lines. */
+export function reportShutdownDeadline(step: string, milliseconds: number) {
+  const running = JSON.stringify({
+    event: "hub.shutdown-step",
+    step,
+    milliseconds,
+  });
+  const deadline = JSON.stringify({ event: "hub.shutdown-deadline" });
+  return writeLastLines(`${running}\n${deadline}\n`);
 }
 
 /** Share of the remaining shutdown budget given to draining HTTP listeners,
