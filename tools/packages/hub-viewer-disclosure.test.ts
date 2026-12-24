@@ -58,7 +58,7 @@ const FACTS = {
   pullTitle: "Canary of the hidden pull request",
   author: "canary-author",
   message: "Canary of the hidden message",
-  hold: "Canary of the hidden hold",
+  holdReason: "Canary of the hidden hold",
   file: "canary/hidden.ts",
 };
 
@@ -96,22 +96,64 @@ const OWN = new Set([
   "push.unsubscribe",
 ]);
 
-/** Routes that this Hub answers to nobody here: it does not serve them, or
- * has nothing of the kind to show. */
-const UNANSWERED = [
-  "health.stall",
-  "merge.withdraw",
-  "priorities.status",
-  "receipt.get",
-  "request.show",
-  "rollout.status",
-  "thread.get",
-  "viewer.token.refresh",
-  "viewer.token.revoke",
-  "work.dispatch",
-  "work.publication.decide",
-  "work.publication.show",
-];
+const ROW = "repository,issueTitle,pullTitle,author,hold";
+const UNSERVED = "404 not-found";
+
+/** What a person who may read the hidden repository is told on each question:
+ * the status, and the facts or the refusal. This Hub answers some to nobody:
+ * it does not serve them, or has nothing of the kind to show. */
+const TOLD: Readonly<Record<string, string>> = {
+  "viewer.hello 0": "200",
+  "health.use 0": "200",
+  "health.stall 0": UNSERVED,
+  "health.totals 0": "200 repository",
+  "health.deliveries 0": "200 repository",
+  "priorities.status 0": UNSERVED,
+  "rollout.status 0": UNSERVED,
+  "host.capacity 0": "200 host",
+  "push.config 0": "200",
+  "viewer.token.list 0": "200 repository",
+  "viewer.token.issue 0": "200 repository",
+  "viewer.token.refresh 0": UNSERVED,
+  "viewer.token.revoke 0": UNSERVED,
+  "viewer.snapshot 0": `200 ${ROW},question,host`,
+  "viewer.snapshot 1": `200 ${ROW},question,host`,
+  "viewer.changes 0": `200 ${ROW},host`,
+  "work.list 0": `200 ${ROW},host`,
+  "work.list 1": `200 ${ROW},host`,
+  "work.list 2": "200",
+  "work.show 0": "200 repository,issueTitle,hold,host",
+  "work.show 1": "200 repository,pullTitle,author",
+  "work.diff 0": "200 file",
+  "work.rounds 0": "200 repository",
+  "work.publication.show 0": UNSERVED,
+  "work.publication.decide 0": UNSERVED,
+  "work.answer 0": "409 stale-revision",
+  "work.dispatch 0": UNSERVED,
+  "work.hold 0": "200",
+  "work.retry 0": "409 work-stopped",
+  "work.release 0": "200",
+  "work.stop 0": "200",
+  "merge.show 0": "200 repository,pullTitle",
+  "merge.wish 0": "403 effect-forbidden",
+  "merge.withdraw 0": UNSERVED,
+  "inbox.list 0": "200 repository,message",
+  "inbox.post 0": "200",
+  "request.show 0": UNSERVED,
+  "receipt.get 0": UNSERVED,
+  "thread.get 0": UNSERVED,
+};
+
+/** Where one way differs: a token starts no session and issues no token, and
+ * the browser used its key for a token already. */
+const TOLD_IN_ONE_WAY: Readonly<Record<string, string>> = {
+  "feed cli viewer.hello 0": "403 outside-scope",
+  "feed cli viewer.token.issue 0": "403 outside-scope",
+  "feed cli viewer.token.refresh 0": "403 outside-scope",
+  "auth browser viewer.token.issue 0": "409 key-reused",
+};
+/** The listener for signing in takes no token at all. */
+const NO_TOKENS = "401 unauthorized";
 
 /** What each route is asked about hidden work: once or in several forms. */
 const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
@@ -289,7 +331,14 @@ async function send(viewer: Viewer, at: Route, payload: object) {
   return {
     status: response.status,
     body,
-    headers: JSON.stringify([...response.headers]),
+    // The length follows the names in the body, which is compared itself. The
+    // position counts every change of this Hub, so it tells that something
+    // happened, and not what or where.
+    headers: JSON.stringify(
+      [...response.headers].filter(
+        ([name]) => name !== "date" && name !== "content-length",
+      ),
+    ).replace(/("x-jig-view-position",")\d+:/, "$1-:"),
   };
 }
 
@@ -328,11 +377,11 @@ async function openHidden(fleetScope: "none" | "all", busy: boolean) {
     repositories: [SECRETS.repoId],
     fleetScope: "all",
   });
+  const runner = await enrollHost(hub, scratch, [SECRETS.repoId]);
   const alice = await signedIn(hub, "alice");
   const olga = await signedIn(hub, "olga");
   await readToHere(alice);
   await readToHere(olga);
-  const runner = await enrollHost(hub, scratch, [SECRETS.repoId]);
   if (!busy)
     return { scratch, hub, alice, olga, named: ABSENT, host: runner.hostId };
   await keepIssue(hub, HIDDEN, now - MINUTE / 2, { title: FACTS.issueTitle });
@@ -390,7 +439,7 @@ async function openHidden(fleetScope: "none" | "all", busy: boolean) {
   const held = await feed("/feed/requests/hold", "work.hold", {
     ...about,
     idempotencyKey: "hold",
-    reason: FACTS.hold,
+    reason: FACTS.holdReason,
   });
   assert.equal(held.status, 200, JSON.stringify(held));
   const { requestId } = held.payload as unknown as { requestId: string };
@@ -450,8 +499,8 @@ function shape(body: string, named: typeof ABSENT, host: string) {
   );
 }
 
-/** How many rows each table has. */
-function rows({ config }: TestHub) {
+/** Everything the Hub keeps, by table. */
+function kept({ config }: TestHub) {
   using db = new Database(config.databasePath, { readonly: true });
   return Object.fromEntries(
     db
@@ -459,10 +508,7 @@ function rows({ config }: TestHub) {
         "SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name",
       )
       .all()
-      .map(({ name }) => [
-        name,
-        db.query(`SELECT count(*) AS n FROM "${name}"`).get(),
-      ]),
+      .map(({ name }) => [name, db.query(`SELECT * FROM "${name}"`).values()]),
   );
 }
 
@@ -483,11 +529,11 @@ for (const fleetScope of ["none", "all"] as const)
   test(`no viewer route tells of hidden work, fleet ${fleetScope}`, async () => {
     const busy = await openHidden(fleetScope, true);
     const quiet = await openHidden(fleetScope, false);
-    const before = rows(busy.hub);
+    const before = kept(busy.hub);
     const told = await sweep(busy.alice, busy.named);
     const absent = await sweep(busy.alice, ABSENT);
     const untouched = await sweep(quiet.alice, busy.named);
-    const written = rows(busy.hub);
+    const after = kept(busy.hub);
     const problems: string[] = [];
     const secrets = [
       ...Object.values(FACTS),
@@ -502,40 +548,45 @@ for (const fleetScope of ["none", "all"] as const)
       for (const secret of secrets)
         if (!sent.includes(secret) && `${headers}${body}`.includes(secret))
           problems.push(`${label} tells "${secret}"`);
-      const mine = `${status} ${shape(body, busy.named, busy.host)}`;
+      const mine = `${status} ${headers} ${shape(body, busy.named, busy.host)}`;
       for (const [other, names, host, of] of [
         [absent, ABSENT, busy.host, "work that does not exist"],
         [untouched, busy.named, quiet.host, "work to which nothing happened"],
       ] as const) {
         const reply = other.get(label);
         assert(reply);
-        const theirs = `${reply.status} ${shape(reply.body, names, host)}`;
+        const theirs = `${reply.status} ${reply.headers} ${shape(reply.body, names, host)}`;
         if (mine !== theirs)
           problems.push(`${label} differs from ${of}:\n${mine}\n${theirs}`);
       }
     }
     expect(problems).toEqual([]);
-    expect(written).toEqual(before);
+    expect(after).toEqual(before);
 
     // The same questions do tell it to a person who may read that repository.
     // Nobody is told a hold's reason or the request that placed it.
-    const shown = [...(await sweep(busy.olga, busy.named))];
-    const everything = shown.map(([, { body }]) => body).join("\n");
-    expect(secrets.filter((secret) => !everything.includes(secret))).toEqual([
-      FACTS.hold,
-      busy.named.requestId,
-    ]);
-    const answered = new Set(
-      shown
-        .filter(
-          ([, { status, body }]) =>
-            ![401, 404].includes(status) && !body.includes('"outside-scope"'),
-        )
-        .map(([label]) => label.split(" ")[2]),
-    );
-    expect(ORDER.filter((name) => !answered.has(name)).toSorted()).toEqual(
-      UNANSWERED,
-    );
+    const facts = {
+      ...FACTS,
+      hold: busy.named.holdId,
+      question: busy.named.inboxId,
+      host: busy.host,
+    };
+    const shown = await sweep(busy.olga, busy.named);
+    const expected: Record<string, string> = {};
+    const actual: Record<string, string> = {};
+    for (const [label, { status, body }] of shown) {
+      const [listener, audience, ...question] = label.split(" ");
+      expected[label] =
+        listener === "auth" && audience === "cli"
+          ? NO_TOKENS
+          : (TOLD_IN_ONE_WAY[label] ?? TOLD[question.join(" ")] ?? "?");
+      const code = /"code":"([^"]+)"/.exec(body.replaceAll("\\", ""))?.[1];
+      const told = Object.entries(facts)
+        .filter(([, fact]) => body.includes(fact))
+        .map(([name]) => name);
+      actual[label] = `${status} ${status === 200 ? told.join() : code}`.trim();
+    }
+    expect(actual).toEqual(expected);
     await busy.hub[Symbol.asyncDispose]();
     await quiet.hub[Symbol.asyncDispose]();
     busy.scratch[Symbol.dispose]();

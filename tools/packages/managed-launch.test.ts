@@ -9,13 +9,7 @@ import {
   expect,
   test,
 } from "bun:test";
-import {
-  chmodSync,
-  existsSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   eventually,
@@ -95,14 +89,14 @@ describe.skipIf(isSkipped)("a managed launch", () => {
       expect(managedLaunchProblem(evidence)).toBeUndefined();
       // Neither half stands for the other.
       expect(managedLaunchProblem({ ...evidence, stderr: "" })).toBe(
-        "1 launches, and 0 isolations were verified",
+        "one launch, and 0 isolations were verified",
       );
       expect(
         managedLaunchProblem({
           ...evidence,
           stderr: "jig: isolation refused: network: a way out\n",
         }),
-      ).toBe("1 launches, and 0 isolations were verified");
+      ).toBe("one launch, and 0 isolations were verified");
     },
     SLOW,
   );
@@ -133,7 +127,7 @@ describe.skipIf(isSkipped)("a managed launch", () => {
           ...evidence,
           program: world.installed.path,
         }),
-      ).toBe("1 launches, and 0 isolations were verified");
+      ).toBe("one launch, and 0 isolations were verified");
     },
     SLOW,
   );
@@ -168,10 +162,19 @@ describe.skipIf(isSkipped)("a managed launch", () => {
         await alone.child.exited;
         expect(started()).toBe(0);
       });
-      const next = world.start();
+      // The claim is given back unstarted, and the next one runs.
+      const next = world.startUnit();
       await next.event("following");
+      expect(await next.event("released")).toMatchObject({
+        attempt: 1,
+        reason: "refused-before-launch",
+      });
       expect(started()).toBe(0);
-      expect(existsSync(busy)).toBe(false);
+      await world.offer({ offerId: "c".repeat(32), evaluation: 2 });
+      await eventually("the second attempt ends", () =>
+        world.calls().find(({ call }) => call === "finish"),
+      );
+      expect(started()).toBe(1);
     },
     SLOW,
   );

@@ -5,7 +5,7 @@
 // all three show the same afterwards, also after a restart.
 import { strict as assert } from "node:assert";
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import { claimItem, enrollHost } from "./hub-viewer-inbox-fixture.ts";
@@ -144,25 +144,68 @@ interface World {
   readonly scratch: ReturnType<typeof enrollmentScratch>;
 }
 
-/** What else happens, and whether the action may then be refused. */
+type Stored = "revokeViewer" | "grantViewer" | "lapseAttempts";
+
+/** What else happens, the call by which it reaches the storage, and whether
+ * the action may then be refused. */
 const MEANWHILE = {
-  "nothing else happens": { run: async () => undefined, mayLose: false },
+  "nothing else happens": {
+    run: async () => undefined,
+    call: undefined,
+    mayLose: false,
+  },
   "their access is revoked": {
     run: ({ hub }: World) =>
       hub.admin.revokeViewer({ viewer: ALICE, actor: "operator" }),
+    call: "revokeViewer",
     mayLose: true,
   },
   "their grant loses the repository": {
     run: ({ hub }: World) =>
       hub.admin.allowViewer({ ...terms, repositories: [SECRETS.repoId] }),
+    call: "grantViewer",
     mayLose: true,
   },
   "the lease lapses": {
-    run: ({ hub }: World) => hub.hub.lapseAttempts(),
+    run: ({ hub, scratch }: World) => {
+      scratch.advance(12 * MINUTE);
+      return hub.hub.lapseAttempts();
+    },
+    call: "lapseAttempts",
     mayLose: false,
   },
-  "the log loses its answer": { run: async () => undefined, mayLose: true },
-} as const;
+  "the log loses its answer": {
+    run: async () => undefined,
+    call: undefined,
+    mayLose: true,
+  },
+} as const satisfies Record<
+  string,
+  {
+    run: (world: World) => Promise<unknown>;
+    call: Stored | undefined;
+    mayLose: boolean;
+  }
+>;
+
+/** Settles once the storage was called so often, and each call waits for its
+ * turn behind what is being written. */
+function reached(
+  { hub }: TestHub,
+  call: Stored | "decideViewerWork",
+  times: number,
+): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const real = hub[call].bind(hub) as (...input: unknown[]) => unknown;
+  let left = times;
+  spyOn(hub, call).mockImplementation(((...input: unknown[]) => {
+    const result = real(...input);
+    left -= 1;
+    if (left === 0) resolve();
+    return result;
+  }) as never);
+  return promise;
+}
 type Meanwhile = keyof typeof MEANWHILE;
 
 /** When it happens: before the action, so that the action is sent while it is
@@ -193,16 +236,15 @@ test.each(CASES)(
   "%s sent in three ways while %s (%s) is recorded once at most, and each way shows it",
   async (kind, meanwhile, moment) => {
     using scratch = enrollmentScratch();
-    const { run, mayLose } = MEANWHILE[meanwhile];
-    let onWrite: (() => void) | undefined;
+    const { run, call, mayLose } = MEANWHILE[meanwhile];
+    // Runs while the next entry is on its way to the log, which waits for it.
+    let onWrite: (() => Promise<void> | undefined) | undefined;
     const wrapLog = (inner: HostedRecoveryLog): HostedRecoveryLog => ({
       ...inner,
       async append(entry) {
         const started = onWrite;
         onWrite = undefined;
-        started?.();
-        // What was started gets its turn while this entry is on its way.
-        if (started) await Bun.sleep(20);
+        await started?.();
         const kept = await inner.append(entry);
         return started && meanwhile === "the log loses its answer"
           ? { ok: false, code: "unavailable" }
@@ -213,7 +255,6 @@ test.each(CASES)(
     const runner = await enrollHost(hub, scratch);
     await claimItem(hub, scratch, runner, ISSUE, "offer", "1".repeat(32));
     const ways = await waysOf(hub, "before");
-    if (meanwhile === "the lease lapses") scratch.advance(12 * MINUTE);
     const payload = kind === "work.hold" ? HOLD : STOP;
 
     const other = Promise.withResolvers<unknown>();
@@ -222,11 +263,20 @@ test.each(CASES)(
       start();
       await other.promise;
     }
-    if (moment === "as it is written") onWrite = start;
+    if (moment === "as it is written")
+      onWrite = () => {
+        const waits = call && reached(hub, call, 1);
+        start();
+        return waits;
+      };
     const sendAll = () => WAYS.map((way) => ask(hub, ways, way, kind, payload));
     const sent = Promise.withResolvers<{ asked: ReturnType<typeof sendAll> }>();
     if (moment === "just before") {
-      onWrite = () => sent.resolve({ asked: sendAll() });
+      onWrite = () => {
+        const waits = reached(hub, "decideViewerWork", WAYS.length);
+        sent.resolve({ asked: sendAll() });
+        return waits;
+      };
       start();
     } else sent.resolve({ asked: sendAll() });
     const { asked } = await sent.promise;
