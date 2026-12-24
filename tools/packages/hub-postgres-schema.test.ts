@@ -393,6 +393,18 @@ const altered = [
      CREATE FUNCTION other.caller(a text) RETURNS boolean LANGUAGE sql RETURN hub_functions.json_valid(a)`,
     /foreign/,
   ],
+  [
+    "another program's domain that uses one of an earlier Hub's functions",
+    `COMMENT ON SCHEMA hub_functions IS '${earlier}'; CREATE SCHEMA other;
+     CREATE DOMAIN other.document AS text CHECK (hub_functions.json_valid(VALUE))`,
+    /foreign/,
+  ],
+  [
+    "another program's type beside an earlier Hub's functions",
+    `COMMENT ON SCHEMA hub_functions IS '${earlier}';
+     CREATE DOMAIN hub_functions.document AS text`,
+    /foreign/,
+  ],
   ["a later version", "UPDATE hub_schema SET version=99", /unsupported/],
   ["a missing index", "DROP INDEX one_attempt", /mismatch/],
   [
@@ -417,6 +429,7 @@ test.skipIf(!address)(
       await sql.unsafe(change);
       const relations = await count(sql, "pg_class");
       const functions = await count(sql, "pg_proc");
+      const types = await count(sql, "pg_type");
       const refusal = await migratePostgresHub(sql).then(
         () => "migrated",
         (error: Error) => error.message,
@@ -424,6 +437,7 @@ test.skipIf(!address)(
       expect(refusal, what).toMatch(reason);
       expect(await count(sql, "pg_class")).toBe(relations);
       expect(await count(sql, "pg_proc")).toBe(functions);
+      expect(await count(sql, "pg_type")).toBe(types);
     }
   },
   60_000,
