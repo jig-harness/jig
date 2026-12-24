@@ -21,6 +21,7 @@ import {
   encodeIdentity,
   judge,
   isAliveSync,
+  isOwnIdentity,
   ownIdentity,
   type ProcessIdentity,
 } from "../../../../plugin/shared/liveness.ts";
@@ -28,6 +29,7 @@ import {
   processTable,
   type ProcessRow,
 } from "../../../../plugin/shared/process-table.ts";
+import { claimFixtureIdentity } from "./fixture-claim.ts";
 import { SCRATCH_OWNER_FILE } from "./scratch-owner.ts";
 import {
   attempt,
@@ -243,11 +245,12 @@ export function acknowledgeFixtureLaunch(
   const acknowledged = admitted(membership.registry, () => {
     const file = nodePath(membership);
     const record = nodeRecord(file);
-    const identity = encodeIdentity(ownIdentity());
     if (record?.state === "opaque") return "opaque" as const;
-    if (record?.state === "registered") return record.identity === identity;
+    if (record?.state === "registered")
+      return isOwnIdentity(record.identity ?? "");
     if (record?.state !== "pending") return false;
-    if (!claimFixtureIdentity(file, identity)) return false;
+    const identity = claimFixtureIdentity(file);
+    if (identity === null) return false;
     publish(file, {
       ...record,
       state: "registered",
@@ -263,16 +266,6 @@ export function acknowledgeFixtureLaunch(
         "fixture-acknowledgement",
         "fixture acknowledgement is invalid or belongs to another process",
       );
-}
-function claimFixtureIdentity(file: string, identity: string): boolean {
-  const claim = file.replace(/\.json$/, ".claim");
-  try {
-    writeFileSync(claim, identity, { flag: "wx", mode: 0o600 });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    return readFileSync(claim, "utf8") === identity;
-  }
-  return true;
 }
 function regular(file: string): boolean {
   const stat = lstatSync(file);

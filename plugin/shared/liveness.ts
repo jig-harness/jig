@@ -293,22 +293,42 @@ export async function captureIdentity(
 }
 
 let own: ProcessIdentity | undefined;
+let ownReadAt = 0;
+/** The encoded forms `ownIdentity` gave out: an unsettled one and the settled one at most. */
+const ownGiven = new Set<string>();
 
 /**
- * This process's identity for a lock or a token: read once per process, with
- * an empty start time when the process table cannot be read, which leaves
- * the record usable and its reused pid untold.
+ * This process's identity for a lock or a token. Its start time, empty while
+ * the process table cannot be read (the record stays usable, its reused pid
+ * untold), is read again at most once a second until it settles, then kept
+ * with the host name for the life of the process: the identity changes at
+ * most once, and `isOwnIdentity` knows both forms. Each Worker isolate
+ * settles its own; a judge finds neither form dead while the process runs.
  */
 export function ownIdentity(): ProcessIdentity {
-  if (own === undefined) {
+  if (
+    own === undefined ||
+    (own.start === "" && performance.now() - ownReadAt >= 1000)
+  ) {
+    ownReadAt = performance.now();
     const row = processRow(process.pid);
-    own = {
-      ...thisHost(),
-      pid: process.pid,
-      start: row === null || row === "absent" ? "" : row.start,
-    };
+    const start = row === null || row === "absent" ? "" : row.start;
+    if (own === undefined || start !== "")
+      own = {
+        ...thisHost(),
+        host: own?.host ?? hostname(),
+        pid: process.pid,
+        start,
+      };
   }
-  return { ...own, host: hostname() };
+  ownGiven.add(encodeIdentity(own));
+  return { ...own };
+}
+
+/** Whether an encoded identity is one `ownIdentity` gave out in this isolate. */
+export function isOwnIdentity(encoded: string): boolean {
+  if (ownGiven.size === 0) ownIdentity();
+  return ownGiven.has(encoded);
 }
 
 /**
