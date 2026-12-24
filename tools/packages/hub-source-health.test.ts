@@ -3,6 +3,8 @@
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { configuredSource } from "../../packages/hub/src/intake/index.ts";
+import { initialRecord } from "../../packages/hub/src/core/breaker.ts";
+import type { ViewerHealthSummary } from "../../packages/protocol/src/contract/entry.ts";
 import { createRegistry } from "../../packages/hub/src/core/breaker-registry.ts";
 import { sourceHealth } from "../../packages/hub/src/program/source-health.ts";
 import {
@@ -155,7 +157,18 @@ async function openHealth(scratch: ReturnType<typeof enrollmentScratch>) {
         }),
       ),
     ).toMatchObject({ ok: true });
-  return { hub, allow, health, missing, hold };
+  const end = async ({ key, destination }: typeof WIDGET_READS) =>
+    expect(
+      await hub.hub.decideBreaker(
+        { key, destination },
+        scratch.clock.now,
+        () => ({
+          next: { ...initialRecord(key, 0), revision: 2 },
+          answer: true,
+        }),
+      ),
+    ).toMatchObject({ ok: true });
+  return { hub, allow, health, missing, hold, end };
 }
 
 test("Health says that nothing is held and no source is short, once somebody looked", async () => {
@@ -221,6 +234,65 @@ test("Health names the held calls and the sources short of facts, and none of a 
     complete: false,
     holds: [],
   });
+});
+
+test("a hold that opens and ends reaches the feed of its own viewers and of nobody else", async () => {
+  using scratch = enrollmentScratch();
+  const { hub, hold, end } = await openHealth(scratch);
+  await using _hub = hub;
+  const viewers = [
+    [asAlice, WIDGETS.repoId],
+    [{ ...asAlice, "x-jig-viewer": "bob@example.com" }, SECRETS.repoId],
+  ] as const;
+  for (const [headers, repository] of viewers)
+    await hub.admin.allowViewer({
+      ...terms,
+      viewer: `front:${headers["x-jig-viewer"].toLowerCase()}`,
+      capabilities: ["work.read", "health.read"],
+      repositories: [repository],
+    });
+  const cursors = new Map<object, string>();
+  /** The holds each viewer's next poll tells, or undefined when it is silent. */
+  async function told(path: "snapshot" | "changes") {
+    const answers: unknown[] = [];
+    for (const [headers] of viewers) {
+      const reply = await ask(
+        hub,
+        "feed",
+        `/feed/${path}`,
+        headers,
+        path === "snapshot"
+          ? frame("viewer.snapshot", { views: ["health"] })
+          : frame("viewer.changes", { cursor: cursors.get(headers) }),
+      );
+      expect(reply.status).toBe(200);
+      const { cursor, health, healthDelta } = reply.payload as unknown as {
+        cursor: string;
+        health?: ViewerHealthSummary;
+        healthDelta?: ViewerHealthSummary;
+      };
+      cursors.set(headers, cursor);
+      answers.push(
+        (health ?? healthDelta)?.hubCircuitBreakers?.holds.map(
+          ({ scopeId }) => scopeId,
+        ),
+      );
+    }
+    return answers;
+  }
+
+  expect(await told("snapshot")).toEqual([[], []]);
+  await hold(WIDGET_READS);
+  expect(await told("changes")).toEqual([[WIDGET_READS.scopeId], undefined]);
+  await hold(SECRET_READS);
+  expect(await told("changes")).toEqual([undefined, [SECRET_READS.scopeId]]);
+  // A viewer who connects during the holds reads the same.
+  expect(await told("snapshot")).toEqual([
+    [WIDGET_READS.scopeId],
+    [SECRET_READS.scopeId],
+  ]);
+  await end(WIDGET_READS);
+  expect(await told("changes")).toEqual([[], undefined]);
 });
 
 test("Health shows webhook refusals when the Hub reads no sources", async () => {

@@ -527,6 +527,11 @@ then holds its enrollment in a private file below `~/.jig/dispatcher/`.
 | `rotate` | Replaces the signing key, in the last 14 of its 90 days. |
 | `leave` | Ends the enrollment and then deletes the key. It also works after a revocation. |
 
+A `restart`, and the first use of a rotated key, raise the host's grant
+revision. The host can no longer renew an owner lease that it took before. It
+takes a new one after the old one has ended and its work has drained. A
+`leave` also works during the [quarantine](#opening-recovered-storage).
+
 The server commands ask the running Hub through a socket in
 `<databasePath>.admin/`, a directory only its own account can open. They never
 open the database, which would fence the Hub they mean to administer.
