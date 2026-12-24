@@ -397,6 +397,8 @@ export interface PushTransport {
     /** Re-checked immediately before the outbound socket write (after DNS and
      * governed admission). Returning false aborts with zero bytes written. */
     readonly authorizeBeforeWrite?: () => Promise<boolean> | boolean;
+    /** Called once the transport has taken the send for its outbound write. */
+    readonly onDispatch?: () => void;
   }): Promise<PushSendOutcome>;
 }
 
@@ -600,6 +602,7 @@ export function createPushTransport(
       signal,
       stopBeforeWrite,
       authorizeBeforeWrite,
+      onDispatch,
     }) {
       if (
         options.stopping?.aborted ||
@@ -651,6 +654,7 @@ export function createPushTransport(
               stopBeforeWrite,
               () => {
                 dispatched = true;
+                onDispatch?.();
               },
             ),
         });
