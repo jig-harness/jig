@@ -10,11 +10,12 @@ import {
   ROUND_THREADS_QUERY,
   placeholdersOf,
   renderGhCall,
+  type GhArgs,
   type GhCallName,
   type GhCallValues,
 } from "./gh-calls.ts";
 import { admissionProblem, ghWrapper, WRAPPER_LIMIT } from "./gh-wrapper.ts";
-import { runGh } from "./host/process.ts";
+import type { runGh } from "./host/process.ts";
 
 const REPO = "example-owner/example-repo";
 
@@ -209,11 +210,13 @@ test("the host runs gh only through runGh, with a vector the one list built", ()
   expect(offenders).toContain(RUN_GH_BODY);
 });
 
-/** Never called: its body exists for the type checker, which refuses a vector
- * spelled out at a call site. */
-export function handBuiltVectorIsRefusedByTheTypeChecker(
-  limits: Parameters<typeof runGh>[2],
-) {
-  // @ts-expect-error A gh vector must come from ghCall.
-  return runGh("gh", ["api", "user"], limits);
-}
+/** `true` when a `From` may be passed where a `To` is asked for. */
+type Assignable<From, To> = [From] extends [To] ? true : false;
+
+/** Checked by the type checker: a vector spelled out at a call site is not a
+ * `GhArgs`, so `runGh` refuses it, while `ghCall`'s answer is one. */
+export const handBuiltVectorIsNoGhArgs: Assignable<string[], GhArgs> = false;
+export const ghCallAnswerIsGhArgs: Assignable<
+  ReturnType<typeof ghCall>,
+  Parameters<typeof runGh>[1]
+> = true;
