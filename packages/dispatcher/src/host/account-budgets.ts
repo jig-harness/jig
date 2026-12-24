@@ -77,14 +77,16 @@ export function gatewayProvider(baseUrl: string): AccountBudgetProvider {
 export const runnerProvider = ({ account, baseUrl, kind }: Runner) =>
   account?.provider ?? (baseUrl ? gatewayProvider(baseUrl) : providers[kind]);
 
-/** Whether the runner is an OpenCode Go plan, which publishes its usage
- * windows at the address its sign-in uses (`/zen/go/v1/usage`). */
-function isOpencodeGo(runner: Runner): boolean {
-  if (runner.kind !== "opencode" || !runner.baseUrl) return false;
-  if (runnerProvider(runner) !== "opencode") return false;
-  const { pathname } = new URL(runner.baseUrl);
-  return pathname === "/zen/go" || pathname.startsWith("/zen/go/");
-}
+/** Whether an OpenCode address is the Go plan's, which publishes its usage
+ * windows (`/zen/go/v1/usage`). */
+export const isOpencodeGoPath = (baseUrl: string) =>
+  /^\/zen\/go(?:\/|$)/.test(new URL(baseUrl).pathname);
+
+const isOpencodeGo = (runner: Runner) =>
+  runner.kind === "opencode" &&
+  runner.baseUrl !== undefined &&
+  runnerProvider(runner) === "opencode" &&
+  isOpencodeGoPath(runner.baseUrl);
 
 /** Whether the runner's program or provider can say how much is used. */
 export const publishesLimit = (runner: Runner) =>
