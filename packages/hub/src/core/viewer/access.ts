@@ -107,30 +107,25 @@ export function joined(parts: readonly AccessPart[]): AccessPart {
 }
 
 /** The access as the parts that show hosts give it, for a view of machines.
- * No repository of a part without hosts is in it. */
-export function fleetAccess<A extends HeldAccess>(access: A): A | undefined {
-  if (!readsFleet(access) || access.fleetScope === "none") return undefined;
-  return access.parts
-    ? only(access, ({ fleetScope }) => fleetScope !== "none")
-    : access;
-}
+ * One part must give both the capability and the hosts. No repository of
+ * another part is in it. */
+export const fleetAccess = <A extends HeldAccess>(access: A): A | undefined =>
+  machinesOf(access, ({ fleetScope }) => fleetScope !== "none");
 
 /** The access as the parts that show the whole fleet give it. */
-export function wholeFleetAccess<A extends HeldAccess>(
+export const wholeFleetAccess = <A extends HeldAccess>(
   access: A,
-): A | undefined {
-  if (!readsFleet(access) || access.fleetScope !== "all") return undefined;
-  return access.parts
-    ? only(access, ({ fleetScope }) => fleetScope === "all")
-    : access;
-}
+): A | undefined =>
+  machinesOf(access, ({ fleetScope }) => fleetScope === "all");
 
-function only<A extends HeldAccess>(
+function machinesOf<A extends HeldAccess>(
   access: A,
-  keeps: (part: AccessPart) => boolean,
-): A {
-  const parts = access.parts?.filter(keeps) ?? [];
-  return { ...access, ...joined(parts), parts };
+  shows: (part: Pick<AccessPart, "fleetScope">) => boolean,
+): A | undefined {
+  if (!access.parts)
+    return readsFleet(access) && shows(access) ? access : undefined;
+  const parts = access.parts.filter((part) => readsFleet(part) && shows(part));
+  return parts.length ? { ...access, ...joined(parts), parts } : undefined;
 }
 
 /** Whether every pair and host of `current` was already in `previous`. */

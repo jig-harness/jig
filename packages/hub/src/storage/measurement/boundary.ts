@@ -270,6 +270,7 @@ export interface Sight {
 
 const GRANTED = "repository:";
 const VIEWER = "viewer:";
+const PROVIDER_PERSON = `${VIEWER}oidc:`;
 const MAY_READ = "capability:work.read";
 export const TOTALS_CAPABILITIES = [
   "capability:work.read",
@@ -361,9 +362,9 @@ export function sightOf(
     )
   )
     return refuse("grant-stale");
-  // The record can outlast the person's own terms, while a group's session is
-  // open.
-  const terms = subject.startsWith(VIEWER)
+  // Only the record of a person of the provider can outlast their own terms,
+  // while a group's session is open.
+  const terms = subject.startsWith(PROVIDER_PERSON)
     ? readViewer(tx, subject.slice(VIEWER.length))
     : undefined;
   const own =
