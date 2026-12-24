@@ -450,6 +450,18 @@ describe("verifying several subjects in one call", () => {
     ).toMatchObject([refused("stopped"), refused("stopped")]);
   });
 
+  test("a subject whose fields are inherited is answered from its own record", async () => {
+    const store = await seededSubjects();
+    const inherited = [REPO, TRACKER].map(
+      (subject) => Object.create(subject) as SourceSubject,
+    );
+    const answers = await service(store).verifyMany(inherited);
+    expect(answers).toEqual(
+      await oneByOne([REPO, TRACKER], () => service(store)),
+    );
+    expect(answers[0]).toMatchObject({ pinnedInstanceId: "hub-a" });
+  });
+
   test("an empty list answers nothing and reads nothing", async () => {
     const store = await seededSubjects();
     let reads = 0;

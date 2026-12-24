@@ -31,6 +31,16 @@ interface Asked {
   at: number[];
 }
 
+/** A copy of a checked subject's fields, inherited ones included. */
+function copyOf(subject: SourceSubject): SourceSubject {
+  if (subject.kind === "tracker") {
+    const { kind, trackerInstanceId, trackerNamespace } = subject;
+    return { kind, trackerInstanceId, trackerNamespace };
+  }
+  const { kind, forgeId, ownerId, repoId } = subject;
+  return { kind, forgeId, ownerId, repoId };
+}
+
 /**
  * Verifies several subjects of one registry in one pass, a bounded number of
  * histories at once. A registry-level refusal is returned for every subject in
@@ -50,12 +60,12 @@ export async function verifySubjects(
       results[index] = authorityUnverified(problem);
       continue;
     }
-    const key = subjectKey(subject);
-    const seen = unique.get(key);
     // A copy: the subject may wait for its turn, and its caller must not be
     // able to change by then which source the answer is about.
-    if (seen === undefined)
-      unique.set(key, { subject: { ...subject }, at: [index] });
+    const copy = copyOf(subject);
+    const key = subjectKey(copy);
+    const seen = unique.get(key);
+    if (seen === undefined) unique.set(key, { subject: copy, at: [index] });
     else seen.at.push(index);
   }
   if (unique.size === 0) return results;
