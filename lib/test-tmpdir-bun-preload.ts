@@ -44,7 +44,7 @@
 // state directory; the fixture registry the preload keeps there is exempt.
 import { afterAll, afterEach } from "bun:test";
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import {
   homeOf,
   JIG_DEFAULT_LEDGER_PATH_ENV,
@@ -169,7 +169,12 @@ const scope = scopeTestTmpdir({
       [JIG_DEFAULT_LEDGER_PATH_HOME_ENV]:
         chosenLedger === undefined ? realHome : undefined,
       [JIG_TEST_STATE_GUARD_ENV]: guardLog,
-      [JIG_TEST_STATE_REAL_DIR_ENV]: realStateDir,
+      // A nested run given another home still watches its parents' real state.
+      [JIG_TEST_STATE_REAL_DIR_ENV]: [
+        ...new Set([realStateDir, ...(inheritedReal?.split(delimiter) ?? [])]),
+      ]
+        .filter(Boolean)
+        .join(delimiter),
     };
     for (const [name, value] of Object.entries(scoped))
       if (value !== undefined) setScopedEnv(name, value);

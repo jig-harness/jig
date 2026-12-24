@@ -106,13 +106,11 @@ function die(message: string): never {
 }
 
 /** The verdict log: `JIG_VERIFICATION_FIT_LOG`, else under the machine's Jig state. */
-export function verificationFitLogPath(
-  env: Record<string, string | undefined> = process.env,
-): string {
-  const override = env.JIG_VERIFICATION_FIT_LOG;
+function logPath(): string {
+  const override = process.env.JIG_VERIFICATION_FIT_LOG;
   if (!override || override.trim() === "")
     return jigStatePath("verification-fit.jsonl");
-  guardRealStatePath(override, env);
+  guardRealStatePath(override);
   return override;
 }
 
@@ -468,7 +466,7 @@ export async function main(): Promise<number> {
     plan: planExtract,
   };
 
-  const target = verificationFitLogPath();
+  const target = logPath();
   mkdirSync(dirname(target), { recursive: true });
   appendFileSync(target, `${JSON.stringify(record)}\n`);
 

@@ -12,7 +12,8 @@
  *
  * While the test preloads are active, `JIG_TEST_STATE_GUARD` names a file
  * where a store opened inside the real state directory is recorded, and
- * `JIG_TEST_STATE_REAL_DIR` names that directory. The fixture registry
+ * `JIG_TEST_STATE_REAL_DIR` names that directory, followed by those of the
+ * test runs that started this one (a path list). The fixture registry
  * (`test-fixtures*`) is exempt: the preloads keep their membership store in
  * the real state directory so it spans test processes.
  *
@@ -33,6 +34,7 @@ import {
 import { homedir } from "node:os";
 import {
   basename,
+  delimiter,
   dirname,
   isAbsolute,
   join,
@@ -236,12 +238,21 @@ function realStateEntry(real: string, path: string): string | null {
 export function guardRealStatePath(path: string, env: Env = process.env): void {
   const log = trimmed(env[JIG_TEST_STATE_GUARD_ENV]);
   if (log === undefined) return;
-  const real = trimmed(env[JIG_TEST_STATE_REAL_DIR_ENV]) ?? realStateDir(env);
-  const rel = realStateEntry(real, path);
-  if (rel === null) return;
+  const reals = (
+    trimmed(env[JIG_TEST_STATE_REAL_DIR_ENV]) ?? realStateDir(env)
+  ).split(delimiter);
+  const rel = reals
+    .filter((real) => real !== "")
+    .map((real) => realStateEntry(real, path))
+    .find((entry) => entry !== null);
+  if (rel === undefined || rel === null) return;
   const first = rel.split(sep)[0] ?? "";
   if (first.startsWith("test-fixtures")) return;
-  const error = new StateGuardError(resolve(path));
+  // Recorded as spelled, made absolute but not normalized, so a run that
+  // reads it again judges a `link/..` where the filesystem took it.
+  const error = new StateGuardError(
+    isAbsolute(path) ? path : `${process.cwd()}${sep}${path}`,
+  );
   try {
     appendFileSync(log, `${error.path}\n`, { mode: 0o600 });
   } catch (reason) {
