@@ -86,7 +86,7 @@ export const fleetScopeOn = (
       )
     : fleetScope;
 
-export const widestFleet = (
+const widestFleet = (
   parts: readonly Pick<AccessPart, "fleetScope">[],
 ): AccessPart["fleetScope"] =>
   parts.some(({ fleetScope }) => fleetScope === "all")

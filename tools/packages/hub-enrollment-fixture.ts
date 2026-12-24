@@ -193,6 +193,20 @@ function fixturePushTransitions(
   );
 }
 
+/** The provider's settings of this start, with their mapping adopted as the
+ * program does. */
+async function adoptedProvider(
+  hub: Pick<RecoveredHubStorage, "adoptGroupGrants">,
+  settings: (() => Omit<OidcAccess, "served"> | undefined) | undefined,
+  repositories: readonly { readonly repoId: string }[],
+): Promise<OidcAccess | undefined> {
+  const oidc = settings?.();
+  assert((await hub.adoptGroupGrants(oidc?.groupGrants ?? [])).ok);
+  return (
+    oidc && { ...oidc, served: () => repositories.map(({ repoId }) => repoId) }
+  );
+}
+
 export async function openHub(
   scratch: Scratch,
   instanceId: string,
@@ -327,8 +341,7 @@ export async function openHub(
     assert(recovered.ok, JSON.stringify(recovered));
     const hub = recovered.value;
     await starting.settle(hub);
-    const oidc = options.oidc?.();
-    assert((await hub.adoptGroupGrants(oidc?.groupGrants ?? [])).ok);
+    const oidc = await adoptedProvider(hub, options.oidc, repositories);
     assert((await hub.resumeGrants()).ok);
     assert((await hub.repairTrackerAssignees()).ok);
     const { repositoryOf } = createRecoveredWorkProjection({
@@ -350,10 +363,7 @@ export async function openHub(
       dashboardOrigin,
       now: scratch.clock.now,
       frontSecret: FRONT_SECRET,
-      oidc: oidc && {
-        ...oidc,
-        served: () => repositories.map(({ repoId }) => repoId),
-      },
+      oidc,
       ...(options.forge ? { forge: options.forge } : {}),
       ...githubPolicy(options),
       random,

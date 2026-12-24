@@ -19,15 +19,10 @@ import {
 import {
   type GrantReader,
   grantReader,
-  visibleHosts,
 } from "../adapters/viewer/recovered-directory.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { HubClock } from "../core/clock.ts";
-import {
-  holdsOn,
-  readsFleet,
-  repositoriesWith,
-} from "../core/viewer/access.ts";
+import { repositoriesWith } from "../core/viewer/access.ts";
 import type { GroupAccess } from "../core/viewer/group-access.ts";
 import type { LiveViewerGrant } from "../core/viewer/ports.ts";
 import type { SourcesConfig } from "../program/sources-config.ts";
@@ -50,6 +45,7 @@ import {
   scanChangedWork,
 } from "./delivery-state.ts";
 import { buildPushPayload, type PushCandidateEvent } from "./events.ts";
+import { canSeeEvent, pushViewerOf } from "./recipients.ts";
 import {
   createPushSeed,
   inspectPushWork,
@@ -140,22 +136,6 @@ type ViewerEligibility =
   | { readonly kind: "defer" }
   | { readonly kind: "invalid" };
 
-/** Whom this device's notices are for, while they may read any work: with the
- * group part of the session that subscribed the device. */
-function pushViewerOf(
-  grantOf: GrantReader,
-  { viewer, sessionHash }: StoredPushSubscription,
-  nowMs: number,
-): LiveViewerGrant | undefined {
-  const grant = grantOf(viewer, sessionHash ?? undefined);
-  return grant &&
-    grant.expiresAtMs > nowMs &&
-    grant.capabilities.includes("work.read") &&
-    repositoriesWith(grant, "work.read").length > 0
-    ? grant
-    : undefined;
-}
-
 function checkViewerEligibility(
   { storage, grantOf }: Pick<InspectionEnv, "storage" | "grantOf">,
   sub: StoredPushSubscription,
@@ -174,25 +154,6 @@ function checkViewerEligibility(
     return { kind: "defer" };
   }
   return { kind: "ok", viewer };
-}
-
-function canSeeEvent(
-  storage: PushDeliveryStorage,
-  viewer: LiveViewerGrant,
-  event: Pick<PushCandidateEvent, "repoId" | "requiresHostId">,
-): boolean {
-  const { repoId, requiresHostId } = event;
-  if (!holdsOn(viewer, "work.read", repoId)) return false;
-  if (requiresHostId === undefined) return true;
-  // A part shows its hosts only beside its own repositories.
-  return viewer.parts
-    ? viewer.parts.some(
-        (part) =>
-          readsFleet(part) &&
-          part.repositories.includes(repoId) &&
-          part.visibleHostIds.includes(requiresHostId),
-      )
-    : visibleHosts(storage, viewer).includes(requiresHostId);
 }
 
 async function runBounded<T>(

@@ -111,6 +111,12 @@ function movedOn(
   );
 }
 
+/** The GitHub login under which the person may merge in this repository. */
+const mergesAs = (access: WishCaller["access"], repoId: string) =>
+  holdsOn(access, "work.merge", repoId)
+    ? forgeLoginFor(access, repoId)
+    : undefined;
+
 function recordWish(
   db: Queries,
   payload: MergeWishRequest["payload"],
@@ -129,9 +135,8 @@ function recordWish(
   const baseRef = approval?.baseRef;
   if (!baseSha || !headSha || !baseRef || movedOn(target.pull, payload))
     return refuse("stale-revision");
-  const askedBy = forgeLoginFor(caller.access, target.repoId);
-  if (!askedBy || !holdsOn(caller.access, "work.merge", target.repoId))
-    return refuse("outside-scope");
+  const askedBy = mergesAs(caller.access, target.repoId);
+  if (!askedBy) return refuse("outside-scope");
   const { nowMs, epoch } = scope;
   if (
     item.repositoryId &&
@@ -240,6 +245,16 @@ function readReceipt(value: unknown): Replay {
   return replay;
 }
 
+/** Whether the person may still ask for this in the repository. */
+const decidesOn = (
+  access: WishCaller["access"],
+  kind: MergeCommand["kind"],
+  repoId: string,
+) =>
+  kind === "merge.wish"
+    ? holdsOn(access, "work.merge", repoId)
+    : withdraws(access, repoId);
+
 export function mergeWishOperations(
   mutate: RecoveryMutation,
   read: Queries,
@@ -290,10 +305,9 @@ export function mergeWishOperations(
           if (prior.kind === "conflict") return refuse("key-reused");
           if (prior.kind === "prior") {
             const { repoId, receipt } = readReceipt(prior.outcome);
-            const visible = wish
-              ? holdsOn(caller.access, "work.merge", repoId)
-              : withdraws(caller.access, repoId);
-            return visible ? { ...unchanged, receipt } : refuse("not-found");
+            return decidesOn(caller.access, message.kind, repoId)
+              ? { ...unchanged, receipt }
+              : refuse("not-found");
           }
           const scope = { ...caller, epoch, nowMs };
           const result =

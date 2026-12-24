@@ -85,7 +85,7 @@ export interface ViewerProfile {
 type StoredProfile = ViewerProfile & { readonly version: 1 };
 
 /** What one sign-in verified, for the decision that admits its session. */
-export interface VerifiedSignIn {
+interface VerifiedSignIn {
   /** Whether the running mapping gives the session's groups anything. */
   readonly groupAccess: boolean;
   readonly profile: ViewerProfile;
@@ -137,7 +137,7 @@ export const readViewer = (tx: Queries, principalId: string) =>
 export const readViewerGrants = (db: Queries) =>
   latestEvents<StoredViewer>(db, "viewer");
 
-export const readViewerProfile = (db: Queries, principalId: string) =>
+const readViewerProfile = (db: Queries, principalId: string) =>
   latestEvent<StoredProfile>(db, "viewer-profile", principalId)?.record;
 
 function writeProfile(

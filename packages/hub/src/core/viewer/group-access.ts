@@ -13,7 +13,7 @@ export interface GroupGrant {
 }
 
 /** More groups than this count as a provider's answer that was cut off. */
-export const MAX_GROUPS = 200;
+const MAX_GROUPS = 200;
 const MAX_GROUP_LENGTH = 256;
 
 export type GroupProblem = "missing" | "malformed" | "too-many";

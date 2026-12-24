@@ -181,6 +181,25 @@ function issued(
   };
 }
 
+/** What a token's replacement may hold. It stands on the session that made the
+ * first one, so another session's groups never carry it on. */
+function standingOf(
+  transaction: ViewerTokenTransaction,
+  prior: ViewerTokenRecord,
+): ViewerResult<{
+  readonly held: LiveViewerGrant;
+  readonly capabilities: LiveViewerGrant["capabilities"];
+}> {
+  const held = transaction.grantOf(prior);
+  const capabilities = intersect(prior.capabilities, held?.capabilities ?? []);
+  return held && capabilities.length
+    ? succeed({ held, capabilities })
+    : refuse(
+        "outside-scope",
+        "The viewer grant leaves this token no capability.",
+      );
+}
+
 export function createViewerTokens(
   instanceId: string,
   directory: ViewerTokenDirectory,
@@ -311,18 +330,9 @@ export function createViewerTokens(
               "rate-limited",
               "This viewer already holds the maximum number of active tokens.",
             );
-          // The new token stands on the session that made the first one, so
-          // another session's groups never carry it on.
-          const held = transaction.grantOf(prior);
-          const capabilities = intersect(
-            prior.capabilities,
-            held?.capabilities ?? [],
-          );
-          if (!held || !capabilities.length)
-            return refuse(
-              "outside-scope",
-              "The viewer grant leaves this token no capability.",
-            );
+          const standing = standingOf(transaction, prior);
+          if (!standing.ok) return standing;
+          const { held, capabilities } = standing.value;
           const renewedUntilMs = Math.max(
             prior.renewedUntilMs,
             session.authenticatedAtMs + SIGN_IN_WINDOW,

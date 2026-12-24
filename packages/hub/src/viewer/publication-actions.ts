@@ -1,13 +1,13 @@
+import { operatorAccess } from "./operator-access.ts";
 import { operatesOn } from "../core/viewer/access.ts";
 import type {
   PublicationDecideRequest,
   PublicationShowRequest,
 } from "@jig/protocol/contract";
 import { viewerValue } from "../identity/refusals.ts";
-import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import { isRefusalCode, RequestRefusal } from "../server/refusal.ts";
-import type { HubHandler, HubRequest } from "../server/types.ts";
+import type { HubHandler } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 
@@ -28,26 +28,9 @@ export function publicationActions({
   now,
   generation,
 }: Options): Readonly<Record<string, HubHandler>> {
-  function accessFor(request: HubRequest) {
-    if (
-      request.principal.kind !== "session" &&
-      request.principal.kind !== "front"
-    )
-      throw new RequestRefusal("outside-scope");
-    const { access } = sessionOf(request);
-    if (
-      access.audience !== "browser" ||
-      access.principalKind !== "human" ||
-      !access.capabilities.includes("work.operate") ||
-      !access.capabilities.includes("work.read")
-    )
-      throw new RequestRefusal("outside-scope");
-    return access;
-  }
-
   return {
     async "work.publication.show"(request) {
-      const access = accessFor(request);
+      const access = operatorAccess(request);
       await checkAuthority(hub, request.signal);
       viewerValue(viewers.verifyAccess(access));
       const {
@@ -75,7 +58,7 @@ export function publicationActions({
       };
     },
     async "work.publication.decide"(request) {
-      const access = accessFor(request);
+      const access = operatorAccess(request);
       await checkAuthority(hub, request.signal);
       const { id, payload } = request.message as PublicationDecideRequest;
       const repo = repositoryOf(payload.workId);
