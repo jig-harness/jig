@@ -14,10 +14,18 @@ const BROWSER_HOST = "dashboard (browser)";
 
 type Option = ViewerDecision["framing"]["call"]["options"][number];
 
+/** The pick of an answer in the person's own words. No option has this id:
+ * the contract allows letters and digits only. */
+export const IN_WORDS = "in-words";
+
 export interface Pick {
+  /** An option's id, or `IN_WORDS`, whose `note` is then the whole answer. */
   readonly optionId: string;
   readonly note: string;
 }
+
+/** A digest-shaped token a station counts as naming a framing. */
+const DIGEST_CLAIM = /(?:^|\s)\[[0-9a-f]{12}\](?=\s|$|[.,;:!?])/;
 
 /** The spelling rules stations apply to an answer and to an option's name. */
 export function normalizeAnswer(text: string): string {
@@ -171,8 +179,51 @@ function choice(decision: ViewerDecision, optionId: string) {
   } as const;
 }
 
-/** The visible lines of an answer, the part a person reads before sending. */
+/** Names a retired `hold` option still answers to on some readers. */
+const HOLD_ALIASES = ["Leave it to me", "I'll handle it — hide this card"];
+
+/** Whether stations would read `text` as `approve` or `choose <option>`. As
+ * theirs, the named option is normalized once more after the form's. */
+function readsAsChoice(decision: ViewerDecision, text: string): boolean {
+  const said = normalizeAnswer(text);
+  if (said === "approve") return true;
+  if (!said.startsWith("choose ")) return false;
+  const named = normalizeAnswer(said.slice("choose ".length));
+  return decision.framing.call.options.some(({ id, name }) =>
+    [name, ...(id === "hold" ? HOLD_ALIASES : [])].some(
+      (spelling) => normalizeAnswer(spelling) === named,
+    ),
+  );
+}
+
+/** Why `pick` cannot be sent as an answer to `decision`, or `undefined`. */
+export function answerFault(
+  decision: ViewerDecision,
+  pick: Pick,
+): string | undefined {
+  if (pick.optionId === IN_WORDS) {
+    const text = pick.note.trim();
+    if (!text) return "Write your answer first.";
+    if (readsAsChoice(decision, text))
+      return "These words choose an option. Pick that option instead.";
+    if (DIGEST_CLAIM.test(normalizeAnswer(text)))
+      return "Remove the bracketed digest: Jig adds the one you answer.";
+    // Stations cap what follows `answer <key>:`, the digest included.
+    return lineFault(`${text} [${decision.framingDigest}]`);
+  }
+  if (!choice(decision, pick.optionId)) return "Choose an option first.";
+  return answerLines(decision, pick).map(lineFault).find(Boolean);
+}
+
+/** The visible lines of an answer, the part a person reads before sending:
+ * an answer in words is its one line, bound to the framing like a choice. */
 export function answerLines(decision: ViewerDecision, pick: Pick): string[] {
+  if (pick.optionId === IN_WORDS) {
+    const text = pick.note.trim();
+    return text
+      ? [`answer ${decision.key}: ${text} [${decision.framingDigest}]`]
+      : [];
+  }
   const chosen = choice(decision, pick.optionId);
   if (!chosen) return [];
   const form =
@@ -192,6 +243,14 @@ export function answerComment(
   at: string,
 ): string {
   const { destination } = decision;
+  // An answer in words carries its digest in its line, as the plugin writes it.
+  const structured =
+    pick.optionId === IN_WORDS
+      ? {}
+      : {
+          decision: decision.framingDigest,
+          choice: choice(decision, pick.optionId),
+        };
   const record = JSON.stringify({
     kind: "drive-answer",
     v: 1,
@@ -199,8 +258,7 @@ export function answerComment(
     writer: { login, host: BROWSER_HOST },
     at,
     ...(destination.kind === "pull" ? { pr: destination.prNumber } : {}),
-    decision: decision.framingDigest,
-    choice: choice(decision, pick.optionId),
+    ...structured,
   })
     .replaceAll("<", "\\u003c")
     .replaceAll(">", "\\u003e");

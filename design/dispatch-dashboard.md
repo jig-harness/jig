@@ -258,6 +258,13 @@ authenticated actor. Under
 [ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md),
 Send posts the comment directly from the person's browser with the person's own
 token (and Copy offers the `jig send` command where Send is unavailable).
+In place of an option a person may answer **in their own words**: the one
+line ends with the framing's digest as a choice does
+(`answer scope: only the first half [16b74bb8ddf6]`), and the preview and the
+send read the question again first, so a question reframed or parked again
+since the card opened refuses the send and posts nothing. Words that read as
+`approve` or `choose <option>` are refused in favour of picking that option.
+A question the Hub asks itself still takes an option only.
 **Sending a choice** (`Answered`, recorded when the forge accepts the comment)
 and **station receipt** (`Acted`, `Held` or `Refused`, recorded when
 the station reads and processes it) are distinct events displayed separately so
