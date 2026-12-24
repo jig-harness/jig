@@ -486,7 +486,16 @@ children discovered during the read.
 
 Acceptance scheduling, re-review requests and Inbox verdicts wait until the
 Hub can verify the acting machine holds the repository owner's current lease.
-Pickup eligibility for epics is tracked separately.
+An epic is never offered as a pickup, even with the pickup label: its
+sub-issues are the pickups. The Hub reads it by the repository's
+`issue_tracker.labels` on the managed base: the `epic` label or a native type
+named in `epic_types`. The same holds an issue that carries the `hitl` label or
+one of its `hitl:<facet>` labels (a person does it) or the `manual_ops` label (a
+step outside the code). Each such issue waits as `not-for-pickup` with the label
+that marks it, and the queue says why. An offer already out is claimed only
+while the issue's evidence is unchanged, so a mark, a hold or a blocker added
+after the offer stops the start. An issue that waits for its epic's execution
+plan, and a plan's conflict order, are not read by the Hub yet.
 
 ### Dispatcher trigger for finished-but-open and tail-only epics
 

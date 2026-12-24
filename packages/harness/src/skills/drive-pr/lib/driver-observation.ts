@@ -331,6 +331,32 @@ export async function observedDriverGone(
     (lock.start !== "" && lock.start !== v.driver.start)
   )
     return false;
+  return observationGone(v, table);
+}
+
+/** Check the nonce from the local loop's durable acquisition record. */
+export async function observedLocalDriverGone(
+  stateDir: string,
+  pr: string,
+  record: { started: string; pid: number; host: string; nonce: string },
+): Promise<boolean> {
+  const observation = readObservation(
+    observationPath(stateDir, pr, record.started),
+    record.started,
+  );
+  return (
+    observation !== null &&
+    observation.nonce === record.nonce &&
+    observation.driver.pid === record.pid &&
+    observation.driver.host === record.host &&
+    (await observationGone(observation, processTable))
+  );
+}
+
+async function observationGone(
+  v: Observation,
+  table: typeof processTable,
+): Promise<boolean> {
   const rows = await table();
   const verdict = judge(v.driver, rows, thisHost());
   if (!verdict.ok || verdict.value.state !== "dead" || rows === null)
