@@ -250,7 +250,7 @@ export const agentRunFields = sql`json_extract(evidence,'$.startedAtMs') AS star
     json_extract(evidence,'$.appliedProof.exitedAtMs') AS ended,
     json_extract(target_body,'$.model') AS model`;
 
-interface AgentRunRow {
+export interface AgentRunRow {
   readonly started: bigint | null;
   readonly ended: bigint | null;
   readonly model: string | null;
@@ -283,7 +283,7 @@ export function agentRunOf(
   attempt: number,
 ): AgentRun | undefined {
   const known = itemFacts(db)?.runs.get(runKey(workId, attempt));
-  if (known !== undefined) return known ?? undefined;
+  if (known !== undefined) return known ? agentRunFrom(known) : undefined;
   const row = first<AgentRunRow>(
     db,
     sql`SELECT ${agentRunFields}, json_extract(target_body,'$.route.account') AS account

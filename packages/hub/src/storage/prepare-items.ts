@@ -17,13 +17,13 @@ import {
 import { holdsWork } from "./lapse.ts";
 import {
   agentRunFields,
-  agentRunFrom,
+  type AgentRunRow,
   type OpenedPull,
   openedByWork,
   readPullOpenings,
 } from "./publication.ts";
 import { SETTLEMENT_FAMILY } from "./pull-settlement.ts";
-import { TAKEOVER_FAMILY, takenFor } from "./pull-takeover.ts";
+import { TAKEOVER_FAMILY, takenPullIds } from "./pull-takeover.ts";
 import { SOURCE_INELIGIBLE_FAMILY } from "./repo-hold-labels.ts";
 import { PULL_READINESS } from "./round-waits.ts";
 import { changeColumns, changeReader } from "./source-change.ts";
@@ -184,7 +184,7 @@ function readRuns(
   for (const { workId, attempt } of opened)
     facts.runs.set(runKey(workId, attempt), null);
   for (const row of db.all<
-    Parameters<typeof agentRunFrom>[0] & { work_id: string; attempt_no: bigint }
+    AgentRunRow & { work_id: string; attempt_no: bigint }
   >(
     sql`SELECT work_id,attempt_no,${agentRunFields},
         json_extract(target_body,'$.route.account') AS account
@@ -196,10 +196,7 @@ function readRuns(
         FROM ${listed(opened.map(({ workId, attempt }) => [workId, attempt]))} AS k) AS r
       CROSS JOIN effect ON effect.rowid=r.launch`,
   ))
-    facts.runs.set(
-      runKey(row.work_id, Number(row.attempt_no)),
-      agentRunFrom(row) ?? null,
-    );
+    facts.runs.set(runKey(row.work_id, Number(row.attempt_no)), row);
 }
 
 const originsOf = ({ pulls, ways }: PullOpenings) => [
@@ -215,7 +212,7 @@ function related(db: Queries, facts: ItemFacts, ids: readonly string[]) {
     ...(facts.openings.has(id)
       ? originsOf(facts.openings.get(id) as PullOpenings)
       : []),
-    ...takenFor(db, id).map(({ pullId }) => pullId),
+    ...takenPullIds(db, id),
   ]);
   const peers = [...facts.edges.values()].flatMap((edges) =>
     edges.map(({ partition, item }) => ({ partition, item })),

@@ -386,6 +386,61 @@ const outcome = (read: () => unknown) => {
   }
 };
 
+test("a damaged record fails the items that need it, and no other of the same read", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const all = seedRecords(hub, 5);
+  storeWork(hub, (db) => {
+    // One damaged record of a kind, the first that there is.
+    for (const [table, set, which] of [
+      ["event_record", "body='{}'", "family='pull-takeover'"],
+      ["event_record", "body='{}'", "family='pull-readiness'"],
+      [
+        "effect",
+        "evidence=json_set(evidence,'$.startedAtMs',1.5)",
+        "effect_kind='launch' AND work_id LIKE 'issue:%'",
+      ],
+      ["merge_wish", "body='{}'", "1"],
+      ["source_item", "family_revision='[1]'", "source_kind='pull'"],
+    ])
+      expect(
+        db.run(
+          `UPDATE ${table} SET ${set} WHERE rowid=(SELECT min(rowid) FROM ${table} WHERE ${which})`,
+        ).changes,
+      ).toBe(1);
+  });
+  using db = new Database(hub.config.databasePath, {
+    readonly: true,
+    strict: true,
+    safeIntegers: true,
+  });
+  db.run("BEGIN");
+  const plain = drizzle(db);
+  const pinned = {
+    all: plain.all.bind(plain),
+    run: plain.run.bind(plain),
+    pinned: new Map<string, unknown>(),
+  };
+  const alone = workItemOperations(plain, () => NOW);
+  const together = workItemOperations(pinned, () => NOW);
+  const ids = all.map(({ id }) => id);
+  completeWorkRead(together.prepareItems(ids));
+  const failed = ids.filter((id) => {
+    const read = ({ workItem, linkedItems }: typeof alone) =>
+      outcome(() => {
+        const work = workItem(id, REPOS);
+        return work && [work, linkedItems(work.item, REPOS)];
+      });
+    const one = read(alone);
+    expect([id, read(together)]).toEqual([id, one]);
+    const wish = (db: Queries) => outcome(() => readMergeWish(db, id));
+    expect([id, wish(pinned)]).toEqual([id, wish(plain)]);
+    return one.error;
+  });
+  expect(failed.length).toBeGreaterThan(0);
+  expect(failed.length).toBeLessThan(ids.length / 2);
+}, 60_000);
+
 test("items read together are the items read one by one", async () => {
   const met = new Map<string, number>();
   const meet = (what: string, found: unknown) => {

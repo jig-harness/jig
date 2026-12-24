@@ -5,7 +5,7 @@
 // looks here first. Such a reader sees no write, so an answer cannot go stale.
 // Any other connection has no facts and reads every time.
 import type { Queries } from "./connection.ts";
-import type { AgentRun, OpenedPull } from "./publication.ts";
+import type { AgentRunRow, OpenedPull } from "./publication.ts";
 import type { SourceEvent, StoredEvent } from "./source-events.ts";
 import type { FacetedRow } from "./source-items.ts";
 import type { AssertedEdge } from "./source-links.ts";
@@ -68,7 +68,7 @@ export interface ItemFacts {
   /** The pull requests that an issue's attempts opened, by its work ID. */
   readonly opened: Map<string, readonly OpenedPull[]>;
   /** By `runKey`. */
-  readonly runs: Map<string, AgentRun | null>;
+  readonly runs: Map<string, AgentRunRow | null>;
   /** The body of the merge wish, by the work ID of a pull request. */
   readonly wishes: Map<string, string | null>;
 }
