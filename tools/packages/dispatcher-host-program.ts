@@ -72,6 +72,7 @@ await follow(config, (hub, { now }) => {
     observe,
   });
   const ledger: LaunchLedger = {
+    launchEnded: effects.launchEnded,
     async perform(lease, effect, handOver, beforeHandOver, beforeReserve) {
       note("perform", { lease, effect });
       const { workId, attempt, leaseId } = lease;

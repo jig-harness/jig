@@ -22,6 +22,7 @@ import type {
   PreparedSpawn,
   QuotaAdapter,
   QuotaBlock,
+  TranscriptSnapshot,
 } from "./types.ts";
 import { harnesses } from "../../../../../../../plugin/shared/agent-harness/index.ts";
 import { isoOf } from "../../../../../../../plugin/shared/time.ts";
@@ -169,6 +170,7 @@ export function detectQuotaBlock(
 /** `snapshotQuotaSessions()`'s result: see that function's own doc comment. */
 export interface QuotaSnapshot {
   files: ReadonlySet<string>;
+  transcripts: ReadonlyMap<string, TranscriptSnapshot>;
   /**
    * Per vendor (keyed by `QuotaAdapter.vendor`): true when THAT vendor's own
    * walk was cut short by a circuit breaker before it finished enumerating
@@ -186,18 +188,22 @@ export interface QuotaSnapshot {
  * Every session file that exists right now, across every vendor — the
  * "before" half of the before/after pair that binds evidence to the pass this
  * driver spawned rather than to any session that happens to share its
- * worktree. Call it IMMEDIATELY before the spawn and hand `files` to
+ * worktree. Call it before the final dispatch checkpoint and hand `files` to
  * `detectQuotaBlock` as `preexistingSessions`, and `truncatedByVendor` as
- * that same call's second argument.
+ * that same call's second argument. Pass `transcripts` as
+ * `preexistingTranscripts` to identify new appends to a resumed session.
  *
- * The window between this call and the spawn is the residual: a session
- * created inside it is neither in the snapshot nor this pass. Making that
- * window small is the whole mitigation, which is why this is the last thing
- * before `run()` rather than something computed at the top of the round.
+ * The walk is synchronous and can block for seconds, so it must not sit
+ * between that checkpoint and the spawn: a directive or takeover landing
+ * during it would go unseen. The window between this call and the spawn is the
+ * residual: a session created inside it is neither in the snapshot nor this
+ * pass. Keep it to the checkpoint and the charge. Records appended in that
+ * window to a file the snapshot holds are told apart by the exact spawn time
+ * (`DetectOpts.since`).
  *
  * `files` is one union across vendors rather than a map keyed by vendor: the
  * adapters scan disjoint state trees, so a path can only have come from one
- * of them, and membership is the only question any caller asks of it.
+ * of them.
  * `truncatedByVendor`, by contrast, IS kept per-vendor — see its own doc
  * comment on `QuotaSnapshot` for why a blanket OR is wrong here: a caller
  * degrading every vendor's detection because ONE of them truncated discards
@@ -210,11 +216,14 @@ export interface QuotaSnapshot {
  */
 export function snapshotQuotaSessions(): QuotaSnapshot {
   const files = new Set<string>();
+  const transcripts = new Map<string, TranscriptSnapshot>();
   const truncatedByVendor = new Map<string, boolean>();
   for (const adapter of adapters()) {
     try {
       const scan = adapter.snapshotSessions();
       for (const path of scan.files) files.add(path);
+      for (const [path, transcript] of scan.transcripts ?? [])
+        transcripts.set(path, transcript);
       truncatedByVendor.set(adapter.vendor, scan.truncated);
     } catch {
       // Same belt-and-braces as `detectQuotaBlock`'s own catch: a broken
@@ -227,7 +236,7 @@ export function snapshotQuotaSessions(): QuotaSnapshot {
       truncatedByVendor.set(adapter.vendor, true);
     }
   }
-  return { files, truncatedByVendor };
+  return { files, transcripts, truncatedByVendor };
 }
 
 /**
