@@ -343,8 +343,8 @@ does. `do_item.arm_drive` in the
 default, opens a terminal tab of the pull request's workspace where the
 session can (in Orca, below) and launches the drive in its own background
 session elsewhere. `tab`, `background` and `print` (the command only) choose
-one. With no dispatcher or hub, the pickup launches the local loop in its
-own session.
+one. For unmanaged work, the pickup passes `--local` to arm the local loop
+with that same preference and the current session's harness.
 A Claude Code round uses `drive.pass_model`
 ([configuration](../../CONFIGURATION.md#drive)), defaulting to `sonnet`
 (given as `claude-sonnet-5-5` on a compatible subscription client, and as

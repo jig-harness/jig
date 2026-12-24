@@ -242,6 +242,11 @@ function refuseContradictoryChecks(forward: readonly string[]): void {
     );
 }
 
+const ARM_SWITCHES = new Map<string, "detach" | "local">([
+  ["--detach", "detach"],
+  ["--local", "local"],
+]);
+
 function parseArgs(argv: string[]): Args {
   const args: Args = {
     pr: "",
@@ -254,18 +259,22 @@ function parseArgs(argv: string[]): Args {
   };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i] as string;
+    const armSwitch = ARM_SWITCHES.get(flag);
     if (VALUE_FLAGS.has(flag)) takeValue(args, flag, value(argv, i++));
-    else if (flag === "--detach") args.detach = true;
-    else if (flag === "--local") args.local = true;
+    else if (armSwitch !== undefined) args[armSwitch] = true;
     else if (SWITCHES.has(flag)) args.forward.push(flag);
     else if (flag.startsWith("-") || args.pr !== "") fail(2, USAGE);
     else args.pr = flag;
   }
+  validateArmArgs(args);
+  return args;
+}
+
+function validateArmArgs(args: Args): void {
   refuseContradictoryChecks(args.forward);
   if (args.local) refuseFullDriveFlags(args.forward);
   if (!isDigits(args.pr) || BigInt(args.pr).toString() !== args.pr)
     fail(2, "arm-drive.ts: the PR is a number without leading zeros", USAGE);
-  return args;
 }
 
 const FULL_DRIVE_ONLY = new Set([

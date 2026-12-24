@@ -86,6 +86,29 @@ export function claudeCommand(passArgs: readonly string[]): string[] {
   return ["claude", ...passArgs, "-p", "--output-format", "json"];
 }
 
+function roundCommand(
+  req: AgentRequest,
+  vendor: HarnessName,
+  passArgs: readonly string[],
+  bypass?: boolean,
+): string[] {
+  const { model: selected } = req.order.payload.execution;
+  const model = selected === DEFAULT_MODEL ? null : selected;
+  const prompt = roundPrompt(req, vendor);
+  if (vendor === "claude")
+    return [
+      ...claudeCommand(passArgs),
+      ...(model === null ? [] : ["--model", model]),
+      prompt,
+    ];
+  return harnessFor(vendor).passCommand({
+    prompt,
+    model,
+    bypass: bypass ?? false,
+    hostArgs: passArgs,
+  });
+}
+
 /** Run one proposal with the chosen harness, defaulting to Claude Code. */
 export function commandAgent(
   nowMs: () => number,
@@ -105,22 +128,7 @@ export function commandAgent(
       1,
       Math.floor((p.execution.deadlineAtMs - nowMs()) / 1000),
     );
-    const model =
-      p.execution.model === DEFAULT_MODEL ? null : p.execution.model;
-    const prompt = roundPrompt(req, vendor);
-    const argv =
-      vendor === "claude"
-        ? [
-            ...claudeCommand(passArgs),
-            ...(model === null ? [] : ["--model", model]),
-            prompt,
-          ]
-        : harnessFor(vendor).passCommand({
-            prompt,
-            model,
-            bypass: options.bypass ?? false,
-            hostArgs: passArgs,
-          });
+    const argv = roundCommand(req, vendor, passArgs, options.bypass);
     const r = await runner(argv, {
       cwd: req.workspace,
       timeoutSec,

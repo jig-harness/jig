@@ -616,7 +616,7 @@ async function here(stateDir: string): Promise<number> {
   return 0;
 }
 
-async function stop(
+async function stopDrive(
   stateDir: string,
   pr: string,
   expectStarted: string,
@@ -627,10 +627,10 @@ async function stop(
     row.state === "live"
       ? null
       : await stopLocalLoop(stateDir, pr, expectStarted, reason);
-  return local ?? stopDriver(row, expectStarted, reason);
+  return local ?? stop(row, expectStarted, reason);
 }
 
-async function stopDriver(
+async function stop(
   row: LockRow,
   expectStarted: string,
   reason: string,
@@ -947,7 +947,7 @@ export async function forceStopDriver(
   return 0;
 }
 
-export async function runDrives(argv: string[]): Promise<number> {
+async function main(argv: string[]): Promise<number> {
   let json = false;
   let hereMode = false;
   let stopPr = "";
@@ -1013,7 +1013,7 @@ export async function runDrives(argv: string[]): Promise<number> {
     return stateDir === null ? 0 : here(stateDir);
   }
   if (stopPr !== "")
-    return stop(await resolveStateDir(), stopPr, expectStarted, reason);
+    return stopDrive(await resolveStateDir(), stopPr, expectStarted, reason);
 
   // Read-only listing, same reasoning as --here above: this must not mint a
   // clone identity merely to enumerate it.
@@ -1075,7 +1075,8 @@ async function doctorRows(
   return [...lockRows, ...listStateOnlyRows(stateDir, lockRows)];
 }
 
+export const runDrives = main;
+
 // Gated, so a helper such as `gatherWorktreeLeftovers` can be imported
 // without running this CLI against the importer's `process.argv`.
-if (import.meta.main)
-  runMain("drives.ts", () => runDrives(process.argv.slice(2)));
+if (import.meta.main) runMain("drives.ts", () => main(process.argv.slice(2)));

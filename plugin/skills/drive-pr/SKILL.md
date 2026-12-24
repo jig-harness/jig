@@ -432,8 +432,9 @@ round task and before each push, reply and thread resolution. An unreadable
 ledger or a refused ledger write stops the loop. It honours the mailbox's
 `hold-push` before each push and its `pause` and `stop` at each round
 boundary, and parks when a review round leaves threads to a person. The
-agent gets `drive.pass_args` (or `--pass-args`) and no permission mode of its
-own. Its exits are the driver's (`0` converged, `5` not open, `6` round
+agent uses the current harness unless `--harness` overrides it. Claude Code
+reads `drive.pass_args` (or `--pass-args`). Codex uses the host's
+`drive.codex_pass_args`. Its exits are the driver's (`0` converged, `5` not open, `6` round
 budget spent, `8` parked, `11` or `13` held by another session or tree, `18`
 stopped; the script's header lists them all). Its exit `0` means no conflict,
 no failed or pending check and no unresolved thread on the head it last

@@ -18,7 +18,7 @@ const STATE = `${DRIVE}lib/state/`;
 const STATE_DIR = "~/.local/state/jig/drive-pr/<clone>/";
 const DRIVE_DB_FILE = "~/.local/state/jig/drive-pr/state.sqlite";
 /** The drive's database schema version (`harness:skills/drive-pr/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
-const DRIVE_DB = 13;
+const DRIVE_DB = 14;
 const REFLECT = "harness:skills/reflect/";
 
 /** A file in a drive's per-clone state directory, of one state family. */
@@ -148,7 +148,7 @@ export const DRIVE_STATE: RecordKind[] = [
     "drive-local-loop",
     `${STATE}local-loops.ts`,
     "local_loops",
-    "The last level-1 loop of a pull request: the driver generation a stop names, the mailbox it reads and whether it was admitted on the ledger, counted only while its lease is live.",
+    "A level-1 loop's mailbox and ledger admission, addressable by driver generation, and any pending recovery of its ledger. Recovery evidence survives the process and retires when the ledger settles.",
   ),
   driveTable(
     "review-round-counter",
