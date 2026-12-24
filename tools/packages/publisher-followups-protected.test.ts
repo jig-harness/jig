@@ -354,6 +354,54 @@ test("a step that comes to be owed before handover asks the ops check", async ()
   );
 });
 
+test.each([
+  {
+    name: "a new checklist step",
+    change: { body: "## Manual steps\n\n- [ ] Rotate the key" },
+  },
+  {
+    name: "an incomplete label list",
+    change: { labels: [{ name: "manual-ops" }, {}] },
+  },
+  {
+    name: "an unreadable description",
+    change: { body: undefined },
+  },
+])(
+  "a command-backed close checks again for $name at handover",
+  async ({ change }) => {
+    await using host = publisherScratch();
+    const { request } = followupRequest(host, {
+      policy: `${PARKING}plan_epic: { ops_check_command: [bun, current.ts] }\n`,
+    });
+    const [issue] = host.forge.issues;
+    Object.assign(issue ?? {}, { body: "", labels: [{ name: "manual-ops" }] });
+    let asked = 0;
+    let changed = false;
+    host.effects.beforeHandOver = () => {
+      if (host.effects.slots.length !== 2) return;
+      host.effects.beforeHandOver = undefined;
+      expect(asked).toBe(2);
+      Object.assign(issue ?? {}, change);
+      changed = true;
+    };
+    const publisher = host.start({
+      askOpsCheck: async () => {
+        asked += 1;
+        return changed
+          ? { status: "incomplete", evidence: null }
+          : { status: "complete", evidence: "Original work complete" };
+      },
+    });
+    expect(await publisher.publish(request)).toMatchObject(published);
+    expect(issue?.state).toBe("open");
+    expect(asked).toBe(3);
+    expect(host.forge.issueComments.at(-1)?.body).toContain(
+      "a step is not complete",
+    );
+  },
+);
+
 test("a command-backed close checks the managed policy again after approval", async () => {
   await using host = publisherScratch();
   const { request, mergeSha } = followupRequest(host, {
