@@ -884,6 +884,42 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
     });
   });
 
+  it("withholds convergence when base size exclusions cannot be read", async () => {
+    const { repo, base, overlayPath, git } = makeRepo("", {
+      ".config/jig.yaml": `${BASE_OVERLAY.replace(
+        "drive:\n",
+        "drive:\n  change_areas_catalog: .config/missing-catalog.yaml\n",
+      )}\npull_requests:\n  size_budget: 200\n`,
+    });
+    writeFileSync(join(repo, "generated.ts"), "export {};\n".repeat(300));
+    git(["add", "."], "2026-01-01T01:00:00Z");
+    git(["commit", "-q", "-m", "open"], "2026-01-01T01:00:00Z");
+    writeFileSync(join(repo, "authored.ts"), "export {};\n".repeat(201));
+    git(["add", "."], "2026-01-01T03:00:00Z");
+    git(["commit", "-q", "-m", "grow"], "2026-01-01T03:00:00Z");
+    const head = git(["rev-parse", "HEAD"]);
+    const fx = writeFixture(
+      { head, base, createdAt: "2026-01-01T02:00:00Z", threads: [] },
+      repo,
+    );
+    writeFileSync(join(fx.dir, "timeline.json"), JSON.stringify([]));
+    const result = await probeIn(fx.dir, fx.stateDir, head, ["--no-count"], {
+      cwd: repo,
+      env: { JIG_OVERLAY: overlayPath },
+    });
+    expectSpawnExit(
+      {
+        exitCode: result.exitCode,
+        stdout: JSON.stringify(result.json),
+        stderr: result.stderr,
+      },
+      1,
+    );
+    expect(result.json.state).toBe("INDETERMINATE");
+    expect(result.json.sizeBudget).toBeNull();
+    expect(result.stderr).toContain("could not be read for size exclusions");
+  });
+
   it("converges with unmeasured sizeBudget when base policy cannot be read, and fails closed when size_budget itself is invalid", async () => {
     const { repo, base, overlayPath } = makeRepo("");
     const fx = writeFixture(

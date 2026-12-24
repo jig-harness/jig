@@ -21,7 +21,7 @@ export interface MeasuredBase {
   timeout: ReadTimeout;
 }
 
-/** Read `base`'s exclusions; `null` once `timeout` has no seconds left. */
+/** Read `base`'s exclusions, or return `null` when they cannot be read in full. */
 export async function readMeasuredBase(
   root: string,
   base: string,
@@ -38,6 +38,7 @@ export async function readMeasuredBase(
     timeout,
   );
   for (const warning of warnings) note(warning);
+  if (warnings.length > 0) return null;
   return { root, base, rules, timeout };
 }
 
