@@ -568,6 +568,7 @@ for (const fleetScope of ["none", "all"] as const)
     const facts = {
       ...FACTS,
       hold: busy.named.holdId,
+      request: busy.named.requestId,
       question: busy.named.inboxId,
       host: busy.host,
     };
