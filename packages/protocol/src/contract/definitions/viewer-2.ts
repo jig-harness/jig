@@ -269,6 +269,11 @@ export const viewerPart2 = {
             "common.schema.json#/$defs/posSeq",
           ),
           idempotencyKey: Type.Ref("common.schema.json#/$defs/subjectId"),
+          // The newest attempt that the page showed, null when it showed
+          // none. Without it the Hub decides as it did before the field.
+          attempt: Type.Optional(
+            OneOf([Type.Ref("common.schema.json#/$defs/posSeq"), Type.Null()]),
+          ),
         },
         { additionalProperties: false },
       ),
