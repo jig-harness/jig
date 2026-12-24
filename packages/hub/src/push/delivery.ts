@@ -606,17 +606,41 @@ export function startPushDelivery(
     dirty = true;
   }
 
+  /** Without a device nothing can be sent. The keys that each decision kept
+   * are then enough to know later what is old, so the changed work itself is
+   * not read. */
+  const isUnwatched = (lastSerial: number): boolean =>
+    lastSerial >= keysKeptAfter && store.listSubscriptions().length === 0;
+
+  function inspectScan(
+    scan: DeltaScan,
+    unwatched: boolean,
+    nowMs: number,
+    openings: OpeningsReader,
+  ): readonly PushCandidateEvent[] {
+    if (!unwatched) return inspectDeltaWork(env, scan.work, nowMs, openings);
+    // The badge is rebuilt when a device subscribes.
+    refreshReady = true;
+    return inspectDeltaWork(env, lapsedWork(scan), nowMs, openings);
+  }
+
+  /** The keys of the changed work that an unwatched pass did not read. */
+  async function keepUnwatched(
+    unwatched: boolean,
+    lastSerial: number,
+    nowMs: number,
+  ): Promise<void> {
+    if (unwatched)
+      await keepTransitionsAfter(env, lastSerial, nowMs, stopping.signal);
+  }
+
   async function ingestDeltaChanges(
     lastSerial: number,
     nowMs: number,
     openings: OpeningsReader,
   ): Promise<boolean> {
     const currentSerial = storage.feedPosition(nowMs).serial;
-    // Without a device nothing can be sent. The keys that each decision kept
-    // are then enough to know later what is old, so the changed work itself
-    // is not read. The badge is rebuilt when a device subscribes.
-    const unwatched =
-      lastSerial >= keysKeptAfter && store.listSubscriptions().length === 0;
+    const unwatched = isUnwatched(lastSerial);
     if (
       !unwatched &&
       refreshReady &&
@@ -647,17 +671,10 @@ export function startPushDelivery(
 
       lastSweepAtMs = nowMs;
       if (scanned === "truncated") break;
-      if (unwatched) refreshReady = true;
-      const rawEvents = inspectDeltaWork(
-        env,
-        unwatched ? lapsedWork(scan) : scan.work,
-        nowMs,
-        openings,
-      );
+      const rawEvents = inspectScan(scan, unwatched, nowMs, openings);
       feedSerial = storage.feedPosition(nowMs).serial;
       if (feedSerial <= scan.cursor) {
-        if (unwatched)
-          await keepTransitionsAfter(env, lastSerial, nowMs, stopping.signal);
+        await keepUnwatched(unwatched, lastSerial, nowMs);
         await commitDeltaChanges(rawEvents, lastSerial, scan.cursor, nowMs);
         pendingScan = undefined;
         return !stopping.signal.aborted;
