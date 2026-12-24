@@ -292,6 +292,92 @@ export function feedOperations(
       .map(({ delta }) => parseStoredJson(delta) as unknown as FeedChange);
   }
 
+  /** Where each of these items is now. An item that is gone has no place. */
+  function placesOf(workIds: Iterable<string>): Map<string, string | null> {
+    const refs = [...workIds]
+      .map(sourceItemOf)
+      .filter((ref) => ref !== undefined)
+      .map(({ partition, item }) => [partition, item]);
+    if (!refs.length) return new Map();
+    const found = db.all<{
+      partition: string;
+      item: string;
+      repo: string | null;
+    }>(
+      sql`SELECT p AS partition,item,repo FROM source_item WHERE (p,item) IN (
+        SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
+        FROM json_each(${JSON.stringify(refs)}))`,
+    );
+    return new Map(
+      found.flatMap(({ repo, ...ref }) => {
+        const workId = workIdOf(ref);
+        return workId === undefined ? [] : [[workId, repo] as const];
+      }),
+    );
+  }
+
+  /** The orders that wait for each of these targets. */
+  function ordersFor(targets: ReadonlySet<string>) {
+    const held = targets.size
+      ? db.all<{ id: string; target: string }>(
+          sql`SELECT work_id AS id,target FROM work_order WHERE p='work'
+            AND target IN (SELECT value FROM json_each(${list(targets)}))`,
+        )
+      : [];
+    return gathered(held.map(({ id, target }) => [target, id] as const));
+  }
+
+  /** The decisions of these that changed work in the repositories. It walks
+   * back from now, so each change counts for the repository its item was in
+   * then, whenever the question is asked. */
+  function admittedOf(
+    entries: readonly {
+      readonly serial: number;
+      readonly change: FeedChange;
+    }[],
+    repositoryIds: readonly WorkRepository[],
+  ): readonly number[] {
+    const orders = ordersFor(
+      new Set(entries.flatMap(({ change }) => change.targets)),
+    );
+    const named = entries.map(({ serial, change }) => ({
+      serial,
+      change,
+      workIds: [
+        ...change.items,
+        ...(change.waiting ?? []),
+        ...(change.rounds ?? []),
+        ...change.work,
+        ...change.targets,
+        ...change.targets.flatMap((target) => orders.get(target) ?? []),
+      ],
+    }));
+    const places = placesOf(new Set(named.flatMap(({ workIds }) => workIds)));
+    const admits = (workId: string, repositoryId: string | null | undefined) =>
+      repositoryId != null &&
+      workRepositoryMatches(repositoryIds, workId, repositoryId);
+    const found: number[] = [];
+    for (const { serial, change, workIds } of named.reverse()) {
+      const scopes = [
+        ...(change.hostGrantScopes ?? []),
+        ...(change.providerPolicyScopes ?? []),
+        ...(change.hostRouteScopes ?? []),
+      ];
+      const left = Object.entries(change.left);
+      if (
+        workIds.some((workId) => admits(workId, places.get(workId))) ||
+        left.some(([workId, repositoryId]) => admits(workId, repositoryId)) ||
+        (scopes.length > 0 &&
+          changedRepairPlaces(db, 0, 0, repositoryIds, undefined, scopes)
+            .length > 0)
+      )
+        found.push(serial);
+      for (const [workId, repositoryId] of left)
+        places.set(workId, repositoryId);
+    }
+    return found.reverse();
+  }
+
   function* collect(
     since: FeedPosition,
     nowMs: number,
@@ -396,6 +482,32 @@ export function feedOperations(
           atMs,
           ...(purgeStamp ? { purgeStamp } : {}),
         };
+      }),
+
+    /** The decisions after a serial that changed work in these repositories,
+     * in order, and the last serial looked at. Undefined when the feed no
+     * longer reaches back to it. */
+    feedAdmittedSince: (
+      since: number,
+      repositoryIds: readonly WorkRepository[],
+    ):
+      | { readonly serial: number; readonly admitted: readonly number[] }
+      | undefined =>
+      readQuery(() => {
+        const serial = serialNow();
+        if (!reaches(since, serial)) return undefined;
+        if (serial === since) return { serial, admitted: [] };
+        const entries = db
+          .all<{ serial: bigint; delta: string }>(
+            sql`SELECT stream_seq AS serial,delta FROM stream_delta
+              WHERE p='work' AND audience='viewer' AND stream_seq>${since}
+              ORDER BY stream_seq`,
+          )
+          .map(({ serial: at, delta }) => ({
+            serial: storedInteger(at, "feed serial"),
+            change: parseStoredJson(delta) as unknown as FeedChange,
+          }));
+        return { serial, admitted: admittedOf(entries, repositoryIds) };
       }),
 
     /** The work that changed since a position, for a reader of these

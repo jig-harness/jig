@@ -89,6 +89,7 @@ import {
   workReadHandlers,
   type WorkReadOptions,
 } from "../../packages/hub/src/viewer/work-reads.ts";
+import { viewPositions } from "../../packages/hub/src/viewer/view-positions.ts";
 import {
   keyFingerprint,
   type SignedComponents,
@@ -398,6 +399,11 @@ export async function openHub(
       viewers: identity.viewers,
       repositories,
       now: scratch.clock.now,
+      positions: viewPositions({
+        hub,
+        repositories,
+        now: scratch.clock.now,
+      }),
     };
     const feed = feedReads({
       ...views,
