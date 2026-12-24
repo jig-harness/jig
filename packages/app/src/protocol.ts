@@ -1,6 +1,7 @@
 import {
   ACTIVE_WORK_HEADER,
   type ErrorEnvelope,
+  FOLLOWUP_WRITES_HEADER,
   PAUSED_LANE_HEADER,
   VIEWER_ICONS_ACCEPT,
   WORK_PARENT_REF_HEADER,
@@ -478,6 +479,7 @@ export class ViewerProtocol {
       "x-jig-work-attempt-contact": "1",
       "x-jig-attempt-decline": "1",
       [PAUSED_LANE_HEADER]: "1",
+      [FOLLOWUP_WRITES_HEADER]: "1",
       "x-jig-merge-wait-reason": "1",
       "x-jig-merge-blockers": "1",
       [ROUND_READS_HEADER]: "1",

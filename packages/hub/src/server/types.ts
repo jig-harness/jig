@@ -215,6 +215,7 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly workAttemptContact?: boolean;
   readonly attemptDecline?: boolean;
   readonly pausedLane?: boolean;
+  readonly followupWrites?: boolean;
   readonly roundReads?: boolean;
   readonly reviewOpenComments?: boolean;
   readonly partialHostMetrics?: boolean;
