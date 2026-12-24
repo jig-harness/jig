@@ -235,6 +235,67 @@ test("a compatible route returns the place, and a full host keeps it", async () 
   expect(await workPlace()).toBe("round");
 });
 
+test("an unread managed base releases a due repair place and refreshes Work", async () => {
+  await using on = await openAdoption();
+  const store = on.store();
+  const now = on.scratch.clock.now;
+  const places = () => store.pullsHoldingPlaces(FORGE, String(REPO_ID));
+  await reportRoutes(on, routesFor(["openai"]));
+  await allowProviders(on, ["openai"]);
+  await on.sees({ check: "FAILURE", more: BOT });
+  expect(places()).toEqual([{ workId: PULL_WORK, place: "round" }]);
+
+  const before = store.feedPosition(now());
+  const began = now();
+  on.scratch.advance(1);
+  await allowProviders(on, ["not-a-provider"]);
+  expect(store.roundStage(PULL_WORK)).toBe("repair");
+  expect(places()).toEqual([]);
+  expect(
+    await store.readViewer(now, async (view) =>
+      view.feedChanges(before, now(), REPOSITORY_IDS)?.work.has(PULL_WORK),
+    ),
+  ).toBe(true);
+  await store.recordRepoProviderPolicy(REPO, ["openai"], began);
+  expect(places()).toEqual([]);
+
+  on.scratch.advance(1);
+  await allowProviders(on, ["openai"]);
+  expect(places()).toEqual([{ workId: PULL_WORK, place: "round" }]);
+
+  on.reads.answer("JigBase", () => ({
+    kind: "refused",
+    code: "invalid-reply",
+  }));
+  on.scratch.advance(1);
+  expect(await on.reads.github.base(REPOSITORY, never)).toMatchObject({
+    ok: false,
+  });
+  expect(places()).toEqual([]);
+});
+
+test("identical provider reads advance the observation fence without a decision", async () => {
+  await using on = await openAdoption();
+  const store = on.store();
+  const now = on.scratch.clock.now;
+  await reportRoutes(on, routesFor(["openai"]));
+  await allowProviders(on, ["openai", "anthropic"]);
+  await on.sees({ check: "FAILURE", more: BOT });
+  const began = now();
+  const before = store.decisions();
+  on.scratch.advance(2);
+  await allowProviders(on, ["openai", "anthropic"]);
+  expect(store.decisions()).toBe(before);
+  on.scratch.advance(1);
+  await allowProviders(on, ["anthropic", "openai"]);
+  expect(store.decisions()).toBe(before);
+  await store.recordRepoProviderPolicy(REPO, ["anthropic"], began + 1);
+  expect(store.decisions()).toBe(before);
+  expect(store.pullsHoldingPlaces(FORGE, String(REPO_ID))).toEqual([
+    { workId: PULL_WORK, place: "round" },
+  ]);
+});
+
 test("a bot's healthy pull request waits for a person, and a red one gets rounds and one follow-up", async () => {
   await using on = await openAdoption();
   await on.sees({ more: BOT });

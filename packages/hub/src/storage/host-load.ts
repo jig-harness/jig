@@ -94,6 +94,7 @@ export function repairPresence(contact: RepairContact): RepairPresence {
   return {
     serves: (db, repo, stage, nowMs) => {
       const allowed = repoProviderPolicy(db, repo);
+      if (allowed === "unread") return false;
       return readEnrollments(db).some(
         (host) =>
           host.role === "dispatcher" &&

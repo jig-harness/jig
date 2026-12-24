@@ -931,8 +931,10 @@ export async function recoverHubStorage(
         ),
         Object.assign(
           hosts,
-          repoHoldLabelOperations(writer.mutate, read),
-          repoProviderPolicyOperations(writer.mutate, read),
+          Object.assign(
+            repoHoldLabelOperations(writer.mutate, read),
+            repoProviderPolicyOperations(writer.mutate),
+          ),
           Object.assign(
             Object.assign(
               publicationDecisionOperations(writer.mutate, read, now),

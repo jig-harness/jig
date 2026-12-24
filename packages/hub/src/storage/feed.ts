@@ -304,7 +304,10 @@ export function feedOperations(
       nowMs,
       repositoryIds,
       repairHostsChanged?.(since.atMs, nowMs),
-      entries.flatMap(({ hostGrantScopes = [] }) => hostGrantScopes),
+      entries.flatMap(({ hostGrantScopes = [], providerPolicyScopes = [] }) => [
+        ...hostGrantScopes,
+        ...providerPolicyScopes,
+      ]),
     );
     const targets = new Set([
       ...entries.flatMap((entry) => entry.targets),

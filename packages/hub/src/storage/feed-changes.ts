@@ -4,6 +4,7 @@
 // the feed is read. Replaying a decision writes the same entry again.
 import { sql } from "drizzle-orm/sql";
 import { READINESS_ATTEMPT } from "./readiness-attempt.ts";
+import { REPO_PROVIDER_POLICY } from "./repo-provider-policy.ts";
 import { REPAIR_PLACE_WAIT } from "./round-waits.ts";
 import { ATTEMPT_CONTACT } from "./attempt-contact.ts";
 import type { Queries } from "./connection.ts";
@@ -22,6 +23,8 @@ export interface FeedChange {
   readonly waiting?: readonly string[];
   /** Repository scope entries in the old or the new grant of a host. */
   readonly hostGrantScopes?: readonly string[];
+  /** Repository scope entries whose observed dispatch policy changed. */
+  readonly providerPolicyScopes?: readonly string[];
   /** Work whose review measurements alone changed. */
   readonly rounds?: readonly string[];
   /** Work whose order, offer or attempt changed. */
@@ -227,6 +230,7 @@ export function feedChangeOf(
   const items = new Set<string>();
   const waiting = new Set<string>();
   const rounds = new Set<string>();
+  const providerPolicyScopes = new Set<string>();
   const work = new Set<string>();
   const targets = new Set<string>();
   const left = new Map<string, string>();
@@ -270,6 +274,8 @@ export function feedChangeOf(
   /** A pull request that was handed over links two items as well. A read
    * that failed or came back decides whether the present round is known. */
   function event(row: StoredCells) {
+    if (row.family === REPO_PROVIDER_POLICY)
+      providerPolicyScopes.add(`repository:${row.entity}`);
     if (row.family === ATTEMPT_CONTACT) attempt(String(row.entity));
     if (
       row.family === "pull-takeover" ||
@@ -373,6 +379,9 @@ export function feedChangeOf(
   );
   return {
     ...(hostGrantScopes.size ? { hostGrantScopes: [...hostGrantScopes] } : {}),
+    ...(providerPolicyScopes.size
+      ? { providerPolicyScopes: [...providerPolicyScopes] }
+      : {}),
     ...issueReadFlags(writes),
     items: [...items],
     ...optionalFeedItems(waiting, rounds),

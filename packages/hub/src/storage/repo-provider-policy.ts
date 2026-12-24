@@ -10,7 +10,6 @@ import {
   changed,
   first,
   type Queries,
-  readQuery,
   safeInteger,
   storedInteger,
   unchanged,
@@ -18,16 +17,16 @@ import {
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 
-const FAMILY = "repo-provider-policy";
+export const REPO_PROVIDER_POLICY = "repo-provider-policy";
 
-/** A repository's allowed providers, or null when it names none. */
-export type RepoProviderPolicy = AllowedProviders | null;
+/** A repository's allowed providers, null for unrestricted, or an unread base. */
+export type RepoProviderPolicy = AllowedProviders | null | "unread";
 
 function latestPolicyRecord(db: Queries, repo: string) {
   return first<{ revision: bigint; occurred_ms: bigint; body: string }>(
     db,
     sql`SELECT revision,occurred_ms,body FROM event_record
-      WHERE p='work' AND family=${FAMILY} AND entity=${repo}
+      WHERE p='work' AND family=${REPO_PROVIDER_POLICY} AND entity=${repo}
       ORDER BY revision DESC LIMIT 1`,
   );
 }
@@ -38,7 +37,7 @@ function decodePolicy(body: string): RepoProviderPolicy {
     typeof parsed === "object" && parsed !== null && "providers" in parsed
       ? parsed.providers
       : undefined;
-  if (providers === null) return null;
+  if (providers === "unread" || providers === null) return providers;
   return isAllowedProviders(providers) ? providers : null;
 }
 
@@ -51,42 +50,13 @@ export function repoProviderPolicy(
   return row ? decodePolicy(row.body) : null;
 }
 
-function needsWrite(
-  db: Queries,
-  repo: string,
-  providers: RepoProviderPolicy,
-  observedAtMs: number,
-): boolean {
-  const prior = latestPolicyRecord(db, repo);
-  if (!prior) return true;
-  const priorAtMs = storedInteger(prior.occurred_ms, "provider policy time");
-  return (
-    observedAtMs > priorAtMs ||
-    (observedAtMs === priorAtMs &&
-      canonicalJson(decodePolicy(prior.body)) !== canonicalJson(providers))
-  );
-}
+const policyKey = (policy: RepoProviderPolicy) =>
+  canonicalJson(Array.isArray(policy) ? [...policy].sort() : policy);
 
-function savePolicy(
-  tx: Queries,
-  repo: string,
-  providers: RepoProviderPolicy,
-  observedAtMs: number,
-): boolean {
-  if (!needsWrite(tx, repo, providers, observedAtMs)) return false;
-  const prior = latestPolicyRecord(tx, repo);
-  const next = prior
-    ? storedInteger(prior.revision, "repo-provider-policy revision", 1) + 1
-    : 1;
-  tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
-    VALUES ('work',${FAMILY},${repo},${next},${repo},${observedAtMs},${canonicalJson({ version: 1, providers })})`);
-  return true;
-}
-
-export function repoProviderPolicyOperations(
-  mutate: RecoveryMutation,
-  read: Queries,
-) {
+export function repoProviderPolicyOperations(mutate: RecoveryMutation) {
+  // Identical reads fence older in-flight reads for this run. Only policy
+  // transitions need to survive recovery, when there are no reads in flight.
+  const confirmedAt = new Map<string, number>();
   return {
     recordRepoProviderPolicy(
       repo: string,
@@ -98,11 +68,30 @@ export function repoProviderPolicyOperations(
         "provider policy observation time",
       );
       const normalized = repo.toLowerCase();
-      if (readQuery(() => !needsWrite(read, normalized, providers, atMs)))
-        return Promise.resolve(unchanged);
-      return mutate("work", [], (tx) =>
-        savePolicy(tx, normalized, providers, atMs) ? changed : unchanged,
-      );
+      return mutate("work", [], (tx) => {
+        const prior = latestPolicyRecord(tx, normalized);
+        const changedAt = prior
+          ? storedInteger(prior.occurred_ms, "provider policy time")
+          : -Infinity;
+        if (
+          atMs < Math.max(changedAt, confirmedAt.get(normalized) ?? -Infinity)
+        )
+          return unchanged;
+        if (
+          prior &&
+          policyKey(decodePolicy(prior.body)) === policyKey(providers)
+        ) {
+          confirmedAt.set(normalized, atMs);
+          return unchanged;
+        }
+        const next = prior
+          ? storedInteger(prior.revision, "repo-provider-policy revision", 1) +
+            1
+          : 1;
+        tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+          VALUES ('work',${REPO_PROVIDER_POLICY},${normalized},${next},${normalized},${atMs},${canonicalJson({ version: 1, providers })})`);
+        return changed;
+      });
     },
   };
 }

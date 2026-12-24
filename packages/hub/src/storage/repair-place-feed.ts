@@ -1,4 +1,4 @@
-// Clock and host changes that can move a repair place between two Work reads.
+// Changes that can move a repair place between two Work reads.
 import { sql } from "drizzle-orm/sql";
 import { REPAIR_READ_BOUND_MS } from "../drives/round.ts";
 import type { Queries } from "./connection.ts";
@@ -15,11 +15,11 @@ export function changedRepairPlaces(
   toMs: number,
   repositoryIds: readonly WorkRepository[],
   hosts?: ReadonlySet<string>,
-  grantScopes: readonly string[] = [],
+  changedScopes: readonly string[] = [],
 ): readonly string[] {
   if (
     !repositoryIds.length ||
-    (toMs <= fromMs && !grantScopes.length && !hosts?.size)
+    (toMs <= fromMs && !changedScopes.length && !hosts?.size)
   )
     return [];
   const repos = hosts?.size
@@ -29,10 +29,10 @@ export function changedRepairPlaces(
     : [];
   const scope = sql`('repository:' || lower(json_extract(t.body,'$.repo')))`;
   const changed = [
-    ...grantScopes,
+    ...changedScopes,
     ...repos.map((repo) => `repository:${repo}`),
   ];
-  const changedHost = changed.length
+  const changedRepo = changed.length
     ? sql`${scope} IN (SELECT value FROM json_each(${JSON.stringify(changed)}))`
     : sql`0`;
   return db
@@ -43,7 +43,7 @@ export function changedRepairPlaces(
         WHERE h.p>='repo:' AND h.p<'repo;' AND ${within(repositoryIds)}
           AND t.revision=(SELECT max(n.revision) FROM event_record AS n
             WHERE n.p=t.p AND n.family=t.family AND n.entity=t.entity)
-          AND (${changedHost} OR ${scope} IN (
+          AND (${changedRepo} OR ${scope} IN (
             SELECT j.value FROM access_revision AS a
             CROSS JOIN json_each(a.scope_body,'$.scope') AS j
             WHERE a.p='work' AND a.incarnation IS NOT NULL AND a.enabled=1

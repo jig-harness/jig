@@ -133,10 +133,10 @@ export async function openReads(
             options.storage?.tracksPullReadiness(repo, number) ?? false,
           isTakenOver: (workId) =>
             options.storage?.isTakenOver(workId) || isListed?.(workId) || false,
-          onManagedReviewer: async (_id, base, observedAtMs) => {
+          onManagedBase: async (_repository, base, observedAtMs) => {
             await policyStorage?.recordRepoProviderPolicy(
               `${REPOSITORY.owner}/${REPOSITORY.name}`.toLowerCase(),
-              base.allowedProviders ?? null,
+              base ? (base.allowedProviders ?? null) : "unread",
               observedAtMs,
             );
           },
