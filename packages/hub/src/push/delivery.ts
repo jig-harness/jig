@@ -110,6 +110,8 @@ export interface PushDeliveryOptions {
   readonly transport: PushTransport;
   readonly repositories: readonly BoundRepository[];
   readonly sources?: SourcesConfig;
+  /** Since when GitHub refuses an owner's token, if it does now. */
+  readonly refusedSince?: ((ownerId: string) => number | undefined) | undefined;
   /** What the running mapping gives the provider's groups. */
   readonly groups?: GroupAccess | undefined;
   readonly clock: HubClock;
@@ -882,6 +884,7 @@ export function startPushDelivery(
       measureLoopWork(() => {
         ingestTokenAlarms({
           sources: options.sources,
+          refusedSince: options.refusedSince,
           commit: (...args) => store.commitTokenAlarms(...args),
           subs,
           viewerOf: (sub) => pushViewerOf(grantOf, sub, nowMs),

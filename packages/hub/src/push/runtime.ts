@@ -133,6 +133,8 @@ export function startOptionalPushDelivery(input: {
   readonly storage: PushDeliveryStorage;
   readonly repositories: readonly BoundRepository[];
   readonly sources?: SourcesConfig | undefined;
+  /** Since when GitHub refuses an owner's token, if it does now. */
+  readonly refusedSince?: ((ownerId: string) => number | undefined) | undefined;
   readonly groups?: GroupAccess | undefined;
   readonly clock: HubClock;
   readonly config: PushRuntimeConfig | undefined;
@@ -168,6 +170,7 @@ export function startOptionalPushDelivery(input: {
     transport,
     repositories: input.repositories,
     ...(input.sources ? { sources: input.sources } : {}),
+    refusedSince: input.refusedSince,
     groups: input.groups,
     clock: input.clock,
     frontTermMs: (config.frontTermDays ?? DEFAULT_PUSH_TERM_DAYS) * DAY_MS,

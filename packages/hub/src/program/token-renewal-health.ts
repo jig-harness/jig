@@ -180,6 +180,26 @@ function inspectFile(
   return evaluateExpiring(token.endsAtMs, status, corrupt, nowMs, leadMs);
 }
 
+/** What Health says while GitHub refuses an owner's token. */
+export const REFUSED_TOKEN_REASON =
+  "GitHub refuses the token the Hub reads for this owner. Replace or renew the owner's token file; this clears at the next read GitHub answers.";
+
+/** GitHub's own refusal outranks every reading but an ended token, which
+ * already says why. */
+function withRefusal(
+  summary: FileReading | undefined,
+  sinceMs: number | undefined,
+): FileReading | undefined {
+  if (sinceMs === undefined || summary?.state === "expired") return summary;
+  return {
+    state: "failed",
+    checkedAtMs: sinceMs,
+    endsAtMs: summary?.endsAtMs ?? null,
+    reason: REFUSED_TOKEN_REASON,
+    alarmed: true,
+  };
+}
+
 function worse(a: FileReading, b: FileReading): FileReading {
   const diff = SEVERITY[b.state] - SEVERITY[a.state];
   if (diff !== 0) return diff > 0 ? b : a;
@@ -189,11 +209,14 @@ function worse(a: FileReading, b: FileReading): FileReading {
 }
 
 /** Inspects every configured GitHub owner's token file (and shared registry
- * token file when configured separately) and returns per-owner renewal health. */
+ * token file when configured separately) and returns per-owner renewal health.
+ * `refusedSince` names the owners whose token GitHub refuses now, so a static
+ * token that has nothing to renew still shows and alarms when refused. */
 export function inspectTokenRenewals(
   config: SourcesConfig | undefined,
   nowMs: number,
   leadMs = TOKEN_ALARM_LEAD_MS,
+  refusedSince: (ownerId: string) => number | undefined = () => undefined,
 ): readonly OwnerTokenHealth[] {
   const owners = config?.github?.owners ?? [];
   const repositories = config?.github?.repositories ?? [];
@@ -211,13 +234,16 @@ export function inspectTokenRenewals(
       .map((file) => inspectFile(file, nowMs, leadMs))
       .filter((entry): entry is FileReading => entry !== undefined);
     const [first, ...rest] = readings;
-    if (!first) continue;
-    const summary = rest.reduce(worse, first);
+    const summary = withRefusal(
+      first && rest.reduce(worse, first),
+      refusedSince(ownerId),
+    );
+    if (!summary) continue;
     results.push({
       ownerId,
       owner,
       ...summary,
-      alarmed: readings.some(({ alarmed }) => alarmed),
+      alarmed: summary.alarmed || readings.some(({ alarmed }) => alarmed),
       repositoryIds: owned.map(({ repositoryId }) => repositoryId),
       repoIds: owned.map((repo) => `${repo.owner}/${repo.name}`.toLowerCase()),
     });

@@ -1,6 +1,7 @@
 import type { PushStore } from "./store.ts";
 // Scope: Web Push state machine and authorization for per-owner GitHub token
-// renewal alarms and all-clear recovery notices. Commits incident transitions
+// renewal alarms, raised also while GitHub refuses the owner's token, and
+// all-clear recovery notices. Commits incident transitions
 // and pending notices in one SQLite transaction so restarts never lose or
 // duplicate notices, and verifies currency before sending.
 import type { Database } from "bun:sqlite";
@@ -218,12 +219,12 @@ export function canSeeTokenAlarm(
 function ownerAlarmStates(
   sources: SourcesConfig,
   nowMs: number,
+  refusedSince?: (ownerId: string) => number | undefined,
 ): readonly { readonly ownerId: string; readonly alarmed: boolean }[] {
   const inspected = new Map(
-    inspectTokenRenewals(sources, nowMs).map(({ ownerId, alarmed }) => [
-      ownerId,
-      alarmed,
-    ]),
+    inspectTokenRenewals(sources, nowMs, undefined, refusedSince).map(
+      ({ ownerId, alarmed }) => [ownerId, alarmed],
+    ),
   );
   return (sources.github?.owners ?? []).map(({ ownerId }) => ({
     ownerId,
@@ -270,13 +271,16 @@ function buildTokenAlarmRows(input: {
 export function ingestTokenAlarms({
   sources,
   commit,
+  refusedSince,
   ...input
 }: Omit<Parameters<typeof buildTokenAlarmRows>[0], "transitions"> & {
   readonly sources: SourcesConfig | undefined;
   readonly commit: PushStore["commitTokenAlarms"];
+  /** Since when GitHub refuses an owner's token, if it does now. */
+  readonly refusedSince?: ((ownerId: string) => number | undefined) | undefined;
 }): void {
   if (!sources) return;
-  const states = ownerAlarmStates(sources, input.nowMs);
+  const states = ownerAlarmStates(sources, input.nowMs, refusedSince);
   if (!states.length) return;
   commit(
     states,

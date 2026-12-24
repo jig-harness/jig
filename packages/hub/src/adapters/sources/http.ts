@@ -18,6 +18,10 @@ import type { GithubBudget, GithubResource } from "./github-budget.ts";
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
+/** What one answer says about the credential it was sent with: the source
+ * refused it, or took it. Most failures say neither. */
+export type CredentialVerdict = "refused" | "accepted";
+
 export interface HttpOptions {
   readonly fetch: Fetch;
   readonly clock: HubClock;
@@ -35,6 +39,8 @@ export interface HttpOptions {
     resource: GithubResource,
     retryAtMs: number,
   ) => void;
+  /** Told what each answer says about the credential that was sent. */
+  readonly onCredential?: (verdict: CredentialVerdict) => void;
 }
 
 export interface HttpRequest {
@@ -307,8 +313,29 @@ const secondaryMessage = (message: unknown) =>
 
 type SendOptions = Pick<
   HttpOptions,
-  "fetch" | "clock" | "stopping" | "githubBudget" | "onGithubWait"
+  | "fetch"
+  | "clock"
+  | "stopping"
+  | "githubBudget"
+  | "onGithubWait"
+  | "onCredential"
 >;
+
+/** A 401 refuses the credential, and so does an authentication error inside a
+ * GraphQL answer. A 403 or 404 names one item this credential may not see. */
+function credentialVerdict(
+  status: number,
+  answer: SendResult<HttpAnswer>,
+): CredentialVerdict | undefined {
+  if (status === 401) return "refused";
+  if (answer.kind === "success") return "accepted";
+  return answer.kind === "refused" &&
+    answer.code === "access-missing" &&
+    status !== 403 &&
+    status !== 404
+    ? "refused"
+    : undefined;
+}
 
 async function githubAnswer(
   options: SendOptions,
@@ -414,9 +441,12 @@ async function sendAs(
         ),
       ),
     } as BunFetchRequestInit);
-    return githubBudget
+    const answer = githubBudget
       ? await githubAnswer(options, request, response, resource)
       : await readAnswer(response, request, clock.wallMs());
+    const verdict = credentialVerdict(response.status, answer);
+    if (verdict !== undefined) options.onCredential?.(verdict);
+    return answer;
   } catch {
     // The request got no answer. Its own error can name an address, and the
     // class is all a caller may learn.

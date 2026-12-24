@@ -275,6 +275,18 @@ async function serve(
               event: "hub.source-budget-exhausted",
               fields: { source, retryAtMs },
             }),
+          onCredential: ({ source, ownerId, refused, sinceMs }) =>
+            logger.log({
+              level: refused ? "warn" : "info",
+              event: "hub.source-credential",
+              fields: {
+                source,
+                ...(ownerId === null ? {} : { ownerId }),
+                state: refused ? "refused" : "answered",
+                ...(refused ? { action: "replace-token" } : {}),
+                sinceMs,
+              },
+            }),
         })
       : undefined;
   const connectors = connectConnectors({
@@ -576,6 +588,7 @@ async function serve(
       storage: authority,
       repositories: nativeRepositories,
       sources,
+      refusedSince: intake?.credentialRefusals.githubSince,
       groups: identity.viewers.groups,
       clock,
       config: pushConfig,
@@ -673,6 +686,13 @@ export async function run(command: "start" | "provision", args: string[]) {
         "hub.source-budget-exhausted": {
           source: "identifier",
           retryAtMs: "finite",
+        },
+        "hub.source-credential": {
+          source: { labels: ["github", "linear"] },
+          ownerId: "identifier",
+          state: { codes: ["refused", "answered"] },
+          action: { codes: ["replace-token"] },
+          sinceMs: "finite",
         },
         "hub.measurement": {
           family: { labels: ["repository", "tracker", "work"] },
