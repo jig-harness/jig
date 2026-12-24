@@ -2106,6 +2106,14 @@ A hold or a stop on the pull request or on its issue, or the issue's label
 `jig:hold`, keeps the follow-up from starting or writing. When an attempt fails or its host ends, the Hub offers
 another one, three in all. Then a person takes over, or asks for one more with
 `jig hub work retry pull:<forge>:<repository ID>:<number> --expected-revision <revision> --key <key>`.
+
+When a request limit of Linear or GitHub keeps the agent from starting, the
+host gives the attempt back at once and names the time when the limit ends. The
+Hub keeps that time, for at least a minute and at most a day, and offers the
+follow-up to no host before it, also after a restart or a lapsed lease. Such an
+attempt costs no try, and Work says until when the follow-up waits. Update the
+Hub before its hosts: an older one gets the lease back without the time.
+
 Every comment and filed issue carries a hidden mark of its merge, so another
 attempt does not write it again. The marks need `publisher/mark-secret` in the
 dispatcher's directory. Keep that file when you move the host. The publication

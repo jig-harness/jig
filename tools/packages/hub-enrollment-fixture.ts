@@ -206,6 +206,7 @@ export async function openHub(
     readonly feed?: HubHandler;
     readonly withoutDeclines?: boolean;
     readonly status?: (handle: HubHandler) => HubHandler;
+    readonly release?: (handle: HubHandler) => HubHandler;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
     /** What the configuration says about connectors, and the Hub's readers. */
     readonly connectors?: Partial<
@@ -277,10 +278,14 @@ export async function openHub(
 
   function hostOverrides(handlers: Readonly<Record<string, HubHandler>> = {}) {
     const status = handlers["host.status"];
+    const release = handlers["lease.release"];
     return {
       ...(options.feed ? { "host.feed": options.feed } : {}),
       ...(status && options.status
         ? { "host.status": options.status(status) }
+        : {}),
+      ...(release && options.release
+        ? { "lease.release": options.release(release) }
         : {}),
     };
   }
