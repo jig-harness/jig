@@ -374,8 +374,8 @@ const askedText = (work: WorkItem) =>
   `${capital(nameOf(work))}${agentOf(work)} asked a person${work.attempt?.question ? " and waits for the answer" : ""}.`;
 
 /** How the newest attempt ended, when nothing more particular is known. A
- * failed repair round's own reason is shown beside it, never the reason of a
- * round before it. */
+ * failed repair round says whether it gave a reason, also to a client that
+ * cannot show it; the reason is its own, never that of a round before it. */
 function endedText(
   work: WorkItem,
   terminal: string,
@@ -384,7 +384,7 @@ function endedText(
   const name = capital(nameOf(work));
   if (!hostVisible) return `${name} ended.`;
   if (terminal === "failed" && work.item.kind === "pull")
-    return `${name}${agentOf(work)} ${work.attempt?.attemptDecline ? "failed." : "failed and gave no reason."}`;
+    return `${name}${agentOf(work)} ${work.attempt?.attemptDecline ? "failed and gave a reason." : "failed and gave no reason."}`;
   return SHORT_CODE.test(terminal)
     ? `${name}${agentOf(work)} ended: ${terminal}.`
     : `${name} ended.`;

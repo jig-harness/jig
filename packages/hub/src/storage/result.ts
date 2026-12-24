@@ -241,21 +241,19 @@ function refusedAs({ outcome, summary = "" }: TerminalResult): {
 const DECLINE =
   /^(?:stale-revision|effect-forbidden|outside-scope|dependency-unavailable): /;
 
-/** Whether a failed attempt is a repair round whose reason is kept nowhere
- * else: a follow-up keeps its own summary, and a refusal is kept on its own. */
-function ownRoundReason(
-  tx: Queries,
-  result: TerminalResult,
-  unasked: Unasked | undefined,
-) {
-  const { workId, attempt } = result;
-  if (
-    unasked ||
-    ("roundComparisonMoved" in result && result.roundComparisonMoved)
-  )
-    return false;
-  return workId.startsWith("pull:") && !followupOfAttempt(tx, workId, attempt);
-}
+/** A refusal kept on its own, shown as the row's reason, keeps no second copy:
+ * a round whose comparison moved, or a question the Hub did not take. */
+const keptElsewhere = (result: TerminalResult, unasked: Unasked | undefined) =>
+  !!unasked ||
+  ("roundComparisonMoved" in result &&
+    !!result.roundComparisonMoved &&
+    !!result.summary &&
+    result.workId.startsWith("pull:"));
+
+/** A repair round keeps any reason its host gave; a follow-up keeps its own
+ * summary and writes instead. */
+const isRound = (tx: Queries, { workId, attempt }: TerminalResult) =>
+  workId.startsWith("pull:") && !followupOfAttempt(tx, workId, attempt);
 
 /** The reason a failed attempt gave: an agent's decline, and on a repair round
  * any reason its host gave. */
@@ -265,9 +263,9 @@ function failedDecline(
   unasked: Unasked | undefined,
 ) {
   const { outcome, summary = "" } = result;
-  if (outcome !== "failed") return undefined;
+  if (outcome !== "failed" || keptElsewhere(result, unasked)) return undefined;
   const code = DECLINE.exec(summary);
-  if (!code && !ownRoundReason(tx, result, unasked)) return undefined;
+  if (!code && !isRound(tx, result)) return undefined;
   const clean = oneLine(summary)
     .replace(/[\p{Zl}\p{Zp}]/gu, " ")
     .trimEnd();

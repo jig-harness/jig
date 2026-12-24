@@ -98,8 +98,11 @@ test.each([
     const row = await shown(on);
     expect(row.attemptDecline).toBe(reason);
     expect(row.reason).toStartWith(`Repair round ${attempt} (`);
-    expect(row.reason).toContain(" failed.");
-    expect(row.reason).not.toContain("ended: failed");
+    expect(row.reason).toContain(" failed and gave a reason.");
+    // A client that cannot show the reason still reads that there is one.
+    const older = await shown(on, { ...asAlice });
+    expect(older).not.toHaveProperty("attemptDecline");
+    expect(older.reason).toContain(" failed and gave a reason.");
     const other = await shown(on, asBob);
     expect(other).not.toHaveProperty("attemptDecline");
     expect(JSON.stringify(other)).not.toContain(reason);
@@ -143,11 +146,13 @@ test("a failed round never shows the reason of the round before it", async () =>
   expect(row.reason).toContain(" failed and gave no reason.");
 });
 
-test("a round whose comparison moved shows its refusal once", async () => {
-  await using on = await roundOnHub();
-  const moved = "The base branch moved";
-  await failRound(on, moved, { roundComparisonMoved: true });
-  const row = await shown(on);
-  expect(row).not.toHaveProperty("attemptDecline");
-  expect(row.reason).toStartWith(moved);
-});
+test.each(["The base branch moved", "stale-revision: the base moved"])(
+  "a round whose comparison moved shows its refusal once (%s)",
+  async (moved) => {
+    await using on = await roundOnHub();
+    await failRound(on, moved, { roundComparisonMoved: true });
+    const row = await shown(on);
+    expect(row).not.toHaveProperty("attemptDecline");
+    expect(row.reason).toStartWith(moved);
+  },
+);
