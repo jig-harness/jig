@@ -531,7 +531,11 @@ function configKeyIndex(parameters: string[]): number | null {
 /** Whether `git config` names an alias key or renames an alias section. */
 function configTargetsAlias(parameters: string[]): boolean {
   const key = configKeyIndex(parameters);
-  if (key === null) return mentionsAlias(parameters);
+  if (key === null)
+    return (
+      mentionsAlias(parameters) ||
+      parameters.some((arg) => /^alias$/i.test(arg))
+    );
   const rename =
     parameters[0] === "rename-section" ||
     parameters.slice(0, key).includes("--rename-section");

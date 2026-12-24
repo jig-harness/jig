@@ -749,6 +749,7 @@ test.each([
   "git config --fil .git/config alias.p push",
   "git config set --comm note alias.p push",
   "git config --rename-sec user.p alias.p",
+  "git config --rename-sec user Alias",
   'git config "$OPTION" alias.p push',
   "git $OPTIONS alias.p push",
   "git --attr-source HEAD config alias.p push",
@@ -770,13 +771,24 @@ test("a global git option's value is not read as the subcommand", () => {
   );
 });
 
-test("a merge mutation in the endpoint's own query string is refused", () => {
+test.each([
+  "graphql?query=mutation{mergePullRequest(input:{}){x}}",
+  "graphql?a=b&query=mutation{merge%50ullRequest(input:{}){x}}",
+  "graphql?%71uery=mutation{resolveReviewThread(input:{}){x}}",
+  "/graphql?a=b;query[]=mutation{mergePullRequest(input:{}){x}}",
+])("a document in the endpoint's own query string is refused (%s)", (url) => {
+  expect(refusalFor(`gh api '${url}' -X POST`, pass)).toContain(
+    "the guard could not read",
+  );
+});
+
+test("another parameter in the endpoint's query string is allowed", () => {
   expect(
     refusalFor(
-      "gh api 'graphql?query=mutation{mergePullRequest(input:{}){x}}' -X POST",
+      "gh api 'graphql?note=mergePullRequest' -f 'query=query { viewer { login } }'",
       pass,
     ),
-  ).toContain("refusing direct forge merge");
+  ).toBeNull();
 });
 
 test.each([

@@ -50,9 +50,19 @@ function expandedQuery(args: string[]): boolean {
   );
 }
 
+const GRAPHQL_ENDPOINT =
+  /^(?:https?:\/\/[^/]+\/|\/)?(?:api\/)?graphql(?:[?#].*)?$/is;
+
 function isGraphqlEndpoint(args: string[]): boolean {
-  return args.some((arg) =>
-    /^(?:https?:\/\/[^/]+\/|\/)?(?:api\/)?graphql(?:[?#].*)?$/i.test(arg),
+  return args.some((arg) => GRAPHQL_ENDPOINT.test(arg));
+}
+
+/** Whether an endpoint's own query string may carry a document. */
+function endpointCarriesQuery(arg: string): boolean {
+  if (!GRAPHQL_ENDPOINT.test(arg)) return false;
+  const search = arg.split("?").slice(1).join("?").replaceAll(";", "&");
+  return [...new URLSearchParams(search).keys()].some(
+    (key) => /^\s*query(?:\[|$)/i.test(key) || key.includes(EXPANDED),
   );
 }
 
@@ -60,9 +70,6 @@ const GRAPHQL_MERGE_FIELDS = new Set([
   "mergepullrequest",
   "enablepullrequestautomerge",
 ]);
-/** A merge mutation carried by the endpoint's own query string. */
-const GRAPHQL_MERGE_ENDPOINT =
-  /^[^\s=]*graphql[?#].*\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/is;
 const GRAPHQL_RESOLVE_THREAD_FIELD = "resolvereviewthread";
 const GRAPHQL_PLACEHOLDER = /\{(?:owner|repo|branch)\}/;
 const MAX_GRAPHQL_DEPTH = 64;
@@ -432,8 +439,7 @@ export function graphqlRefusal(
   hook: boolean,
 ): string | null {
   if (!isGraphqlEndpoint(args)) return null;
-  if (args.some((arg) => GRAPHQL_MERGE_ENDPOINT.test(arg)))
-    return FORGE_MERGE_REFUSAL;
+  if (args.some(endpointCarriesQuery)) return UNINSPECTABLE_REQUEST_REFUSAL;
   if (expandedQuery(args)) return UNREADABLE_QUERY_REFUSAL;
 
   const queries = requestQueries(args, readStdin);
