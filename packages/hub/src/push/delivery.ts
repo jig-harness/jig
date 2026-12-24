@@ -31,6 +31,8 @@ import {
   groupByKey,
   drainWithin,
   InFlightTracker,
+  keepTransitionsAfter,
+  yieldTurn,
   lapsedWork,
   type OpeningsReader,
   newScan,
@@ -161,10 +163,6 @@ function canSeeEvent(
   if (!viewer.repositories.includes(event.repoId)) return false;
   if (event.requiresHostId === undefined) return true;
   return visibleHosts(storage, viewer).includes(event.requiresHostId);
-}
-
-function yieldTurn(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 async function runBounded<T>(
@@ -659,10 +657,7 @@ export function startPushDelivery(
       feedSerial = storage.feedPosition(nowMs).serial;
       if (feedSerial <= scan.cursor) {
         if (unwatched)
-          store.recordTransitionSerials(
-            storage.pushTransitionsAfter(lastSerial),
-            nowMs,
-          );
+          await keepTransitionsAfter(env, lastSerial, nowMs, stopping.signal);
         await commitDeltaChanges(rawEvents, lastSerial, scan.cursor, nowMs);
         pendingScan = undefined;
         return !stopping.signal.aborted;

@@ -1,8 +1,11 @@
 // Scope: feed scanning, shared opening reads and in-flight send tracking
 // for the non-blocking Web Push delivery worker.
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import type { SharedPullOpenings } from "../storage/publication.ts";
+import type { PushStore } from "./store.ts";
 
+const TRANSITIONS_PER_TURN = 64;
 const DELTA_BATCH_LIMIT = 500;
 const MAX_DELTA_BATCHES_PER_DRAIN = 20;
 
@@ -45,6 +48,35 @@ export function scanChangedWork(
     if (!batch.truncated) return "caught-up";
   }
   return "truncated";
+}
+
+export function yieldTurn(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** Take over the keys that decisions kept, a bounded number per turn. The
+ * cursor moves only after the last of them, and a key keeps its first serial,
+ * so a pass that ends in between is repeated without harm. */
+export async function keepTransitionsAfter(
+  env: {
+    readonly storage: Pick<RecoveredHubStorage, "pushTransitionsAfter">;
+    readonly store: Pick<PushStore, "recordTransitionSerials">;
+  },
+  lastSerial: number,
+  nowMs: number,
+  signal: AbortSignal,
+): Promise<void> {
+  const kept = env.storage.pushTransitionsAfter(lastSerial);
+  for (let from = 0; from < kept.length; from += TRANSITIONS_PER_TURN) {
+    if (from > 0) await yieldTurn();
+    if (signal.aborted) return;
+    measureLoopWork(() =>
+      env.store.recordTransitionSerials(
+        kept.slice(from, from + TRANSITIONS_PER_TURN),
+        nowMs,
+      ),
+    );
+  }
 }
 
 const NO_OPENINGS: SharedPullOpenings = { pulls: [], bases: [], rounds: [] };

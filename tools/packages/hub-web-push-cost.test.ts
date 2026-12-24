@@ -7,7 +7,9 @@ import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL, sql } from "drizzle-orm/sql";
 import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
+import { pushStorePath } from "../../packages/hub/src/push/store.ts";
 import type { Queries } from "../../packages/hub/src/storage/connection.ts";
+import { feedOperations } from "../../packages/hub/src/storage/feed.ts";
 import {
   repoPartition,
   sourceItemOf,
@@ -17,6 +19,11 @@ import { repairWaitDeadlinesAfter } from "../../packages/hub/src/storage/round-w
 import { workItemOperations } from "../../packages/hub/src/storage/work-items.ts";
 import type { PushNotificationPayload } from "../../packages/protocol/src/web-push.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
+import {
+  OPEN_POLICY,
+  readyPullFacts,
+  takeOver,
+} from "./hub-viewer-inbox-fixture.ts";
 import { asAlice, ask, browser, frame, terms } from "./hub-viewer-requests.ts";
 import {
   decryptPush,
@@ -26,7 +33,14 @@ import {
   PUBLIC_DNS,
   pushOf,
 } from "./hub-web-push-fixture.ts";
-import { FORGE, openWork, storeWork, WIDGETS } from "./hub-work-fixture.ts";
+import {
+  FORGE,
+  keepPull,
+  MINUTE,
+  openWork,
+  storeWork,
+  WIDGETS,
+} from "./hub-work-fixture.ts";
 
 const PARTITION = repoPartition(FORGE, WIDGETS.repositoryId);
 const HEAD = "c".repeat(40);
@@ -168,6 +182,11 @@ test("a device is told what changed after it subscribed and nothing older, with 
   const old = { prNumber: 21, headSha: "1".repeat(40) };
   scratch.advance(1_000);
   await keepReadyPull(hub, scratch.clock.now(), old);
+  // Nothing reads this one again, so only the rebuilt badge can count it.
+  await keepReadyPull(hub, scratch.clock.now(), {
+    prNumber: 23,
+    headSha: "3".repeat(40),
+  });
   await flush();
   keepOldRecords(hub, scratch.clock.now());
   await subscribe();
@@ -186,8 +205,119 @@ test("a device is told what changed after it subscribed and nothing older, with 
   await flush();
   await flush();
   expect(sent).toEqual([
-    expect.objectContaining({ kind: "pr-ready", readyCount: 2 }),
+    expect.objectContaining({ kind: "pr-ready", readyCount: 3 }),
   ]);
+});
+
+const firstSerials = (hub: TestHub) => {
+  using db = new Database(pushStorePath(hub.config.databasePath), {
+    readonly: true,
+  });
+  return new Map(
+    db
+      .query<{ dedup_key: string; first_serial: number }, []>(
+        "SELECT dedup_key,first_serial FROM push_transition",
+      )
+      .all()
+      .map((row) => [row.dedup_key, row.first_serial]),
+  );
+};
+
+test("a pass without a device keeps many transitions with their first decision", async () => {
+  using scratch = enrollmentScratch();
+  const { hub } = await openPushHub(scratch);
+  await using _hub = hub;
+  const { store, flush } = pushOf(hub);
+  scratch.advance(1_000);
+  await keepReadyPull(hub, scratch.clock.now(), { prNumber: 21 });
+  const { serial } = hub.hub.feedPosition(scratch.clock.now());
+  const keys = Array.from(
+    { length: 300 },
+    (_, index) => `need-parked:${index}`,
+  );
+  storeWork(hub, (db) => {
+    db.run("PRAGMA wal_autocheckpoint=0");
+    db.run(
+      "UPDATE stream_delta SET delta=? WHERE audience='push' AND stream_seq=?",
+      [JSON.stringify(keys), serial],
+    );
+  });
+  await flush();
+  const kept = firstSerials(hub);
+  expect(keys.map((key) => kept.get(key))).toEqual(keys.map(() => serial));
+  expect(store.lastSerial()).toBe(serial);
+});
+
+test("a pass without a device still finds a wait that ends by time alone", async () => {
+  using scratch = enrollmentScratch();
+  const { hub } = await openPushHub(scratch);
+  await using _hub = hub;
+  const { flush } = pushOf(hub);
+  const { facts, readiness } = readyPullFacts({ unresolvedThreadCount: 1 });
+  await keepPull(hub, scratch.clock.now(), undefined, {
+    facts,
+    readiness: {
+      ...readiness,
+      earlierLine: {},
+      policy: { ...OPEN_POLICY, requiredChecks: ["gates"] },
+      points: [{ id: "thread-1", revision: 1 }],
+    },
+  });
+  await takeOver(hub, 7);
+  await flush();
+  const waits = () =>
+    [...firstSerials(hub).keys()].filter((key) =>
+      key.startsWith("need-parked:repair:"),
+    );
+  expect(waits()).toEqual([]);
+
+  scratch.advance(60 * MINUTE);
+  await flush();
+  expect(waits()).toHaveLength(1);
+});
+
+test("the first pass after a start reads work whose decisions kept no transitions", async () => {
+  using scratch = enrollmentScratch();
+  const { hub } = await openPushHub(scratch);
+  await using _hub = hub;
+  const headSha = "4".repeat(40);
+  scratch.advance(1_000);
+  await keepReadyPull(hub, scratch.clock.now(), { prNumber: 24, headSha });
+  // A Hub that ran without Web Push leaves decisions like this one.
+  storeWork(hub, (db) => {
+    db.run("PRAGMA wal_autocheckpoint=0");
+    db.run("DELETE FROM stream_delta WHERE audience='push'");
+  });
+  const key = `pr-ready:pull:${FORGE}:${WIDGETS.repositoryId}:24:${headSha}`;
+  expect(firstSerials(hub).has(key)).toBe(false);
+  await hub.restart();
+  await pushOf(hub).flush();
+  await pushOf(hub).flush();
+  expect(firstSerials(hub).has(key)).toBe(true);
+});
+
+test("one work item's escalated effects are found through its own index", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  using sqlite = new Database(hub.config.databasePath, { readonly: true });
+  const db = drizzle(sqlite);
+  const plans: string[] = [];
+  const queries: Queries = {
+    run: db.run.bind(db),
+    all<T>(query: SQL): T[] {
+      plans.push(
+        ...db
+          .all<{ detail: string }>(sql`EXPLAIN QUERY PLAN ${query}`)
+          .map(({ detail }) => detail),
+      );
+      return db.all<T>(query);
+    },
+  };
+  const { escalatedEffectsOf } = feedOperations(queries, () => {
+    throw new Error("a read writes nothing");
+  });
+  expect(escalatedEffectsOf("issue:x")).toEqual([]);
+  expect(plans[0]).toContain("(p=? AND work_id=?");
 });
 
 test("the deadline reads seek one record of each open pull", async () => {
