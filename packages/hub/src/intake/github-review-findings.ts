@@ -20,7 +20,10 @@ import {
 import { dropped } from "../../../../plugin/shared/dropped.ts";
 import { parseCodeRabbitBody } from "../../../../plugin/shared/review-summary/coderabbit-body.ts";
 import { fingerprintOf } from "../../../../plugin/shared/review-summary/finding-fingerprint.ts";
-import { withoutFencedExamples } from "../../../../plugin/shared/review-summary/markdown-examples.ts";
+import {
+  unfencedLines,
+  withoutFencedExamples,
+} from "../../../../plugin/shared/review-summary/markdown-examples.ts";
 import {
   BUILTIN_FORMATS,
   jigSeverityOf,
@@ -145,6 +148,9 @@ function withoutThread<T extends Reported>(
   );
 }
 
+const isSevere = (severity: string) =>
+  severity === "blocker" || severity === "high";
+
 /** How many held findings the summary shows to a reader. */
 function shownBacklog(body: string): number {
   const shown = /<b>Beyond this PR<\/b> — (\d+) finding/.exec(
@@ -155,6 +161,28 @@ function shownBacklog(body: string): number {
 
 function lastLine(line: number | null): string | null {
   return line === null ? null : String(line);
+}
+
+/** Whether a line of the summary calls something severe and is none of the
+ * finding lines that were read: a table, prose, another list, or a line that an
+ * unclosed comment hides. The list of held findings has its own record. */
+function namesUnreadSevere(
+  body: string,
+  read: readonly string[],
+  isSevereLine: (line: string) => boolean,
+): boolean {
+  const shown = body.replace(
+    /<details><summary>🗂️ <b>Beyond this PR<\/b>[\s\S]*?<\/details>/g,
+    "",
+  );
+  return [...unfencedLines(shown)].some((line) => {
+    const words = line.trim();
+    return (
+      !read.some((text) => text && words.endsWith(text)) &&
+      (/(?:\*\*|__|🔴|🟠)\s*(?:blocker|high)\b/iu.test(words) ||
+        isSevereLine(words.replace(/^(?:[>|*+-]|\d+[.)]|\s)+(?=\S)/, "")))
+    );
+  });
 }
 
 /** A summary in Jig's own format: its bullets, and the record of the findings
@@ -170,7 +198,16 @@ function inJigFormat(
     throw new Unreadable("The summary shows findings that it does not record");
   const login = String(author.login);
   const formats = [...(policy.severityFormats ?? []), ...BUILTIN_FORMATS];
-  const listed = parseBodyFindings(body).map((bullet) => ({
+  const lines = parseBodyFindings(body);
+  if (
+    namesUnreadSevere(
+      body,
+      lines.map(({ text: written }) => written),
+      (line) => isSevere(severityIn(line, login, formats)),
+    )
+  )
+    throw new Unreadable("The summary names a severe finding in another form");
+  const listed = lines.map((bullet) => ({
     ...bullet,
     line: lastLine(bullet.line),
     fingerprint: fingerprintOf(bullet.path, bullet.line, bullet.text),
@@ -226,9 +263,6 @@ function isKnownRabbitLayout(body: string, sections: number): boolean {
     (sections > 0 || /actionable comments posted:/i.test(body))
   );
 }
-
-const isSevere = (severity: string) =>
-  severity === "blocker" || severity === "high";
 
 /** Whether the section where CodeRabbit confirms what it looked at, whose
  * entries nobody counts, or anything after it reads as a severe finding. */

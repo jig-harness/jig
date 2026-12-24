@@ -319,6 +319,19 @@ test.each([
     "more findings than it lists",
     ["> 2 finding(s) without a diff-anchorable line"],
   ],
+  ["a severe finding in prose", ["**High**: the lock in src/a.ts stays."]],
+  [
+    "a severe finding in a table",
+    ["| 🟠 high | src/a.ts:12 | The lock stays. |"],
+  ],
+  ["a severe finding in a numbered list", [bullet(HIGH).replace("- ", "1. ")]],
+  [
+    "a finding that an unclosed comment hides",
+    [
+      bullet({ ...HIGH, severity: "low", comment: "It reads <!-- badly." }),
+      bullet(HIGH),
+    ],
+  ],
   [
     "held findings without their record",
     [
