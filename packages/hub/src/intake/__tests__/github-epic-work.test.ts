@@ -385,3 +385,31 @@ test("rechecks completion after the tracker policy changes", async () => {
     value: { epicWork: { complete: false } },
   });
 });
+
+test("a read keeps the native type, and a listing flags a type the policy makes an epic", async () => {
+  const typed = fixture([], {
+    parentLabels: [],
+    namedType: "Initiative",
+    policy: "issue_tracker: { labels: { epic_types: [Initiative] } }",
+  });
+  expect(await typed.read()).toMatchObject({
+    ok: true,
+    value: { issueType: "Initiative" },
+  });
+  expect(await typed.list()).toMatchObject({
+    ok: true,
+    value: {
+      issues: [
+        expect.objectContaining({ issueType: "Initiative", epicType: true }),
+      ],
+    },
+  });
+  const other = fixture([], { parentLabels: [], namedType: "Initiative" });
+  const listed = await other.list();
+  if (!listed.ok) throw new Error("expected a listing");
+  expect(listed.value.issues[0]?.epicType).toBeUndefined();
+  expect(await fixture([], { parentLabels: [] }).read()).toMatchObject({
+    ok: true,
+    value: { issueType: null },
+  });
+});
