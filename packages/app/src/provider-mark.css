@@ -1,5 +1,0 @@
-/* The mark of an account's provider. The build puts this file in the place of
-   its import in styles.css. */
-.provider-mark { flex: none; display: inline-block; margin-inline-end: 6px; vertical-align: -3px; }
-/* A mark never ends a line whose next line starts with its name. */
-.account-name { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
