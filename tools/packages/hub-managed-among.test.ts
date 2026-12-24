@@ -39,12 +39,13 @@ function byRule(
   );
 }
 
-/** A small generator that gives the same draws for the same seed. */
+/** A small generator that gives the same draws for the same seed. It keeps
+ * to 32-bit integers, which stay exact, and draws from the high bits. */
 function draws(seed: number) {
-  let state = seed;
+  let state = seed >>> 0;
   return <T>(items: readonly T[]): T => {
-    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
-    return items[state % items.length] as T;
+    state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+    return items[(state >>> 16) % items.length] as T;
   };
 }
 
@@ -86,8 +87,27 @@ function openedOf(pick: ReturnType<typeof draws>, n: number): OpenedPull[] {
   }));
 }
 
+/** Each kind of ID the draws are meant to reach, by what it looks like. */
+const SHAPES: Readonly<Record<string, RegExp>> = {
+  pull: /^pull:[^:]+:[^:]+:[^:]+$/,
+  issue: /^issue:[^:]+:[^:]+:[^:]+$/,
+  "issue with more parts": /^issue:[^:]+:[^:]+:[^:]+:more$/,
+  "issue without a number": /^issue:[^:]+:[^:]+$/,
+  "pull without a number": /^pull:[^:]+:[^:]+$/,
+  "bare number": /^(1|2|12|21|undefined)$/,
+  "other kind": /^x:[^:]+$/,
+  "with undefined": /undefined/,
+  empty: /^$/,
+  "empty pull request ID": /^pull ID $/,
+};
+
 test("an item's pull requests are the rule's, in the rule's order", () => {
   let found = 0;
+  const unseen = new Map(Object.entries(SHAPES));
+  const see = (values: readonly string[]) => {
+    for (const [shape, pattern] of unseen)
+      if (values.some((value) => pattern.test(value))) unseen.delete(shape);
+  };
   for (let seed = 1; seed <= 300; seed++) {
     const pick = draws(seed);
     const ids = idsOf(pick, 40);
@@ -97,12 +117,17 @@ test("an item's pull requests are the rule's, in the rule's order", () => {
       pullId,
       repoId,
     }));
+    const named = [...opened, ...taken];
+    see([...ids, ...named.flatMap((p) => [p.workId, p.pullId])]);
+    see(named.map(({ pullId }) => `pull ID ${pullId}`));
     const want = byRule(ids, opened, taken);
     expect([seed, managedAmong(ids, opened, taken)]).toEqual([seed, want]);
     for (const list of want.values()) found += list.length;
   }
-  // The draws reach items with pull requests, not only empty lists.
+  // The draws reach items with pull requests, not only empty lists, and every
+  // kind of ID, the odd ones too.
   expect(found).toBeGreaterThan(2_000);
+  expect([...unseen.keys()]).toEqual([]);
 });
 
 test("one pull request that two ways name stands once", () => {
