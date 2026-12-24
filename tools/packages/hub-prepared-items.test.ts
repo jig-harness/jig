@@ -563,6 +563,23 @@ test("items read together are the items read one by one", async () => {
           );
         }
     }
+    // Another list of the same read asks for nothing twice, in any order.
+    const again = noting(pinned);
+    const { prepareItems, workItem, linkedItems } = workItemOperations(
+      again.queries,
+      () => NOW,
+    );
+    completeWorkRead(prepareItems(ids.toReversed()));
+    expect(again.sent).toEqual([]);
+    for (const id of ids) {
+      const work = alone.workItem(id, REPOS);
+      expect([id, workItem(id, REPOS)]).toEqual([id, work]);
+      if (work)
+        expect([id, linkedItems(work.item, REPOS)]).toEqual([
+          id,
+          alone.linkedItems(work.item, REPOS),
+        ]);
+    }
   }
   // Every kind of record was met, or the comparison would prove nothing of it.
   expect([...met.keys()].sort()).toEqual(

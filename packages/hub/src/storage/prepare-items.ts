@@ -7,6 +7,7 @@ import type { Queries } from "./connection.ts";
 import {
   eventKey,
   type ItemFacts,
+  itemFacts,
   sourceKey,
   keepFacts,
   noFacts,
@@ -46,6 +47,10 @@ const FAMILIES: readonly SourceEventFamily[] = [
 /** How many items are read together. More would hold the loop for longer. */
 const PREPARED_ITEMS = 100;
 
+/** Of how many items one read keeps the facts. The lists of a page show mostly
+ * the same ones. A longer list starts again, so that they stay few. */
+const KEPT_ITEMS = 2_000;
+
 const listed = (values: readonly unknown[]) =>
   sql`json_each(${JSON.stringify(values)})`;
 
@@ -60,9 +65,11 @@ function readItems(
   refs: readonly SourceItemRef[],
   isListed: boolean,
 ) {
-  const asked = refs.filter(
-    ({ partition, item }) => !facts.items.has(sourceKey(partition, item)),
-  );
+  const asked = refs.filter(({ partition, item }) => {
+    const found = facts.items.get(sourceKey(partition, item));
+    // One that another item led to has not all that a list shows of its own.
+    return found === undefined || (isListed && found?.isListed === false);
+  });
   if (!asked.length) return;
   const rows = db.all<
     FacetedRow & {
@@ -206,7 +213,12 @@ const originsOf = ({ pulls, ways }: PullOpenings) => [
 
 /** The items and the work that these items lead to: the other end of their
  * links, and the pull requests or issues behind them. */
-function related(db: Queries, facts: ItemFacts, ids: readonly string[]) {
+function related(
+  db: Queries,
+  facts: ItemFacts,
+  ids: readonly string[],
+  own: readonly SourceItemRef[],
+) {
   const work = ids.flatMap((id) => [
     ...(facts.opened.get(id) ?? []).map(({ pullId }) => pullId),
     ...(facts.openings.has(id)
@@ -214,8 +226,11 @@ function related(db: Queries, facts: ItemFacts, ids: readonly string[]) {
       : []),
     ...takenPullIds(db, id),
   ]);
-  const peers = [...facts.edges.values()].flatMap((edges) =>
-    edges.map(({ partition, item }) => ({ partition, item })),
+  const peers = own.flatMap(({ partition, item }) =>
+    (facts.edges.get(sourceKey(partition, item)) ?? []).map((edge) => ({
+      partition: edge.partition,
+      item: edge.item,
+    })),
   );
   const refs = new Map(
     [...peers, ...work.flatMap((id) => sourceItemOf(id) ?? [])].map(
@@ -225,16 +240,20 @@ function related(db: Queries, facts: ItemFacts, ids: readonly string[]) {
   return { work, refs: [...refs.values()] };
 }
 
-/** Read the facts of these items in place of those of the items before them.
+/** Read the facts of those of these items that this read has not prepared yet.
  * It pauses after each statement. A connection that may write keeps none. */
 export function* prepareItems(
   db: Queries,
   workIds: readonly string[],
 ): Generator<void, void> {
   if (!db.pinned) return;
-  const facts = noFacts();
-  const ids = workIds.filter((id) => sourceItemOf(id));
+  const kept = itemFacts(db);
+  const ids = workIds.filter(
+    (id) => !kept?.prepared.has(id) && sourceItemOf(id),
+  );
   if (!ids.length) return;
+  const facts =
+    kept && kept.prepared.size + ids.length <= KEPT_ITEMS ? kept : noFacts();
   const refs = ids.flatMap((id) => sourceItemOf(id) ?? []);
   const pulls = ids.filter((id) => id.startsWith("pull:"));
   const issues = ids.filter((id) => !id.startsWith("pull:"));
@@ -255,7 +274,7 @@ export function* prepareItems(
   yield;
   readWishes(db, facts, pulls);
   yield;
-  const { work, refs: others } = related(db, facts, ids);
+  const { work, refs: others } = related(db, facts, ids, refs);
   readItems(db, facts, others, false);
   yield;
   readEvents(
@@ -274,6 +293,7 @@ export function* prepareItems(
       ...(facts.opened.get(id) ?? []),
     ]),
   );
+  for (const id of ids) facts.prepared.add(id);
   keepFacts(db, facts);
 }
 
