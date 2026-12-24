@@ -35,6 +35,19 @@ test.each<[what: string, status: object, says: string]>([
     `warn host name: Tailscale Serve has more on ${HOST} than the front: port 3000.`,
   ],
   [
+    "another service on the front's port while a command runs",
+    {
+      ...web(8450),
+      Foreground: { session: web(8450, "http://127.0.0.1:3000") },
+    },
+    "fail host name: Tailscale Serve already uses port 8450.",
+  ],
+  [
+    "the front once more while a command runs",
+    { ...web(8450), Foreground: { session: web(8450) } },
+    "ok host name: Tailscale Serve has only",
+  ],
+  [
     "a plain TCP port",
     { ...web(8450), TCP: { ...web(8450).TCP, "5432": { TCPForward: "x" } } },
     `warn host name: Tailscale Serve has more on ${HOST} than the front: port 5432.`,
@@ -88,6 +101,13 @@ test.each<[what: string, status: object, says: string]>([
     SOCKET,
   );
   expect(`${level} ${check}: ${text}`).toStartWith(says);
+});
+
+test("an empty status is no route to the front", () => {
+  expect(hostNameFinding("", ORIGIN, SOCKET)).toMatchObject({
+    level: "fail",
+    text: `Tailscale Serve does not lead ${HOST}, port 8450, to the front.`,
+  });
 });
 
 test("the hub's check runs as the hub's account, and the host name after it", () => {

@@ -43,6 +43,22 @@ function servedPorts(status: unknown): readonly number[] {
     );
 }
 
+/** What each route that Serve holds while a command runs says about the port. */
+function foregroundConflict(
+  status: unknown,
+  frontSocket: string,
+  port: number,
+) {
+  if (!isRecord(status) || !isRecord(status.Foreground)) return undefined;
+  return Object.values(status.Foreground)
+    .map((one) => serveState(JSON.stringify(one), frontSocket, port))
+    .find((one) => one.state === "conflict");
+}
+
+/** Whether Serve has a route for this very host name and port. */
+const hasRoute = (status: unknown, name: string) =>
+  isRecord(status) && isRecord(status.Web) && Object.hasOwn(status.Web, name);
+
 /** What Tailscale Serve's own status says about the dashboard's host name. */
 export function hostNameFinding(
   status: string,
@@ -55,13 +71,12 @@ export function hostNameFinding(
   const port = Number(url.port || 443);
   const front = serveState(status, frontSocket, port);
   if (front.state === "conflict") return hostName("fail", `${front.reason}.`);
-  const served: unknown = JSON.parse(status);
+  // An empty answer is no JSON, and it means that Serve has no route.
+  const served: unknown = front.state === "absent" ? {} : JSON.parse(status);
+  const conflict = foregroundConflict(served, frontSocket, port);
+  if (conflict) return hostName("fail", `${conflict.reason}.`);
   // The route of another host name on this port does not serve the dashboard's.
-  const isServed =
-    isRecord(served) &&
-    isRecord(served.Web) &&
-    Object.hasOwn(served.Web, `${url.hostname}:${port}`);
-  if (front.state === "absent" || !isServed)
+  if (!hasRoute(served, `${url.hostname}:${port}`))
     return hostName(
       "fail",
       `Tailscale Serve does not lead ${url.hostname}, port ${port}, to the front.`,

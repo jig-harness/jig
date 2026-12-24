@@ -235,7 +235,7 @@ function mappedOf(signIns: number, unmapped: number): Finding {
   if (unmapped === signIns)
     return warn(
       "groups",
-      `None of the ${signIns} sign-ins since the Hub started had a group that groupGrants names. Compare the groups in groupGrants with what the provider sends. ${FILTER}.`,
+      `None of the ${signIns} sign-ins since the Hub started had a group that groupGrants names. Compare the groupGrants that the Hub started with to what the provider sends. ${FILTER}.`,
     );
   const without = unmapped ? ` ${unmapped} ${LACKS.unmapped}.` : "";
   return ok(
