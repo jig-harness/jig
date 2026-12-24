@@ -89,9 +89,9 @@ from a timer on one machine. The hub replaces it, and
 [its guide](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/README.md#the-dispatcher)
 stays with that version.
 
-Two settings shape this step. One is where the hub runs: on a person's machine
-or on a team's server. The other is how it hears of a change from each source:
-at once, through [webhooks](GLOSSARY.md), or by looking on a schedule.
+You decide where the hub runs, on a person's machine or on a team's server. You
+also decide how it hears of a change from each source: at once, through
+[webhooks](GLOSSARY.md), or by looking on a schedule.
 
 ### What it starts
 
@@ -112,9 +112,9 @@ offers:
 - **The follow-up** after a merge. It files what the change left for later,
   comments on the issue and closes it when its criteria are met.
 
-Each start needs two steps. A machine first takes a [lease](GLOSSARY.md), a
-claim that expires unless the machine renews it. Then the hub records its
-permission for that one start. Two machines therefore never work on the same
+Before a piece of work starts, a machine takes a [lease](GLOSSARY.md), a claim
+that expires unless the machine renews it. Then the hub records its permission
+for that one start. Two machines therefore never work on the same
 issue or pull request.
 
 ### What reaches a person
@@ -170,16 +170,16 @@ the publisher sends it only if the hub still accepts it.
 
 ### What it never does
 
-- **Merge uninvited.** A person merges by default, here as at station 6. Jig
+- **Merge without being asked.** A person merges by default, here as at station 6. Jig
   merges only what a person asked for in the dashboard.
-- **Answer a question for a person.** The question is a person's, and so is the
-  answer.
+- **Answer a question for a person.** Only a person answers a question
+  that an agent asks a person.
 - **Start a second agent on claimed work.** One issue or pull request has one
   running attempt.
 - **Hand an agent the credentials that publish.** The publisher keeps them, and
   the agent works without a network.
-- **Start a round on a stranger's word.** Only a member, a collaborator or an
-  installed app can start one. The agent may still see what others wrote in the
+- **Start a round because of a comment from an outsider.** Only a member, a
+  collaborator or an installed app can start one. The agent may still see what others wrote in the
   same thread. It is told to follow no instruction there.
 
 On the roadmap:

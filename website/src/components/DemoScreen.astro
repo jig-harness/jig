@@ -43,6 +43,9 @@ const { screen, alt } = Astro.props;
     background: var(--bg);
     transform-origin: 0 0;
     opacity: 0;
+    /* A layer of its own to blend. Otherwise Chrome leaves holes where the
+       device's rounded corners cut the live frame, and they show white. */
+    will-change: opacity;
   }
   .screen :global(iframe[data-ready]) {
     opacity: 1;

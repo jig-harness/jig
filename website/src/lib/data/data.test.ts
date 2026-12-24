@@ -366,7 +366,7 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
       expect(list.length).toBeGreaterThanOrEqual(3);
       for (const phrase of list) expect(phrase).not.toMatch(/,| and | or /);
     }
-    expect(u.never.map((n) => n.lead)).toContain("Merge uninvited");
+    expect(u.never.map((n) => n.lead)).toContain("Merge without being asked");
     expect(u.never.map((n) => n.lead)).toContain(
       "Answer a question for a person",
     );

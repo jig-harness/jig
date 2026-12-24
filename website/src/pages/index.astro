@@ -14,7 +14,6 @@ import Relay from "../layouts/Relay.astro";
 import { readme } from "../lib/data/index.ts";
 import { plain } from "../lib/data/modules.ts";
 import { mdInline } from "../lib/markdown.ts";
-import { REPO_URL } from "../lib/routes.ts";
 import { hasPage } from "../lib/site.ts";
 
 const { opening, runs } = readme();
@@ -47,11 +46,11 @@ const ways = await Promise.all(
           <a class="btn" href="/adopt/">Install Jig</a>
           <a class="go" href="/factory/">How it works</a>
         </div>
+        <p class="cost">Jig is open source under the Apache License 2.0. It uses the coding agent and the account your team already has.</p>
       </div>
       <div class="scene">
         <FormerAnchors ids={["problems", "problems-h", "run", "run-h"]} />
         <StepScene />
-        <p class="real"><a class="go" href={`${REPO_URL}/pull/4811`}>Example on GitHub: a pull request of Jig's own that failed a check and was repaired</a></p>
       </div>
     </div>
   </section>
@@ -162,18 +161,13 @@ const ways = await Promise.all(
   .on {
     margin: 0;
   }
-  .real {
-    margin: 4px 0 0;
-  }
-  .real .go {
-    display: inline-block;
-    padding-block: 11px;
+  .cost {
+    margin: 18px 0 0;
+    max-width: 52ch;
+    color: var(--muted);
     font-size: 14.5px;
-    font-weight: 600;
-    line-height: 1.4;
-  }
-  .real .go::after {
-    content: "↗";
+    line-height: 1.5;
+    text-wrap: pretty;
   }
   .ways {
     display: grid;
@@ -269,11 +263,6 @@ const ways = await Promise.all(
     }
     .devices {
       padding: 0 0 0 0;
-    }
-  }
-  @media (width > 860px) {
-    .real {
-      margin: 6px 4% 0 6%;
     }
   }
   /* On a phone only the phone's picture is large enough to read. */

@@ -11,15 +11,15 @@ fixes what fails, or stops and asks you a question. You decide when to merge.
 
 The toolkit is the rules the agents follow, the step-by-step procedures they
 run and the checks their work must pass. Together they are a
-[harness](GLOSSARY.md): it carries each change from pickup to merge, and what
-one session learns, the next one keeps.
+[harness](GLOSSARY.md): it carries each change from pickup to merge and keeps
+what a session learned for the next one.
 
 Jig Harness, Jig for short, takes its name from the workshop: a jig holds
 the work and guides the tool so every cut comes out the same. Jig does that
 for agents with checks every change must pass,
 called [gates](GLOSSARY.md#quality-gate), and instructions an agent loads for one job,
-called [skills](GLOSSARY.md). Every practice is a tool-independent rule
-first, mapped to your tools second. You adopt it one module at a time.
+called [skills](GLOSSARY.md). Each practice is written as a rule that names no
+tool, with a mapping to the tools you use. You adopt it one module at a time.
 
 ## How a team runs it
 
@@ -69,18 +69,18 @@ Every term of art in this repository has a plain definition in
 
 ## Ways to use this repo
 
-1. **Greenfield template** — starting a new project: follow
+1. **Start a new project.** Follow
    [adoption/greenfield.md](adoption/greenfield.md), which combines a structured
    kickoff methodology ([seeds/project-kickoff/](seeds/project-kickoff/)) with
    day-one module adoption.
-2. **Brownfield upgrade** — improving an existing project: start with an
+2. **Improve an existing repository.** Start with an
    **audit** ([`/jig:audit`](plugin/skills/audit/README.md)) that scores the repository against the module
    map and produces a prioritized, actionable report, then adopt modules one
    maturity level at a time ([adoption/brownfield.md](adoption/brownfield.md)).
-3. **Reference** — cherry-pick a single pattern (e.g., generated-artifact
-   freshness gates) from its module.
-4. **Shared tooling** — use Jig's agent skills in any repository without
-   copying them. Install the `jig` plugin once per machine user for Claude
+3. **Use a single pattern.** Copy one, such as the check that generated files
+   are up to date, from its module.
+4. **Use the skills.** They work in any repository without being copied into
+   it. Install the `jig` plugin once per machine user for Claude
    Code or Codex and commit only your repository's values. See
    [plugin/README.md](plugin/README.md).
 
@@ -97,7 +97,7 @@ Every term of art in this repository has a plain definition in
 | [GOVERNANCE.md](GOVERNANCE.md), [SECURITY.md](SECURITY.md), [TRADEMARK.md](TRADEMARK.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Who decides, how to report a vulnerability, what you may do with the name, how we treat each other |
 | [docs/](docs/README.md) | Jig's own documents: kinds, decision records, defaults |
 | [design/](design/README.md) | Designs of roadmap items, until they are built |
-| [principles/](principles/) | The seven design principles behind everything here |
+| [principles/](principles/) | The design principles behind everything here |
 | [modules/](modules/) | The practice modules, each independently adoptable |
 | [profiles/](profiles/) | Module compositions: Solo/Lite, Team/Standard, Regulated/Strict |
 | [adoption/](adoption/) | Greenfield and brownfield adoption paths |

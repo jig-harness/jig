@@ -211,8 +211,7 @@ After, one sentence at each step of the picture, such as:
 > **Check:** Your team's tests and rules run on the new code. If something
 > fails, the change goes to Repair.
 
-Each sentence stands alone, and names who or what acts. A link beside the
-picture leads to a real pull request that failed a check and was repaired.
+Each sentence stands alone, and names who or what acts.
 
 ### A sentence that admires itself
 

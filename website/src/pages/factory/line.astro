@@ -1,13 +1,11 @@
 ---
 // The line, station by station: the map, then what must be true before a
-// person merges, and a real change to look at.
+// person merges.
 import FormerAnchors from "../../components/FormerAnchors.astro";
 import MergeGate from "../../components/factory/MergeGate.astro";
 import StationMap from "../../components/factory/StationMap.astro";
 import Relay from "../../layouts/Relay.astro";
 import { REFERENCE } from "../../lib/factory-anchors.ts";
-import { EXAMPLE } from "../../lib/stations.ts";
-import { REPO_URL } from "../../lib/routes.ts";
 import "../../styles/board.css";
 ---
 
@@ -35,8 +33,6 @@ import "../../styles/board.css";
         Jig looks at this before it calls a pull request ready. Your team decides which checks and which reviewers
         count.
       </p>
-      <a class="go" href={`${REPO_URL}/pull/${EXAMPLE.number}`}>{EXAMPLE.link}</a>
-      <br />
       <a class="go" href={`${REFERENCE}#the-line`}>Read the exact rules of each station</a>
     </div>
     <MergeGate />

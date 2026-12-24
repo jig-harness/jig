@@ -82,10 +82,3 @@ export const STATION_WORDS: Readonly<Record<string, StationWords>> = {
     tone: "accent",
   },
 };
-
-/** A merged pull request of this repository that a reader can open to see
-    the review and the repair the page describes. */
-export const EXAMPLE = {
-  number: 4905,
-  link: "See a real pull request that went this way",
-} as const;
