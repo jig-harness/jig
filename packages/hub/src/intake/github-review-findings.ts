@@ -233,7 +233,7 @@ const isSevere = (severity: string) =>
 /** Whether the section where CodeRabbit confirms what it looked at, whose
  * entries nobody counts, or anything after it reads as a severe finding. */
 function hidesSevere(body: string, isSevereLine: (line: string) => boolean) {
-  const lines = body.split("\n");
+  const lines = withoutFencedExamples(body).split("\n");
   const start = lines.findIndex((line) =>
     /additional comments[ \t]*(?:\(\d+\)|:[ \t]*\d+)/i.test(line),
   );
@@ -275,10 +275,7 @@ function inCodeRabbitFormat(
       carried: false,
     };
   });
-  if (
-    !found.some(({ severity }) => isSevere(severity)) &&
-    hidesSevere(body, (line) => isSevere(severityIn(line, login, formats)))
-  )
+  if (hidesSevere(body, (line) => isSevere(severityIn(line, login, formats))))
     throw new Unreadable("A section that nobody counts has a severe finding");
   return withoutThread(found, found, open);
 }

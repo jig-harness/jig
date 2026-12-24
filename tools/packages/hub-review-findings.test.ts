@@ -479,9 +479,23 @@ test("a reviewer with a format of its own is read in that format", async () => {
     );
   await on.read({}, confirmed("`12-14`: The major version is right."));
   expect(judged(on)).toMatchObject(READY);
+  const critical =
+    "_🎯 Functional Correctness_ | _🔴 Critical_ | _⚡ Quick win_";
+  await on.read({}, confirmed(`\`\`\`md\n${critical}\n\`\`\``));
+  expect(judged(on)).toMatchObject(READY);
+  await on.read({}, confirmed(critical));
+  expect(judged(on)).toMatchObject({ unread: ["findings"] });
+  // Another severe finding that is counted does not stand in for it.
   await on.read(
     {},
-    confirmed("_🎯 Functional Correctness_ | _🔴 Critical_ | _⚡ Quick win_"),
+    said(
+      `${outside
+        .replaceAll(" Minor<", " Critical<")
+        .replaceAll(
+          " Minor**",
+          " Critical**",
+        )}\n\n<summary>🔇 Additional comments (1)</summary>\n\n${critical}\n`,
+    ),
   );
   expect(judged(on)).toMatchObject({ unread: ["findings"] });
   await on.read({}, said("Something else entirely."));
