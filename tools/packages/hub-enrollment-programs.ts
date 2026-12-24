@@ -42,6 +42,12 @@ const passedDeadline = (error: unknown): error is HubFixtureError =>
   error instanceof HubFixtureError &&
   error.message.includes("\nstderr: deadline-passed:");
 
+/** Hosts a redeem may have enrolled after the Hub's request deadline had
+ * passed, by the directory of the Hub's administration commands: every
+ * `enrollmentPrograms` against one Hub shares that directory. Their join
+ * program never got the credential, so the fixture revokes them. */
+const leftBehindByHub = new Map<string, Set<string>>();
+
 export function enrollmentPrograms(
   cwd: string,
   env: Record<string, string>,
@@ -90,15 +96,14 @@ export function enrollmentPrograms(
     return code === 0 ? JSON.parse(stdout.trim()) : stderr.trim();
   }
 
-  /** Hosts a redeem enrolled after the Hub's request deadline had passed. Their
-   * join program never got the credential, so the fixture revoked them. */
-  const leftBehind = new Set<string>();
+  const leftBehind = leftBehindByHub.get(cwd) ?? new Set<string>();
+  leftBehindByHub.set(cwd, leftBehind);
   const run_ = (args: string[], code?: number) =>
     run("hub", [args[0] ?? "", "config.json", ...args.slice(1)], code);
   async function administer(args: string[], code?: number) {
-    const answer = await run_(args, code);
-    if (args[0] !== "hosts" || code || !leftBehind.size) return answer;
-    return (answer as { hostId: string }[]).filter(
+    if (args[0] !== "hosts" || code || !leftBehind.size)
+      return await run_(args, code);
+    return (await revokeLeftBehind()).filter(
       ({ hostId }) => !leftBehind.has(hostId),
     );
   }
@@ -142,7 +147,10 @@ export function enrollmentPrograms(
       } catch (error) {
         if (!passedDeadline(error)) throw error;
         passed.push(error.message);
-        if (approved) await revokeLeftBehind(approved);
+        if (approved) {
+          leftBehind.add(approved);
+          await revokeLeftBehind();
+        }
         if (passed.length === JOIN_TRIES)
           throw new HubFixtureError(
             `the Hub's request deadline passed on ${JOIN_TRIES} joins\n${passed.join("\n")}`,
@@ -151,16 +159,22 @@ export function enrollmentPrograms(
     }
   }
 
-  /** The Hub can enroll a host and still answer its redeem with the deadline.
-   * No credential reached that host, so it is revoked before the next join. */
-  async function revokeLeftBehind(hostId: string) {
-    const hosts = (await run_(["hosts"])) as { hostId: string }[];
-    if (!hosts.some((enrolled) => enrolled.hostId === hostId)) return;
-    expect(await run_(["revoke", "host", hostId])).toMatchObject({
-      hostId,
-      alreadyRevoked: false,
-    });
-    leftBehind.add(hostId);
+  /** The Hub can enroll a host and still answer its redeem with the deadline,
+   * even after the next request: the redeem runs on past its answer. No
+   * credential reached that host, so whenever the hosts are listed, a left
+   * behind one the Hub shows active is revoked. Returns the listing. */
+  async function revokeLeftBehind() {
+    const hosts = (await run_(["hosts"])) as {
+      hostId: string;
+      status: string;
+    }[];
+    for (const { hostId, status } of hosts)
+      if (leftBehind.has(hostId) && status !== "revoked")
+        expect(await run_(["revoke", "host", hostId])).toMatchObject({
+          hostId,
+          alreadyRevoked: false,
+        });
+    return hosts;
   }
 
   /** One join; `earlier` joins passed the deadline and may still be open.
