@@ -368,3 +368,95 @@ test("a dispatch from before attempt 1 is not refused once a retry was granted",
   ]);
   expect((await env.feed.poll(null)).events).toHaveLength(1);
 });
+
+for (const [named, status] of [
+  [null, 409],
+  [2, 409],
+  [1, 200],
+  [undefined, 200],
+] as const) {
+  const names =
+    named === undefined
+      ? "no attempt field"
+      : named === null
+        ? "that it showed no attempt"
+        : `attempt ${named}`;
+  test(`a dispatch that names ${names}, after attempt 1 ended at the same revision, answers ${status}`, async () => {
+    await using env = await openDirectDispatch();
+    const expectedEvidenceRevision = await env.seedIssue(12);
+    const before = {
+      expectedEvidenceRevision,
+      attempt: null,
+      idempotencyKey: "before-attempt-1",
+    };
+    const first = await press(env.dispatchRequest(before));
+    expect(first.status).toBe(200);
+    await attempt(env, 1, "failed");
+    expect(
+      (await retryPress(env, { expectedEvidenceRevision, attempt: 1 })).status,
+    ).toBe(200);
+    expect(shown(env)).toMatchObject({
+      revision: expectedEvidenceRevision,
+      attempt: 1,
+      remaining: 1,
+    });
+    // The same request again answers with its first receipt.
+    expect(await press(env.dispatchRequest(before))).toEqual(first);
+    const late = await press(
+      env.dispatchRequest({
+        expectedEvidenceRevision,
+        ...(named === undefined ? {} : { attempt: named }),
+      }),
+    );
+    expect(late.status).toBe(status);
+    if (status === 409) {
+      expect(late.code).toBe("stale-revision");
+      expect((await env.feed.poll(null)).events).toEqual([]);
+      expect(shown(env).remaining).toBe(1);
+    } else expect((await env.feed.poll(null)).events).toHaveLength(1);
+  });
+}
+
+test("a dispatch that did not show the open attempt is refused as stale, not as taken", async () => {
+  await using env = await openDirectDispatch();
+  const expectedEvidenceRevision = await env.seedIssue(12);
+  const before = {
+    expectedEvidenceRevision,
+    attempt: null,
+    idempotencyKey: "before-attempt-1",
+  };
+  const first = await press(env.dispatchRequest(before));
+  expect(first.status).toBe(200);
+  await attempt(env, 1);
+  expect(await press(env.dispatchRequest(before))).toEqual(first);
+  expect(
+    await press(
+      env.dispatchRequest({ expectedEvidenceRevision, attempt: null }),
+    ),
+  ).toMatchObject({ status: 409, code: "stale-revision" });
+  for (const named of [{}, { attempt: 1 }])
+    expect(
+      await press(env.dispatchRequest({ expectedEvidenceRevision, ...named })),
+    ).toMatchObject({ status: 409, code: "exclusivity-held" });
+  expect((await env.feed.poll(null)).events).toEqual([]);
+});
+
+test("the offer transaction refuses an attempt the page did not show, also when the earlier read missed it", async () => {
+  await using env = await openDirectDispatch();
+  const expectedEvidenceRevision = await env.seedIssue(12);
+  const none = { expectedEvidenceRevision, attempt: null };
+  expect((await press(env.dispatchRequest(none))).status).toBe(200);
+  await attempt(env, 1, "failed");
+  expect(
+    (await retryPress(env, { expectedEvidenceRevision, attempt: 1 })).status,
+  ).toBe(200);
+  // The route reads the newest attempt before its network reads; the
+  // transaction that records the offer must see it by itself.
+  Object.assign(env.hub.hub, { attemptUnseen: () => false });
+  expect(await press(env.dispatchRequest(none))).toMatchObject({
+    status: 409,
+    code: "stale-revision",
+  });
+  expect((await env.feed.poll(null)).events).toEqual([]);
+  expect(shown(env).remaining).toBe(1);
+});
