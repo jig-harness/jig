@@ -87,7 +87,7 @@ test("a host stop gives a launched Linear pickup back for automatic start", asyn
     expect(world.issue.state.name).toBe("In Progress");
     expect(world.issue.assignee).toEqual(VIEWER_A);
     const source = world.intake.issues;
-    const target = source && dispatchTarget(WORK_ID, source);
+    const target = source && dispatchTarget(WORK_ID, source, world.storage);
     if (!target) throw new Error("The Linear issue cannot be dispatched");
     expect(world.storage.offerObstacle(target.issue.work)).toEqual({
       ok: false,

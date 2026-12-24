@@ -238,6 +238,8 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly webhookRefusals?: boolean;
   readonly reviewerHealth?: boolean;
   readonly mergeWaitReason?: boolean;
+  /** Asks for the failed checks and unread facts a merge control names. */
+  readonly mergeBlockers?: boolean;
   readonly askMergeAgain?: boolean;
   /** Asks for the names that a press brings back, so that it acts on what was
    * shown. */
@@ -280,6 +282,7 @@ export type HubHandlers = Partial<
 /** Capacities for authenticated execution lanes, and the busy retry delay. */
 export interface HubLanes {
   readonly normal?: number;
+  readonly feed?: number;
   readonly viewer?: number;
   readonly renew?: number;
   readonly ack?: number;

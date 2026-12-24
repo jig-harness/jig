@@ -5,6 +5,10 @@ import type {
   Queries,
 } from "../../packages/hub/src/storage/connection.ts";
 import type { directoryOperations } from "../../packages/hub/src/storage/directory.ts";
+import {
+  recordSpend,
+  reserveSpend,
+} from "../../packages/hub/src/storage/launch-spend.ts";
 import { accepted, grant, unchanged } from "./hub-storage-fixture.ts";
 
 /** One open connection to a store, on any engine. */
@@ -177,5 +181,77 @@ export const contractCases: Readonly<Record<string, Case>> = {
         next_due: null,
       },
     ]);
+  },
+
+  async "the day of a capped account counts the launches that may have cost something"(
+    engine,
+  ) {
+    using store = await engine.open();
+    const day = 86_400_000;
+    const nowMs = 10.5 * day;
+    const price = { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 };
+    const prices = new Map([["model", price]]);
+    const target = {
+      workflow: "pickup",
+      model: "model",
+      route: { runner: "sample", account: "Cedar" },
+      workspaceDigest: "digest",
+      bindingAuthorityGeneration: 1,
+    } as const;
+    const fence = { terminalExitObservedAtMs: nowMs, kind: "runtime-fence" };
+    const launches = [
+      ["running", {}],
+      ["settled", { appliedProof: { exitedAtMs: nowMs } }],
+      ["confirmed-absent", { absenceEvidence: fence }],
+      // These cost nothing, or nothing today.
+      ["confirmed-absent", { absenceEvidence: { ...fence, kind: "burn" } }],
+      [
+        "operator-resolved",
+        { operatorDecision: { decision: "absent", resolvedAtMs: nowMs } },
+      ],
+      ["settled", { appliedProof: { exitedAtMs: 9 * day } }],
+    ] as const;
+    store.mutate("work", [], (tx) => {
+      for (const [at, [status, evidence]] of launches.entries()) {
+        const id = String(at).padStart(32, "0");
+        order(tx, id);
+        tx.run(
+          sql`INSERT INTO attempt VALUES ('work',${id},1,'host','boot',1,${id},1,NULL,NULL,NULL,1)`,
+        );
+        tx.run(
+          sql`INSERT INTO effect VALUES ('work',${id},${id},1,${id},'launch',${JSON.stringify(target)},'digest',1,${status},${JSON.stringify(evidence)},${day})`,
+        );
+      }
+      return accepted;
+    });
+    const caps = (dailyMicros: number) =>
+      new Map([
+        ["Cedar", { dailyMicros, perRunMicros: 10, timeZone: "UTC", prices }],
+      ]);
+    const ask = (daily: number) => {
+      let refused: ReturnType<typeof reserveSpend>;
+      store.mutate("work", [], (tx) => {
+        const launch = { reservationId: "new", workId: "new", attempt: 1 };
+        refused = reserveSpend(tx, caps(daily), { ...launch, target, nowMs });
+        return unchanged;
+      });
+      return refused?.retryMs;
+    };
+    // Three runs at their ceiling, and one more.
+    expect([ask(39), ask(40)]).toEqual([600_000, undefined]);
+    store.mutate("work", [], (tx) => {
+      const usage = { provider: "sample", model: "model", startedAtMs: 1 };
+      recordSpend(tx, caps(40), {
+        workId: "1".padStart(32, "0"),
+        attempt: 1,
+        runEvidence: { runId: "run", coverage: "complete" },
+        usage: {
+          tokenBreakdown: [{ ...usage, inputTokens: 4e6, outputTokens: 0 }],
+        },
+      });
+      return accepted;
+    });
+    // The one that ended cost 4 and not 10.
+    expect([ask(33), ask(34)]).toEqual([600_000, undefined]);
   },
 };

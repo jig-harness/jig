@@ -1,8 +1,14 @@
+import {
+  fleetScopeOn,
+  hostsOn,
+  repositoriesWith,
+} from "../../core/viewer/access.ts";
 import { HubStorageError } from "../../storage/connection.ts";
 // Scope: one row of work as a viewer reads it, the same one in a list, a detail,
 // a snapshot and the feed. It shows a fact only when its source stated it, and
 // an attempt's host and the items it is linked to only to whoever may see them.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import type { ViewerCapability } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type {
   LinkedItems,
@@ -20,6 +26,7 @@ import {
   isPublished,
   pausedLaneOf,
   pausedLaneText,
+  placeText,
   repairText,
   settledText,
   stateOf,
@@ -253,11 +260,12 @@ function rowReason(
   lastSentence: string,
   epicWork: readonly string[],
 ) {
+  const place = placeText(work);
   const decision = work.repair?.decision;
   const timedOut =
     decision?.kind === "person" && decision.reason === "wait-expired";
   const unanswered = unansweredText(work);
-  if (unanswered && !timedOut) return unanswered;
+  if (unanswered && !timedOut) return [unanswered, ...place].join(" ");
   const repair = repairText(work);
   const context = [
     ...pausedLaneText(work),
@@ -276,10 +284,13 @@ function rowReason(
     const read = failed.length ? failed : [unanswered];
     return fitted(
       [...repair, ...read, ...context, lastSentence].filter(Boolean),
-      "",
+      place.join(" "),
     );
   }
-  return fitted(context, [...failed, lastSentence].filter(Boolean).join(" "));
+  return fitted(
+    context,
+    [...failed, ...place, lastSentence].filter(Boolean).join(" "),
+  );
 }
 
 /** A completion claim also reveals something about every child repository. */
@@ -453,12 +464,21 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       .map(({ repositoryId, repoId }) => [repositoryId, repoId]),
   );
 
-  const allowed = (access: ViewerAccess, among?: readonly string[]) =>
-    repositories.filter(
+  /** The bound repositories that this capability, or any of these, is given
+   * for. */
+  const given = (
+    access: ViewerAccess,
+    among: readonly string[] | undefined,
+    ...capabilities: readonly ViewerCapability[]
+  ) => {
+    const held = repositoriesWith(access, ...capabilities);
+    return repositories.filter(
       ({ repoId }) =>
-        access.repositories.includes(repoId) &&
-        (among?.includes(repoId) ?? true),
+        held.includes(repoId) && (among?.includes(repoId) ?? true),
     );
+  };
+  const allowed = (access: ViewerAccess, among?: readonly string[]) =>
+    given(access, among, "work.read");
   const visible = (access: ViewerAccess, among?: readonly string[]) =>
     allowed(access, among).map(({ repositoryId }) => repositoryId);
   const scope = (
@@ -467,10 +487,12 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
   ): WorkRepository[] =>
     repositoryScope(access ? allowed(access, among) : repositories);
 
-  const canSeeFleet = ({ fleetScope, visibleHostIds }: ViewerAccess) =>
-    fleetScope === undefined
-      ? visibleHostIds.length > 0
+  const canSeeFleet = (access: ViewerAccess, repoId: string) => {
+    const fleetScope = fleetScopeOn(access, repoId);
+    return fleetScope === undefined
+      ? hostsOn(access, repoId).length > 0
       : fleetScope !== "none";
+  };
 
   /** The row of work that the caller found within the viewer's repositories. */
   function rowOf(
@@ -483,7 +505,8 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     const { item, order, attempt } = work;
     const repoId = nameOf(item);
     if (!repoId) return undefined;
-    const { visibleHostIds } = access;
+    const readable = repositoriesWith(access, "work.read");
+    const visibleHostIds = hostsOn(access, repoId);
     const hostVisible =
       attempt !== undefined && visibleHostIds.includes(attempt.hostId);
     const blockerKinds = [
@@ -493,13 +516,13 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         : []),
       ...blockersOf(work, nowMs),
     ];
-    const epicWork = epicWorkText(item, trackerNames, access.repositories);
+    const epicWork = epicWorkText(item, trackerNames, readable);
     const reason = rowReason(
       work,
       nowMs,
       visibleHostIds,
       hostVisible,
-      canSeeFleet(access),
+      canSeeFleet(access, repoId),
       lastSentence,
       epicWork,
     );
@@ -510,12 +533,19 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       workId: work.workId,
       repoId,
       ...facts(item),
-      ...parentFacts(item, repoId, trackerNames, access.repositories),
+      ...parentFacts(item, repoId, trackerNames, readable),
       ...(work.pullJudgment
         ? { ciStatus: work.pullJudgment.checks ?? "unknown" }
         : {}),
       ...linkTo(work.workId, repoId),
-      ...linkFacts(item, linked, nameOf, visibleHostIds),
+      ...linkFacts(
+        item,
+        linked,
+        nameOf,
+        (peerRepoId, hostId) =>
+          visibleHostIds.includes(hostId) &&
+          hostsOn(access, peerRepoId).includes(hostId),
+      ),
       ...timesOf(work, linked, repoId, visibleHostIds, nowMs),
       ...runFactsOf(work, repoId, hostVisible),
       ...mergeRow(work, repoId, nowMs),
@@ -539,7 +569,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     };
   }
 
-  return { names, nameOf, visible, scope, rowOf };
+  return { names, nameOf, given, visible, scope, rowOf };
 }
 
 /** A row as it was copied. The server checks the whole reply once more. */

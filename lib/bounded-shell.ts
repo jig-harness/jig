@@ -101,7 +101,8 @@ export async function drain(
  * `cwd`, killed with its descendants
  * once `timeoutSec` passes, and its output read until a short grace after it
  * ends: a descendant that detached itself is outside the tree and can still
- * hold the pipes. With `echo`, its output is shown as it runs.
+ * hold the pipes. With `echo`, its output is shown as it runs. `env`
+ * replaces the inherited environment.
  */
 export async function runShell(
   command: string | string[],
@@ -109,7 +110,13 @@ export async function runShell(
     cwd,
     timeoutSec: seconds = timeoutSec(),
     echo = false,
-  }: { cwd: string; timeoutSec?: number; echo?: boolean },
+    env,
+  }: {
+    cwd: string;
+    timeoutSec?: number;
+    echo?: boolean;
+    env?: Record<string, string | undefined> | undefined;
+  },
 ): Promise<ShellResult> {
   const argv =
     typeof command === "string"
@@ -117,6 +124,7 @@ export async function runShell(
       : command;
   const root = spawnRooted(argv, {
     cwd,
+    ...(env ? { env } : {}),
     stdout: "pipe",
     stderr: "pipe",
     timeoutSec: seconds,

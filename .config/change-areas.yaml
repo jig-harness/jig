@@ -1373,8 +1373,9 @@ areas:
     paths: ["website/**"]
     workspace: []
     # The site reads the files `site-sources` lists, imports the shared
-    # library, and builds with the toolchain.
-    impliedBy: [site-sources, plugin-manifests, shared-lib, plugin-shared, toolchain]
+    # library, builds with the toolchain, and serves the hub's dashboard on
+    # sample data, which it builds from the app and the protocol.
+    impliedBy: [site-sources, plugin-manifests, shared-lib, plugin-shared, toolchain, package-app, package-protocol]
     deployTier: none
     validation:
       profile: area
@@ -1390,6 +1391,28 @@ areas:
           The website steps in gates.yml and the deploy in website.yml install
           with --frozen-lockfile in website/, with the same limit as the root
           lockfile's entry.
+      - outputs:
+          - "website/public/dashboard/desktop-dark.webp"
+          - "website/public/dashboard/desktop-light.webp"
+          - "website/public/dashboard/phone-dark.webp"
+          - "website/public/dashboard/phone-light.webp"
+          - "website/public/dashboard/stills.json"
+        source:
+          # Bun probes this local path before resolving Astro's package preset.
+          - "website/{tsconfig.json,astro/tsconfigs/strict}"
+          - "website/public/dashboard/*"
+          - "website/scripts/dashboard-stills.ts"
+          - "website/scripts/stills.ts"
+          - "website/src/demo/team.ts"
+        command: "bun website/scripts/dashboard-stills.ts"
+        check: "bun website/scripts/stills.ts"
+        parallel: true
+        notes: >-
+          The pictures that stand where the live dashboard of /dashboard/
+          loads, taken from that demo. The check holds the pictures to their
+          record and to the sample team. Take them again on a machine with
+          Chromium and cwebp when the sample team or the dashboard's look
+          changes.
 
   site-sources:
     title: "What the website reads from the rest of the repository"
@@ -1398,7 +1421,8 @@ areas:
     # website/src/lib/data/index.ts), the audit criteria and profiles the build
     # renders the module pages with, and the code-stats skill's script with
     # the configuration it reads, which the build runs for the code
-    # statistics page. A document's
+    # statistics page, and the package builder the live demo of the hub's
+    # dashboard is built with. A document's
     # link to any other file is checked by the gate set's link check, not by
     # the site's build. website/scripts/site-inputs.test.ts fails when the site's
     # build imports, or its content collection or a read takes in, a
@@ -1427,6 +1451,8 @@ areas:
       - "plugin/skills/audit/criteria/*.yaml"
       - "plugin/skills/audit/profiles.yaml"
       - "packages/harness/src/skills/code-stats/**"
+      # What builds the hub's dashboard for the live demo.
+      - "tools/packages/{boundaries,build-package,evidence,inputs}.ts"
       - ".config/jig.yaml"
       - "plugin/agents/*.md"
       - "tools/*/README.md"

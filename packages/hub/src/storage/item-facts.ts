@@ -55,6 +55,8 @@ export interface FoundItem extends Kept<FacetedRow, SourceItemView> {
 /** For each key that was asked about: what there is, or null for nothing. A
  * key that is missing was not asked about. */
 export interface ItemFacts {
+  /** The listed items whose facts are all here, by work ID. */
+  readonly prepared: Set<string>;
   /** By `sourceKey`. */
   readonly items: Map<string, FoundItem | null>;
   /** By `eventKey`. */
@@ -82,7 +84,7 @@ export const runKey = (workId: string, attempt: number) =>
 
 const FACTS = "item-facts";
 
-/** The facts of the items a pinned reader loads now. */
+/** The facts of the items a pinned reader has prepared. */
 export const itemFacts = (db: Queries): ItemFacts | undefined =>
   db.pinned?.get(FACTS) as ItemFacts | undefined;
 
@@ -92,6 +94,7 @@ export const lacks = (db: Queries, workId: string, row: keyof WorkRows) =>
   itemFacts(db)?.work.get(workId)?.[row] === false;
 
 export const noFacts = (): ItemFacts => ({
+  prepared: new Set(),
   items: new Map(),
   events: new Map(),
   edges: new Map(),
@@ -102,7 +105,7 @@ export const noFacts = (): ItemFacts => ({
   wishes: new Map(),
 });
 
-/** Keep these facts, in place of those of the items before them. */
+/** Keep these facts, in place of any others. */
 export const keepFacts = (db: Queries, facts: ItemFacts) =>
   db.pinned?.set(FACTS, facts);
 

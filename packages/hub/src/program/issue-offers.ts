@@ -4,7 +4,7 @@
 import type { AllowedProviders, TestPostgres } from "@jig/protocol/contract";
 import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
 import {
-  sameTargetRepository,
+  confirmsRepository,
   type TrackerBinding,
 } from "../core/source-bindings/mode-record.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
@@ -12,6 +12,9 @@ import {
   type GithubReader,
   type GithubRepository,
   issueTarget,
+  type LabelledRepositories,
+  type RouteRefusal,
+  routeIssue,
   type SourceRefresher,
   type SourceScope,
 } from "../intake/index.ts";
@@ -20,13 +23,55 @@ import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import {
   type ExclusiveTarget,
   type OfferTerms,
+  type SourceItemView,
   trackerPartition,
 } from "../storage/index.ts";
 import { canonicalJson } from "../storage/records.ts";
 
 export interface LinearTeamTarget {
   readonly teamId: string;
+  /** Where every issue of the team goes, or the first of `labelled`. */
   readonly repository: GithubRepository;
+  /** Set when the issue's labels choose among several repositories. */
+  readonly labelled?: {
+    readonly mapping: LabelledRepositories;
+    readonly repositories: readonly GithubRepository[];
+  };
+}
+
+/** Every repository that the team's issues can go to. */
+export const teamRepositories = ({
+  repository,
+  labelled,
+}: LinearTeamTarget): readonly GithubRepository[] =>
+  labelled?.repositories ?? [repository];
+
+/** What the store last read of an issue's labels. */
+type LabelView = Pick<SourceItemView, "labels" | "families">;
+
+/** The repository of one issue of the team by its last read labels, and why it
+ * is not offered there. */
+export function teamRoute(
+  { repository, labelled }: LinearTeamTarget,
+  item: LabelView | undefined,
+  confirmed?: ReadonlySet<string>,
+): { readonly repository: GithubRepository; readonly refusal?: RouteRefusal } {
+  if (!labelled) return { repository };
+  const { issueLabels } = item?.families ?? {};
+  // The item keeps its last known labels when a read could not see them all.
+  const isWhole = !!issueLabels && issueLabels.coverage !== "unknown";
+  const { repositoryId, refusal } = routeIssue(
+    labelled.mapping,
+    item && isWhole ? item.labels : null,
+    confirmed,
+  );
+  return {
+    repository:
+      labelled.repositories.find(
+        (known) => known.repositoryId === repositoryId,
+      ) ?? repository,
+    ...(refusal ? { refusal } : {}),
+  };
 }
 
 export interface LinearIssueSource {
@@ -150,13 +195,13 @@ export const trackerSubject = (
   trackerNamespace: teamId,
 });
 
-/** Whether a verified tracker binding pins the configured target repository by stable ID. */
+/** Whether a person confirmed the configured repository for the team, by stable ID. */
 export function trackerBindingMatchesRepository(
   binding: TrackerBinding | undefined,
   forgeId: string,
   repository: Pick<GithubRepository, "ownerId" | "repositoryId">,
 ): boolean {
-  return sameTargetRepository(binding?.targetRepository, {
+  return confirmsRepository(binding, {
     forgeId,
     ownerId: repository.ownerId,
     repoId: repository.repositoryId,

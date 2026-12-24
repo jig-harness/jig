@@ -184,8 +184,8 @@ const messages: Record<
     }),
   },
   "bind-source": {
-    takes: [1, 2],
-    message(values, [verb = "", target]) {
+    takes: [1, 3],
+    message(values, [verb = "", target, repository]) {
       if ((verb === "list") !== (target === undefined))
         throw new Refusal(
           "invalid-configuration",
@@ -198,9 +198,16 @@ const messages: Record<
           undefined,
           "to-registry, and no other command, needs --registry-token with a token that may write to the registry",
         );
+      if (repository !== undefined && verb !== "bind")
+        throw new Refusal(
+          "invalid-configuration",
+          undefined,
+          "bind, and no other command, takes a repository after the team",
+        );
       return {
         command: `bind-source-${verb}`,
         target,
+        ...(repository === undefined ? {} : { repository }),
         withoutOutsideCheck: values["without-outside-check"],
       };
     },

@@ -3,6 +3,7 @@
 // both. A fact whose repositories are not all known is shown to nobody.
 import { once } from "../item-facts.ts";
 import { sql } from "drizzle-orm/sql";
+import type { AccessPart } from "../../core/viewer/ports.ts";
 import {
   first,
   HubStorageError,
@@ -11,6 +12,7 @@ import {
   storedInteger,
 } from "../connection.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
+import { readViewer, sessionOpen } from "../viewers.ts";
 import { type Evidence, fields, storedBoundary } from "./model.ts";
 
 /** Sorted repository names. Empty means that they are not known. */
@@ -242,12 +244,24 @@ export interface MeasurementReader {
   readonly subject: string;
   readonly grantRevision: number;
   readonly repositories: readonly BoundRepository[];
+  /** What each source of the reader's access gives, once a group is one. Only
+   * the person's own part is in the stored grant. */
+  readonly parts?: readonly Pick<
+    AccessPart,
+    "repositories" | "capabilities" | "sessionHash"
+  >[];
 }
 
 /** What a current reader may see. */
 export interface Sight {
   /** The repositories as `owner/name`, for an answer to say what it covers. */
   readonly covers: readonly string[];
+  /** The names and partitions that a boundary must lie within to be visible,
+   * as `of` judges it. */
+  readonly visible: {
+    readonly names: readonly string[];
+    readonly partitions: readonly string[];
+  };
   /** Whether a fact shows only these, only others, or some of both. */
   of(boundary: Boundary): "visible" | "hidden" | "mixed" | "unknown";
   /** Whether a forge repository partition is bound and visible to this reader. */
@@ -255,6 +269,8 @@ export interface Sight {
 }
 
 const GRANTED = "repository:";
+const VIEWER = "viewer:";
+const PROVIDER_PERSON = `${VIEWER}oidc:`;
 const MAY_READ = "capability:work.read";
 export const TOTALS_CAPABILITIES = [
   "capability:work.read",
@@ -269,15 +285,64 @@ export const repositoryPartitions = (tx: Queries): readonly string[] =>
       .map(({ p }) => p),
   );
 
+/** The repositories that the stored grant gives, or undefined where it lacks
+ * every one of these capabilities. */
+function storedNames(
+  { scope_body }: { readonly scope_body: string },
+  capabilities: readonly string[],
+): ReadonlySet<string> | undefined {
+  const scope = fields(parseStoredJson(scope_body))?.scope;
+  const granted: readonly unknown[] = Array.isArray(scope) ? scope : [];
+  if (!capabilities.some((capability) => granted.includes(capability)))
+    return undefined;
+  return new Set(
+    granted.flatMap((name) =>
+      typeof name === "string" && name.startsWith(GRANTED)
+        ? [name.slice(GRANTED.length)]
+        : [],
+    ),
+  );
+}
+
+/** What each part of the reader's access gives now: the person's own as far as
+ * the stored grant still does, and a group's while its session is open. */
+function namesOfParts(
+  tx: Queries,
+  { subject, parts = [] }: MeasurementReader,
+  own: ReadonlySet<string> | undefined,
+  nowMs: number,
+  capabilities: readonly string[],
+): ReadonlySet<string> | undefined {
+  const principalId = subject.slice(VIEWER.length);
+  const giving = parts.filter((part) =>
+    part.capabilities.some((one) => capabilities.includes(`capability:${one}`)),
+  );
+  const sessions = new Set(giving.flatMap((part) => part.sessionHash ?? []));
+  const open = new Set(
+    [...sessions].filter((hash) => sessionOpen(tx, principalId, hash, nowMs)),
+  );
+  const live = giving.flatMap(({ sessionHash, repositories }) =>
+    sessionHash === undefined
+      ? own
+        ? [repositories.filter((name) => own.has(name))]
+        : []
+      : open.has(sessionHash)
+        ? [repositories]
+        : [],
+  );
+  return live.length ? new Set(live.flat()) : undefined;
+}
+
 /** The reader's repositories under the grant that both the directory and the
  * work partition hold now. Any other revision reads nothing, and neither does
  * a grant that lacks a required capability. */
 export function sightOf(
   tx: Queries,
-  { subject, grantRevision, repositories }: MeasurementReader,
+  reader: MeasurementReader,
   nowMs: number,
   capabilities: readonly string[] = [MAY_READ],
 ): Sight | ReturnType<typeof refuse<"grant-stale" | "outside-scope">> {
+  const { subject, grantRevision, repositories, parts } = reader;
   const rows = tx.all<{
     grant_rev: bigint;
     scope_digest: string;
@@ -297,13 +362,20 @@ export function sightOf(
     )
   )
     return refuse("grant-stale");
-  const scope = fields(parseStoredJson(one.scope_body))?.scope;
-  const granted = new Set(Array.isArray(scope) ? scope : []);
-  if (!capabilities.some((capability) => granted.has(capability)))
-    return refuse("outside-scope");
-  const seen = repositories.filter(({ repoId }) =>
-    granted.has(`${GRANTED}${repoId}`),
-  );
+  // Only the record of a person of the provider can outlast their own terms,
+  // while a group's session is open.
+  const terms = subject.startsWith(PROVIDER_PERSON)
+    ? readViewer(tx, subject.slice(VIEWER.length))
+    : undefined;
+  const own =
+    terms && terms.expiresAtMs <= nowMs
+      ? undefined
+      : storedNames(one, capabilities);
+  const granted = parts
+    ? namesOfParts(tx, reader, own, nowMs, capabilities)
+    : own;
+  if (!granted) return refuse("outside-scope");
+  const seen = repositories.filter(({ repoId }) => granted.has(repoId));
   const names = new Set(
     seen.flatMap(({ repositoryId, repoId }) => [
       repositoryId,
@@ -336,6 +408,10 @@ export function sightOf(
   }
   return {
     covers: seen.map(({ repoId }) => repoId),
+    visible: {
+      names: [...names],
+      partitions: [...partitions],
+    },
     of(boundary) {
       if (boundary.length === 0) return "unknown";
       const shown = boundary.filter((name) =>

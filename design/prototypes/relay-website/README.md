@@ -1,19 +1,27 @@
 # Jig website · Relay
 
-**Design for review.** Open [index.html](index.html) from a local checkout
+**Accepted design.** Open [index.html](index.html) from a local checkout
 in a browser. Keep this directory together. The example runs without a build
-or a server. Links marked ↗ open the public website or source online. The
-[website design](../../website.md) describes the delivery and publication
-decisions. A person still needs to accept the rendered design and copy.
+or a server. Links marked ↗ open the public website or source online.
 
-## One change
+The prototype is the standard for the site's look and motion. The
+[website design](../../website.md#the-accepted-design) decides everything else:
+the copy, the pages, their publication, and what a control may do. A page
+does not copy the prototype's controls, which replace text around a figure,
+scroll the page or lead away from it. The site has
+[its own rules](../../website.md#controls).
+
+## The prototype's example
+
+The example below belongs to this prototype. The site does not tell it: its
+[home page](../../website.md#the-home-page) explains the steps themselves.
 
 Choose **Follow one change**. A comma in a contact's name breaks a
 comma-separated values (CSV) export. Follow the broken row through a repair,
 then choose whether to merge the example. Those choices affect only the
 story. A new revision needs its own checks and review.
 
-| Home frame | Full line in the [station map](atlas.html) | What to inspect |
+| Frame of the example | Full line in the [station map](atlas.html) | What to inspect |
 |---|---|---|
 | Issue | Pick up | The written requirement and the queue before work starts |
 | Build | Build and Open | A new pull request and its first revision |
@@ -69,7 +77,7 @@ when that reader needs the exact field.
 | Surface | Handoff and authority |
 |---|---|
 | Opening and actions | [Home copy](index.html) and [step copy](home.js) are proposals. Verify against [the delivery contract](../../website.md#the-message-the-delivery-line) before changing any visitor document. |
-| Station map and timing | Derive stations, actors, handoffs and dispatcher connections from [FACTORY.md](../../../FACTORY.md) with the [existing parser](../../../website/src/lib/data/factory.ts). Keep the [recorded run](../../../website/src/data/walkthrough.yaml) separate from the teaching examples. |
+| Station map and timing | Derive stations, actors, handoffs and what a hub starts from [FACTORY.md](../../../FACTORY.md) with the [existing parser](../../../website/src/lib/data/factory.ts). Keep the teaching examples apart from any record of a real run. |
 | Decisions and recovery | Check the [drive](../../../plugin/skills/drive-pr/README.md) guide. A missing report cannot authorize a recovery. |
 | Configuration, routes and search | The route inventory uses Jig v0.426.0, commit `fdd6efb57dde3bd0f1f755975e23731c45428e95`. Regenerate from the target revision's [route mappings](../../../website/src/lib/routes.ts), catalogs and [configuration](../../../plugin/CONFIGURATION.md). |
 | Configuration guide and builder | The example field and builder use Jig v0.427.0, commit `760af669d64643a486cc4315aa521cc6b83f3087`. [Regenerate the snapshot](builder/README.md#regenerate-the-snapshot) and review the extra file rules and examples before changing the target. |
@@ -78,8 +86,9 @@ when that reader needs the exact field.
 
 The local pages are the editable design reference. Production should
 render the same station data and copy into static pages and their Markdown
-counterparts. Layer controls and motion over those readings. Confirm the
-[review results](../relay-website.scorecard.md) before accepting the design.
+counterparts. Layer controls and motion over those readings. The
+[review results](../relay-website.scorecard.md) name the checks left to the
+page work.
 
 ## Check the handoff
 

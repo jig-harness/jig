@@ -1,6 +1,6 @@
 // Scope: per-organization Linear settings inside publisher.json. One private
 // 0600 token file belongs to one organization, and each configured team maps to
-// one configured GitHub repository, with optional claim and settlement rules.
+// one configured GitHub repository or to several by label, with optional claim and settlement rules.
 import { sourceKindOf } from "@jig/protocol/source-kind";
 import { isAbsolute, resolve } from "node:path";
 import { SettingsProblem } from "./owner-files.ts";
@@ -13,8 +13,9 @@ export interface LinearClaimConfig {
 }
 
 export interface LinearTeamSettings {
-  /** Configured GitHub repository (`owner/name`) that draft PRs go to. */
-  readonly repository: string;
+  /** The configured GitHub repositories (`owner/name`) that draft PRs go to:
+   * one, or those the Hub chooses among by the issue's labels. */
+  readonly repositories: readonly string[];
   /** Optional idempotent claim action(s) before launching the agent. */
   readonly claim?: LinearClaimConfig;
   /** Target workflow state name or ID after merge (defaults to sole completed state). */
@@ -91,6 +92,29 @@ function claimOf(value: unknown): LinearClaimConfig | undefined {
   };
 }
 
+/** One repository, or `{ default?, byLabel }` as the Hub's own mapping has it.
+ * The Hub chooses by label, so a host only needs to know which ones it may. */
+function teamRepositories(
+  value: unknown,
+  configured: readonly string[],
+): readonly string[] {
+  const field = "linear.teams.repository";
+  const named = (name: unknown) =>
+    typeof name === "string" && configured.includes(name) ? name : fail(field);
+  if (typeof value === "string") return [named(value)];
+  const mapping = record(value, field);
+  exactKeys(mapping, ["default", "byLabel"], field);
+  const labels = Object.entries(record(mapping.byLabel, `${field}.byLabel`));
+  if (labels.length === 0 || labels.some(([label]) => !STATE_NAME.test(label)))
+    fail(`${field}.byLabel`);
+  return [
+    ...new Set([
+      ...(mapping.default === undefined ? [] : [named(mapping.default)]),
+      ...labels.map(([, name]) => named(name)),
+    ]),
+  ];
+}
+
 function teamOf(
   value: unknown,
   repositories: readonly string[],
@@ -98,8 +122,7 @@ function teamOf(
   const raw = record(value, "linear.teams");
   exactKeys(raw, ["repository", "claim", "settleState"], "linear.teams");
   const { repository, claim, settleState } = raw;
-  if (typeof repository !== "string" || !repositories.includes(repository))
-    fail("linear.teams.repository");
+  const targets = teamRepositories(repository, repositories);
   if (
     settleState !== undefined &&
     (typeof settleState !== "string" || !STATE_NAME.test(settleState.trim()))
@@ -107,7 +130,7 @@ function teamOf(
     fail("linear.teams.settleState");
   const parsedClaim = claimOf(claim);
   return {
-    repository,
+    repositories: targets,
     ...(parsedClaim ? { claim: parsedClaim } : {}),
     ...(settleState !== undefined
       ? { settleState: (settleState as string).trim() }

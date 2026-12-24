@@ -11,7 +11,7 @@ import type {
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { createRecoveredFeed } from "../adapters/viewer/recovered-feed.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
-import { readsFleet } from "../adapters/viewer/host-capacity.ts";
+import { readsFleet } from "../core/viewer/access.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
 import type { RepoIconStore } from "../intake/repo-icons.ts";
@@ -195,6 +195,7 @@ export function feedReads({
     ]);
     // Listen before the first read, so no decision falls between the two.
     const unsubscribe = hub.onDecision(wake);
+    const unsubscribeHosts = hub.onRepairHostChange(wake);
     const unsubscribeIcons = allowIcons ? repoIcons?.onChange(wake) : undefined;
     over.addEventListener("abort", wake, { once: true });
     try {
@@ -228,6 +229,7 @@ export function feedReads({
       if (!over.aborted || error !== over.reason || signal.aborted) throw error;
     } finally {
       unsubscribe();
+      unsubscribeHosts();
       unsubscribeIcons?.();
       over.removeEventListener("abort", wake);
     }

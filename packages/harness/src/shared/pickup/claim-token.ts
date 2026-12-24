@@ -51,9 +51,25 @@
  * by its own host's clock (the tracker's clock and a host's may differ, so the two
  * are never compared), standing down `unresolved`. The one listed first
  * keeps reading through the whole recovery deadline, which covers a marker
- * post's tracker write bound plus that half deadline, so it is still there
- * to reclaim when the later one yields, even when the tracker answered that
- * marker's post late.
+ * post's tracker write bound plus that half deadline. Past that deadline it
+ * goes on reading while every attempt it still waits on is listed after its
+ * own marker: each of those reads this one as earlier, so it ends by
+ * recording an outcome (`claimed` once it sees this one released, or
+ * `unresolved` when it yields or its own reads run out), however late its
+ * marker post and that record land. An attempt that crashed before recording
+ * ends that wait when this one's own marker lapses, `CLAIM_LAPSE_MS` after
+ * its post was sent: from then on the marker no longer refuses a new claim of
+ * the item, whose writes nobody can tell from this one's, so no recovery
+ * reclaims past it, nor so close to it that its `claimed` record could still
+ * be on its way then.
+ *
+ * A claim's own writes can outlast its marker too, when its host was
+ * suspended meanwhile. A person may have reset the item and a new claim taken
+ * it by then, so once the marker has lapsed, a marker listed after it that
+ * still holds starts the same recovery, which can end only `held` or
+ * `unresolved`. With no such marker the claim still records `claimed`, so the
+ * item it started keeps its worker.
+ *
  * An attempt's first recorded outcome is the one that counts.
  *
  * "Earliest" is the tracker's own order of an item's comments
@@ -117,9 +133,12 @@ const RECOVERY_DELAY_MS = 3_000;
  * reads the outcome records again before it calls its ownership unresolved:
  * long enough for an earlier attempt, which takes seconds, to record how it
  * ended, and enough reads to span `RECOVERY_DEADLINE_MS`, so a tied peer's
- * yield cannot land after they stop.
+ * yield cannot land after they stop. Reads awaiting attempts listed after
+ * this one's own marker go on past it, until that marker lapses.
  */
 export const RECOVERY_READS = RECOVERY_DEADLINE_MS / RECOVERY_DELAY_MS;
+/** One tracker write deadline, on every adapter: how long an outcome record can take to land. */
+const OUTCOME_WRITE_MS = 30_000;
 /**
  * How long, after its marker's post answered, the later-listed attempt of a
  * same-time tie keeps reading before it yields to the earlier-listed one.
@@ -148,9 +167,9 @@ export type MarkerReport =
     };
 
 /**
- * How a claim that met an earlier marker, or lost its own, after its write
+ * How a claim that met another's marker, or lost its own, after its write
  * settled who owns the item: `reclaimed`, this attempt (it is claimed);
- * `held`, an earlier attempt that recorded `claimed`; `unresolved`, nobody
+ * `held`, another attempt that recorded `claimed`; `unresolved`, nobody
  * the evidence names, left for a person.
  */
 export type Recovery = "reclaimed" | "held" | "unresolved";
@@ -213,6 +232,21 @@ function earlier(v: View, attempt: string): Marker[] | "missing" {
   return v.markers
     .slice(0, at)
     .filter((m) => m.createdAt >= since && !released(v, m.attempt));
+}
+
+/**
+ * The markers listed after `attempt`'s own that still hold or, with its own
+ * gone, those posted after it, by the time its marker carried when it was
+ * last seen. Whether one has lapsed in turn is not asked: its attempt may
+ * have recorded `claimed` first.
+ */
+function laterHolding(v: View, attempt: string, ownAt: number): Marker[] {
+  const at = v.markers.findIndex((m) => m.attempt === attempt);
+  return (
+    at < 0
+      ? v.markers.filter((m) => m.createdAt > ownAt)
+      : v.markers.slice(at + 1)
+  ).filter((m) => !released(v, m.attempt));
 }
 
 /**
@@ -295,6 +329,10 @@ export async function claimWithMarker(
     }
   };
 
+  // When this attempt's marker stops holding the item against a new claim, by
+  // this host's own clock: the tracker created it no earlier than the post
+  // was sent, so it still holds at every moment before this one.
+  const lapsesAt = clock.now() + CLAIM_LAPSE_MS;
   try {
     await tracker.postComment(
       key,
@@ -369,24 +407,30 @@ export async function claimWithMarker(
       marker: { posted: true, confirmed: false, reason: reasonOf(error) },
     };
   }
-  const now = earlier(after, attempt);
-  if (now !== "missing" && now.length === 0) {
-    await record("claimed");
-    return { ...result, marker: { posted: true, confirmed: true } };
-  }
   // The read before the write listed this attempt's own marker, or it refused.
   const ownAt = (first.markers.find((m) => m.attempt === attempt) as Marker)
     .createdAt;
-  // The earlier markers `after` lists, or, with its own gone, those that may precede it.
-  return recover(
-    (now === "missing" ? postedBefore(after, attempt, ownAt) : now).map(
-      (m) => m.attempt,
-    ),
-  );
+  const now = earlier(after, attempt);
+  // The earlier markers `after` lists or, with its own gone, those that may precede it.
+  const before = now === "missing" ? postedBefore(after, attempt, ownAt) : now;
+  // Past its lapse this attempt's marker no longer refused a new claim, so
+  // the markers after it are in question too. A release the first listing
+  // showed counts, though this one may lag.
+  const later =
+    clock.now() >= lapsesAt
+      ? laterHolding(after, attempt, ownAt).filter(
+          (m) => !released(first, m.attempt),
+        )
+      : [];
+  if (now !== "missing" && before.length === 0 && later.length === 0) {
+    await record("claimed");
+    return { ...result, marker: { posted: true, confirmed: true } };
+  }
+  return recover([...before, ...later].map((m) => m.attempt));
 
   /**
    * Settle who owns the item this attempt has written, from the outcome
-   * records of the earlier attempts it saw (`open`); never by writing the
+   * records of the other attempts it saw (`open`); never by writing the
    * item. The two listings already read (`first`, then `after`) count as
    * observations: the first of them that triggered recovery is evaluated
    * before another listing is requested.
@@ -399,10 +443,11 @@ export async function claimWithMarker(
     const outcomes = new Map<string, ClaimOutcome>();
     for (const v of [first, after]) remember(outcomes, v);
     const startedAt = clock.now();
-    const expired = () => clock.now() - startedAt >= RECOVERY_DEADLINE_MS;
-    // Read 0 is the listing the claim already holds: `after`.
-    for (let read = 0; read <= RECOVERY_READS; read++) {
-      const listing = read === 0 ? after : await nextListing(expired);
+    let window = recoveryWindow(startedAt, lapsesAt, false);
+    // Read 0 is the listing the claim already holds: `after`. The window in
+    // force ends the reads, by the clock (`nextListing`) and by their count.
+    for (let read = 0; read <= window.reads; read++) {
+      const listing = read === 0 ? after : await nextListing(window);
       if (typeof listing === "string") {
         failure = listing;
         break;
@@ -411,11 +456,12 @@ export async function claimWithMarker(
       last = { markers: listing.markers, outcomes: new Map(outcomes) };
       const settled = settle(last, attempt, ownAt, open);
       if (settled === "held") {
-        const reason = `another claim's marker on ${key} is earlier and that claim holds it; this one stands down`;
+        const reason = `another claim whose marker is on ${key} recorded that it holds the item; this one stands down`;
         await withdraw(reason, last);
         return { outcome: "stood_down", issue: key, reason, recovery: "held" };
       }
-      if (settled === "reclaimed") return reclaim(last, expired);
+      if (settled === "reclaimed") return reclaim(last, window);
+      window = recoveryWindow(startedAt, lapsesAt, settled === "await");
       if (settled === "yield" && clock.now() - postedAt >= YIELD_GRACE_MS)
         return standDownUnresolved(
           `${key} was assigned and started, but a claim listed before this one, whose marker carries the same time or later, recorded no outcome; this one stands down so that one can hold it, and a person must check it if it does not`,
@@ -450,32 +496,40 @@ export async function claimWithMarker(
    * deadline passed before or after the pause, or the read failed or ended
    * past it (such a listing settles nothing).
    */
-  async function nextListing(expired: () => boolean): Promise<View | string> {
-    const ranOut = `recovery ran past ${RECOVERY_DEADLINE_MS / 1000} seconds`;
-    if (expired()) return ranOut;
+  async function nextListing({
+    until,
+    ranOut,
+  }: RecoveryWindow): Promise<View | string> {
+    if (clock.now() >= until) return ranOut;
     await clock.sleep(RECOVERY_DELAY_MS);
-    if (expired()) return ranOut;
+    if (clock.now() >= until) return ranOut;
     try {
       const listing = await view(tracker, key);
-      return expired() ? ranOut : listing;
+      return clock.now() >= until ? ranOut : listing;
     } catch (error) {
       return reasonOf(error);
     }
   }
 
-  /** Every earlier attempt released: confirm the item is still the claim's, inside the deadline, then record it. */
+  /**
+   * Every earlier attempt released: confirm the item is still the claim's,
+   * inside the deadline and with time left to record it before this
+   * attempt's own marker lapses, then record it.
+   */
   async function reclaim(
     last: View,
-    expired: () => boolean,
+    { until, ranOut }: RecoveryWindow,
   ): Promise<TokenResult> {
     const changed =
       (await revalidate?.(result).catch(
         (error: unknown) =>
           `${key} could not be read again to confirm the claim: ${reasonOf(error)}`,
       )) ??
-      (expired()
-        ? `recovery ran past ${RECOVERY_DEADLINE_MS / 1000} seconds`
-        : null);
+      (clock.now() >= until
+        ? ranOut
+        : clock.now() >= lapsesAt - OUTCOME_WRITE_MS
+          ? "this claim's own marker could lapse before its outcome is recorded"
+          : null);
     if (changed)
       return standDownUnresolved(
         `${key} changed while the claim settled, so it is not started here: ${changed}`,
@@ -490,6 +544,37 @@ export async function claimWithMarker(
   }
 }
 
+/** How long one recovery may still read, and what it says when it ran out. */
+interface RecoveryWindow {
+  until: number;
+  reads: number;
+  ranOut: string;
+}
+
+/**
+ * The window in force: the recovery deadline or, while every attempt still
+ * open is listed after this one's own marker (`awaitsLater`), until its
+ * outcome record lands. Either ends when this attempt's own marker lapses.
+ */
+function recoveryWindow(
+  startedAt: number,
+  lapsesAt: number,
+  awaitsLater: boolean,
+): RecoveryWindow {
+  const deadline = startedAt + RECOVERY_DEADLINE_MS;
+  return awaitsLater || lapsesAt < deadline
+    ? {
+        until: lapsesAt,
+        reads: CLAIM_LAPSE_MS / RECOVERY_DELAY_MS,
+        ranOut: "recovery ran until this claim's own marker lapsed",
+      }
+    : {
+        until: deadline,
+        reads: RECOVERY_READS,
+        ranOut: `recovery ran past ${RECOVERY_DEADLINE_MS / 1000} seconds`,
+      };
+}
+
 /** Keep the first outcome each attempt is seen to record. */
 function remember(outcomes: Map<string, ClaimOutcome>, v: View): void {
   for (const [a, o] of v.outcomes) if (!outcomes.has(a)) outcomes.set(a, o);
@@ -501,14 +586,16 @@ function remember(outcomes: Map<string, ClaimOutcome>, v: View): void {
  * claim (`held`), none is left while this attempt's own marker lists
  * (`reclaimed`), or the question stays open. It stays open as `yield` when
  * an attempt still in `open` is listed before this one's own marker with a
- * time no earlier than it, so that attempt may be waiting on this one.
+ * time no earlier than it, so that attempt may be waiting on this one; as
+ * `await` when every attempt still in `open` is listed after it, so each
+ * reads this one as earlier and ends by recording an outcome.
  */
 function settle(
   v: View,
   attempt: string,
   ownAt: number,
   open: Set<string>,
-): "held" | "reclaimed" | "yield" | "open" {
+): "held" | "reclaimed" | "yield" | "await" | "open" {
   const listed = earlier(v, attempt);
   const lostOwn = listed === "missing";
   for (const m of lostOwn ? postedBefore(v, attempt, ownAt) : listed)
@@ -519,10 +606,11 @@ function settle(
   if (open.size === 0) return "reclaimed";
   const own = v.markers.findIndex((m) => m.attempt === attempt);
   const at = (v.markers[own] as Marker).createdAt;
-  const tied = v.markers
-    .slice(0, own)
-    .some((m) => open.has(m.attempt) && m.createdAt >= at);
-  return tied ? "yield" : "open";
+  const before = v.markers.slice(0, own);
+  if (before.some((m) => open.has(m.attempt) && m.createdAt >= at))
+    return "yield";
+  const later = new Set(v.markers.slice(own + 1).map((m) => m.attempt));
+  return [...open].every((a) => later.has(a)) ? "await" : "open";
 }
 
 /** Run a tracker claim with the repository's marker and verify the resulting ownership. */

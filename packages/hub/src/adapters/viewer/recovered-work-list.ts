@@ -1,6 +1,8 @@
 // Scope: `work.list` over the recovered storage. The viewer's repositories are
 // settled before anything is read, so a hidden item is in no page and no count.
 // A cursor serves only the viewer, the grant and the query it was made for.
+import { measurementReader } from "./measurement-reader.ts";
+import { wholeFleetAccess } from "../../core/viewer/access.ts";
 import { createHash } from "node:crypto";
 import type {
   ViewerRowUpdate,
@@ -14,7 +16,6 @@ import {
   type ViewerResult,
 } from "../../core/viewer/ports.ts";
 import type { RecoveredHubStorage, WorkItems } from "../../storage/index.ts";
-import { viewerSubject } from "../../storage/viewers.ts";
 import { scanWork } from "../../storage/viewer-read.ts";
 import { sourceItemOf } from "../../storage/work-id.ts";
 import type { WorkCandidate, WorkItem } from "../../storage/work-items.ts";
@@ -35,7 +36,6 @@ import {
   type WorkOrderTerm,
   sortKey,
 } from "./work-query.ts";
-import { readsFleet } from "./host-capacity.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 
 type Query = WorkListRequest["payload"];
@@ -214,14 +214,11 @@ export function createRecoveredWorkList({
   ): ViewerResult<EndedWork> {
     if (!readEnded)
       return refuse("invalid-request", "This Hub reads no machine's day.");
-    if (!readsFleet(access) || access.fleetScope !== "all")
+    const fleet = wholeFleetAccess(access);
+    if (!fleet)
       return refuse("outside-scope", "This grant shows no machine's day.");
     const read = readEnded(
-      {
-        subject: viewerSubject(access.principalId),
-        grantRevision: access.grantRevision,
-        repositories: measuredRepositories,
-      },
+      measurementReader(fleet, measuredRepositories),
       endedOn.hostId,
       endedOn.outcome,
     );

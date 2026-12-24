@@ -144,6 +144,10 @@ const PAGE = 50;
 /** Rows one snapshot may have. The Hub refuses more, and never cuts a list. */
 const MAX_ROWS = 10_000;
 
+const HEALTH = ["health.read", "fleet.read"] as const;
+const idsOf = (repositories: readonly BoundRepository[]) =>
+  repositories.map(({ repositoryId }) => repositoryId);
+
 type ReadInbox = (
   access: ViewerAccess,
   query: Query,
@@ -160,7 +164,7 @@ export function createRecoveredFeed({
   repoIcons,
   pickupLabels = [],
 }: RecoveredFeedOptions) {
-  const { visible, scope, rowOf } = workRows({ storage, repositories });
+  const { given, visible, scope, rowOf } = workRows({ storage, repositories });
   const inboxSource = createInboxItems({ storage, repositories });
   const cursors = viewerCursors(cursorKey);
   const held = heldFeedBatches(now, (serial, access) =>
@@ -250,9 +254,7 @@ export function createRecoveredFeed({
         accountHealth(
           storage,
           access,
-          repositories.filter(({ repoId }) =>
-            access.repositories.includes(repoId),
-          ),
+          given(access, undefined, "work.read", ...HEALTH),
           views.includes("health"),
           now(),
         ),
@@ -261,7 +263,15 @@ export function createRecoveredFeed({
     if (!canSeeHealth(access, views)) {
       const source =
         watchesInbox(views) && access.capabilities.includes("health.read")
-          ? sourceHealth?.(within(access, query))
+          ? sourceHealth?.(
+              idsOf(
+                given(
+                  access,
+                  query.repoId === null ? undefined : [query.repoId],
+                  "health.read",
+                ),
+              ),
+            )
           : undefined;
       return {
         ...summary,
@@ -271,10 +281,11 @@ export function createRecoveredFeed({
         ),
       };
     }
-    const repositoryIds = visible(access);
-    const sourceBudgetWaits = budgetHealth?.(repositoryIds);
+    const sourceBudgetWaits = budgetHealth?.(
+      idsOf(given(access, undefined, ...HEALTH)),
+    );
     const source = access.capabilities.includes("health.read")
-      ? sourceHealth?.(repositoryIds)
+      ? sourceHealth?.(idsOf(given(access, undefined, "health.read")))
       : undefined;
     return {
       ...summary,

@@ -16,6 +16,8 @@ type Code =
   | "registry-unavailable"
   | "backup-exists"
   | "hub-busy"
+  | "hub-not-stopped"
+  | "database-in-use"
   | "hub-unreachable"
   | "insecure-secret-file";
 
@@ -23,7 +25,7 @@ const restoreHint =
   "this database came from a backup or cannot be told from one. Stop the Hub, then run: main.js restore <configuration>";
 
 const unsafeHint =
-  "this database and the recovery log disagree, or the log is damaged. Stop the Hub, put a backup of this Hub at databasePath, then run: main.js restore <configuration>";
+  "this database and the recovery log disagree, or the log is damaged. Stop the Hub, put back a backup of this Hub's database, then run: main.js restore <configuration>";
 
 const busyHint = "the Hub is busy writing; try again";
 
@@ -114,15 +116,30 @@ export class Refusal extends Error {
   }
 }
 
+function refused(code: Code, cause: unknown): Refusal {
+  if (cause instanceof Refusal) return cause;
+  return new Refusal(
+    cause instanceof ForeignInstance ? "foreign-database" : code,
+    cause,
+  );
+}
+
 export function checked<T>(code: Code, action: () => T): T {
   try {
     return action();
   } catch (cause) {
-    if (cause instanceof Refusal) throw cause;
-    throw new Refusal(
-      cause instanceof ForeignInstance ? "foreign-database" : code,
-      cause,
-    );
+    throw refused(code, cause);
+  }
+}
+
+export async function checkedAsync<T>(
+  code: Code,
+  action: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await action();
+  } catch (cause) {
+    throw refused(code, cause);
   }
 }
 

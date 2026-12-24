@@ -323,6 +323,35 @@ test.skipIf(!address)(
   60_000,
 );
 
+/** What makes each trigger, view, index and check anew from the server's own
+ * print of it, which is how `pg_dump` writes them down. */
+const PRINTED = `
+  SELECT format('DROP TRIGGER %I ON %s; %s',tgname,tgrelid::regclass,pg_get_triggerdef(oid)) AS text
+    FROM pg_trigger WHERE NOT tgisinternal
+  UNION ALL SELECT format('ALTER TABLE %s DROP CONSTRAINT %I, ADD CONSTRAINT %I %s',
+      conrelid::regclass,conname,conname,pg_get_constraintdef(oid))
+    FROM pg_constraint WHERE contype='c' AND connamespace='public'::regnamespace
+  UNION ALL SELECT format('DROP VIEW %s; CREATE VIEW %s AS %s',oid::regclass,oid::regclass,pg_get_viewdef(oid))
+    FROM pg_class WHERE relkind='v' AND relnamespace='public'::regnamespace
+  UNION ALL SELECT format('DROP INDEX %s; %s',indexrelid::regclass,pg_get_indexdef(indexrelid))
+    FROM pg_index JOIN pg_class c ON c.oid=indexrelid
+    WHERE c.relnamespace='public'::regnamespace
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid=indexrelid)`;
+
+test.skipIf(!address)(
+  "a database put back from a dump is still the Hub's",
+  async () => {
+    await using database = await storage();
+    const sql = database.owner;
+    await migratePostgresHub(sql);
+    const printed: { text: string }[] = await sql.unsafe(PRINTED);
+    expect(printed.length).toBeGreaterThan(0);
+    for (const { text } of printed) await sql.unsafe(text).simple();
+    await requirePostgresHub(sql);
+  },
+  60_000,
+);
+
 test.skipIf(!address)(
   "an upgrade that is interrupted leaves the earlier version, and one that ends keeps its rows",
   async () => {

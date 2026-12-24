@@ -840,8 +840,18 @@ at v1.10 while preserving
 untouched; new hub SQLite tables registered in
 `plugin/shared/records/registry-hub.ts`) and
 [ADR-0028](../docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md) (no
-`$JIG_HOME/person.yaml` or personal routines synced to the hub). What it will
-build, one pull request per wave:
+`$JIG_HOME/person.yaml` or personal routines synced to the hub).
+
+**First delivery: company sign-in through OIDC, Okta first.** On the hosted
+Hub, steps O3 to O7 of
+[the first delivery](hub-enterprise-auth.md#the-first-delivery-one-company-one-oidc-provider-okta-first)
+come before the waves: the sign-in routes, groups to grants, the front's
+sign-in button, a two-person proof, and a live test tenant. It runs beside
+the PostgreSQL work, reached only over the private network at first
+([ADR-0016 v1.21](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-24--company-sign-in-through-oidc-comes-first-on-the-private-network-v121)).
+Teams follow it.
+
+What it will build after that, one pull request per wave:
 
 - **Wave 1 — Host-owner-scoped `/feed` visibility and grant revisions:** add
   `owner_viewer`, `owner_eligible`, and `enrollment_mode` on `hub_enrollments`,
@@ -1078,33 +1088,27 @@ how it works and what is left. Done when:
 - the adoption page shows an audit sheet of Jig's own audit, with a direct
   link from the home page.
 
-### 52. Present Jig through its delivery line, told in three layers
+### 52. Present Jig from issue to merge, in your session and with a hub
 
 A reader should learn in one screen what Jig does for a team and who
-merges. [The website design](website.md#the-message-the-delivery-line)
-sets the message: the delivery line comes first; what runs by itself, what a team
-gets and what it is built from order the site. The home page tells one
-work-item loop, with a direct path to the audit for a team adopting one
-module at a time. The [epic](https://github.com/jig-harness/jig/issues/1019)
-holds this work.
+merges. The site tells how a team runs it: in your session, where a person
+starts an agent and no server runs, and with a hub, a server the team runs
+that hands out the work. [The website design](website.md#the-message-the-delivery-line)
+holds the contract: the message, the [site map](website.md#the-site-map), the
+rules every page follows and the [build order](website.md#the-new-site-item-52).
+The [epic](https://github.com/jig-harness/jig/issues/1019) holds the work.
 
-Review the [Relay website handoff](prototypes/relay-website/README.md)
-and [scorecard](prototypes/relay-website.scorecard.md). Obtain a person's
-acceptance of the rendered design and the opening, step and capacity copy
-on [#1066](https://github.com/jig-harness/jig/issues/1066). Wait for an
-explicit start for [#1067](https://github.com/jig-harness/jig/issues/1067).
-That work changes README.md, FACTORY.md, FEATURES.md and the site together,
-including their parsers and tests. The design names what moves down a level and the
-Protocol's page routes; its generation and rendering belong to the
-[Protocol design issue](https://github.com/jig-harness/jig/issues/1016).
-The unrelated [website sync-record fix](https://github.com/jig-harness/jig/issues/989)
-remains separate.
+- **Published together:** home, the menu and Docs
+  ([#1067](https://github.com/jig-harness/jig/issues/1067)), How it works with
+  Architecture ([#4953](https://github.com/jig-harness/jig/issues/4953)), the
+  Dashboard page with its demo
+  ([#4954](https://github.com/jig-harness/jig/issues/4954)), and Adopt and the
+  reference pages in the same look.
+- **Later:** Models and learning, Security, and Why Jig.
 
-Done when the accepted design is built, every capability is placed in one
-layer and marked shipped or planned, the home page tells one loop from
-work item to merge-ready pull request with a person merging, the audit is
-one step away, and the site and parser gates pass. Unattended-operation
-claims stay in On the roadmap until the hosted hub's live checks are recorded.
+A maintainer sees the whole site on a preview and confirms it by merging.
+
+Done when all these pages are live.
 
 ### 38. One look for Jig's pages
 

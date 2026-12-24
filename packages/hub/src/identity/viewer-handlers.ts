@@ -1,5 +1,6 @@
 // Scope: the operations a viewer's own session serves: hello, its tokens, and
 // the browser session itself (OP-VIEW-01, OP-ID-13 and OP-EXT-10).
+import { repositoriesWith, wholeFleetAccess } from "../core/viewer/access.ts";
 import { cli } from "@jig/protocol/bindings/cli";
 import type { ViewerHelloRequest } from "@jig/protocol/contract";
 import { viewerDecisionFailure } from "../adapters/viewer/recovered-directory.ts";
@@ -80,8 +81,11 @@ export function viewerHandlers(
       serverTimeMs: now(),
       ...(csrfToken ? { csrfToken } : {}),
       ...workAccounts(access, request.workIdentity),
-      ...(request.activeWork && access.audience === "browser"
-        ? { repositories: access.repositories }
+      // The repositories this viewer may see, for a page that shows its
+      // active work or a command line that asks where it can start work.
+      ...(request.activeWork &&
+      (access.audience === "browser" || access.audience === "cli")
+        ? { repositories: repositoriesWith(access, "work.read") }
         : {}),
       ...(githubPickupLabel &&
       access.audience === "browser" &&
@@ -90,9 +94,7 @@ export function viewerHandlers(
         ? { githubPickupLabel }
         : {}),
       // Only a reader of the whole fleet's day may ask for its items.
-      ...(access.fleetScope === "all" &&
-      (access.capabilities.includes("health.read") ||
-        access.capabilities.includes("fleet.read"))
+      ...(wholeFleetAccess(access)
         ? { workFilters: ["endedOn" as const] }
         : {}),
     });

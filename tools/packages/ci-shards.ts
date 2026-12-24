@@ -38,8 +38,11 @@ import {
   PACKAGE_SHARDS,
   type PackageShard,
   type PhaseKind,
+  SHARDS_FOR_UNNAMED,
   type ShardPhase,
+  shardOfUnnamed,
 } from "./ci-shards-manifest.ts";
+import { showPostgresServers } from "./hub-postgres-logs.ts";
 import { requiredRetryCases } from "./hub-retry-cases.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import {
@@ -860,8 +863,13 @@ export async function runShard(
     console.error("JIG_HUB_POSTGRES_TEST_URL is empty or unset");
     return 1;
   }
-  const discovered =
-    shard.name === "program" ? discoverPostgresPackageTests(root) : [];
+  const named = new Set(shardTestFiles(PACKAGE_SHARDS));
+  const discovered = SHARDS_FOR_UNNAMED.has(shard.name)
+    ? discoverPostgresPackageTests(
+        root,
+        (file) => !named.has(file) && shardOfUnnamed(file) === shard.name,
+      )
+    : [];
   const planned = withDiscoveredPackageTests(PACKAGE_SHARDS, discovered);
   const allPhases =
     planned.find((candidate) => candidate.name === shardName)?.phases ??
@@ -880,7 +888,7 @@ export async function runShard(
     return 1;
   }
   await prepareProtocol();
-  return await runHalves(root, shardName, halves, env, timeoutSeconds);
+  return runHalves(root, shardName, halves, env, timeoutSeconds);
 }
 
 async function runHalves(
@@ -946,7 +954,13 @@ async function main(argv: readonly string[]): Promise<number> {
   const root = resolve(import.meta.dir, "../..");
   const [flag, arg, opt, optVal] = argv;
   if (flag === "--check") return checkPackageShards(root, "ci-shards");
-  if (flag === "--run" && arg) return await runCli(root, arg, opt, optVal);
+  if (flag === "--run" && arg) {
+    const code = await runCli(root, arg, opt, optVal);
+    // Here, not in `runShard`: only the workflow's own command has the servers.
+    if (code === 1 && process.env.GITHUB_ACTIONS)
+      await showPostgresServers(root);
+    return code;
+  }
   console.error(
     "usage: bun tools/packages/ci-shards.ts (--check | --run <shard> [--phase <walkthrough|retry|checkpoint>])",
   );

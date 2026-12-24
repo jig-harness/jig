@@ -3,6 +3,7 @@
 // follow-ups handed to a person, merge-ready pull requests, then remaining
 // exhausted work. Every item stays strictly within the viewer's repositories
 // and visible hosts.
+import { fleetScopeOn, hostsOn } from "../../core/viewer/access.ts";
 import { createHash } from "node:crypto";
 import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
@@ -159,16 +160,14 @@ export function inboxStampOf(items: readonly ViewerInboxItem[]): string {
 
 type DescribedEffect = NonNullable<ReturnType<InboxStorage["describedEffect"]>>;
 
-function effectVisible(
+/** Whether whoever sees these hosts beside the work sees this effect. */
+const effectVisible = (
   access: ViewerAccess,
-  described: DescribedEffect | undefined,
-): described is DescribedEffect {
-  if (described?.state !== "escalated") return false;
-  return (
-    access.visibleHostIds.includes(described.hostId) ||
-    (described.hostRevoked && access.fleetScope === "all")
-  );
-}
+  repoId: string,
+  { hostId, hostRevoked }: DescribedEffect,
+): boolean =>
+  hostsOn(access, repoId).includes(hostId) ||
+  (hostRevoked && fleetScopeOn(access, repoId) === "all");
 
 function publicationEntry(
   work: WorkItem,
@@ -497,10 +496,11 @@ export function createInboxItems({
     for (const reservationId of storage.escalatedEffects()) {
       yield;
       const described = storage.describedEffect(reservationId);
-      if (!effectVisible(access, described)) continue;
+      if (described?.state !== "escalated") continue;
       const work = loadWork(works, repositoryIds, described.workId);
       const repoId = work && repoOf(work);
-      if (!work || !repoId) continue;
+      if (!work || !repoId || !effectVisible(access, repoId, described))
+        continue;
       const inboxId = inboxSubjectId("effect", reservationId);
       const write = effectWriteLabel(described.effectKind, described.target);
       entries.push({
@@ -565,7 +565,7 @@ export function createInboxItems({
   ): RankedItem[] {
     const { attempt } = work;
     const hostVisible =
-      attempt !== undefined && access.visibleHostIds.includes(attempt.hostId);
+      attempt !== undefined && hostsOn(access, repoId).includes(attempt.hostId);
     const hasLiveWish =
       work.open &&
       isOpenPull(work.item) &&

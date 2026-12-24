@@ -10,7 +10,8 @@ import {
 } from "../core/eligibility/index.ts";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
-import { roundState, type RoundView } from "./drive-rounds.ts";
+import { type RoundView, roundView } from "./drive-rounds.ts";
+import type { RepairServing } from "./host-load.ts";
 import { linkedWork } from "./linked-work.ts";
 import {
   type PublicationLinks,
@@ -48,6 +49,7 @@ import type {
 import { type WorkHold, workHolds } from "./controls-in-force.ts";
 import { blockingControls } from "./work.ts";
 import {
+  latestGrantTimes,
   newestAttempt,
   refusalMessage,
   type WorkAttempt,
@@ -264,6 +266,7 @@ export function workItemOperations(
   db: Queries,
   now: () => number,
   readRows: WorkReadRows = (query) => db.all(query),
+  served?: RepairServing,
 ) {
   const { sourceItem } = sourceItemOperations(db);
 
@@ -450,20 +453,6 @@ export function workItemOperations(
     };
   }
 
-  const repairOf = (
-    repair: NonNullable<ReturnType<typeof roundState>>,
-  ): NonNullable<WorkItem["repair"]> => ({
-    rounds: repair.rounds,
-    decision: repair.decision,
-    ...(repair.reviewExpiresAtMs === undefined
-      ? {}
-      : { reviewExpiresAtMs: repair.reviewExpiresAtMs }),
-    ...(repair.reviewPermissionSkipped
-      ? { reviewPermissionSkipped: true }
-      : {}),
-    ...(repair.newest ? { newest: repair.newest } : {}),
-  });
-
   /** Active Hub-written refusal hold for this work, including legacy `{}` rows. */
   function refusalHoldField(
     workId: string,
@@ -546,12 +535,12 @@ export function workItemOperations(
     const running = newest?.attempt.terminal === null;
     const judgment = pullJudgment(db, item, nowMs);
     const published = managed?.has(workId) ?? has("published");
-    const repair = roundState(
+    const repair = roundView(
       db,
       workId,
       nowMs,
-      undefined,
-      sharedOpenings?.rounds,
+      { openings: sharedOpenings?.rounds, served },
+      newest,
     );
     return {
       workId,
@@ -569,7 +558,7 @@ export function workItemOperations(
         managed,
         sharedOpenings,
       ),
-      ...(repair ? { repair: repairOf(repair) } : {}),
+      ...(repair ? { repair } : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
       ...(has("offered") || ordered
@@ -591,17 +580,25 @@ export function workItemOperations(
     groups: WorkGroups | undefined,
   ) {
     if (!repositoryIds.length) return { matching: [], revision: 0 };
-    const started = new Map(
-      db
-        .all<{ work_id: string; granted_ms: bigint; open: bigint }>(
-          sql`SELECT work_id,MAX(granted_ms) AS granted_ms,MAX(terminal IS NULL) AS open
-            FROM attempt WHERE p='work' GROUP BY work_id`,
-        )
-        .map((row) => [row.work_id, row]),
-    );
-    const running = [...started.values()]
-      .filter(({ open }) => open === 1n)
-      .flatMap(({ work_id }) => sourceItemOf(work_id) ?? []);
+    // A read by key lists every item it names and its caller orders them, so
+    // the grouped attempt times are not needed to choose or order a page. The
+    // caller reads the few times a page shows from its rows instead.
+    const byRefs = selection?.refs !== undefined;
+    const started = byRefs
+      ? new Map<string, { work_id: string; granted_ms: bigint; open: bigint }>()
+      : new Map(
+          db
+            .all<{ work_id: string; granted_ms: bigint; open: bigint }>(
+              sql`SELECT work_id,MAX(granted_ms) AS granted_ms,MAX(terminal IS NULL) AS open
+                FROM attempt WHERE p='work' GROUP BY work_id`,
+            )
+            .map((row) => [row.work_id, row]),
+        );
+    const running = byRefs
+      ? []
+      : [...started.values()]
+          .filter(({ open }) => open === 1n)
+          .flatMap(({ work_id }) => sourceItemOf(work_id) ?? []);
     const { source, allowed } = candidateWindow(
       running,
       closedSinceMs,
@@ -715,13 +712,9 @@ export function workItemOperations(
   ) {
     const nowMs = now();
     const grants = updatedTimes
-      ? new Map(
-          db
-            .all<{ work_id: string; granted_ms: bigint }>(sql`
-          SELECT work_id,granted_ms FROM attempt AS a WHERE a.p='work'
-          AND attempt_no=(SELECT MAX(attempt_no) FROM attempt
-            WHERE p=a.p AND work_id=a.work_id)`)
-            .map(({ work_id, granted_ms }) => [work_id, Number(granted_ms)]),
+      ? latestGrantTimes(
+          db,
+          matching.map(({ workId }) => workId),
         )
       : undefined;
     const newestRead = ({ ref, readinessExpires }: Candidate) => {
@@ -733,12 +726,12 @@ export function workItemOperations(
       matching.map((candidate) => [candidate.workId, candidate]),
     );
     const { page, remaining } = select(
-      matching.map((candidate) => ({
+      matching.map((candidate, index) => ({
         ...candidate,
         updatedAtMs: grants
           ? Math.max(
               candidate.sourceChangedMs,
-              grants.get(candidate.workId) ?? 0,
+              grants[index] ?? 0,
               newestRead(candidate),
             )
           : candidate.changedAtMs,
