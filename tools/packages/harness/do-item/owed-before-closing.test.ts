@@ -52,7 +52,7 @@ test("an issue that owes nothing, or is closed already, is left to the move", as
   expect(await guard(closed, CHECKED)).toEqual({ refused: null, asked: [] });
 });
 
-test("only a complete answer of the ops check lets the issue close", async () => {
+test("the ops check decides only when the issue owes a step", async () => {
   const answer = (complete: boolean) =>
     JSON.stringify({ complete, evidence: "Run 5" });
   const complete = await guard(
@@ -61,9 +61,18 @@ test("only a complete answer of the ops check lets the issue close", async () =>
     answer(true),
   );
   expect(complete).toEqual({ refused: null, asked: [["bun", "ops.ts", "#5"]] });
+  for (const issue of [
+    { labels: ["manual-ops"] },
+    { description: "## Operator Checklist\n- [ ] Rotate the key" },
+  ])
+    for (const stdout of [answer(false), ""])
+      expect((await guard(issue, CHECKED, stdout)).refused).toMatchObject({
+        moveTo: "ops_pending",
+      });
   for (const stdout of [answer(false), ""])
-    expect((await guard({}, CHECKED, stdout)).refused).toMatchObject({
-      moveTo: "ops_pending",
+    expect(await guard({}, CHECKED, stdout)).toEqual({
+      refused: null,
+      asked: [],
     });
   await expect(
     guard({}, { plan_epic: { ops_check_command: 3 } }),

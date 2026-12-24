@@ -3,12 +3,15 @@
  * One rule for every path that closes a merged issue: the Hub's follow-up and
  * the post-merge move of `do-item`, `followup` and `work-batch`.
  *
- * - Where the repository sets `plan_epic.ops_check_command`, its answer
- *   decides: the issue closes only on complete, with evidence. The command
- *   reads the repository's own record of such steps, so a complete answer
- *   also settles the label and the checklist.
- * - Elsewhere the manual-operations label, or an unticked box under the
- *   issue's operator checklist, means a step is owed.
+ * The issue's own evidence decides whether anything is owed: the
+ * manual-operations label, an unticked box under the issue's operator
+ * checklist, or labels or a description the tracker did not show. An issue
+ * that owes nothing closes without asking the repository's ops check.
+ *
+ * Where a step is owed and the repository sets `plan_epic.ops_check_command`,
+ * its answer decides: the issue closes only on complete, with evidence. The
+ * command reads the repository's own record of such steps, so a complete
+ * answer also settles the label and the checklist.
  *
  * An issue that may not close parks in `ops_pending`.
  */
@@ -104,16 +107,19 @@ export function owedStep(
     : undefined;
 }
 
-/** Whether the issue may close. `ask` runs the repository's ops check, where it has one. */
+/**
+ * Whether the issue may close. An issue that owes nothing closes without
+ * calling `ask`; where the issue's own evidence shows a step is owed, `ask`
+ * runs the repository's ops check, where it has one.
+ */
 export async function closingAnswer(
   issue: MergedIssue,
   manualOpsLabel: string,
   ask?: () => Promise<OpsCheck>,
 ): Promise<ClosingAnswer> {
-  if (!ask) {
-    const owed = owedStep(issue, manualOpsLabel);
-    return owed ? { closes: false, ...owed } : { closes: true };
-  }
+  const owed = owedStep(issue, manualOpsLabel);
+  if (!owed) return { closes: true };
+  if (!ask) return { closes: false, ...owed };
   const answer = await ask();
   if (answer.status === "complete") return { closes: true, checked: true };
   return {
@@ -122,6 +128,6 @@ export async function closingAnswer(
       answer.status === "incomplete"
         ? "the repository's ops check says that a step is not complete"
         : "the repository's ops check gave no usable answer",
-    steps: untickedSteps(issue.body),
+    steps: owed.steps,
   };
 }

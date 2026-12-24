@@ -604,10 +604,12 @@ closing comment. Every post-merge move passes `--post-merge`
 (`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker transition "<KEY>" <state> --post-merge`),
 so the script refuses a move to `done` the setting forbids (exit 3, nothing
 written): report the refusal and leave the issue where it is. It refuses the
-same way while an open issue owes an operator step: it carries `manual-ops`, its
-`Operator Checklist` or `Manual Steps` section has an unticked box, or
-`plan_epic.ops_check_command`, where set, does not answer complete with
-evidence. That output has `moveTo: "ops_pending"`: move the issue there with
+same way while an open issue owes an operator step: it carries `manual-ops`,
+its `Operator Checklist` or `Manual Steps` section has an unticked box, or
+its labels or description could not be read — unless
+`plan_epic.ops_check_command`, where set, answers complete with evidence for
+it. An issue that owes no such step closes without asking the check. That
+output has `moveTo: "ops_pending"`: move the issue there with
 `--post-merge` and comment its `refused` reason and `steps`. On the Linear
 tracker, use the same guarded script to complete the transition. A successful
 `done` transition returns exit 0 with `state: done` and a concrete `name`.

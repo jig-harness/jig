@@ -243,6 +243,9 @@ test("the ops check of the base branch is asked before the issue closes", async 
     const { request, mergeSha } = followupRequest(host, {
       policy: `${PARKING}plan_epic: { ops_check_command: [bun, merged.ts] }\n`,
     });
+    Object.assign(host.forge.issues[0] ?? {}, {
+      labels: [{ name: "manual-ops" }],
+    });
     host.remote.commit(
       POLICY,
       `${PARKING}plan_epic: { ops_check_command: [bun, current.ts] }\n`,
@@ -270,6 +273,23 @@ test("the ops check of the base branch is asked before the issue closes", async 
         ),
       );
   }
+});
+
+test("an issue that owes no step closes without asking the ops check", async () => {
+  await using host = publisherScratch();
+  const { request } = followupRequest(host, {
+    policy: `${PARKING}plan_epic: { ops_check_command: [bun, current.ts] }\n`,
+  });
+  const asked: object[] = [];
+  const publisher = host.start({
+    askOpsCheck: async (question: object) => {
+      asked.push(question);
+      return { status: "incomplete", evidence: "no entries" };
+    },
+  });
+  expect(await publisher.publish(request)).toMatchObject(published);
+  expect(asked).toEqual([]);
+  expect(host.forge.issues[0]?.state).toBe("closed");
 });
 
 test("a step that comes to be owed before handover gets a newly approved parking move", async () => {
@@ -305,6 +325,9 @@ test("a command-backed close checks the managed policy again after approval", as
   await using host = publisherScratch();
   const { request, mergeSha } = followupRequest(host, {
     policy: `${PARKING}plan_epic: { ops_check_command: [bun, first.ts] }\n`,
+  });
+  Object.assign(host.forge.issues[0] ?? {}, {
+    labels: [{ name: "manual-ops" }],
   });
   const asked: string[] = [];
   host.onWait(() => {
