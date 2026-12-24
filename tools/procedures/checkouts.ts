@@ -9,8 +9,15 @@
  * filesystem root), the launch directory itself adds no boundary so host tools
  * on `PATH` remain reachable.
  */
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { swallow } from "../../plugin/shared/errors.ts";
 import { failed, ok, type Outcome } from "../../plugin/shared/outcome.ts";
 import { treeAbove } from "./grants.ts";
@@ -175,6 +182,45 @@ function checkoutGitDir(tree: string): string | null {
   }
 }
 
+/** Verify both ways that a registered checkout belongs to the common Git directory. */
+function registeredWorktree(commonDir: string, admin: string): string | null {
+  const gitdir = readTrimmedFile(join(admin, "gitdir"));
+  const common = readTrimmedFile(join(admin, "commondir"));
+  if (gitdir === null || common === null) return null;
+  if (realpathSync(resolve(admin, common)) !== commonDir) return null;
+  const gitfile = resolve(admin, gitdir);
+  if (basename(gitfile) !== ".git") return null;
+  const tree = realpathSync(dirname(gitfile));
+  return checkoutGitDir(tree) === admin ? tree : null;
+}
+
+/** A missing registry means no linked worktrees. An unreadable entry leaves the boundary unknown. */
+function addRegisteredWorktrees(dir: string, boundaries: Set<string>): boolean {
+  const registry = join(dir, "worktrees");
+  try {
+    const stat = lstatSync(registry, { throwIfNoEntry: false });
+    if (stat === undefined) return true;
+    if (!stat.isDirectory()) return false;
+    for (const entry of readdirSync(registry, { withFileTypes: true })) {
+      if (!entry.isDirectory()) return false;
+      const tree = registeredWorktree(dir, join(registry, entry.name));
+      if (tree === null) return false;
+      boundaries.add(tree);
+    }
+    return true;
+  } catch (error) {
+    swallow(error, "the registered Git worktrees could not be verified");
+    return false;
+  }
+}
+
+function unverifiedCheckout(): Outcome<never, "unverified-checkout"> {
+  return failed(
+    "unverified-checkout",
+    "the credential command could not verify a checkout boundary",
+  );
+}
+
 /** Expand checkout paths before trusting any executable location. */
 export function checkoutBoundaries(
   paths: readonly string[],
@@ -188,14 +234,15 @@ export function checkoutBoundaries(
     if (isFullPath(path)) visitGitPath(path, true, search, 0);
     else search.boundaries.add(path);
   }
+  for (const dir of search.gitDirs) {
+    if (!addRegisteredWorktrees(dir, search.boundaries))
+      return unverifiedCheckout();
+  }
   const boundaries = [...search.boundaries];
   const attached = new Set(boundaries.map(checkoutGitDir));
   for (const dir of search.gitDirs) {
     if (!attached.has(dir) && !declaresBareRepository(dir))
-      return failed(
-        "unverified-checkout",
-        "the credential command could not verify a checkout boundary",
-      );
+      return unverifiedCheckout();
   }
   return ok(boundaries);
 }

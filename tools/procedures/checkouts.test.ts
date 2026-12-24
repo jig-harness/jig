@@ -37,7 +37,61 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
 });
 
+function repositoryWithWorktree(root: string, bare: boolean) {
+  const repo = join(root, "primary");
+  gitIn(root, ["init", "--quiet", "-b", "main", repo]);
+  gitIn(repo, ["commit", "--quiet", "--allow-empty", "-m", "initial"]);
+  const gitDir = bare ? join(root, "bare.git") : join(repo, ".git");
+  if (bare) gitIn(root, ["clone", "--quiet", "--bare", repo, gitDir]);
+  const linked = join(root, "linked checkout");
+  gitIn(root, [
+    "--git-dir",
+    gitDir,
+    "worktree",
+    "add",
+    "--quiet",
+    "--detach",
+    linked,
+  ]);
+  return { gitDir, linked, mainBoundary: bare ? gitDir : repo };
+}
+
 describe("checkoutBoundaries", () => {
+  test.each(["bare", "ordinary"] as const)(
+    "excludes every linked checkout when a study names a %s common Git directory",
+    (kind) => {
+      const root = makeRoot();
+      const { gitDir, linked, mainBoundary } = repositoryWithWorktree(
+        root,
+        kind === "bare",
+      );
+      const other = join(root, "second linked checkout");
+      gitIn(root, [
+        "--git-dir",
+        gitDir,
+        "worktree",
+        "add",
+        "--quiet",
+        "--detach",
+        other,
+      ]);
+      const paths = studyCheckouts({ git_dir: gitDir, catalogs: [] });
+
+      expect(verified(judgeCheckouts(paths, root)).sort()).toEqual(
+        [mainBoundary, linked, other].sort(),
+      );
+    },
+  );
+
+  test("refuses a bare repository with an unverifiable linked checkout", () => {
+    const root = makeRoot();
+    const { gitDir, linked } = repositoryWithWorktree(root, true);
+    rmSync(join(linked, ".git"));
+    const paths = studyCheckouts({ git_dir: gitDir, catalogs: [] });
+
+    expect(judgeCheckouts(paths, root)).toMatchObject({ ok: false });
+  });
+
   test("maps ordinary clones, bare repos, linked worktrees and symlinks to their checkout boundaries", () => {
     const root = makeRoot();
     const repo = join(root, "repo");

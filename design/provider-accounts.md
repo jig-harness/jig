@@ -535,7 +535,9 @@ The contract of the command:
     credential once per judge session before reserving spend, capping
     `credential_timeout` to the remaining session time. It excludes the
     study's target and catalog checkouts and any Git working tree around the
-    launch directory. For a separate Git directory without a verifiable
+    launch directory. It verifies and excludes registered linked worktrees,
+    including those attached to a bare repository. For a separate Git
+    directory without a verifiable
     checkout, point the study at the working tree's `.git` file. Credential
     resolution stops when a checkout boundary cannot be verified. The judge
     keeps the credential in memory
