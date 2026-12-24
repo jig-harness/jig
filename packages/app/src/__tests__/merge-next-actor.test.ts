@@ -8,6 +8,7 @@ import { nextActor } from "../merge-words.ts";
 import type { OpenWorkActions } from "../open-work-actions.ts";
 import { until, useDocument } from "./dom.ts";
 import { hello } from "./fixtures.ts";
+import { withStorage } from "./storage.ts";
 import { mergeable, pull } from "./inbox-fixture.ts";
 import { writesFixture } from "./personal-fixtures.ts";
 
@@ -103,6 +104,31 @@ test("a branch rule Jig cannot list waits on a person", () => {
   ).toBe("Nobody needs to act: this settles by itself.");
 });
 
+test("an offer of an agent's check waits on a person to press it", () => {
+  expect(
+    nextActor(
+      waiting({ button: "check-and-merge", waitsFor: ["merge-check"] }),
+    ),
+  ).toBe("A person acts next: press Check and merge.");
+  expect(
+    nextActor(
+      waiting({
+        button: "check-and-merge",
+        waitsFor: ["merge-check"],
+        wish: wish("waiting", { mode: "check-and-merge" }),
+      }),
+    ),
+  ).toBe("Nobody needs to act: this settles by itself.");
+});
+
+test("the branch rule's act keeps the place of its wait", () => {
+  expect(
+    nextActor(
+      waiting({ waitsFor: ["evidence", "approval"], unread: ["branch-rules"] }),
+    ),
+  ).toBe("A person acts next: open the pull request on GitHub and approve it.");
+});
+
 test("a conflict nobody drives waits on a person", () => {
   expect(nextActor(waiting({ waitsFor: ["conflict"] }))).toBe(
     "A person acts next: fix the conflict.",
@@ -145,27 +171,10 @@ test("a wait code this page does not know names nobody", () => {
   expect(
     nextActor(waiting({ waitsFor: ["checks", "later-code" as never] })),
   ).toBeUndefined();
+  expect(
+    nextActor(waiting({ waitsFor: ["approval", "later-code" as never] })),
+  ).toBeUndefined();
 });
-
-/** Runs `body` with a storage of its own for the request that is kept. */
-async function withStorage(body: () => Promise<void>): Promise<void> {
-  const kept = new Map<string, string>();
-  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: {
-      getItem: (key: string) => kept.get(key) ?? null,
-      setItem: (key: string, value: string) => void kept.set(key, value),
-      removeItem: (key: string) => void kept.delete(key),
-    },
-  });
-  try {
-    await body();
-  } finally {
-    if (original) Object.defineProperty(globalThis, "localStorage", original);
-    else Reflect.deleteProperty(globalThis, "localStorage");
-  }
-}
 
 test("the pane shows who acts next under its wait sentence", () =>
   withStorage(async () => {

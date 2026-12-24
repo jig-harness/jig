@@ -87,32 +87,40 @@ const settlesAlone: ReadonlySet<string> = new Set([
   "checks",
   "review",
   "jig-working",
-  "merge-check",
   "earlier-merge",
   "host",
   "host-silent",
 ]);
 
-/** The acts a person owes, each once, in the order of the waits. A branch
- * rule the read cannot list is opened on GitHub. */
-function actsOf(
-  waitsFor: MergeControl["waitsFor"],
-  unread: MergeControl["unread"],
-): string[] {
-  const agentWorks = waitsFor.includes("jig-working");
-  const acts = waitsFor.flatMap((reason) =>
-    Object.hasOwn(personActs, reason) && !(agentWorks && agentFixes.has(reason))
-      ? [personActs[reason as keyof typeof personActs]]
-      : [],
-  );
-  if (waitsFor.includes("evidence") && unread?.includes("branch-rules"))
-    acts.push("open the pull request on GitHub");
-  return [...new Set(acts)];
+type Facts = {
+  readonly waitsFor: MergeControl["waitsFor"];
+  readonly unread: MergeControl["unread"] | undefined;
+  readonly asked: boolean;
+};
+
+/** Who settles one wait: a person's act, `null` where it settles by itself,
+ * or `undefined` where the page cannot say (another pull request). A branch
+ * rule the read cannot list is opened on GitHub, and an agent's check that
+ * nobody asked for yet waits for its button. */
+function actOf(
+  reason: MergeControl["waitsFor"][number],
+  { waitsFor, unread, asked }: Facts,
+): string | null | undefined {
+  if (waitsFor.includes("jig-working") && agentFixes.has(reason)) return null;
+  if (reason === "evidence")
+    return unread?.includes("branch-rules")
+      ? "open the pull request on GitHub"
+      : null;
+  if (reason === "merge-check") return asked ? null : "press Check and merge";
+  if (Object.hasOwn(personActs, reason))
+    return personActs[reason as keyof typeof personActs];
+  return settlesAlone.has(reason) ? null : undefined;
 }
 
-/** Who acts next on a waiting pull request: a person, with the acts that
- * settle it, or nobody, because every wait settles by itself. A wait on
- * another pull request, or one this page does not know, names nobody. */
+/** Who acts next on a waiting pull request: a person, with each act that
+ * settles it once, in the order of the waits, or nobody, because every wait
+ * settles by itself. A wait on another pull request with no person's act,
+ * or any wait this page does not know, names nobody. */
 export function nextActor({
   wish,
   button,
@@ -125,13 +133,13 @@ export function nextActor({
 >): string | undefined {
   if (button === "merge" || cannot || !waitsFor.length) return undefined;
   if (wish && wish.stage !== "waiting") return undefined;
-  const acts = actsOf(waitsFor, unread);
+  if (!waitsFor.every((reason) => Object.hasOwn(waits, reason)))
+    return undefined;
+  const facts = { waitsFor, unread, asked: !!wish };
+  const settled = waitsFor.map((reason) => actOf(reason, facts));
+  const acts = [...new Set(settled.filter((act) => typeof act === "string"))];
   if (acts.length) return `A person acts next: ${list(acts)}.`;
-  const agentWorks = waitsFor.includes("jig-working");
-  return waitsFor.every(
-    (reason) =>
-      settlesAlone.has(reason) || (agentWorks && agentFixes.has(reason)),
-  )
+  return settled.every((act) => act === null)
     ? "Nobody needs to act: this settles by itself."
     : undefined;
 }
