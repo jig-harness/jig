@@ -1957,10 +1957,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "042cb421b187fa44c436331739cb90542aa40932fc38cae344339b499c5494f6",
+      "specSha256": "e4f94f04c75c55fa88071e7de2806470b2cd61e435c534de98152cfff04e738f",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
-      "unchangedReason": "Health displays the remaining coding-tool hold using the time of the status sample. Scheduling still consumes the reported usable capacity."
+      "unchangedReason": "An OpenCode Go account adds a monthly usage window, which a Hub that refuses it receives without. Health only displays it; scheduling and recovery use the same status fields as before."
     },
     {
       "id": "OP-HOST-04",
