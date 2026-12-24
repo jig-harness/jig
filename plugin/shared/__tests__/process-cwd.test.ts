@@ -826,10 +826,15 @@ describe("an ordinary process whose directory went as it exited", () => {
   test.skipIf(process.platform !== "linux")(
     "a real process that exited and was not reaped is passed over",
     async () => {
-      // `sleep` never reaps the child its shell started.
+      // `sleep` never reaps the child its shell started; the shell might, so
+      // the child ends (at the end of its input) only once `sleep` runs.
       const parent = Bun.spawn(
-        ["sh", "-c", "true & echo $!; exec sleep 30 >&-"],
-        { stdout: "pipe", stderr: "ignore" },
+        [
+          "sh",
+          "-c",
+          "exec 3<&0; (read -r x) <&3 >&- & echo $!; exec sleep 30 3<&- >&-",
+        ],
+        { stdin: "pipe", stdout: "pipe", stderr: "ignore" },
       );
       try {
         const pid = (await new Response(parent.stdout).text()).trim();
@@ -838,6 +843,10 @@ describe("an ordinary process whose directory went as it exited", () => {
             readFileSync(`/proc/${pid}/status`, "utf8"),
           )?.[1];
         const until = performance.now() + 10_000;
+        const comm = () =>
+          readFileSync(`/proc/${parent.pid}/comm`, "utf8").trim();
+        while (comm() === "sh" && performance.now() < until) await Bun.sleep(5);
+        parent.stdin.end();
         while (state() !== "Z" && performance.now() < until) await Bun.sleep(5);
         expect(state()).toBe("Z");
         const run: ProbeRun = (argv, cwd) => {
