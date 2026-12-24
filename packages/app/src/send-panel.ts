@@ -13,6 +13,7 @@ import {
 } from "./personal-write.ts";
 import { proseLine } from "./prose.ts";
 import { relayHref } from "./routes.ts";
+import { IN_WORDS } from "./structured-answer.ts";
 
 export interface SendOffer {
   readonly subject: string;
@@ -39,6 +40,14 @@ function picked(write: PreparedWrite) {
         ({ id }) => id === write.pick.optionId,
       )
     : undefined;
+}
+
+/** What the person answered by: an option's name, or their own words, whose
+ * line the preview shows. */
+function answerLabel(write: PreparedWrite): string | undefined {
+  if (write.kind === "answer" && write.pick.optionId === IN_WORDS)
+    return "in your own words";
+  return picked(write)?.name;
 }
 
 function requestCount(count: number): string {
@@ -205,10 +214,10 @@ export class SendPanel {
         }),
       ];
     const hosted = kind === "dispatch" && outcome.attempt.hosted === true;
-    const option = picked(outcome.attempt);
+    const label = answerLabel(outcome.attempt);
     return [
       ...(kind === "answer" ? [h("h3", "", "Decision receipt")] : []),
-      ...(option ? [h("strong", "", `You · ${option.name}`)] : []),
+      ...(label ? [h("strong", "", `You · ${label}`)] : []),
       h(
         "p",
         "good send-step",
@@ -231,11 +240,12 @@ export class SendPanel {
     const { kind, sender, target, warning, write, requests } = prepared;
     const hosted = kind === "dispatch" && prepared.hosted === true;
     const option = picked(prepared);
+    const answer = answerLabel(prepared) !== undefined;
     return [
       h(
         "h3",
         "",
-        option
+        answer
           ? "Confirm your answer"
           : hosted
             ? "Confirm dispatch"
@@ -274,7 +284,7 @@ export class SendPanel {
       h(
         "div",
         "detail-actions",
-        this.#action(option ? "Edit answer" : "Cancel", () => {
+        this.#action(answer ? "Edit answer" : "Cancel", () => {
           this.cancel();
           this.#render();
         }),
