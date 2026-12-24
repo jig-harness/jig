@@ -374,10 +374,15 @@ export function uncapturedTags(repo: string, parity: string): string[] {
   return interveningTags(repo, capturedIndex(parity)?.releases ?? []);
 }
 
+export interface RemoteReleaseTag {
+  name: string;
+  commit: string;
+}
+
 /** The release tags the release source publishes, in version order; fail closed when they cannot be read. */
 function remoteReleaseTags(
   repo: string,
-): { tags: string[] } | { problem: string } {
+): { tags: RemoteReleaseTag[] } | { problem: string } {
   const remotes = git(repo, ["remote"]).split("\n").filter(Boolean);
   const remote = remotes.includes("origin")
     ? "origin"
@@ -397,17 +402,37 @@ function remoteReleaseTags(
     return {
       problem: `the release source ${remote} could not be read: ${result.stderr.toString().trim()}`,
     };
-  const tags: string[] = [];
-  const seen = new Set<string>();
+  const byName = new Map<string, { id: string; peeled?: string }>();
   for (const line of result.stdout.toString().split("\n")) {
-    const ref = line.split("\t")[1];
-    if (!ref) continue;
+    const [id, ref] = line.split("\t");
+    if (!id || !ref) continue;
+    const peeled = ref.endsWith("^{}");
     const name = ref.replace(/^refs\/tags\//, "").replace(/\^\{\}$/, "");
-    if (seen.has(name)) continue;
-    seen.add(name);
-    tags.push(name);
+    if (name === "") continue;
+    const entry = byName.get(name) ?? { id };
+    if (peeled) entry.peeled = id;
+    byName.set(name, entry);
   }
+  const tags = [...byName].map(([name, { id, peeled }]) => ({
+    name,
+    commit: peeled ?? id,
+  }));
   return { tags };
+}
+
+/** Each captured release whose published tag no longer points at its captured commit. */
+export function movedTagProblems(
+  remote: readonly RemoteReleaseTag[],
+  records: readonly Pick<ReleaseRecord, "tag" | "commit">[],
+): string[] {
+  return records.flatMap((record) => {
+    const published = remote.find((tag) => tag.name === record.tag)?.commit;
+    return published !== undefined && published !== record.commit
+      ? [
+          `${record.tag}: the release source's tag moved from the captured commit ${record.commit} to ${published}`,
+        ]
+      : [];
+  });
 }
 
 /** The indexed releases must be a contiguous prefix of the release source's tags from the pinned one. */
@@ -454,19 +479,23 @@ export async function checkReleases(
   const found = [...problems];
   const remote = remoteReleaseTags(repo);
   if ("problem" in remote) found.push(remote.problem);
-  else if (index !== null) {
-    found.push(...sequenceProblems(index, remote.tags));
-    const last = index.releases.at(-1);
-    if (last !== undefined) {
-      const at = remote.tags.indexOf(last);
-      const after = at < 0 ? [] : remote.tags.slice(at + 1);
-      found.push(
-        ...after.map(
-          (tag) =>
-            `${tag}: a release after the last captured one is not captured, which blocks parity acceptance; run --intervening`,
-        ),
-      );
+  else {
+    const names = remote.tags.map((tag) => tag.name);
+    if (index !== null) {
+      found.push(...sequenceProblems(index, names));
+      const last = index.releases.at(-1);
+      if (last !== undefined) {
+        const at = names.indexOf(last);
+        const after = at < 0 ? [] : names.slice(at + 1);
+        found.push(
+          ...after.map(
+            (tag) =>
+              `${tag}: a release after the last captured one is not captured, which blocks parity acceptance; run --intervening`,
+          ),
+        );
+      }
     }
+    found.push(...movedTagProblems(remote.tags, records));
   }
   for (const record of records) {
     const current = await captureRelease(repo, record.tag);

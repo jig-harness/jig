@@ -1,11 +1,12 @@
 /**
  * The program the release capture runs inside the confinement
  * (tools/design/hub-parity/capture.ts): it runs each installed `jig`
- * invocation the capture asks for, with an empty home, the fixed clock, no
- * standard input, only a minimal PATH and a time limit per command, and
- * prints every exit status and output as one JSON document.
+ * invocation the capture asks for, with an empty home and work directory for
+ * each invocation, the fixed clock, no standard input, only a minimal PATH
+ * and a time limit per command, and prints every exit status and output as
+ * one JSON document.
  */
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 /** The confined observations received no usable request. */
@@ -69,11 +70,18 @@ function isSandboxRequest(value: unknown): value is SandboxRequest {
   );
 }
 
-function run(request: SandboxRequest): SandboxResult[] {
+/** Give one invocation fresh home and work directories so no probe's writes reach another. */
+function resetDirectories(request: SandboxRequest): void {
+  rmSync(request.home, { recursive: true, force: true });
+  rmSync(request.cwd, { recursive: true, force: true });
   mkdirSync(join(request.home, ".config"), { recursive: true });
   mkdirSync(join(request.home, ".local", "state"), { recursive: true });
   mkdirSync(request.cwd, { recursive: true });
+}
+
+function run(request: SandboxRequest): SandboxResult[] {
   return request.commands.map((args) => {
+    resetDirectories(request);
     const result = Bun.spawnSync(
       [
         "/runtime/bun",

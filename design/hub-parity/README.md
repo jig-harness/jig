@@ -212,12 +212,12 @@ name at a command boundary, or an argument the entry does not list; when
 a command accepts an argument it does not take; when an archived output
 no longer matches its digest; when the inventory lists an argument no
 captured release installs; or when a later release's result or refusal
-changed from the previous one and the entry does not acknowledge that
-change (`observedChanges`, naming both releases, both digests and the
-reason). These checks need no installed release, so they run with the
-rest of the parity check. A new argument is therefore mapped once a
-release that installs it is captured, not in the pull request that adds
-it.
+changed or disappeared from the previous one and the entry does not
+acknowledge that change (`observedChanges`, naming both releases, both
+digests and the reason). These checks need no installed release, so they
+run with the rest of the parity check. A new argument is therefore mapped
+once a release that installs it is captured, not in the pull request that
+adds it.
 
 Capturing needs the release tags:
 
@@ -227,9 +227,10 @@ Capturing needs the release tags:
   that the checked-out commit contains.
 - `--check` reinstalls every captured release, fails on any byte or
   behaviour that changed, fails when the indexed releases are not the
-  contiguous release tags from the pinned one, fails while a later
-  release is not yet captured on the release source, and fails closed
-  when the release source cannot be read.
+  contiguous release tags from the pinned one, fails when a release
+  source's tag no longer points at its captured commit, fails while a
+  later release is not yet captured on the release source, and fails
+  closed when the release source cannot be read.
 
 ## Replays before a deletion
 

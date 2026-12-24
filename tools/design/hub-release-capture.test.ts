@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { isReleaseRecord, type ReleaseRecord } from "./hub-parity/baseline.ts";
 import { captureTags, checkReleases } from "./hub-parity/capture.ts";
+import { listWorkflows } from "./hub-parity/release.ts";
 import type { Workflow } from "./hub-parity/inventory.ts";
 import {
   capture,
@@ -26,6 +27,66 @@ const FIXED_MS = "1767225600000";
 const { confinedTest } = await confinementSuite("hub release capture");
 
 describe("capturing a release", () => {
+  test("an unexpected hook registration shape fails closed instead of dropping hooks", () => {
+    const plugin = temp("jig-hub-release-hooks-");
+    mkdirSync(join(plugin, "hooks"), { recursive: true });
+    const runner = () => ({ exit: 0, stdout: "", stderr: "" });
+    const cases: [unknown, string][] = [
+      [[], "hook registrations have no hooks mapping"],
+      [
+        { hooks: { PreToolUse: { hooks: [] } } },
+        "PreToolUse hook groups is not a list",
+      ],
+      [
+        { hooks: { PreToolUse: [1] } },
+        "PreToolUse hook groups entry 0 is not an object",
+      ],
+      [
+        { hooks: { PreToolUse: [{ hooks: {} }] } },
+        "PreToolUse hook group hooks is not a list",
+      ],
+      [
+        { hooks: { PreToolUse: [{ hooks: [1] }] } },
+        "PreToolUse hook group hooks entry 0 is not an object",
+      ],
+      [
+        {
+          hooks: {
+            PreToolUse: [
+              {
+                matcher: 1,
+                hooks: [{ type: "command", command: "bun hooks/guard.ts" }],
+              },
+            ],
+          },
+        },
+        "PreToolUse hook matcher is not text",
+      ],
+      [
+        {
+          hooks: {
+            PreToolUse: [
+              {
+                hooks: [
+                  {
+                    type: "command",
+                    command: "bun hooks/guard.ts",
+                    timeout: "5",
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        "PreToolUse hook timeout is not a number",
+      ],
+    ];
+    for (const [value, message] of cases) {
+      writeFileSync(join(plugin, "hooks", "hooks.json"), JSON.stringify(value));
+      expect(() => listWorkflows(plugin, runner)).toThrow(message);
+    }
+  });
+
   test("an install directory inside the checkout is refused and removed", () => {
     const { repo, parity } = fixtureRepo();
     const inside = join(repo, "..tmp");
@@ -202,6 +263,40 @@ process.exit(0);
       await expect(captureTags(repo, parity, ["v1.0.1"])).rejects.toThrow(
         "does not name one script under hooks/",
       );
+    },
+    120_000,
+  );
+
+  confinedTest(
+    "one observation's writes to home or work do not reach the next",
+    async () => {
+      const { repo, parity } = fixtureRepo();
+      const source = `import { existsSync, writeFileSync } from "node:fs";
+const commands = JSON.parse(await Bun.file(import.meta.dir + "/commands.json").text());
+const [name, ...rest] = process.argv.slice(2);
+if (name === "--help") {
+  console.log("Usage: jig COMMAND\\n");
+  for (const command of commands) console.log("  " + command.padEnd(12) + "A command.");
+  process.exit(0);
+}
+if (!commands.includes(name)) process.exit(2);
+if (rest[0] === "--help") {
+  writeFileSync("work-marker", "x");
+  writeFileSync(process.env.HOME + "/home-marker", "x");
+  console.log("Runs " + name + "\\n");
+  console.log("  --flag VALUE  A flag.");
+  console.log("  NAME          ");
+  process.exit(0);
+}
+console.log("seen " + [existsSync("work-marker"), existsSync(process.env.HOME + "/home-marker")].join(","));
+console.error("Error: Unexpected option or subcommand: \`" + rest[0] + "\`.");
+process.exit(2);
+`;
+      writeFileSync(join(repo, "plugin", "jig.ts"), source);
+      release(repo, "v1.0.1", ["alpha"]);
+      const [record] = await captureTags(repo, parity, ["v1.0.1"]);
+      const alpha = record?.workflows.find((w) => w.id === "cli:alpha");
+      expect(alpha?.refusal?.output).toContain("seen false,false");
     },
     120_000,
   );

@@ -91,8 +91,16 @@ interface HookRegistration {
   timeout?: number;
 }
 
-const records = (value: unknown): Record<string, unknown>[] =>
-  Array.isArray(value) ? value.filter(isRecord) : [];
+/** A field that must be a list of objects, refusing any other shape. */
+function records(value: unknown, where: string): Record<string, unknown>[] {
+  if (!Array.isArray(value))
+    throw new ObservationError(`${where} is not a list`);
+  return value.map((item, at) => {
+    if (!isRecord(item))
+      throw new ObservationError(`${where} entry ${at} is not an object`);
+    return item;
+  });
+}
 
 const TOKEN = /"((?:[^"\\]|\\.)*)"|'([^']*)'|([^\s"']+)/g;
 
@@ -158,6 +166,12 @@ function registration(
   if (typeof hook.command !== "string" || hook.command.trim() === "")
     throw new ObservationError(`${file}: ${event} hook has no command`);
   const name = hookName(hook.command, file);
+  if (group.matcher !== undefined && typeof group.matcher !== "string")
+    throw new ObservationError(`${file}: ${event} hook matcher is not text`);
+  if (hook.timeout !== undefined && typeof hook.timeout !== "number")
+    throw new ObservationError(
+      `${file}: ${event} hook timeout is not a number`,
+    );
   const matcher = typeof group.matcher === "string" ? group.matcher : null;
   const timeout = typeof hook.timeout === "number" ? hook.timeout : null;
   return [
@@ -181,11 +195,14 @@ function registrationsIn(file: string, text: string): HookRegistration[] {
       `${file}: hook registrations are not JSON: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  const events = isRecord(record) && isRecord(record.hooks) ? record.hooks : {};
-  return Object.entries(events).flatMap(([event, groups]) =>
-    records(groups).flatMap((group) =>
-      records(group.hooks).flatMap((hook) =>
-        registration(file, event, group, hook),
+  if (!isRecord(record) || !isRecord(record.hooks))
+    throw new ObservationError(
+      `${file}: hook registrations have no hooks mapping`,
+    );
+  return Object.entries(record.hooks).flatMap(([event, groups]) =>
+    records(groups, `${file}: ${event} hook groups`).flatMap((group) =>
+      records(group.hooks, `${file}: ${event} hook group hooks`).flatMap(
+        (hook) => registration(file, event, group, hook),
       ),
     ),
   );
