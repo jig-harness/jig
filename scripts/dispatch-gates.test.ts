@@ -83,13 +83,17 @@ const WARM_KILL_GRACE_MS = CLEANUP_BUDGET_MS + 5_000;
 const ORPHAN_BUDGET_MS = 10_000;
 
 const scratchDirs: string[] = [];
-// A scratch copy a test is done with is removed while the later tests run, so
-// the teardown hook, bound by the per-hook deadline, removes only what the last
-// tests still read (on a slow disk each copy costs seconds) and waits for these.
+// Copies tests are done with go while later tests run: the teardown, bound by
+// the hook deadline, removes only what the last tests read and awaits the rest.
 const removals: Promise<void>[] = [];
 afterAll(async () => {
-  for (const dir of scratchDirs) rmSync(dir, { recursive: true, force: true });
-  await Promise.all(removals);
+  // All settle before a failure is thrown: the scope release races none.
+  const results = await Promise.allSettled([
+    ...scratchDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+    ...removals,
+  ]);
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed?.status === "rejected") throw failed.reason;
 });
 
 /** Starts removing `dir`, a scratch directory no test reads again. */
@@ -97,8 +101,7 @@ function removeInBackground(dir: string): void {
   const index = scratchDirs.indexOf(dir);
   if (index !== -1) scratchDirs.splice(index, 1);
   const removal = rm(dir, { recursive: true, force: true });
-  // The teardown reports a failed removal; until then it is not unhandled.
-  removal.catch(() => undefined);
+  removal.catch(() => undefined); // The teardown reports it.
   removals.push(removal);
 }
 

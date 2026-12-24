@@ -184,13 +184,17 @@ function linkModules(checkout: string, dest: string): void {
 }
 
 /**
- * Lets the copy's repository read the checkout's objects (git's alternates),
- * so committing the copy stores only what the checkout does not hold: one
- * loose object per copied file would make the copy's removal as slow as a
- * second copy on a loaded disk. Git only reads the checkout's store (at most
- * it refreshes a borrowed object's file time); the copy writes its own.
+ * Makes the copy's repository in the checkout's object format and lets it
+ * read the checkout's objects (git's alternates), so committing the copy
+ * stores only what the checkout does not hold: one loose object per copied
+ * file would make the copy's removal as slow as a second copy on a loaded
+ * disk. Git only reads the checkout's store, refreshing a borrowed object's
+ * file time; where it cannot (a read-only checkout), it stores its own copy of
+ * that object, which is correct and only larger.
  */
-function borrowObjects(checkout: string, dest: string): void {
+function initBorrowingObjects(checkout: string, dest: string): void {
+  const format = git(checkout, ["rev-parse", "--show-object-format"]).trim();
+  git(dest, ["init", "-q", "-b", "main", `--object-format=${format}`]);
   const common = git(checkout, [
     "rev-parse",
     "--path-format=absolute",
@@ -198,8 +202,18 @@ function borrowObjects(checkout: string, dest: string): void {
   ]).trim();
   writeFileSync(
     join(dest, ".git", "objects", "info", "alternates"),
-    `${join(common, "objects")}\n`,
+    `${alternateEntry(join(common, "objects"))}\n`,
   );
+}
+
+/**
+ * One line of an alternates file: the path, C-quoted when it holds anything
+ * the file's format reads specially (the plugin's repository copy writes the
+ * same format).
+ */
+function alternateEntry(path: string): string {
+  if (!/["\\\n#]|^\s|\s$/.test(path)) return path;
+  return `"${path.replace(/[\\"]/g, "\\$&").replace(/\n/g, "\\n")}"`;
 }
 
 function copyOwn(checkout: string, dest: string): void {
@@ -223,8 +237,7 @@ export function copyWorkspace(
   copyOwn(checkout, dest);
   const links = options.links === false ? [] : linkShared(checkout, dest);
   if (options.links !== false) linkModules(checkout, dest);
-  git(dest, ["init", "-q", "-b", "main"]);
-  borrowObjects(checkout, dest);
+  initBorrowingObjects(checkout, dest);
   if (options.links !== false)
     appendFileSync(
       join(dest, ".git", "info", "exclude"),

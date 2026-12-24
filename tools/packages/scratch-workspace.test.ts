@@ -2,36 +2,74 @@
 // the copy writes no loose object for a file the checkout already holds, so a
 // suite's removal of its copies stays small on a slow disk.
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { git } from "../plugin/artifact.ts";
-import { copyWorkspace } from "./scratch-workspace.ts";
+import { commitAll, copyWorkspace } from "./scratch-workspace.ts";
 
-const root = join(import.meta.dirname, "..", "..");
 const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-copy-")));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** The `git count-objects -v` field `name` of `repo`. */
-function objectCount(repo: string, name: string): number {
-  const line = git(repo, ["count-objects", "-v"])
-    .split("\n")
-    .find((entry) => entry.startsWith(`${name}: `));
-  return Number(line?.slice(name.length + 2));
+const COMMITTED = [
+  "package.json",
+  "packages/a/package.json",
+  "packages/a/src/index.ts",
+  "tools/packages/check.ts",
+];
+const UNCOMMITTED = "packages/a/src/new.ts";
+
+function write(root: string, path: string, text: string): void {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), text);
 }
 
-test("a scratch copy commits its files without storing the checkout's objects again", () => {
-  const ws = join(scratch, "ws");
-  mkdirSync(ws);
-  const head = copyWorkspace(root, ws, { links: false });
-  const files = git(ws, ["ls-files"]).split("\n").filter(Boolean).length;
-  expect(files).toBeGreaterThan(1_000);
-  // Only what the checkout does not hold yet is written: the commit, the
-  // trees that differ and the files changed since the checkout's last commit.
-  expect(objectCount(ws, "count")).toBeLessThan(files / 20);
-  expect(objectCount(ws, "in-pack")).toBe(0);
-  // Every object of the commit is still readable from the copy.
-  expect(
-    git(ws, ["rev-list", "--objects", "--missing=print", head]),
-  ).not.toMatch(/^\?/m);
-});
+/** Whether `repo` stores `oid` as a loose object of its own. */
+function storesLoose(repo: string, oid: string): boolean {
+  return existsSync(
+    join(repo, ".git", "objects", oid.slice(0, 2), oid.slice(2)),
+  );
+}
+
+// A checkout path holding a newline must reach the alternates file quoted;
+// Windows names cannot hold one.
+const NEWLINE = process.platform === "win32" ? "-" : "\n";
+
+test.each([
+  { format: "sha1", dir: "sha1-checkout" },
+  { format: "sha256", dir: `sha256${NEWLINE}checkout` },
+])(
+  "a scratch copy of a $format checkout stores only the objects the checkout lacks",
+  ({ format, dir }) => {
+    const checkout = join(scratch, dir);
+    mkdirSync(checkout);
+    git(checkout, ["init", "-q", "-b", "main", `--object-format=${format}`]);
+    for (const path of COMMITTED) write(checkout, path, `// ${path}\n`);
+    commitAll(checkout, "checkout");
+    write(checkout, UNCOMMITTED, "// not committed yet\n");
+
+    const ws = join(scratch, `${format}-ws`);
+    mkdirSync(ws);
+    const head = copyWorkspace(checkout, ws, { links: false });
+
+    expect(git(ws, ["rev-parse", "--show-object-format"]).trim()).toBe(format);
+    for (const path of COMMITTED) {
+      const oid = git(ws, ["rev-parse", `${head}:${path}`]).trim();
+      expect(git(checkout, ["cat-file", "-t", oid]).trim()).toBe("blob");
+      expect(storesLoose(ws, oid)).toBe(false);
+    }
+    const added = git(ws, ["rev-parse", `${head}:${UNCOMMITTED}`]).trim();
+    expect(storesLoose(ws, added)).toBe(true);
+    // Every object of the commit is readable from the copy.
+    expect(
+      git(ws, ["rev-list", "--objects", "--missing=print", head]),
+    ).not.toMatch(/^\?/m);
+  },
+);
