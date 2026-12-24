@@ -108,12 +108,15 @@ function committed(session: KeptSession, transaction: unknown): boolean {
   return session.pause();
 }
 
-/** Leave nothing of the open transaction, and be ready for the next one. */
+/** Leave nothing of the open transaction, and be ready for the next one. A
+ * session that did not confirm its rollback may still hold the transaction, so
+ * it decides nothing more. */
 function undo(session: KeptSession) {
   try {
     if (!session.lost) session.send("ROLLBACK");
   } catch (error) {
-    if (!session.lost) throw error;
+    if (!(error instanceof PostgresFailure)) throw error;
+    session.close();
   }
   if (session.lost) session.replace();
 }

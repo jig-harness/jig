@@ -31,7 +31,9 @@ export function standstill(mostMs: number): Standstill {
       try {
         return wait();
       } finally {
-        spent += performance.now() - from;
+        // A wait ends at the limit. What the clock shows beyond it, the whole
+        // machine stood still for, and recovery keeps its half.
+        spent = Math.min(limit, spent + performance.now() - from);
       }
     },
     recover(work) {

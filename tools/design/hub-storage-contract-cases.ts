@@ -123,6 +123,39 @@ export const contractCases: Readonly<Record<string, Case>> = {
     ).toMatchObject({ ok: false });
   },
 
+  async "a grant that reaches the work ends the leases of an older one"(
+    engine,
+  ) {
+    using store = await engine.open();
+    expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
+    const { subject, revision } = grant;
+    store.mutate("work", [], (tx) => {
+      for (const [repo, rev, expires] of [
+        ["ended", revision - 1, 50],
+        ["open", revision - 1, Number.MAX_SAFE_INTEGER],
+        ["same", revision, 50],
+      ] as const)
+        tx.run(
+          sql`INSERT INTO owner_lease VALUES ('work',${repo},1,${repo},${subject},'boot',${rev},${expires},NULL)`,
+        );
+      return accepted;
+    });
+    expect(
+      store.applyDirectoryGrant({ subject, revision, destination: "work" }),
+    ).toEqual(accepted);
+    expect(
+      store.db.all(
+        sql`SELECT repo,CASE WHEN released_ms IS NULL THEN 'held'
+          WHEN released_ms<expires_ms THEN 'cut short' ELSE 'had ended' END AS state
+          FROM owner_lease ORDER BY repo`,
+      ),
+    ).toEqual([
+      { repo: "ended", state: "had ended" },
+      { repo: "open", state: "cut short" },
+      { repo: "same", state: "held" },
+    ]);
+  },
+
   async "values come back as they were written"(engine) {
     using store = await engine.open();
     const written = "é \u{1f600} ' \\ \u0001 $1 ?";

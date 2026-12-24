@@ -1,7 +1,7 @@
 // The Hub's store on PostgreSQL. Both engines run the same contract cases. The
 // rest breaks the connection at each statement of a decision and asks what is
 // known afterwards.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import {
   connect,
@@ -247,6 +247,34 @@ test.skipIf(!address)(
     expect(orders(hub.db)).toEqual([]);
     expect(hub.partitionHead("work")?.sequence).toBe(0);
     expect(hub.mutate("work", [], work("quick"))).toEqual(accepted);
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "a Hub that itself stood still in a decision undoes it and goes on",
+  async () => {
+    await using store = await postgres(STANDSTILL);
+    using hub = await openPostgresStorage(store.config);
+    await turn();
+    const clock = spyOn(performance, "now");
+    let now = 0;
+    try {
+      expect(
+        hub.mutate("work", [], (tx) => {
+          // The machine sleeps while the answer is there already.
+          clock.mockImplementation(() => (now += 10 * STANDSTILL));
+          order(tx, "asleep");
+          order(tx, "awake");
+          return accepted;
+        }),
+      ).toMatchObject({ ok: false, code: "busy" });
+    } finally {
+      clock.mockRestore();
+    }
+    await turn();
+    expect(hub.mutate("work", [], work("next"))).toEqual(accepted);
+    expect(orders(hub.db)).toEqual(["next"]);
   },
   60_000,
 );
