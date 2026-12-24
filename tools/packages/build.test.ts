@@ -1,6 +1,7 @@
 // Real builds in scratch copies of the workspace (the checkout is never
 // written): the protocol reaches every consumer, an app-only edit leaves the
-// harness artifact alone, a clean, a cached and a second-directory build are
+// harness artifact alone, a plugin or harness release leaves every hub-line
+// artifact alone, a clean, a cached and a second-directory build are
 // byte for byte equal, and evidence that is missing, stale or skipped fails
 // while every task that ran passed.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -207,6 +208,49 @@ describe.skipIf(
       git(edits, ["checkout", "-q", "--", "."]);
     },
     SLOW,
+  );
+
+  test(
+    "a plugin release or a harness release leaves every hub-line artifact digest unchanged",
+    async () => {
+      await run(edits);
+      const base = artifactDigests(edits);
+      expect(base).toEqual(artifactDigests(first));
+      const map = readSnapshot(worktreeSource(edits)).map;
+      const hubLine = Object.values(map.lines)
+        .filter((line) => line.packages.includes("@jig/hub"))
+        .flatMap((line) => line.packages)
+        .filter((name) => name in base);
+      expect(hubLine.length).toBeGreaterThan(1);
+      expect(hubLine).not.toContain("@jig/harness");
+      const releases = [
+        ["plugin", ".claude-plugin", "plugin.json"],
+        ["packages", "harness", "package.json"],
+      ];
+      for (const parts of releases) {
+        const manifest = join(edits, ...parts);
+        // Written in the copy only: the folder is copied, never a link.
+        expect(realpathSync.native(manifest)).toBe(manifest);
+        const text = readFileSync(manifest, "utf8");
+        const bumped = text.replace(
+          /"version": "([^"]+)"/,
+          '"version": "$1-next"',
+        );
+        expect(bumped).not.toBe(text);
+        writeFileSync(manifest, bumped);
+        await run(edits);
+        const after = artifactDigests(edits);
+        expect(after["@jig/harness"]).not.toBe(base["@jig/harness"]);
+        for (const name of hubLine)
+          expect({
+            release: parts.join("/"),
+            name,
+            digest: after[name],
+          }).toEqual({ release: parts.join("/"), name, digest: base[name] });
+        git(edits, ["checkout", "-q", "--", "."]);
+      }
+    },
+    SLOW * 2,
   );
 
   describe("evidence that falls short while every task passed", () => {
