@@ -265,7 +265,8 @@ of step 7 files an issue with one.
 **Changing the account,** because it was lost or the site moves to a service
 account, is a command of its own. It works only while no claim or write on
 that site is open, keeps the earlier IDs as the Hub's own for reading history,
-and then asks for every consent again.
+and then asks for every consent again, or on a move to a service account for
+its credentials instead.
 
 **A site without a public address** loses nothing here: the callback is opened
 by the operator's browser, not by Atlassian, so the browser reaching the front
