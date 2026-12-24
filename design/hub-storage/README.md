@@ -56,13 +56,17 @@ transfer. Use UTF-8 byte order for identifiers and encoded sort keys.
 | Adapter | Physical choices | Transaction boundary |
 | --- | --- | --- |
 | SQLite | Local file, integer affinity for `BIGINT`, `BINARY` comparison, foreign keys on for each connection, write-ahead logging and full synchronization | One gated writer, `BEGIN IMMEDIATE` before deciding. Keep read transactions short and checkpoint outside decisions. |
-| PostgreSQL | Dedicated UTF-8 database with C collation, `BIGINT`, synchronous commit, logged tables, partial and composite B-tree indexes as shown | Read committed with `SELECT … FOR UPDATE` on the existing partition head before reading decision inputs. Use fresh statements after locking. Use repeatable read for snapshot construction. |
+| PostgreSQL | Dedicated UTF-8 database with C collation, `BIGINT`, synchronous commit, logged tables, partial and composite B-tree indexes as shown | Read committed, with a transaction-level advisory lock before reading decision inputs, so one decision at a time in the whole database. Use fresh statements after locking. Use repeatable read for snapshot construction. |
 
 Define the storage interface around complete operations. Both engines run the
 same ones
 ([ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v120)):
 the PostgreSQL connection runs in a worker thread that the Hub waits on under
-a deadline, and one place holds the statements it needs in other words. The
+a deadline, and one place holds the statements it needs in other words. One
+coordinator serves both engines too: it opens a transaction, asks what the
+decision wrote, appends that to the recovery log and commits, through the same
+small interface. [PostgreSQL under the coordinator](#postgresql-under-the-coordinator)
+says what stands behind it there. The
 adapter owns the [Drizzle](../../GLOSSARY.md#drizzle) queries, decoding,
 constraints and transaction handle. Expose decisions such as claim,
 consume and apply-source-change. No caller supplies a table name or
@@ -74,6 +78,41 @@ join challenge, proof, request arguments and delivery receipt in
 restricted bodies or independently sealed payloads. Keep signing keys
 outside the restored database. Never log raw viewer tokens, local
 personal credentials or worker secrets.
+
+### PostgreSQL under the coordinator
+
+- **One Hub writes.** Each transaction first takes one advisory lock, which
+  keeps every other Hub out and lets everybody read. A lock on a table would
+  also wait for the server's own upkeep, such as an automatic vacuum. A Hub that
+  starts beside one that is about to commit waits a short time, then gives up,
+  so it never compares its log with a store that is still changing.
+- **Three kinds of sessions.** Decisions have one. Reads of what is committed
+  have another, so they never see a decision that still waits for its log.
+  Each read of one moment holds a third, in a read-only transaction.
+- **Every commit counts itself** in the database, as in a SQLite file. A
+  server that took over without the last commits, or was restored, has another
+  count. The Hub then pauses and decides nothing on it.
+- **The deadline holds while the Hub serves.** All waits of one turn share it.
+  A decision that doesn't fit is undone as a whole and answered as busy. A
+  recovery serves nobody and may write back thousands of entries, so there
+  each single wait has the deadline alone.
+- **A lost answer to a `COMMIT`** is found out as
+  [ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v120)
+  says. When the entry stands in the log and the database lacks it, the Hub
+  pauses, and the next start applies the entry once.
+- **Each new session is checked** before it decides or reads: its database must
+  be this Hub's instance, and for a read it must hold the last commit. After a
+  lost answer to a `COMMIT` the count of commits must be the new one, because a server that took over can have given the
+  transaction's number to another.
+- **After a read without an answer** the Hub refuses new read sessions for the
+  length of one deadline, so a slow server can't stop it on every request.
+- **A Hub that is gone frees its locks.** The server ends its transaction when
+  the connection closes, within about 25 seconds when the machine vanished,
+  and after a minute when the Hub stands still.
+
+A rehearsal of a recovery, and proof after a crash that this is the database the
+last run wrote, still need a SQLite file. No Hub can be configured to open
+PostgreSQL yet.
 
 ### Durable records from first use
 
