@@ -146,6 +146,15 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-03"],
     readers: ["OP-VIEW-02", "OP-VIEW-03", "OP-VIEW-04", "OP-VIEW-05"],
   },
+  "repair-place-wait": {
+    name: "repair-place-wait",
+    entity: "Taken-over pull, in its repository partition",
+    binding: "The pull",
+    body: "The reason a round currently waits, or null once the wait ends. The occurrence time is when this wait was first observed.",
+    bodyFields: ["reason"],
+    writers: [],
+    readers: ["OP-VIEW-02", "OP-VIEW-03"],
+  },
   "reviewer-health": {
     name: "reviewer-health",
     entity: "The managed base, in its repository partition",

@@ -367,8 +367,8 @@ export type RepairPlace = "attempt" | "checks" | "round" | "read";
  * is such a wait, since nothing shows that it will ever start. Without
  * `served`, a due round and a wait hold nothing, since no host can claim a
  * round there.
- * `waitSinceMs` is the latest read's time while the verdict is younger than
- * the bound, or 0 when the wait is too old or nothing waits. */
+ * `waitSinceMs` is when the current round wait started, or 0 when no wait
+ * can hold a place. */
 export function repairPlace(
   facts: RoundFacts,
   decision: RoundDecision,
@@ -392,7 +392,7 @@ export function repairPlace(
     served &&
     decision.kind === "wait" &&
     waitSinceMs > 0 &&
-    nowMs - waitSinceMs <= REPAIR_READ_BOUND_MS
+    nowMs - waitSinceMs < REPAIR_READ_BOUND_MS
   )
     return "read";
   return undefined;

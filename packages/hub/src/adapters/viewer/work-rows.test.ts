@@ -72,7 +72,7 @@ test("a holder keeps its place sentence when its other sentences fill the row", 
     1,
   );
   expect(row?.reason).toContain(
-    "Its last read is recent enough to still show a due round, so it holds one of the repair places.",
+    "Its recent wait for the next round holds one of the repair places.",
   );
   expect(row?.reason?.length).toBeLessThanOrEqual(256);
 });

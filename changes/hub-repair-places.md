@@ -1,14 +1,9 @@
 ### Fixed
 
-- A pull request that the Hub took over holds one of the three repair places
-  only while work on it can come by itself: an attempt runs, a check of its
-  head still runs, a round is due and a connected host's grant names its
-  repository, or it waits and both the wait and its last read are less than an
-  hour old so that the next read may show a due round. A required check that
-  has not appeared counts as such a wait. A due round or a wait in a repository
-  that no host's grant names, and a wait whose age or last read is over an
-  hour, no longer holds a place, so it no longer stops the Hub from taking over
-  other listed authors' pull requests. When the limit blocks a due pull
-  request, the log says `hub.pull-not-taken-over` with code `repair-full` once
-  per change and names the holders, and Work says why each holder holds its
-  place.
+- A taken-over pull request holds one of the three repair places while an
+  attempt or its head checks run, or while a machine with a current grant and
+  recent feed contact can serve its due round. A wait, including one for a
+  required check that has yet to appear, holds a place only with such a machine
+  and while both the wait and its last read are under an hour old. When the
+  limit blocks an automatic takeover, the log names the holders once per change
+  and Work explains why each holds its place.

@@ -7,6 +7,7 @@ import type { SQL } from "drizzle-orm/sql";
 import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { readQuery, storageFailure } from "./connection.ts";
 import { feedOperations } from "./feed.ts";
+import type { RepairServing } from "./host-load.ts";
 import { operatorOperations } from "./operator-resolution.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { KEPT_CHANGES, keptChangeTimes } from "./source-change.ts";
@@ -86,6 +87,7 @@ export function viewerRead(
   mutate: RecoveryMutation,
   keep: KeepDerived,
   foldLog: () => Promise<void>,
+  served: RepairServing,
 ) {
   const admitted = readerQueue();
   // Stored facts this Hub's readers keep between reads; never shared with
@@ -146,7 +148,7 @@ export function viewerRead(
       await turn(true);
       return await run(
         {
-          ...workItemOperations(db, now, readRows),
+          ...workItemOperations(db, now, readRows, served),
           ...feed,
           ...operator,
           rowRounds,

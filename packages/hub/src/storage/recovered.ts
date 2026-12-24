@@ -80,7 +80,7 @@ import {
   clearPushSeedCapture,
 } from "./push-seed.ts";
 import { hostCapacityStorage } from "./host-capacity.ts";
-import { hostLoadOperations } from "./host-load.ts";
+import { hostLoadOperations, repairServing } from "./host-load.ts";
 import { lapseOperations } from "./lapse.ts";
 import { leaseOperations, WORK_LEASE_MS } from "./lease.ts";
 import { ownerLeaseOperations } from "./owner-leases.ts";
@@ -721,11 +721,14 @@ export async function recoverHubStorage(
   const now = options.now ?? Date.now;
   const cycles = cycleUpkeep();
   const writer = coordinatorWriter(connection, options, now, cycles);
+  const load = hostLoadOperations(read, now);
+  const served = repairServing(load);
   const readViewer = viewerRead(
     config.databasePath,
     writer.mutate,
     writer.keepDerived,
     writer.foldLog,
+    served,
   );
   const feed = feedOperations(read, writer.keepDerived);
   const held = heldSources(fence.recoveryEpoch, config.registrySources);
@@ -795,7 +798,7 @@ export async function recoverHubStorage(
         roundOfferOperations(writer.mutate, read, now, held),
         Object.assign(
           followupOfferOperations(writer.mutate, read, now, held),
-          takeOverOperations(writer.mutate, read, now, held),
+          takeOverOperations(writer.mutate, read, now, held, served),
           ownerPrioritiesOperations(writer.mutate, read, now),
           priorityFactOperations(read, now),
         ),
@@ -810,7 +813,6 @@ export async function recoverHubStorage(
       diagnose(options.onFailure, failure, appliedEntry(read, "work")),
     ),
   );
-  const load = hostLoadOperations(read, now);
   const { feedAskedAt } = load;
   const rollouts = Object.assign(
     rolloutFileOperations(writer.mutate, now),
@@ -827,7 +829,7 @@ export async function recoverHubStorage(
       viewerOperations(writer.mutate, read, now),
     ),
     Object.assign(
-      workItemOperations(read, now),
+      workItemOperations(read, now, undefined, served),
       Object.assign(feed, pushReadOperations(read)),
       Object.assign(
         load,

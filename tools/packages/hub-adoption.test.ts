@@ -2,11 +2,28 @@
 // takes one over only once it needs work, and leaves every other one alone.
 import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
-import { createAdoptions } from "../../packages/hub/src/program/adoptions.ts";
+import type { LogInput } from "../../packages/hub/src/core/log-record.ts";
+import {
+  createAdoptions,
+  logAdoption,
+} from "../../packages/hub/src/program/adoptions.ts";
 import { REPAIR_READ_BOUND_MS } from "../../packages/hub/src/drives/round.ts";
 import { createTakeOver } from "../../packages/hub/src/program/take-over.ts";
-import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
-import { list, person, PULL, pullAnswer } from "./hub-read-fixture.ts";
+import { repoPartition } from "../../packages/hub/src/storage/index.ts";
+import {
+  BASE,
+  FOREIGN_REPO_ID,
+  FORGE,
+  HEAD,
+  REPO_ID,
+} from "./hub-intake-fixture.ts";
+import {
+  list,
+  person,
+  PULL,
+  pullAnswer,
+  REPOSITORY,
+} from "./hub-read-fixture.ts";
 import {
   ISSUE_WORK,
   ledger,
@@ -23,28 +40,55 @@ const BOT = {
 };
 const AUTHORS = ["dependency-bot[bot]", "Person-501"];
 const never = new AbortController().signal;
+const OTHER = {
+  ...REPOSITORY,
+  repositoryId: String(FOREIGN_REPO_ID),
+  name: "ungranted",
+};
+const OTHER_REPO = "example-owner/ungranted";
+const REPOSITORY_IDS = [String(REPO_ID)];
 
-async function openAdoption(takeOverAuthors: readonly string[] = AUTHORS) {
-  const on = await openTakeover({ takeOverAuthors });
+async function openAdoption(
+  takeOverAuthors: readonly string[] = AUTHORS,
+  secondRepository = false,
+) {
+  const on = await openTakeover({
+    takeOverAuthors,
+    ...(secondRepository
+      ? {
+          repositories: [
+            { repositoryId: String(REPO_ID), repoId: REPO },
+            { repositoryId: OTHER.repositoryId, repoId: OTHER_REPO },
+          ],
+        }
+      : {}),
+  });
   const told: string[] = [];
+  const entries: LogInput[] = [];
+  const log = logAdoption({ log: (entry) => void entries.push(entry) });
   const clock = {
     wallMs: on.scratch.clock.now,
     sleep: () => Promise.resolve("elapsed" as const),
   };
-  const { source } = on;
+  const source = secondRepository
+    ? { ...on.source, repositories: [...on.source.repositories, OTHER] }
+    : on.source;
   const storage = on.store();
   const look = createAdoptions({
     storage,
     clock,
     source,
     takeOver: createTakeOver({ storage, clock, source }),
-    onAnswer: (workId, refused, holders) =>
+    onAnswer: (workId, refused, holders) => {
+      log(workId, refused, holders);
       told.push(
         `${workId} ${refused?.code ?? "taken"}${holders?.length ? ` by ${holders.join(" ")}` : ""}`,
-      ),
+      );
+    },
   });
   return Object.assign(on, {
     told,
+    entries,
     look: () => look(never),
     /** The first read shows who opened it, and the next one reads it whole. */
     async sees(shown: Shown) {
@@ -236,8 +280,9 @@ test("of forty that need work at once, three are repaired at a time", async () =
   await on.look();
   await on.look();
   expect(taken()).toEqual([1, 2, 3, 4]);
-  // Those whose last read is too old keep their places.
+  // Those whose last read is too old keep their places while the host serves.
   on.scratch.advance(200_000);
+  await on.feed.poll(null, { takenOverPulls: true });
   for (const number of [5, 6, 7]) await read(number);
   await on.look();
   await on.look();
@@ -286,29 +331,165 @@ async function pullNumbers(
   }
 }
 
+async function takeNumber(
+  on: Awaited<ReturnType<typeof openAdoption>>,
+  number: number,
+  repositoryId = String(REPO_ID),
+  repo = REPO,
+) {
+  const taken = await on.store().takeOverPull({
+    forgeId: FORGE,
+    repositoryId,
+    repo,
+    number,
+    actor: "operator",
+    defaultBranch: "main",
+    baseBranch: "main",
+  });
+  expect(taken).toMatchObject({ ok: true, value: { taken: { repo } } });
+}
+
 test("due rounds in a repository that no host grant names do not hold the repair places", async () => {
-  await using on = await openAdoption();
-  const ungranted = [1, 2, 3];
-  const granted = 4;
-  await pullNumbers(on, [...ungranted, granted], () => ({ check: "FAILURE" }));
-  // Taken over as belonging to a repository that the host's grant does not name.
-  for (const number of ungranted) {
-    const taken = await on.store().takeOverPull({
-      forgeId: FORGE,
-      repositoryId: String(REPO_ID),
-      number,
-      repo: "ungranted/repository",
-      actor: "configured-author",
-      defaultBranch: "main",
-      baseBranch: "main",
-      authors: AUTHORS,
+  await using on = await openAdoption(AUTHORS, true);
+  const partition = repoPartition(FORGE, OTHER.repositoryId);
+  const store = on.store();
+  expect(await store.addPartition(partition)).toMatchObject({ ok: true });
+  const conflicts = [1, 2, 3];
+  for (const number of conflicts) {
+    const at = on.scratch.clock.now();
+    const recorded = await store.recordTrustedRead({
+      captured: store.captureSourceTarget({
+        partition,
+        target: JSON.stringify(["pull", number]),
+      }),
+      coverage: "complete",
+      sourceUpdatedAtMs: at,
+      reads: [
+        {
+          kind: "forge",
+          repositoryId: OTHER.repositoryId,
+          observation: {
+            sourceInstanceId: FORGE,
+            repo: OTHER_REPO,
+            prNumber: number,
+            observedAtMs: at,
+            headSha: HEAD,
+            baseSha: BASE,
+            state: "open",
+            mergeableState: "dirty",
+            unresolvedThreadCount: 0,
+            pullLabels: [],
+            approvalEvidence: {
+              baseRef: "main",
+              coverage: "complete",
+              events: [],
+              forgeDecision: "none",
+            },
+          },
+        },
+      ],
+      pullReadiness: {
+        headBranch: {
+          name: `topic/${number}`,
+          repositoryId: OTHER.repositoryId,
+        },
+        managedBase: "main",
+        mergeable: "CONFLICTING",
+        mergeState: "DIRTY",
+        policy: {
+          revision: null,
+          requiredChecks: [],
+          reviewerApp: null,
+          reviewerPattern: null,
+          reviewWitness: null,
+          holdLabels: ["jig:hold"],
+        },
+        checks: [],
+        threadsComplete: true,
+        points: [],
+        reviewedHead: false,
+        earlierLine: {},
+      },
     });
-    expect(taken).toMatchObject({ ok: true });
+    expect(recorded).toMatchObject({ ok: true });
+    await takeNumber(on, number, OTHER.repositoryId, OTHER_REPO);
   }
-  expect(on.store().pullsInRepair(FORGE, String(REPO_ID))).toBe(0);
+  expect(store.roundsToOffer(FORGE, OTHER.repositoryId)).toEqual(
+    conflicts.map((number) => `pull:${FORGE}:${OTHER.repositoryId}:${number}`),
+  );
+  expect(store.pullsHoldingPlaces(FORGE, OTHER.repositoryId)).toEqual([]);
+  const fourth = 4;
+  await pullNumbers(on, [fourth], () => ({ check: "FAILURE" }));
+  expect(store.pullsToAdopt(FORGE, String(REPO_ID), REPO, AUTHORS)).toEqual([
+    fourth,
+  ]);
   await on.look();
-  expect(on.store().isTakenOver(workOf(granted))).toBe(true);
-  expect(on.told).toEqual([`${workOf(granted)} taken`]);
+  expect(store.isTakenOver(workOf(fourth))).toBe(true);
+  expect(on.told).toEqual([`${workOf(fourth)} taken`]);
+});
+
+test("adoption and Work agree when a machine stops polling, returns, or drops takeover support", async () => {
+  await using on = await openAdoption();
+  const store = on.store();
+  await on.sees({ check: "FAILURE", more: BOT });
+  const places = () => store.pullsHoldingPlaces(FORGE, String(REPO_ID));
+  const workPlace = () =>
+    store.readViewer(
+      on.scratch.clock.now,
+      async (view) => view.workItem(PULL_WORK, REPOSITORY_IDS)?.repair?.place,
+    );
+  expect(places()).toEqual([{ workId: PULL_WORK, place: "round" }]);
+  expect(await workPlace()).toBe("round");
+  on.scratch.advance(120_000);
+  await on.read({ check: "FAILURE", more: BOT });
+  expect(store.roundStage(PULL_WORK)).toBe("repair");
+  expect(places()).toEqual([]);
+  expect(await workPlace()).toBeUndefined();
+  await on.feed.poll(null, { takenOverPulls: true });
+  expect(places()).toEqual([{ workId: PULL_WORK, place: "round" }]);
+  expect(await workPlace()).toBe("round");
+  await on.feed.poll(null);
+  expect(places()).toEqual([]);
+  expect(await workPlace()).toBeUndefined();
+});
+
+test("a new round wait gets its own hour and a changed comparison does not extend it", async () => {
+  await using on = await openAdoption();
+  const store = on.store();
+  const places = () => store.pullsHoldingPlaces(FORGE, String(REPO_ID));
+  const decision = () =>
+    store.workItem(PULL_WORK, REPOSITORY_IDS)?.repair?.decision;
+  await on.sees({ check: "FAILURE", more: BOT });
+  on.scratch.advance(REPAIR_READ_BOUND_MS + 1);
+  await on.feed.poll(null, { takenOverPulls: true });
+  const wait = (head?: string) =>
+    on.read({
+      check: "FAILURE",
+      comments: [ledger(on.at(), { beatSeconds: 2400 })],
+      more: BOT,
+      ...(head ? { head } : {}),
+    });
+  await wait();
+  await on.look();
+  expect(decision()).toEqual({ kind: "wait", reason: "earlier-line" });
+  expect(places()).toHaveLength(1);
+  on.scratch.advance(REPAIR_READ_BOUND_MS + 1);
+  await on.feed.poll(null, { takenOverPulls: true });
+  await wait("9".repeat(40));
+  await on.look();
+  expect(decision()).toEqual({ kind: "wait", reason: "earlier-line" });
+  expect(places()).toEqual([]);
+  // A read that shows the line stopped ends the wait, so the next one is new.
+  await on.read({ check: "FAILURE", head: "9".repeat(40), more: BOT });
+  await on.look();
+  await wait("9".repeat(40));
+  await on.look();
+  expect(places()).toHaveLength(1);
+  on.scratch.advance(REPAIR_READ_BOUND_MS + 1);
+  await on.hub.restart();
+  await on.feed.poll(null, { takenOverPulls: true });
+  await wait("9".repeat(40));
+  expect(on.store().pullsHoldingPlaces(FORGE, String(REPO_ID))).toEqual([]);
 });
 
 test("a lapsed read gives up its place after the bound, and a fresh due round takes it back", async () => {
@@ -319,7 +500,8 @@ test("a lapsed read gives up its place after the bound, and a fresh due round ta
   // Its last read expired, and more than the bound ago.
   on.scratch.advance(REPAIR_READ_BOUND_MS + 1);
   expect(places()).toBe(0);
-  // A fresh read with a due round counts again.
+  // A fresh read with a due round counts again once the host is back.
+  await on.feed.poll(null, { takenOverPulls: true });
   await on.sees({ check: "FAILURE", more: BOT });
   expect(places()).toBe(1);
 });
@@ -329,23 +511,35 @@ test("three holders keep a fourth from being taken over, and the full limit is t
   const holders = [1, 2, 3];
   const fourth = 4;
   await pullNumbers(on, [...holders, fourth], () => ({ check: "FAILURE" }));
-  await on.look();
-  expect(
-    holders.map((number) => on.store().isTakenOver(workOf(number))),
-  ).toEqual([true, true, true]);
-  expect(on.store().isTakenOver(workOf(fourth))).toBe(false);
-  // Each holds its place for a real reason: an attempt, a due round, pending checks.
+  for (const number of holders) await takeNumber(on, number);
   expect(await on.offer("offerRound", workOf(1))).toMatchObject({ ok: true });
   const lease = await on.claim(workOf(1));
   assert(typeof lease === "object", String(lease));
   await pullNumbers(on, [3], () => ({ check: null }));
+  expect(on.store().pullsHoldingPlaces(FORGE, String(REPO_ID))).toEqual([
+    { workId: workOf(1), place: "attempt" },
+    { workId: workOf(2), place: "round" },
+    { workId: workOf(3), place: "checks" },
+  ]);
+  expect(
+    on.store().workItem(workOf(3), REPOSITORY_IDS)?.pullJudgment?.checks,
+  ).toBe("queued");
   await on.look();
   await on.look();
   expect(on.store().isTakenOver(workOf(fourth))).toBe(false);
-  const full = on.told.filter((line) => line.includes(" repair-full"));
-  expect(full).toHaveLength(1);
-  expect(full[0]).toContain(`${workOf(fourth)} repair-full`);
-  for (const number of holders) expect(full[0]).toContain(workOf(number));
+  expect(on.entries).toEqual([
+    {
+      level: "warn",
+      event: "hub.pull-not-taken-over",
+      fields: {
+        code: "repair-full",
+        workId: workOf(fourth),
+        holder1: workOf(1),
+        holder2: workOf(2),
+        holder3: workOf(3),
+      },
+    },
+  ]);
 });
 
 test("a pull request keeps its place while its attempt or its checks run", async () => {
@@ -363,6 +557,13 @@ test("a pull request keeps its place while its attempt or its checks run", async
   // So does another base, which ends its rounds.
   await on.read({ check: "FAILURE", more: { ...BOT, baseRefName: "next" } });
   expect(places()).toBe(1);
+  const placeInWork = await on
+    .store()
+    .readViewer(
+      on.scratch.clock.now,
+      async (view) => view.workItem(PULL_WORK, REPOSITORY_IDS)?.repair?.place,
+    );
+  expect(placeInWork).toBe("attempt");
   await on.read({ check: "FAILURE", labels: ["jig:hold"], more: BOT });
   expect(await on.end(lease)).toMatchObject({ ok: true });
   expect(places()).toBe(0);

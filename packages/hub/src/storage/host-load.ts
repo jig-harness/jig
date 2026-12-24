@@ -12,7 +12,10 @@ import {
   safeInteger,
   storedInteger,
 } from "./connection.ts";
-import type { StoredEnrollment } from "./enrollment-records.ts";
+import {
+  readEnrollments,
+  type StoredEnrollment,
+} from "./enrollment-records.ts";
 import {
   HOST_STAGES,
   type HostStage,
@@ -57,6 +60,36 @@ type Host = Pick<
 type StatusSample = HostStatusRequest["payload"];
 
 const PRESENT_MS = 120_000;
+
+/** A dispatcher asks for its feed at least every 30 seconds. */
+export const recentHostFeed = (askedAtMs: number | undefined, nowMs: number) =>
+  (askedAtMs ?? -Infinity) > nowMs - PRESENT_MS;
+
+export type RepairServing = (
+  db: Queries,
+  repo: string,
+  nowMs: number,
+) => boolean;
+
+type Contact = Pick<
+  ReturnType<typeof hostLoadOperations>,
+  "feedAskedAt" | "takesOverPulls"
+>;
+
+/** A taken-over pull needs a recent feed from a host with a current grant and
+ * the capability to carry it on. A temporarily full host can still serve it. */
+export function repairServing(contact: Contact): RepairServing {
+  return (db, repo, nowMs) =>
+    readEnrollments(db).some(
+      ({ role, status, scope, hostId, boot, grantRevision }) =>
+        role === "dispatcher" &&
+        status === "active" &&
+        scope.repositories.includes(repo.toLowerCase()) &&
+        recentHostFeed(contact.feedAskedAt(hostId), nowMs) &&
+        contact.takesOverPulls(hostId) &&
+        hostGrantMatches(db, "work", { hostId, boot, grantRevision, nowMs }),
+    );
+}
 
 /** The newest status of the host's present process. */
 function latestStatus(db: Queries, { hostId, boot }: Host) {
@@ -226,9 +259,13 @@ export function hostLoadOperations(read: Queries, now: () => number) {
       takesOverPulls = false,
       carriesQuestions = false,
     ): void {
-      if (!askedAt.has(hostId) || takesOver.has(hostId) !== takesOverPulls)
+      const nowMs = safeInteger(now(), "Hub clock");
+      if (
+        !recentHostFeed(askedAt.get(hostId), nowMs) ||
+        takesOver.has(hostId) !== takesOverPulls
+      )
         announced += 1;
-      askedAt.set(hostId, safeInteger(now(), "Hub clock"));
+      askedAt.set(hostId, nowMs);
       if (takesOverPulls) takesOver.add(hostId);
       else takesOver.delete(hostId);
       if (carriesQuestions) carries.add(hostId);

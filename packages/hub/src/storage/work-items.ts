@@ -10,6 +10,7 @@ import {
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
 import { roundState, type RoundView } from "./drive-rounds.ts";
+import type { RepairServing } from "./host-load.ts";
 import { linkedWork } from "./linked-work.ts";
 import {
   type PublicationLinks,
@@ -26,7 +27,7 @@ import {
   openedPullNumber,
 } from "./publication.ts";
 import { pullJudgment } from "./pull-readiness.ts";
-import { everTaken } from "./pull-takeover.ts";
+import { everTaken, takeoverOfWork } from "./pull-takeover.ts";
 import { type RepoHoldLabels, repoHoldLabels } from "./repo-hold-labels.ts";
 import { keptEvents } from "./source-history.ts";
 import { type DeclineReason, lastDecline } from "./offer-declines.ts";
@@ -262,6 +263,7 @@ export function workItemOperations(
   db: Queries,
   now: () => number,
   readRows: WorkReadRows = (query) => db.all(query),
+  served?: RepairServing,
 ) {
   const { sourceItem } = sourceItemOperations(db);
 
@@ -446,20 +448,35 @@ export function workItemOperations(
     };
   }
 
-  const repairOf = (
-    repair: NonNullable<ReturnType<typeof roundState>>,
-  ): NonNullable<WorkItem["repair"]> => ({
-    rounds: repair.rounds,
-    decision: repair.decision,
-    ...(repair.place ? { place: repair.place } : {}),
-    ...(repair.reviewExpiresAtMs === undefined
-      ? {}
-      : { reviewExpiresAtMs: repair.reviewExpiresAtMs }),
-    ...(repair.reviewPermissionSkipped
-      ? { reviewPermissionSkipped: true }
-      : {}),
-    ...(repair.newest ? { newest: repair.newest } : {}),
-  });
+  function repairOf(
+    workId: string,
+    nowMs: number,
+    activeAttempt: WorkAttempt | undefined,
+  ): WorkItem["repair"] {
+    const repair = roundState(db, workId, nowMs, { served });
+    if (!repair) {
+      // The takeover still owns its open attempt when the comparison changes.
+      return activeAttempt?.terminal === null && takeoverOfWork(db, workId)
+        ? {
+            rounds: activeAttempt.number,
+            decision: { kind: "wait", reason: "working" },
+            place: "attempt",
+          }
+        : undefined;
+    }
+    return {
+      rounds: repair.rounds,
+      decision: repair.decision,
+      ...(repair.place ? { place: repair.place } : {}),
+      ...(repair.reviewExpiresAtMs === undefined
+        ? {}
+        : { reviewExpiresAtMs: repair.reviewExpiresAtMs }),
+      ...(repair.reviewPermissionSkipped
+        ? { reviewPermissionSkipped: true }
+        : {}),
+      ...(repair.newest ? { newest: repair.newest } : {}),
+    };
+  }
 
   /** Active Hub-written refusal hold for this work, including legacy `{}` rows. */
   function refusalHoldField(
@@ -517,7 +534,7 @@ export function workItemOperations(
     const running = newest?.attempt.terminal === null;
     const judgment = pullJudgment(db, item, nowMs);
     const published = managed?.has(workId) ?? has("published");
-    const repair = roundState(db, workId, nowMs);
+    const repair = repairOf(workId, nowMs, newest?.attempt);
     return {
       workId,
       item,
@@ -534,7 +551,7 @@ export function workItemOperations(
         managed,
         sharedOpenings,
       ),
-      ...(repair ? { repair: repairOf(repair) } : {}),
+      ...(repair ? { repair } : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
       ...(has("offered") || ordered

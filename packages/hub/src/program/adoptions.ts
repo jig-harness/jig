@@ -3,6 +3,7 @@ import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // configuration lists, once they need work. The storage decides, with the same
 // checks as for one that a person names. A healthy one stays as it is.
 import type { HubClock } from "../core/clock.ts";
+import type { BoundedLogger } from "../core/logger.ts";
 import type { GithubRepository } from "../intake/index.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { repoPartition } from "../storage/records.ts";
@@ -43,7 +44,12 @@ export const byListedAuthor =
 export interface AdoptionOptions {
   readonly storage: Pick<
     RecoveredHubStorage,
-    "decisions" | "pullsHoldingPlaces" | "pullsToAdopt" | "quarantine"
+    | "decisions"
+    | "hostsAnnounced"
+    | "observeRepairPlaces"
+    | "pullsHoldingPlaces"
+    | "pullsToAdopt"
+    | "quarantine"
   >;
   readonly clock: Pick<HubClock, "wallMs" | "sleep">;
   readonly source: IssueSource | undefined;
@@ -57,6 +63,36 @@ export interface AdoptionOptions {
     holders?: readonly string[],
   ) => void;
   readonly onDefect: () => void;
+}
+
+export const ADOPTION_LOG_EVENTS = {
+  "hub.pull-taken-over": { workId: "identifier" },
+  "hub.pull-not-taken-over": {
+    workId: "identifier",
+    code: "identifier",
+    holder1: "identifier",
+    holder2: "identifier",
+    holder3: "identifier",
+  },
+} as const;
+
+export function logAdoption(
+  logger: Pick<BoundedLogger, "log">,
+): AdoptionOptions["onAnswer"] {
+  return (workId, refused, holders) =>
+    logger.log({
+      level: refused ? "warn" : "info",
+      event: refused ? "hub.pull-not-taken-over" : "hub.pull-taken-over",
+      fields: {
+        workId,
+        ...(refused ? { code: refused.code } : {}),
+        ...Object.fromEntries(
+          (holders ?? [])
+            .slice(0, MAX_IN_REPAIR)
+            .map((id, index) => [`holder${index + 1}`, id]),
+        ),
+      },
+    });
 }
 
 /** Look at the listed authors' pull requests of every repository once. */
@@ -121,9 +157,13 @@ export function createAdoptions({
   return async (stopping: AbortSignal): Promise<void> => {
     if (!source || storage.quarantine().active) return;
     const { forgeId, repositories } = source;
-    const holders = repositories.flatMap(({ repositoryId }) =>
-      storage.pullsHoldingPlaces(forgeId, repositoryId),
-    );
+    const holders = [];
+    for (const { repositoryId } of repositories) {
+      if (stopping.aborted) return;
+      holders.push(
+        ...(await storage.observeRepairPlaces(forgeId, repositoryId)),
+      );
+    }
     // A refused one uses up a place in this look, since it was read as well.
     let room = MAX_IN_REPAIR - holders.length;
     let blocked: string | undefined;
@@ -150,9 +190,7 @@ export function createAdoptions({
     const after = repositories.flatMap(({ repositoryId }) =>
       storage.pullsHoldingPlaces(forgeId, repositoryId),
     );
-    const holderIds = (after.length ? after : holders).map(
-      ({ workId }) => workId,
-    );
+    const holderIds = after.map(({ workId }) => workId).sort();
     if (holderIds.length < MAX_IN_REPAIR) {
       full = undefined;
       return;
@@ -187,7 +225,7 @@ export function startAdoptions(
     let dueAtMs = 0;
     while (!signal.aborted) {
       await observeLoopPass("adoptions", async () => {
-        const decisions = storage.decisions();
+        const decisions = storage.decisions() + storage.hostsAnnounced();
         if (decisions !== seen || dueAtMs <= clock.wallMs()) {
           seen = decisions;
           dueAtMs = clock.wallMs() + AGAIN_MS;

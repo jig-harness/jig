@@ -18,11 +18,13 @@ import {
   reviewEvidenceAt,
   type RoundDecision,
   type RoundFacts,
+  type RoundWait,
   roundsLike,
 } from "../drives/round.ts";
 import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
+import type { RepairServing } from "./host-load.ts";
 import { holdsWork } from "./lapse.ts";
 import {
   answeredPoints,
@@ -37,7 +39,6 @@ import {
   lastReadAtMs,
   pullJudgment,
   readinessFacts,
-  sameVerdictForAtLeast,
   wasSeenStoppedSince,
 } from "./pull-readiness.ts";
 import { failedCommitChecks } from "./source-checks.ts";
@@ -47,13 +48,7 @@ import {
   type Takeover,
   takeoverOfWork,
 } from "./pull-takeover.ts";
-import { readEnrollments } from "./enrollment-records.ts";
-import {
-  canonicalJson,
-  hostGrantMatches,
-  parseStoredJson,
-  repoPartition,
-} from "./records.ts";
+import { canonicalJson, parseStoredJson, repoPartition } from "./records.ts";
 import {
   lastSourceIneligibleAt,
   pullRepositoryId,
@@ -64,7 +59,7 @@ import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { RELEASED_BEFORE_START } from "./unstarted.ts";
 import { sourceItemOf } from "./work-id.ts";
-import { roundWaitHandoff } from "./round-waits.ts";
+import { observedPlaceWait, roundWaitHandoff } from "./round-waits.ts";
 
 /** An effect that may still act, or whose end only a person can say. */
 const UNSETTLED = sql.raw(
@@ -378,33 +373,14 @@ function decideRound(
   return next;
 }
 
-/** Whether a connected dispatcher host's unexpired grant names the repository,
- * so a due round there can be claimed. */
-function grantServes(db: Queries, repo: string, nowMs: number): boolean {
-  const wanted = repo.toLowerCase();
-  return readEnrollments(db).some(
-    ({ role, status, grantExpiresAtMs, scope, hostId, boot, grantRevision }) =>
-      role === "dispatcher" &&
-      status === "active" &&
-      grantExpiresAtMs > nowMs &&
-      scope.repositories.some((name) => name.toLowerCase() === wanted) &&
-      hostGrantMatches(db, "work", { hostId, boot, grantRevision, nowMs }),
-  );
-}
-
-/** Where the rounds of a pull request stand, or undefined when it is not one
- * that this Hub looks after. With `assumed`, as if it had been taken over. */
-export function roundState(
+function roundFactsOf(
   db: Queries,
   workId: string,
+  ref: SourceItemRef,
+  managed: NonNullable<ReturnType<typeof managedComparison>>,
+  counted: readonly EarlierRound[],
   nowMs: number,
-  assumed?: Takeover,
-  found?: readonly Opening[],
 ) {
-  const ref = sourceItemOf(workId);
-  if (!ref || !workId.startsWith("pull:")) return undefined;
-  const managed = managedComparison(db, workId, ref, assumed, found);
-  if (!managed) return undefined;
   const { item, pull, origin } = managed;
   const { headSha } = pull;
   const works = [workId, origin];
@@ -420,8 +396,6 @@ export function roundState(
     !changedSince(db, workId, readAtMs, headSha, nowMs);
   const read = isWhole && readinessFacts(db, item, nowMs);
   const readiness = read ? reviewEvidenceAt(read, nowMs) : undefined;
-  const rounds = earlierRounds(db, workId);
-  const counted = countedRounds(rounds);
   const bound = counted.map(({ round, unrelatedChecks }) => ({
     ...round,
     ...(unrelatedChecks.length ? { unrelatedChecks } : {}),
@@ -456,40 +430,92 @@ export function roundState(
     answered: answeredPoints(db, workId),
     rounds: bound,
   };
-  const decision = roundWaitHandoff(
+  return { facts, read, bound };
+}
+
+function placeOfRound(
+  db: Queries,
+  ref: SourceItemRef,
+  facts: RoundFacts,
+  { decision, since }: ReturnType<typeof roundWaitHandoff>,
+  lastReadMs: number,
+  nowMs: number,
+  served: RepairServing,
+) {
+  const active = repairPlace(facts, decision, 0, nowMs, false);
+  if (active) return active;
+  if (decision.kind !== "round" && decision.kind !== "wait") return undefined;
+  if (!served(db, facts.pull.repo, nowMs)) return undefined;
+  if (decision.kind === "round") return "round";
+  if (lastReadMs <= nowMs - REPAIR_READ_BOUND_MS) return undefined;
+  const prior = since === undefined ? observedPlaceWait(db, ref) : undefined;
+  const waitSince =
+    prior?.body.reason === decision.reason ? prior.occurredAtMs : nowMs;
+  return repairPlace(facts, decision, since ?? waitSince, nowMs, true);
+}
+
+interface RoundStateOptions {
+  readonly assumed?: Takeover;
+  readonly openings?: readonly Opening[];
+  readonly served?: RepairServing | undefined;
+}
+
+/** Where the rounds of a pull request stand, or undefined when it is not one
+ * that this Hub looks after. With `assumed`, as if it had been taken over. */
+export function roundState(
+  db: Queries,
+  workId: string,
+  nowMs: number,
+  { assumed, openings, served }: RoundStateOptions = {},
+) {
+  const ref = sourceItemOf(workId);
+  if (!ref || !workId.startsWith("pull:")) return undefined;
+  const managed = managedComparison(db, workId, ref, assumed, openings);
+  if (!managed) return undefined;
+  const rounds = earlierRounds(db, workId);
+  const counted = countedRounds(rounds);
+  const { facts, read, bound } = roundFactsOf(
+    db,
+    workId,
+    ref,
+    managed,
+    counted,
+    nowMs,
+  );
+  const waiting = roundWaitHandoff(
     db,
     ref,
-    headSha,
+    managed.pull.headSha,
     decideRound(db, ref, facts, rounds, counted),
     nowMs,
   );
+  const { decision, since } = waiting;
   const task = counted.at(-1)?.round.task;
   const newest = task && { task, number: roundsLike(task, bound) };
-  const lastReadMs = lastReadAtMs(db, item);
-  const takenOver = !!takeoverOfWork(db, workId);
-  let place = takenOver
-    ? repairPlace(facts, decision, lastReadMs, nowMs, false)
-    : undefined;
-  if (
-    !place &&
-    takenOver &&
-    (decision.kind === "round" || decision.kind === "wait") &&
-    grantServes(db, pull.repo, nowMs)
-  ) {
-    // A wait keeps its place while its read is recent and its verdict is young.
-    const waitSinceMs =
-      decision.kind === "wait" &&
-      lastReadMs > 0 &&
-      !sameVerdictForAtLeast(db, item, nowMs, REPAIR_READ_BOUND_MS)
-        ? lastReadMs
-        : 0;
-    place = repairPlace(facts, decision, waitSinceMs, nowMs, true);
-  }
+  const place =
+    served && takeoverOfWork(db, workId)
+      ? placeOfRound(
+          db,
+          ref,
+          facts,
+          waiting,
+          lastReadAtMs(db, managed.item),
+          nowMs,
+          served,
+        )
+      : undefined;
+  const waitToRecord: RoundWait | null =
+    since === undefined &&
+    decision.kind === "wait" &&
+    decision.reason !== "working"
+      ? decision.reason
+      : null;
   return {
     ref,
     rounds: rounds.length,
-    ...reviewPermissionFields(read, readiness, nowMs),
+    ...reviewPermissionFields(read, facts.readiness, nowMs),
     decision,
+    waitToRecord,
     ...(place ? { place } : {}),
     ...(newest ? { newest } : {}),
   };

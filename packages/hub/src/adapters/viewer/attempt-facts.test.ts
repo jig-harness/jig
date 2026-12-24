@@ -73,7 +73,7 @@ test("a taken-over pull request says why it holds a repair place", () => {
     "Its due repair round holds one of the repair places.",
   ]);
   expect(held("read")).toEqual([
-    "Its last read is recent enough to still show a due round, so it holds one of the repair places.",
+    "Its recent wait for the next round holds one of the repair places.",
   ]);
   expect(
     placeText({

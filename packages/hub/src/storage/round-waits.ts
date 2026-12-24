@@ -9,6 +9,8 @@ import {
   type RepairReadWait,
   reviewEvidenceAt,
   type RoundDecision,
+  type RoundWait,
+  REPAIR_READ_BOUND_MS,
   roundReadiness,
 } from "../drives/round.ts";
 import type { Queries } from "./connection.ts";
@@ -18,12 +20,13 @@ import {
   readinessDeadlinesAfter,
 } from "./readiness-attempt.ts";
 import { canonicalJson } from "./records.ts";
-import { latestEvent } from "./source-events.ts";
+import { appendEvent, latestEvent } from "./source-events.ts";
 import type { SourceItemRef, TrustedRead } from "./source-model.ts";
 import { workIdOf } from "./work-id.ts";
 
 type Pull = Extract<TrustedRead, { kind: "forge" }>["observation"];
-const WAIT_MS = 60 * 60_000;
+const WAIT_MS = REPAIR_READ_BOUND_MS;
+const REPAIR_PLACE_WAIT = "repair-place-wait";
 export const PULL_READINESS = "pull-readiness";
 
 interface Wait {
@@ -123,23 +126,50 @@ export function roundWaitHandoff(
   headSha: string,
   decision: RoundDecision,
   nowMs: number,
-): RoundDecision {
-  if (decision.kind !== "wait") return decision;
+): { decision: RoundDecision; since?: number } {
+  if (decision.kind !== "wait") return { decision };
   const { reason } = decision;
   if (reason !== "checks" && reason !== "reviewer" && reason !== "evidence")
-    return decision;
+    return { decision };
   const read = latestEvent(db, ref.partition, PULL_READINESS, ref.item)?.body;
   const wait =
     read?.headSha === headSha
       ? (read.roundWait as Wait | undefined)
       : undefined;
   if (wait && (reason === "evidence" || wait.reason === reason))
-    return handoff(decision, wait.reason, wait.since, nowMs);
+    return {
+      decision: handoff(decision, wait.reason, wait.since, nowMs),
+      since: wait.since,
+    };
   const since =
     reason === "evidence" ? failedReadinessSince(db, ref, headSha) : undefined;
   return since === undefined
-    ? decision
-    : handoff(decision, reason, since, nowMs);
+    ? { decision }
+    : { decision: handoff(decision, reason, since, nowMs), since };
+}
+
+export const observedPlaceWait = (db: Queries, ref: SourceItemRef) =>
+  latestEvent(db, ref.partition, REPAIR_PLACE_WAIT, ref.item);
+
+/** Retain the first observation of this round wait across newer forge reads
+ * and restarts. A different decision ends the old wait. */
+export function recordPlaceWait(
+  db: Queries,
+  ref: SourceItemRef,
+  reason: RoundWait | null,
+  nowMs: number,
+): boolean {
+  if ((observedPlaceWait(db, ref)?.body.reason ?? null) === reason)
+    return false;
+  appendEvent(db, {
+    partition: ref.partition,
+    family: REPAIR_PLACE_WAIT,
+    entity: ref.item,
+    binding: ref.item,
+    occurredAtMs: nowMs,
+    body: { reason },
+  });
+  return true;
 }
 
 function handoff(

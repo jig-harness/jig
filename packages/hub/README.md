@@ -1847,24 +1847,25 @@ requests hold the repair places. The Hub tries a refused one again after ten
 minutes. For `several-issues`, run the command with `--issue`. The Hub leaves a
 held pull request alone.
 
-At most three are repaired at once, the oldest first. While three pull requests
-that were taken over, in all repositories together, hold a
-[repair place](../../GLOSSARY.md#repair-place), the Hub
-adds none of these authors. One holds a place while an attempt on it runs, while
-the checks of its head are still running, while a round is due and a connected
-host's grant names its repository, or while it waits and both the wait and its
-last read are less than an hour old so that the next read may show a due round.
-A required check that has not appeared on its head counts as such a wait, not
-as a running check. A due round or a wait gives up its place without losing the
-takeover when no connected host's grant names its repository, or once the wait
-or the time since its last read has passed an hour; a running attempt and
-running checks keep theirs. A held one gives up its place once its attempt has
-ended, and so does one that used up its rounds. It takes a place again when a
-grant is added or a fresh read shows a due round. When the limit keeps a due pull request of a
-listed author from being taken over, the log says `hub.pull-not-taken-over` with
-code `repair-full` once per change, naming the pull requests that hold the
-places, and Work says on each holder's row why it holds its place. Those you
-name with the command are taken over at any time.
+At most three are repaired at once, the oldest first. While three taken-over
+pull requests across all repositories hold a
+[repair place](../../GLOSSARY.md#repair-place), the Hub pauses automatic
+takeovers. An open repair attempt or pending checks on the head hold a place
+until they end or the Hub hands the wait to a person.
+
+A due round holds a place when a host with a current grant for the repository
+has asked for its feed in the last two minutes and supports taken-over pull
+requests. With such a host, a wait also holds a place while both the wait
+itself and the last read are less than an hour old. A required check that has
+yet to appear follows the wait rule. A pull request remains taken over when its
+place frees and can take a place again when a host returns or a fresh read
+shows a due round. A hold or the round limit frees the place after the active
+attempt ends.
+
+When the limit blocks a due pull request from a listed author, Work shows why
+each holder has its place. The log records `hub.pull-not-taken-over` with
+`repair-full` and the holders once per change. You can still take over a pull
+request with the command.
 
 A Hub of a release that does not know `takeOverAuthors` refuses to start with
 it. Remove the field before you go back.

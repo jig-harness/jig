@@ -104,7 +104,7 @@ const PLACE_TEXT: Record<RepairPlace, string> = {
   checks:
     "The checks of its head hold one of the repair places while they run.",
   round: "Its due repair round holds one of the repair places.",
-  read: "Its last read is recent enough to still show a due round, so it holds one of the repair places.",
+  read: "Its recent wait for the next round holds one of the repair places.",
 };
 
 /** Why a taken-over pull request holds one of the bounded repair places. A

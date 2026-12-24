@@ -94,8 +94,8 @@ export function roundOfferOperations(
         return [...openRoundCandidates(read, forgeId, repositoryId)]
           .sort(([one], [other]) => (one < other ? -1 : one > other ? 1 : 0))
           .flatMap(([workId, openings]) =>
-            roundState(read, workId, nowMs, undefined, openings)?.decision
-              .kind === "round" && !isPullOffered(read, workId, nowMs)
+            roundState(read, workId, nowMs, { openings })?.decision.kind ===
+              "round" && !isPullOffered(read, workId, nowMs)
               ? [workId]
               : [],
           );
