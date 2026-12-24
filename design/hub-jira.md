@@ -50,13 +50,20 @@ The Hub and dispatcher packages still bundle only `plugin/shared`
   only. Atlassian ended sales of new Data Center subscriptions to new
   customers on 2026-03-30, and Data Center reaches its end of life on
   2029-03-28.
-- **One [service account](../GLOSSARY.md#service-account) per Jira site.**
-  The site's administrator creates it, gives it a role on the served
-  projects only, and hands over two credentials: one that reads, which the
-  Hub holds, and one that reads and writes, which only the dispatcher holds.
-  The Hub writes nothing on Jira; the claim and every later write are the
-  dispatcher's, as on the forge and on Linear
+- **One account made for the Hub per Jira site, and two ways to sign it in.**
+  The first one built is an [OAuth 2.0 (3LO) app](../GLOSSARY.md#3lo-app):
+  the customer's site supplies a client id and a secret, and the account made
+  for the Hub consents once. The second is a
+  [service account](../GLOSSARY.md#service-account), which needs no consent.
+  Either way the account has a role on the served projects only, and carries
+  two credentials: one that reads, which the Hub holds, and one that reads and
+  writes, which only the dispatcher holds. The Hub writes nothing on Jira; the
+  claim and every later write are the dispatcher's, as on the forge and on
+  Linear
   ([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#amendments)).
+  [Signing in](#signing-in) has how, and
+  [one question](#open-before-the-first-customer) that is open before the
+  first customer.
 - **A served project has one server.** A Jira project the Hub serves is
   served by that Hub alone: by no other Hub (its
   [source binding](../GLOSSARY.md#source-binding),
@@ -98,20 +105,18 @@ calls](outbound-calls.md) until the Hub reads Jira's quota headers. Jira's
 "is blocked by" links become the Hub's blockers, and its status categories
 and priorities map to the Hub's normalized states and priorities.
 
-[Jira Cloud webhooks](https://developer.atlassian.com/cloud/jira/platform/webhooks/)
-can be verified today: a webhook an administrator registers with a secret
-carries an HMAC signature in its `X-Hub-Signature` header, and one an
-OAuth 2.0 app registers carries a token signed with the app's secret. A
-delivery can come more than once (its `X-Atlassian-Webhook-Identifier`
-stays the same across retries) or not at all after its retries. So
-webhooks come after the first version and only shorten the wait; polling
-stays as the sweep that finds what they miss.
+Webhooks come after the first version and only shorten the wait
+([Webhooks](#webhooks)); polling stays as the sweep that finds what they miss.
 
 ### Starting
 
 Work on a served project starts as it does on Linear: from the pickup label,
 or from a person's assignment to the served identity that the issue's
-history attributes to that person.
+history attributes to that person. The served identity is the account made
+for the Hub. With a 3LO app that account looks like a person's in Jira, so the
+Hub knows it by its account ID, never by its kind: a change made by that ID is
+the Hub's own and never counts as a person's assignment, also when somebody
+signed in as it by hand.
 
 ### Claiming
 
@@ -130,12 +135,12 @@ comment or issue property. So Jira cannot be the lock.
    already set, and the dispatcher writes only the status and the marker.
 4. **It checks the claim in the issue's history,** looking only at changes
    made since it recorded the intent. For a label pickup: exactly one
-   change of assignee, from nobody to ours, made by the service account.
+   change of assignee, from nobody to ours, made by the Hub's own account.
    For an assignment pickup: no change of assignee since the intent, and
    the newest change before it made by a person (the start rule above).
    This is the proof the Linear claim already uses. A Jig claim marker
    naming another lease, or a change of assignee or status made by an
-   account that is neither the service account nor a person, stops the
+   account that is neither the Hub's own nor a person's, stops the
    project until the operator confirms again that nothing else serves it.
    Another server that works with a person's credential and writes no
    marker looks like that person's own edit; against it only the
@@ -166,20 +171,224 @@ page shows Jira's refusals in its own words.
 
 ### Signing in
 
-The service account signs in with an
+Both ways call the site through `api.atlassian.com/ex/jira/<cloudId>`, which
+the adapter already speaks, and both end in the same thing for the rest of the
+Hub: a file with an access token and the time it ends. So reading, claiming
+and writing back do not know which way a site uses.
+
+What this section says about Atlassian was read on 2026-12-24. "Atlassian's
+3LO page" is
+[OAuth 2.0 (3LO) apps](https://developer.atlassian.com/cloud/jira/platform/oauth-2-3lo-apps/).
+
+#### First: a 3LO app
+
+**The account.** The team makes an Atlassian account for the Hub alone, with a
+mailbox and a second factor that the team keeps, not one person. It has a role
+on the served projects only. It is an ordinary user account, so expect it to
+take a Jira seat. A service account cannot do this part: it
+"[cannot be used for interactive login](https://support.atlassian.com/user-management/docs/manage-api-tokens-for-service-accounts/)".
+Nobody works in Jira as this account, because the claim rules read every
+change it makes as the Hub's.
+
+**The apps.** Signed in as that account, the team creates two apps in
+Atlassian's developer console, each with the resource-level grant, whose
+tokens work only on the site chosen at consent:
+
+| App | Held by | Scopes |
+| --- | --- | --- |
+| Read | the Hub | `read:jira-work`, `read:jira-user`, `offline_access` |
+| Write | one dispatcher | those, and `write:jira-work` |
+
+- **Two apps, not one,** because "only one grant exists per app for a given
+  Atlassian account" and the scopes of a new consent replace the earlier ones
+  (Atlassian's 3LO page). One app would give the Hub the dispatcher's rights.
+  Both act as the same account, so the claim's proof has one author.
+- **The account owns the apps.** An app is private at first: only its owner
+  can install it. Owned by the account, it needs no sharing, and it does not
+  go when a person does. The console now allows
+  [several administrators and a change of owner](https://developer.atlassian.com/cloud/oauth/changelog/);
+  add a second one.
+- **A second dispatcher needs a write app of its own.** Two machines cannot
+  share a refresh token that is replaced at every use. A site with many
+  dispatchers is better served by the service account.
+
+**The scopes, least first.** These are Atlassian's
+[classic scopes](https://developer.atlassian.com/cloud/jira/platform/scopes-for-oauth-2-3LO-and-forge-apps/),
+which it recommends over the finer ones. `read:jira-work` covers search,
+issues, their history and the account's own rights; `read:jira-user` tells who
+consented; `write:jira-work` covers assigning, transitions, comments, new
+issues and links. It would also allow deleting issues, so the account's
+project role must not. `offline_access` is what makes Atlassian give a refresh
+token. No `manage:` scope is asked for. A scope added later needs a new
+consent, so nothing widens by itself. One gap is known: a 3LO token has been
+seen to get an empty field list from Jira's create metadata, so the live proof
+of step 7 files an issue with one.
+
+**Consent, once per app.** A command on the machine that keeps the credential
+(the Hub's for the read app, the dispatcher's for the write app) starts it:
+
+1. It makes a random `state` that is used once and ends after ten minutes, and
+   prints Atlassian's address. The operator opens it in a private window and
+   signs in as the Hub's account; in an ordinary window Atlassian would take
+   whoever is signed in already.
+2. Atlassian sends the browser to the callback,
+   `<dashboardOrigin>/sources/jira/callback` on the Hub's
+   [front](../GLOSSARY.md). The front passes this one path on. The Hub accepts
+   only a `state` that a waiting command registered, keeps the code for that
+   command in memory, and shows "Go back to your terminal". It asks for no
+   Hub session, which a private window does not have. The dispatcher's
+   command registers its `state`, and gets its code, over the dispatcher's
+   own connection to the Hub.
+3. The waiting command collects the code and exchanges it. The exchange needs
+   the app's secret, which only that machine has. So the Hub can carry the
+   write app's code without being able to use it.
+4. The command checks the result before it keeps anything: the token's sites
+   (`accessible-resources`) must be exactly the configured one, with the
+   scopes above and no other; `myself` names the account, and the operator confirms
+   that it is the one made for the Hub; its rights must not include
+   administering the site, or reaching a project the Hub does not serve. The
+   account ID is stored. A later consent by another account is refused, since
+   it would change whose edits count as the Hub's.
+
+**A site without a public address** loses nothing here: the callback is opened
+by the operator's browser, not by Atlassian, so the browser reaching the front
+over the private network is enough. Where even that is not possible, the
+operator copies the address the browser was sent to, which holds the code and
+the `state`, and pastes it into the waiting command. The page itself need not
+load. Only webhooks need a public address.
+
+An organization's administrator can
+[block apps that users install](https://support.atlassian.com/security-and-access-policies/docs/manage-your-users-third-party-apps/).
+Then the consent is refused until they allow it; apps already installed keep
+working.
+
+#### Keeping the sign-in
+
+The access token ends after the time Atlassian names in `expires_in`. A new
+one costs the refresh token: each use returns a new refresh token and disables
+the old one. Atlassian names two limits (3LO page): a refresh token unused for
+90 days ends, and for 10 minutes after its use the old one may be sent again
+without being taken for a theft. There was also a limit of 365 days;
+[Atlassian removed it](https://community.developer.atlassian.com/t/updated-31-january-2022-action-required-deprecating-persistent-refresh-tokens/54172/14).
+
+**One program renews, never the Hub's own process.** `renew-tokens`, which a
+timer starts and which already renews the forge's tokens, gets a Jira kind. It
+alone reads the client secret and the sign-in file: the refresh token, the
+account ID, the site and the scopes. The Hub and the dispatcher read only the
+access-token file beside it. So two Hub processes side by side during an
+upgrade are two readers, not two renewers.
+
+One renewal:
+
+1. **Take the file's lock,** the one that `renew-tokens` has. It ends with the
+   process that holds it. Read the sign-in file only under the lock, so a
+   second renewer finds the new token and has nothing to do.
+2. **Renew at half of the access token's life,** so that many attempts are
+   left before reading stops.
+3. **Note the attempt and its time in the sign-in file,** then send it.
+4. **Write the new refresh token first:** a new file, synced, moved over the
+   old one, and the directory synced. Only then write the access-token file.
+   A token that is not on disk is never used.
+
+| What goes wrong | What happens |
+| --- | --- |
+| The answer is lost, or the process is killed before step 4 | The next attempt sends the same refresh token again, at once and then every minute. Within the 10 minutes Atlassian answers it with a new pair. |
+| No answer for longer: an outage of Atlassian or the network | The attempts go on at the timer's pace. If Atlassian never got the request, the token is unused and still works. If it did, the token's successor is lost to us already, so trying costs nothing. |
+| The machine restarts | The files are on disk, and the timer also runs at start. Only an answer lost by a stop that then lasts more than 10 minutes needs a new consent. |
+| The Hub's database is restored | Nothing: the sign-in is not in the database or its [backup](../packages/hub/README.md), so a restore cannot put a used token back. |
+| The machine is lost, or its disk goes back to an old image | The old refresh token was used, so Atlassian refuses it. One new consent by the same account; the cursor and the claims go on. |
+| Somebody copies the files to a second machine | Both would renew, and Atlassian would end the sign-in for both. Moving is allowed, copying is not, and a rehearsal of a restore leaves these files out. |
+| Atlassian refuses with `invalid_grant` | Under the lock, the sign-in has ended. The program stops trying and records it. Every other refusal keeps the token and is retried. |
+
+The files are private to the account that runs the renewal, the access-token
+file to its reader. No token, code or secret is ever in a log, an error or an
+export.
+
+**When consent ends.** It ends when the account revokes it, an administrator
+uninstalls the app, the account's password changes, or nothing renewed for 90
+days (3LO page). A
+[password policy that expires passwords](https://support.atlassian.com/security-and-access-policies/docs/manage-your-password-policy/)
+therefore ends it each time; exempt the account or plan the consent. Then:
+
+- The page's source row turns to "Jira sign-in ended" and says since when, for
+  which site and account, when Jira was last read, and the one command that
+  asks for consent again. It raises a need for the operator once, not at every
+  attempt. An outage reads "Jira does not answer" instead and asks nothing.
+- The Hub offers nothing new from that site, and keeps what it shows marked as
+  old. Without the write app's consent the dispatcher claims nothing new.
+- Work under way goes on and its pull request is published on GitHub. Its
+  writes to Jira wait in the effect ledger and are settled from the issue's
+  history after the new consent, as after any lost answer.
+- After consent by the same account, reading goes on from the stored cursor
+  and the sweep runs once.
+
+While all is well the row names the account, the day of consent and the last
+renewal.
+
+#### Second: a service account
+
+A service account belongs to no person, never signs in through a browser and
+has no refresh token, so none of the above applies. It signs in with an
 [OAuth 2.0 client credential](https://support.atlassian.com/user-management/docs/create-oauth-2-0-credential-for-service-accounts/),
 whose access token lasts 60 minutes, or with a
 [scoped API token](https://support.atlassian.com/user-management/docs/manage-api-tokens-for-service-accounts/),
-which lasts at most 365 days. Both call the site through
-`api.atlassian.com/ex/jira/<cloudId>`, which the adapter already speaks.
-An organization has
+which lasts at most 365 days. It carries one credential for the Hub and one
+for each dispatcher. An organization has
 [five service accounts free](https://support.atlassian.com/user-management/docs/understand-service-accounts/);
-more need Atlassian Guard, and the OAuth credential needs the
-organization's centralized user management. Setup checks the account's
-rights read-only and refuses one that can administer the site or reach a
-project the Hub does not serve. It also refuses a Hub credential whose
-scopes include a write, or whose scopes it cannot read; whether each kind
-of credential reports its scopes is part of the live proof below.
+more need Atlassian Guard, and the OAuth credential needs the organization's
+centralized user management. The checks at setup are the same: it refuses
+an account that can administer the site or reach a project the Hub does not
+serve, and a Hub credential whose scopes include a write or cannot be read.
+Whether a scoped API token reports its scopes is part of the live proof below.
+
+#### Open before the first customer
+
+Atlassian's 3LO page says today that apps which "instruct customers to create
+individual 3LO apps don't comply" with its security requirements and
+acceptable use policy, and asks for one app for all customers.
+[Its guidance](https://www.atlassian.com/blog/developer/building-secure-and-scalable-integrations-our-guidance-for-third-party-apps)
+adds that this holds whether an app is public or not, and that apps outside it
+"may no longer be supported". It does not say how this applies to a program
+that the customer runs on its own machine for its own site; another vendor's
+[public question about that](https://community.developer.atlassian.com/t/clarification-on-oauth2-3lo-app-usage-for-saas-vs-on-premises-jira-cloud-integrations/95089)
+had no answer on 2026-12-24.
+
+One app for everybody does not fit as it stands: its secret would lie on every
+customer's machine, or the maintainers would have to run a service that every
+Hub signs in through.
+
+So the 3LO way is built and proved on Jig's own site, with that site's own
+apps. Before the first customer is told to create an app, a maintainer asks
+Atlassian and records the answer here. If the answer is no, that customer uses
+the service account, or the Forge app is taken up.
+
+### Webhooks
+
+Polling needs none. A site with a public HTTPS address and a certificate that
+[Atlassian's webhooks page](https://developer.atlassian.com/cloud/jira/platform/webhooks/)
+accepts may add them later, in one of two forms:
+
+| | Registered by an administrator | Registered by the 3LO app |
+| --- | --- | --- |
+| Ends | Does not say that it does | After 30 days, unless extended |
+| Signed with | A secret of its own (`X-Hub-Signature`) | The app's client secret (a token in `Authorization`) |
+| Needs | A Jira administrator, once, by hand | The scope `manage:jira-webhook`; at most five per app and account |
+
+The administrator's form comes first. It asks for no wider scope, and the Hub
+does not need the app's secret to check a delivery. If the app's form is built,
+the renewing program extends it every day and registers it again when Jira no
+longer lists it, since Jira ignores an unknown one without an error; the page
+shows when it ends. Registering would be the Hub's side's first write on Jira,
+so it needs an amendment of ADR-0016 first. For a private app Jira delivers only if the account that
+registered it
+[also owns the app](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-webhooks/),
+as above.
+
+Jira runs webhooks without a user's rights, so the filter names the served
+projects, and a delivery for another project is dropped. A delivery can come
+more than once (its `X-Atlassian-Webhook-Identifier` stays the same across
+retries) or not at all. It only makes the Hub read the issue sooner; an ended
+webhook costs time, never an issue.
 
 ## Build order
 
@@ -207,44 +416,58 @@ and Linear issues as before.
    passed in; the harness keeps thin wrappers.
 4. **The Hub reads Jira:** `sources.jira`, the reader, the `updated >=`
    lister with its cursor, the blocker, state and priority mappings, and a
-   breaker on Jira's quota.
-5. **Sign-in and setup:** the client-credential exchange and its renewal,
-   custody of the credential files, the read-only setup check, source
-   health and the install step.
+   breaker on Jira's quota. It reads its access token from a file and does
+   not know how the token got there.
+5. **Sign-in with a 3LO app, and setup:** the consent command, the callback
+   on the front, the renewal and its files, the read-only setup check, source
+   health with the ended sign-in, and the install step.
 6. **The dispatcher claims on Jira,** through the steps above, with race
    tests: a concurrent assignment, a lost answer, a transition Jira does
    not offer, and history that shows a write late.
 7. **Write-back:** statuses on publication, the pull request comment and
    follow-ups.
+8. **Sign-in with a service account:** the client-credential exchange or a
+   scoped token, into the same access-token file and through the same checks.
 
-Steps 1 to 3 are worth doing without Jira: they remove Linear-only
-assumptions and carry no Jira risk. Steps 4 and 5 follow once Jig's own Jira
-site exists; steps 6 and 7 start when a team on Jira has a start date.
+Steps 1 to 3 were worth doing without Jira: they remove Linear-only
+assumptions and carry no Jira risk.
+
+| Step | Needs a sign-in to build | Starts |
+| --- | --- | --- |
+| 4 | No: a fake Jira and a token file | Now |
+| 5 | No: a fake authorization server. Its live proof needs Jig's own site, the account and two apps | Now |
+| 6, 7 | No: the fake Jira. Their live proof needs 5 | After 4, when a team on Jira has a start date |
+| 8 | No: the same fake authorization server. Its live proof needs a service account | After 5 |
 
 **Testing without a team's Jira.** The adapter's fake transport, and a
 small fake Jira server whose requests and answers are checked against
 Atlassian's published OpenAPI description of the version 3 API, test every
-step. Before the first team, a Jira Cloud site of Jig's own on the Free
-plan, with one service account, proves what fakes cannot: the claim race,
-transitions, how soon history shows a write, how far search lags,
-whether a service account can be assigned issues, whether the issue's
-history tells a service account from a person, and whether each kind of
-credential reports its scopes. Atlassian's pages do not
-say whether the Free plan offers service accounts or whether one can be an
-assignee; that site settles both first.
+step. A fake authorization server replaces refresh tokens as Atlassian does,
+with the 10 minutes, so the renewal's table above is tested row by row.
+Before the first team, a Jira Cloud site of Jig's own on the Free plan, with
+one account made for the Hub and its two apps, proves what fakes cannot: the
+claim race, transitions, how soon history shows a write, how far search lags,
+that a used refresh token is accepted again within the 10 minutes, and that a
+callback on a private address is accepted. For the service account it proves
+whether one can be assigned issues, whether the issue's history tells it from
+a person, and whether each kind of credential reports its scopes. Atlassian's
+pages do not say whether the Free plan offers service accounts or whether one
+can be an assignee.
 
 ## Left out
 
 - **Data Center,** for the reasons above.
 - **A Forge app.** It would install once per site and need no secret from
   the customer, but costs a manifest, verification of its invocation token
-  and an install flow. Revisit it when Jira teams stop being rare or a
-  customer refuses to hand over a credential.
-- **OAuth 2.0 (3LO) apps and personal API tokens.** Both act as a person,
-  and stop working when that person leaves.
+  and an install flow. Revisit it when Jira teams stop being rare, a customer
+  refuses to hand over a credential, or Atlassian's answer to
+  [the open question](#open-before-the-first-customer) asks for one app for
+  everybody.
+- **Personal API tokens,** and a 3LO app consented to by somebody on the team.
+  Both act as that person, and stop working when they leave.
 - **Connect apps.** Atlassian no longer accepts new ones, and their support
   ends on 2027-01-31.
-- **Webhooks in the first version,** and code hosted outside GitHub.
+- **Webhooks in the first version** and code hosted outside GitHub.
 
 ## Review
 
@@ -252,3 +475,6 @@ Reviewed on 2026-12-24 by an independent session with fresh context, which
 wrote neither the design nor its first step: the design at commit
 `a46ff98712`, checked against the Jira adapter there and the pull request
 that builds step 1.
+
+The two ways to sign in, the webhooks' expiry and the build order were
+rewritten later on 2026-12-24 and are not covered by that review.
