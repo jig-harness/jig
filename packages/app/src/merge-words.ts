@@ -100,8 +100,9 @@ type Facts = {
 
 /** Who settles one wait: a person's act, `null` where it settles by itself,
  * or `undefined` where the page cannot say (another pull request). A branch
- * rule the read cannot list is opened on GitHub, and an agent's check that
- * nobody asked for yet waits for its button. */
+ * rule the read cannot list is opened on GitHub. An agent's check settles
+ * by itself once a request is in line; before that the pane offers no
+ * control that starts it, so it names nobody. */
 function actOf(
   reason: MergeControl["waitsFor"][number],
   { waitsFor, unread, asked }: Facts,
@@ -111,7 +112,7 @@ function actOf(
     return unread?.includes("branch-rules")
       ? "open the pull request on GitHub"
       : null;
-  if (reason === "merge-check") return asked ? null : "press Check and merge";
+  if (reason === "merge-check") return asked ? null : undefined;
   if (Object.hasOwn(personActs, reason))
     return personActs[reason as keyof typeof personActs];
   return settlesAlone.has(reason) ? null : undefined;

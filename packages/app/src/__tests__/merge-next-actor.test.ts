@@ -104,12 +104,12 @@ test("a branch rule Jig cannot list waits on a person", () => {
   ).toBe("Nobody needs to act: this settles by itself.");
 });
 
-test("an offer of an agent's check waits on a person to press it", () => {
+test("an agent's check nobody asked for names nobody, since the pane offers no control for it", () => {
   expect(
     nextActor(
       waiting({ button: "check-and-merge", waitsFor: ["merge-check"] }),
     ),
-  ).toBe("A person acts next: press Check and merge.");
+  ).toBeUndefined();
   expect(
     nextActor(
       waiting({

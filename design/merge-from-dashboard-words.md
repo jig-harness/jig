@@ -56,9 +56,9 @@ Its message starts with "Switched on by Kit until 27 Dec." for the switch or
 | `host-silent` | Report stale | Pine last reported 32 minutes ago. Wait for a new report. | The switch |
 | `hold`, `stop` | On hold | A person must lift the hold before this can merge. | Lift hold |
 | **Who acts next** (a line under the wait sentence, heading Waiting, Auto-merge on or Queued) | | | |
-| a wait only a person settles | | A person acts next: then each act once, in the order of the waits: mark it ready, lift the hold, lift the stop, approve it, make the decision, update the branch, answer the requested changes, answer the review threads, re-run the failed check or re-arm the drive, fix the conflict, press Check and merge (an agent's check nobody asked for yet), and open the pull request on GitHub where Jig could not read which branch rule holds it back. While the agent works (`jig-working`), the requested changes, threads, failed check and conflict are its own. | The switch |
+| a wait only a person settles | | A person acts next: then each act once, in the order of the waits: mark it ready, lift the hold, lift the stop, approve it, make the decision, update the branch, answer the requested changes, answer the review threads, re-run the failed check or re-arm the drive, fix the conflict, and open the pull request on GitHub where Jig could not read which branch rule holds it back. While the agent works (`jig-working`), the requested changes, threads, failed check and conflict are its own. | The switch |
 | every wait settles by itself | | Nobody needs to act: this settles by itself. | The switch |
-| a wait on another pull request (`dependency`) and no person's act, or a code the page does not know | | No line. | The switch |
+| a wait on another pull request (`dependency`) and no person's act, an agent's check (`merge-check`) nobody asked for yet, or any code the page does not know | | No line. | The switch |
 | **Refused at the press** (nothing recorded) | | | |
 | `stale-revision` | Changed | Nothing merged. The commit changed from b3af109 to d71c06a. Review the new commit. Inside the confirmation: "This request changed. Close this window and review it again." | What is on offer now |
 | `effect-forbidden` · | The state read again | This cannot merge from here, then the reason read again | What is on offer now |
