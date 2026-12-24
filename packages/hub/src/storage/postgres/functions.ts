@@ -14,6 +14,7 @@
 // a parameter: `text` and not `varchar`, `bigint` and not `integer` or `numeric`.
 
 import type { TransactionSQL } from "bun";
+import { HubStorageError } from "../connection.ts";
 
 const compared = ["=", "<>", "<", "<=", ">", ">="] as const;
 const TURNED = {
@@ -277,28 +278,42 @@ ${joined}
 ${comparisons}
 `;
 
-const digest = new Bun.CryptoHasher("sha256").update(functions).digest("hex");
+const OWN = "Jig Hub ";
+const mark =
+  OWN + new Bun.CryptoHasher("sha256").update(functions).digest("hex");
 
 /** The functions hold no data, so a Hub with others replaces them all. They
  * stand in a schema of their own, whose comment tells which ones they are. */
 export const LIBRARY = "hub_functions";
 
-export async function hasLibrary(tx: TransactionSQL): Promise<boolean> {
+async function markOf(tx: TransactionSQL): Promise<string | undefined> {
   const [found] = await tx.unsafe(
-    `SELECT obj_description(to_regnamespace('${LIBRARY}'),'pg_namespace') AS digest`,
+    `SELECT COALESCE(obj_description(oid,'pg_namespace'),'') AS mark
+      FROM pg_namespace WHERE nspname='${LIBRARY}'`,
   );
-  return found.digest === digest;
+  return found?.mark;
 }
 
+export const hasLibrary = async (tx: TransactionSQL): Promise<boolean> =>
+  (await markOf(tx)) === mark;
+
+/** The caller has made sure that no other program has functions here, which
+ * could use these and would go with them. */
 export async function installLibrary(tx: TransactionSQL): Promise<void> {
-  if (await hasLibrary(tx)) return;
+  const found = await markOf(tx);
+  if (found === mark) return;
+  if (found !== undefined && !found.startsWith(OWN))
+    throw new HubStorageError(
+      "invalid-database",
+      `foreign PostgreSQL database: ${LIBRARY} is not the Hub's`,
+    );
   const [{ path }] = await tx.unsafe(
     "SELECT current_setting('search_path') AS path",
   );
   await tx
     .unsafe(`DROP SCHEMA IF EXISTS ${LIBRARY} CASCADE;
 CREATE SCHEMA ${LIBRARY};
-COMMENT ON SCHEMA ${LIBRARY} IS '${digest}';
+COMMENT ON SCHEMA ${LIBRARY} IS '${mark}';
 SET LOCAL search_path TO ${LIBRARY};
 ${functions}`)
     .simple();

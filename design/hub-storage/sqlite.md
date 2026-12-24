@@ -91,7 +91,7 @@ every statement of a decision. This writer has no recovery log yet.
 ### Saying a statement to PostgreSQL
 
 SQLite gets a statement exactly as the code has it. For PostgreSQL the Hub
-rewrites the text just before it sends it. Three files hold all that differs:
+rewrites the text just before it sends it. All that differs is in these files:
 
 - [`dialect.ts`](../../packages/hub/src/storage/postgres/dialect.ts) has the
   rules: where an empty value sorts, `LIKE` without case, `IS` between two values, a

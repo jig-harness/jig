@@ -144,9 +144,11 @@ CREATE UNIQUE INDEX ${table}_rowid ON ${table}(rowid);`,
     )
     .join("\n");
 
-/** The steps as PostgreSQL runs them. A difference that no longer matches its
- * step exactly once is a mistake in this file. SQLite's INTEGER holds 64 bits,
- * PostgreSQL's only 32, so every such column is a BIGINT here. */
+/** The steps as PostgreSQL runs them. No Hub has opened a PostgreSQL database
+ * yet: from the first one on, a step stays as it is here too. A difference that
+ * no longer matches its step exactly once is a mistake in this file. SQLite's
+ * INTEGER holds 64 bits, PostgreSQL's only 32, so every such column is a BIGINT
+ * here. */
 export function postgresSteps(): readonly string[] {
   return migrations.map((step, index) => {
     let text = step.replaceAll(/\bINTEGER\b/g, "BIGINT");
@@ -239,12 +241,16 @@ async function requireByteOrder(tx: TransactionSQL): Promise<void> {
     refuse("Hub PostgreSQL requires a UTF8 database with the C locale");
 }
 
-/** The database belongs to the Hub alone. Another program's tables may stand in
- * a schema that the Hub's own names never reach. */
+/** The database belongs to the Hub alone. Another program's tables or functions
+ * may stand in a schema that the Hub's own names never reach. */
 async function requireOwnDatabase(tx: TransactionSQL): Promise<void> {
   const [other] = await tx.unsafe(`
     SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname<>current_schema() AND n.nspname<>'information_schema' AND n.nspname NOT LIKE 'pg\\_%'
+    UNION ALL
+    SELECT 1 FROM pg_proc f JOIN pg_namespace n ON n.oid=f.pronamespace
+    WHERE n.nspname NOT IN (current_schema(),'${LIBRARY}','information_schema') AND n.nspname NOT LIKE 'pg\\_%'
+      AND NOT EXISTS (SELECT 1 FROM pg_depend WHERE classid='pg_proc'::regclass AND objid=f.oid AND deptype='e')
     LIMIT 1`);
   if (other) refuse("foreign PostgreSQL database");
 }

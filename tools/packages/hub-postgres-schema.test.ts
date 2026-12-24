@@ -364,12 +364,32 @@ test.skipIf(!address)(
   60_000,
 );
 
+/** The mark of functions that this Hub doesn't have. */
+const earlier = `Jig Hub ${"0".repeat(64)}`;
+
 /** One change to a current database that provisioning must not accept. */
 const altered = [
   ["another program's table", "CREATE TABLE unrelated(id INTEGER)", /foreign/],
   [
     "another program's table in a schema of its own",
     "CREATE SCHEMA other CREATE TABLE unrelated(id INTEGER)",
+    /foreign/,
+  ],
+  [
+    "another program's functions where the Hub has its own",
+    "CREATE SCHEMA hub_functions; CREATE FUNCTION hub_functions.own() RETURNS integer LANGUAGE sql RETURN 1",
+    /foreign/,
+  ],
+  [
+    "another program's function that uses one of an earlier Hub's",
+    `COMMENT ON SCHEMA hub_functions IS '${earlier}';
+     CREATE FUNCTION caller(a text) RETURNS boolean LANGUAGE sql RETURN hub_functions.json_valid(a)`,
+    /mismatch/,
+  ],
+  [
+    "another program's function in a schema of its own",
+    `COMMENT ON SCHEMA hub_functions IS '${earlier}'; CREATE SCHEMA other;
+     CREATE FUNCTION other.caller(a text) RETURNS boolean LANGUAGE sql RETURN hub_functions.json_valid(a)`,
     /foreign/,
   ],
   ["a later version", "UPDATE hub_schema SET version=99", /unsupported/],
@@ -395,13 +415,30 @@ test.skipIf(!address)(
       if (!change.startsWith("CREATE")) await migratePostgresHub(sql);
       await sql.unsafe(change);
       const relations = await count(sql, "pg_class");
+      const functions = await count(sql, "pg_proc");
       const refusal = await migratePostgresHub(sql).then(
         () => "migrated",
         (error: Error) => error.message,
       );
       expect(refusal, what).toMatch(reason);
       expect(await count(sql, "pg_class")).toBe(relations);
+      expect(await count(sql, "pg_proc")).toBe(functions);
     }
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "provisioning replaces the functions that an earlier Hub left",
+  async () => {
+    await using database = await storage();
+    const sql = database.owner;
+    await migratePostgresHub(sql);
+    const functions = await count(sql, "pg_proc");
+    await sql.unsafe(`COMMENT ON SCHEMA hub_functions IS '${earlier}';
+      DROP FUNCTION hub_functions.json_valid(text)`);
+    await migratePostgresHub(sql);
+    expect(await count(sql, "pg_proc")).toBe(functions);
   },
   60_000,
 );
