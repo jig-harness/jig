@@ -102,8 +102,14 @@ for (const figure of document.querySelectorAll<HTMLElement>(
   "[data-play], [data-loop]",
 ))
   watchView(figure, (inView) => {
-    if (inView) figure.dataset.seen = "";
-    else if ("loop" in figure.dataset) delete figure.dataset.seen;
+    if (inView) {
+      // A pause finishes every figure, also those further down. Such a figure
+      // still plays from its start when the reader first reaches it.
+      if (motion() === "on" && !("seen" in figure.dataset))
+        for (const animation of figure.getAnimations({ subtree: true }))
+          animation.currentTime = 0;
+      figure.dataset.seen = "";
+    } else if ("loop" in figure.dataset) delete figure.dataset.seen;
   });
 
 reduced.addEventListener("change", () =>

@@ -12,6 +12,7 @@ const plans = [
   ...(figure?.querySelectorAll<HTMLElement>("[data-for-profile]") ?? []),
 ];
 figure?.classList.add("live");
+for (const option of options) option.disabled = false;
 
 function choose(index: number): void {
   options.forEach((o, i) => {

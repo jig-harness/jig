@@ -391,10 +391,12 @@ function checkedUnattended(u: Unattended): Unattended {
     throw new HubShapeError(
       `FACTORY.md: "What it starts" lists "${unmapped.lead}", which HUB_STARTS maps to no station`,
     );
-  const has = [...u.parts.map((p) => p.title), ...u.starts.map((s) => s.lead)];
-  const lost = [...HUB_PARTS, ...Object.keys(HUB_STARTS)].find(
-    (name) => !has.includes(name),
-  );
+  // Each set against its own source, so a subsection never stands in for a start.
+  const parts = new Set(u.parts.map((p) => p.title));
+  const starts = new Set(u.starts.map((s) => s.lead));
+  const lost =
+    HUB_PARTS.find((title) => !parts.has(title)) ??
+    Object.keys(HUB_STARTS).find((lead) => !starts.has(lead));
   if (lost) throw new HubShapeError(`FACTORY.md: "With a hub" lost "${lost}"`);
   return u;
 }

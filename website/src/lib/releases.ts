@@ -22,6 +22,7 @@ const dateLabel = (date: string): string =>
         day: "numeric",
         month: "short",
         year: "numeric",
+        timeZone: "UTC",
       })
     : "";
 
@@ -56,6 +57,7 @@ export function byMonth(
     month: new Date(`${key}-01T12:00:00Z`).toLocaleDateString("en-GB", {
       month: "long",
       year: "numeric",
+      timeZone: "UTC",
     }),
     id: `m-${key}`,
     releases: list,

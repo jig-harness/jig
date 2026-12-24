@@ -3,8 +3,11 @@
 # Markdown copy, index.md beside it, is held with it. Someone has linked each of
 # these: a page that moves leaves its old address answering. Add a line when a
 # page is published; take one away only with the reason in the pull request.
-# Not listed: files under /_astro/, whose names change with every build, and
-# the pictures of the retired dashboard, which only the site itself showed.
+# Not listed: files under /_astro/, whose names change with every build; the
+# versioned files of the Protocol, which are withdrawn when their chapter's
+# next version comes, and whose links from the chapter's page check-links.ts
+# follows; and the pictures of the retired dashboard, which only the site
+# itself showed.
 /
 /#close-h
 /#dash-h
@@ -65,6 +68,8 @@
 /factory/unattended/#unattended-what-reaches-a-person
 /favicon.svg
 /features/
+/features/#gates-that-ship-with-their-tests-each-on-a-named-rung
+/features/#one-configuration-file-read-in-layers
 /features/#a-line-that-runs-with-nobody-at-the-keyboard
 /glossary.json
 /glossary/
@@ -117,55 +122,16 @@
 /principles/llms.txt
 /protocol/
 /protocol/addresses/
-/protocol/addresses/v1/data.json
 /protocol/comment-markers/
-/protocol/comment-markers/v7/data.json
-/protocol/comment-markers/v7/schemas/drive-answer.json
-/protocol/comment-markers/v7/schemas/drive-ledger.json
-/protocol/comment-markers/v7/schemas/epic-accept-claim.json
-/protocol/comment-markers/v7/schemas/epic-accept-request.json
-/protocol/comment-markers/v7/schemas/epic-acceptance-meta.json
-/protocol/comment-markers/v7/schemas/plan-epic-move-record.json
-/protocol/comment-markers/v7/schemas/record-envelope.json
-/protocol/comment-markers/v7/schemas/reflection-record.json
-/protocol/comment-markers/v7/schemas/tracker-attachment.json
-/protocol/comment-markers/v7/schemas/tracker-claim-marker.json
-/protocol/comment-markers/v7/schemas/tracker-claim-outcome.json
-/protocol/comment-markers/v7/schemas/tracker-footprint.json
-/protocol/comment-markers/v7/schemas/tracker-pickup-holder.json
 /protocol/drive-exits/
-/protocol/drive-exits/v2/data.json
 /protocol/followup-claim/
-/protocol/followup-claim/v1/data.json
-/protocol/followup-claim/v1/schemas/followup-claim.json
-/protocol/followup-claim/v1/schemas/followup-result.json
 /protocol/forge-claims/
-/protocol/forge-claims/v1/data.json
-/protocol/forge-claims/v1/schemas/drive-merge-ready.json
-/protocol/forge-claims/v1/schemas/drive-takeover-claim.json
 /protocol/mailbox/
-/protocol/mailbox/v1/data.json
-/protocol/mailbox/v1/schemas/mailbox-message.json
-/protocol/mailbox/v1/schemas/mailbox-outbox.json
 /protocol/needs-and-answers/
-/protocol/needs-and-answers/v1/data.json
-/protocol/needs-and-answers/v1/schemas/parked-decision.json
 /protocol/pr-labels/
-/protocol/pr-labels/v1/data.json
 /protocol/repo-commands/
-/protocol/repo-commands/v1/data.json
-/protocol/repo-commands/v1/schemas/classify-output.json
-/protocol/repo-commands/v1/schemas/followup-verdict.json
-/protocol/repo-commands/v1/schemas/reflection-append.json
-/protocol/repo-commands/v1/schemas/reflection-check.json
-/protocol/repo-commands/v1/schemas/reflection-diagnose.json
-/protocol/repo-commands/v1/schemas/reflection-event.json
-/protocol/repo-commands/v1/schemas/validation-plan.json
 /protocol/rule-matchers/
-/protocol/rule-matchers/v1/data.json
-/protocol/rule-matchers/v1/schemas/rule.json
 /protocol/tracker-facets/
-/protocol/tracker-facets/v1/data.json
 /search.json
 /skills/
 /skills/accept-epic/

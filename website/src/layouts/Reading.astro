@@ -143,6 +143,15 @@ const trail = [
   .reading > .list > summary {
     display: none;
   }
+  /* Such a browser keeps a closed list hidden, and only a script can open it
+     for the reader, so without one the button stays. */
+  @supports not selector(::details-content) {
+    @media (scripting: none) {
+      .reading > .list > summary {
+        display: list-item;
+      }
+    }
+  }
   .reading .list-title {
     display: block;
     margin-bottom: 14px;

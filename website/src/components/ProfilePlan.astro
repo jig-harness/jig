@@ -30,7 +30,7 @@ const all = await Promise.all(
   <div class="options" role="radiogroup" aria-label="Profile">
     {
       all.map(({ plan, rank, question }, i) => (
-        <button type="button" role="radio" aria-checked={i === 0 ? "true" : "false"} data-profile={i} data-profile-id={plan.id}>
+        <button type="button" role="radio" aria-checked={i === 0 ? "true" : "false"} data-profile={i} data-profile-id={plan.id} disabled>
           <span class="answer"><LevelGlyph rank={rank} /> <span data-name>{plan.name}</span></span>
           <span class="q" set:html={question} />
         </button>
@@ -191,5 +191,11 @@ const all = await Promise.all(
     margin: 0 0 8px;
     color: var(--muted);
     font-size: 14.5px;
+  }
+  /* Every plan shows without a script, so there is nothing to choose. */
+  @media (scripting: none) {
+    .options {
+      display: none;
+    }
   }
 </style>

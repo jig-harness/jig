@@ -12,50 +12,41 @@ interface DocsGroup {
   links: readonly NavLink[];
 }
 
+/** A group of the tree, its pages written as address and label. */
+const group = (title: string, pages: Record<string, string>): DocsGroup => ({
+  title,
+  links: Object.entries(pages).map(([href, label]) => ({ label, href })),
+});
+
 export const DOCS_GROUPS: readonly DocsGroup[] = [
-  {
-    title: "Get started",
-    links: [
-      { label: "Install and audit", href: "/adopt/" },
-      { label: "Existing repository", href: "/adopt/existing/" },
-      { label: "New project", href: "/adopt/greenfield/" },
-    ],
-  },
-  {
-    title: "Run and configure",
-    links: [
-      { label: "Plugin guide", href: "/adopt/plugin/" },
-      { label: "Configuration", href: "/adopt/configuration/" },
-      { label: "Extending Jig", href: "/adopt/extending/" },
-      { label: "Scripts and models", href: "/adopt/mechanisms/" },
-    ],
-  },
-  {
-    title: "Reference",
-    links: [
-      { label: "What Jig includes", href: "/features/" },
-      { label: "Modules", href: "/modules/" },
-      { label: "Skills", href: "/skills/" },
-      { label: "Principles", href: "/principles/" },
-      { label: "Protocol", href: "/protocol/" },
-      { label: "Glossary", href: "/glossary/" },
-    ],
-  },
-  {
-    title: "How it works",
-    links: [
-      { label: "The rules in full", href: "/docs/how-it-works/" },
-      { label: "Tests and proofs", href: "/docs/evidence/" },
-    ],
-  },
-  {
-    title: "Updates",
-    links: [
-      { label: "What's new", href: "/whats-new/" },
-      { label: "Earlier releases", href: "/whats-new/earlier/" },
-      { label: "Code statistics", href: "/stats/" },
-    ],
-  },
+  group("Get started", {
+    "/adopt/": "Install and audit",
+    "/adopt/existing/": "Existing repository",
+    "/adopt/greenfield/": "New project",
+  }),
+  group("Run and configure", {
+    "/adopt/plugin/": "Plugin guide",
+    "/adopt/configuration/": "Configuration",
+    "/adopt/extending/": "Extending Jig",
+    "/adopt/mechanisms/": "Scripts and models",
+  }),
+  group("Reference", {
+    "/features/": "What Jig includes",
+    "/modules/": "Modules",
+    "/skills/": "Skills",
+    "/principles/": "Principles",
+    "/protocol/": "Protocol",
+    "/glossary/": "Glossary",
+  }),
+  group("How it works", {
+    "/docs/how-it-works/": "The rules in full",
+    "/docs/evidence/": "Tests and proofs",
+  }),
+  group("Updates", {
+    "/whats-new/": "What's new",
+    "/whats-new/earlier/": "Earlier releases",
+    "/stats/": "Code statistics",
+  }),
 ];
 
 /** The pages below an entry of the tree, by its address. */

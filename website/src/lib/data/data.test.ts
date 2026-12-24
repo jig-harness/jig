@@ -385,6 +385,17 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
     expect(() =>
       parseFactory(text.replace("- **A conflict round**", "A conflict round")),
     ).toThrow(/lost "A conflict round"/);
+    // A subsection of that name does not stand in for the lost start.
+    expect(() =>
+      parseFactory(
+        text
+          .replace("- **A conflict round**", "A conflict round")
+          .replace(
+            "### What it never does",
+            "### A conflict round\n\nText.\n\n### What it never does",
+          ),
+      ),
+    ).toThrow(/lost "A conflict round"/);
     expect(() =>
       parseFactory(
         text.replace("### What the dashboard shows", "### The dashboard"),
@@ -537,6 +548,8 @@ describe("the README", () => {
     expect(() => parseReadme(`# Jig\n\n${good}\n`)).toThrow(
       /How a team runs it/,
     );
+    const twice = opening(good).replace("With a hub", "In your session");
+    expect(() => parseReadme(twice)).toThrow(/"With a hub", in that order/);
   });
 
   test("tells the session and the hub, with no roadmap number or configuration key", () => {

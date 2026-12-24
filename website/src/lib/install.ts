@@ -22,6 +22,8 @@ function block(body: string, start: string): string {
 
 export interface Install {
   claude: string;
+  /** The oldest Claude Code that installs in one command. */
+  claudeFrom: string;
   codex: string;
   /** The prompt that has an agent do the setup with its person. */
   prompt: string;
@@ -30,7 +32,15 @@ export interface Install {
 export function installFrom(readme: string): Install {
   const all = sections(readme);
   const commands = section(all, "Install the plugin");
+  const claudeFrom = /Claude Code older than (\d+(?:\.\d+)+)/.exec(
+    commands.replace(/\s+/g, " "),
+  )?.[1];
+  if (!claudeFrom)
+    throw new InstallShapeError(
+      `${FROM}: "Install the plugin" does not say what a Claude Code "older than" some version does`,
+    );
   return {
+    claudeFrom,
     claude: block(commands, "claude plugin install"),
     codex: block(commands, "codex plugin marketplace add"),
     prompt: block(section(all, "Set up from an agent session"), "Set up Jig"),

@@ -6,5 +6,6 @@
   what a hub starts, what reaches a person and what the dashboard shows. The
   pages no longer present the timer dispatcher and its dashboard as current,
   and each place that describes the hub says it has no public release. Every
-  address of the website still answers.
+  page of the website keeps its address. The line drawings under `/plates/`
+  are gone.
   **Consumer action:** none.

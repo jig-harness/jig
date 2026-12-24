@@ -9,8 +9,9 @@ const README = readFileSync(
 );
 
 test("reads the install commands and the agent's prompt from the plugin's README", () => {
-  const { claude, codex, prompt } = installFrom(README);
+  const { claude, claudeFrom, codex, prompt } = installFrom(README);
   expect(claude).toMatch(/^claude plugin install jig --marketplace \S+$/);
+  expect(README).toContain(`Claude Code ${claudeFrom} or later`);
   expect(codex.split("\n")).toHaveLength(2);
   expect(codex).toContain("codex plugin add jig@jig");
   expect(prompt).toContain("audit it");
@@ -18,6 +19,9 @@ test("reads the install commands and the agent's prompt from the plugin's README
 
 test("refuses a README without a command the page shows", () => {
   expect(() =>
-    installFrom("# T\n\n## Install the plugin\n\n```sh\nbun x\n```\n"),
+    installFrom(README.replaceAll("claude plugin install jig --", "bun x --")),
   ).toThrow('no code block starts "claude plugin install"');
+  expect(() =>
+    installFrom(README.replace(/Claude Code older than/, "An early Claude")),
+  ).toThrow("older than");
 });

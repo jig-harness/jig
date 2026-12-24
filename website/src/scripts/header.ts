@@ -159,7 +159,8 @@ function setUpSearch(dialog: HTMLDialogElement): void {
     const query = input.value;
     const entries = await loadIndex();
     // A slower answer never replaces the one for what the reader typed since.
-    if (query !== input.value) return;
+    // Nor does one that comes after the reader closed the search.
+    if (query !== input.value || !dialog.open) return;
     results = search(entries ?? [], query);
     render();
     status.textContent = searchStatus(!!entries, query, results.length);
@@ -182,6 +183,8 @@ function setUpSearch(dialog: HTMLDialogElement): void {
   });
   input.addEventListener("input", () => void update());
   input.addEventListener("keydown", (event) => {
+    // While an input method composes a word, its keys are the word's.
+    if (event.isComposing) return;
     if (event.key === "Enter")
       list.querySelector<HTMLElement>("[aria-selected=true]")?.click();
     const to = movedTo(event.key, selected, results.length);

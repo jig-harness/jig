@@ -56,15 +56,20 @@ export function readmeOpening(readme: string): ReadmeOpening {
 }
 
 const RUNS = "How a team runs it";
+/** Its items, in the order the site shows them. */
+const RUN_LEADS = ["In your session", "With a hub"];
 /** The ways to run Jig, from the list in "How a team runs it". */
 function readmeRuns(body: string): ReadmeRun[] {
   const runs = listItems(body).map((i) => ({
     lead: leadOf(i.text),
     body: afterLead(i.body),
   }));
-  if (runs.length !== 2 || runs.some((r) => !r.lead || !r.body))
+  if (
+    runs.map((r) => r.lead).join() !== RUN_LEADS.join() ||
+    runs.some((r) => !r.body)
+  )
     throw new ReadmeShapeError(
-      `README.md: "${RUNS}" must list the session and the hub, each with a bold lead and its text`,
+      `README.md: "${RUNS}" must list ${RUN_LEADS.map((l) => `"${l}"`).join(" and ")}, in that order, each with its text`,
     );
   return runs;
 }

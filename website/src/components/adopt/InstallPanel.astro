@@ -3,7 +3,7 @@
 // agent tool. Commands come from the plugin's README (lib/install.ts).
 import { install } from "../../lib/install.ts";
 
-const { claude, codex, prompt } = install();
+const { claude, claudeFrom, codex, prompt } = install();
 const TOOLS = [
   { id: "claude-code", label: "Claude Code" },
   { id: "codex", label: "Codex" },
@@ -22,6 +22,7 @@ const TOOLS = [
       <div class="cmd"><code>{claude}</code><button type="button" class="copy" data-copy data-copy-text={claude}>Copy</button></div>
       <p>Then start a new session in your repository and run:</p>
       <div class="cmd"><code>/jig:audit</code><button type="button" class="copy" data-copy data-copy-text="/jig:audit">Copy</button></div>
+      <p class="older">This needs Claude Code {claudeFrom} or later. <a href="/adopt/plugin/#install-the-plugin">Install on an older version</a></p>
     </div>
     <div class="way" data-for="codex" id="use-a-skill">
       <h2 class="tool">Codex</h2>

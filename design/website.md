@@ -372,7 +372,7 @@ The shared scripts keep these rules, so a page uses them instead of its own:
 - **Type**: the bundled Manrope font for headings and text, and the mono
   stack for commands, ids and paths.
 - **Shared components** (`website/src/components/`): the level glyph (three
-  rising bars), the rung mark (half or full square), the status mark (a key
+  rising bars), the status mark (a key
   cap holding the actor's glyph: `/` a skill, `@` an agent, `>` a tool; a
   silhouette for a person; a dashed cap for work on the roadmap), the actor
   chip (the same glyph before the actor's name, opening what it does on
@@ -453,7 +453,8 @@ and the adoption guides' profile choice.
 - **Open**: every reader is served, search engines included.
   `website/worker/index.ts` answers with the built page or file, or a
   page's Markdown twin for a reader that prefers Markdown. The site sets no
-  `robots.txt`, `noindex` or `X-Robots-Tag`.
+  `robots.txt` or `X-Robots-Tag`. Only an address that forwards and the
+  dashboard demo's own address carry `noindex`.
 - **Deploy**: `.github/workflows/website.yml` deploys every push to `main`
   (the site renders the documents, so most changes reach it). It needs the
   `CLOUDFLARE_API_TOKEN` secret of the `website` environment: a token
