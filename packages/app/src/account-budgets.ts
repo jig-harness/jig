@@ -22,6 +22,13 @@ import {
 } from "./account-pace.ts";
 import { h, paint } from "./dom.ts";
 import { age } from "./health-model.ts";
+import {
+  accountName,
+  type AccountProviders,
+  accountProviders,
+  providerMark,
+  providerName,
+} from "./provider-mark.ts";
 import { utcText } from "./wall-time.ts";
 
 const MAX_DATE_MS = 8_640_000_000_000_000;
@@ -31,15 +38,6 @@ const dateTime = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
   timeZone: "UTC",
 });
-const providers: Record<AccountBudget["provider"], string> = {
-  anthropic: "Anthropic",
-  openai: "OpenAI",
-  google: "Google",
-  openscale: "OpenScale",
-  melious: "Melious",
-  opencode: "OpenCode",
-  other: "Other provider",
-};
 
 const unread = new Map<string, readonly [short: string, long: string]>([
   [
@@ -360,7 +358,7 @@ function budgetRow(
   const identity = h(
     "span",
     "budget-identity",
-    h("span", "budget-name", account.name),
+    h("span", "budget-name", providerMark(account.provider), account.name),
     group &&
       h(
         "small",
@@ -396,7 +394,7 @@ function budgetDetails(
     h(
       "p",
       "muted",
-      providers[account.provider],
+      providerName(account.provider),
       account.shared ? " · Shared account" : "",
     ),
     account.models?.length &&
@@ -500,25 +498,30 @@ function returnWords(gap: BudgetGap): string {
     : "is held and forecast to resume next";
 }
 
+function rowName({ account, group }: BudgetRow): HTMLElement {
+  const name = group ? `${account.name} · ${groups[group]}` : account.name;
+  return accountName(name, account.provider);
+}
+
 function accountHighlights(rows: readonly BudgetRow[], now: number) {
-  let room = { name: "", left: 0 };
-  let next: { name: string; gap: BudgetGap } | undefined;
+  let room: { row?: BudgetRow; left: number } = { left: 0 };
+  let next: { row: BudgetRow; gap: BudgetGap } | undefined;
   for (const row of rows.filter(countsForJig)) {
-    const {
-      account,
-      group,
-      gaps: [gap],
-    } = row;
-    const name = group ? `${account.name} · ${groups[group]}` : account.name;
-    if (gap && (!next || earlierReturn(gap, next.gap))) next = { name, gap };
+    const [gap] = row.gaps;
+    if (gap && (!next || earlierReturn(gap, next.gap))) next = { row, gap };
     const left = roomNow(row, now);
-    if (left > room.left) room = { name, left };
+    if (left > room.left) room = { row, left };
   }
-  const roomText = room.name ? `${room.name} has the most room now` : "";
-  const nextText = next
-    ? `${next.name} ${returnWords(next.gap)} (${moment(next.gap.ends, now)})`
-    : "";
-  return [roomText, nextText].filter(Boolean).join(", and ");
+  return [
+    ...(room.row ? [rowName(room.row), " has the most room now"] : []),
+    ...(room.row && next ? [", and "] : []),
+    ...(next
+      ? [
+          rowName(next.row),
+          ` ${returnWords(next.gap)} (${moment(next.gap.ends, now)})`,
+        ]
+      : []),
+  ];
 }
 
 function repoPhrase(repositories: readonly string[]): string {
@@ -530,27 +533,38 @@ function repoPhrase(repositories: readonly string[]): string {
     : "";
 }
 
-function accountPhrase(accounts: readonly string[] | undefined): string {
-  if (!accounts?.length) return "account limits";
-  if (accounts.length === 1) return accounts[0] ?? "account limits";
-  if (accounts.length === 2) return `${accounts[0]} and ${accounts[1]}`;
-  return `${accounts[0]} and ${accounts.length - 1} other accounts`;
+function accountPhrase(
+  accounts: readonly string[] | undefined,
+  providers: AccountProviders,
+): (HTMLElement | string)[] {
+  const [first, second] = (accounts ?? []).map((name) =>
+    accountName(name, providers.get(name)),
+  );
+  if (!accounts || !first) return ["account limits"];
+  if (!second) return [first];
+  if (accounts.length === 2) return [first, " and ", second];
+  return [first, ` and ${accounts.length - 1} other accounts`];
 }
 
 function waitBanner(
   health: ViewerHealthSummary | undefined,
+  providers: AccountProviders,
   now: number,
-): string | undefined {
+): (HTMLElement | string)[] | undefined {
   const until = health?.capacityWaitUntilMs ?? 0;
   if (until <= now) return undefined;
   const when = timeUntil(until, now);
   const detail = health?.capacityWait;
-  if (!detail) return `Work waits for capacity. Earliest reset ${when}.`;
+  if (!detail) return [`Work waits for capacity. Earliest reset ${when}.`];
   const { items, repositories, accounts } = detail;
   const count = `${items} ${items === 1 ? "item" : "items"}`;
   const verb = items === 1 ? "waits" : "wait";
   const timing = accounts?.length === 1 ? when : `earliest ${when}`;
-  return `${count}${repoPhrase(repositories)} ${verb} for ${accountPhrase(accounts)} to reset (${timing}).`;
+  return [
+    `${count}${repoPhrase(repositories)} ${verb} for `,
+    ...accountPhrase(accounts, providers),
+    ` to reset (${timing}).`,
+  ];
 }
 
 function budgetHeading(
@@ -572,7 +586,9 @@ function budgetHeading(
     h(
       "p",
       "budget-highlights",
-      highlights ? `${highlights}.` : "Waiting for current budget readings.",
+      ...(highlights.length
+        ? [...highlights, "."]
+        : ["Waiting for current budget readings."]),
     ),
     h(
       "p",
@@ -591,8 +607,8 @@ export function paintAccountBudgets(
   now: number,
 ) {
   const accounts = showAccounts ? health?.accounts : undefined;
-  const banner = waitBanner(health, now);
-  const waiting = banner ? h("p", "notice", banner) : undefined;
+  const banner = waitBanner(health, accountProviders(accounts), now);
+  const waiting = banner && h("p", "notice", ...banner);
   if (!accounts?.length) {
     paint(node, waiting ? [waiting] : []);
     node.hidden = !waiting;
