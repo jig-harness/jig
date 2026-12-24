@@ -289,7 +289,9 @@ const eachKind = (
 const plus = (a: number, b: number) => Math.min(a + b, Number.MAX_SAFE_INTEGER);
 
 const totalOf = (lines: Iterable<LineCost>) =>
-  [...lines].flatMap(({ micros }) => micros).reduce(plus, 0);
+  [...lines]
+    .flatMap(({ micros }) => micros)
+    .reduce((sum, one) => plus(sum, one), 0);
 
 /** What the reported tokens cost at the prices of `cap`. A line without a price
  * leaves the cost open. A report repeats a line with more tokens while its run
@@ -362,8 +364,8 @@ function merged(one: RunCost, other: RunCost | undefined): RunCost {
 }
 
 /** Keep what a reported run cost, at the prices of now. Reports repeat and may
- * come late or out of order, so the largest amount of each line and kind stands and is
- * never added twice. */
+ * come late or out of order, so the largest amount of each line and kind stands
+ * and is never added twice. */
 export function recordSpend(
   tx: Queries,
   caps: SpendCaps,
