@@ -539,16 +539,9 @@ async function expectSkippedReadiness(
   const attempts = db.query(
     "SELECT json_extract(body, '$.since') AS since, json_extract(body, '$.asked') AS asked, json_extract(body, '$.next') AS next FROM event_record WHERE p=? AND family='readiness-attempt' AND entity=?",
   );
-  expect(attempts.get(PULL.partition, beyondBatch.target)).toEqual({
-    since: at,
-    asked: null,
-    next,
-  });
-  expect(attempts.get(PULL.partition, beyondPassLimit.target)).toEqual({
-    since: at,
-    asked: null,
-    next,
-  });
+  const skipped = { since: at, asked: null, next };
+  expect(attempts.get(PULL.partition, beyondBatch.target)).toEqual(skipped);
+  expect(attempts.get(PULL.partition, beyondPassLimit.target)).toEqual(skipped);
   expect(attempts.get(PULL.partition, moved)).toBeNull();
   // The skipped pulls are kept as one decision, after the batch's own.
   expect(batches).toEqual([PULL_BATCH_SIZE, due.length - PULL_BATCH_SIZE]);
