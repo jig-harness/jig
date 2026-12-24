@@ -219,10 +219,12 @@ describe.skipIf(
       const map = readSnapshot(worktreeSource(edits)).map;
       const hubLine = Object.values(map.lines)
         .filter((line) => line.packages.includes("@jig/hub"))
-        .flatMap((line) => line.packages)
-        .filter((name) => name in base);
+        .flatMap((line) => line.packages);
       expect(hubLine.length).toBeGreaterThan(1);
       expect(hubLine).not.toContain("@jig/harness");
+      // Every member builds an artifact, so none drops out of the comparison.
+      for (const name of hubLine) expect(base[name]).toBeString();
+      const cache = join(edits, "node_modules", ".cache", "turbo");
       const releases = [
         ["plugin", ".claude-plugin", "plugin.json"],
         ["packages", "harness", "package.json"],
@@ -238,7 +240,11 @@ describe.skipIf(
         );
         expect(bumped).not.toBe(text);
         writeFileSync(manifest, bumped);
+        // Built from the bumped inputs, never restored from the cache.
+        expect(realpathSync.native(cache)).toBe(cache);
+        rmSync(cache, { recursive: true, force: true });
         await run(edits);
+        expect(hits("build")).toEqual([]);
         const after = artifactDigests(edits);
         expect(after["@jig/harness"]).not.toBe(base["@jig/harness"]);
         for (const name of hubLine)
