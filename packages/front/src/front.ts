@@ -2,6 +2,7 @@
 // the person, this program proves itself to the Hub, and the browser can do
 // neither for itself. Only what is listed here passes in either direction.
 import {
+  FOLLOWUP_WRITES_HEADER,
   PAUSED_LANE_HEADER,
   WORK_PARENT_REF_HEADER,
 } from "@jig/protocol/contract";
@@ -87,6 +88,7 @@ const PASSED = [
   "x-jig-relay-shell",
   "x-jig-work-attempt-contact",
   "x-jig-attempt-decline",
+  FOLLOWUP_WRITES_HEADER,
   PAUSED_LANE_HEADER,
   "x-jig-work-ran-on",
   "x-jig-work-change-areas",

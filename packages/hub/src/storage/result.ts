@@ -2,6 +2,7 @@ import {
   publicationPreviewBytes,
   publicationRefusalCode,
 } from "@jig/protocol/publication-preview";
+import { leadingWrites } from "@jig/protocol/followup-writes";
 import { matchesRoundPreview } from "./publication-round.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import type { ParkedDecision } from "@jig/protocol/contract";
@@ -165,6 +166,13 @@ function acceptedResult(
   };
 }
 
+const cleanLines = (text: string) =>
+  stripVTControlCharacters(text)
+    .split("\n")
+    .map((line) => line.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim())
+    .filter(Boolean)
+    .join("\n");
+
 function summaryOfFollowup(
   tx: Queries,
   { summary, outcome, workId, attempt }: TerminalResult,
@@ -175,11 +183,27 @@ function summaryOfFollowup(
     !followupOfAttempt(tx, workId, attempt)
   )
     return undefined;
-  return stripVTControlCharacters(summary)
-    .split("\n")
-    .map((line) => line.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim())
-    .filter(Boolean)
+  return cleanLines(summary);
+}
+
+/** Keep what a follow-up wrote to the tracker, however its attempt ended and
+ * also when the result comes after the attempt was closed: the writes stand. */
+function recordFollowupWrites(
+  tx: Queries,
+  { workId, attempt, summary }: TerminalResult,
+) {
+  const writes = summary ? leadingWrites(cleanLines(summary)) : [];
+  if (!writes.length || !followupOfAttempt(tx, workId, attempt)) return;
+  const stored = first<{ proposal: string | null }>(
+    tx,
+    sql`SELECT proposal FROM attempt
+      WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`,
+  );
+  const followupWrites = writes
+    .map(({ what, url }) => `${what} ${url}`)
     .join("\n");
+  tx.run(sql`UPDATE attempt SET proposal=${canonicalJson({ ...proposalRecord(stored?.proposal ?? null), followupWrites })}
+    WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`);
 }
 
 /** One line of what a host says, as the work's page shows it. */
@@ -380,6 +404,8 @@ export function resultOperations(
             recordProposal(tx, result, nowMs, stored.proposal);
           if (open && result.resultKind === "terminal")
             closeAttempt(tx, opId, result, nowMs, stored.proposal, unasked);
+          if (result.resultKind === "terminal")
+            recordFollowupWrites(tx, result);
           const value: WorkResultReceipt = {
             workId,
             attempt,

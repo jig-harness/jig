@@ -814,6 +814,12 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
   removed and a limit of 512 characters. Return it on Work rows and spent
   attempts in Inbox only to viewers who may see the attempt's host and send
   `X-Jig-Attempt-Decline: 1`. Omit it when no decline reason was recorded.
+- **Writes of a failed follow-up.** `followupWrites` links what a merge's
+  follow-up wrote to the tracker before it failed, each write once, from every
+  try of the newest attempt's host. Return it on Work rows only to viewers who
+  may see that host and send `X-Jig-Followup-Writes: 1`. Omit it when nothing
+  was written and once the follow-up is done, because `reason` then begins with
+  its writes.
 - **Paused priority lane.** `pausedLane` names the weighted priority lane
   (`core`, `tactical`, `peripheral` or `bug-other`) that is out of rotation and
   holds the pickup. `reason` says the lane is paused. Return the field on Work

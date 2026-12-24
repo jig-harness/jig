@@ -1,6 +1,7 @@
 // Scope: give the hub one result of an attempt (OP-HOST-07) through the host's
 // one signed client. A lost answer is asked for again under the same key.
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import { writeLine } from "@jig/protocol/followup-writes";
 import {
   isWorkResultReply,
   type WorkResultRequest,
@@ -259,22 +260,13 @@ function didWhat({ attempt, round, followup }: PublicationClaim): string {
     : "Opened the draft pull request";
 }
 
-const WROTE = {
-  "create-followup": "Filed",
-  comment: "Commented",
-  "state-transition": "Closed",
-} as const;
-
 /** What a person reads of the end: the writes, how it ended, and what a
  * follow-up left out. */
 function summaryOf(
   claim: PublicationClaim,
   end: Exclude<Ended, Asked>,
 ): string {
-  const written = (end.written ?? []).map(({ action, url, parkedIn }) => {
-    const what = parkedIn ? `Left open in ${parkedIn}` : WROTE[action];
-    return url ? `${what} ${url}` : what;
-  });
+  const written = (end.written ?? []).map(writeLine);
   if (end.state !== "published")
     return [...written, end.reason].join("\n").slice(0, 1_024);
   const { pullRequest, undone, leftOut = [] } = end;

@@ -2512,7 +2512,9 @@ more than 10,000 open items, the Hub answers a filter or an order with
 `reason` says why in a sentence or two. A pickup that a paused weighted
 priority lane holds carries `pausedLane`, the lane's name, and `reason` says
 the lane is paused. Clients with the updated row schema request it with
-`X-Jig-Paused-Lane: 1`. Where a result waits for approval, it
+`X-Jig-Paused-Lane: 1`. A follow-up that wrote to the tracker and then failed
+carries `followupWrites`, a link to each write, for a viewer who may see its
+host and sends `X-Jig-Followup-Writes: 1`. Where a result waits for approval, it
 gives the command that publishes it. `url` opens the item on GitHub, and once an
 attempt has opened a pull request, the issue and the pull request link to each
 other with `linkSource` `dispatcher`. The host of an attempt, when its lease

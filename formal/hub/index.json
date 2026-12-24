@@ -2413,10 +2413,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "d5f0f3e6bebe5ef1e9fa4495c3012abcda01e9f438d32e2f5360eac27f9f6e53",
+      "specSha256": "bc3ae4b36b8e627ebfe714785360d9da48a2b991ef1bb7f683aeded7355c0f5a",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "Naming a paused weighted priority lane on a Work row adds no permission or state transition."
+      "unchangedReason": "Linking what a failed follow-up already wrote, to viewers who may see its host, adds no permission or state transition."
     },
     {
       "id": "OP-VIEW-03",
