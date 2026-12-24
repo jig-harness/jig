@@ -19,6 +19,7 @@ import {
   failedReadinessSince,
   openPullsWithLatest,
   readinessDeadlinesAfter,
+  unreadSince,
 } from "./readiness-attempt.ts";
 import { canonicalJson } from "./records.ts";
 import { appendEvent, latestEvent } from "./source-events.ts";
@@ -34,7 +35,13 @@ interface Wait {
   readonly reason: RepairReadWait;
   readonly since: number;
   readonly evidence: string;
+  /** Set while the newest read could not confirm a wait for checks or a
+   * reviewer: `since` without the time that nobody read the pull. A later read
+   * that finds the wait unchanged counts from `since` again. */
+  readonly countedFrom?: number;
 }
+
+const startOf = ({ since, countedFrom }: Wait) => countedFrom ?? since;
 
 /** Repeated reads of the same state and changes to check order are no progress.
  * Keep the runs and review points that can change the next round. */
@@ -102,21 +109,30 @@ export function roundWaitOfRead(
     pull.isDraft === true,
   );
   if (!reason) return undefined;
-  const prior = latestEvent(db, ref.partition, PULL_READINESS, ref.item)?.body;
-  const known = waitOn(prior, pull.headSha);
+  const prior = latestEvent(db, ref.partition, PULL_READINESS, ref.item);
+  const known = waitOn(db, ref, prior, pull.headSha);
   // An incomplete page of checks or comments cannot prove the known wait
   // ended. Keep it until a sufficient read shows a change.
-  if (reason === "evidence" && known)
-    return { ...known.wait, since: sinceWhileRead(known, pull.observedAtMs) };
+  if (reason === "evidence" && known) {
+    const start = startWhileRead(known, pull.observedAtMs);
+    return known.wait.reason === "evidence"
+      ? { ...known.wait, since: start }
+      : { ...known.wait, countedFrom: start };
+  }
   const evidence = evidenceOf(pull, facts, complete);
   const continues =
     known?.wait.reason === reason && known.wait.evidence === evidence;
   return {
     reason,
     evidence,
-    since: continues ? known.wait.since : pull.observedAtMs,
+    since: continues ? confirmedStart(known) : pull.observedAtMs,
   };
 }
+
+/** The start of a wait that a read found unchanged. One that already reached a
+ * person keeps the start its notice names. */
+const confirmedStart = (known: KnownWait) =>
+  lastedWhileRead(known) ? startOf(known.wait) : known.wait.since;
 
 interface KnownWait {
   readonly wait: Wait;
@@ -124,29 +140,38 @@ interface KnownWait {
   readonly freshUntilMs: number;
 }
 
-/** The wait that a stored read of this head shows. */
+/** The wait that the last stored read of this head shows. A read that failed
+ * since then ends what that one says. */
 function waitOn(
-  read: Readonly<Record<string, unknown>> | undefined,
+  db: Queries,
+  ref: SourceItemRef,
+  event: ReturnType<typeof latestEvent>,
   headSha: string,
 ): KnownWait | undefined {
-  const wait = read?.roundWait as Wait | undefined;
-  return wait && read?.headSha === headSha
-    ? { wait, freshUntilMs: Number(read.expiresAtMs) }
+  const wait = event?.body.roundWait as Wait | undefined;
+  return wait && event?.body.headSha === headSha
+    ? {
+        wait,
+        freshUntilMs: Math.min(
+          Number(event.body.expiresAtMs),
+          unreadSince(db, ref, event.occurredAtMs) ?? Infinity,
+        ),
+      }
     : undefined;
 }
 
 /** Whether the wait lasted its hour while the Hub still read the pull. Time
  * after the last read went stale says nothing about the pull. */
 const lastedWhileRead = ({ wait, freshUntilMs }: KnownWait) =>
-  wait.since + WAIT_MS <= freshUntilMs;
+  startOf(wait) + WAIT_MS <= freshUntilMs;
 
 /** Move the start of a wait past the time without a fresh read. The forge
  * works some answers out only when asked, so such a wait did not go on then.
  * One that already reached a person keeps its start, and so its notice. */
-const sinceWhileRead = (known: KnownWait, readAtMs: number) =>
+const startWhileRead = (known: KnownWait, readAtMs: number) =>
   lastedWhileRead(known)
-    ? known.wait.since
-    : known.wait.since + Math.max(0, readAtMs - known.freshUntilMs);
+    ? startOf(known.wait)
+    : startOf(known.wait) + Math.max(0, readAtMs - known.freshUntilMs);
 
 /** Use the latest read of this head. A brief gap between reads keeps a known
  * wait in view. A wait that no read confirmed for its hour stays with the Hub:
@@ -162,12 +187,12 @@ export function roundWaitHandoff(
   const { reason } = decision;
   if (reason !== "checks" && reason !== "reviewer" && reason !== "evidence")
     return { decision };
-  const read = latestEvent(db, ref.partition, PULL_READINESS, ref.item)?.body;
-  const known = waitOn(read, headSha);
+  const read = latestEvent(db, ref.partition, PULL_READINESS, ref.item);
+  const known = waitOn(db, ref, read, headSha);
   if (known && (reason === "evidence" || known.wait.reason === reason))
     return {
       decision: handoff(decision, known, nowMs),
-      since: known.wait.since,
+      since: startOf(known.wait),
     };
   const since =
     reason === "evidence" ? failedReadinessSince(db, ref, headSha) : undefined;
@@ -209,8 +234,8 @@ function handoff(
   known: KnownWait,
   nowMs: number,
 ): RoundDecision {
-  const { reason: waitingFor, since } = known.wait;
-  const deadlineAtMs = since + WAIT_MS;
+  const waitingFor = known.wait.reason;
+  const deadlineAtMs = startOf(known.wait) + WAIT_MS;
   return nowMs >= deadlineAtMs && lastedWhileRead(known)
     ? { kind: "person", reason: "wait-expired", waitingFor, deadlineAtMs }
     : decision;
@@ -218,7 +243,7 @@ function handoff(
 
 /** Read the deadlines for Work and Inbox to wake without another forge read. */
 export function repairWaitDeadlinesAfter(fromMs: number) {
-  const since = sql`json_extract(e.body,'$.roundWait.since')`;
+  const since = sql`COALESCE(json_extract(e.body,'$.roundWait.countedFrom'),json_extract(e.body,'$.roundWait.since'))`;
   return sql`
     SELECT i.p AS partition,i.item,${since}+${WAIT_MS} AS at
     FROM ${openPullsWithLatest(PULL_READINESS)}

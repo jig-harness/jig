@@ -23,6 +23,9 @@ interface ReadinessAttempt {
   /** When the next full read is due after one that brought no answer, or null
    * when nothing holds it. Absent when the last full read was answered. */
   readonly next?: number | null;
+  /** When the current run of reads without an answer started. An answer that
+   * lacks evidence ends it, but not `since`. */
+  readonly unreadSince?: number;
 }
 
 const isPull = (target: string) => target.startsWith('["pull",');
@@ -49,9 +52,21 @@ function sameAttempt(
     prior.headSha === next.headSha &&
     prior.since === next.since &&
     prior.asked === next.asked &&
-    prior.next === next.next
+    prior.next === next.next &&
+    prior.unreadSince === next.unreadSince
   );
 }
+
+/** The run of reads without an answer that this attempt starts or goes on
+ * with. An answer ends it. */
+const unreadRun = (
+  next: number | null | undefined,
+  prior: ReadinessAttempt | undefined,
+  beganAtMs: number,
+): Pick<ReadinessAttempt, "next" | "unreadSince"> =>
+  next === undefined
+    ? {}
+    : { next, unreadSince: prior?.unreadSince ?? beganAtMs };
 
 /** Keep one full readiness read's outcome. A successful read clears the run of
  * failures; an unsuccessful one keeps its start. Only a request that left the
@@ -83,9 +98,8 @@ export function noteReadinessAttempt(
   ) ?? { headSha: null, observedAt: 0n };
   // An old request can fail after a trusted read has learned a new head.
   const began = Math.max(change.atMs, Number(observedAt));
-  const since = change.failed
-    ? (prior?.headSha === headSha ? prior.since : 0) || (overtaken ? 0 : began)
-    : 0;
+  const sameHead = prior?.headSha === headSha ? prior : undefined;
+  const since = change.failed ? sameHead?.since || (overtaken ? 0 : began) : 0;
   // A newer failed attempt can have been refused before sending. A delayed
   // answer may still teach us when the last request actually went out.
   const asked =
@@ -99,7 +113,7 @@ export function noteReadinessAttempt(
     headSha,
     since,
     asked,
-    ...(next === undefined ? {} : { next }),
+    ...unreadRun(next, sameHead, began),
   };
   if (sameAttempt(prior, body)) return false;
   appendEvent(tx, {
@@ -111,6 +125,25 @@ export function noteReadinessAttempt(
     body,
   });
   return true;
+}
+
+/** When the reads of a pull began to bring no answer after its last read, or
+ * undefined when the last one was answered. An attempt of an earlier Hub
+ * version does not say which it was, unless its run began after that read. */
+export function unreadSince(
+  db: Queries,
+  { partition, item }: SourceItemRef,
+  readAtMs: number,
+): number | undefined {
+  const attempt = latestReadinessAttempt(db, {
+    partition,
+    target: item,
+  })?.attempt;
+  if (!attempt) return undefined;
+  return (
+    attempt.unreadSince ??
+    (attempt.since > readAtMs ? attempt.since : undefined)
+  );
 }
 
 export function failedReadinessSince(

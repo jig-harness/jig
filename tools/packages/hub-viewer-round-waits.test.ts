@@ -27,6 +27,7 @@ import {
   MINUTE,
   openWork,
   PULL,
+  storeWork,
   WIDGETS,
 } from "./hub-work-fixture.ts";
 
@@ -294,8 +295,8 @@ test("time without a read does not count toward an answer GitHub works out on de
   scratch.advance(3 * 60 * MINUTE);
   await on.read();
   expect(await on.inbox()).toEqual([]);
-  // The last read before the outage counted for as long as it was fresh.
-  await readFor(37);
+  // Twenty minutes had passed when the reads began to fail.
+  await readFor(39);
   expect(await on.inbox()).toEqual([]);
   await readFor(1);
   const card = (await on.inbox())[0];
@@ -364,4 +365,105 @@ test("a missing witness does not age a reviewer wait while a review point is act
   scratch.advance(59 * MINUTE);
   const later = await changes(hub, stillWaiting.cursor);
   expect(later.inboxUpdates ?? []).toEqual([]);
+});
+
+test("a read that fails just before the hour keeps the round with the Hub", async () => {
+  using scratch = enrollmentScratch();
+  const on = await openPull(scratch, PENDING);
+  await using _hub = on.hub;
+  scratch.advance(59 * MINUTE);
+  await on.read();
+  scratch.advance(MINUTE / 2);
+  await on.refuse();
+  scratch.advance(MINUTE / 2);
+  expect(await on.inbox()).toEqual([]);
+  scratch.advance(MINUTE);
+  await on.read();
+  const card = (await on.inbox())[0];
+  assert(card);
+  // Failures after the hour leave the card as it is, whatever they follow.
+  await on.refuse();
+  expect(await on.inbox()).toEqual([card]);
+});
+
+test("a card about evidence stays when a later read fails", async () => {
+  using scratch = enrollmentScratch();
+  const on = await openPull(scratch, UNDECIDED);
+  await using _hub = on.hub;
+  for (let minute = 0; minute < 59; minute++) {
+    scratch.advance(MINUTE);
+    await on.read();
+  }
+  scratch.advance(MINUTE);
+  const card = (await on.inbox())[0];
+  assert(card);
+  scratch.advance(MINUTE / 2);
+  await on.refuse();
+  expect(await on.inbox()).toEqual([card]);
+});
+
+test("a first answer without evidence does not hide how long a check took", async () => {
+  using scratch = enrollmentScratch();
+  const on = await openPull(scratch, PENDING);
+  await using _hub = on.hub;
+  await on.refuse();
+  scratch.advance(3 * 60 * MINUTE);
+  await on.read({ ...PENDING, ...UNDECIDED });
+  expect(await on.inbox()).toEqual([]);
+  scratch.advance(MINUTE);
+  await on.read();
+  expect((await on.inbox())[0]?.summary).toContain("checks");
+});
+
+test("answers without evidence reach a person after an hour of their own", async () => {
+  using scratch = enrollmentScratch();
+  const on = await openPull(scratch, PENDING);
+  await using _hub = on.hub;
+  await on.refuse();
+  scratch.advance(3 * 60 * MINUTE);
+  for (let minute = 0; minute < 61; minute++) {
+    await on.read({ ...PENDING, ...UNDECIDED });
+    scratch.advance(MINUTE);
+  }
+  expect(await on.inbox()).toHaveLength(1);
+});
+
+test.each(["budget-exhausted", "server-fault"] as const)(
+  "Work still names an outage by %s after a round went to a person",
+  async (reason) => {
+    using scratch = enrollmentScratch();
+    const on = await openPull(scratch, PENDING);
+    await using _hub = on.hub;
+    scratch.advance(59 * MINUTE);
+    await on.read();
+    const since = minuteOf(scratch.clock.now());
+    scratch.advance(MINUTE);
+    const next = scratch.clock.now() + 60 * MINUTE;
+    if (reason === "server-fault") await on.fail(reason, next);
+    else await on.refuse(next);
+    scratch.advance(11 * MINUTE);
+    const text = await on.reason();
+    expect(text).toStartWith("The checks did not finish in time");
+    expect(text).toContain(
+      `Jig has not read the pull request since ${since}. The next try is due after ${minuteOf(next)}.`,
+    );
+  },
+);
+
+test("an outage that began under the version before is named without its next try", async () => {
+  using scratch = enrollmentScratch();
+  const on = await openPull(scratch, PENDING);
+  await using hub = on.hub;
+  const since = minuteOf(scratch.clock.now());
+  scratch.advance(MINUTE);
+  await on.refuse();
+  storeWork(hub, (db) =>
+    db.run(
+      "UPDATE event_record SET body=json_remove(body,'$.next','$.unreadSince') WHERE family='readiness-attempt'",
+    ),
+  );
+  scratch.advance(11 * MINUTE);
+  expect(await on.reason()).toContain(
+    `Jig has not read the pull request since ${since}. The next try is due soon.`,
+  );
 });
