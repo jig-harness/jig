@@ -313,7 +313,10 @@ test("Health shows one mark per provider in the rows and in its sentences", asyn
       ["OS", "Second Gateway"],
     ]);
     expect(marks(".notice")).toEqual([["OS", "Gateway"]]);
-    expect(marks(".budget-highlights")).toContainEqual(["OS", "Gateway"]);
+    expect(marks(".budget-highlights")).toEqual([
+      ["A", "Team Claude"],
+      ["OS", "Gateway"],
+    ]);
     expect(view.text()).toContain("for Gateway and 2 other accounts to reset");
   } finally {
     view.fleet.dispose();
