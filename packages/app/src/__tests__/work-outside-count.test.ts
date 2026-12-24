@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { LiveViewer, type LiveState } from "../live-viewer.ts";
-import { ViewerProtocol } from "../protocol.ts";
+import { ViewerError, ViewerProtocol } from "../protocol.ts";
 import { WorkList } from "../work-list.ts";
 import { browser } from "./binding.ts";
 import { until, useDocument } from "./dom.ts";
@@ -8,11 +8,20 @@ import { hello, NOW, ready, scope, snapshot } from "./fixtures.ts";
 
 useDocument();
 
-test("Queue refreshes the outside-progress count on the live heartbeat", async () => {
+type ListPage = Awaited<ReturnType<LiveViewer["list"]>>;
+type Read = (filter: { group?: string } | undefined) => ListPage;
+
+const emptyPage = {
+  ...snapshot.page,
+  hasMore: false,
+  nextCursor: null,
+  totalEstimate: 0,
+};
+
+function mountQueue(read: Read) {
   window.history.replaceState(null, "", "/#work?work=queue");
   window.localStorage.removeItem("jig-work-group");
   const viewer = new LiveViewer(new ViewerProtocol(browser));
-  let outside = 0;
   let state: LiveState = {
     authority: hello,
     view: {
@@ -33,43 +42,97 @@ test("Queue refreshes the outside-progress count on the live heartbeat", async (
     now: NOW,
   };
   Object.defineProperty(viewer, "state", { get: () => state });
-  let calls = 0;
-  spyOn(viewer, "list").mockImplementation(async () => {
-    calls += 1;
-    return {
-      ...scope,
-      items: [],
-      page: {
-        ...snapshot.page,
-        hasMore: false,
-        nextCursor: null,
-        totalEstimate: 0,
-      },
-      groupCounts: { active: 0, pulls: 0, queue: 0, outsideProgress: outside },
-    };
+  const reads = { calls: 0, settled: 0 };
+  spyOn(viewer, "list").mockImplementation(async ({ filter }) => {
+    reads.calls += 1;
+    try {
+      return read(filter);
+    } finally {
+      reads.settled += 1;
+    }
   });
   const work = new WorkList(viewer, "work", () => undefined);
+  const heartbeat = (afterMs: number, dataVersion: number) => {
+    state = { ...state, now: NOW + afterMs, dataVersion };
+    work.update(state, undefined);
+  };
   const button = () =>
     [...work.root.querySelectorAll("button")].find((item) =>
       item.textContent?.startsWith("In progress outside Jig"),
     );
-  try {
-    document.body.append(work.root);
-    await until(
-      () =>
-        button()?.textContent === "In progress outside Jig (0)" &&
-        !button()?.hidden,
-    );
-    expect(calls).toBe(1);
-    outside = 1;
-    state = { ...state, now: NOW + 15_000, dataVersion: 2 };
-    work.update(state, undefined);
-    await until(() => button()?.textContent === "In progress outside Jig (1)");
-    expect(calls).toBe(2);
-    work.update({ ...state, now: NOW + 20_000, dataVersion: 3 }, undefined);
-    expect(calls).toBe(2);
-  } finally {
+  document.body.append(work.root);
+  const dispose = () => {
     work.dispose();
     window.history.replaceState(null, "", "/");
+  };
+  return { reads, heartbeat, button, dispose };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+test("Queue refreshes the outside-progress count on the live heartbeat", async () => {
+  let outside = 0;
+  const queue = mountQueue(() => ({
+    ...scope,
+    items: [],
+    page: emptyPage,
+    groupCounts: { active: 0, pulls: 0, queue: 0, outsideProgress: outside },
+  }));
+  try {
+    await until(
+      () =>
+        queue.button()?.textContent === "In progress outside Jig (0)" &&
+        !queue.button()?.hidden,
+    );
+    expect(queue.reads.calls).toBe(1);
+    outside = 1;
+    queue.heartbeat(15_000, 2);
+    await until(
+      () => queue.button()?.textContent === "In progress outside Jig (1)",
+    );
+    expect(queue.reads.calls).toBe(2);
+    queue.heartbeat(20_000, 3);
+    expect(queue.reads.calls).toBe(2);
+  } finally {
+    queue.dispose();
   }
 });
+
+const olderHubs: [string, Read][] = [
+  [
+    "refuses grouped reads",
+    (filter) => {
+      if (filter?.group) throw new ViewerError("invalid-request");
+      return { ...scope, items: [], page: emptyPage };
+    },
+  ],
+  [
+    "returns group counts without the outside-progress count",
+    () => ({
+      ...scope,
+      items: [],
+      page: emptyPage,
+      groupCounts: { active: 0, pulls: 0, queue: 0 },
+    }),
+  ],
+];
+
+test.each(olderHubs)(
+  "Queue keeps the heartbeat quiet when an older hub %s",
+  async (_name, read) => {
+    const queue = mountQueue(read);
+    try {
+      await until(() => queue.reads.settled >= 1);
+      await settle();
+      const asked = queue.reads.calls;
+      expect(queue.button()?.hidden ?? true).toBe(true);
+      queue.heartbeat(15_000, 2);
+      await settle();
+      queue.heartbeat(30_000, 3);
+      await settle();
+      expect(queue.reads.calls).toBe(asked);
+    } finally {
+      queue.dispose();
+    }
+  },
+);
