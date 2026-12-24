@@ -425,6 +425,26 @@ describe("refusedCodexPassArgs", () => {
   ])("keeps %j", (words) => {
     expect(refusedCodexPassArgs(words)).toBeUndefined();
   });
+
+  it.each([
+    ["--effort", "high"],
+    ["--service-tier", "fast"],
+    ["--verbosity", "high"],
+    ["--reasoning-summary", "auto"],
+    ["--web-search", "live"],
+    ["--approvals-reviewer", "auto"],
+    ["--env", "KEY=value"],
+    ["--remote", "ws://127.0.0.1:1"],
+    ["--remote-auth-token-env", "CODEX_TOKEN"],
+  ])(
+    "refuses %s left without its value, and keeps it with %s (Codex 0.180.0)",
+    (option, value) => {
+      expect(refusedCodexPassArgs([option])).toContain(
+        `cannot end with ${option}`,
+      );
+      expect(refusedCodexPassArgs([option, value])).toBeUndefined();
+    },
+  );
 });
 
 describe("permissionMode", () => {
