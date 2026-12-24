@@ -108,6 +108,14 @@ async function collectSegmentSubjects(
 
 type ReadSubjectFiles = NonNullable<Pass["store"]["readSubjectFiles"]>;
 
+// One wave of the GitHub adapter's eight parallel queries of 50 blobs each.
+const SUBJECTS_PER_READ = 400;
+
+function* subjectBatches(paths: readonly string[]): Generator<string[]> {
+  for (let at = 0; at < paths.length; at += SUBJECTS_PER_READ)
+    yield paths.slice(at, at + SUBJECTS_PER_READ);
+}
+
 function readSubjectBatch(
   pass: Pass,
   readFiles: ReadSubjectFiles,
@@ -145,11 +153,17 @@ async function checkpointSubjects(
         `checkpoint-disputed: checkpoint ${cp.sequence} omits ${path}, which exists at ${cp.atCommit}`,
       );
   }
-  const paths = Object.keys(cp.subjects);
-  const texts = await readSubjectBatch(pass, readFiles, cp.atCommit, paths);
-  for (const [i, path] of paths.entries()) {
-    const baseline = await baselineForSubject(pass, checkpoint, path, texts[i]);
-    if (baseline !== null) verified.set(path, { ...baseline, versions: 0 });
+  for (const paths of subjectBatches(Object.keys(cp.subjects))) {
+    const texts = await readSubjectBatch(pass, readFiles, cp.atCommit, paths);
+    for (const [i, path] of paths.entries()) {
+      const baseline = await baselineForSubject(
+        pass,
+        checkpoint,
+        path,
+        texts[i],
+      );
+      if (baseline !== null) verified.set(path, { ...baseline, versions: 0 });
+    }
   }
   return verified;
 }
@@ -197,8 +211,10 @@ async function subjectsByCommit(
         refuse(`history-disputed: ${path} was deleted at commit ${oid}`);
     }
 
-    const texts = await readSubjectBatch(pass, readFiles, oid, paths);
-    await verifySubjectChanges(verified, oid, paths, texts);
+    for (const batch of subjectBatches(paths)) {
+      const texts = await readSubjectBatch(pass, readFiles, oid, batch);
+      await verifySubjectChanges(verified, oid, batch, texts);
+    }
   }
   return Object.fromEntries(
     Array.from(verified, ([path, { digest, record, everManaged }]) => [

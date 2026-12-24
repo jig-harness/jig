@@ -400,6 +400,7 @@ describe("a registry with checkpoints", () => {
     });
     // A cold writer shares GitHub's hourly request quota with other work.
     let writerCalls = 0;
+    let subjectCalls = 0;
     registry.fake.hook = (request, serve) => {
       if (request.operation !== null) {
         writerCalls += 1;
@@ -411,15 +412,22 @@ describe("a registry with checkpoints", () => {
             },
           );
       }
+      // Each wave of eight parallel queries takes 1 s on the transport clock.
+      if (
+        request.operation === "JigRegistrySubjectBlobs" &&
+        subjectCalls++ % 8 === 0
+      )
+        registry.clock.advance(1_000);
       return serve();
     };
-    const first = await open().checkpoint({ signer });
+    const first = await open().checkpoint({ signer, deadlineMs: 60_000 });
     expect(first).toMatchObject({ subjectCount: 5_000 });
     expect(writerCalls).toBeLessThanOrEqual(200);
     if (!("commitOid" in first)) throw new Error(first.reason);
     expect(await open().verify(SUBJECT)).toEqual({
       ...before,
       head: first.commitOid,
+      verifiedAtMs: registry.clock.nowMs(),
     });
 
     registry.clock.advance(1);
@@ -435,7 +443,7 @@ describe("a registry with checkpoints", () => {
 
     // Superseding a split checkpoint must verify the old manifest and its parts.
     writerCalls = 0;
-    const second = await open().checkpoint({ signer });
+    const second = await open().checkpoint({ signer, deadlineMs: 60_000 });
     expect(second).toMatchObject({ sequence: 2, subjectCount: 5_000 });
     expect(writerCalls).toBeLessThanOrEqual(200);
     registry.fake.hook = null;
