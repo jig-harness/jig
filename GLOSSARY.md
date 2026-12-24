@@ -730,10 +730,16 @@ make, use the entry's term instead.
   handler fails the package check unless the entry follows it, names a
   replacement that takes it over, or is retired with a reason
   ([packages](packages/README.md#the-boundary-map)). A theorem's obligation
-  is an entry in the compiled register (`formal/JigFormal/Obligations.lean`)
-  naming the theorem, its expected statement, the axioms and constants it
-  may use, and the *retirement records* of the tests it replaces; the
-  compiled check fails when the theorem is missing or differs
+  is an entry in the *obligation register* naming the theorem, its expected
+  statement, the axioms and constants it may use, and the *retirement
+  records* of the tests it replaces; the compiled check fails when the
+  theorem is missing or differs
+  ([replacing a test with a proof](formal/README.md#replacing-a-test-with-a-proof)).
+- <a id="obligation-register"></a>**Obligation register** — the Lean file
+  `formal/JigFormal/Obligations.lean` that lists every theorem obligation.
+  The compiled check builds it and fails when the register is empty, a
+  listed theorem is missing or states something else, or its proof uses an
+  axiom or project constant its entry does not list
   ([replacing a test with a proof](formal/README.md#replacing-a-test-with-a-proof)).
 - <a id="retirement-record"></a>**Retirement record** — the entry under a
   theorem that identifies one retired test assertion, its production replay,

@@ -10,7 +10,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { REPO_COMMAND_MAX_OUTPUT_BYTES } from "../plugin/shared/repo-commands.ts";
-import { readCatalog } from "./change-areas.ts";
+import { readCatalog, resolveAreas, validCatalog } from "./change-areas.ts";
+import { TEST_FILE } from "./test-reach.ts";
 
 const root = resolve(import.meta.dir, "..");
 const script = join(root, "scripts/validation-plan.ts");
@@ -252,6 +253,98 @@ areas:
   }
 });
 
+/**
+ * Every string a small regular expression matches. The source may hold only
+ * letters, digits, escaped punctuation, `[...]` sets without ranges,
+ * `(?:a|b)` groups and `?`, and must end with `$`; anything else throws, so a
+ * grammar outside that subset fails the tests instead of being read short.
+ */
+function everyMatch(pattern: RegExp): string[] {
+  const fail = (why: string): never => {
+    throw new Error(`${pattern}: ${why}`);
+  };
+  if (pattern.flags !== "" || !pattern.source.endsWith("$"))
+    fail("expected no flags and a trailing $");
+  const source = pattern.source.slice(0, -1);
+  let at = 0;
+  const atom = (): string[] => {
+    const char = source[at++] as string;
+    if (char === "\\" && /[^\w\s]/.test(source[at] ?? "a"))
+      return [source[at++] as string];
+    if (char === "[") {
+      const end = source.indexOf("]", at);
+      const set = source.slice(at, end);
+      if (end < 0 || !/^[\w.]+$/.test(set)) fail(`unsupported set at ${at}`);
+      at = end + 1;
+      return [...set];
+    }
+    if (char === "(" && source.startsWith("?:", at)) {
+      at += 2;
+      const inner = alternatives();
+      if (source[at++] !== ")") fail(`unclosed group before ${at}`);
+      return inner;
+    }
+    if (/\w/.test(char)) return [char];
+    return fail(`unsupported ${JSON.stringify(char)} at ${at - 1}`);
+  };
+  const sequence = (): string[] => {
+    let words = [""];
+    while (at < source.length && source[at] !== "|" && source[at] !== ")") {
+      let next = atom();
+      if (source[at] === "?") {
+        at++;
+        next = ["", ...next];
+      }
+      words = words.flatMap((word) => next.map((part) => word + part));
+    }
+    return words;
+  };
+  const alternatives = (): string[] => {
+    const words = sequence();
+    while (source[at] === "|") {
+      at++;
+      words.push(...sequence());
+    }
+    return words;
+  };
+  const words = alternatives();
+  if (at !== source.length) fail(`unread input at ${at}`);
+  return words;
+}
+
+/** The file name endings the test runner discovers (scripts/test-reach.ts). */
+const TEST_SUFFIXES = everyMatch(TEST_FILE);
+
+test("the test launcher and the reach map discover tests by one grammar", async () => {
+  const launcher = await Bun.file(join(root, "scripts/test.ts")).text();
+  const own = launcher.match(/^const TEST_FILE = (\/.+\/[a-z]*);$/m)?.[1];
+  expect(own).toBe(String(TEST_FILE));
+  expect(TEST_SUFFIXES).toContain(".test.ts");
+  expect(TEST_SUFFIXES).toContain("_spec.jsx");
+  for (const suffix of TEST_SUFFIXES)
+    expect(TEST_FILE.test(`design/example${suffix}`), suffix).toBe(true);
+});
+
+test("proof obligations match exactly the files the test runner discovers", () => {
+  const areas = validCatalog(root);
+  const extensions = new Set(
+    TEST_SUFFIXES.map((suffix) => suffix.replace(/^[._][a-z]+\./, "")),
+  );
+  for (const near of ["json", "snap", "md", "d.ts", "lean", "ctsx", "mjsx"])
+    extensions.add(near);
+  const names = TEST_SUFFIXES.map((suffix) => `design/example${suffix}`);
+  for (const kind of ["test", "spec", "tests", "fixture"])
+    for (const sep of [".", "_", "-", ""])
+      for (const ext of extensions)
+        names.push(`design/example${sep}${kind}.${ext}`);
+  for (const name of names) {
+    const { seedAreas } = resolveAreas([name], areas);
+    expect(seedAreas.includes("proof-obligations"), name).toBe(
+      TEST_FILE.test(name),
+    );
+  }
+});
+
 for (const file of [
   "formal/JigFormal/Obligation.lean",
   "formal/JigFormal/Obligations.lean",
@@ -271,14 +364,8 @@ for (const file of [
   "formal/README.md",
   "formal/lakefile.toml",
   "design/hub-verification.md",
-  // Every form the test runner discovers (scripts/test-reach.ts, TEST_FILE).
-  ...["test", "spec"].flatMap((kind) =>
-    [".", "_"].flatMap((sep) =>
-      ["js", "cjs", "mjs", "ts", "cts", "mts", "jsx", "tsx"].map(
-        (ext) => `design/example${sep}${kind}.${ext}`,
-      ),
-    ),
-  ),
+  // Every form the test runner discovers, read from its own grammar.
+  ...TEST_SUFFIXES.map((suffix) => `design/example${suffix}`),
 ]) {
   test(`proof review is required for ${file} alone`, () => {
     const result = run(root, `${file}\n`);
