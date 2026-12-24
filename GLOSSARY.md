@@ -1831,6 +1831,12 @@ make, use the entry's term instead.
 - **Tiered review** — a review that runs cheap pattern checks first, contract
   checks second, and an expensive semantic review last; each tier can block
   or warn, and a change only pays for the tiers its file types need.
+- <a id="reserved-change"></a>**Reserved change** — in Jig's own repository, a
+  change that merges only after the maintainer's own approval: security,
+  sign-in or authorization, releases, workflows, the licence, governance or
+  the merge rules. A change that may be one is treated as one.
+  [ADR-0003](docs/adr/ADR-0003-a-person-merges.md) says when an agent may
+  merge any other change.
 - **Red-team review** (adversarial review) — a review that reads a document
   on purpose against it, looking for what is wrong, missing or unclear
   rather than confirming what is there. The reviewer starts in **fresh

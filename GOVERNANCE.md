@@ -25,8 +25,8 @@ below stay with a person whatever an agent proposes.
   a session that did not write the change reads it as it will be merged and
   finds it sound. The session that wrote a change never merges it. The
   maintainer grants this and can withdraw it at any time.
-- **Reserved changes** merge only after the maintainer's own approval of that
-  pull request:
+- **[Reserved changes](GLOSSARY.md#reserved-change)** merge only
+  after the maintainer's own approval of that pull request:
   - security;
   - sign-in or authorization;
   - releases: how a version is made, published or moved to a channel, not
