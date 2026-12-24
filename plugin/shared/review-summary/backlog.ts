@@ -3,10 +3,12 @@
  * backlog blob decoded, the summary bullets parsed, and the backlog split by
  * the disposition the reviewer gave each entry.
  */
-import { ADDRESSED_MARKER } from "../../../../../../plugin/shared/summary-answer-blocks.ts";
-import { fingerprintOf } from "./finding-fingerprint.ts";
+import { ADDRESSED_MARKER } from "../summary-answer-blocks.ts";
+import {
+  fingerprintOf,
+  MARKER_SAFE_FINGERPRINT,
+} from "./finding-fingerprint.ts";
 import { withoutFencedExamples } from "./markdown-examples.ts";
-import { MARKER_SAFE_FINGERPRINT } from "./summary-answer.ts";
 
 export interface BacklogEntry {
   fingerprint: string;
