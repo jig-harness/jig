@@ -12,14 +12,16 @@
 # HUB_POSTGRES_NAME (container and network name prefix, default
 # jig-hub-postgres), HUB_POSTGRES_PORT (override Docker's automatic host
 # port allocation), HUB_POSTGRES_DEADLINE_SECONDS (each wait, default 60),
-# HUB_POSTGRES_PULL_SECONDS (each pull try, default 30).
+# HUB_POSTGRES_PULL_SECONDS (each pull try, 1 to 300, default 30).
 #
 # A registry refuses a pull now and then, so the script pulls an image it does
 # not have itself: at most 3 tries, 10 and then 20 seconds apart, each try
-# bounded where timeout(1) exists, about two minutes in all. It starts nothing unless a try succeeds.
+# bounded, about two minutes in all. It starts nothing unless a try succeeds,
+# and the containers never pull on their own.
 set -euo pipefail
 
-image="postgres:${HUB_POSTGRES_VERSION:-18-alpine}"
+version="${HUB_POSTGRES_VERSION:-18-alpine}"
+image="postgres:$version"
 name="${HUB_POSTGRES_NAME:-jig-hub-postgres}"
 port="${HUB_POSTGRES_PORT:-}"
 deadline="${HUB_POSTGRES_DEADLINE_SECONDS:-60}"
@@ -32,6 +34,19 @@ owner=hub_owner
 database=jig_hub_test
 
 log() { echo "$@" >&2; }
+error() {
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error::$1" >&2; else log "$1"; fi
+}
+
+# A tag, optionally pinned by digest: nothing that names another registry.
+if [[ ! $version =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}(@sha256:[0-9a-f]{64})?$ ]]; then
+  error "HUB_POSTGRES_VERSION must be a tag, optionally with @sha256:<digest>: $version"
+  exit 1
+fi
+if [[ ! $pull_seconds =~ ^[1-9][0-9]{0,2}$ ]] || [ "$pull_seconds" -gt 300 ]; then
+  error "HUB_POSTGRES_PULL_SECONDS must be whole seconds from 1 to 300: $pull_seconds"
+  exit 1
+fi
 removal="docker rm -f $primary $standby; docker network rm $name"
 
 for existing in "$primary" "$standby" "$name"; do
@@ -43,7 +58,7 @@ for existing in "$primary" "$standby" "$name"; do
 done
 
 fail() {
-  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error::$1" >&2; else log "$1"; fi
+  error "$1"
   if [ -n "${2:-}" ]; then log "the last answer was: $2"; fi
   for container in "$primary" "$standby"; do
     log "--- docker logs --tail 50 $container"
@@ -70,33 +85,40 @@ wait_for() {
   fail "timed out after ${deadline}s waiting for $what" "$out"
 }
 
+# bounded <seconds> <command...>: runs the command, stopped after <seconds>
+# (killed 5 seconds later if it ignores the stop). A stopped command exits
+# 124, 137 or 142; perl stands in where timeout(1) is missing.
+bounded() {
+  local seconds=$1
+  shift
+  if command -v timeout >/dev/null; then
+    timeout -k 5 "$seconds" "$@"
+  else
+    perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' "$seconds" "$@"
+  fi
+}
+
 # pull_image: pulls $image unless Docker has it, retrying a refused or
 # stalled try; exits 1 after the last one.
 pull_image() {
   local tries=3 try=1 pause=10 status
-  if docker image inspect "$image" >/dev/null 2>&1; then return 0; fi
+  if bounded "$pull_seconds" docker image inspect "$image" >/dev/null 2>&1; then return 0; fi
   while :; do
     log "pull $try of $tries of $image"
     status=0
-    if command -v timeout >/dev/null; then
-      timeout "$pull_seconds" docker pull "$image" >&2 || status=$?
-    else
-      docker pull "$image" >&2 || status=$?
-    fi
+    bounded "$pull_seconds" docker pull "$image" >&2 || status=$?
     if [ "$status" -eq 0 ]; then return 0; fi
-    if [ "$status" -eq 124 ]; then
-      log "pull $try of $tries timed out after ${pull_seconds}s"
-    else
-      log "pull $try of $tries exited $status"
-    fi
+    case $status in
+      124 | 137 | 142) log "pull $try of $tries exited $status (timed out after ${pull_seconds}s)" ;;
+      *) log "pull $try of $tries exited $status" ;;
+    esac
     if [ "$try" -ge "$tries" ]; then break; fi
     log "trying again in ${pause}s"
     sleep "$pause"
     try=$((try + 1))
     pause=$((pause * 2))
   done
-  local message="could not pull $image after $tries tries; nothing was started"
-  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error::$message" >&2; else log "$message"; fi
+  error "could not pull $image after $tries tries; nothing was started"
   exit 1
 }
 
@@ -105,7 +127,7 @@ docker network create "$name" >&2
 docker run -d --name "$primary" --network "$name" -p "127.0.0.1:$port:5432" \
   -e POSTGRES_USER="$owner" -e POSTGRES_DB="$database" \
   -e POSTGRES_HOST_AUTH_METHOD=trust --tmpfs /var/lib/postgresql \
-  "$image" -c wal_level=replica -c max_wal_senders=5 >&2 ||
+  --pull=never "$image" -c wal_level=replica -c max_wal_senders=5 >&2 ||
   fail "could not start the primary"
 # Docker chooses and binds the host port together when the port is omitted.
 if ! binding=$(docker port "$primary" 5432/tcp) || [[ ! $binding =~ ^127\.0\.0\.1:[0-9]+$ ]]; then
@@ -120,7 +142,7 @@ docker exec "$primary" sh -c 'echo "host replication all all trust" >> "$PGDATA/
 docker exec "$primary" psql -U "$owner" -d "$database" -qc "select pg_reload_conf()" >&2
 
 docker run -d --name "$standby" --network "$name" --tmpfs /var/lib/postgresql \
-  --user postgres --entrypoint sh "$image" -c \
+  --user postgres --entrypoint sh --pull=never "$image" -c \
   "mkdir -p -m 700 /var/lib/postgresql/d && pg_basebackup -h $primary -U $owner -D /var/lib/postgresql/d -R -d 'host=$primary user=$owner application_name=sb' && exec postgres -D /var/lib/postgresql/d" >&2 ||
   fail "could not start the standby"
 wait_for "the standby to accept queries" "$standby" "" "select 1"
