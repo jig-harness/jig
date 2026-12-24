@@ -15,8 +15,13 @@ export function changedRepairPlaces(
   toMs: number,
   repositoryIds: readonly WorkRepository[],
   hosts?: ReadonlySet<string>,
+  grantsChanged = false,
 ): readonly string[] {
-  if (toMs <= fromMs || repositoryIds.length === 0) return [];
+  if (
+    !repositoryIds.length ||
+    (toMs <= fromMs && !grantsChanged && !hosts?.size)
+  )
+    return [];
   const repos = hosts?.size
     ? readEnrollments(db)
         .filter(({ hostId }) => hosts.has(hostId))
@@ -33,7 +38,11 @@ export function changedRepairPlaces(
         WHERE h.p>='repo:' AND h.p<'repo;' AND ${within(repositoryIds)}
           AND t.revision=(SELECT max(n.revision) FROM event_record AS n
             WHERE n.p=t.p AND n.family=t.family AND n.entity=t.entity)
-          AND (${changedHost} OR EXISTS (
+          AND (${grantsChanged} OR ${changedHost} OR EXISTS (
+            SELECT 1 FROM access_revision AS a
+            WHERE a.p='work' AND a.incarnation IS NOT NULL AND a.enabled=1
+              AND a.expires_ms>${fromMs} AND a.expires_ms<=${toMs}
+          ) OR EXISTS (
             SELECT 1 FROM event_record AS e
             WHERE e.p=i.p AND e.entity=i.item
               AND e.family IN (${PULL_READINESS},${REPAIR_PLACE_WAIT})

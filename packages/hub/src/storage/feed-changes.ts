@@ -20,6 +20,7 @@ export interface FeedChange {
   /** Pull requests whose row changed only in what a review moves, or in how long
    * something on it holds. Such changes are sent together. */
   readonly waiting?: readonly string[];
+  readonly hostGrants?: true;
   /** Work whose review measurements alone changed. */
   readonly rounds?: readonly string[];
   /** Work whose order, offer or attempt changed. */
@@ -349,7 +350,12 @@ export function feedChangeOf(
     }
   }
   if (!writes.length) return undefined;
+  const hostGrants = writes.some(
+    ({ table, after, before }) =>
+      table === "access_revision" && (after ?? before)?.incarnation != null,
+  );
   return {
+    ...(hostGrants ? { hostGrants: true as const } : {}),
     ...issueReadFlags(writes),
     items: [...items],
     ...optionalFeedItems(waiting, rounds),

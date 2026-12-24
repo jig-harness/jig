@@ -1,3 +1,4 @@
+import { itemFacts, lacks } from "./item-facts.ts";
 import { configuredReviewer } from "../core/reviewer-health.ts";
 import { reviewerHold } from "./reviewer-health.ts";
 // Scope: what the database knows of the repair rounds of one pull request that
@@ -150,6 +151,7 @@ function storedUnrelatedChecks(value: unknown): readonly string[] {
 }
 
 function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
+  if (lacks(db, workId, "attempt")) return [];
   return db
     .all<{
       attempt_no: bigint;
@@ -229,6 +231,7 @@ function openings(
   if (taken) return [{ ...taken, work_id: taken.issue }];
   return (
     found ??
+    itemFacts(db)?.openings.get(workId)?.ways ??
     db.all<Opening>(
       sql`SELECT DISTINCT ${openingFields} FROM effect AS e WHERE ${opensPull(db, workId)}`,
     )
@@ -237,10 +240,12 @@ function openings(
 
 function isHeld(db: Queries, workId: string, nowMs: number) {
   if (repoHoldLabels(db, pullRepositoryId(workId)) === null) return true;
-  const order = first<{ target: string }>(
-    db,
-    sql`SELECT target FROM work_order WHERE p='work' AND work_id=${workId}`,
-  );
+  const order = lacks(db, workId, "order")
+    ? undefined
+    : first<{ target: string }>(
+        db,
+        sql`SELECT target FROM work_order WHERE p='work' AND work_id=${workId}`,
+      );
   const target = order?.target ?? workId;
   return blockingControls(db, workId, target, nowMs).length > 0;
 }
@@ -284,6 +289,8 @@ function changedSince(
     ineligibleAtMs + SOURCE_INELIGIBLE_COOLDOWN_MS > nowMs
   )
     return true;
+  const rows = itemFacts(db)?.work.get(workId);
+  if (rows && !rows.effect && !rows.attempt) return false;
   return !!first(
     db,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND (consumed_ms>=${readAtMs}
@@ -372,6 +379,19 @@ function decideRound(
   return next;
 }
 
+/** Whether any of these has such a row, or undefined when that isn't known of
+ * each of them. */
+function knownOfAny(
+  db: Queries,
+  works: readonly string[],
+  row: "openAttempt" | "unsettled",
+): boolean | undefined {
+  const known = works.map((id) => itemFacts(db)?.work.get(id));
+  return known.every((rows) => rows !== undefined)
+    ? known.some((rows) => rows[row])
+    : undefined;
+}
+
 function roundFactsOf(
   db: Queries,
   workId: string,
@@ -413,14 +433,15 @@ function roundFactsOf(
       item.labels,
     ),
     elsewhere: heldElsewhere(db, workId, item, nowMs, false),
-    working: !!first(
-      db,
-      sql`SELECT 1 FROM attempt WHERE ${among} AND terminal IS NULL`,
-    ),
-    unsettled: !!first(
-      db,
-      sql`SELECT 1 FROM effect WHERE ${among} AND ${holdsWork}`,
-    ),
+    working:
+      knownOfAny(db, works, "openAttempt") ??
+      !!first(
+        db,
+        sql`SELECT 1 FROM attempt WHERE ${among} AND terminal IS NULL`,
+      ),
+    unsettled:
+      knownOfAny(db, works, "unsettled") ??
+      !!first(db, sql`SELECT 1 FROM effect WHERE ${among} AND ${holdsWork}`),
     ...(readiness ? { readiness } : {}),
     get baseFailedChecks() {
       baseFailedChecks ??= failedCommitChecks(db, ref.partition, pull.baseSha);

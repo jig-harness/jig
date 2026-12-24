@@ -164,8 +164,8 @@ export function hostChoice(storage: Storage, nowMs: number) {
     if (!connected.length) return { why: "grant-unavailable" };
     const answers = workId !== undefined && storage.hasAnswers(workId);
     const ready = connected.filter(
-      ({ hostId }) =>
-        (!takenOver || storage.takesOverPulls(hostId)) &&
+      ({ hostId, grantRevision }) =>
+        (!takenOver || storage.takesOverPulls(hostId, grantRevision)) &&
         (!answers || storage.carriesQuestions(hostId)),
     );
     if (!ready.length) return { why: "hosts-outdated" };

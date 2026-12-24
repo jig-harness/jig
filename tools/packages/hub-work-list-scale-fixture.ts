@@ -59,6 +59,43 @@ export function seedWorkList(hub: TestHub, densePulls = false) {
   });
 }
 
+/** The dense pull requests of `seedWorkList` as the Hub's own work leaves
+ * them: opened from a branch, with a trusted comparison and a current read. */
+export function manageListedPulls(hub: TestHub, nowMs: number) {
+  const read = JSON.stringify({
+    revision: 1,
+    trust: "trusted",
+    coverage: "complete",
+  });
+  storeWork(hub, (db) => {
+    db.exec("PRAGMA wal_autocheckpoint=0");
+    db.transaction(() => {
+      db.run(`UPDATE effect SET target_body=json_object('action','pr-open',
+        'repo','sample/widgets','headBranch','work/'||work_id,'baseBranch','main')
+        WHERE reservation LIKE 'publication-%'`);
+      db.run(
+        `UPDATE source_item SET approval_base_ref='main',forge_decision='none',approval_rev=1,
+          approval_observed_ms=1,readiness_expires=?1,family_revision=json_object(
+            'approvalEvidence',json(?2),'comparison',json(?2),'pullLabels',json(?2))
+          WHERE source_kind='pull' AND evidence_rev>=100`,
+        [nowMs + 600_000, read],
+      );
+      db.run(
+        `INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+          SELECT p,'pull-readiness',item,1,item,?1,json_object('version',1,
+            'authorityGeneration',(SELECT generation FROM instance_root),
+            'evidenceRevision',evidence_rev,'expiresAtMs',?1+600000,'quiet',json('true'),
+            'headSha',head_sha,'baseSha',base_sha,'baseRef','main',
+            'verdict',json_object('reasons',json_array('review'),'checks','passed'),
+            'facts',json_object('mergeable','MERGEABLE','managedBase','main','checks',json_array(),
+              'policy',json_object('requiredChecks',json_array(),'holdLabels',json_array('hold'))))
+          FROM source_item WHERE source_kind='pull' AND evidence_rev>=100`,
+        [nowMs],
+      );
+    })();
+  });
+}
+
 const HOUR = 3_600_000;
 
 /** Attempts `1..attempts` of each issue `first..last` ended on the machine

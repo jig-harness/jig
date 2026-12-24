@@ -1,6 +1,6 @@
 // Scope: the pull requests of the authors that the configuration lists: the Hub
 // takes one over only once it needs work, and leaves every other one alone.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import assert from "node:assert/strict";
 import {
   type LogInput,
@@ -39,6 +39,8 @@ import {
   show,
   type Shown,
 } from "./hub-takeover-fixture.ts";
+
+import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
 
 const BOT = {
   author: { __typename: "Bot", login: "dependency-bot", databaseId: 77 },
@@ -476,6 +478,111 @@ test("adoption and Work agree when a machine stops polling, returns, or drops ta
   expect(await workPlace()).toBeUndefined();
 });
 
+test("a changed grant retires the last feed contact and refreshes Work", async () => {
+  await using on = await openAdoption(AUTHORS, true);
+  const store = on.store();
+  await on.sees({ check: "FAILURE", more: BOT });
+  const places = () => store.pullsHoldingPlaces(FORGE, String(REPO_ID));
+  const now = on.scratch.clock.now;
+  const before = store.feedPosition(now());
+  const enrollment = store
+    .enrollments()
+    .find(({ role }) => role === "dispatcher");
+  assert(enrollment);
+  expect(places()).toHaveLength(1);
+  await on.hub.admin.changeGrant({
+    hostId: enrollment.hostId,
+    scope: enrollment.scope,
+    ownerEligible: enrollment.ownerEligible,
+    actor: "operator",
+  });
+  const placesBeforeContact = places();
+  const changed = await store.readViewer(now, async (view) =>
+    view.feedChanges(before, now(), REPOSITORY_IDS)?.work.has(PULL_WORK),
+  );
+  expect({ placesBeforeContact, changed }).toEqual({
+    placesBeforeContact: [],
+    changed: true,
+  });
+  on.scratch.advance(1);
+  await on.feed.poll(null, { takenOverPulls: true });
+  expect(places()).toHaveLength(1);
+});
+
+test("grant expiry refreshes Work while the last feed and pull read are fresh", async () => {
+  await using on = await openAdoption();
+  const store = on.store();
+  await on.sees({ check: "FAILURE", more: BOT });
+  const now = on.scratch.clock.now;
+  const enrollment = store
+    .enrollments()
+    .find(({ role }) => role === "dispatcher");
+  assert(enrollment);
+  on.scratch.advance(enrollment.grantExpiresAtMs - now() - 1_010);
+  await on.feed.poll(null, { takenOverPulls: true });
+  await on.read({ check: "FAILURE", more: BOT });
+  expect(store.pullsHoldingPlaces(FORGE, String(REPO_ID))).toHaveLength(1);
+  const before = store.feedPosition(now());
+  on.scratch.advance(10);
+  const changed = await store.readViewer(now, async (view) =>
+    view.feedChanges(before, now(), REPOSITORY_IDS)?.work.has(PULL_WORK),
+  );
+  expect(store.pullsHoldingPlaces(FORGE, String(REPO_ID))).toEqual([]);
+  expect(changed).toBe(true);
+});
+
+test("a capability change wakes a held Work poll without a storage decision", async () => {
+  await using on = await openAdoption();
+  const { hub, scratch, feed } = on;
+  const store = on.store();
+  await on.sees({ check: "FAILURE", more: BOT });
+  await hub.admin.allowViewer({ ...terms, repositories: [REPO] });
+  const snapshot = await ask(
+    hub,
+    "feed",
+    "/feed/snapshot",
+    asAlice,
+    frame("viewer.snapshot", { views: ["work"], limit: 50 }),
+  );
+  expect(snapshot.status).toBe(200);
+  const { cursor } = snapshot.payload as unknown as { cursor: string };
+  assert(cursor);
+  const request = (cursor: string, waitMs: number) =>
+    ask(
+      hub,
+      "feed",
+      "/feed/changes",
+      asAlice,
+      frame("viewer.changes", { cursor, waitMs }),
+    );
+  const caughtUp = await request(cursor, 0);
+  expect(caughtUp.status).toBe(200);
+  const current = (caughtUp.payload as unknown as { cursor: string }).cursor;
+  assert(current);
+  const read = spyOn(store, "readViewer");
+  try {
+    const waitMs = 10_000;
+    const held = request(current, waitMs);
+    const deadline = AbortSignal.timeout(3_000);
+    while (!read.mock.results.length && !deadline.aborted) await Bun.sleep(10);
+    expect(read.mock.results.length).toBeGreaterThan(0);
+    await read.mock.results[0]?.value;
+    const started = performance.now();
+    const before = store.feedPosition(scratch.clock.now());
+    scratch.advance(1);
+    await feed.poll(null);
+    expect(store.feedPosition(scratch.clock.now()).serial).toBe(before.serial);
+    const reply = await held;
+    expect(reply.status).toBe(200);
+    expect(reply.payload).toMatchObject({
+      updates: [expect.objectContaining({ workId: PULL_WORK })],
+    });
+    expect(performance.now() - started).toBeLessThan(waitMs / 2);
+  } finally {
+    read.mockRestore();
+  }
+}, 20_000);
+
 test("a new round wait gets its own hour and a changed comparison does not extend it", async () => {
   await using on = await openAdoption();
   const store = on.store();
@@ -518,11 +625,11 @@ test("a lapsed read gives up its place after the bound, and a fresh due round ta
   const places = () => on.store().pullsInRepair(FORGE, String(REPO_ID));
   await on.sees({ check: "FAILURE", more: BOT });
   expect(places()).toBe(1);
-  // Its last read expired, and more than the bound ago.
+  // Keep the host present so it is only the old read that frees the place.
   on.scratch.advance(REPAIR_READ_BOUND_MS + 1);
-  expect(places()).toBe(0);
-  // A fresh read with a due round counts again once the host is back.
   await on.feed.poll(null, { takenOverPulls: true });
+  expect(places()).toBe(0);
+  // A fresh read with a due round counts again.
   await on.sees({ check: "FAILURE", more: BOT });
   expect(places()).toBe(1);
 });

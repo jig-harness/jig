@@ -304,6 +304,7 @@ export function feedOperations(
       nowMs,
       repositoryIds,
       repairHostsChanged?.(since.atMs, nowMs),
+      entries.some(({ hostGrants }) => hostGrants),
     );
     const targets = new Set([
       ...entries.flatMap((entry) => entry.targets),

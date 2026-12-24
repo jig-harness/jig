@@ -97,7 +97,7 @@ export function repairPresence(contact: RepairContact): RepairPresence {
           status === "active" &&
           scope.repositories.includes(repo.toLowerCase()) &&
           recentHostFeed(contact.feedAskedAt(hostId), nowMs) &&
-          contact.takesOverPulls(hostId) &&
+          contact.takesOverPulls(hostId, grantRevision) &&
           hostGrantMatches(db, "work", { hostId, boot, grantRevision, nowMs }),
       ),
     changedHosts: contact.repairHostsChanged,
@@ -184,7 +184,8 @@ function loadOf(
 
 export function hostLoadOperations(read: Queries, now: () => number) {
   const askedAt = new Map<string, number>();
-  const takesOver = new Set<string>();
+  const takesOver = new Map<string, number>();
+  const repairListeners = new Set<() => void>();
   const takeoverChangedAt = new Map<string, number>();
   const repairHostsChanged: RepairHostsChanged = (fromMs, toMs) => {
     const changed = new Set<string>();
@@ -284,18 +285,27 @@ export function hostLoadOperations(read: Queries, now: () => number) {
       hostId: string,
       takesOverPulls = false,
       carriesQuestions = false,
+      grantRevision = 0,
     ): void {
       const nowMs = safeInteger(now(), "Hub clock");
-      const wasCapable = takesOver.has(hostId);
+      const revision = takesOverPulls ? grantRevision : undefined;
+      const changed = takesOver.get(hostId) !== revision;
       const wasPresent = recentHostFeed(askedAt.get(hostId), nowMs);
-      if (!wasPresent || wasCapable !== takesOverPulls) announced += 1;
-      if ((takesOverPulls && !wasPresent) || wasCapable !== takesOverPulls)
-        takeoverChangedAt.set(hostId, nowMs);
+      if (!wasPresent || changed) announced += 1;
       askedAt.set(hostId, nowMs);
-      if (takesOverPulls) takesOver.add(hostId);
+      if (revision !== undefined) takesOver.set(hostId, revision);
       else takesOver.delete(hostId);
       if (carriesQuestions) carries.add(hostId);
       else carries.delete(hostId);
+      if (changed || (takesOverPulls && !wasPresent)) {
+        takeoverChangedAt.set(hostId, nowMs);
+        for (const wake of repairListeners) wake();
+      }
+    },
+
+    onRepairHostChange(wake: () => void): () => void {
+      repairListeners.add(wake);
+      return () => repairListeners.delete(wake);
     },
 
     /** Grows when a host first asks this running Hub for its feed, and when it
@@ -308,7 +318,8 @@ export function hostLoadOperations(read: Queries, now: () => number) {
 
     /** Whether the host said so in its last feed request. An older host cannot
      * read such an offer, and says nothing. */
-    takesOverPulls: (hostId: string): boolean => takesOver.has(hostId),
+    takesOverPulls: (hostId: string, grantRevision: number): boolean =>
+      takesOver.get(hostId) === grantRevision,
 
     /** Whether the host reads the answers of people, by its last request. */
     carriesQuestions: (hostId: string): boolean => carries.has(hostId),

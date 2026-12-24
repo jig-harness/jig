@@ -1856,8 +1856,9 @@ until they end or the Hub hands the wait to a person.
 A due round holds a place when a host with a current grant for the repository
 has asked for its feed in the last two minutes and supports taken-over pull
 requests. With such a host, a wait also holds a place while both the wait
-itself and the last read are less than an hour old. A required check that has
-yet to appear follows the wait rule. A pull request remains taken over when its
+itself and the last read are less than an hour old. When a required check
+has yet to appear and is keeping a repair round from starting, the wait rule
+applies. A pull request remains taken over when its
 place frees and can take a place again when a host returns or a fresh read
 shows a due round. A hold or the round limit frees the place after the active
 attempt ends.
