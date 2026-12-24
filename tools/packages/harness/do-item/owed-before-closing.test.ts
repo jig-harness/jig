@@ -1,6 +1,7 @@
 /** The guard of the post-merge move to `done`: which merged issues still owe an operator step. */
 import { expect, test } from "bun:test";
 import { owedBeforeClosing } from "../../../../packages/harness/src/skills/do-item/lib/owed-before-closing.ts";
+import { markdownToAdf } from "../../../../packages/harness/src/shared/tracker/jira/adf.ts";
 import { linearTracker } from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import {
   conn,
@@ -207,12 +208,67 @@ test("Jira close asks the check when the description is malformed", async () => 
   }
 });
 
+/** Documents that render, each with a part missing, misplaced or unknown. */
+const PARTIAL: Record<string, unknown[]> = {
+  "text without its text": [{ type: "paragraph", content: [{ type: "text" }] }],
+  "an empty text": [
+    { type: "paragraph", content: [{ type: "text", text: "" }] },
+  ],
+  "text outside a block": [{ type: "text", text: "Done" }],
+  "a list without its items": [{ type: "bulletList" }],
+  "a list item of another type": [
+    { type: "taskList", content: [{ type: "listItem", content: [] }] },
+  ],
+  "a task without its state": [
+    { type: "taskList", content: [{ type: "taskItem", content: [] }] },
+  ],
+  "a heading without its level": [{ type: "heading", content: [] }],
+  "a heading of no known level": [{ type: "heading", attrs: { level: 7 } }],
+  "a link without its address": [
+    {
+      type: "paragraph",
+      content: [{ type: "text", text: "a", marks: [{ type: "link" }] }],
+    },
+  ],
+  "a node without its attributes": [
+    { type: "paragraph", content: [{ type: "status" }] },
+  ],
+  "a date out of range": [
+    {
+      type: "paragraph",
+      content: [{ type: "date", attrs: { timestamp: "9e99" } }],
+    },
+  ],
+  "an unknown node": [{ type: "extension", attrs: {} }],
+  "a node named like an object member": [{ type: "constructor" }],
+};
+
+for (const [what, content] of Object.entries(PARTIAL))
+  test(`Jira close asks the check for ${what}, and keeps the rest`, async () => {
+    const shown = { type: "text", text: "Shown" };
+    const tracker = jiraRead({
+      description: {
+        type: "doc",
+        version: 1,
+        content: [{ type: "paragraph", content: [shown] }, ...content],
+      },
+    });
+    const unread = await checkClose(tracker, "ENG-5", CHECKED, INCOMPLETE);
+    expect(unread.asked).toEqual([["bun", "ops.ts", "ENG-5"]]);
+    expect(unread.refused?.moveTo).toBe("ops_pending");
+    expect((await tracker.getIssue("ENG-5"))?.description).toStartWith("Shown");
+  });
+
 test("Jira close skips the check for a readable ADF description", async () => {
   const text = { type: "text", text: "Done" };
   const marked = { ...text, marks: [{ type: "link", attrs: { href: "u" } }] };
   for (const content of [
     [{ type: "paragraph", content: [text] }],
     [{ type: "heading", attrs: { level: 2 }, content: [marked] }],
+    [{ type: "paragraph" }, { type: "codeBlock" }, { type: "rule" }],
+    markdownToAdf(
+      "# A\n\n- b\n  1. c\n\n> d\n\n```ts\ne\n```\n\n| f | g |\n| --- | --- |\n| h |  |\n\n- [x] i",
+    ).content,
     [],
   ]) {
     const description = { type: "doc", version: 1, content };

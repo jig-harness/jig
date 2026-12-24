@@ -194,7 +194,7 @@ export interface Issue extends FacetValues {
   identifier: string;
   title: string;
   description: string;
-  /** The tracker omitted the description from its answer. */
+  /** The tracker's answer did not carry a complete, readable description. */
   descriptionIncomplete?: true;
   /** The tracker's answer did not carry a complete label list. */
   labelsIncomplete?: true;

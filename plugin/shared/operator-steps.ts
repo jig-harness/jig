@@ -50,7 +50,7 @@ export interface MergedIssue {
   readonly labels: readonly string[];
   readonly body: string;
   readonly labelsIncomplete?: boolean;
-  /** The description could not be read, which is not an empty one. */
+  /** The description could not be read in full, which is not an empty one. */
   readonly bodyIncomplete?: boolean;
 }
 
@@ -93,7 +93,7 @@ export function owedStep(
   if (labelsIncomplete)
     return { why: "the tracker did not show all its labels", steps };
   if (bodyIncomplete)
-    return { why: "the tracker did not show its description", steps };
+    return { why: "the tracker did not show its description in full", steps };
   const want = manualOpsLabel.trim().toLowerCase();
   if (labels.some((label) => label.trim().toLowerCase() === want))
     return {
