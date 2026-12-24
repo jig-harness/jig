@@ -167,6 +167,32 @@ function writeManifest(root: string, dir: string, out: string) {
   );
 }
 
+/** The Hub's worker thread for PostgreSQL. It goes into the program as text, so
+ * the installed Hub stays one file that its digest covers. */
+async function sessionWorker(root: string) {
+  const result = await Bun.build({
+    entrypoints: [
+      join(root, "packages/hub/src/storage/postgres/session-worker.ts"),
+    ],
+    root,
+    target: "bun",
+    format: "esm",
+    packages: "bundle",
+    env: "disable",
+    metafile: true,
+    throw: false,
+  });
+  const [program] = result.outputs;
+  if (!result.success || !program || !result.metafile)
+    throw new BuildError(
+      `packages/hub: the session worker failed: ${result.logs.map(String).join("; ")}`,
+    );
+  return {
+    inputs: Object.keys(result.metafile.inputs),
+    define: { __JIG_POSTGRES_SESSION__: JSON.stringify(await program.text()) },
+  };
+}
+
 async function bundleEntry(
   root: string,
   dir: string,
@@ -226,7 +252,11 @@ export async function buildPackage(
   const app = dir === "packages/app";
   const beside = app ? servedFiles(join(root, dir, "src")) : undefined;
   const inputs = (beside?.inputs ?? []).map((file) => realpathSync(file));
-  inputs.push(...(await bundleEntry(root, dir, out, "main")));
+  const worker = dir === "packages/hub" ? await sessionWorker(root) : undefined;
+  inputs.push(
+    ...(worker?.inputs ?? []),
+    ...(await bundleEntry(root, dir, out, "main", worker?.define)),
+  );
   if (beside) {
     beside.write(out);
     inputs.push(...(await bundleEntry(root, dir, out, "relay")));

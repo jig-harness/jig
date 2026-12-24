@@ -82,7 +82,7 @@ export function readConfig(
 ): ProvisionConfig | Config {
   const input: unknown = JSON.parse(readFileSync(file, "utf8"));
   const config = readBase(input);
-  // Provisioning only touches the Hub's own files, so it reads no secret.
+  // Provisioning needs none of the secrets that a Hub serves with.
   if (command === "provision") return config;
   return readSecrets(input as Record<string, unknown>, config);
 }
@@ -161,6 +161,12 @@ function splitFields(value: unknown) {
   if (sources) breakerRegistry(sources);
   // Only a Hub that trusts a front needs the secret that proves it.
   const trustsFront = "authMode" in input && input.authMode !== "hub";
+  // The database is one file, or in PostgreSQL. The Hub then still keeps some
+  // files of its own.
+  const databaseFields =
+    "databaseUrlFile" in input
+      ? ["databaseUrlFile", "statePath"]
+      : ["databasePath"];
   // The log is one file, or a PostgreSQL database that two roles connect to.
   const recoveryFields =
     "recoveryLogPath" in input
@@ -173,6 +179,7 @@ function splitFields(value: unknown) {
     sources,
     connectors: readConnectors(connectors, readRepositories(sources)),
     input,
+    databaseFields,
     recoveryFields,
     dashboardApprovalHosts: dashboardHosts(dashboardApprovalHosts),
     agentQuestions: agentQuestionsOption(agentQuestions),
@@ -199,11 +206,25 @@ function readRecoveryPaths(input: Record<string, unknown>) {
   return { recoveryLogPath, recoveryCopyPath };
 }
 
+/** Provisioning makes the database too, so it reads this connection as well. */
+function readDatabase({
+  databasePath,
+  databaseUrlFile,
+  statePath,
+}: Record<string, unknown>) {
+  if (databaseUrlFile === undefined)
+    return { databasePath: path(databasePath) };
+  const url = readSecretFile(path(databaseUrlFile)).trim();
+  parseRecoveryConnection(url);
+  return { databasePath: path(statePath), postgres: { url } };
+}
+
 function readBase(value: unknown) {
   const {
     sources,
     connectors,
     input,
+    databaseFields,
     recoveryFields,
     trustsFront,
     dashboardApprovalHosts,
@@ -216,7 +237,7 @@ function readBase(value: unknown) {
     ...(trustsFront ? ["frontSecretFile"] : []),
     "instanceId",
     "generation",
-    "databasePath",
+    ...databaseFields,
     "signingKeyFile",
     ...recoveryFields,
     "authMode",
@@ -261,7 +282,7 @@ function readBase(value: unknown) {
   const config = {
     signingKeyFile,
     storage: {
-      databasePath: path(input.databasePath),
+      ...readDatabase(input),
       instance: {
         instanceId,
         generation,

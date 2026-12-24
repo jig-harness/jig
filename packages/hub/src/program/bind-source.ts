@@ -907,7 +907,7 @@ async function handleCheck(
       : { issues: [] as readonly LinearCheckIssue[], truncated: false };
 
   const issues = [...teamIssues.issues, ...labeledIssues.issues];
-  const hubWork = readCheckHubPickupPreview({
+  const hubWork = await readCheckHubPickupPreview({
     storage: config.storage,
     organizationId: linear.organizationId,
     teamId: targetTeam.id,

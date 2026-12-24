@@ -1,7 +1,6 @@
 // Scope: the Hub's schema in a PostgreSQL database. It is made from the same
 // preserved steps as the SQLite one, so the two cannot drift apart, and names
-// each place where PostgreSQL needs other words. Nothing in the Hub program
-// opens such a database yet.
+// each place where PostgreSQL needs other words.
 import type { SQL, TransactionSQL } from "bun";
 import { HubStorageError } from "../connection.ts";
 import { migrations } from "../schema.ts";
@@ -146,8 +145,8 @@ CREATE UNIQUE INDEX ${table}_rowid ON ${table}(rowid);`,
     )
     .join("\n");
 
-/** The steps as PostgreSQL runs them. No Hub has opened a PostgreSQL database
- * yet: from the first one on, a step stays as it is here too. A difference that
+/** The steps as PostgreSQL runs them. A step that a release has run stays as it
+ * is here too. A difference that
  * no longer matches its step exactly once is a mistake in this file. SQLite's
  * INTEGER holds 64 bits, PostgreSQL's only 32, so every such column is a BIGINT
  * here. */

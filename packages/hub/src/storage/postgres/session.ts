@@ -6,6 +6,7 @@ import {
   MessageChannel,
   receiveMessageOnPort,
   Worker,
+  type WorkerOptions,
 } from "node:worker_threads";
 import { PostgresFailure } from "./failure.ts";
 import { LIBRARY } from "./functions.ts";
@@ -35,6 +36,16 @@ export interface PostgresSession {
   close(): void;
 }
 
+/** The worker's program, which the build puts in here: an installed Hub is one
+ * file. */
+declare const __JIG_POSTGRES_SESSION__: string | undefined;
+
+function startWorker(options: WorkerOptions): Worker {
+  return typeof __JIG_POSTGRES_SESSION__ === "undefined"
+    ? new Worker(new URL("./session-worker.ts", import.meta.url), options)
+    : new Worker(__JIG_POSTGRES_SESSION__, { ...options, eval: true });
+}
+
 /** A session with the server's own limits, for the case that the Hub is gone:
  * it then ends an open transaction by itself. */
 export function openSession(
@@ -45,10 +56,7 @@ export function openSession(
   const { port1: port, port2 } = new MessageChannel();
   const flag = new Int32Array(new SharedArrayBuffer(4));
   const setup: SessionSetup = { port: port2, flag, server };
-  const worker = new Worker(new URL("./session-worker.ts", import.meta.url), {
-    workerData: setup,
-    transferList: [port2],
-  });
+  const worker = startWorker({ workerData: setup, transferList: [port2] });
   worker.unref();
   port.unref();
   let lost = false;

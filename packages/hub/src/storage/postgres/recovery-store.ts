@@ -10,6 +10,7 @@ import {
 } from "../connection.ts";
 import type { HubRecoveryOptions, OpenRecoveryStore } from "../recover.ts";
 import { recoverStorage } from "../recovered.ts";
+import { writeRun } from "../origin.ts";
 import type {
   RecoveryStore,
   RunCommits,
@@ -30,13 +31,15 @@ import type { PostgresSession } from "./session.ts";
 import { standstill } from "./standstill.ts";
 
 /** Keeps every other Hub out until the transaction ends, and lets all read. */
-const ALONE = "LOCK TABLE recovery_position IN EXCLUSIVE MODE";
+export const ALONE = "LOCK TABLE recovery_position IN EXCLUSIVE MODE";
 
 /** How long the server lets a transaction wait for its Hub. A recovery reads
  * the whole log inside its own, and a decision one answer of it. A Hub whose
  * connection ends loses its transaction at once. */
-const patience = (time: string) =>
+export const patience = (time: string) =>
   `SET idle_in_transaction_session_timeout='${time}'`;
+
+export const RECOVERY_PATIENCE = "10min";
 
 type Deciding = ReturnType<typeof decidingSession>;
 
@@ -47,6 +50,7 @@ function countedCommits(
   deciding: Deciding,
   read: Queries,
   fence: number,
+  runPath: string | undefined,
 ): RunCommits {
   let commits = -1;
   function has(count: number) {
@@ -79,6 +83,14 @@ function countedCommits(
         );
       deciding.commit(() => has(next));
       commits = next;
+      if (runPath === undefined) return commits;
+      try {
+        writeRun(runPath, { fence, commits });
+      } catch (error) {
+        // A run may not serve without its file. Later the commit stands, and
+        // at worst the start after a crash asks for a restore.
+        if (commits === 0) throw error;
+      }
       return commits;
     },
   };
@@ -138,7 +150,12 @@ function postgresStore(
 ): RecoveryStore {
   const waits = standstill(server.timeoutMs, false);
   const verify = (db: Queries) => requireInstance(db, server.instance);
-  const deciding = decidingSession(server, waits, [patience("10min")], verify);
+  const deciding = decidingSession(
+    server,
+    waits,
+    [patience(RECOVERY_PATIENCE)],
+    verify,
+  );
   const sessions = readingSessions(server, waits, verify);
   const committed = sessions.kept();
   const read = queriesOf(committed.send);
@@ -153,7 +170,7 @@ function postgresStore(
       return deciding.isOpen;
     },
     rollback,
-    run: countedCommits(deciding, read, fence),
+    run: countedCommits(deciding, read, fence, server.runPath),
     apply: rows.apply,
     writes: rows.writes,
     capture() {

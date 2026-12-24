@@ -104,9 +104,9 @@ export const EXTRA_MODULES: ReadonlyMap<string, ExtraModules> = new Map([
   [
     "@jig/hub",
     {
-      modules: ["net", "async_hooks"],
+      modules: ["net", "async_hooks", "worker_threads"],
       reason:
-        "the installed Hub holds its listening sockets from before the recovery fence moves until its servers take them over (net) and keeps a fixed operation name across awaited work for stall attribution (async_hooks)",
+        "the installed Hub holds its listening sockets from before the recovery fence moves until its servers take them over (net) and keeps a fixed operation name across awaited work for stall attribution (async_hooks); the connection to a database in PostgreSQL lives in a worker thread that the Hub waits on (worker_threads)",
     },
   ],
   [

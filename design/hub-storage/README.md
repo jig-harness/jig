@@ -119,9 +119,19 @@ than in SQLite, which no statement of the Hub relies on.
 of the SQLite file once more on PostgreSQL. A test that is about the file
 itself, SQLite's driver or its query plan is left out there.
 
-A rehearsal of a recovery, and proof after a crash that this is the database the
-last run wrote, still need a SQLite file. No Hub can be configured to open
-PostgreSQL yet.
+- **A recovery is tried first.** What the log holds beyond the database is
+  written in one transaction and undone, and only then the log's fence moves. A
+  Hub that still serves is refused its decisions while that takes, and loses
+  none.
+- **The same proof against a copy.** Beside its own files the Hub keeps the
+  count of the last commit, as it does for a SQLite file. A server that lost
+  commits, a restored one, or a missing count asks for a restore.
+- **The installed Hub is still one file.** The build puts the worker thread's
+  program inside it, so the digest of the Hub covers it.
+
+The [Hub's README](../../packages/hub/README.md#the-database-in-postgresql) says
+how to configure one. A backup is the server's own: the Hub's `backup` command
+copies only a file.
 
 ### Durable records from first use
 

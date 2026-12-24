@@ -8,7 +8,7 @@ import type { PostgresServer } from "./server.ts";
 import type { PostgresSession } from "./session.ts";
 import type { Standstill } from "./standstill.ts";
 
-const READ_ONLY = "SET default_transaction_read_only='on'";
+export const READ_ONLY = "SET default_transaction_read_only='on'";
 /** What a held transaction reads is of one moment. */
 export const ONE_MOMENT = "SET default_transaction_isolation='repeatable read'";
 

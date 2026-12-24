@@ -4,12 +4,11 @@
 // store.
 import type { GithubRepository } from "../intake/github-reader.ts";
 import { issueTarget } from "../intake/targets.ts";
-import { readStored } from "../storage/connection.ts";
+import { databaseOf } from "../storage/database.ts";
 import {
   pickupReadOperations,
   type PickupWorkStates,
 } from "../storage/pickups.ts";
-import { isProvisioned } from "../storage/program.ts";
 import {
   type RepoHoldLabels,
   repoHoldLabels,
@@ -37,11 +36,11 @@ export interface HubPickupPreviewOptions {
 }
 
 /** Read the Hub's pickup state for live Linear candidates without writing anything. */
-function readHubPickupPreview(
+async function readHubPickupPreview(
   options: HubPickupPreviewOptions,
-): HubPickupPreview | undefined {
-  const { databasePath } = options.storage;
-  if (!isProvisioned(databasePath)) return undefined;
+): Promise<HubPickupPreview | undefined> {
+  const database = databaseOf(options.storage);
+  if (!(await database.isProvisioned())) return undefined;
   const names = linearIssueNames(GITHUB_FORGE, {
     organizationId: options.organizationId,
     teams: [{ teamId: options.teamId, repository: options.repository }],
@@ -49,7 +48,7 @@ function readHubPickupPreview(
   const items = options.candidateIssueIds.map((id) =>
     issueTarget(options.teamId, id),
   );
-  return readStored(options.storage, (db) => {
+  return database.read((db) => {
     const work = pickupReadOperations(db, options.nowMs).pickupWorkStates({
       partition: names.partition,
       items,
@@ -66,27 +65,27 @@ function readHubPickupPreview(
 
 /** Read Hub preview state for `bind-source check`, reporting unreadable stores
  * as a `databasePath` operator error. */
-export function readCheckHubPickupPreview(
+export async function readCheckHubPickupPreview(
   options: Omit<HubPickupPreviewOptions, "candidateIssueIds"> & {
     readonly issues: readonly LinearCheckIssue[];
     readonly teamRepositories: Readonly<Record<string, string>> | undefined;
     readonly pickupLabel: string | undefined;
   },
-): HubPickupPreview | undefined {
+): Promise<HubPickupPreview | undefined> {
   const candidateIssueIds = liveCandidateIssueIds(options.issues, {
     checkedTeamIds: new Set([options.teamId]),
     teamRepositories: options.teamRepositories,
     pickupLabel: options.pickupLabel,
   });
   try {
-    return readHubPickupPreview({ ...options, candidateIssueIds });
+    return await readHubPickupPreview({ ...options, candidateIssueIds });
   } catch (error) {
     const detail =
       error instanceof Error && error.message
         ? error.message
         : "unreadable Hub database";
     throw new BindSourceError(
-      "databasePath",
+      options.storage.postgres ? "databaseUrlFile" : "databasePath",
       `Could not read Hub store state (${detail}).`,
     );
   }

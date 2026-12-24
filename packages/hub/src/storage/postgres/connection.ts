@@ -1,5 +1,5 @@
 // Scope: the Hub's store in PostgreSQL: its provisioning, its identity, and the
-// store of a Hub without a recovery log. No Hub opens one yet.
+// store of a Hub without a recovery log, which only tests open.
 import { sql } from "drizzle-orm/sql";
 import {
   first,
@@ -27,6 +27,9 @@ type Instance = ListenerStorageConfig["instance"];
 
 export interface PostgresStoreConfig extends PostgresServer {
   readonly instance: Instance;
+  /** Where the count of commits is kept outside the database as well. After a
+   * crash it proves that this is the database the Hub wrote last. */
+  readonly runPath?: string;
 }
 
 export const postgresEngine = (

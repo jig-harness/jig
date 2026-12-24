@@ -11,7 +11,10 @@ import { requireHubSchema } from "./schema.ts";
 import { BACKUP_APPLICATION_ID } from "./version.ts";
 
 export interface ListenerStorageConfig {
+  /** The SQLite file, or without one the path that the Hub's own files beside
+   * its PostgreSQL database begin with. */
   readonly databasePath: string;
+  readonly postgres?: { readonly url: string };
   readonly instance: {
     readonly instanceId: string;
     readonly generation: number;

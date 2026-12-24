@@ -16,11 +16,12 @@ placeholders. All paths must be absolute. `recoveryLogPath` names the file of
 the [recovery log](#the-recovery-log-in-a-file), which needs no database
 server, and `recoveryCopyPath` optionally names its synchronous copy on another
 disk. A team that runs PostgreSQL can
-[keep the log there](#the-recovery-log-in-postgresql) instead. Mount an Ed25519
+[keep the log there](#the-recovery-log-in-postgresql) instead, and
+[the database too](#the-database-in-postgresql). Mount an Ed25519
 private key in Privacy-Enhanced Mail format as a file
 readable only by the service account: start refuses a file that group or others
 can write, or can read unless it sits on a read-only mount that root or the
-service account owns. `provision` does not read it. Keep secret values out of the
+service account owns. `provision` does not read this key. Keep secret values out of the
 configuration. Use the approved lowercase SHA-256 values for the release
 manifest and each package. The package values come from `outputDigest` in
 each trusted build's `.evidence/build.record`. Until signed manifests arrive
@@ -231,6 +232,62 @@ Otherwise set up a new Hub:
    [enroll each host](#enroll-a-host) again.
 6. Settle by hand what the old Hub had started: its open pull requests and
    branches are still on the forge.
+
+### The database in PostgreSQL
+
+The Hub can keep its own database on a PostgreSQL 18 server. Replace
+`databasePath` in `hub.json` by these two fields:
+
+```json
+{
+  "databaseUrlFile": "/run/secrets/hub-database-url",
+  "statePath": "/var/lib/hub/hub"
+}
+```
+
+- `databaseUrlFile` names a file with the connection URL, under the same rules
+  as the [recovery log's](#the-recovery-log-in-postgresql): a secret file, with
+  a password in the URL, and `verify-full` for any server that isn't on this
+  machine's loopback address. `provision` reads this file too.
+- `statePath` is where the names of the Hub's own files begin: the count of its
+  last commit (`<statePath>-run`), its administration socket and the devices
+  that receive notices. Keep it on a local disk that only the service account
+  can write.
+
+Give the Hub a database of its own, with the C locale. Its login role owns the
+database, because `provision` makes and upgrades the tables:
+
+```sql
+CREATE ROLE hub LOGIN PASSWORD '<password>';
+CREATE DATABASE hub OWNER hub TEMPLATE template0 ENCODING 'UTF8' LOCALE 'C';
+```
+
+Then run `provision` and `start` as above. An upgrade of the Hub runs
+`provision` again before the start.
+
+**Keep the server close.** While the Hub waits for its database it does nothing
+else, so the server belongs on the same machine or in the same data centre, at
+half a millisecond or less. No request waits longer than five seconds: a
+decision that takes longer is undone and refused as busy. After an answer that
+is lost, the Hub finds out whether the decision was stored. When it can't, it
+stops deciding, `/ready` answers 503, and the next start sorts it out.
+
+**Back up with the server's own tools**, `pg_dump` or continuous archiving. The
+Hub's `backup` command copies only a database in a file and refuses here. To
+put one back, stop the Hub, restore the dump into an empty database made as
+above, name it in `databaseUrlFile`, and run:
+
+```sh
+bun --no-env-file --no-install main.js provision hub.json
+bun --no-env-file --no-install main.js restore hub.json
+bun --no-env-file --no-install main.js start hub.json
+```
+
+`provision` upgrades a backup of an earlier release and changes nothing else.
+[Restore](#back-up-and-restore) then replays from the recovery log what the
+backup misses. `start` refuses a restored database, and one whose server lost
+the last commits when another took over, as `restore-required`. A server that
+only restarted, or a standby that has every commit, goes on without a restore.
 
 ### Back up and restore
 
