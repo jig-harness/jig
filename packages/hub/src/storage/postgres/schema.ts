@@ -315,7 +315,7 @@ async function requireSafeIntegers(tx: TransactionSQL): Promise<void> {
  *
  * A wait that ends, also early by `early`, drops the connection. The server
  * then rolls back, or it had the whole transaction already. */
-export async function withinMinute(
+async function withinMinute(
   sql: SQL,
   early: AbortSignal | undefined,
   work: (tx: TransactionSQL) => Promise<void>,
@@ -360,7 +360,8 @@ export async function requirePostgresHub(
 }
 
 export interface PostgresMigration {
-  /** Runs in the same transaction as the steps, as its last part. */
+  /** Runs in the same transaction as the steps, as its last part, also when the
+   * database needs no step. What it throws undoes them. */
   readonly beforeCommit?: (tx: TransactionSQL) => Promise<void>;
   /** The version to stop at. A released Hub takes the current one. */
   readonly target?: number;
@@ -389,16 +390,13 @@ export async function migratePostgresHub(
     const version = await storedVersion(tx, steps);
     if (version > target) refuse("Hub schema is newer than its target");
     const isNew = await installLibrary(tx);
-    if (version === target) {
-      if (isNew) await recordRows(tx);
-      return;
-    }
     if (version === 0) await tx.unsafe(stamp);
     for (const text of steps.slice(version, target))
       await tx.unsafe(text).simple();
-    await recordRows(tx);
-    await tx`INSERT INTO hub_schema VALUES (1,${APPLICATION},${target})
-      ON CONFLICT(singleton) DO UPDATE SET version=excluded.version`;
+    if (isNew || version < target) await recordRows(tx);
+    if (version < target)
+      await tx`INSERT INTO hub_schema VALUES (1,${APPLICATION},${target})
+        ON CONFLICT(singleton) DO UPDATE SET version=excluded.version`;
     await beforeCommit?.(tx);
   });
 }

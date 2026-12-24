@@ -1,5 +1,6 @@
 // Scope: the Hub's store in PostgreSQL: its provisioning, its identity, and the
 // store of a Hub without a recovery log, which only tests open.
+import type { TransactionSQL } from "bun";
 import { sql } from "drizzle-orm/sql";
 import {
   first,
@@ -16,11 +17,7 @@ import {
 } from "../connection.ts";
 import { directoryOperations } from "../directory.ts";
 import { decidingSession, refusal } from "./deciding-session.ts";
-import {
-  migratePostgresHub,
-  requirePostgresHub,
-  withinMinute,
-} from "./schema.ts";
+import { migratePostgresHub, requirePostgresHub } from "./schema.ts";
 import { type PostgresServer, serverOf } from "./server.ts";
 
 type Instance = ListenerStorageConfig["instance"];
@@ -36,15 +33,13 @@ export const postgresEngine = (
   transaction: StoreEngine["transaction"],
 ): StoreEngine => ({ transaction, headLock: sql` FOR UPDATE`, refusal });
 
-export function requireInstance(db: Queries, pin: Instance) {
-  const root = first<{
-    instance_id: string;
-    generation: bigint;
-    manifest_digest: string;
-  }>(
-    db,
-    sql`SELECT instance_id,generation,manifest_digest FROM instance_root WHERE singleton=1`,
-  );
+interface InstanceRoot {
+  readonly instance_id: string;
+  readonly generation: bigint;
+  readonly manifest_digest: string;
+}
+
+function requireRoot(root: InstanceRoot | undefined, pin: Instance) {
   if (
     !root ||
     root.instance_id !== pin.instanceId ||
@@ -54,6 +49,16 @@ export function requireInstance(db: Queries, pin: Instance) {
     root.manifest_digest !== pin.manifestDigest
   )
     throw new ForeignInstance();
+}
+
+export function requireInstance(db: Queries, pin: Instance) {
+  requireRoot(
+    first<InstanceRoot>(
+      db,
+      sql`SELECT instance_id,generation,manifest_digest FROM instance_root WHERE singleton=1`,
+    ),
+    pin,
+  );
   for (const key of ["directory", "work"])
     if (
       !first(
@@ -74,9 +79,23 @@ export function requireConfig({ instance, timeoutMs }: PostgresStoreConfig) {
   safeInteger(generation, "pinned generation", 1);
 }
 
-/** Bring a dedicated database to the current schema and give it its identity.
- * A run that was interrupted is finished by the next one, and a database of
- * another instance is refused. `signal` ends its wait early. */
+/** Give a database without an identity this one, and refuse another's. */
+async function takeIdentity(tx: TransactionSQL, instance: Instance) {
+  const { instanceId, generation, manifestDigest } = instance;
+  const [added] = await tx`
+    INSERT INTO instance_root VALUES (1,${instanceId},${generation},${manifestDigest},0)
+    ON CONFLICT DO NOTHING RETURNING 1`;
+  if (added)
+    await tx`INSERT INTO partition_head VALUES
+      ('directory','directory',0,NULL,NULL),('work','work',0,NULL,NULL)`;
+  const [root] =
+    await tx`SELECT instance_id,generation,manifest_digest FROM instance_root WHERE singleton=1`;
+  requireRoot(root, instance);
+}
+
+/** Bring a dedicated database to the current schema and give it its identity,
+ * both in one transaction: a database of another instance is refused as it was,
+ * so that its own Hub can still open it. `signal` ends the wait early. */
 export async function provisionPostgres(
   config: PostgresStoreConfig,
   signal?: AbortSignal,
@@ -85,16 +104,9 @@ export async function provisionPostgres(
   const { instance } = config;
   const server = serverOf(config);
   try {
-    await migratePostgresHub(server, { signal });
-    await withinMinute(server, signal, async (tx) => {
-      const { instanceId, generation, manifestDigest } = instance;
-      // The row's key lets only one of two provisioners write its identity.
-      const [added] = await tx`
-        INSERT INTO instance_root VALUES (1,${instanceId},${generation},${manifestDigest},0)
-        ON CONFLICT DO NOTHING RETURNING 1`;
-      if (added)
-        await tx`INSERT INTO partition_head VALUES
-          ('directory','directory',0,NULL,NULL),('work','work',0,NULL,NULL)`;
+    await migratePostgresHub(server, {
+      signal,
+      beforeCommit: (tx) => takeIdentity(tx, instance),
     });
   } finally {
     await server.close({ timeout: 1 });
