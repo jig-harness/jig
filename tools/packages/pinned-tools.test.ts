@@ -260,6 +260,96 @@ describe("mise-pinned tools", () => {
     expect(resolved.missing).toHaveLength(2);
   });
 
+  /** An installation of mise's identity layout, with its receipt and version link. */
+  const identity = (
+    installs: string,
+    tool: string,
+    hashed: string,
+    version: string,
+  ): string => {
+    const dir = join(installs, hashed);
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(join(installs, tool), { recursive: true });
+    writeFileSync(join(dir, tool), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(
+      join(dir, ".mise-install.toml"),
+      `format = 1\ndir = "${hashed}"\n\n[identity]\nversion = "${version}"\n`,
+    );
+    symlinkSync(join("..", hashed), join(installs, tool, version));
+    return realpathSync(dir);
+  };
+
+  test("follows a version link of mise's identity layout to its installation", () => {
+    const dir = made();
+    const real = identity(dir, "biome", "biome-bfzw53pd", "2.6.11");
+    symlinkSync("./2.6.11", join(dir, "biome", "2.6"));
+    for (const version of ["2.6.11", "v2.6.11", "2.6", "2"]) {
+      const tool = { name: "biome", version };
+      expect(resolvePinnedTools([tool], { MISE_INSTALLS_DIR: dir })).toEqual({
+        provided: [{ tool, installDir: real, at: real, pathDirs: [real] }],
+        missing: [],
+      });
+    }
+  });
+
+  test("refuses a version link that leads to anything but the tool's own identity installation", () => {
+    const dir = made();
+    const installs = join(dir, "installs");
+    identity(installs, "other", "other-abxxdxr3", "3.0.0");
+    mkdirSync(join(installs, "checker"));
+    const outside = identity(dir, "loose", "loose-hlencrst", "1.0.0");
+    const legacy = join(installs, "legacy", "1.0.0");
+    mkdirSync(legacy, { recursive: true });
+    writeFileSync(join(legacy, "legacy"), "", { mode: 0o755 });
+    const links = {
+      "1.0.0": "../other-abxxdxr3",
+      "1.0.1": outside,
+      "1.0.2": "../legacy/1.0.0",
+      "1.0.3": "../legacy",
+      "1.0.4": "..",
+    };
+    for (const [version, target] of Object.entries(links))
+      symlinkSync(target, join(installs, "checker", version));
+    const tools = Object.keys(links).map((version) => ({
+      name: "checker",
+      version,
+    }));
+    expect(resolvePinnedTools(tools, { MISE_INSTALLS_DIR: installs })).toEqual({
+      provided: [],
+      missing: tools,
+    });
+  });
+
+  test("finds a program in the directory that its release archive unpacked to", () => {
+    const dir = made();
+    const program = (...path: string[]): string => {
+      const file = join(dir, ...path);
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      return realpathSync(join(file, ".."));
+    };
+    const shellcheck = program("shellcheck", "0.12.0", "sc-v0.12.0", "sc");
+    const gh = program("gh", "2.1.0", "gh_2.1.0_linux", "bin", "gh");
+    const uv = program("uv", "0.14.0", "uv-linux", "uv");
+    const bins = join(uv, "..", ".mise-bins");
+    mkdirSync(bins);
+    symlinkSync(join(uv, "uv"), join(bins, "uv"));
+    const resolved = resolvePinnedTools(
+      [
+        { name: "shellcheck", version: "0.12.0" },
+        { name: "gh", version: "2.1.0" },
+        { name: "uv", version: "0.14.0" },
+      ],
+      { MISE_INSTALLS_DIR: dir },
+    );
+    expect(resolved.missing).toEqual([]);
+    expect(resolved.provided.map(({ pathDirs }) => pathDirs)).toEqual([
+      [shellcheck],
+      [gh],
+      [bins, join(uv, "..")],
+    ]);
+  });
+
   test("finds the installations from the host's environment", () => {
     expect(
       miseInstallsDir({

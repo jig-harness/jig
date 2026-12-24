@@ -14,7 +14,7 @@ import {
   statSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, sep } from "node:path";
+import { dirname, isAbsolute, join, sep } from "node:path";
 
 /** The files mise reads at a repository's top, highest precedence first. */
 export const MISE_FILES = [".mise.toml", "mise.toml"] as const;
@@ -297,6 +297,37 @@ const directoriesIn = (dir: string): string[] => {
   }
 };
 
+/**
+ * The installation behind a version link of mise's identity layout: a hashed
+ * directory beside the tool's own, such as `biome-bfzw53pd`. Its receipt must
+ * name it, and the tool's own link for the receipt's version must lead to it,
+ * so a link to another tool's directory or out of the installations is refused.
+ */
+function identityInstall(
+  root: string,
+  toolReal: string,
+  entry: string,
+): string | undefined {
+  const real = realpathOf(entry);
+  if (real === undefined || dirname(real) !== root) return undefined;
+  try {
+    const receipt: unknown = Bun.TOML.parse(
+      readFileSync(join(real, ".mise-install.toml"), "utf8"),
+    );
+    if (!isTable(receipt) || !isTable(receipt.identity)) return undefined;
+    const { version } = receipt.identity;
+    return typeof version === "string" &&
+      isSafeName(version) &&
+      join(root, String(receipt.dir)) === real &&
+      realpathOf(join(toolReal, version)) === real
+      ? real
+      : undefined;
+  } catch (error) {
+    void error;
+    return undefined;
+  }
+}
+
 /** The host installation of `tool` below `installsRoot`, when one matches. */
 function findInstall(
   installsRoot: string,
@@ -309,9 +340,9 @@ function findInstall(
   const toolReal = realWithin(root, join(installsRoot, dirName));
   if (toolReal === undefined) return undefined;
   const version = matchVersion(directoriesIn(toolReal), tool.version);
-  return version === undefined
-    ? undefined
-    : realWithin(toolReal, join(toolReal, version));
+  if (version === undefined) return undefined;
+  const entry = join(toolReal, version);
+  return realWithin(toolReal, entry) ?? identityInstall(root, toolReal, entry);
 }
 
 /** A program must be executable and travel with the read-only installation. */
@@ -335,15 +366,25 @@ function hasProgram(installDir: string, dir: string): boolean {
   }
 }
 
-/** The PATH directories of an installation that actually provides a program. */
+/**
+ * The PATH directories of an installation that actually provides a program:
+ * mise's own selection and the usual places, or else the directories that a
+ * release archive unpacked to, such as `shellcheck-v0.12.0` or `gh_2.1.0/bin`.
+ */
 function programDirs(installDir: string): string[] | undefined {
-  const dirs = ["bin", "sbin"]
+  const within = (dir: string): boolean =>
+    realWithin(installDir, dir) !== undefined && isDirectory(dir);
+  const provides = (dir: string): boolean => hasProgram(installDir, dir);
+  const usual = [".mise-bins", "bin", "sbin"]
     .map((name) => join(installDir, name))
-    .filter(
-      (dir) => realWithin(installDir, dir) !== undefined && isDirectory(dir),
-    );
-  dirs.push(installDir);
-  return dirs.some((dir) => hasProgram(installDir, dir)) ? dirs : undefined;
+    .filter(within);
+  usual.push(installDir);
+  if (usual.some(provides)) return usual;
+  const unpacked = directoriesIn(installDir)
+    .sort()
+    .flatMap((name) => [join(installDir, name, "bin"), join(installDir, name)])
+    .filter((dir) => within(dir) && provides(dir));
+  return unpacked.length === 0 ? undefined : unpacked;
 }
 
 /** The pinned tools the host has installed under mise, and those it lacks. */
