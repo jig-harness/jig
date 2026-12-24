@@ -82,7 +82,7 @@ test("a host's read before launch refuses labels it could not read whole", async
   await using _on = on;
   expect(await on.offer("offerFollowup")).toMatchObject({ ok: true });
   const lease = await on.claim();
-  assert(typeof lease === "object", lease);
+  assert(typeof lease === "object", String(lease));
   await threadsBeforeLaunch(on);
   on.scratch.advance(1_000);
   show(on.reads, { more: { ...more, ...cutLabels } });
