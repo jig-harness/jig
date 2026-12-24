@@ -42,51 +42,104 @@ export function workerPrograms(
 }
 
 /**
- * What a worker's own program may not do beside the rules for every file. No
- * install test runs it with the network denied, so all of its code must be
- * readable here: it starts no worker and makes no code out of text.
+ * What a worker's own program does beyond what this check can read. No install
+ * test runs it with the network denied, so it may use only what is listed here:
+ * nothing in the list turns text into code or reads a member by its name.
  */
 export function workerProgramProblems(file: string, text: string): string[] {
+  const { program } = parseSync(file, text, { range: true });
+  if (!isNode(program)) return [];
+  const { programs, problems: unread } = workerPrograms(file, text);
   const problems: string[] = [];
-  const nested = workerPrograms(file, text);
-  if (nested.programs.length || nested.problems.length)
+  if (programs.length || unread.length)
     problems.push(
       `${file} starts a worker of its own, which the install test cannot check`,
     );
-  const { program } = parseSync(file, text);
-  let makesCode = false;
-  if (isNode(program))
-    walkAst(program, (node) => {
-      if (canMakeCode(node)) makesCode = true;
-    });
-  if (makesCode)
+  // As a module it is strict, so no function in it is handed the global object.
+  if (
+    !Array.isArray(program.body) ||
+    !program.body.some(
+      (node: unknown) => isNode(node) && node.type === "ImportDeclaration",
+    )
+  )
+    problems.push(`${file} imports nothing, so it may not run as a module`);
+  const globals = globalStarts(program);
+  const beyond = new Set<string>();
+  walkAst(program, (node, parent) => {
+    const found = globals.has(node.start)
+      ? globalBeyond(node, parent)
+      : reachBeyond(node);
+    if (found !== undefined) beyond.add(found);
+  });
+  if (beyond.size)
     problems.push(
-      `${file} makes code of text, or reads a member by a computed name that could (eval, Function, a function's constructor), which the install test cannot check`,
+      `${file} uses more than the install test can check in a worker's program: ${[...beyond].join(", ")}`,
     );
   return problems;
 }
 
-const CODE_MAKERS = new Set<unknown>(["eval", "Function", "constructor"]);
+/** The runtime's names that a worker's program may use, and the only members it
+ * may read of the others. */
+const WORKER_GLOBALS = new Set([
+  "BigInt",
+  "Error",
+  "Number",
+  "String",
+  "URL",
+  "decodeURIComponent",
+  "undefined",
+  "Array.isArray",
+  "Atomics.add",
+  "Atomics.notify",
+  "Bun.SQL",
+  "Math.ceil",
+  "Math.max",
+  "Number.isInteger",
+  "Object.entries",
+  "Object.freeze",
+  "Object.fromEntries",
+  "URL.canParse",
+]);
 
-/** Whether the node names what turns text into code, or hides which member it reads. */
-function canMakeCode(node: AstNode): boolean {
-  if (node.type === "Identifier")
-    return node.name === "eval" || node.name === "Function";
-  if (node.type === "Literal") return CODE_MAKERS.has(node.value);
-  if (node.type === "MemberExpression")
-    return node.computed
-      ? !isNode(node.property) || typeof node.property.value !== "number"
-      : CODE_MAKERS.has(propertyName(node));
-  return (
-    node.type === "ObjectPattern" &&
-    Array.isArray(node.properties) &&
-    node.properties.some(
-      (property: unknown) =>
-        isNode(property) &&
-        (property.computed ||
-          (isNode(property.key) && CODE_MAKERS.has(property.key.name))),
-    )
-  );
+/** The name of a global that is not in the list. */
+function globalBeyond(
+  node: AstNode,
+  parent: AstNode | undefined,
+): string | undefined {
+  if (node.type !== "Identifier") return undefined;
+  const name =
+    parent?.type === "MemberExpression" && parent.object === node
+      ? `${String(node.name)}.${propertyName(parent) ?? "?"}`
+      : String(node.name);
+  return WORKER_GLOBALS.has(name) ? undefined : name;
+}
+
+/** What else can load a module, or reach a function's constructor. */
+function reachBeyond(node: AstNode): string | undefined {
+  if (node.type === "ImportDeclaration")
+    return isThreads(node.source)
+      ? undefined
+      : `an import of ${literalValue(node.source)}`;
+  if (node.type === "ImportExpression" || node.type === "MetaProperty")
+    return "import() or import.meta";
+  if (node.type === "MemberExpression") {
+    if (!node.computed)
+      return propertyName(node) === "constructor" ? "constructor" : undefined;
+    return isNode(node.property) && typeof node.property.value === "number"
+      ? undefined
+      : "a member read by a computed name";
+  }
+  if (node.type !== "ObjectPattern" || !Array.isArray(node.properties))
+    return undefined;
+  return node.properties.some(
+    (property: unknown) =>
+      isNode(property) &&
+      (property.computed ||
+        (isNode(property.key) &&
+          (property.key.name ?? property.key.value) === "constructor")),
+  )
+    ? "constructor or a computed name in a destructuring"
+    : undefined;
 }
 
 const isThreads = (node: unknown): boolean =>
@@ -115,16 +168,27 @@ function reachesThreads(node: AstNode): boolean {
   return isThreads(node.source);
 }
 
+const scopesOf = (program: AstNode) =>
+  analyze(program as unknown as Parameters<typeof analyze>[0], {
+    ecmaVersion: 2026,
+    sourceType: program.sourceType === "module" ? "module" : "script",
+  }).scopes;
+
+/** Where a program uses a name that it does not declare. */
+const globalStarts = (program: AstNode, name?: string): Set<unknown> =>
+  new Set(
+    scopesOf(program)
+      .flatMap((scope) => scope.references)
+      .filter(
+        ({ identifier, resolved }) =>
+          !resolved && (name === undefined || identifier.name === name),
+      )
+      .map(({ identifier }) => identifier.range?.[0]),
+  );
+
 /** Where a file uses the constructor that it imports, or the runtime's own. */
 function workerNames(program: AstNode): Set<unknown> {
-  const { scopes } = analyze(
-    program as unknown as Parameters<typeof analyze>[0],
-    {
-      ecmaVersion: 2026,
-      sourceType: program.sourceType === "module" ? "module" : "script",
-    },
-  );
-  const imported = scopes
+  const imported = scopesOf(program)
     .flatMap((scope) => scope.variables)
     .filter((variable) =>
       variable.defs.some(
@@ -134,15 +198,9 @@ function workerNames(program: AstNode): Set<unknown> {
           importedName(def.node as unknown as AstNode) === "Worker",
       ),
     )
-    .flatMap((variable) => variable.references);
-  const runtime = scopes
-    .flatMap((scope) => scope.references)
-    .filter(
-      ({ identifier, resolved }) => !resolved && identifier.name === "Worker",
-    );
-  return new Set(
-    [...imported, ...runtime].map(({ identifier }) => identifier.range?.[0]),
-  );
+    .flatMap((variable) => variable.references)
+    .map(({ identifier }) => identifier.range?.[0]);
+  return new Set([...imported, ...globalStarts(program, "Worker")]);
 }
 
 function programOf(given: unknown): string | undefined {
