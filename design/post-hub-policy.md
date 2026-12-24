@@ -45,8 +45,8 @@ then filters lists and their totals, never Inbox or notifications
 The picker offers all eligible repositories, including
 permitted extras outside the team default. An empty selection shows none.
 Use stable repository IDs across renames and reverify transfers. Show a
-configured repository logo, then a verified repository social preview where the
-Hub reads one, then a deterministic monogram. Serve images through an authorized reader with
+configured repository logo, then a deterministic monogram, and no social preview
+([choice 1](hub-two-people.md#what-the-maintainers-decided)). Serve images through an authorized reader with
 approved origins and bounded media types and sizes. Avoid external browser
 requests that expose private selections.
 

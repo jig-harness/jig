@@ -189,7 +189,8 @@ T2 fills the `team-scoped` host scope. It needs no new protocol field: the
 scope, and `ownership: "team"` on a host's row, are in the contract, and the
 page already names them.
 
-The shape below follows choice 7.
+The shape below follows choice 7. Where the teams are kept is a proposal, not
+part of that decision.
 
 - **A team** has a name, the provider group values that make someone a member,
   and the IDs of its hosts. The Hub's directory holds the teams, each with a
@@ -304,7 +305,8 @@ setting applies to one person. The export uses the second when it is there.
 
 The decision is that agents can read and export what the Hub has and can set up
 teams with `POST` and `PUT`. How that is bounded was not decided one by one.
-**These are defaults**, and the maintainers can change each of them:
+**These are defaults**, and the maintainers can change each of them. So are the
+numbers below and in the protocol:
 
 1. **Each agent has its own token.** It belongs to a person, or to a service
    that the administrator named. It names what it may do: *read* (the read
@@ -337,7 +339,7 @@ and a closing line. Without the closing line, the copy is incomplete.
 
 | Collection | One row is | Who gets it, beside `hub.export` |
 | --- | --- | --- |
-| `work` | A work item, as `work.show` states it, without its threads | `work.read` on the repository |
+| `work` | A work item: the fields the export lists, from those that `work.show` states. Never its threads or the text of its reviews | `work.read` on the repository |
 | `attempts` | One attempt: stage, times, machine, runner, state | The same |
 | `results` | How an attempt ended, its receipt and what was published | The same |
 | `usage` | The use of an attempt: tokens, model, time and confirmed cost | The same |
@@ -357,7 +359,8 @@ and a closing line. Without the closing line, the copy is incomplete.
 - **Not one moment.** Each page is one short read, and nothing stays open in the
   database between two pages. A row is right for the revision it carries. The
   header holds a cursor for the live changes, taken before the first page. A
-  reader who follows it afterwards has the work as it is now.
+  reader who follows it afterwards has the work as it is now. The live changes
+  don't carry attempts, results, usage, settings or teams: export those again.
 - **Bounds.** At most 200 rows and 1 MiB a page. One export page at a time for a
   viewer and two for the whole Hub. A further one is told when to try again.
   Renewals, claims, webhooks and the pages of people never wait for an export.
@@ -544,12 +547,13 @@ addition to choice 7.
 6. **Only viewers of the whole fleet see how many slots of a shared account are
    in use.** The number tells of work that a viewer may not see. Others read
    whether work can start now.
-7. **Teams come from the provider's groups, with shared hosts only and without
-   a new screen. Agents get an API**: they can read and export what the Hub has,
-   and set up teams with `POST` and `PUT`. [The API for agents](#the-api-for-agents)
-   says how, and which of its rules are defaults. The Hub keeps the teams
-   itself, not in its settings file. People who come in through the
-   private-network front have no team yet.
+7. **Teams come from the provider's groups, without a new screen. Agents get an
+   API**: they can read and export what the Hub has, and set up teams with
+   `POST` and `PUT`. [The API for agents](#the-api-for-agents) says how, and
+   which of its rules are defaults. Three points are proposals that follow from
+   this, not part of the decision. The Hub keeps the teams in its directory; the
+   recommendation had been its settings file. A team has shared hosts only.
+   People who come in through the private-network front have no team yet.
 8. **A person's sign-in does not travel between machines**, also not as the
    encrypted lease that the
    [provider design](post-hub-providers.md#can-a-personal-account-move-between-machines)
