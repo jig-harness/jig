@@ -289,6 +289,44 @@ backup misses. `start` refuses a restored database, and one whose server lost
 the last commits when another took over, as `restore-required`. A server that
 only restarted, or a standby that has every commit, goes on without a restore.
 
+#### Move an existing Hub to PostgreSQL, or back
+
+The `transfer` command copies a stopped Hub's database into an empty one of the
+other kind and proves the copy. It works the same in both directions.
+
+1. Write a second configuration, for example `hub-postgres.json`: the first one
+   with only the [database's fields](#the-database-in-postgresql) changed. The
+   recovery log stays the same one.
+   Give `statePath` the first one's `databasePath`: the devices of
+   [Web Push](#web-push-notifications) are in a file beside it, `<databasePath>.push`, which
+   `transfer` doesn't copy. On the way back to a new file, copy that file to
+   the new name while the Hub is stopped.
+2. Stop the Hub with SIGTERM, wait until it has ended by itself, and keep it
+   from starting again. After a crash, start it once more and stop it.
+3. Make the new database and fill it:
+
+   ```sh
+   bun --no-env-file --no-install main.js provision hub-postgres.json
+   bun --no-env-file --no-install main.js transfer hub.json hub-postgres.json
+   ```
+
+4. Start the Hub with the second configuration.
+
+`transfer` reads every row back from the new database and compares the number
+of rows and a SHA-256 digest of each table before it commits. Any difference
+leaves the new database empty. It prints the counts and digests, and changes
+neither the first database nor the recovery log. Until the Hub starts from the
+new database, you can still start it from the first one instead. Whichever
+starts first goes on, and the other is refused as `restore-required`. To move
+back later, run `transfer` the other way into a new empty database: the old one
+lacks every decision since.
+
+It refuses as `hub-not-stopped` unless the last run ended by itself, as
+`restore-required` when the first database isn't the one that the last run
+left, and as `database-in-use` when the new one has rows of its own. If the Hub
+is started while a copy runs, `transfer` reports `hub-not-stopped` after the
+copy: provision another empty database for the next try.
+
 ### Back up and restore
 
 Take a backup with the `backup` command. The Hub may keep serving. The command
@@ -526,6 +564,11 @@ then holds its enrollment in a private file below `~/.jig/dispatcher/`.
 | `restart` | Starts a new process incarnation and fences the previous one. |
 | `rotate` | Replaces the signing key, in the last 14 of its 90 days. |
 | `leave` | Ends the enrollment and then deletes the key. It also works after a revocation. |
+
+A `restart`, and the first use of a rotated key, raise the host's grant
+revision. The host can no longer renew an owner lease that it took before. It
+takes a new one after the old one has ended and its work has drained. A
+`leave` also works during the [quarantine](#opening-recovered-storage).
 
 The server commands ask the running Hub through a socket in
 `<databasePath>.admin/`, a directory only its own account can open. They never
@@ -2007,8 +2050,12 @@ attempt ends.
 
 When the limit blocks a due pull request from a listed author, Work shows why
 each holder has its place. The log records `hub.pull-not-taken-over` with
-`repair-full` and the holders once per change. You can still take over a pull
-request with the command.
+`repair-full` for every waiting pull request, with the holders as `holder1` to
+`holder3`. A look that finds the same waiting pull requests and holders logs
+nothing more; a new waiting pull request or a changed holder set logs again. One
+look logs at most 100 of them and the next looks log the rest, and a repository
+that cannot be read leaves those already found to be logged. You can still take
+over a pull request with the command.
 
 A Hub of a release that does not know `takeOverAuthors` refuses to start with
 it. Remove the field before you go back.

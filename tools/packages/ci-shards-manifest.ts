@@ -164,6 +164,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/hub-sources-program.test.ts",
           "tools/packages/hub-connector-program.test.ts",
           "tools/packages/hub-dispatch-program.test.ts",
+          "tools/packages/hub-shipped-routes.test.ts",
           "tools/packages/hub-restore-bindings.test.ts",
           "tools/packages/hub-merge-readiness.test.ts",
         ],
@@ -183,6 +184,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           ],
           "tools/packages/hub-dispatch-program.test.ts": [
             "offer one issue to the enrolled host on the installed Hub, also after a restart",
+          ],
+          "tools/packages/hub-shipped-routes.test.ts": [
+            "the installed Hub serves the registry's routes, tools and handlers and no others",
           ],
           "tools/packages/hub-restore-bindings.test.ts": [
             "a restore refuses the source that moved since the backup, and stops when a registry gives no answer",
