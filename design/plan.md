@@ -944,7 +944,9 @@ account, after 5; steps 6 and 7 start when a team on Jira has a start date.
 Done when a Jira Cloud project served by the Hub has an issue picked up by
 label and by a person's assignment, claimed once under two concurrent
 dispatchers, moved through its statuses, commented with the pull request's
-link and given a linked follow-up, on a Jira Cloud site of Jig's own, and
+link and given a linked follow-up, on a Jira Cloud site of Jig's own signed in
+through a 3LO app; the same site is read and one issue claimed with a service
+account, across a renewal of its token; and
 every GitHub and Linear suite passes unchanged.
 
 ### 54. The line in a team's chat

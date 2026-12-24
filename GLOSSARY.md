@@ -3812,7 +3812,7 @@ make, use the entry's term instead.
   encrypted. A phone reads
   the *dispatch dashboard* through its encrypted private-network front for this reason. See
   [MDN's secure-context definition](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts).
-- **Private-network front** — a layer that publishes a
+- <a id="private-network-front"></a>**Private-network front** — a layer that publishes a
   machine's *dispatch dashboard* from its loopback address to a private network, with a
   certificate, so a phone can open the page; called a front for short.
   Tailscale Serve is its first implementation: it can name the viewer in a

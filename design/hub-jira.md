@@ -48,8 +48,9 @@ The Hub and dispatcher packages still bundle only `plugin/shared`
 
 - **Jira Cloud only.** The adapter speaks Jira Cloud's REST API version 3
   only. Atlassian ended sales of new Data Center subscriptions to new
-  customers on 2026-03-30, and Data Center reaches its end of life on
-  2029-03-28.
+  customers on 2026-03-30, and Data Center
+  [reaches its end of life](https://www.atlassian.com/licensing/data-center-end-of-life)
+  on 2029-03-28.
 - **One account made for the Hub per Jira site, and two ways to sign it in.**
   The first one built is an [OAuth 2.0 (3LO) app](../GLOSSARY.md#3lo-app):
   the customer's site supplies a client id and a secret, and the account made
@@ -233,7 +234,7 @@ of step 7 files an issue with one.
    whoever is signed in already.
 2. Atlassian sends the browser to the callback,
    `<dashboardOrigin>/sources/jira/callback` on the Hub's
-   [front](../GLOSSARY.md). The front passes this one path on. The Hub accepts
+   [front](../GLOSSARY.md#private-network-front). The front passes this one path on. The Hub accepts
    only a `state` that a waiting command registered, keeps the code for that
    command in memory, and shows "Go back to your terminal". It asks for no
    Hub session, which a private window does not have. The dispatcher's
@@ -272,11 +273,13 @@ without being taken for a theft. There was also a limit of 365 days;
 [Atlassian removed it](https://community.developer.atlassian.com/t/updated-31-january-2022-action-required-deprecating-persistent-refresh-tokens/54172/14).
 
 **One program renews, never the Hub's own process.** `renew-tokens`, which a
-timer starts and which already renews the forge's tokens, gets a Jira kind. It
-alone reads the client secret and the sign-in file: the refresh token, the
-account ID, the site and the scopes. The Hub and the dispatcher read only the
-access-token file beside it. So two Hub processes side by side during an
-upgrade are two readers, not two renewers.
+timer starts and which already renews the forge's tokens, gets a Jira kind with
+a unit of its own. Only it and the consent command read the client secret and
+the sign-in file (the refresh token, the account ID, the site and the scopes),
+and the consent command replaces that file under the same lock. The Hub and the
+dispatcher, which run all the time, read only the access-token file beside it.
+So two Hub processes side by side during an upgrade are two readers, not two
+renewers.
 
 One renewal:
 
@@ -284,19 +287,23 @@ One renewal:
    process that holds it. Read the sign-in file only under the lock, so a
    second renewer finds the new token and has nothing to do.
 2. **Renew at half of the access token's life,** so that many attempts are
-   left before reading stops.
-3. **Note the attempt and its time in the sign-in file,** then send it.
+   left before reading stops. The timer runs every minute and at start; a run
+   with nothing to renew sends nothing.
+3. **Note the attempt and its time in the sign-in file,** then send it with a
+   deadline of 15 seconds, as the forge's renewal has. The exchange at consent
+   has the same one. So a request that hangs cannot keep the lock.
 4. **Write the new refresh token first:** a new file, synced, moved over the
    old one, and the directory synced. Only then write the access-token file.
    A token that is not on disk is never used.
 
 | What goes wrong | What happens |
 | --- | --- |
-| The answer is lost, or the process is killed before step 4 | The next attempt sends the same refresh token again, at once and then every minute. Within the 10 minutes Atlassian answers it with a new pair. |
-| No answer for longer: an outage of Atlassian or the network | The attempts go on at the timer's pace. If Atlassian never got the request, the token is unused and still works. If it did, the token's successor is lost to us already, so trying costs nothing. |
-| The machine restarts | The files are on disk, and the timer also runs at start. Only an answer lost by a stop that then lasts more than 10 minutes needs a new consent. |
+| The answer is lost | The same run sends the same refresh token once more, and the next runs go on every minute. Within the 10 minutes Atlassian answers it with a new pair. |
+| The process is killed before step 4 | The timer starts the next run within a minute. It finds the noted attempt and sends the same refresh token, well within the 10 minutes. |
+| No answer for longer: an outage of Atlassian or the network | The runs go on every minute, slowing to one in ten minutes after the first ten. If Atlassian never got the request, the token is unused and still works. If it did, the token's successor is lost to us already, so trying costs nothing. |
+| The machine restarts | The files are on disk, and the timer also runs at start. A restart costs the sign-in only when it lost an answer and then took more than 10 minutes, or when consent ended meanwhile, as after 90 days off. |
 | The Hub's database is restored | Nothing: the sign-in is not in the database or its [backup](../packages/hub/README.md), so a restore cannot put a used token back. |
-| The machine is lost, or its disk goes back to an old image | The old refresh token was used, so Atlassian refuses it. One new consent by the same account; the cursor and the claims go on. |
+| The machine is lost, or its disk goes back to an old image | The old refresh token was used, so Atlassian refuses it. One new consent by the same account for each app whose files were there, so two where the Hub and the dispatcher shared the machine; the cursor and the claims go on. |
 | Somebody copies the files to a second machine | Both would renew, and Atlassian would end the sign-in for both. Moving is allowed, copying is not, and a rehearsal of a restore leaves these files out. |
 | Atlassian refuses with `invalid_grant` | Under the lock, the sign-in has ended. The program stops trying and records it. Every other refusal keeps the token and is retried. |
 
@@ -328,12 +335,26 @@ renewal.
 #### Second: a service account
 
 A service account belongs to no person, never signs in through a browser and
-has no refresh token, so none of the above applies. It signs in with an
+has no refresh token, so there is no consent to give or to lose. It signs in
+with an
 [OAuth 2.0 client credential](https://support.atlassian.com/user-management/docs/create-oauth-2-0-credential-for-service-accounts/),
 whose access token lasts 60 minutes, or with a
 [scoped API token](https://support.atlassian.com/user-management/docs/manage-api-tokens-for-service-accounts/),
 which lasts at most 365 days. It carries one credential for the Hub and one
-for each dispatcher. An organization has
+for each dispatcher.
+
+- **The client credential** is renewed by the same program: the same unit,
+  lock, half of the token's life, deadline and replacement of the access-token
+  file. Each renewal only exchanges the client id and secret again, so a lost
+  answer costs nothing and the next run asks anew. A refused secret shows on
+  the page as "Jira refused the service account's credential", with the time.
+- **The scoped token** cannot be renewed by a program. The operator gives its
+  end when they hand it over, and it goes into the access-token file with that
+  end. The page names the date, and raises a need for the operator 30 days
+  before it. A new token replaces the file through the same command and checks,
+  without a restart.
+
+ An organization has
 [five service accounts free](https://support.atlassian.com/user-management/docs/understand-service-accounts/);
 more need Atlassian Guard, and the OAuth credential needs the organization's
 centralized user management. The checks at setup are the same: it refuses
@@ -360,7 +381,7 @@ Hub signs in through.
 So the 3LO way is built and proved on Jig's own site, with that site's own
 apps. Before the first customer is told to create an app, a maintainer asks
 Atlassian and records the answer here. If the answer is no, that customer uses
-the service account, or the Forge app is taken up.
+the service account. A Forge app would be a decision of its own.
 
 ### Webhooks
 
@@ -466,7 +487,7 @@ can be an assignee.
 - **Personal API tokens,** and a 3LO app consented to by somebody on the team.
   Both act as that person, and stop working when they leave.
 - **Connect apps.** Atlassian no longer accepts new ones, and their support
-  ends on 2027-01-31.
+  [ends on 2027-01-31](https://www.atlassian.com/blog/development/getting-ready-for-connect-end-of-support).
 - **Webhooks in the first version** and code hosted outside GitHub.
 
 ## Review
