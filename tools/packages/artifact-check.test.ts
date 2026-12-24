@@ -365,6 +365,29 @@ describe.skipIf(
     ).toEqual([]);
   });
 
+  test("the program of a worker is checked like the file that holds it", () => {
+    const problems = (source: string, options = "{ eval: true }") =>
+      artifactProblems(
+        artifact(
+          undefined,
+          `import { Worker } from "node:worker_threads";\nnew Worker(${source}, ${options});\n`,
+          { ...MANIFEST, name: "@jig/hub" },
+        ),
+      ).join("\n");
+    expect(problems("`console.log(1)`")).toBe("");
+    expect(problems("'import \"node:dgram\"'")).toContain(
+      "main.js's worker imports node:dgram",
+    );
+    expect(problems("`Bun.fetch('http://x')`")).toContain("uses Bun.fetch");
+    for (const [source, options] of [
+      ["process.argv[2]", "{ eval: true }"],
+      ["`console.log($" + "{1})`", "{ eval: true }"],
+      ["'./other.js'", "{}"],
+      ["'console.log(1)'", "{ ...{ eval: true } }"],
+    ] as const)
+      expect(problems(source, options)).toContain("starts a worker from");
+  });
+
   test("a comment or string holding a require-like example passes", () => {
     expect(
       artifactProblems(

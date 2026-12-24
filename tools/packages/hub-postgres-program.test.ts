@@ -3,11 +3,13 @@
 // restored database. A recovery is rehearsed before the log hears of it.
 import { expect, test } from "bun:test";
 import { SQL } from "bun";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { strict as assert } from "node:assert";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
 import { recoverAuthority } from "../../packages/hub/src/program/recovery.ts";
 import { provisionPostgres } from "../../packages/hub/src/storage/postgres/connection.ts";
+import { recoverPostgresStorage } from "../../packages/hub/src/storage/postgres/recovery-store.ts";
 import { accepted, grant, instance } from "../design/hub-storage-fixture.ts";
 import {
   initial,
@@ -105,6 +107,20 @@ test.skipIf(!address)(
   120_000,
 );
 
+/** An empty Hub database with the partitions that the log knows. */
+async function prepare(
+  f: ReturnType<typeof recoveryFixture>,
+  { url, owner }: Awaited<ReturnType<typeof disposableDatabase>>,
+) {
+  await provisionPostgres({ url: url.href, instance, timeoutMs: 5_000 });
+  const heads = f.db
+    .query<{ p: string; kind: string }, []>("SELECT p,kind FROM partition_head")
+    .all();
+  for (const { p, kind } of heads)
+    await owner`INSERT INTO partition_head VALUES (${p},${kind},0,NULL,NULL) ON CONFLICT DO NOTHING`;
+  await owner`UPDATE instance_root SET quarantine_until=1`;
+}
+
 test.skipIf(!address)(
   "a recovery is tried and undone first: what it refuses moves no fence and changes no row",
   async () => {
@@ -117,14 +133,7 @@ test.skipIf(!address)(
     );
     const url = database.url.href;
     const { owner } = database;
-    await provisionPostgres({ url, instance, timeoutMs: 5_000 });
-    const heads = f.db.query("SELECT p,kind FROM partition_head").all() as {
-      p: string;
-      kind: string;
-    }[];
-    for (const { p, kind } of heads)
-      await owner`INSERT INTO partition_head VALUES (${p},${kind},0,NULL,NULL) ON CONFLICT DO NOTHING`;
-    await owner`UPDATE instance_root SET quarantine_until=1`;
+    await prepare(f, database);
     const storage = {
       ...f.config,
       databasePath: join(f.dir, "state"),
@@ -156,12 +165,16 @@ test.skipIf(!address)(
       expect(await hub.recordDirectoryGrant(second)).toMatchObject({
         code: "recovery-paused",
       });
-      await owner`DROP TRIGGER refused ON recovery_position`;
-      await owner`DROP FUNCTION refused`;
       await hub.stop();
     }
     const before = await rows();
     const at = await fence();
+    // A commit that this trigger would refuse is not tried.
+    await expect(recover()).rejects.toThrow("recovery-unsafe");
+    expect(await rows()).toEqual(before);
+    expect(await fence()).toBe(at);
+    await owner`DROP TRIGGER refused ON recovery_position`;
+    await owner`DROP FUNCTION refused`;
     // A row that isn't the one the entry changes.
     await owner`UPDATE access_revision SET scope_digest=${"f".repeat(64)}`;
     const damaged = await rows();
@@ -178,6 +191,53 @@ test.skipIf(!address)(
       changed: false,
     });
     await hub.stop();
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "a Hub that can't write down its count decides once more and then waits for its disk",
+  async () => {
+    using f = recoveryFixture();
+    await using database = await disposableDatabase(
+      address ?? "",
+      "storage",
+      [],
+      "C",
+    );
+    const url = database.url.href;
+    await prepare(f, database);
+    const runPath = join(f.dir, "state");
+    const count = `${runPath}-run`;
+    const recovered = await recoverPostgresStorage(
+      { url, instance, timeoutMs: 5_000, runPath },
+      {
+        log: f.anchor,
+        coordinator: f.anchor,
+        expectedFence: initial,
+        reason: "reconcile",
+        now: () => 200,
+      },
+    );
+    assert(recovered.ok, "expected the Hub");
+    using hub = recovered.value;
+    const block = () => {
+      rmSync(count);
+      mkdirSync(count);
+    };
+    block();
+    expect(await hub.recordDirectoryGrant(grant)).toEqual(accepted);
+    rmSync(count, { recursive: true });
+    expect(await hub.recordDirectoryGrant(second)).toEqual(accepted);
+    const [row] =
+      await database.owner`SELECT commits::int FROM database_origin`;
+    expect(readFileSync(count, "utf8").trim()).toBe(`2 ${row.commits}`);
+    block();
+    const third = { ...second, revision: 3 };
+    expect(await hub.recordDirectoryGrant(third)).toEqual(accepted);
+    expect(
+      await hub.recordDirectoryGrant({ ...third, revision: 4 }),
+    ).toMatchObject({ ok: false, code: "recovery-paused" });
   },
   60_000,
 );

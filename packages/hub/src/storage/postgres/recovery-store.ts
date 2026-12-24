@@ -52,6 +52,23 @@ function countedCommits(
   runPath: string | undefined,
 ) {
   let commits = -1;
+  let isInFile = true;
+  /** The file may lack one commit and no more, or a server that lost the last
+   * one would pass for this one. So the next decision waits until it stands. */
+  function writeCount() {
+    if (runPath === undefined) return;
+    isInFile = false;
+    writeRun(runPath, { fence, commits });
+    isInFile = true;
+  }
+  function isCounted() {
+    try {
+      if (!isInFile) writeCount();
+    } catch {
+      // Its disk may be full.
+    }
+    return isInFile;
+  }
   function has(count: number, db = deciding.isOpen ? deciding.db : read) {
     const row = first<{ fence: bigint; commits: bigint }>(
       db,
@@ -60,7 +77,7 @@ function countedCommits(
     return Number(row?.fence) === fence && Number(row?.commits) === count;
   }
   return {
-    unchanged: () => commits < 0 || has(commits),
+    unchanged: () => commits < 0 || (has(commits) && isCounted()),
     /** Refuse a new read session on another database than the last commit's. */
     requireLast(db: Queries) {
       if (commits >= 0 && !has(commits, db))
@@ -90,12 +107,10 @@ function countedCommits(
         );
       deciding.commit(() => has(next));
       commits = next;
-      if (runPath === undefined) return commits;
       try {
-        writeRun(runPath, { fence, commits });
+        writeCount();
       } catch (error) {
-        // A run may not serve without its file. Later the commit stands, and
-        // at worst the start after a crash asks for a restore.
+        // A run may not serve without its file. Later the commit stands.
         if (commits === 0) throw error;
       }
       return commits;

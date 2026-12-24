@@ -27,6 +27,15 @@ import { isBuiltin } from "node:module";
 import { analyze } from "eslint-scope";
 import { parseSync } from "oxc-parser";
 import { isRecord } from "../../lib/record.ts";
+import {
+  type AstNode,
+  isNode,
+  literalValue,
+  propertyName,
+  walkAst,
+  workerMessage,
+  workerPrograms,
+} from "./artifact-tree.ts";
 import { exitProblem } from "./exit-status.ts";
 
 /** What an artifact holds: the program and its manifest. */
@@ -149,48 +158,6 @@ const modulesFor = (name: string | undefined): ReadonlySet<string> =>
     ...((name === undefined ? undefined : EXTRA_MODULES.get(name))?.modules ??
       []),
   ]);
-
-type AstNode = { type: string; [key: string]: unknown };
-
-function isNode(value: unknown): value is AstNode {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as AstNode).type === "string"
-  );
-}
-
-function childNodes(node: AstNode): AstNode[] {
-  const out: AstNode[] = [];
-  for (const [key, value] of Object.entries(node)) {
-    if (key === "type" || key === "start" || key === "end") continue;
-    if (Array.isArray(value)) {
-      for (const item of value) if (isNode(item)) out.push(item);
-    } else if (isNode(value)) out.push(value);
-  }
-  return out;
-}
-
-function walkAst(
-  node: AstNode,
-  visit: (node: AstNode, parent: AstNode | undefined) => void,
-  parent?: AstNode,
-): void {
-  visit(node, parent);
-  for (const child of childNodes(node)) walkAst(child, visit, node);
-}
-
-/** The name a member expression reads: `x.name` or `x["name"]`. */
-function propertyName(member: AstNode): string | undefined {
-  if (member.type !== "MemberExpression") return undefined;
-  const property = member.property;
-  if (!isNode(property)) return undefined;
-  if (property.type === "Identifier" && typeof property.name === "string")
-    return property.name;
-  if (property.type === "Literal" && typeof property.value === "string")
-    return property.value;
-  return undefined;
-}
 
 /** The names the global object answers to. */
 const GLOBAL_NAMES = new Set(["globalThis", "self", "global"]);
@@ -407,14 +374,6 @@ const fetchMessage = (file: string): string =>
   `${file} uses Bun.fetch, which the install test cannot deny`;
 const destructureMessage = (file: string): string =>
   `${file} takes names out of Bun by destructuring; use them as Bun.<name> so the install test can deny them`;
-
-function literalValue(node: unknown): string | undefined {
-  return isNode(node) &&
-    node.type === "Literal" &&
-    typeof node.value === "string"
-    ? node.value
-    : undefined;
-}
 
 const LOADER_MEMBERS = new Set([
   "require",
@@ -749,10 +708,15 @@ function fileProblems(
   const allowed = modulesFor(manifest.name);
   const allowHubServer =
     options.expectedPackage === "@jig/hub" && manifest.name === "@jig/hub";
-  problems.push(...importProblems(file, text, allowed, allowHubServer));
-  problems.push(
-    ...staticProblems(file, text, sourceType, allowed, allowHubServer),
-  );
+  const check = (name: string, program: string) =>
+    problems.push(
+      ...importProblems(name, program, allowed, allowHubServer),
+      ...staticProblems(name, program, sourceType, allowed, allowHubServer),
+    );
+  check(file, text);
+  for (const program of workerPrograms(file, text))
+    if (program === undefined) problems.push(workerMessage(file));
+    else check(`${file}'s worker`, program);
   return problems;
 }
 
