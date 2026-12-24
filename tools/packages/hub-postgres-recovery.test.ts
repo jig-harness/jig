@@ -609,7 +609,7 @@ test.skipIf(!address)(
   "a restore may take longer than the deadline, and a decision that would is refused whole",
   async () => {
     await using f = await prepared();
-    const many = 2_000;
+    const many = 4_000;
     {
       using lite = await openLite(f);
       expect(new Set(await failedReads(lite, many))).toEqual(
@@ -617,7 +617,7 @@ test.skipIf(!address)(
       );
       await lite.stop();
     }
-    const timeoutMs = 1_000;
+    const timeoutMs = 2_000;
     using hub = await openHub(f.url, f.anchor, {
       reason: "restore",
       expectedFence: { ...initial, coordinatorFenceToken: 2 },
