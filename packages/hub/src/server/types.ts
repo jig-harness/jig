@@ -5,6 +5,7 @@ import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import type { RecoveryCheckpoint } from "../recovery-log/port.ts";
 import type { RefusalCode, WebhookCheck } from "./refusal.ts";
 import type { Failure, Outcome } from "./outcome.ts";
+import type { WebhookSource } from "./webhook-events.ts";
 
 type Awaitable<T> = T | Promise<T>;
 
@@ -91,7 +92,7 @@ export interface ViewerPrincipal {
   readonly session?: ViewerSession;
 }
 
-export type WebhookSource = "github" | "linear";
+export type { WebhookSource };
 
 /** One refused webhook request, without its contents. `event` is the known
  * kind the source's unsigned event header names, `other` or `unknown`. */
@@ -218,6 +219,7 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly reviewOpenComments?: boolean;
   readonly partialHostMetrics?: boolean;
   readonly workRounds?: boolean;
+  readonly workChangeAreas?: boolean;
   readonly workIdentity?: boolean;
   readonly workParentRef?: boolean;
   readonly workOutside?: boolean;

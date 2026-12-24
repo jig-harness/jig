@@ -281,7 +281,18 @@ test.skipIf(isSkipped)(
           await world.says(12, `#41 was merged as ${merged.slice(0, 12)}`);
           await world.says(12, "Its follow-up waits until the hold or stop");
           expect(world.attempts(pullId(41))).toEqual([]);
-          await world.label(12);
+          const pid = world.mainPid();
+          {
+            using reads = world.holdHubReads();
+            await world.label(12);
+            await eventually(
+              "the follow-up retries its Hub read or the dispatcher exits",
+              () => reads.attempts() > 1 || world.mainPid() !== pid,
+              60_000,
+            );
+            expect(reads.attempts()).toBeGreaterThan(1);
+            expect(world.mainPid()).toBe(pid);
+          }
           await agentEvent(suite, "staying");
           await world.says(12, "Its follow-up is under way");
           const [snapshot = "{}"] = world.snapshots();

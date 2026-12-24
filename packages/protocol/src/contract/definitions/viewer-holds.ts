@@ -2,6 +2,7 @@
 // definitions of the hosted hub contract, declared in
 // design/hub-protocol/schemas/viewer.schema.json.
 import { Type } from "typebox";
+import { viewerRowAreas } from "./viewer-areas.ts";
 import { viewerRowRounds } from "./viewer-rounds.ts";
 
 /** The holds and stops aimed at the work that a row or a merge control names. */
@@ -15,6 +16,7 @@ export const namedHolds = {
  * an attempt name the newest `attempt` that the row shows. */
 export const viewerRowParts = {
   ...viewerRowRounds,
+  ...viewerRowAreas,
   ...namedHolds,
   attempt: Type.Optional(Type.Ref("common.schema.json#/$defs/posSeq")),
 };

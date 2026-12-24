@@ -58,8 +58,13 @@ export interface HttpRequest {
   /** Byte bound for a raw text response, returned as a prefix if larger. */
   readonly rawBytes?: number;
   readonly deadline: Deadline;
-  readonly linearBackoffMs?: number;
+  /** How this kind of source names the end of a spent quota. Without it,
+   * GitHub's way. */
+  readonly quotaReset?: QuotaReset | undefined;
 }
+
+/** When a spent quota returns, or null when the headers do not say. */
+export type QuotaReset = (headers: Headers, nowMs: number) => number | null;
 
 export interface HttpAnswer {
   readonly headers: Headers;
@@ -137,24 +142,35 @@ function windowResetOf(headers: Headers): number | null {
   return reset === null ? null : reset * 1_000;
 }
 
-/** Retry-After governs the wait. Linear refills during the window, and a wait of
- * zero would let its readers ask without a pause. */
-function resetOf(headers: Headers, nowMs: number, linearBackoffMs?: number) {
+/** The end that Retry-After names, which governs the wait of every source. */
+function retryAfter(headers: Headers, nowMs: number): number | null {
   const after = wholeNumber(headers, "retry-after");
   const named = nowMs + (after ?? 0) * 1_000;
-  if (
-    after !== null &&
-    Number.isSafeInteger(named) &&
-    (after > 0 || linearBackoffMs === undefined)
-  )
-    return named;
-  const reset = windowResetOf(headers);
-  if (linearBackoffMs === undefined) return reset;
-  return Math.min(
-    nowMs + linearBackoffMs,
-    reset !== null && reset > nowMs ? reset : Infinity,
-  );
+  return after !== null && Number.isSafeInteger(named) ? named : null;
 }
+
+/** The same end, unless it is now: a wait of zero would let the readers of a
+ * shared quota ask without a pause. */
+export const namedQuotaReset: QuotaReset = (headers, nowMs) => {
+  const named = retryAfter(headers, nowMs);
+  return named !== null && named > nowMs ? named : null;
+};
+
+const githubQuotaReset: QuotaReset = (headers, nowMs) =>
+  retryAfter(headers, nowMs) ?? windowResetOf(headers);
+
+/** Linear refills during the window, so its end is only the longest wait. */
+export const linearQuotaReset =
+  (backoffMs: number): QuotaReset =>
+  (headers, nowMs) => {
+    const named = namedQuotaReset(headers, nowMs);
+    if (named !== null) return named;
+    const reset = windowResetOf(headers);
+    return Math.min(
+      nowMs + backoffMs,
+      reset !== null && reset > nowMs ? reset : Infinity,
+    );
+  };
 
 function isSpent({ status, headers }: Response): boolean {
   return (
@@ -169,10 +185,9 @@ function isSpent({ status, headers }: Response): boolean {
 function statusFailure(
   response: Response,
   nowMs: number,
-  linearBackoffMs?: number,
+  quotaReset: QuotaReset,
 ): SendResult<never> | undefined {
-  if (isSpent(response))
-    return quotaWait(resetOf(response.headers, nowMs, linearBackoffMs));
+  if (isSpent(response)) return quotaWait(quotaReset(response.headers, nowMs));
   if (response.status >= 500) return outage("server-fault");
   return [401, 404].includes(response.status)
     ? refused("access-missing")
@@ -234,7 +249,8 @@ async function readAnswer(
   nowMs: number,
 ): Promise<SendResult<HttpAnswer>> {
   const { headers } = response;
-  const failure = statusFailure(response, nowMs, request.linearBackoffMs);
+  const { quotaReset = githubQuotaReset } = request;
+  const failure = statusFailure(response, nowMs, quotaReset);
   if (failure !== undefined) {
     await response.body?.cancel();
     return failure;
@@ -262,7 +278,7 @@ async function readAnswer(
   // Linear refuses a query with 400 and a GraphQL body that says why.
   const answer = { headers, body };
   if (request.graphql !== undefined) {
-    const failed = graphqlFailure(answer, nowMs, request.linearBackoffMs);
+    const failed = graphqlFailure(answer, nowMs, quotaReset);
     if (failed !== undefined) return failed;
   }
   return response.ok
@@ -332,6 +348,7 @@ export async function sendOnce(
         kind: "refused",
         code: "access-missing",
         resetAtMs: options.clock.wallMs() + RENEWED_MS,
+        unsent: true,
       }
     : await sendAs(authorization, options, request);
 }
@@ -544,7 +561,7 @@ export function errorsOf(body: unknown): readonly string[] {
 function graphqlFailure(
   { headers, body }: HttpAnswer,
   nowMs: number,
-  linearBackoffMs?: number,
+  quotaReset: QuotaReset,
 ): SendResult<never> | undefined {
   const errors = errorsOf(body);
   if (errors.length === 0) return undefined;
@@ -559,7 +576,7 @@ function graphqlFailure(
   const is = (...types: readonly string[]) =>
     errors.some((type) => types.includes(type));
   if (is("RATE_LIMITED", "RATELIMITED"))
-    return quotaWait(resetOf(headers, nowMs, linearBackoffMs));
+    return quotaWait(quotaReset(headers, nowMs));
   if (is("AUTHENTICATION_ERROR")) return refused("access-missing");
   const data = fieldsOf(body)?.data;
   if (data !== undefined && data !== null) return undefined;

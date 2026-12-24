@@ -4,7 +4,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { Window } from "happy-dom";
-import { PersonalWrites } from "../personal-write.ts";
+import { issuePlace } from "../direct-dispatch.ts";
+import { hubDispatchIssue, PersonalWrites } from "../personal-write.ts";
 import { ViewerRefusal } from "../protocol.ts";
 import { WorkActions } from "../work-actions.ts";
 import { hello, NOW } from "./fixtures.ts";
@@ -646,4 +647,74 @@ test.each([
   } finally {
     actions.dispose();
   }
+});
+
+const thirdRow = {
+  ...linearRow,
+  workId: "issue:fake.site:10000:10042",
+  issueKey: "PROJ-42",
+  issueRef: {
+    trackerInstanceId: "fake.site",
+    namespace: "10000",
+    issueId: "10042",
+    issueKey: "PROJ-42",
+  },
+};
+
+test.each([
+  ["PROJ-42", "10042"],
+  ["ABC", "abc"],
+])(
+  "issue %s of a source that allows other IDs than UUIDs is dispatched through the Hub alone",
+  async (issueKey, issueId) => {
+    const row = {
+      ...thirdRow,
+      issueKey,
+      workId: `issue:fake.site:10000:${issueId}`,
+      issueRef: { ...thirdRow.issueRef, issueId, issueKey },
+    };
+    const { fixture, actions, calls, confirm } = await openHosted({ row });
+    try {
+      const prepared = await fixture.writes.prepareDispatch(row, signal);
+      expect(prepared).toMatchObject({
+        target: `${issueKey} · ${row.repoId}`,
+        write: "Dispatch through Jig",
+      });
+      await confirm();
+      await until(() => actions.root.textContent.includes("Dispatched by Jig"));
+      expect(calls).toMatchObject([
+        { kind: "work.dispatch", payload: { workId: row.workId } },
+      ]);
+      expect(actions.root.textContent).not.toContain("Linear");
+      expect(fixture.github.writes).toEqual([]);
+    } finally {
+      actions.dispose();
+    }
+  },
+);
+
+test("a Linear issue without a UUID, and one of an unknown source, is not dispatched", () => {
+  expect(hubDispatchIssue(linearRow)).toBe(true);
+  expect(hubDispatchIssue(thirdRow)).toBe(true);
+  for (const trackerInstanceId of ["workspace", "linear.app"])
+    expect(
+      hubDispatchIssue({
+        workId: `issue:${trackerInstanceId}:10000:10042`,
+        issueRef: { ...thirdRow.issueRef, trackerInstanceId },
+      }),
+    ).toBe(false);
+  // Nor does its number pass for that of a GitHub issue.
+  const like = { namespace: REPO, issueId: "I_5", issueKey: "5" };
+  for (const [trackerInstanceId, found] of [
+    ["github.com", true],
+    ["linear.app", false],
+    ["fake.site", false],
+  ] as const)
+    expect(issuePlace({ ...like, trackerInstanceId }) !== undefined).toBe(
+      found,
+    );
+  // The row's work must be the issue it names.
+  expect(
+    hubDispatchIssue({ ...thirdRow, workId: "issue:fake.site:10000:7" }),
+  ).toBe(false);
 });

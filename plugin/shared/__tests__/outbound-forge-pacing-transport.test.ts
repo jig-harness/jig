@@ -79,3 +79,10 @@ for (const [mode, code] of [
     expect(result.result.held.code).toBe(code);
   });
 }
+
+it("keeps the previous forge hold until a probe actually answers", async () => {
+  const result = await scenario("probe-aborted");
+  expect(result.sends).toHaveLength(2);
+  expect(result.holdAtNextSend).toBe("previous outage");
+  expect(result.result.code).toBe(0);
+});

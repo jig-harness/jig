@@ -500,10 +500,17 @@ function referenceComment(
   ].join("\n");
 }
 
+/** The merge time in milliseconds, or `null` when it is missing or does not read as a timestamp. */
+function mergedAtMs(facts: Facts): number | null {
+  const ms = facts.mergedAt ? parseMs(facts.mergedAt) : Number.NaN;
+  return Number.isFinite(ms) ? ms : null;
+}
+
 /**
  * Whether the tracker's integration may have closed `link`'s item by the
  * branch name: the branch carries its key and it was completed no earlier
- * than the merge. An unknown merge time cannot rule that out.
+ * than the merge. An unknown merge time cannot rule that out. The tracker
+ * read refuses a completion time that is not a timestamp.
  */
 function mayBeClosedByBranch(
   facts: Facts,
@@ -511,7 +518,8 @@ function mayBeClosedByBranch(
   completedAt: string | null | undefined,
 ): boolean {
   if (!completedAt || !link.namedBy.includes("branch")) return false;
-  return !facts.mergedAt || parseMs(completedAt) >= parseMs(facts.mergedAt);
+  const merged = mergedAtMs(facts);
+  return merged === null || parseMs(completedAt) >= merged;
 }
 
 /** Check only Linear items that would receive a reference comment. */
@@ -535,10 +543,11 @@ export async function archivedReferences(
         firstFailure ??= issue;
         continue;
       }
+      // A possible close by the branch is a person's to decide, archived or not.
       const { archivedAt, completedAt } = issue.issue;
-      if (archivedAt) archived.push(link.key);
-      else if (mayBeClosedByBranch(facts, link, completedAt))
+      if (mayBeClosedByBranch(facts, link, completedAt))
         closedAtMerge.push(link.key);
+      else if (archivedAt) archived.push(link.key);
     }
   }
   if (firstFailure !== null)
@@ -597,13 +606,18 @@ export function referencedItems(
   return (facts.links ?? []).flatMap((link) => {
     if (link.kind === "closes") return [];
     if (link.kind === "ambiguous") return [leftForPerson(link, link.reason)];
-    if (closedAtMerge.includes(link.key))
+    if (closedAtMerge.includes(link.key)) {
+      const when =
+        mergedAtMs(facts) === null
+          ? "it was completed, the merge time is unknown,"
+          : "it was completed at or after the merge";
       return [
         leftForPerson(
           link,
-          `no closing link names ${link.key}, but it was completed at or after the merge and the branch name carries its key: the tracker's integration may have closed it, so a person decides whether to reopen it`,
+          `no closing link names ${link.key}, but ${when} and the branch name carries its key: the tracker's integration may have closed it, so a person decides whether to reopen it`,
         ),
       ];
+    }
     return [
       contributedItem(
         facts,

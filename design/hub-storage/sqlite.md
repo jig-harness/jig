@@ -27,7 +27,8 @@ definitions. Refuse mismatches without attempting repair or downgrade.
 | 8 | All of the above | Add the [work group](work-groups.sql) indexes and the assignee column of `source_item` |
 | 9 | All of the above | Add the [lineage](trimmed-lineage.sql) of trimmed evidence, which is null in the rows from before |
 | 10 | All of the above | Add the [Push seed boundary](push-seed.sql) to the Hub database, which records the serial and baseline entries that a Push seed captured before its companion store sealed them |
-| 11 | All of the above | Validate and reopen |
+| 11 | All of the above | Add the [host status index](host-status-index.sql) to page reports by host and observation time |
+| 12 | All of the above | Validate and reopen |
 
 Apply all missing steps and stamp the current version in one transaction.
 On interruption roll back the definitions, identity and version together.
@@ -38,8 +39,9 @@ predecessor keeps its baseline. The current schema inputs
 [recovery state](recovery.sql), [origin](origin.sql),
 [measurement](measurement.sql), [merge wishes](merge-wishes.sql),
 [rollouts](rollouts.sql), [work groups](work-groups.sql),
-[trimmed lineage](trimmed-lineage.sql) and
-[Push seed boundary](push-seed.sql)) match the freshly migrated schema.
+[trimmed lineage](trimmed-lineage.sql),
+[Push seed boundary](push-seed.sql) and
+[host status index](host-status-index.sql)) match the freshly migrated schema.
 
 ### The PostgreSQL side of a step
 
@@ -60,6 +62,87 @@ size of an index entry and can't decode every document that SQLite takes. Look
 such a text up with `hub_text_key`. A text with U+0000 or half a surrogate pair
 in it keeps its row and its place in the index, but PostgreSQL has no such text
 to look up with. The Hub's identifiers can't hold either.
+
+### Waiting for PostgreSQL
+
+The [PostgreSQL store](../../packages/hub/src/storage/postgres/connection.ts)
+runs the same decisions as SQLite's through the same writer. Its connection
+lives in a worker thread, and the Hub waits for its answers under a deadline
+([ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).
+All waits between two turns of the event loop share it, however many
+statements there are, because nothing else runs in the meantime. Statements may
+use half of the time. The other half is kept for the steps below. A decision
+that runs out of time is undone and refused.
+
+Every statement is written once, in SQLite's words
+([below](#saying-a-statement-to-postgresql)).
+
+When an answer is missing:
+
+1. A second session ends the lost one and sees that the server is rid of it.
+   Until then it could hold its locks, or a `COMMIT` on its way could land.
+2. If `COMMIT` was sent, the store asks the server what became of that
+   transaction. A committed one is a decision that was made. Any other is gone.
+3. If either can't be found out, the store pauses: it refuses every decision
+   and read until the Hub starts again.
+
+The [store tests](../../tools/packages/hub-postgres-store.test.ts) run one set
+of contract cases on both engines, and break the connection in four ways at
+every statement of a decision. This writer has no recovery log yet.
+
+### Saying a statement to PostgreSQL
+
+SQLite gets a statement exactly as the code has it. For PostgreSQL the Hub
+rewrites the text just before it sends it. All that differs is in these files:
+
+- [`dialect.ts`](../../packages/hub/src/storage/postgres/dialect.ts) has the
+  rules: where an empty value sorts, `LIKE` without case, `IS` between two values, a
+  number that stands as a condition, the type of each parameter.
+- [`functions.ts`](../../packages/hub/src/storage/postgres/functions.ts) has the
+  functions and operators that PostgreSQL lacks, such as `json_extract`.
+  Provisioning puts them into the schema `hub_functions`, and a Hub refuses a
+  database that holds those of another version.
+- [`differences.ts`](../../packages/hub/src/storage/postgres/differences.ts)
+  names the few statements that no rule reaches, with both texts.
+
+A refused statement is found by the first test that runs it. A different answer
+is not, so the types are chosen to make PostgreSQL refuse what it would answer
+otherwise: comparing a text column with a number is an error there. The
+[dialect tests](../../tools/packages/hub-postgres-dialect.test.ts) put the kinds
+of expressions that the Hub uses to both engines, over stored values of every
+kind, and compare the answers.
+
+PostgreSQL reads a stored document anew for each value that a statement takes
+from it. Most of the time of a long list went there, so `functions.ts` reads it
+as seldom as it can, and a value that is compared with a word is compared as
+text. A list that comes as one parameter becomes an array, which lets the
+column's index answer.
+
+When you write a statement:
+
+- Ask for the order that the caller relies on. Without `ORDER BY` the engines
+  give the same rows in different orders. The same goes for the members of
+  `json_group_array`.
+- Name the columns of an `INSERT` into a table whose `rowid` a statement reads.
+  There the number is a column of its own.
+- Cast a value from `json_extract` when it goes into a text column.
+- Give a list that is compared with a text column texts only. SQLite finds no
+  number of the list in such a column, and PostgreSQL leaves them out.
+
+### What a decision writes, in PostgreSQL
+
+A recovery entry holds the rows of a decision before and after it, and has the
+same bytes from both engines. In PostgreSQL a trigger on each recorded table
+notes them in a temporary table of the session. It does so only in a session
+that asked for it, so an upgrade or a test writes without. As on SQLite, a
+decision that changed a row nobody noted gets no entry.
+
+[`row-changes.ts`](../../packages/hub/src/storage/row-changes.ts) reads, checks
+and writes back entries for both engines. The
+[redo tests](../../tools/packages/hub-postgres-redo.test.ts) let one engine
+decide and the other write back the entry, in turn. One statement that changes
+several rows may note them in another order on each engine, because neither
+promises one.
 
 The [migration tests](../../tools/design/hub-sqlite.test.ts) build the
 version-1 image from the preserved [version-1 schema](fixtures/hub-v1.sql),

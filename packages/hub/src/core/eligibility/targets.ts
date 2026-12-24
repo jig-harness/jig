@@ -12,6 +12,7 @@ export function exclusiveTargetKey(target: ExclusiveTargetSpec): string {
     ])}`;
   }
   return `tracker-assignment:${JSON.stringify([
+    target.sourceInstanceId,
     target.workspaceId,
     target.itemId,
   ])}`;

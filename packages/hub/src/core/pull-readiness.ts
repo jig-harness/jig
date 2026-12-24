@@ -2,6 +2,7 @@
 // read with it. Authority to send a merge is a separate decision.
 import type { ForgeObservation } from "@jig/protocol/contract";
 import type { EarlierLine } from "@jig/protocol/earlier-line";
+import type { ChangeAreaFacts } from "./change-areas.ts";
 
 type Pull = Omit<ForgeObservation, "sourceRevision">;
 type Review = NonNullable<Pull["approvalEvidence"]>["events"][number];
@@ -117,6 +118,8 @@ export interface PullReadinessFacts {
       readonly additions: number;
       readonly deletions: number;
     }[];
+    /** The change areas of these files, as the base commit declares them. */
+    readonly areas?: ChangeAreaFacts;
   } | null;
   /** Null when the read could not see all of them. */
   readonly points: readonly ReviewPoint[] | null;

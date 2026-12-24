@@ -480,6 +480,9 @@
         "reviewRounds": {
           "$ref": "#/$defs/rowReviewRounds"
         },
+        "changeAreas": {
+          "$ref": "#/$defs/rowChangeAreas"
+        },
         "holds": {
           "type": "array",
           "items": {
@@ -2545,6 +2548,99 @@
         }
       },
       "additionalProperties": false
+    },
+    "rowAreaLines": {
+      "type": "object",
+      "required": ["area", "additions", "deletions", "highRisk"],
+      "properties": {
+        "area": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "additions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "deletions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "highRisk": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "rowChangeAreas": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "headSha",
+            "state",
+            "revision",
+            "areas",
+            "highRiskAdditions",
+            "highRiskDeletions"
+          ],
+          "properties": {
+            "headSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "state": {
+              "type": "string",
+              "const": "known"
+            },
+            "revision": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "areas": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/rowAreaLines"
+              },
+              "maxItems": 256
+            },
+            "highRiskAdditions": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "highRiskDeletions": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["headSha", "state", "reason"],
+          "properties": {
+            "headSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "state": {
+              "type": "string",
+              "const": "unknown"
+            },
+            "reason": {
+              "enum": [
+                "no-declaration",
+                "invalid-declaration",
+                "declaration-unread",
+                "files-unread"
+              ],
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
     },
     "workHold": {
       "type": "object",

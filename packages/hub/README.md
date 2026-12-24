@@ -1265,12 +1265,17 @@ Set this up on the host, once for the repositories it serves:
 
 - **Every program that the commands start, in `/usr/local/bin` or `/usr/bin`**:
   Bun for the derived install, or Node and `pnpm`, `uv`, Go, a compiler. Each is
-  a file and not a link into your home. The commands and the agent see the
-  system's programs and nothing of a runtime manager in your home. For Bun:
+  a file and not a link into your home. For Bun:
   `sudo install -m 755 "$(bun -p process.execPath)" /usr/local/bin/bun`. A
   program that needs files beside it, as Node's `npm` does, belongs below `/usr`
   as a whole. Use the versions the repository asks for: the dispatcher installs
-  no programs.
+  no programs. A tool that a repository pins in its `mise.toml` or `.mise.toml`
+  is different: when the host has that version installed under mise, it is
+  mounted read-only into the commands' isolation and the agent's, first on
+  their `PATH`. The installed version may carry a leading `v`, and a partial
+  pin such as `22` takes the newest installed release it covers. A pinned tool the host cannot provide is named and refuses the
+  attempt before its agent starts. Nothing is installed from inside either
+  sandbox.
 - **`--dependencies <name>` for each directory that the commands leave**, when
   you install the harness, such as `--dependencies node_modules --dependencies
   generated`. The harness refuses a worktree that holds anything else than its
@@ -1287,8 +1292,9 @@ Set this up on the host, once for the repositories it serves:
   add one itself. There is no sign-in, so a registry that asks for one does not
   work.
 
-The commands run in an isolation that holds the worktree, the system's programs
-and an empty home directory. They have none of your files, variables, sockets or
+The commands run in an isolation that holds the worktree, the system's programs,
+the matched mise installations that the repository pins, and an empty home
+directory. They have none of your files, variables, sockets or
 sign-ins, and reach nothing of your network but the registries. Everything else,
 such as a package from Git or from a web address, is refused. They can read the
 system's list of accounts (`/etc/passwd`, `/etc/group`), as the agent can.
@@ -1308,9 +1314,11 @@ configuration (at most 200).
 When a command fails, the agent is not started and the attempt is spent. The
 journal says `not-started` with the command, its exit code and the last lines it
 printed. The usual causes are a program that this host lacks (`pnpm: not found
-on this host`), a lockfile that does not fit its manifest, a registry that is not
-allowed (`403`), and the time limit. When the harness refuses the prepared
-worktree, its reason names the file that may not be there.
+on this host`), a pinned mise tool that the host does not have (`biome 2.1.3
+(.mise.toml) is not installed on this host under mise`), a lockfile that does
+not fit its manifest, a registry that is not allowed (`403`), and the time
+limit. When the harness refuses the prepared worktree, its reason names the file
+that may not be there.
 
 ## Publish what an attempt made
 
@@ -1588,6 +1596,15 @@ The Hub rechecks the list before admitting the push. You can still withdraw
 a recorded approval if a dispatcher leaves the list.
 The viewer needs a human dashboard sign-in with `work.read` and
 `work.operate` scoped to the repository.
+
+Set `"sourceInstanceClaimKeys": true` in the Hub configuration to have each
+stored claim on a tracker issue name the source instance the issue belongs to.
+It is off by default: the Hub reads claims in both forms, but a release from
+before this setting refuses an offer that names the instance. Turn it on only
+when you no longer need to return to such a release. Turning it off again
+changes new claims only: the database and the recovery log keep the claims that
+name the instance, and an earlier release can't open them. A Hub with two
+sources of one kind refuses to start while it is off.
 
 Set `"agentQuestions": true` in the Hub configuration and restart it to let
 agents on verified hosts ask a person. A question already waiting can still
@@ -2042,17 +2059,22 @@ An issue that still owes a step outside the code doesn't close. The publisher
 moves it to the repository's `ops_pending` state, and the comment lists what is
 owed. It reads the rules from `.config/jig.yaml` on the managed base branch:
 
-- For a proposed close, a configured
-  [`plan_epic.ops_check_command`](../../plugin/CONFIGURATION.md) decides
-  whether the issue may close. A complete answer with evidence permits the
-  close. The publisher checks again before handing over the write and revises
-  the proposal if the issue now needs to wait. It reports the answer's status
-  and discards the raw output, including evidence and diagnostics. The host
-  runs the command in an isolated checkout of the managed branch without
-  network access.
+- For a proposed close, the issue's own evidence decides first: the label
+  `issue_tracker.labels.manual_ops`, an unticked box under the issue's
+  `Operator Checklist` or `Manual Steps` heading, or labels or a description
+  the tracker did not show means a step is owed. An issue that owes no step
+  closes without asking a configured
+  [`plan_epic.ops_check_command`](../../plugin/CONFIGURATION.md); where a step
+  is owed, the command decides, and only a complete answer with evidence
+  permits the close. The publisher checks again before handing over the write
+  and revises the proposal if the issue now needs to wait. It reports the
+  answer's status and discards the raw output, including evidence and
+  diagnostics. The host runs the command in an isolated checkout of the
+  managed branch without network access.
 - When no command is configured, the label `issue_tracker.labels.manual_ops`
   or an unticked box under the issue's `Operator Checklist` or `Manual Steps`
-  heading keeps it open. The publisher reads both again before closing.
+  heading keeps an issue that owes a step open. The publisher reads both
+  again before closing.
 - When the agent already asks to park the issue, the publisher can park it
   directly and explain what is owed.
 
@@ -2092,6 +2114,14 @@ A hold or a stop on the pull request or on its issue, or the issue's label
 `jig:hold`, keeps the follow-up from starting or writing. When an attempt fails or its host ends, the Hub offers
 another one, three in all. Then a person takes over, or asks for one more with
 `jig hub work retry pull:<forge>:<repository ID>:<number> --expected-revision <revision> --key <key>`.
+
+When a request limit of Linear or GitHub keeps the agent from starting, the
+host gives the attempt back at once and names the time when the limit ends. The
+Hub keeps that time, for at least a minute and at most a day, and offers the
+follow-up to no host before it, also after a restart or a lapsed lease. Such an
+attempt costs no try, and Work says until when the follow-up waits. Update the
+Hub before its hosts: an older one gets the lease back without the time.
+
 Every comment and filed issue carries a hidden mark of its merge, so another
 attempt does not write it again. The marks need `publisher/mark-secret` in the
 dispatcher's directory. Keep that file when you move the host. The publication
@@ -2592,10 +2622,11 @@ the Hub reads only the other.
   change then lets it go on. A person's ends it if it changes the state, the
   assignee, a label, the title, the priority, the parent or a blocker. A new
   description or comment does not, and the agent gets it. A claim that ends
-  before an agent starts—whether it was deferred, cut short by a rate limit,
-  or left by a killed host—gives the issue its earlier state and assignee
-  back when the claim is shown to have written them and the issue has not
-  changed since. Linear's answer to a write shows that. When the answer was
+  before an agent starts gives the issue its earlier state and assignee back
+  when the claim is shown to have written them. A host shutdown also does
+  this before returning the attempt, once the journal proves that the worker
+  exited and while the lease still holds. Linear's answer to a write shows
+  what the claim wrote. When the answer was
   lost, the issue's history decides: before each write the host saves the
   value it asks for, the Linear user its token acts as and the issue's update
   time, and an entry by that user since then that set the value counts as the

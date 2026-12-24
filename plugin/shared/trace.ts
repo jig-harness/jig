@@ -26,7 +26,7 @@ import {
 import { setDiscoveryRunner } from "./outbound/github-owner.ts";
 import { drivePages, pagePlan } from "./outbound/gh-paginate.ts";
 import { withDirectGhFetch } from "./outbound/gh-direct-fetch.ts";
-import { ghRunScope } from "./outbound/github-scope.ts";
+import { ghRunScopeForCall } from "./outbound/github-scope.ts";
 import { type OutboundFailure, outboundFailure } from "./outbound/failure.ts";
 import { currentIso, currentMs, isoFromMs, parseMs } from "./time.ts";
 
@@ -379,6 +379,7 @@ async function ghRequest<T extends GhRun, O extends GhBounds>(
           refuse,
           controller.signal,
           (r) =>
+            external?.aborted === true ||
             refusedHere.has(r) ||
             (r.held !== undefined && r.held.sent !== true),
         ),
@@ -437,14 +438,22 @@ function traceGhCall<
   // so the pages after the first keep the first page's scope: they are
   // charged to the same owner and sent with it as `GH_REPO`.
   let pinned: string | null | undefined;
-  const paged = (argv: string[], timeoutSec: number) => {
+  const paged = async (argv: string[], timeoutSec: number) => {
     const pageDeadlineAt = Math.min(
       deadlineAt,
       currentMs() + timeoutSec * 1000,
     );
     let options = effective;
     if (pinned === undefined)
-      pinned = ghRunScope(argv, env, (opts as { cwd?: string }).cwd);
+      pinned = await ghRunScopeForCall(
+        argv,
+        env,
+        (opts as { cwd?: string }).cwd,
+        {
+          ...(opts.signal === undefined ? {} : { signal: opts.signal }),
+          deadlineAt: pageDeadlineAt,
+        },
+      );
     else if (pinned !== null)
       options = { ...effective, env: { ...env, GH_REPO: pinned } };
     return ghRequest(argv, options, pageDeadlineAt, run, refuse, held);
