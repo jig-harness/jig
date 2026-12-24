@@ -47,7 +47,11 @@ function adopt(copy: string, original: string) {
 
 /** Try the restore on the copies, and tell its outcome without the refusal
  * that says it could not be tried. */
-async function outcomeOf(storage: ListenerStorageConfig, logPath: string) {
+async function outcomeOf(
+  storage: ListenerStorageConfig,
+  logPath: string,
+  replay: typeof connectRehearsal,
+) {
   let refused: LogInput["fields"];
   const logger: Logger = {
     log({ event, fields }) {
@@ -56,23 +60,24 @@ async function outcomeOf(storage: ListenerStorageConfig, logPath: string) {
     },
   };
   try {
-    const { replayed } = await connectRehearsal({ logPath }, storage, logger);
-    return { restores: true, replayed };
+    const { replayed } = await replay({ logPath }, storage, logger);
+    return { replays: true, replayed };
   } catch (error) {
     const failure = primary(error);
     if (!(failure instanceof Refusal) || failure.code !== "recovery-unsafe")
       throw error;
-    return { restores: false, refused, error };
+    return { replays: false, refused, error };
   }
 }
 
-/** Rehearse a restore on private copies of both files, and print whether it
- * succeeds or the first entry that this release can't apply. The files given
+/** Rehearse a restore on private copies of both files, and print whether this
+ * release can replay the log or the first entry that it can't apply. The files given
  * are only read. */
 export async function rehearse(
   { storage }: ProvisionConfig,
   database: string | undefined,
   log: string | undefined,
+  replay = connectRehearsal,
 ) {
   if (storage.postgres)
     throw invalid("this command rehearses only a database in a file");
@@ -94,6 +99,7 @@ export async function rehearse(
     const { error, ...outcome } = await outcomeOf(
       { ...storage, databasePath },
       logPath,
+      replay,
     );
     const originalsUnchanged = [databaseFile, logFile].every(
       (file, at) => digests(file) === copied[at],
@@ -101,7 +107,13 @@ export async function rehearse(
     console.log(
       JSON.stringify({ rehearsed: { ...outcome, originalsUnchanged } }),
     );
-    if (!outcome.restores) throw Refusal.rehearsal(error);
+    if (!outcome.replays) throw Refusal.rehearsal(error);
+    // An entry that arrived meanwhile was not tried.
+    if (!originalsUnchanged)
+      throw Refusal.busy(
+        undefined,
+        "a program changed these files during the rehearsal, so this says nothing of what they hold now; give copies of them",
+      );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

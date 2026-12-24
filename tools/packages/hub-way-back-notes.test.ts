@@ -9,14 +9,15 @@ const root = join(import.meta.dirname, "../..");
 /** The first schema whose release notes carry the statement. */
 const FIRST_STATED = 13;
 
-/** Whether one item of the notes names the schema and states its way back. */
+/** Whether the item that moves the database to the schema states its way back.
+ * An item that only mentions the schema is another release's. */
 const states = (notes: readonly string[], schema: number) =>
   notes
     .flatMap((note) => note.split(/^(?=- |#)/m))
     .map((item) => item.replaceAll(/\s+/g, " "))
     .some(
       (item) =>
-        new RegExp(`\\bschema ${schema}\\b`).test(item) &&
+        new RegExp(`\\bto schema ${schema}\\b`).test(item) &&
         /\bway back after serving: (?:yes|no)\b/i.test(item),
     );
 
@@ -42,9 +43,11 @@ test("a statement counts only beside its own schema and with an answer", () => {
   expect(states(item(said), 14)).toBe(true);
   expect(states(item(said), 1)).toBe(false);
   expect(states(item("Moves to schema 14."), 14)).toBe(false);
-  expect(states(item("Schema 14.\n- Way back after serving: no."), 14)).toBe(
-    false,
-  );
+  const mention = "Prepares for schema 14. Way back after serving: yes.";
+  expect(states(item(mention), 14)).toBe(false);
+  expect(
+    states(item("Moves to schema 14.\n- Way back after serving: no."), 14),
+  ).toBe(false);
   expect(states(item("To schema 14. Way back after serving: ?"), 14)).toBe(
     false,
   );

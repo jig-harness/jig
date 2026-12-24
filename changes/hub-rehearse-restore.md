@@ -1,8 +1,8 @@
 ### Added
 
 - `rehearse-restore <configuration> <database> <recovery log>` tells before a
-  switch whether a Hub release could restore a backup with the recovery log
-  that another release wrote. It works on private copies, only reads the files
+  switch whether a Hub release can replay the recovery log that another release
+  wrote onto a backup. It works on private copies, only reads the files
   you name, and prints the first entry that the release can't apply. Run it
   with the older release to know whether
   [a way back](../packages/hub/README.md#rehearse-a-way-back) exists.

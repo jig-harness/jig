@@ -423,22 +423,25 @@ bun --no-env-file --no-install main.js rehearse-restore hub.json \
 The command only reads the files you name, and restores on private copies in a
 new directory beside the database, which it then deletes. Keep enough free
 space there for the log and two databases. It needs none of the Hub's
-secrets. It prints one line and ends with exit code 0 only when the restore
-would succeed:
+secrets. It prints one line and ends with exit code 0 only when this release can
+replay the whole log onto the database:
 
 ```json
-{"rehearsed":{"restores":false,"refused":{"code":"invalid-database","partition":"repo","seq":412,"kind":"future_wait","problem":"unknown-kind"},"originalsUnchanged":true}}
+{"rehearsed":{"replays":false,"refused":{"code":"invalid-database","partition":"repo","seq":412,"kind":"future_wait","problem":"unknown-kind"},"originalsUnchanged":true}}
 ```
 
-- `replayed` counts the decisions it tried, when the restore succeeds. Only the
+- `replayed` counts the decisions it tried, when all of them apply. Only the
   kinds of entries that this log holds are proven, so rehearse again with the
   log of a Hub that has served for a while.
 - `refused` is the first entry that stopped it: the kind of partition, the
   entry's number there, its `kind` (the table it writes) and, for an event, its
   `family`.
 - `originalsUnchanged` compares SHA-256 digests of the files from before and
-  after. A Hub that serves changes its own log meanwhile, which shows as
-  `false`. While it writes too often to copy, the command ends as `hub-busy`.
+  after. When a program changed them meanwhile, as a serving Hub does, a
+  rehearsal that found no fault ends as `hub-busy`: give it copies.
+
+It rehearses the replay alone. The real `restore` also checks the installed
+package's digest and the [source bindings](#source-bindings-at-a-restore).
 
 `restore` and `start` log the same fields in `hub.recovery-failure`:
 

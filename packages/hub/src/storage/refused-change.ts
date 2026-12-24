@@ -1,6 +1,7 @@
 // Scope: why a recorded row can't be written to this database, in closed words
 // that a log may carry. A release meets such a row when a newer one wrote it.
 import { SQLiteError } from "bun:sqlite";
+import { safeIdentifier } from "../core/redact.ts";
 import { HubStorageError } from "./connection.ts";
 import { PostgresFailure } from "./postgres/failure.ts";
 
@@ -30,11 +31,15 @@ export interface ChangeKind {
   readonly family?: string;
 }
 
-/** Tables and families are names from the Hub's code. Anything else in their
- * place is left out, because this reaches a log. */
+/** The Hub writes tables and families from names in its own code, and the log's
+ * digests are checked before an entry is read. A newer release's name isn't
+ * known here, so no list can close this set. What isn't formed like a name, or
+ * has the shape of a secret, is left out, because this reaches a log. */
 const NAME = /^[a-z][a-z0-9_-]{0,63}$/;
 const named = (value: unknown) =>
-  typeof value === "string" && NAME.test(value) ? value : undefined;
+  typeof value === "string" && NAME.test(value)
+    ? (safeIdentifier(value) ?? undefined)
+    : undefined;
 
 export function changeKind(table: string, family?: unknown): ChangeKind {
   const kind = named(table);

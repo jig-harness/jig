@@ -37,26 +37,46 @@ function digest(path: string): string {
 export const digests = (path: string): string =>
   PARTS.map((part) => digest(path + part)).join(" ");
 
+/** Runs at each moment where another program can change the original, for a
+ * test of a file in use. */
+type WhileCopying = (moment: "found" | "copied") => void;
+
+function copyParts(path: string, target: string, moment?: WhileCopying) {
+  for (const part of PARTS) {
+    rmSync(target + part, { force: true });
+    if (!existsSync(path + part)) continue;
+    moment?.("found");
+    copyFileSync(path + part, target + part);
+    // The mode comes with a copy, and the original may be read-only.
+    chmodSync(target + part, 0o600);
+  }
+  moment?.("copied");
+}
+
+function tryCopy(path: string, target: string, moment?: WhileCopying) {
+  try {
+    copyParts(path, target, moment);
+    const copied = digests(target);
+    // What was read first is compared last, so a change in between shows.
+    return copied === digests(path) ? copied : undefined;
+  } catch (error) {
+    // A Hub took its write-ahead log away after it was found here.
+    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+      return undefined;
+    throw error;
+  }
+}
+
 /** Copy both files as they stood at one moment, and return their digests, or
  * nothing when a program kept writing to them. */
 export async function copyStill(
   path: string,
   target: string,
-  /** Runs between the copy and its check, for a test of a file in use. */
-  copiedOnce: () => void = () => undefined,
+  whileCopying?: WhileCopying,
 ): Promise<string | undefined> {
   for (let attempt = 1; ; attempt++) {
-    for (const part of PARTS) {
-      rmSync(target + part, { force: true });
-      if (!existsSync(path + part)) continue;
-      // The mode comes with a copy, and the original may be read-only.
-      copyFileSync(path + part, target + part);
-      chmodSync(target + part, 0o600);
-    }
-    copiedOnce();
-    const copied = digests(target);
-    // What was read first is compared last, so a change in between shows.
-    if (copied === digests(path)) return copied;
+    const copied = tryCopy(path, target, whileCopying);
+    if (copied !== undefined) return copied;
     if (attempt === TRIES) return undefined;
     await sleep(RETRY_MS * attempt);
   }

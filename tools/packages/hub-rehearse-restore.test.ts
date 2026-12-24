@@ -17,10 +17,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
 import { failureFields } from "../../packages/hub/src/program/failure-fields.ts";
+import type { ProvisionConfig } from "../../packages/hub/src/program/config.ts";
 import {
+  connectRehearsal,
   recoverAuthority,
   rehearseRestore,
 } from "../../packages/hub/src/program/recovery.ts";
+import { rehearse } from "../../packages/hub/src/program/rehearse-restore.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
 import { migrations } from "../../packages/hub/src/storage/schema.ts";
 import {
@@ -90,6 +93,7 @@ async function stoppedHub() {
   authority[Symbol.dispose]();
   return {
     anchor,
+    storage,
     async refusals() {
       using log = openLocalRecoveryAnchor(anchor, { partitions });
       const reported: object[] = [];
@@ -152,6 +156,11 @@ test.each([
     { kind: "event_record", family: "upkeep", problem: "other-partition" },
   ],
   [
+    "a table's name in the shape of a secret",
+    change("ghp_abcdefghijklmnopqrstuvwxyz0123456789", ["work"]),
+    { problem: "unknown-kind" },
+  ],
+  [
     "a table's name that is no name",
     change("Private words", ["work"]),
     {
@@ -188,6 +197,25 @@ test("a restore names an entry that it can store but not read", async () => {
   });
 });
 
+test("a rehearsal of files that changed meanwhile proves nothing", async () => {
+  using hub = await stoppedHub();
+  const { anchor, storage } = hub;
+  const { databasePath } = storage;
+  // The first replay finds no fault; a newer entry arrives before it ends.
+  const replay: typeof connectRehearsal = async (...given) => {
+    const tried = await connectRehearsal(...given);
+    await appendNewerEntry(anchor, "work", [change("future_wait", ["work"])]);
+    return tried;
+  };
+  const provisioned = { storage } as ProvisionConfig;
+  await expect(
+    rehearse(provisioned, databasePath, anchor, replay),
+  ).rejects.toThrow("hub-busy");
+  await expect(rehearse(provisioned, databasePath, anchor)).rejects.toThrow(
+    "recovery-unsafe",
+  );
+});
+
 test("a copy waits until nothing writes to the file, and gives up", async () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-still-"));
   try {
@@ -198,7 +226,8 @@ test("a copy waits until nothing writes to the file, and gives up", async () => 
     // Changes the file under the reader the given number of times.
     const copyDuring = (changes: number) => {
       let made = 0;
-      return copyStill(file, target, () => {
+      return copyStill(file, target, (moment) => {
+        if (moment !== "copied") return;
         if (made++ >= changes) return;
         writeFileSync(file, `main ${changes} ${made}`);
         rmSync(`${file}-wal`, { force: true });
@@ -209,6 +238,12 @@ test("a copy waits until nothing writes to the file, and gives up", async () => 
     // The log that the first try copied is gone from the original.
     expect(existsSync(`${target}-wal`)).toBe(false);
     expect(await copyDuring(Number.POSITIVE_INFINITY)).toBeUndefined();
+    // A fold takes the log away after the copy has found it.
+    writeFileSync(`${file}-wal`, "to be folded");
+    const folded = await copyStill(file, target, (moment) => {
+      if (moment === "found") rmSync(`${file}-wal`, { force: true });
+    });
+    expect(folded).toBe(digests(file));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -282,7 +317,7 @@ test("rehearse-restore reports the first refused entry and leaves the files alon
       };
       const whole = rehearse();
       expect(whole).toEqual({
-        restores: true,
+        replays: true,
         replayed: expect.any(Number),
         originalsUnchanged: true,
       });
@@ -297,7 +332,7 @@ test("rehearse-restore reports the first refused entry and leaves the files alon
       copyLog();
       const entry = { partition: "work", seq, kind: "future_wait" };
       expect(rehearse("no way back to this one")).toEqual({
-        restores: false,
+        replays: false,
         refused: {
           code: "invalid-database",
           ...entry,

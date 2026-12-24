@@ -70,8 +70,8 @@ One or two sentences that sum up the release, when it needs them.
   runs are one release, at the largest bump any asks for; their summaries
   are joined in the order the merges landed, then by file name, and so are
   their items under each type.
-- **A new migration of the Hub's schema:** the item names the version it brings
-  the database to ("schema 13") and says "Way back after serving: yes" or
+- **A new migration of the Hub's schema:** the item says which version it brings
+  the database to ("to schema 13") and says "Way back after serving: yes" or
   "Way back after serving: no". Yes means that the release before it can go on
   once this one has made decisions, either on the same database after a
   documented command, or by a `restore` that replays every kind of entry the
