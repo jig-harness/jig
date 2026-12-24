@@ -153,7 +153,7 @@ export const DIFFERENCES: readonly StatementDifference[] = [
   {
     sqlite: `CROSS JOIN observation AS o ON o.p=k.p AND o.binding=k.item
           WHERE +o.source='forge' AND json_extract(o.details,'$.trust')='trusted')`,
-    postgres: `CROSS JOIN LATERAL (SELECT p,binding,observed_ms,revision,hub_document(details) AS body
+    postgres: `CROSS JOIN LATERAL (SELECT p,binding,observed_ms,revision,event_id,hub_document(details) AS body
             FROM observation WHERE p=k.p AND binding=k.item AND source='forge' OFFSET 0) AS o
           WHERE json_extract(o.body,'$.trust')='trusted' OFFSET 0)`,
   },

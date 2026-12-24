@@ -13,7 +13,11 @@ const files = [
 /** The hosted runner has four cores, and two halves of a shard at once. */
 const TOGETHER = 3;
 
-async function run(file: string) {
+/** All of them end before the test's own limit, which would leave them behind. */
+const LIMIT_MS = 400_000;
+const CHILDREN_MS = LIMIT_MS - 20_000;
+
+async function run(file: string, signal: AbortSignal) {
   const child = Bun.spawn(
     [process.execPath, "test", "--timeout", "60000", file],
     {
@@ -21,13 +25,20 @@ async function run(file: string) {
       env: { ...process.env, JIG_HUB_STORAGE_TEST_ENGINE: "postgres" },
       stdout: "pipe",
       stderr: "pipe",
+      signal,
+      killSignal: "SIGKILL",
     },
   );
-  const [stdout, stderr] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  expectSpawnExit({ exitCode: await child.exited, stdout, stderr }, 0, file);
+  try {
+    const [stdout, stderr] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    expectSpawnExit({ exitCode: await child.exited, stdout, stderr }, 0, file);
+  } finally {
+    child.kill("SIGKILL");
+    await child.exited;
+  }
 }
 
 test.skipIf(!address)(
@@ -36,13 +47,14 @@ test.skipIf(!address)(
     expect(files.length).toBeGreaterThan(30);
     const waiting = files.values();
     const failures: unknown[] = [];
+    const deadline = AbortSignal.timeout(CHILDREN_MS);
     await Promise.all(
       Array.from({ length: TOGETHER }, async () => {
         for (const file of waiting)
-          await run(file).catch((error) => failures.push(error));
+          await run(file, deadline).catch((error) => failures.push(error));
       }),
     );
     if (failures.length) throw new AggregateError(failures, "see each file");
   },
-  400_000,
+  LIMIT_MS,
 );

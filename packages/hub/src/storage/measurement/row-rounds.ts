@@ -159,9 +159,9 @@ function stepsOf(tx: Queries, pulls: readonly SourceItemRef[]) {
     closed_ms: bigint | number | null;
   }>(
     sql`SELECT p,binding,observed_ms,head,state,closed_ms FROM (
-        SELECT p,binding,observed_ms,revision,head,state,closed_ms,
-          LAG(head) OVER (PARTITION BY p,binding ORDER BY observed_ms,revision) AS earlier
-        FROM (SELECT o.p,o.binding,o.observed_ms,o.revision,
+        SELECT p,binding,observed_ms,revision,event_id,head,state,closed_ms,
+          LAG(head) OVER (PARTITION BY p,binding ORDER BY observed_ms,revision,event_id) AS earlier
+        FROM (SELECT o.p,o.binding,o.observed_ms,o.revision,o.event_id,
             json_extract(o.details,'$.observation.headSha') AS head,
             json_extract(o.details,'$.observation.state') AS state,
             json_extract(o.details,'$.observation.closedAtMs') AS closed_ms
@@ -169,7 +169,7 @@ function stepsOf(tx: Queries, pulls: readonly SourceItemRef[]) {
           WHERE +o.source='forge' AND json_extract(o.details,'$.trust')='trusted')
         WHERE length(head)=40 AND head NOT GLOB '*[^0-9a-f]*')
       WHERE head IS NOT earlier OR state IN ('closed','merged')
-      ORDER BY observed_ms,revision`,
+      ORDER BY observed_ms,revision,event_id`,
   );
   return grouped(
     rows.map((row) => {

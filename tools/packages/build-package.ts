@@ -2,6 +2,7 @@
 // bundle of `src/main.ts` with the protocol inlined, and a manifest that
 // has no scripts and no dependencies. The output holds no timestamps and no
 // absolute paths, so the same inputs give the same bytes in any directory.
+import type { BunPlugin } from "bun";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -167,13 +168,15 @@ function writeManifest(root: string, dir: string, out: string) {
   );
 }
 
-/** The Hub's worker thread for PostgreSQL. It goes into the program as text, so
- * the installed Hub stays one file that its digest covers. */
+const SESSION = "packages/hub/src/storage/postgres/session";
+/** Where the Hub's own code starts its worker thread for PostgreSQL. */
+const WORKER_FILE = 'new URL("./session-worker.ts", import.meta.url), {';
+
+/** Put the worker's program into the Hub's as text, so the installed Hub stays
+ * one file that its digest covers. */
 async function sessionWorker(root: string) {
   const result = await Bun.build({
-    entrypoints: [
-      join(root, "packages/hub/src/storage/postgres/session-worker.ts"),
-    ],
+    entrypoints: [join(root, `${SESSION}-worker.ts`)],
     root,
     target: "bun",
     format: "esm",
@@ -187,10 +190,22 @@ async function sessionWorker(root: string) {
     throw new BuildError(
       `packages/hub: the session worker failed: ${result.logs.map(String).join("; ")}`,
     );
-  return {
-    inputs: Object.keys(result.metafile.inputs),
-    define: { __JIG_POSTGRES_SESSION__: JSON.stringify(await program.text()) },
+  const starter = realpathSync(join(root, `${SESSION}.ts`));
+  const [before, after, ...more] = readFileSync(starter, "utf8").split(
+    WORKER_FILE,
+  );
+  if (before === undefined || after === undefined || more.length)
+    throw new BuildError(`${SESSION}.ts: starts its worker in another way`);
+  const contents = `${before}${JSON.stringify(await program.text())}, { eval: true,${after}`;
+  const plugin: BunPlugin = {
+    name: "session-worker",
+    setup(build) {
+      build.onLoad({ filter: /[\\/]postgres[\\/]session\.ts$/ }, ({ path }) =>
+        realpathSync(path) === starter ? { contents, loader: "ts" } : undefined,
+      );
+    },
   };
+  return { inputs: Object.keys(result.metafile.inputs), plugin };
 }
 
 async function bundleEntry(
@@ -198,7 +213,10 @@ async function bundleEntry(
   dir: string,
   out: string,
   entry: "main" | "relay" | "sw",
-  define?: Record<string, string>,
+  {
+    define,
+    plugins = [],
+  }: { define?: Record<string, string>; plugins?: BunPlugin[] } = {},
 ): Promise<string[]> {
   const result = await Bun.build({
     entrypoints: [join(root, dir, "src", `${entry}.ts`)],
@@ -211,6 +229,7 @@ async function bundleEntry(
     packages: "bundle",
     naming: "[name].js",
     ...(define ? { define } : {}),
+    plugins,
     // The bundle must not read build-time variables from the environment.
     env: "disable",
     metafile: true,
@@ -255,12 +274,18 @@ export async function buildPackage(
   const worker = dir === "packages/hub" ? await sessionWorker(root) : undefined;
   inputs.push(
     ...(worker?.inputs ?? []),
-    ...(await bundleEntry(root, dir, out, "main", worker?.define)),
+    ...(await bundleEntry(root, dir, out, "main", {
+      plugins: worker ? [worker.plugin] : [],
+    })),
   );
   if (beside) {
     beside.write(out);
     inputs.push(...(await bundleEntry(root, dir, out, "relay")));
-    inputs.push(...(await bundleEntry(root, dir, out, "sw", relayShell(out))));
+    inputs.push(
+      ...(await bundleEntry(root, dir, out, "sw", {
+        define: relayShell(out),
+      })),
+    );
   }
   const outside = outsideInputs(
     rootRelative(root, inputs),

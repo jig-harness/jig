@@ -11,11 +11,7 @@ import {
 import type { HubRecoveryOptions, OpenRecoveryStore } from "../recover.ts";
 import { recoverStorage } from "../recovered.ts";
 import { writeRun } from "../origin.ts";
-import type {
-  RecoveryStore,
-  RunCommits,
-  StoreReader,
-} from "../recovery-store.ts";
+import type { RecoveryStore, StoreReader } from "../recovery-store.ts";
 import {
   type PostgresStoreConfig,
   requireConfig,
@@ -30,8 +26,11 @@ import { serverOf } from "./server.ts";
 import type { PostgresSession } from "./session.ts";
 import { standstill } from "./standstill.ts";
 
-/** Keeps every other Hub out until the transaction ends, and lets all read. */
-export const ALONE = "LOCK TABLE recovery_position IN EXCLUSIVE MODE";
+/** Keeps every other Hub out until the transaction ends. It is no lock on a
+ * table: the server's own upkeep takes those too, and a decision would wait for
+ * it. */
+export const ALONE =
+  "SELECT pg_advisory_xact_lock(hashtext('jig-hub-decisions'))";
 
 /** How long the server lets a transaction wait for its Hub. A recovery reads
  * the whole log inside its own, and a decision one answer of it. A Hub whose
@@ -51,17 +50,25 @@ function countedCommits(
   read: Queries,
   fence: number,
   runPath: string | undefined,
-): RunCommits {
+) {
   let commits = -1;
-  function has(count: number) {
+  function has(count: number, db = deciding.isOpen ? deciding.db : read) {
     const row = first<{ fence: bigint; commits: bigint }>(
-      deciding.isOpen ? deciding.db : read,
+      db,
       sql`SELECT fence,commits FROM database_origin WHERE singleton=1`,
     );
     return Number(row?.fence) === fence && Number(row?.commits) === count;
   }
   return {
     unchanged: () => commits < 0 || has(commits),
+    /** Refuse a new read session on another database than the last commit's. */
+    requireLast(db: Queries) {
+      if (commits >= 0 && !has(commits, db))
+        throw new HubStorageError(
+          "invalid-database",
+          "The Hub database was replaced",
+        );
+    },
     // The server looks after its own log.
     isLogFull: () => false,
     foldFullLog: () => undefined,
@@ -156,9 +163,13 @@ function postgresStore(
     [patience(RECOVERY_PATIENCE)],
     verify,
   );
-  const sessions = readingSessions(server, waits, verify);
+  const sessions = readingSessions(server, waits, (db) => {
+    verify(db);
+    run.requireLast(db);
+  });
   const committed = sessions.kept();
   const read = queriesOf(committed.send);
+  const run = countedCommits(deciding, read, fence, server.runPath);
   const readers = momentReaders(sessions);
   const { db, prepare, rollback } = deciding;
   const rows = postgresRecoveryRows(db);
@@ -170,7 +181,7 @@ function postgresStore(
       return deciding.isOpen;
     },
     rollback,
-    run: countedCommits(deciding, read, fence, server.runPath),
+    run,
     apply: rows.apply,
     writes: rows.writes,
     capture() {

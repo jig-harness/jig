@@ -13,7 +13,6 @@ import {
   openPostgresStorage,
   provisionPostgres,
 } from "../../packages/hub/src/storage/postgres/connection.ts";
-import { PostgresFailure } from "../../packages/hub/src/storage/postgres/failure.ts";
 import {
   heldValue,
   storedRow,
@@ -336,7 +335,11 @@ test("a text comes back as it was, also with the character PostgreSQL can't hold
     "\0",
     "a\0b\0",
     "says \\u0000 in words",
+    "\uFDD0",
+    "\0\uFDD0\0\uFDD1\uFDD2\uFDD0\uFDD1\uFDD0\uFDD2",
+    "says \\ufdd0 and \\uFdD0 in words",
     JSON.stringify({ text: "\0 and \\u0000 and \\\\u0000" }),
+    String.raw`{"text":"\u0000\uFDD0\uFdD0\ufdd1\\ufdd0\\\ufdd0"}`,
   ];
   for (const text of texts) {
     const held = heldValue(text);
@@ -344,10 +347,15 @@ test("a text comes back as it was, also with the character PostgreSQL can't hold
     expect(storedRow({ text: held })).toEqual({ text });
   }
   // A document still says the same as the value that is taken out of it.
-  const [value, document] = ["\0\\u0000", JSON.stringify("\0\\u0000")];
-  expect(JSON.parse(String(heldValue(document)))).toBe(heldValue(value));
-  for (const text of ["\uFDD0", "\\ufdd0"])
-    expect(() => heldValue(text)).toThrow(PostgresFailure);
+  const value = "\0\\u0000\uFDD0\\ufdd0\\\uFDD0";
+  const documents = [
+    JSON.stringify(value),
+    JSON.stringify(value).replaceAll("\uFDD0", "\\uFDD0"),
+  ];
+  for (const document of documents) {
+    expect(JSON.parse(document)).toBe(value);
+    expect(JSON.parse(String(heldValue(document)))).toBe(heldValue(value));
+  }
 });
 
 test.skipIf(!address)(

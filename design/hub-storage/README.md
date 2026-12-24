@@ -56,7 +56,7 @@ transfer. Use UTF-8 byte order for identifiers and encoded sort keys.
 | Adapter | Physical choices | Transaction boundary |
 | --- | --- | --- |
 | SQLite | Local file, integer affinity for `BIGINT`, `BINARY` comparison, foreign keys on for each connection, write-ahead logging and full synchronization | One gated writer, `BEGIN IMMEDIATE` before deciding. Keep read transactions short and checkpoint outside decisions. |
-| PostgreSQL | Dedicated UTF-8 database with C collation, `BIGINT`, synchronous commit, logged tables, partial and composite B-tree indexes as shown | Read committed, with an exclusive lock on the recovery position's table before reading decision inputs, so one decision at a time in the whole database. Use fresh statements after locking. Use repeatable read for snapshot construction. |
+| PostgreSQL | Dedicated UTF-8 database with C collation, `BIGINT`, synchronous commit, logged tables, partial and composite B-tree indexes as shown | Read committed, with a transaction-level advisory lock before reading decision inputs, so one decision at a time in the whole database. Use fresh statements after locking. Use repeatable read for snapshot construction. |
 
 Define the storage interface around complete operations. Both engines run the
 same ones
@@ -81,8 +81,9 @@ personal credentials or worker secrets.
 
 ### PostgreSQL under the coordinator
 
-- **One Hub writes.** Each transaction first locks the table of the recovery
-  position, which keeps every other Hub out and lets everybody read. A Hub that
+- **One Hub writes.** Each transaction first takes one advisory lock, which
+  keeps every other Hub out and lets everybody read. A lock on a table would
+  also wait for the server's own upkeep, such as an automatic vacuum. A Hub that
   starts beside one that is about to commit waits a short time, then gives up,
   so it never compares its log with a store that is still changing.
 - **Three kinds of sessions.** Decisions have one. Reads of what is committed
@@ -100,8 +101,8 @@ personal credentials or worker secrets.
   says. When the entry stands in the log and the database lacks it, the Hub
   pauses, and the next start applies the entry once.
 - **Each new session is checked** before it decides or reads: its database must
-  be this Hub's instance. After a lost answer to a `COMMIT` the count of commits
-  must be the new one too, because a server that took over can have given the
+  be this Hub's instance, and for a read it must hold the last commit. After a
+  lost answer to a `COMMIT` the count of commits must be the new one, because a server that took over can have given the
   transaction's number to another.
 - **After a read without an answer** the Hub refuses new read sessions for the
   length of one deadline, so a slow server can't stop it on every request.
@@ -110,14 +111,18 @@ personal credentials or worker secrets.
   and after a minute when the Hub stands still.
 
 A PostgreSQL text can't hold the character NUL, and people write the texts that
-the Hub stores. The character U+FDD0 stands for it there, and `\ufdd0` for its
-escape in a document. The connection exchanges them on the way in and out, and a
-text that already has one of the two is refused. Such a text sorts elsewhere
-than in SQLite, which no statement of the Hub relies on.
+the Hub stores. The characters U+FDD0 U+FDD1 stand for it there, and the escape
+in a document changes in the same way. A text that has U+FDD0 of its own gets
+U+FDD2 after it. The connection exchanges them on the way in and out, so every
+text comes back as it was. Such a text sorts elsewhere than in SQLite, which no
+statement of the Hub relies on.
 
-`bun test tools/packages/hub-postgres-storage.test.ts` runs the storage tests
-of the SQLite file once more on PostgreSQL. A test that is about the file
-itself, SQLite's driver or its query plan is left out there.
+`tools/packages/hub-postgres-storage.test.ts` runs the storage tests of the
+SQLite file once more on PostgreSQL. A test that is about the file itself,
+SQLite's driver or its query plan is left out there. Like every
+`hub-postgres-*.test.ts`, it needs a server made for tests, with its address in
+`JIG_HUB_POSTGRES_TEST_URL`; without the address it is skipped, and the run
+still passes.
 
 - **A recovery is tried first.** What the log holds beyond the database is
   written in one transaction and undone, and only then the log's fence moves. A

@@ -260,7 +260,7 @@ test.skipIf(!address)(
     // left nothing, so the caller may ask again.
     const entries = positionOf(hub);
     await proxy.breakAt({
-      at: "LOCK TABLE recovery_position",
+      at: "jig-hub-decisions",
       how: "answer-lost",
     });
     expect(await hub.recordDirectoryGrant(second)).toEqual({
@@ -329,30 +329,43 @@ for (const [name, change] of [
     60_000,
   );
 
-test.skipIf(!address)(
-  "a new read session on another instance's database reads nothing from it",
-  async () => {
-    await using f = await prepared();
-    const timeoutMs = 1_000;
-    using hub = await openHub(f.url, f.anchor, {
-      timeoutMs,
-      onFailure: () => undefined,
-    });
-    expect(positionOf(hub)).toBe(0);
-    await f.database.owner`UPDATE instance_root SET instance_id='another'`;
-    await f.database
-      .owner`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()`;
-    // The first read finds its session gone, and the next one opens another.
-    expect(() => positionOf(hub)).toThrow();
-    await turn();
-    expect(() => positionOf(hub)).toThrow("Hub instance identity mismatch");
-    await Bun.sleep(timeoutMs);
-    await expect(
-      hub.readViewer(NOW, async (view) => view.feedPosition(NOW, []).serial),
-    ).rejects.toThrow();
-  },
-  60_000,
-);
+for (const [name, change, refusal] of [
+  [
+    "another instance's database",
+    "UPDATE instance_root SET instance_id='another'",
+    "Hub instance identity mismatch",
+  ],
+  [
+    "an older copy of its own database",
+    "UPDATE database_origin SET commits=commits-1",
+    "The Hub database was replaced",
+  ],
+] as const)
+  test.skipIf(!address)(
+    `a new read session on ${name} reads nothing from it`,
+    async () => {
+      await using f = await prepared();
+      const timeoutMs = 1_000;
+      using hub = await openHub(f.url, f.anchor, {
+        timeoutMs,
+        onFailure: () => undefined,
+      });
+      expect(positionOf(hub)).toBe(0);
+      expect(await hub.recordDirectoryGrant(grant)).toEqual(accepted);
+      await f.database.owner.unsafe(change);
+      await f.database
+        .owner`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()`;
+      // The first read finds its session gone, and the next one opens another.
+      expect(() => positionOf(hub)).toThrow();
+      await turn();
+      expect(() => positionOf(hub)).toThrow(refusal);
+      await Bun.sleep(timeoutMs);
+      await expect(
+        hub.readViewer(NOW, async (view) => view.feedPosition(NOW, []).serial),
+      ).rejects.toThrow();
+    },
+    60_000,
+  );
 
 test.skipIf(!address)(
   "a decision that can't be undone for certain pauses the Hub at once, and a paused Hub records no clean end",
@@ -469,11 +482,29 @@ test.skipIf(!address)(
     }
     // Also beside one that wrote nothing which the start reads or writes.
     await f.database.owner.begin(async (tx) => {
-      await tx`LOCK TABLE recovery_position IN ROW EXCLUSIVE MODE`;
+      await tx`SELECT pg_advisory_xact_lock(hashtext('jig-hub-decisions'))`;
       await expect(start(4)).rejects.toThrow("unavailable");
     });
     using last = await start(5);
     expect(positionOf(last)).toBe(1);
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "a decision doesn't wait for the server's upkeep of its tables",
+  async () => {
+    await using f = await prepared();
+    using hub = await openHub(f.url, f.anchor);
+    await f.database.owner.begin(async (tx) => {
+      // The lock that a vacuum holds, on each table of the Hub.
+      await tx.unsafe(`DO $$ DECLARE name regclass; BEGIN
+        FOR name IN SELECT oid FROM pg_class
+          WHERE relkind='r' AND relnamespace=current_schema()::regnamespace
+        LOOP EXECUTE format('LOCK TABLE %s IN SHARE UPDATE EXCLUSIVE MODE',name); END LOOP;
+      END $$`);
+      expect(await hub.recordDirectoryGrant(grant)).toEqual(accepted);
+    });
   },
   60_000,
 );
@@ -487,6 +518,8 @@ test.skipIf(!address)(
         onFailure: () => undefined,
       });
       expect(await hub.recordDirectoryGrant(grant)).toEqual(accepted);
+      // The reads have their session already.
+      expect(positionOf(hub)).toBe(1);
       await f.database.owner.unsafe(
         `UPDATE database_origin SET commits=${change}`,
       );
