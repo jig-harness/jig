@@ -661,7 +661,9 @@ describe("drive-status growth advisory is advisory only", () => {
   it("reports growth and raises the signal without changing state or exit", async () => {
     const repo = mkdtempSync(join(scratch, "repo-"));
     const env = Object.fromEntries(
-      Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")),
+      Object.entries(process.env).filter(
+        ([k]) => !k.startsWith("GIT_") && k !== "CLAUDE_PID",
+      ),
     );
     const git = (...args: string[]): string => {
       const r = spawnSync(
