@@ -41,10 +41,12 @@ import { relayHref } from "./routes.ts";
 import { SendPanel } from "./send-panel.ts";
 import { type SentAnswer, SentAnswers } from "./sent-answers.ts";
 import { stable } from "./stable.ts";
-import { answerable, orderedOptions } from "./structured-answer.ts";
+import { answerable, IN_WORDS, orderedOptions } from "./structured-answer.ts";
 import { deviceNow } from "./wall-time.ts";
 import { hostText } from "./work-detail.ts";
 
+const NOTE_LABEL = "Note (optional, public)";
+const WORDS_LABEL = "Your answer (public)";
 const PENDING =
   "Waiting for Jig to report what happened next. This shows only that GitHub has the answer.";
 const UNCOVERED_QUESTIONS =
@@ -250,6 +252,7 @@ export class InboxView {
   readonly #receipt = h("div", "inbox-receipt");
   #optionId: string | undefined;
   #note = h("input");
+  #noteLabel = h("span");
   #cardKey = "";
 
   /** `answers` outlive this page of the Inbox where the caller keeps them. */
@@ -666,6 +669,7 @@ export class InboxView {
     this.#note.type = "text";
     this.#note.maxLength = 500;
     this.#note.addEventListener("input", () => this.#offer());
+    this.#noteLabel = h("span", "", NOTE_LABEL);
     const { steps } = decision.framing;
     return h(
       "div",
@@ -678,9 +682,45 @@ export class InboxView {
         "",
         h("legend", "", "Your answer"),
         ...choices,
-        h("label", "facet-field", "Note (optional, public)", this.#note),
+        this.#wordsField(),
+        h("label", "facet-field", this.#noteLabel, this.#note),
       ),
     );
+  }
+
+  /** The choice to answer in one's own words, which the text field then holds. */
+  #wordsField(): HTMLElement {
+    const input = h("input");
+    input.type = "radio";
+    input.name = "relay-answer";
+    input.value = IN_WORDS;
+    input.addEventListener("change", () => {
+      this.#optionId = IN_WORDS;
+      this.#offer();
+    });
+    return h(
+      "label",
+      "answer-option",
+      input,
+      h(
+        "span",
+        "",
+        h("span", "", h("strong", "", "In your own words")),
+        h(
+          "small",
+          "",
+          "The agent reads what you write. It answers this version of the question only.",
+        ),
+      ),
+    );
+  }
+
+  /** Why the panel cannot prepare the answer yet. */
+  #pickFault(): string | undefined {
+    if (!this.#optionId) return "Choose an option to continue.";
+    return this.#optionId === IN_WORDS && !this.#note.value.trim()
+      ? "Write your answer to continue."
+      : undefined;
   }
 
   /** Any edit, reframing, lock or lost connection reaches the panel as a new key. */
@@ -698,12 +738,14 @@ export class InboxView {
     if (form) form.disabled = settled;
     const { view, scopeEpoch } = this.#state;
     const listed = view?.inbox.has(item.inboxId);
+    this.#noteLabel.textContent =
+      this.#optionId === IN_WORDS ? WORDS_LABEL : NOTE_LABEL;
     const pick = { optionId: this.#optionId ?? "", note: this.#note.value };
     this.#send.update({
       subject,
       key: JSON.stringify([this.#cardKey, pick, scopeEpoch]),
       repo: answerRepo(read.decision) ?? item.repoId,
-      fault: this.#optionId ? undefined : "Choose an option to continue.",
+      fault: this.#pickFault(),
       action: "Preview answer",
       prepare: (signal) => this.#writes.prepareAnswer(item, pick, signal),
       pending: listed
