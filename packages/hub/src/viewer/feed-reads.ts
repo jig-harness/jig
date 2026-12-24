@@ -9,7 +9,11 @@ import type {
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
-import { createRecoveredFeed } from "../adapters/viewer/recovered-feed.ts";
+import {
+  createRecoveredFeed,
+  MAX_ROWS,
+} from "../adapters/viewer/recovered-feed.ts";
+import { warmFeed } from "../adapters/viewer/feed-warm-up.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import { readsFleet } from "../core/viewer/access.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
@@ -43,7 +47,7 @@ export interface FeedReadOptions {
   readonly repoIcons?: Pick<RepoIconStore, "iconsFor" | "onChange"> | undefined;
   /** Read one first page for nobody as soon as the feed is made, so the first
    * viewer after a start finds the statements prepared and the code compiled. */
-  readonly warmUp?: boolean;
+  readonly warmUp?: boolean | undefined;
 }
 
 /** Collect a burst of review pages into one change batch per open poll. */
@@ -88,7 +92,20 @@ export function feedReads({
   const ended = new AbortController();
   const warming = new AbortController();
   const warmed = warmUp
-    ? feed.warm(AbortSignal.any([warming.signal, ended.signal])).then(
+    ? warmFeed(
+        {
+          storage: hub,
+          repositories,
+          pickupLabels: pickupLabels ?? [],
+          recoveryEpoch: hub.fence.recoveryEpoch,
+          maxRows: MAX_ROWS,
+          moment: (access, query) => {
+            feed.health(access, query);
+            return now();
+          },
+        },
+        AbortSignal.any([warming.signal, ended.signal]),
+      ).then(
         () => true,
         () => false,
       )

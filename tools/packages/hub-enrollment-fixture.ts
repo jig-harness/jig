@@ -406,7 +406,7 @@ export async function openHub(
       pickupLabels: config.pickupLabels,
       sourceHealth: options.sourceHealth?.(hub),
       ...(options.repoIcons ? { repoIcons: options.repoIcons } : {}),
-      ...(options.warmUp ? { warmUp: true } : {}),
+      warmUp: options.warmUp,
     });
     const viewReads = {
       ...workReadHandlers(views),
