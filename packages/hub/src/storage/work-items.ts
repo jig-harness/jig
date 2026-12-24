@@ -10,7 +10,8 @@ import {
 } from "../core/eligibility/index.ts";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
-import { roundState, type RoundView } from "./drive-rounds.ts";
+import { type RoundView, roundView } from "./drive-rounds.ts";
+import type { RepairServing } from "./host-load.ts";
 import { linkedWork } from "./linked-work.ts";
 import {
   type PublicationLinks,
@@ -265,6 +266,7 @@ export function workItemOperations(
   db: Queries,
   now: () => number,
   readRows: WorkReadRows = (query) => db.all(query),
+  served?: RepairServing,
 ) {
   const { sourceItem } = sourceItemOperations(db);
 
@@ -451,20 +453,6 @@ export function workItemOperations(
     };
   }
 
-  const repairOf = (
-    repair: NonNullable<ReturnType<typeof roundState>>,
-  ): NonNullable<WorkItem["repair"]> => ({
-    rounds: repair.rounds,
-    decision: repair.decision,
-    ...(repair.reviewExpiresAtMs === undefined
-      ? {}
-      : { reviewExpiresAtMs: repair.reviewExpiresAtMs }),
-    ...(repair.reviewPermissionSkipped
-      ? { reviewPermissionSkipped: true }
-      : {}),
-    ...(repair.newest ? { newest: repair.newest } : {}),
-  });
-
   /** Active Hub-written refusal hold for this work, including legacy `{}` rows. */
   function refusalHoldField(
     workId: string,
@@ -547,12 +535,12 @@ export function workItemOperations(
     const running = newest?.attempt.terminal === null;
     const judgment = pullJudgment(db, item, nowMs);
     const published = managed?.has(workId) ?? has("published");
-    const repair = roundState(
+    const repair = roundView(
       db,
       workId,
       nowMs,
-      undefined,
-      sharedOpenings?.rounds,
+      { openings: sharedOpenings?.rounds, served },
+      newest,
     );
     return {
       workId,
@@ -570,7 +558,7 @@ export function workItemOperations(
         managed,
         sharedOpenings,
       ),
-      ...(repair ? { repair: repairOf(repair) } : {}),
+      ...(repair ? { repair } : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
       ...(has("offered") || ordered

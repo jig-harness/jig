@@ -4283,6 +4283,10 @@ make, use the entry's term instead.
   records the cause, how long the hold has been active and when to probe
   again. A due hold with an unknown result stays active until a validated
   probe closes it.
+- <a id="repair-place"></a>**Repair place** — one of the three slots that
+  taken-over pull requests share across the hub's repositories. While all
+  three are held, the hub pauses automatic takeovers of listed authors' pull
+  requests ([Hub README](packages/hub/README.md#take-over-what-listed-authors-open)).
 - <a id="degraded-source"></a>**Degraded source** — a source named in
   `health.degradedSources[]`: a repository or tracker with a read that the
   Hub still owes itself, that it cannot read now, or that it never listed to

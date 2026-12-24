@@ -230,6 +230,11 @@ function lastRead(db: Queries, item: SourceItemView, nowMs: number) {
   return { event, isCurrent };
 }
 
+/** When the latest governed read of a pull happened, current or not. */
+export function lastReadAtMs(db: Queries, item: SourceItemView): number {
+  return latestEvent(db, item.partition, FAMILY, item.item)?.occurredAtMs ?? 0;
+}
+
 /** What that read found about checks and reviewers. Work that already runs may
  * rest on one that is no longer fresh. */
 export function readinessFacts(
