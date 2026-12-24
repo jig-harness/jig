@@ -10,6 +10,7 @@ import type { Clock } from "../../clock.ts";
 import { isoFromMs } from "../../time.ts";
 import type { ClaimResult } from "../../../../packages/harness/src/shared/pickup/claim.ts";
 import {
+  type ClaimOutcome,
   claimMarkerBody,
   claimOutcomeBody,
   readClaimMarker,
@@ -42,7 +43,7 @@ const comment = (id: string, body: string, at = START): CommentFact => ({
 });
 
 /** The other attempt's marker and the outcome it records, both of `at`. */
-function otherAttempt(outcome: "released" | "unresolved", at = START) {
+function otherAttempt(outcome: ClaimOutcome, at = START) {
   const facts = { attempt: "other", at: isoFromMs(at) };
   return {
     marker: comment("x", claimMarkerBody({ ...facts, ...FACTS }), at),
@@ -230,4 +231,43 @@ it("never reclaims when its own writes outlasted its marker", async () => {
     { writeMs: CLAIM_LAPSE_MS + 1_000 },
   );
   expect(out).toMatchObject(UNRESOLVED);
+});
+
+/** One claim whose writes took `writeMs`; a later claim's comments then list after its own marker. */
+const outlastedBy = (later: CommentFact[], writeMs = CLAIM_LAPSE_MS + 60_000) =>
+  claimAgainst(
+    ({ read, posted }) => (read === 1 ? [...posted] : [...posted, ...later]),
+    { writeMs },
+  );
+const TAKEN_AT = START + CLAIM_LAPSE_MS + 30_000;
+
+it("stands down when its writes outlasted its marker and a later claim holds the item", async () => {
+  const { marker } = otherAttempt("released", TAKEN_AT);
+  const { out } = await outlastedBy([marker]);
+  expect(out).toMatchObject(UNRESOLVED);
+});
+
+it("stands down as held when that later claim recorded that it claimed the item", async () => {
+  const { marker, recorded } = otherAttempt("claimed", TAKEN_AT);
+  const { out } = await outlastedBy([marker, recorded]);
+  expect(out).toMatchObject({ outcome: "stood_down", recovery: "held" });
+});
+
+it("still claims when its writes outlasted its marker and no later marker holds", async () => {
+  const { marker, recorded } = otherAttempt("released", TAKEN_AT);
+  for (const later of [[], [marker, recorded]]) {
+    const { out } = await outlastedBy(later);
+    expect(out).toMatchObject({
+      outcome: "claimed",
+      marker: { posted: true, confirmed: true },
+    });
+    expect(out.recovery).toBeUndefined();
+  }
+});
+
+it("still claims over a later marker while its own marker holds", async () => {
+  const { marker } = otherAttempt("released", START + 30_000);
+  const { out } = await outlastedBy([marker], 60_000);
+  expect(out).toMatchObject({ outcome: "claimed" });
+  expect(out.recovery).toBeUndefined();
 });

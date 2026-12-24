@@ -62,6 +62,14 @@
  * the item, whose writes nobody can tell from this one's, so no recovery
  * reclaims past it, nor so close to it that its `claimed` record could still
  * be on its way then.
+ *
+ * A claim's own writes can outlast its marker too, when its host was
+ * suspended meanwhile. A person may have reset the item and a new claim taken
+ * it by then, so once the marker has lapsed, a marker listed after it that
+ * still holds starts the same recovery, which can end only `held` or
+ * `unresolved`. With no such marker the claim still records `claimed`, so the
+ * item it started keeps its worker.
+ *
  * An attempt's first recorded outcome is the one that counts.
  *
  * "Earliest" is the tracker's own order of an item's comments
@@ -159,9 +167,9 @@ export type MarkerReport =
     };
 
 /**
- * How a claim that met an earlier marker, or lost its own, after its write
+ * How a claim that met another's marker, or lost its own, after its write
  * settled who owns the item: `reclaimed`, this attempt (it is claimed);
- * `held`, an earlier attempt that recorded `claimed`; `unresolved`, nobody
+ * `held`, another attempt that recorded `claimed`; `unresolved`, nobody
  * the evidence names, left for a person.
  */
 export type Recovery = "reclaimed" | "held" | "unresolved";
@@ -224,6 +232,15 @@ function earlier(v: View, attempt: string): Marker[] | "missing" {
   return v.markers
     .slice(0, at)
     .filter((m) => m.createdAt >= since && !released(v, m.attempt));
+}
+
+/**
+ * The markers listed after `attempt`'s own that still hold. Whether one has
+ * lapsed in turn is not asked: its attempt may have recorded `claimed` first.
+ */
+function laterHolding(v: View, attempt: string): Marker[] {
+  const at = v.markers.findIndex((m) => m.attempt === attempt);
+  return v.markers.slice(at + 1).filter((m) => !released(v, m.attempt));
 }
 
 /**
@@ -384,7 +401,13 @@ export async function claimWithMarker(
       marker: { posted: true, confirmed: false, reason: reasonOf(error) },
     };
   }
-  const now = earlier(after, attempt);
+  let now = earlier(after, attempt);
+  // Past its lapse this attempt's marker no longer refused a new claim. A
+  // release the first listing showed counts, though this one may lag.
+  if (now !== "missing" && now.length === 0 && clock.now() >= lapsesAt)
+    now = laterHolding(after, attempt).filter(
+      (m) => !released(first, m.attempt),
+    );
   if (now !== "missing" && now.length === 0) {
     await record("claimed");
     return { ...result, marker: { posted: true, confirmed: true } };
@@ -392,7 +415,7 @@ export async function claimWithMarker(
   // The read before the write listed this attempt's own marker, or it refused.
   const ownAt = (first.markers.find((m) => m.attempt === attempt) as Marker)
     .createdAt;
-  // The earlier markers `after` lists, or, with its own gone, those that may precede it.
+  // The markers in question that `after` lists or, with its own gone, those that may precede it.
   return recover(
     (now === "missing" ? postedBefore(after, attempt, ownAt) : now).map(
       (m) => m.attempt,
@@ -401,7 +424,7 @@ export async function claimWithMarker(
 
   /**
    * Settle who owns the item this attempt has written, from the outcome
-   * records of the earlier attempts it saw (`open`); never by writing the
+   * records of the other attempts it saw (`open`); never by writing the
    * item. The two listings already read (`first`, then `after`) count as
    * observations: the first of them that triggered recovery is evaluated
    * before another listing is requested.
@@ -427,7 +450,7 @@ export async function claimWithMarker(
       last = { markers: listing.markers, outcomes: new Map(outcomes) };
       const settled = settle(last, attempt, ownAt, open);
       if (settled === "held") {
-        const reason = `another claim's marker on ${key} is earlier and that claim holds it; this one stands down`;
+        const reason = `another claim whose marker is on ${key} recorded that it holds the item; this one stands down`;
         await withdraw(reason, last);
         return { outcome: "stood_down", issue: key, reason, recovery: "held" };
       }

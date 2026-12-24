@@ -298,7 +298,10 @@ attempt's outcome. A recorded release (or an unresolved stand-down) means
 that attempt holds nothing, so the claim keeps the item while its own marker
 still shows; a recorded claim means the other attempt is the worker, so this
 one stands down; no outcome, or its own marker gone, means nobody can tell,
-so it stands down as unresolved and leaves the item for a person. Every
+so it stands down as unresolved and leaves the item for a person. A claim
+whose own writes took longer than those 10 minutes, on a host suspended
+meanwhile for example, stands down in the same way when a later claim's
+marker is on the item and that claim has not recorded a release. Every
 claim leaves its outcome comment on the item, and each refused claim a
 release comment, for whoever reads the item later. The settings are in the
 [configuration](../../CONFIGURATION.md#do_item).
