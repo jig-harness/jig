@@ -58,6 +58,7 @@
 /factory/llms.txt
 /factory/scaffolding/
 /factory/unattended/
+/factory/why/
 /factory/unattended/#tick-cap
 /factory/unattended/#unattended
 /factory/unattended/#unattended-accounts-and-their-usage-limits

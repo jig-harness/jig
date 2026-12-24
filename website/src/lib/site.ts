@@ -65,6 +65,7 @@ export const NAV: readonly NavEntry[] = [
     href: "/factory/",
     pages: [
       { label: "Overview", href: "/factory/" },
+      { label: "Why Jig", href: "/factory/why/" },
       { label: "The line", href: "/factory/line/" },
       { label: "With a hub", href: "/factory/unattended/" },
       { label: "Architecture", href: "/factory/architecture/" },

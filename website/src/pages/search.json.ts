@@ -115,6 +115,11 @@ const PAGES: [string, string, string][] = [
     "model choice routing level tier simple standard complex effort claude codex sonnet opus account usage limit cost price spend cap rounds compare performance learning mistake rule check reflection withdraw",
   ],
   [
+    "Why Jig: agents write faster than people can review",
+    "/factory/why/",
+    "why review backlog pull requests pile accountable limits not solve when to wait support contract single sign-on start small audit",
+  ],
+  [
     "The line",
     "/factory/line/",
     "line execution work item pull request loop pick up build open drive repair merge follow up stations rails",

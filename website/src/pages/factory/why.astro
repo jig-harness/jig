@@ -1,0 +1,175 @@
+---
+// Why Jig: an essay for a lead whose team has more open pull requests than
+// it can read. One figure carries the argument; its numbers are assumptions
+// (lib/why.ts). Sources: FACTORY.md's opening, "What stays with a person"
+// and "With a hub"; plugin/skills/audit/README.md; adoption/brownfield.md
+// "The ladder"; GOVERNANCE.md; ROADMAP.md item 63.
+import Pile from "../../components/factory/Pile.astro";
+import HubNote from "../../components/HubNote.astro";
+import Walk from "../../components/Walk.astro";
+import Relay from "../../layouts/Relay.astro";
+import { CROWDS } from "../../lib/why.ts";
+import "../../styles/board.css";
+---
+
+<Relay title="Why Jig" description="Coding agents write changes faster than people can review them. What Jig does before a person reads a change, what stays with people, and when to wait.">
+  <section class="wrap band top" id="the-pile">
+    <div class="opening">
+      <h1 class="display">Agents write faster than people <em>can review.</em></h1>
+      <p class="lede">
+        A team that uses coding agents can soon have open pull requests that nobody has read. Another agent makes that list
+        longer. Jig lets agents find and repair mistakes before they ask a person to read the change.
+      </p>
+    </div>
+    <Walk id="pile" label="Changes that wait for a person, by how many agents work at the same time" steps={CROWDS} choice="Agents at work" beside><Pile /></Walk>
+    <p class="assumed">
+      The drawing shows a relation, and nothing in it was measured. It assumes that a person's reading time stays the
+      same, and that a change nobody checked comes back for repair more often.
+    </p>
+  </section>
+
+  <section class="wrap band essay">
+    <div class="part" id="why-not-the-agent">
+      <h2 class="display">Why the agent or the build pipeline does not solve it</h2>
+      <div>
+        <p>
+          An agent starts each session without knowing what your team agreed last month. If a rule exists only in a
+          colleague's head, the agent breaks it and the colleague finds out in the review. An agent that reviews its
+          own work also starts from the assumptions it wrote the code with.
+        </p>
+        <p>
+          Your build pipeline runs the tests you have. It cannot say whether the change does what the issue asked, or
+          repeats something your team decided against. A person has to notice that, write the comment and read the
+          change again after the repair.
+        </p>
+        <p>
+          With Jig, the agent works from the rules your team has written into its instruction files. All but very small
+          changes are reviewed before the pull request opens, and your team can have another agent review the pull
+          request as well. What a reviewing agent finds is repaired, answered with a reason or left for a person. The
+          checks your team requires must pass on the final version. After a limited number of rounds the agents stop and
+          ask a person.
+        </p>
+        <a class="go" href="/factory/line/">Follow one change through these steps</a>
+      </div>
+    </div>
+
+    <div class="part" id="accountable">
+      <h2 class="display">What people stay accountable for</h2>
+      <div>
+        <p>
+          People decide what to build, and they mark the issues that need a person first. They answer the questions an
+          agent stops on, and they should decide what goes to production. A person merges by default. If a merged change breaks
+          something, your team answers for it, also when every check passed and the reviewing agent had no comment.
+        </p>
+        <p>
+          An agent may propose a new rule after a mistake. A person approves it before it can stop other changes.
+        </p>
+      </div>
+    </div>
+
+    <div class="part" id="limits">
+      <h2 class="display">What Jig does not solve</h2>
+      <div>
+        <p>
+          A reviewing agent misses mistakes, and sometimes objects to code that is fine. The checks find only what your
+          tests and rules cover, so a repository with few tests gets less from Jig until it has more. The review rounds
+          also use your account with the model provider.
+        </p>
+        <p>
+          Jig gives your reviewers no extra hours. If they cannot keep up with changes that are already checked, start
+          fewer agents.
+        </p>
+      </div>
+    </div>
+
+    <div class="part" id="when-to-wait">
+      <h2 class="display">When to wait</h2>
+      <div>
+        <p>
+          If your reviewers keep up with the pull requests you have, you can leave this problem alone. Wait as well if
+          you need a server that hands out the work to agents, which Jig calls a hub.
+        </p>
+        <HubNote />
+        <p>
+          Company single sign-on for the hub is planned. Jig is open source with one maintainer. It offers no support
+          contract, so a team that needs a support contract should not depend on it.
+        </p>
+      </div>
+    </div>
+
+    <div class="part" id="start-small">
+      <h2 class="display">Start with an audit and one practice</h2>
+      <div>
+        <p>
+          The audit compares your repository with the practices Jig recommends. It writes a report and changes none of your
+          code. Correct the outdated instructions it finds first, because every agent session reads them.
+        </p>
+        <p>
+          Then adopt one practice. If the report gives no other order, begin with the checks that every change must
+          pass. Work with that for a while before you add the next one.
+        </p>
+        <p class="links">
+          <a class="go" href="/adopt/">Install Jig and run the audit</a>
+          <a class="go" href="/adopt/existing/">Read how to adopt Jig in an existing repository</a>
+        </p>
+      </div>
+    </div>
+  </section>
+</Relay>
+
+<style>
+  .top {
+    padding-top: 0;
+  }
+  .assumed {
+    max-width: 92ch;
+    margin: 18px 0 0;
+    color: var(--muted);
+    font-size: 15px;
+    text-wrap: pretty;
+  }
+  .essay {
+    display: grid;
+    gap: clamp(44px, 4.6vw, 68px);
+  }
+  .part {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: 14px 7%;
+    align-items: start;
+  }
+  .part h2 {
+    max-width: 17ch;
+    font-size: clamp(26px, 2.5vw, 36px);
+    line-height: 1.16;
+  }
+  .part p {
+    max-width: 64ch;
+    margin: 0;
+    text-wrap: pretty;
+  }
+  .part p + p,
+  .part :global(.hub-note),
+  .part :global(.hub-note + p) {
+    margin-top: 16px;
+  }
+  .part .go {
+    margin-top: 10px;
+  }
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 30px;
+  }
+  .links .go {
+    margin-top: 0;
+  }
+  @media (width <= 860px) {
+    .part {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .part h2 {
+      max-width: 24ch;
+    }
+  }
+</style>
