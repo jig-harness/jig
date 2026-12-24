@@ -2,17 +2,15 @@
 // reading leaves that figure unknown. A hidden or purged attempt withholds
 // the machine's totals because the reader cannot see the whole day's work.
 import type { HostMetrics24h } from "@jig/protocol/contract";
-import { sql } from "drizzle-orm/sql";
+import { sql, type SQL } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "../connection.ts";
 import { canonicalJson, hostPartition, parseStoredJson } from "../records.ts";
 import {
-  type Boundary,
   boundaryReader,
   maySee,
   type MeasurementReader,
   type Sight,
   sightOf,
-  union,
 } from "./boundary.ts";
 import { purgedSince } from "./erased.ts";
 import {
@@ -21,7 +19,6 @@ import {
   fields,
   newestSql,
   readEvidence,
-  storedBoundary,
 } from "./model.ts";
 import { DAY_MS } from "./periods.ts";
 import { type TokenLine, tokenLines } from "./run-parts.ts";
@@ -229,23 +226,16 @@ export function readHostMetrics(
 
 export type EndedOutcome = "completed" | "failed" | "aborted";
 
-/** The repositories that the inputs of a work order's offers belong to now, as
- * `workBoundary` reads them (or qualified by their forge partitions), or
- * unknown. */
-function inputBoundary(stored: string | null): Boundary {
-  const names = stored === null ? [] : parseStoredJson(stored);
-  return Array.isArray(names) &&
-    names.every((name) => typeof name === "string" && name !== "")
-    ? union([names as string[]])
-    : [];
-}
-
 /** Which items the attempts of one outcome that ended on a host in the last
  * 24 hours belong to, with how many attempts each, as the day's counts read
  * them. Only attempts the reader may see are named. Whether any other attempt
  * of the window stays unnamed says `partial`; no count of those is given.
  * While a purge stands in the window the day's figures are withheld, and so
- * is every item behind them. */
+ * is every item behind them.
+ *
+ * The day is answered as one row: the visible items as a JSON object, and
+ * whether anything at all stayed unnamed. Reading one row per item made a
+ * filtered `work.list` read more rows than the unfiltered list. */
 function endedWorkOf(
   tx: Queries,
   hostId: string,
@@ -255,16 +245,33 @@ function endedWorkOf(
 ) {
   if (purgedSince(tx, nowMs - DAY_MS))
     return { attempts: new Map<string, number>(), partial: true };
+  // A boundary shows only when it is a non-empty list of names, all of which
+  // the reader may see, as `sight.of` judges it. The stored boundary, when
+  // there is one, replaces the repositories of the offers; the offers with
+  // their forge partitions are always judged as well.
+  const visible = (column: SQL) => sql`(
+    ${column} IS NOT NULL
+    AND json_valid(${column})
+    AND json_type(${column})='array'
+    AND json_array_length(${column})>0
+    AND NOT EXISTS (
+      SELECT 1 FROM json_each(${column}) AS b
+      WHERE b.type<>'text' OR b.value=''
+        OR CASE WHEN substr(b.value,1,5)='repo:'
+            THEN b.value NOT IN (
+              SELECT value FROM json_each(${JSON.stringify(sight.visible.partitions)}))
+            ELSE b.value NOT IN (
+              SELECT value FROM json_each(${JSON.stringify(sight.visible.names)}))
+          END
+    )
+  )`;
+  const sourceVisible = visible(
+    sql`CASE WHEN e.boundary IS NOT NULL THEN e.boundary ELSE f.inputs END`,
+  );
+  const qualifiedVisible = visible(sql`f.qualified`);
   // `finished` and both of `maySee`'s input boundaries in one read, a row per
   // work order and recorded boundary. An input without a repository reads as ''.
-  const ended = tx.all<{
-    work_id: string | null;
-    boundary: string | null;
-    attempts: bigint;
-    disputed: bigint;
-    inputs: string | null;
-    qualified: string | null;
-  }>(
+  const [summary] = tx.all<{ items: string | null; partial: bigint | number }>(
     sql`WITH ended AS (SELECT o.work_id,o.boundary,
         SUM(json_type(o.details,'$.disputedBy') IS NULL) AS attempts,
         SUM(json_type(o.details,'$.disputedBy') IS NOT NULL) AS disputed
@@ -289,31 +296,26 @@ function endedWorkOf(
       FROM inputs AS n),
     offered AS (SELECT work_id,json_group_array(DISTINCT coalesce(repo,'')) AS inputs,
         json_group_array(DISTINCT coalesce(qualified,'')) AS qualified
-      FROM repos GROUP BY work_id)
-    SELECT e.work_id,e.boundary,e.attempts,e.disputed,f.inputs,f.qualified
-    FROM ended AS e LEFT JOIN offered AS f ON f.work_id=e.work_id`,
+      FROM repos GROUP BY work_id),
+    shown AS (SELECT e.work_id,SUM(e.attempts) AS attempts
+      FROM ended AS e LEFT JOIN offered AS f ON f.work_id=e.work_id
+      WHERE e.work_id IS NOT NULL AND e.attempts>0
+        AND ${sourceVisible} AND ${qualifiedVisible}
+      GROUP BY e.work_id)
+    SELECT
+      (SELECT json_group_object(work_id,attempts) FROM shown) AS items,
+      EXISTS (
+        SELECT 1 FROM ended AS e LEFT JOIN offered AS f ON f.work_id=e.work_id
+        WHERE e.work_id IS NULL OR e.disputed>0
+          OR (e.attempts>0 AND NOT (${sourceVisible} AND ${qualifiedVisible}))
+      ) AS partial`,
   );
-  let partial = false;
+  const parsed = summary?.items ? parseStoredJson(summary.items) : undefined;
   const attempts = new Map<string, number>();
-  for (const { work_id: workId, disputed, ...row } of ended) {
-    if (disputed > 0n) partial = true;
-    if (row.attempts === 0n) continue;
-    const inputs = inputBoundary(row.inputs);
-    if (
-      workId === null ||
-      sight.of(storedBoundary(row.boundary) ?? inputs) !== "visible" ||
-      sight.of(inputBoundary(row.qualified)) !== "visible"
-    ) {
-      partial = true;
-      continue;
-    }
-    attempts.set(
-      workId,
-      (attempts.get(workId) ?? 0) +
-        storedInteger(row.attempts, "observation count"),
-    );
-  }
-  return { attempts, partial };
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+    for (const [workId, count] of Object.entries(parsed))
+      attempts.set(workId, storedInteger(count, "observation count"));
+  return { attempts, partial: Boolean(summary?.partial) };
 }
 
 export function readEndedWork(

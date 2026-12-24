@@ -81,9 +81,22 @@ test("a figure's items are those a reader may see, and the count leaves nothing 
   expect(refused.payload).toMatchObject({ code: "outside-scope" });
 }, 60_000);
 
-/** The rows each statement answered with, while it is in use. */
+const bytesOf = (rows: readonly unknown[]) =>
+  rows.reduce<number>(
+    (sum, row) =>
+      sum +
+      Buffer.byteLength(
+        JSON.stringify(row, (_key, value) =>
+          typeof value === "bigint" ? value.toString() : value,
+        ),
+      ),
+    0,
+  );
+
+/** The rows, statements and returned row bytes of each statement, while it is
+ * in use. */
 function countRows() {
-  const counted = { rows: 0, runs: 0 };
+  const counted = { rows: 0, runs: 0, bytes: 0 };
   const prepare = Database.prototype.prepare;
   const spy = spyOn(Database.prototype, "prepare").mockImplementation(function (
     this: Database,
@@ -92,9 +105,10 @@ function countRows() {
     const statement = prepare.apply(this, args);
     const wrap = (run: (...values: never[]) => unknown[]) =>
       ((...values: never[]) => {
-        const rows = run.apply(statement, values);
+        const rows = run.apply(statement, values) as unknown[];
         counted.runs++;
         counted.rows += rows.length;
+        counted.bytes += bytesOf(rows);
         return rows;
       }) as never;
     statement.all = wrap(statement.all);
@@ -102,12 +116,12 @@ function countRows() {
     return statement;
   } as typeof prepare);
   return Object.assign(counted, {
-    reset: () => Object.assign(counted, { rows: 0, runs: 0 }),
+    reset: () => Object.assign(counted, { rows: 0, runs: 0, bytes: 0 }),
     [Symbol.dispose]: () => spy.mockRestore(),
   });
 }
 
-test("at 12,000 attempts of a day a figure's page reads about what the whole list reads", async () => {
+test("at 12,000 ended attempts of a day a figure's page reads no more rows or bytes than the whole list", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   seedWorkList(hub);
@@ -122,7 +136,7 @@ test("at 12,000 attempts of a day a figure's page reads about what the whole lis
     return {
       rows: counted.rows,
       runs: counted.runs,
-      bytes: Buffer.byteLength(JSON.stringify(reply)),
+      bytes: counted.bytes,
       page: reply.payload as unknown as Page,
     };
   };
@@ -152,7 +166,11 @@ test("at 12,000 attempts of a day a figure's page reads about what the whole lis
     scratch.clock.now(),
   );
   expect(day).toMatchObject({ ok: true, partial: false });
-  const dayRows = { rows: counted.rows, runs: counted.runs };
+  const dayRows = {
+    rows: counted.rows,
+    runs: counted.runs,
+    bytes: counted.bytes,
+  };
   expect(figure.page.endedAttempts).toEqual({ attempts: 8_000, items: 4_000 });
   expect(figure.page.items).toHaveLength(50);
   console.log(
@@ -162,12 +180,10 @@ test("at 12,000 attempts of a day a figure's page reads about what the whole lis
       day: dayRows,
     }),
   );
-  // The day, within the page, adds a row per item of the figure and a few
-  // statements.
+  // The filtered page reads and returns no more than the unfiltered one.
+  expect(figure.rows).toBeLessThanOrEqual(whole.rows);
+  expect(figure.bytes).toBeLessThanOrEqual(whole.bytes);
+  // The day, within the page, adds a few statements and one row of items.
   expect(figure.runs).toBeLessThanOrEqual(whole.runs + 5);
-  // A row for each of the 4,000 items, and a few of the grant.
-  expect(dayRows.rows).toBeLessThanOrEqual(4_000 + 8);
-  expect(figure.rows).toBeGreaterThan(dayRows.rows);
-  expect(figure.rows).toBeLessThanOrEqual(whole.rows * 1.5);
-  expect(figure.bytes).toBeLessThanOrEqual(whole.bytes * 1.05);
+  expect(dayRows.rows).toBeLessThanOrEqual(8);
 }, 120_000);

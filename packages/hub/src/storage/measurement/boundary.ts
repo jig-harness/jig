@@ -247,6 +247,12 @@ export interface MeasurementReader {
 export interface Sight {
   /** The repositories as `owner/name`, for an answer to say what it covers. */
   readonly covers: readonly string[];
+  /** The names and partitions that a boundary must lie within to be visible,
+   * as `of` judges it. */
+  readonly visible: {
+    readonly names: readonly string[];
+    readonly partitions: readonly string[];
+  };
   /** Whether a fact shows only these, only others, or some of both. */
   of(boundary: Boundary): "visible" | "hidden" | "mixed" | "unknown";
   /** Whether a forge repository partition is bound and visible to this reader. */
@@ -335,6 +341,10 @@ export function sightOf(
   }
   return {
     covers: seen.map(({ repoId }) => repoId),
+    visible: {
+      names: [...names],
+      partitions: [...partitions],
+    },
     of(boundary) {
       if (boundary.length === 0) return "unknown";
       const shown = boundary.filter((name) =>

@@ -591,17 +591,25 @@ export function workItemOperations(
     groups: WorkGroups | undefined,
   ) {
     if (!repositoryIds.length) return { matching: [], revision: 0 };
-    const started = new Map(
-      db
-        .all<{ work_id: string; granted_ms: bigint; open: bigint }>(
-          sql`SELECT work_id,MAX(granted_ms) AS granted_ms,MAX(terminal IS NULL) AS open
-            FROM attempt WHERE p='work' GROUP BY work_id`,
-        )
-        .map((row) => [row.work_id, row]),
-    );
-    const running = [...started.values()]
-      .filter(({ open }) => open === 1n)
-      .flatMap(({ work_id }) => sourceItemOf(work_id) ?? []);
+    // A read by key lists every item it names and its caller orders them, so
+    // the grouped attempt times are not needed to choose or order a page. The
+    // caller reads the few times a page shows from its rows instead.
+    const byRefs = selection?.refs !== undefined;
+    const started = byRefs
+      ? new Map<string, { work_id: string; granted_ms: bigint; open: bigint }>()
+      : new Map(
+          db
+            .all<{ work_id: string; granted_ms: bigint; open: bigint }>(
+              sql`SELECT work_id,MAX(granted_ms) AS granted_ms,MAX(terminal IS NULL) AS open
+                FROM attempt WHERE p='work' GROUP BY work_id`,
+            )
+            .map((row) => [row.work_id, row]),
+        );
+    const running = byRefs
+      ? []
+      : [...started.values()]
+          .filter(({ open }) => open === 1n)
+          .flatMap(({ work_id }) => sourceItemOf(work_id) ?? []);
     const { source, allowed } = candidateWindow(
       running,
       closedSinceMs,
