@@ -199,8 +199,8 @@ function spentSince(
 ) {
   const rows = tx.all<StoredLaunch>(
     sql`SELECT s.body,e.status,e.expires_ms AS expires,
-      COALESCE(json_extract(e.evidence,'$.absenceEvidence.kind')='runtime-fence',0) AS fenced,
-      COALESCE(json_extract(e.evidence,'$.operatorDecision.decision')='absent',0) AS absent
+      CASE WHEN json_extract(e.evidence,'$.absenceEvidence.kind')='runtime-fence' THEN 1 ELSE 0 END AS fenced,
+      CASE WHEN json_extract(e.evidence,'$.operatorDecision.decision')='absent' THEN 1 ELSE 0 END AS absent
       FROM effect AS e LEFT JOIN event_record AS s
         ON s.p=e.p AND s.family=${FAMILY} AND s.entity=e.reservation
       WHERE e.p='work' AND e.effect_kind='launch'
