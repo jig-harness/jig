@@ -823,6 +823,19 @@ Schema 12 indexes host status observations by host and observation time so
 Health can page through a host's history in order. Other observation sources
 stay outside this partial index.
 
+### Changes of a pull request's head
+
+A pull request has hundreds of stored reads and a few heads. Schema 13 keeps
+the reads that name another head than the one before, or that saw the pull
+closed, in `head_change`, so a page of Work rows doesn't read all of them.
+
+The table is derived. Triggers on `observation` keep it, on both engines, when a
+read arrives, also late, and when upkeep or an erasure removes one. No decision
+writes it, and the recovery log leaves it out: replaying the reads makes it
+again, also from entries older than schema 13. The recording of a decision
+counts these rows separately and still refuses a write that it did not record.
+A stored read is immutable, so the triggers need no rule for a rewritten one.
+
 ### A recovery log in a file
 
 The log can be a second SQLite file instead of a PostgreSQL service. No server

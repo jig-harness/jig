@@ -184,8 +184,12 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/recovery-log/postgres-checkpoint.test.ts",
           "tools/packages/recovery-log/hub-start.test.ts",
           "tools/packages/hub-postgres-schema.test.ts",
+          "tools/packages/hub-head-changes.test.ts",
         ],
         requiredCases: {
+          "tools/packages/hub-head-changes.test.ts": [
+            "PostgreSQL keeps the same changes",
+          ],
           "tools/packages/hub-postgres-schema.test.ts": [
             "every SQLite schema step has a PostgreSQL side",
             "a PostgreSQL database holds the same tables, keys and indexes as SQLite at every version",
