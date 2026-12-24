@@ -124,6 +124,6 @@ test("a list of 1,000 open pull requests stays near the statements counted for A
   // Read a hundred items at a time, not one by one.
   const first = await page();
   expect(first).toBeGreaterThan(0);
-  expect(first).toBeLessThan(450);
+  expect(first).toBeLessThan(420);
   expect(await page()).toBeLessThan(10);
 }, 60_000);
