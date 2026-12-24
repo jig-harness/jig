@@ -142,3 +142,60 @@ test("a person is revoked before any record of them, on each engine", async () =
     code: "not-found",
   });
 });
+
+test("signing out everywhere ends the tokens a session made, and another source of groups the provider's sessions, on each engine", async () => {
+  using f = recoveryFixture();
+  using hub = await open(f);
+  const source = {
+    issuer: "https://company.example.test",
+    groupClaim: "groups",
+  };
+  const adopt = (asked?: typeof source) =>
+    hub.adoptGroupGrants([READERS], asked);
+  expect(await adopt(source)).toMatchObject({ ok: true, changed: true });
+  expect(await adopt(source)).toMatchObject({ changed: false });
+  const signIn = (key: string) =>
+    hub.admitSession(session(ONE, key), key.repeat(32), {
+      groupAccess: true,
+      profile,
+    });
+  const token = (tokenId: string, sessionHash?: string) =>
+    hub.admitToken(
+      {
+        tokenId,
+        secretHash: tokenId.repeat(64),
+        principalId: ONE,
+        tokenClass: "human-cli",
+        label: "laptop",
+        repositories: ["sample/widgets"],
+        capabilities: ["work.read"],
+        createdAtMs: 1,
+        renewedUntilMs: Date.UTC(2100, 0),
+        expiresAtMs: Date.UTC(2100, 0),
+        revokedAtMs: null,
+        grantRevision: hub.findViewer(ONE)?.grantRevision ?? 0,
+        ...(sessionHash ? { sessionHash } : {}),
+      },
+      `issue:${tokenId}`,
+    );
+  await signIn("6");
+  await signIn("5");
+  expect(await token("a", "6".repeat(64))).toMatchObject({ ok: true });
+  expect(await token("b", "5".repeat(64))).toMatchObject({ ok: true });
+  expect(await token("c")).toMatchObject({ ok: true });
+  // One session's end leaves every token its record.
+  await hub.endSessions(ONE, "5".repeat(64));
+  expect(hub.findToken("b")?.revokedAtMs).toBeNull();
+  await hub.endSessions(ONE, "6".repeat(64), true);
+  expect(hub.findToken("a")?.revokedAtMs).toBeNumber();
+  expect(hub.findToken("b")?.revokedAtMs).toBeNumber();
+  expect(hub.findToken("c")?.revokedAtMs).toBeNull();
+
+  await signIn("4");
+  // A start without a provider keeps the source, so its return changes nothing.
+  await adopt();
+  await adopt(source);
+  expect(hub.findSession("4".repeat(64))).toBeDefined();
+  await adopt({ ...source, groupClaim: "roles" });
+  expect(hub.findSession("4".repeat(64))).toBeUndefined();
+});

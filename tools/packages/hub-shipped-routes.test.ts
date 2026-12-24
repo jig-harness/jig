@@ -10,6 +10,7 @@ import {
   readSignatures,
 } from "../design/hub-controllers/signatures.ts";
 import { REQUEST_DIRECTIONS } from "../design/hub-controllers/codec.ts";
+import { companySignIn } from "./hub-program-oidc.ts";
 import { provisionAnchor, withProgram } from "./hub-program-install.ts";
 import { sendRequest, type WireRequest } from "./hub-server-wire.ts";
 import {
@@ -31,6 +32,8 @@ const viewer = (route: string) => [`feed ${route}`, `auth ${route}`];
 /** Operations the registry defers that the Hub already serves. Any other
  * deferred operation must stay absent. */
 const AHEAD = new Set([
+  "auth GET /auth/callback",
+  "auth GET /auth/login",
   "auth GET /auth/me",
   "host POST /v1/merge/send",
   ...["wish", "withdraw", "show"].flatMap((name) =>
@@ -192,7 +195,10 @@ test.skipIf(!postgres)(
     await withProgram(async (program) => {
       const { cwd, config, run, serve, enrollment, clock, signIn } = program;
       await using apis = await openSources(config.instanceId);
-      const overrides = { sources: sourcesConfig(cwd, apis.registry) };
+      const overrides = {
+        ...companySignIn(cwd),
+        sources: sourcesConfig(cwd, apis.registry),
+      };
       await using anchor = await provisionAnchor(postgres ?? "");
       writeFileSync(config.recoveryUrlFile, anchor.writer);
       writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);

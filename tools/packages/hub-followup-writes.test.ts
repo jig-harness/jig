@@ -106,6 +106,10 @@ test.each(["failed", "person", "stopped"] as const)(
       written,
     });
     expect((await on.row()).followupWrites).toEqual(WRITES);
+    // A follow-up's words stay with its writes: it keeps no round's reason.
+    expect(
+      await on.row({ ...OPTED_IN, "x-jig-attempt-decline": "1" }),
+    ).not.toHaveProperty("attemptDecline");
     for (const row of [await on.row({}), await on.row(OPTED_IN, "bob")]) {
       expect(row).not.toHaveProperty("followupWrites");
       expect(JSON.stringify(row)).not.toContain(FILED);

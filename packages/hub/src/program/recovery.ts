@@ -229,7 +229,7 @@ export async function rehearseRestore(
   });
   // Another start opened the log meanwhile: the database is not at fault.
   if (!result.ok && result.code === "stale-fence") throw Refusal.busy(result);
-  verified(result);
+  return verified(result);
 }
 
 export const failures =
@@ -259,7 +259,7 @@ export async function connectRehearsal(
   const { log } = connection;
   await using coordinator = connection.openCoordinator();
   try {
-    await rehearseRestore(
+    return await rehearseRestore(
       { log, coordinator, onFailure: failures(logger) },
       storage,
     );

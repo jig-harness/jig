@@ -24,6 +24,7 @@ import {
   authenticateViewer,
   checkedInstance,
   checkEpoch,
+  signInCookies,
 } from "./auth.ts";
 import { type RequestScope, withinRequestDeadline } from "./deadline.ts";
 import { reportDefect } from "./defect.ts";
@@ -63,6 +64,7 @@ import {
   bodyLimit,
   browserWrite,
   isChallengeRoute,
+  isSignInRoute,
   type ListenerRoute,
   parseToolCall,
   routesAt,
@@ -148,6 +150,7 @@ async function authenticate(
     }
     return { kind: "webhook", source };
   }
+  if (isSignInRoute(listener, target.path)) return { kind: "anonymous" };
   return await authenticateViewer(
     context,
     listener,
@@ -444,7 +447,9 @@ function routeRequest(
   const { method, path, query } = target;
   const candidates = routesAt(listener, path, method);
   const challenge = listener === "host" && isChallengeRoute(path);
-  if (query && (listener !== "host" || challenge || query === "?")) {
+  const readsQuery =
+    (listener === "host" && !challenge) || isSignInRoute(listener, path);
+  if (query && (!readsQuery || query === "?")) {
     throw new RequestRefusal("invalid-request");
   }
   const proof = readProof(listener, challenge, headers);
@@ -530,6 +535,9 @@ async function authenticateRequest(
     mergeFindings: headers.get("x-jig-merge-blockers") === "2",
     shownOccurrence: headers.get("x-jig-shown-occurrence") === "1",
     ...deliveryHint(listener, headers, target.path),
+    ...(isSignInRoute(listener, target.path)
+      ? { cookies: signInCookies(headers) }
+      : {}),
     message: undefined,
     rawBody,
   };

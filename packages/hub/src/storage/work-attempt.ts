@@ -23,6 +23,7 @@ import {
   type PublicationWithApproval,
   publicationOf,
 } from "./publication.ts";
+import { proposalRecord } from "./publication-record.ts";
 import { ASKED, openQuestion, type StoredQuestion } from "./questions.ts";
 import { parseStoredJson } from "./records.ts";
 import { RELEASED_BEFORE_START } from "./unstarted.ts";
@@ -44,6 +45,8 @@ export interface WorkAttempt {
   readonly releasedBeforeStart?: true;
   /** The decline the host reported for a failed attempt. */
   readonly attemptDecline?: string | null;
+  /** A repair round failed, and its host said nothing of why. */
+  readonly gaveNoReason?: true;
   /** Safe catalog refusal message from a Hub refusal hold (visible to any repository viewer). */
   readonly publicationRefusal?: string;
   readonly followupSummary?: string;
@@ -71,6 +74,9 @@ export function refusalMessage(code: string | null): string {
 
 const unstartedField = (unstarted: bigint) =>
   unstarted === 1n ? { releasedBeforeStart: true as const } : {};
+
+const noReasonField = (proposal: string | null) =>
+  proposalRecord(proposal)?.gaveNoReason ? { gaveNoReason: true as const } : {};
 
 function writesField(stored: string | null) {
   const lines = parseStoredJson(stored ?? "[]");
@@ -219,6 +225,7 @@ function readNewestAttempt(
       ...(refusal ? { refusal } : {}),
       ...unstartedField(row.unstarted),
       attemptDecline: row.attempt_decline,
+      ...noReasonField(row.proposal),
       ...refusalHold,
       ...(row.followup_summary
         ? { followupSummary: row.followup_summary }

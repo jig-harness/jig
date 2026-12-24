@@ -35,6 +35,8 @@ export interface SourceHealthOptions {
   /** The sources that are not read now. They leave no gap of their own. */
   readonly short: () => readonly ConfiguredSource[];
   readonly nowMs?: () => number;
+  /** Since when GitHub refuses an owner's token, if it does now. */
+  readonly refusedSince?: (ownerId: string) => number | undefined;
 }
 
 export function sourceHealth({
@@ -46,6 +48,7 @@ export function sourceHealth({
   sources,
   short,
   nowMs = () => Temporal.Now.instant().epochMilliseconds,
+  refusedSince,
 }: SourceHealthOptions) {
   const repositories = config.github?.repositories ?? [];
 
@@ -136,7 +139,12 @@ export function sourceHealth({
   function renewals(
     seen: ReadonlySet<string>,
   ): ViewerHealthSummary["tokenRenewals"] {
-    const visible = inspectTokenRenewals(config, nowMs())
+    const visible = inspectTokenRenewals(
+      config,
+      nowMs(),
+      undefined,
+      refusedSince,
+    )
       .filter(({ repositoryIds }) => repositoryIds.some((id) => seen.has(id)))
       .slice(0, MAX_SOURCES)
       .map(({ ownerId, owner, state, checkedAtMs, endsAtMs, reason }) => ({

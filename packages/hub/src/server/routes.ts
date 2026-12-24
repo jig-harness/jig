@@ -145,6 +145,15 @@ function mountRollout(table: ListenerRoutes): void {
     });
 }
 
+/** The only viewer routes served without a session. */
+const SIGN_IN_ROUTES = new Map([
+  ["/auth/login", "auth.login.start"],
+  ["/auth/callback", "auth.login.callback"],
+]);
+
+export const isSignInRoute = (listener: HubListener, path: string): boolean =>
+  listener === "auth" && SIGN_IN_ROUTES.has(path);
+
 function routeTables(): Record<HubListener, ListenerRoutes> {
   const tables: Record<HubListener, ListenerRoutes> = {
     host: new Map(),
@@ -217,6 +226,8 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
   addRoute(tables.auth, "/auth/me", "GET", session);
   addRoute(tables.auth, "/auth/logout", "POST", session);
   addRoute(tables.auth, "/auth/logout-all", "POST", session);
+  for (const [path, name] of SIGN_IN_ROUTES)
+    addRoute(tables.auth, path, "GET", { audience: "native", name });
   return tables;
 }
 

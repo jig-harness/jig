@@ -487,6 +487,21 @@ interface StoredMapping {
   readonly version: 1;
   readonly digest: string;
   readonly grants: readonly GroupGrant[];
+  /** Where the groups of the open sessions came from. A Hub that runs without
+   * a provider keeps the last one. */
+  readonly source?: GroupSource;
+}
+
+/** The issuer and the claim that say what a person's groups are. */
+interface GroupSource {
+  readonly issuer: string;
+  readonly groupClaim: string;
+}
+
+/** End every open session that the company's provider opened. */
+function endProviderSessions(tx: Queries, nowMs: number) {
+  tx.run(sql`UPDATE credential SET revoked_ms=${nowMs} WHERE p='directory'
+    AND kind='viewer-session' AND subject LIKE 'oidc:%' AND revoked_ms IS NULL`);
 }
 
 /** The people with an open session whose groups give less now. */
@@ -568,19 +583,34 @@ function mappingDecisions(mutate: RecoveryMutation, clock: () => number) {
   return {
     /** Keep the group mapping this Hub starts with. A change of it raises the
      * revision of every person it narrows, so nothing prepared under the wider
-     * one is admitted. The caller carries the revisions before it serves. */
-    adoptGroupGrants(grants: readonly GroupGrant[]) {
+     * one is admitted. The caller carries the revisions before it serves. A
+     * change of where the groups come from ends the provider's sessions, whose
+     * groups the mapping no longer speaks of. */
+    adoptGroupGrants(grants: readonly GroupGrant[], asked?: GroupSource) {
       const sorted = [...grants].sort((a, b) => (a.group < b.group ? -1 : 1));
       const digest = digestBytes(
         new TextEncoder().encode(canonicalJson(sorted)),
       );
       return mutate("directory", [], (tx) => {
         const prior = latestEvent<StoredMapping>(tx, "group-grants", MAPPING);
-        if (prior ? prior.record.digest === digest : !sorted.length)
+        const held = prior?.record.source;
+        const source = asked && {
+          issuer: asked.issuer,
+          groupClaim: asked.groupClaim,
+        };
+        const moved =
+          !!source && (!held || canonicalJson(source) !== canonicalJson(held));
+        if (!moved && (prior?.record.digest ?? EMPTY_MAPPING) === digest)
           return unchanged;
         const nowMs = clock();
+        const from = source ?? held;
         const revision = (prior?.revision ?? 0) + 1;
-        const body: StoredMapping = { version: 1, digest, grants: sorted };
+        const body: StoredMapping = {
+          version: 1,
+          digest,
+          grants: sorted,
+          ...(from ? { source: from } : {}),
+        };
         insertEvent(
           tx,
           "group-grants",
@@ -596,12 +626,14 @@ function mappingDecisions(mutate: RecoveryMutation, clock: () => number) {
           if (viewer?.status === "active")
             moveRecord(tx, viewer, {}, SETTINGS, nowMs);
         }
+        if (moved) endProviderSessions(tx, nowMs);
         return changed;
       });
     },
   };
 }
 const MAPPING = "oidc";
+const EMPTY_MAPPING = digestBytes(new TextEncoder().encode(canonicalJson([])));
 
 function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {
   return {
@@ -689,7 +721,8 @@ function sessionDecisions(mutate: RecoveryMutation, clock: () => number) {
       });
     },
 
-    /** End this session of the viewer, or while it is open all of them. */
+    /** End this session of the viewer, or while it is open all of them with the
+     * tokens made from them. A token names the session that made it. */
     endSessions(principalId: string, sessionHash: string, all = false) {
       return mutate("directory", [], (tx) => {
         if (all && !openSession(tx, sessionHash, clock()))
@@ -698,6 +731,10 @@ function sessionDecisions(mutate: RecoveryMutation, clock: () => number) {
           tx.all(sql`UPDATE credential SET revoked_ms=${clock()} WHERE p='directory'
           AND subject=${principalId} AND kind='viewer-session' AND revoked_ms IS NULL
           AND (${all ? 1 : 0}=1 OR secret_hash=${sessionHash}) RETURNING credential_id`);
+        if (all)
+          tx.run(sql`UPDATE credential SET revoked_ms=${clock()} WHERE p='directory'
+            AND subject=${principalId} AND kind='viewer-token' AND revoked_ms IS NULL
+            AND json_extract(scope_body,'$.sessionHash') IS NOT NULL`);
         return open.length ? changed : unchanged;
       });
     },

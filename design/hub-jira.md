@@ -8,7 +8,7 @@ dispatcher cannot use it. With this built, a team keeps its code on GitHub
 and its issues in Jira Cloud, and the Hub serves those issues as it serves
 Linear's.
 
-This is the design of [plan.md](plan.md) item 65. Steps 1 and 2 of its
+This is the design of [plan.md](plan.md) item 65. Steps 1 to 3 of its
 [build order](#build-order) are built.
 
 ## What it starts from
@@ -32,15 +32,17 @@ kind brings its own. A source with a REST API reads through
 which shares the breaker, the budget and the quota wait with the GraphQL
 sources. Only GitHub and Linear are configured kinds so far.
 
-**The Jira adapter lives where the Hub may not read it.** It is in
-[`packages/harness/src/shared/tracker/jira/`](../packages/harness/src/shared/tracker/jira/),
-and the Hub and dispatcher packages bundle only `plugin/shared`
-([tools/packages/README.md](../tools/packages/README.md)). It also depends
-on things a server cannot use: a shell command that prints the token, a
-quota store in the home folder and a lock file for claims. Its pure parts
-(the JQL it builds, the issue model, the conversion to and from Atlassian's
-document format, relations, facets, and how the transport classifies errors
-and rate limits) can move as they are once those three are passed in.
+**The pure Jira core is separate from the harness's runtime.** It sits under
+[`packages/harness/src/shared/tracker/jira/core/`](../packages/harness/src/shared/tracker/jira/core/)
+with no file, home-directory, process or environment access: the credential,
+the quota store and the lock are passed in. The harness's adapter in
+[`packages/harness/src/shared/tracker/jira/`](../packages/harness/src/shared/tracker/jira/)
+is a thin wrapper that supplies them. The core holds the JQL it builds, the
+issue model, the conversion to and from Atlassian's document format, pages,
+relations, state and field mappings, facets, and how the transport classifies
+errors and rate limits, so it can be imported without the harness's runtime.
+The Hub and dispatcher packages still bundle only `plugin/shared`
+([tools/packages/README.md](../tools/packages/README.md)).
 
 ## What is decided
 
@@ -200,8 +202,9 @@ and Linear issues as before.
    REST beside GraphQL; the webhook verifier and routes are chosen by kind.
    Proved by the same suites unchanged, the install test, and a fake REST
    source that lists and reads.
-3. **The pure Jira core moves to `plugin/shared`,** with the credential,
-   the quota store and the lock passed in; the harness keeps thin wrappers.
+3. **The pure Jira core moves under `packages/harness/src/shared`**
+   (`tracker/jira/core`), with the credential, the quota store and the lock
+   passed in; the harness keeps thin wrappers.
 4. **The Hub reads Jira:** `sources.jira`, the reader, the `updated >=`
    lister with its cursor, the blocker, state and priority mappings, and a
    breaker on Jira's quota.
@@ -214,9 +217,9 @@ and Linear issues as before.
 7. **Write-back:** statuses on publication, the pull request comment and
    follow-ups.
 
-Steps 1 and 2 are worth doing without Jira: they remove Linear-only
-assumptions and carry no Jira risk. Steps 3 to 7 start when a team on Jira
-has a start date.
+Steps 1 to 3 are worth doing without Jira: they remove Linear-only
+assumptions and carry no Jira risk. Steps 4 and 5 follow once Jig's own Jira
+site exists; steps 6 and 7 start when a team on Jira has a start date.
 
 **Testing without a team's Jira.** The adapter's fake transport, and a
 small fake Jira server whose requests and answers are checked against

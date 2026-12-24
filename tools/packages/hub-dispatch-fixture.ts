@@ -132,6 +132,7 @@ export async function openDirectDispatch(options: FixtureOptions = {}) {
       workId?: string;
       expectedEvidenceRevision?: number;
       idempotencyKey?: string;
+      attempt?: number | null;
     } = {},
     headers: Record<string, string> = authHeaders,
   ) =>
