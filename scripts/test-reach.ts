@@ -97,7 +97,7 @@ const GAP = String.raw`(?:\s|${COMMENT})*`;
  */
 const TYPE_CANDIDATE = new RegExp(
   String.raw`\b(?:import|export)\b${GAP}(?:type\b|import\b|\{)(?:${COMMENT}|[^;"'\x60/])*(["'])[^"'\x60]*\1(?:${GAP}\))?`,
-  "g",
+  "dg",
 );
 
 /** Whether Bun erases `statement` whole, so the path it spells never loads. */
@@ -110,10 +110,67 @@ function loadsNothing(statement: string): boolean {
   }
 }
 
-/** `source` without the declarations of types alone: their paths name nothing that runs. */
-function withoutTypeOnly(source: string): string {
-  let kept = "";
+/** A candidate declaration's text, and the characters of the path it spells. */
+interface Candidate {
+  span: [number, number];
+  path: [number, number];
+}
+
+/** `source` with the characters of each `paths` range changed, its syntax kept. */
+function withPathsChanged(source: string, paths: [number, number][]): string {
+  let changed = "";
   let from = 0;
+  for (const [start, end] of paths) {
+    const path = source.slice(start, end);
+    changed +=
+      source.slice(from, start) +
+      (/^x*$/.test(path) ? "y" : "x").repeat(path.length);
+    from = end;
+  }
+  return changed + source.slice(from);
+}
+
+/** What Bun makes of `source`; undefined when it does not parse. */
+function transformed(
+  loader: Bun.JavaScriptLoader,
+  source: string,
+): string | undefined {
+  try {
+    return transpilerOf(loader).transformSync(source);
+  } catch (error) {
+    swallow(error, "unparsed: every path it spells counts");
+    return undefined;
+  }
+}
+
+/**
+ * The candidates whose path Bun drops from the whole of `source`: they are
+ * declarations of it. One in a string or template literal reads as such a
+ * declaration, but its path stays in what Bun makes of the literal.
+ */
+function erased(
+  file: string,
+  source: string,
+  candidates: Candidate[],
+): Candidate[] {
+  const loader = loaderOf(file) ?? "ts";
+  const whole = transformed(loader, source);
+  if (whole === undefined) return [];
+  const unchanged = (paths: Candidate[]) =>
+    transformed(
+      loader,
+      withPathsChanged(
+        source,
+        paths.map(({ path }) => path),
+      ),
+    ) === whole;
+  if (unchanged(candidates)) return candidates;
+  return candidates.filter((candidate) => unchanged([candidate]));
+}
+
+/** `source` without the declarations of types alone: their paths name nothing that runs. */
+function withoutTypeOnly(file: string, source: string): string {
+  const candidates: Candidate[] = [];
   TYPE_CANDIDATE.lastIndex = 0;
   for (
     let match = TYPE_CANDIDATE.exec(source);
@@ -121,12 +178,22 @@ function withoutTypeOnly(source: string): string {
     match = TYPE_CANDIDATE.exec(source)
   ) {
     if (/\btype\b/.test(match[0]) && loadsNothing(match[0])) {
-      kept += source.slice(from, match.index);
-      from = TYPE_CANDIDATE.lastIndex;
+      const open = match.indices?.[1]?.[1] ?? 0;
+      candidates.push({
+        span: [match.index, TYPE_CANDIDATE.lastIndex],
+        path: [open, source.indexOf(match[1] ?? "", open)],
+      });
     } else {
       // Prose or a value declaration may run into a declaration of types.
       TYPE_CANDIDATE.lastIndex = match.index + "import".length;
     }
+  }
+  if (candidates.length === 0) return source;
+  let kept = "";
+  let from = 0;
+  for (const { span } of erased(file, source, candidates)) {
+    kept += source.slice(from, span[0]);
+    from = span[1];
   }
   return kept + source.slice(from);
 }
@@ -285,7 +352,7 @@ function addEdges(
     !VERIFIER_INPUTS.test(file)
   )
     return;
-  const text = withoutTypeOnly(source);
+  const text = withoutTypeOnly(file, source);
   edges.dirs.set(file, new Set((text.match(DIR_PATH) ?? []).map(bare)));
   for (const spelled of new Set(text.match(FILE_NAME))) {
     const path = bare(spelled);

@@ -317,6 +317,8 @@ const VALUE_FORMS = [
   `import { type } from "outside/target.ts";`,
   `import { type as kind } from "outside/target.ts";`,
   'const code = `import type from "./target.ts"`;',
+  'const fixture = `import{type T}from"./target.ts"`;',
+  'const fixture = `\nimport type { T } from "./target.ts";\n`;',
   `export type T = 1\nrun("outside/target.ts")`,
 ];
 
