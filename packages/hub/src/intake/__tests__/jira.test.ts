@@ -126,7 +126,13 @@ test("only a link that blocks the issue makes a blocker, named by its project", 
 });
 
 test("a list of links or labels that is missing or not whole is no empty list", () => {
-  for (const issuelinks of [undefined, [link("1", "no key")]]) {
+  for (const issuelinks of [
+    undefined,
+    [link("1", "no key")],
+    [{ type: { name: "Blocks" } }],
+    [{ type: { name: "Blocks" }, inwardIssue: "PROJ-2" }],
+    [{ inwardIssue: { id: "1", key: "PROJ-2" } }],
+  ]) {
     const { observation, coverage } = factsOf({ labels: [], issuelinks });
     expect("blockedBy" in observation).toBe(false);
     expect(coverage).toBe("partial");

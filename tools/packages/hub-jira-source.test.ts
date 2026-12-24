@@ -137,7 +137,7 @@ test("the cursor of the changes moves only after the last page of a pass", async
 
   let isBroken = true;
   jira.state.override = ({ query }) =>
-    isBroken && query.jql?.includes("updated >=") && query.nextPageToken
+    isBroken && query.jql?.includes("AND updated >=") && query.nextPageToken
       ? new Response("{}", { status: 400 })
       : undefined;
   for (let number = 1; number <= 5; number += 1)
@@ -146,7 +146,9 @@ test("the cursor of the changes moves only after the last page of a pass", async
       jiraIssue(number + 10, clock.wallMs() + number),
     );
   const refusedPages = () =>
-    searches(world, "updated >=").filter(({ query }) => query.nextPageToken);
+    searches(world, "AND updated >=").filter(
+      ({ query }) => query.nextPageToken,
+    );
   await world.pass(() => refusedPages().length > 0, 7 * MINUTE);
   await world.pass(() => itemOf(world, 15) !== undefined, 7 * MINUTE);
   expect(changesOf(world)?.throughMs).toBeLessThanOrEqual(
@@ -189,7 +191,7 @@ test("a change that the search shows late is found by the overlap of the next pa
     ),
   );
   await world.pass(() => itemOf(world, 1)?.workflow === "done", 7 * MINUTE);
-  expect(searches(world, "updated >=").length).toBeGreaterThan(1);
+  expect(searches(world, "AND updated >=").length).toBeGreaterThan(1);
   expect(jira.faults).toEqual([]);
 });
 
@@ -218,17 +220,17 @@ test("each listing of changes writes its time on the clock of the profile as it 
   jira.state.timeZone = "Asia/Tokyo";
   await using _running = await started(world);
   jira.state.timeZone = "America/New_York";
-  const seen = searches(world, "updated >=").length;
+  const seen = searches(world, "AND updated >=").length;
   jira.put(jiraIssue(1, clock.wallMs(), { status: status("new") }));
   await world.pass(
-    () => searches(world, "updated >=").length > seen,
+    () => searches(world, "AND updated >=").length > seen,
     7 * MINUTE,
   );
   const writtenMs = (jql: string | undefined, zone: string) =>
     Temporal.PlainDateTime.from(
       (/updated >= "([^"]+)"/.exec(jql ?? "")?.[1] ?? "").replace(" ", "T"),
     ).toZonedDateTime(zone).epochMilliseconds;
-  const all = searches(world, "updated >=");
+  const all = searches(world, "AND updated >=");
   const first = writtenMs(all[0]?.query.jql, "Asia/Tokyo");
   const last = writtenMs(all.at(-1)?.query.jql, "America/New_York");
   expect(last - first).toBeGreaterThanOrEqual(0);
@@ -383,4 +385,105 @@ test("an issue that Jira no longer shows is gone, and one it moved to another pr
   await world.pass(() => jira.requests.at(-1)?.item !== "20002", 7 * MINUTE);
   expect(await offeredBy(world)).toEqual([]);
   expect(jira.faults).toEqual([]);
+});
+
+test("a Hub that starts without the token file reads its other sources, and Jira once the file is there", async () => {
+  await using world = await openJiraHub({ hasToken: false });
+  const { jira, clock, jiraTokenFile, linearServer } = world;
+  jira.put(jiraIssue(1, clock.wallMs() - MINUTE));
+  await using _running = world.intake.start();
+  await world.pass(() => linearServer.requests.length > 0, 7 * MINUTE);
+  expect(degraded(world)).toContain(`jira:${REPO}`);
+  expect(jira.requests).toEqual([]);
+
+  writeFileSync(jiraTokenFile, `${JIRA_TOKEN}\n`, { mode: 0o600 });
+  await world.pass(() => itemOf(world, 1) !== undefined, 20 * MINUTE);
+  expect(await offeredBy(world)).toEqual([workId(1)]);
+});
+
+test("a token that Jira has not taken yet offers nothing, though the one before it was taken", async () => {
+  await using world = await openJiraHub();
+  const { jira, clock, jiraTokenFile } = world;
+  jira.put(jiraIssue(1, clock.wallMs() - MINUTE));
+  await using _running = await started(world);
+  await world.pass(() => itemOf(world, 1) !== undefined);
+  const asked = jira.requests.length;
+  writeFileSync(jiraTokenFile, "example-jira-access-token-bad\n");
+  expect(await offeredBy(world)).toEqual([]);
+  // No offer is prepared on the word of the token before it.
+  expect(jira.requests.length).toBe(asked);
+});
+
+test("a page without a list of issues ends no search", async () => {
+  await using world = await openJiraHub();
+  const { jira } = world;
+  jira.state.override = ({ query }) =>
+    query.jql?.includes("AND updated >=")
+      ? Response.json({ issues: null, isLast: true })
+      : undefined;
+  await using _running = world.intake.start();
+  await world.pass(
+    () => searches(world, "AND updated >=").length > 1,
+    20 * MINUTE,
+  );
+  expect(changesOf(world)).toBeUndefined();
+});
+
+test("a paused search goes on in the time zone it began with", async () => {
+  await using world = await openJiraHub({ pageSize: 1 });
+  const { jira, clock } = world;
+  await using _running = await started(world);
+  for (let number = 1; number <= 12; number += 1)
+    jira.put(jiraIssue(number, clock.wallMs() + number));
+  const changes = () =>
+    jira.requests.filter(({ query }) => /AND updated >=/.test(query.jql ?? ""));
+  await world.pass(() => Boolean(changesOf(world)?.cursor), 7 * MINUTE);
+  const seen = changes().length;
+  jira.state.timeZone = "Asia/Tokyo";
+  await world.pass(() => changesOf(world)?.cursor === null, 40 * MINUTE);
+  const later = changes().slice(seen);
+  expect(later.some(({ query }) => query.nextPageToken)).toBe(true);
+  // Each later page asks what the first page of its search asked.
+  const begun = new Set(
+    changes().flatMap(({ query }) => (query.nextPageToken ? [] : query.jql)),
+  );
+  for (const { query } of later) expect(begun).toContain(query.jql);
+  expect(jira.faults).toEqual([]);
+});
+
+test("a late change of a closed issue is found by the sweep", async () => {
+  await using world = await openJiraHub();
+  const { jira, clock } = world;
+  jira.put(jiraIssue(1, clock.wallMs() - 60 * MINUTE));
+  await using _running = await started(world);
+  await world.pass(() => itemOf(world, 1) !== undefined);
+  const closed = { status: status("done"), resolutiondate: null };
+  jira.put(jiraIssue(1, clock.wallMs(), closed));
+  await world.pass(() => itemOf(world, 1)?.workflow === "done", 7 * MINUTE);
+  jira.put(
+    jiraIssue(
+      1,
+      clock.wallMs(),
+      { ...closed, summary: "Renamed late" },
+      { indexedMs: clock.wallMs() + 20 * MINUTE },
+    ),
+  );
+  await world.pass(
+    () => itemOf(world, 1)?.title === "Renamed late",
+    60 * MINUTE,
+  );
+  expect(jira.faults).toEqual([]);
+});
+
+test("a wait that Jira names beyond its hourly window is tried again after an hour", async () => {
+  await using world = await openJiraHub();
+  const { jira, clock } = world;
+  jira.state.override = () =>
+    new Response("{}", { status: 429, headers: { "Retry-After": "7200" } });
+  await using _running = world.intake.start();
+  await world.pass(() => jira.requests.length > 0);
+  const asked = jira.requests.length;
+  const heldMs = clock.wallMs();
+  await world.pass(() => jira.requests.length > asked, 80 * MINUTE);
+  expect(clock.wallMs() - heldMs).toBeGreaterThan(55 * MINUTE);
 });

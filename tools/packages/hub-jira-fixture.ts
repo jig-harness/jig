@@ -164,6 +164,8 @@ export interface JiraRequest {
 
 type Listed = (issue: StandInJiraIssue) => boolean;
 
+const DAY = 86_400_000;
+
 /** A search time as Jira reads it: on the clock of the profile. Of two moments
  * with one name it takes the later, the one that could lose a change. */
 const searchedMs = (written: string, timeZone: string) =>
@@ -173,7 +175,7 @@ const searchedMs = (written: string, timeZone: string) =>
   ).epochMilliseconds;
 
 /** The few conditions the Hub writes. Another one is refused, as by Jira. */
-function condition(text: string, timeZone: string): Listed {
+function condition(text: string, timeZone: string, nowMs: number): Listed {
   const project = /^project = (\d+)$/.exec(text)?.[1];
   if (project) return (issue) => issue.projectId === project;
   if (text === "statusCategory != Done")
@@ -186,6 +188,13 @@ function condition(text: string, timeZone: string): Listed {
   if (since) {
     const sinceMs = searchedMs(since, timeZone);
     return ({ updatedMs }) => updatedMs >= sinceMs;
+  }
+  const days = /^updated >= "-(\d+)d"$/.exec(text)?.[1];
+  if (days) return ({ updatedMs }) => updatedMs >= nowMs - Number(days) * DAY;
+  const either = /^\((.+) OR (.+)\)$/.exec(text)?.slice(1);
+  if (either) {
+    const each = either.map((one) => condition(one, timeZone, nowMs));
+    return (issue) => each.some((holds) => holds(issue));
   }
   throw new HubFixtureError(`Jira cannot read this condition: ${text}`);
 }
@@ -221,7 +230,7 @@ export function startStandInJira(options: { pageSize?: number } = {}) {
     const [where = "", order = ""] = (query.jql ?? "").split(" ORDER BY ");
     const conditions = where
       .split(" AND ")
-      .map((text) => condition(text, state.timeZone));
+      .map((text) => condition(text, state.timeZone, state.nowMs()));
     const newestFirst = order === "updated DESC, key DESC";
     if (!newestFirst && order !== "created ASC, key ASC")
       throw new HubFixtureError(`Jira cannot sort by this: ${order}`);
@@ -318,7 +327,9 @@ export const jiraConfig = (tokenFile: string) => ({
 });
 
 /** A Hub that reads GitHub, Linear and one Jira project bound to it. */
-export async function openJiraHub(options: { pageSize?: number } = {}) {
+export async function openJiraHub(
+  options: { pageSize?: number; hasToken?: boolean } = {},
+) {
   const jira = startStandInJira(options);
   let jiraTokenFile = "";
   const env = await openLinearHub({
@@ -327,7 +338,8 @@ export async function openJiraHub(options: { pageSize?: number } = {}) {
       url: jira.url,
       sources(cwd) {
         jiraTokenFile = join(cwd, "jira-token");
-        writeFileSync(jiraTokenFile, `${JIRA_TOKEN}\n`, { mode: 0o600 });
+        if (options.hasToken !== false)
+          writeFileSync(jiraTokenFile, `${JIRA_TOKEN}\n`, { mode: 0o600 });
         return { jira: jiraConfig(jiraTokenFile) };
       },
     },

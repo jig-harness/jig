@@ -104,12 +104,26 @@ function listingQuery(
   timeZone: string,
 ): string {
   const project = `project = ${projectId}`;
+  // The sweep also takes what closed or changed lately: the search can have
+  // shown that later than the search for changes looked back.
   if (selection === undefined)
-    return `${project} AND statusCategory != Done ORDER BY created ASC, key ASC`;
+    return `${project} AND (statusCategory != Done OR updated >= "-1d") ORDER BY created ASC, key ASC`;
   if ("label" in selection)
     return `${project} AND statusCategory != Done AND labels = ${quoted(selection.label)} ORDER BY updated DESC, key DESC`;
   const since = jiraSearchTime(selection.sinceMs, timeZone);
   return `${project} AND updated >= "${since}" ORDER BY updated DESC, key DESC`;
+}
+
+/** The pages of one search have to ask the same question, also after a pause or
+ * a restart, so the cursor of a search for changes carries its time zone. The
+ * name of a zone has no space. */
+function zonedCursor(
+  cursor: string | null,
+): readonly [zone: string | undefined, token: string | null] {
+  const at = cursor?.indexOf(" ") ?? -1;
+  return cursor === null || at < 1
+    ? [undefined, null]
+    : [cursor.slice(0, at), cursor.slice(at + 1)];
 }
 
 async function searchPage(
@@ -128,11 +142,11 @@ async function searchPage(
   });
   if (!answer.ok) return answer;
   const page = object(answer.value.data);
-  const listed = Array.isArray(page?.issues) ? page.issues.map(object) : [];
-  const issues = listed.filter((issue) => issue !== undefined);
+  const listed = Array.isArray(page?.issues) ? page.issues.map(object) : null;
+  const issues = listed?.filter((issue) => issue !== undefined);
   const next = nextToken(page, cursor);
-  return page?.issues === undefined ||
-    issues.length !== listed.length ||
+  return issues === undefined ||
+    issues.length !== listed?.length ||
     next === undefined
     ? unread("incomplete-read")
     : ok({
@@ -219,10 +233,6 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
   const context = { sourceInstanceId, projects };
   const partition = trackerPartition(sourceInstanceId);
   const { background, pollFrom, readFrom } = trackerLanes(options);
-  /** The time zone each project's current listing of changes began with. The
-   * pages of one search have to ask the same question. */
-  const zones = new Map<string, string>();
-
   const subject = (projectId: string) =>
     ({
       kind: "tracker",
@@ -242,21 +252,14 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
 
   /** Jira reads the times of a search on the clock of the profile that asks,
    * and its owner can change that zone, so each listing begins by asking. */
-  async function zoneFor(
-    { pages, project }: Session,
-    cursor: string | null,
-  ): Promise<ReadOutcome<string>> {
-    const known = zones.get(project.projectId);
-    if (cursor !== null && known !== undefined) return ok(known);
+  async function profileZone({ pages }: Session): Promise<ReadOutcome<string>> {
     const profile = await pages.page({
       operation: "JigJiraProfile",
       path: JIRA_PROFILE_PATH,
     });
     if (!profile.ok) return profile;
     const timeZone = timeZoneOf(profile.value.data);
-    if (timeZone === undefined) return unread("invalid-reply");
-    zones.set(project.projectId, timeZone);
-    return ok(timeZone);
+    return timeZone === undefined ? unread("invalid-reply") : ok(timeZone);
   }
 
   async function listIssues(
@@ -264,12 +267,12 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
     cursor: string | null,
     selection: LinearIssueSelection | undefined,
   ): Promise<ReadOutcome<LinearListedIssues>> {
+    const isZoned = selection !== undefined && "sinceMs" in selection;
+    const [begunIn, token] = isZoned ? zonedCursor(cursor) : ["UTC", cursor];
     const zone =
-      selection !== undefined && "sinceMs" in selection
-        ? await zoneFor(session, cursor)
-        : ok("UTC");
+      begunIn === undefined ? await profileZone(session) : ok(begunIn);
     if (!zone.ok) return zone;
-    const page = await searchPage(session.pages, "JigJiraIssues", cursor, {
+    const page = await searchPage(session.pages, "JigJiraIssues", token, {
       jql: listingQuery(session.project, selection, zone.value),
       maxResults: LISTED_PER_PAGE,
       fields: "project,status,updated",
@@ -283,7 +286,12 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
       issues.push(listed);
     }
     // Without facts, every issue that changed is read directly.
-    return ok({ issues, next, authorityGeneration, facts: new Map() });
+    return ok({
+      issues,
+      next: isZoned && next !== null ? `${zone.value} ${next}` : next,
+      authorityGeneration,
+      facts: new Map(),
+    });
   }
 
   async function listIds(

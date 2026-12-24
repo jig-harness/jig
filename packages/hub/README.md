@@ -3048,8 +3048,8 @@ reads Jira: it writes no label, comment or status there.
   to `https://api.atlassian.com/ex/jira/<cloudId>` and nowhere else, and reads
   the file again for each request, so a new token needs no restart. The token
   needs the scopes `read:jira-work` and `read:jira-user`.
-- **Without a working token** (its file is missing, it has ended, or Jira
-  refuses it) the page's Health names `jira:<owner>/<repository>` among the
+- **Without a working token** (its file is missing, also when the Hub starts, it
+  has ended, or Jira refuses it) the page's Health names `jira:<owner>/<repository>` among the
   sources that are behind, and the Hub offers none of the site's issues until
   Jira answers again. The other sources go on. When Jira refuses the token, the
   Hub also logs `hub.source-credential` (`source: jira`), once when that begins
@@ -3063,8 +3063,8 @@ reads Jira: it writes no label, comment or status there.
 - **`site`** is where the links to issues lead.
 - **What it reads.** Every five minutes the Hub searches each project for
   issues that changed, from five minutes before its last complete search, and
-  goes through the open issues as well, which finds a change that Jira's search
-  showed late. It writes the time on the clock of the token's own Jira profile,
+  goes through the open issues and those changed in the last day as well, which
+  finds a change that Jira's search showed late. It writes the time on the clock of the token's own Jira profile,
   as Jira reads it. A search only names issues: each changed one is then read
   directly.
 - **States and priorities.** The status categories To Do, In Progress and Done
@@ -3072,7 +3072,8 @@ reads Jira: it writes no label, comment or status there.
   "Duplicate" as cancelled. Jira's priorities Highest, High, Medium, Low and
   Lowest count as 1, 2, 3, 4 and 4. An issue with a priority of the site's own
   name has none in the Hub. "Is blocked by" links become blockers.
-- **When Jira limits requests**, the Hub waits until the time that Jira names.
+- **When Jira limits requests**, the Hub waits until the time that Jira names,
+  at most an hour at once: Jira counts its longest limit by the hour.
 - **`pickupLabel`** offers an open issue with that label without a command. Leave
   it out for now: the dispatcher cannot claim a Jira issue yet and declines each
   offer.

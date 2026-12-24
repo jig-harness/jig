@@ -89,6 +89,9 @@ test("a token file that others can read is refused, and its token is not told", 
   chmodSync(jira.tokenFile, 0o600);
   writeFileSync(jira.tokenFile, `${JIRA_TOKEN} two words\n`);
   expect(() => readSourceSecrets(config)).toThrow("Invalid source token");
+  // The token of a site can come later, so a missing file stops no Hub.
+  rmSync(jira.tokenFile);
+  expect(() => readSourceSecrets(config)).not.toThrow();
 });
 
 const project = { key: "PROJ", repositoryId: "1001" };

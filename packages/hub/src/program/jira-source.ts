@@ -1,7 +1,11 @@
 // Scope: build the reader of the configured Jira site: how its token is sent,
 // how Jira names the end of a spent quota, and whether Jira still answers it.
 import { randomUUID } from "node:crypto";
-import type { HttpOptions, QuotaReset } from "../adapters/sources/http.ts";
+import type {
+  CredentialVerdict,
+  HttpOptions,
+  QuotaReset,
+} from "../adapters/sources/http.ts";
 import { createRestTransport } from "../adapters/sources/rest-transport.ts";
 import type { GovernedDependencies } from "../core/governed-call.ts";
 import {
@@ -26,7 +30,8 @@ import {
 } from "./sources-config.ts";
 import { trackerShares } from "./tracker-shares.ts";
 
-/** Jira's hourly quota is the longest one it names an end of. */
+/** Jira's longest quota window is an hour. An end it names beyond that is not
+ * believed: the Hub asks again after an hour. */
 const LONGEST_WAIT_MS = 3_600_000;
 
 /** Every reason for a refusal sends the end of its window as an ISO time. */
@@ -36,28 +41,30 @@ const jiraQuotaReset: QuotaReset = (headers) => {
 };
 
 /**
- * Follow whether Jira still takes the token. A read of one issue or project is
- * refused the same way when only that is gone, so it settles nothing. No
- * answer yet counts as unread: a token can have ended while the Hub was down.
+ * Follow whether Jira takes the token in use now. A read of one issue or
+ * project is refused with 403 or 404 when only that is gone, so it settles
+ * nothing. A token that Jira has not answered yet counts as unread: it can have
+ * ended while the Hub was down, and a new one can be a wrong one.
  */
-function followAccess(
-  send: SourceTransport<RestPage>,
-  hasToken: () => boolean,
-) {
-  let isTaken = false;
+function followAccess(authorization: () => string | undefined) {
+  let taken: string | undefined;
   return {
-    isReadable: () => isTaken && hasToken(),
-    send: async (call: Parameters<typeof send>[0]) => {
-      const answer = await send(call);
-      if (answer.kind === "success") isTaken = true;
-      else if (
-        answer.kind === "refused" &&
-        answer.code === "access-missing" &&
-        (answer.unsent || JIRA_SITE_READS.has(call.operation))
-      )
-        isTaken = false;
-      return answer;
+    isReadable: () => taken !== undefined && taken === authorization(),
+    onCredential(verdict: CredentialVerdict, sent: string) {
+      taken = verdict === "accepted" ? sent : undefined;
     },
+    following:
+      (send: SourceTransport<RestPage>): SourceTransport<RestPage> =>
+      async (call) => {
+        const answer = await send(call);
+        if (
+          answer.kind === "refused" &&
+          answer.code === "access-missing" &&
+          JIRA_SITE_READS.has(call.operation)
+        )
+          taken = undefined;
+        return answer;
+      },
   };
 }
 
@@ -87,27 +94,29 @@ export function buildJiraSource({
   const { limit, background, delivery, polling } = trackerShares(jira);
   const currentToken = token(jira.tokenFile);
   const sourceInstanceId = jiraInstanceId(jira);
+  const authorization = () => {
+    const current = currentToken();
+    return current === undefined ? undefined : `Bearer ${current}`;
+  };
+  const access = followAccess(authorization);
   const transport = createRestTransport({
     ...http,
+    onCredential(verdict, sent) {
+      access.onCredential(verdict, sent);
+      http.onCredential?.(verdict, sent);
+    },
     key: KEYS.jira,
     base: jiraBase(jira),
     probePath: JIRA_PROFILE_PATH,
-    authorization() {
-      const current = currentToken();
-      return current === undefined ? undefined : `Bearer ${current}`;
-    },
+    authorization,
     quotaReset: jiraQuotaReset,
     longestWaitMs: LONGEST_WAIT_MS,
   });
-  const access = followAccess(
-    transport.send,
-    () => currentToken() !== undefined,
-  );
   const source = {
     governed,
     key: KEYS.jira,
     scope,
-    transport: access.send,
+    transport: access.following(transport.send),
     quotaResetAtMs: transport.quotaResetAtMs,
     requestId: randomUUID,
   };

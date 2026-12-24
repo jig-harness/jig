@@ -94,7 +94,7 @@ credential's Jira profile, so the Hub writes the cursor in that zone and
 the margin covers a clock change. The cursor moves only once every page of
 a pass is read. An update that the index shows later than the overlap is
 found by a sweep that lists every open issue of the project, as the Hub's
-regular sweep does for the other sources. Jira's search index can lag a
+regular sweep does for the other sources, and those changed in the last day. Jira's search index can lag a
 write by "[a few seconds to
 minutes](https://developer.atlassian.com/cloud/jira/platform/search-and-reconcile/)",
 so a decision is never made from a search result. After its own writes the

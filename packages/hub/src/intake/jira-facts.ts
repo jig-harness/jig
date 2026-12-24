@@ -96,11 +96,17 @@ function jiraPriority(value: unknown): number | null | undefined {
 const projectKeyOf = (issueKey: unknown) =>
   /^([A-Z][A-Z0-9_]*)-[1-9]\d*$/.exec(String(issueKey))?.[1];
 
-/** The issue on the blocking side of a link, or undefined for any other link. */
-const blockingIssue = (link: Json) =>
-  fold(object(link.type)?.name) === "blocks"
-    ? object(link.inwardIssue)
-    : undefined;
+/** The issue that a link shows as blocking this one: null when the link says
+ * something else, undefined when it cannot be read. */
+function blockingIssue(link: Json | undefined): Json | null | undefined {
+  const type = fold(object(link?.type)?.name);
+  if (type === undefined) return undefined;
+  if (type !== "blocks") return null;
+  // Jira shows one side of a link: the outward one is what this issue blocks.
+  return link?.inwardIssue === undefined && object(link?.outwardIssue)
+    ? null
+    : object(link?.inwardIssue);
+}
 
 /**
  * What blocks an issue. A link names the other issue's key and not its project,
@@ -115,10 +121,9 @@ function jiraBlockers(
   const servedAs = (key: string) =>
     projects.find((project) => project.key === key)?.projectId;
   const blocking = links.filter((entry) => {
-    const link = object(entry);
-    if (!link) return true;
-    const issue = blockingIssue(link);
-    if (!issue) return false;
+    const issue = blockingIssue(object(entry));
+    // A link that cannot be read stays, so that the list is not whole.
+    if (!issue) return issue === undefined;
     const key = projectKeyOf(issue.key);
     const isServed = key !== undefined && servedAs(key) !== undefined;
     return isServed || !isClosed(object(issue.fields) ?? {});

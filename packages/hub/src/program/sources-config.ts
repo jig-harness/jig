@@ -4,6 +4,7 @@
 import { sourceKindOf } from "@jig/protocol/source-kind";
 import type { TargetRepository } from "../core/source-bindings/mode-record.ts";
 import { createPrivateKey, sign } from "node:crypto";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   type ConfiguredRegistry,
@@ -761,7 +762,8 @@ export function readSourceSecrets(config: SourcesConfig): SourceSecrets {
   const { github, linear, jira, registryTokenFile: shared } = config;
   if (shared !== undefined) storedToken(shared);
   if (linear) storedToken(linear.tokenFile, 0o600);
-  if (jira) storedToken(jira.tokenFile, 0o600);
+  // The token of a Jira site can come later. Its other sources do not wait.
+  if (jira && existsSync(jira.tokenFile)) storedToken(jira.tokenFile, 0o600);
   // A link or a copy would give one owner's credential to another as well.
   const owners = (github?.owners ?? []).map(
     ({ tokenFile }) => storedToken(tokenFile).token,
