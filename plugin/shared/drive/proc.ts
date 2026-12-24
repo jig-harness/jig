@@ -143,7 +143,7 @@ export function helperTimeoutSeconds(): number {
  * ready`, each individually entitled to its own full budget:
  *
  *   1. `ready-marked` (helper) — the durable-claim read, with one retry
- *   2. the initial `readSnapshot` (gh)
+ *   2. the initial `readSnapshot`, plus the guard’s repo view and closing-reference read (gh)
  *   3. `claim-ready-mark` (helper)
  *   4. `renew-ready-mark` (helper)
  *   5. `gh pr ready` itself (gh)
@@ -158,7 +158,7 @@ export function helperTimeoutSeconds(): number {
  *
  * The COMPLETE derived bound, not a flat multiplier that happens to clear
  * today's defaults (a `4 * helperTimeoutSeconds()` version of this undercounted
- * the real chain: five helper-bound calls AND three `gh`-bound ones, not four
+ * the real chain: five helper-bound calls AND five `gh`-bound ones, not four
  * of either alone). Summed in each call's own unit rather than approximated in
  * helper-only units, so a caller that configures `GH_CALL_TIMEOUT` far from
  * `DRIVE_PR_HELPER_TIMEOUT`'s default ratio still gets a bound that actually
@@ -168,7 +168,7 @@ export function helperTimeoutSeconds(): number {
  *
  * `helperTimeoutSeconds()` and `ghCallTimeoutSeconds()` each individually
  * refuse a value whose OWN `* 1000` would overflow `setTimeout`'s 32-bit signed
- * millisecond delay — but this function sums up to eight of them, so two
+ * millisecond delay — but this function sums up to ten of them, so two
  * individually-valid inputs (e.g. `DRIVE_PR_HELPER_TIMEOUT` near its own
  * ~2147483s ceiling) can still produce a total that overflows here even though
  * neither accessor it called from ever saw an invalid value itself. The
@@ -182,7 +182,9 @@ export function helperTimeoutSeconds(): number {
  */
 export function markReadyTimeoutSeconds(): number {
   const HELPER_BOUND_CALLS = 5; // ready-marked (+ retry), claim, renew, commit
-  const GH_BOUND_CALLS = 3; // initial + follow-up readSnapshot, gh pr ready
+  // Initial + follow-up readSnapshot, gh pr ready, and the closing-reference
+  // guard’s repo view and closing-reference read.
+  const GH_BOUND_CALLS = 5;
   const TOTAL_CALLS = HELPER_BOUND_CALLS + GH_BOUND_CALLS;
   const totalSeconds =
     HELPER_BOUND_CALLS * helperTimeoutSeconds() +
