@@ -111,6 +111,23 @@ export function pushReadOperations(db: Queries) {
         };
       }),
 
+    /** Every key that a decision after `afterSerial` left active, with the
+     * first such decision. It reads those decisions only. */
+    pushTransitionsAfter: (afterSerial: number) =>
+      readQuery(() =>
+        db
+          .all<{ key: string; serial: bigint }>(
+            sql`SELECT k.value AS key, MIN(d.stream_seq) AS serial
+              FROM stream_delta AS d, json_each(d.delta) AS k
+              WHERE d.p='work' AND d.audience=${AUDIENCE} AND d.stream_seq>${afterSerial}
+              GROUP BY k.value`,
+          )
+          .map(({ key, serial }) => ({
+            dedupKey: key,
+            serial: storedInteger(serial, "stream_delta.stream_seq"),
+          })),
+      ),
+
     /** The first decision after `afterSerial` that left each key active. A key
      * is absent when no decision recorded it. */
     pushTransitionsSince: (
