@@ -2050,8 +2050,12 @@ attempt ends.
 
 When the limit blocks a due pull request from a listed author, Work shows why
 each holder has its place. The log records `hub.pull-not-taken-over` with
-`repair-full` and the holders once per change. You can still take over a pull
-request with the command.
+`repair-full` for every waiting pull request, with the holders as `holder1` to
+`holder3`. A look that finds the same waiting pull requests and holders logs
+nothing more; a new waiting pull request or a changed holder set logs again. One
+look logs at most 100 of them and the next looks log the rest, and a repository
+that cannot be read leaves those already found to be logged. You can still take
+over a pull request with the command.
 
 A Hub of a release that does not know `takeOverAuthors` refuses to start with
 it. Remove the field before you go back.
