@@ -6,14 +6,18 @@
  *    does not fit into the window once scrolled to;
  *  - on 1280 by 720, a control of the first figure or the beginning of its
  *    explanation lies outside the unscrolled window;
- *  - on a phone (390 by 700), a control and its explanation do not fit into
- *    the window together;
+ *  - on a phone (390 by 700), a control or an explanation of an opening figure
+ *    is out of view before anyone scrolls (a drawing in steps and a part's
+ *    named facts may run on below), or an explanation is out of view at the moment its
+ *    control can first be pressed on the way down the page;
  *  - a press moves the page: its height, scroll position, headline, address
- *    or history.
+ *    or history;
+ *  - at any size, the browser reports an error, such as something the content
+ *    security policy blocks.
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { Browser, Page } from "playwright-core";
+import type { Browser, Locator, Page } from "playwright-core";
 import { cli } from "../../lib/cli.ts";
 import { dist, launch, serve } from "./built-site.ts";
 
@@ -27,6 +31,8 @@ const PAGES: Readonly<Record<string, number>> = {
   "/factory/architecture/": 3,
   "/adopt/": 3,
 };
+/** The pages that open with a figure a phone shows whole, before scrolling. */
+const OPENS_WITH_FIGURE = /^\/factory\//;
 const WINDOWS = [
   { name: "laptop", width: 1440, height: 790 },
   { name: "small laptop", width: 1280, height: 720 },
@@ -37,6 +43,9 @@ const FIGURES = "[data-picks], [data-steps], [data-next]";
 const CONTROLS = "[data-pick], [data-go], label:has(input)";
 /** A heading and the first line under it. */
 const BEGINNING = 64;
+/** On a phone an explanation up to this tall shows whole, a taller one with
+ * this much of its beginning: a heading and five lines. */
+const PHONE_BEGINNING = 160;
 /** Pages looked at side by side. */
 const ABREAST = 6;
 
@@ -53,6 +62,8 @@ const look = (page: Page, figure: number, control: number) =>
         ? root.querySelector("ol")
         : root?.querySelector(".stack > .now");
       if (!root || !pressed || !said) return undefined;
+      // The named facts of a map's part stand after what it says.
+      const story = said.querySelector(".story") ?? said;
       const part = (e: Element) => {
         const { top, bottom, left, right } = e.getBoundingClientRect();
         return { top, bottom, left, right };
@@ -61,6 +72,7 @@ const look = (page: Page, figure: number, control: number) =>
         figure: part(root),
         control: part(pressed),
         said: part(said),
+        story: part(story),
         name: (pressed.getAttribute("aria-label") ?? pressed.textContent)
           .trim()
           .replace(/\s+/g, " ")
@@ -70,6 +82,7 @@ const look = (page: Page, figure: number, control: number) =>
           scroll: Math.round(scrollY),
           headline: document.querySelector("h1")?.textContent,
           address: location.href,
+          path: location.pathname,
           history: history.length,
         },
       };
@@ -100,11 +113,16 @@ const UNSEEN = {
       ? `the control ends at ${px(control.bottom)}px and the explanation begins at ${px(said.top)}px`
       : undefined;
   },
-  phone(at: Look): string | undefined {
-    const ends = Math.max(at.control.bottom, at.said.bottom);
-    const both = px(ends - topOf(at));
-    return both > 700
-      ? `the control and its explanation take ${both}px`
+  phone({ story, page }: Look, first: boolean): string | undefined {
+    if (first && OPENS_WITH_FIGURE.test(page.path) && page.scroll > 0)
+      return `a phone reaches it only after scrolling ${page.scroll}px`;
+    const { top, bottom } = story;
+    const shown =
+      first && OPENS_WITH_FIGURE.test(page.path)
+        ? bottom
+        : top + PHONE_BEGINNING;
+    return top < 0 || Math.min(bottom, shown) > 700
+      ? `the explanation stands from ${px(top)}px to ${px(bottom)}px, out of view`
       : undefined;
   },
 };
@@ -119,19 +137,49 @@ function moved({ page: before }: Look, { page: after }: Look): string[] {
     );
 }
 
+/** Scrolls down from the top until a thumb can press the control: its middle
+ * is in the window and nothing lies over it. False when it never can. */
+const reach = (control: Locator) =>
+  control.evaluate((e) => {
+    const end = document.documentElement.scrollHeight - innerHeight;
+    for (let y = 0; y <= end; y += 10) {
+      scrollTo({ top: y, behavior: "instant" });
+      const { left, right, top, bottom } = e.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        (left + right) / 2,
+        (top + bottom) / 2,
+      );
+      if (hit && e.contains(hit)) return true;
+    }
+    return false;
+  });
+
+/** Shows the map a control stands on, where a phone shows one at a time. */
+async function turnTo(page: Page, control: Locator) {
+  const side = await control.evaluate((e) =>
+    e.checkVisibility({ visibilityProperty: true })
+      ? undefined
+      : e.closest<HTMLElement>("[data-side]")?.dataset.side,
+  );
+  if (side) await page.locator(`[data-view="${side}"]`).click();
+}
+
 /** Presses one control and says what is wrong after it. */
 async function pressOne(page: Page, figure: number, c: number, window: Window) {
   const first = figure === 0;
+  const control = page.locator(FIGURES).nth(figure).locator(CONTROLS).nth(c);
+  // The switch between a phone's maps is not there on a wide window.
+  if (window.name !== "phone" && (await control.getAttribute("data-view")))
+    return [];
   // Reaching a figure further down, or on a phone, is the visitor's scroll.
-  if (!first || window.name === "phone")
-    await page
-      .locator(FIGURES)
-      .nth(figure)
-      .locator(CONTROLS)
-      .nth(c)
-      .evaluate((e) =>
-        e.scrollIntoView({ block: "center", behavior: "instant" }),
-      );
+  if (window.name === "phone") {
+    await turnTo(page, control);
+    if (!(await reach(control)))
+      return [`control ${c + 1} cannot be pressed at any scroll position`];
+  } else if (!first)
+    await control.evaluate((e) =>
+      e.scrollIntoView({ block: "center", behavior: "instant" }),
+    );
   const before = await look(page, figure, c);
   if (!before) return ["a control has no explanation"];
   const { left, right, top, bottom } = before.control;
@@ -173,6 +221,11 @@ async function visit(
   const { width, height } = window;
   const context = await browser.newContext({ viewport: { width, height } });
   const page = await context.newPage();
+  page.on("console", (message) => {
+    if (message.type() === "error")
+      problems.push(`${path} at ${width}: ${message.text()}`);
+  });
+  page.on("pageerror", (error) => problems.push(`${path}: ${error.message}`));
   await page.goto(origin + path);
   await page.evaluate(() => document.fonts.ready);
   await pressAll(page, path, window);

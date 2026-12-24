@@ -79,11 +79,6 @@ const { id, for: part, eyebrow, title, text, facts } = Astro.props;
     font-weight: 650;
   }
   /* On a phone the map says which part it is, close above. */
-  @media (width <= 760px) {
-    :global(.live) .eyebrow {
-      display: none;
-    }
-  }
   @container (width <= 700px) {
     .entry {
       grid-template-columns: minmax(0, 1fr);
@@ -109,6 +104,29 @@ const { id, for: part, eyebrow, title, text, facts } = Astro.props;
     .text {
       font-size: 15.5px;
       line-height: 1.55;
+    }
+  }
+  @media (width <= 760px) {
+    :global(.live) .eyebrow {
+      display: none;
+    }
+    .entry {
+      gap: 8px;
+      padding: 12px 18px 10px;
+    }
+    h2.display {
+      margin: 0 0 5px;
+      font-size: 20px;
+    }
+    .text {
+      font-size: 15px;
+      line-height: 1.45;
+    }
+    .facts div {
+      grid-template-columns: 8ch 1fr;
+      padding: 5px 0;
+      font-size: 14px;
+      line-height: 1.4;
     }
   }
 </style>

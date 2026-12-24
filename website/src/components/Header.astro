@@ -415,6 +415,18 @@ const section = place?.entry.pages ? place.entry : undefined;
     font-size: 14px;
     color: var(--muted);
   }
+  /* The four pages of How it works fit a small phone. */
+  @media (max-width: 389px) {
+    .section-row {
+      gap: 0;
+    }
+    .section-bar :global(a) {
+      padding: 0 8px;
+    }
+    .section-bar :global(a):first-child {
+      margin-left: -8px;
+    }
+  }
   @media (max-width: 560px) {
     .search {
       width: 100vw;
