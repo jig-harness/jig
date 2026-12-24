@@ -4,7 +4,12 @@ import { posix, resolve } from "node:path";
 import { repoFiles } from "../lib/files.ts";
 import { fullMatrix } from "./area-validation.ts";
 import { planChange, validDocument } from "./change-areas.ts";
-import { fileReader, type ReadFile, TEST_FILE } from "./test-reach.ts";
+import {
+  fileReader,
+  type ReadFile,
+  runnableTests,
+  TEST_FILE,
+} from "./test-reach.ts";
 
 export const root = resolve(import.meta.dir, "..");
 export const testsOf = (matrix: ReturnType<typeof fullMatrix>) =>
@@ -33,14 +38,19 @@ export const pkgFile = (name: string, rel: string) =>
 
 const inPackages = (file: string) => file.startsWith("packages/");
 
+/**
+ * Type-only imports and re-exports, including an inline `{ type T }` list:
+ * they load nothing at run time, so the paths they spell name nothing here.
+ */
+const TYPE_ONLY =
+  /\b(?:import|export)\s+(?:type\b[^;"'`]*?|\{\s*(?:type\s+[\w$]+(?:\s+as\s+[\w$]+)?\s*(?:,\s*)?)+\}\s*)from\s*["'`][^"'`]*["'`]/g;
+
 /** The paths and names `text` spells, without leading `./`, `../` or `/`. */
 const spelledIn = (text: string) =>
   new Set(
-    (
-      text
-        .replace(/\b(?:import|export)\s+type\b[^;"']*["'][^"']*["']/g, "")
-        .match(/[\w./-]+/g) ?? []
-    ).map((path) => path.replace(/^(?:\.{0,2}\/)+|[./]+$/g, "")),
+    (text.replace(TYPE_ONLY, "").match(/[\w./-]+/g) ?? []).map((path) =>
+      path.replace(/^(?:\.{0,2}\/)+|[./]+$/g, ""),
+    ),
   );
 
 /**
@@ -89,7 +99,43 @@ export function leadsTo(
   return false;
 }
 
-/** The known files `file` imports by a relative specifier, as written. */
+/** What a relative specifier may leave out, in the order resolution tries them. */
+const IMPLIED = [
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".json",
+  "/index.ts",
+  "/index.tsx",
+  "/index.js",
+];
+
+/**
+ * The known file a relative `specifier` in `from` resolves to. It ignores a
+ * query or fragment suffix and accepts the forms the production walk supports:
+ * an extensionless path, a directory index, and a `.js` name for a TypeScript
+ * source. This resolver lives here so the verifier checks the walk instead of
+ * sharing its resolver.
+ */
+function resolveImported(
+  from: string,
+  specifier: string,
+  known: ReadonlySet<string>,
+): string | undefined {
+  const target = posix.normalize(
+    posix.join(posix.dirname(from), specifier.replace(/[?#].*$/, "")),
+  );
+  const candidates = [target, ...IMPLIED.map((suffix) => `${target}${suffix}`)];
+  const compiled = target.replace(/\.[cm]?jsx?$/, "");
+  if (compiled !== target) candidates.push(`${compiled}.ts`, `${compiled}.tsx`);
+  return candidates.find((candidate) => known.has(candidate));
+}
+
+/** The known files `file` imports by a relative specifier. */
 function importedFiles(
   file: string,
   text: string,
@@ -100,8 +146,7 @@ function importedFiles(
   return new Bun.Transpiler({ loader })
     .scanImports(text)
     .filter(({ path }) => path.startsWith("."))
-    .map(({ path }) => posix.join(posix.dirname(file), path))
-    .filter((imported) => known.has(imported));
+    .flatMap(({ path }) => resolveImported(file, path, known) ?? []);
 }
 
 /** The code files test code in `file` names; none for other code. */
@@ -118,4 +163,28 @@ function namedFiles(
       (named) => !TEST_FILE.test(named) && names(file, spelled, named),
     ),
   );
+}
+
+/**
+ * What is wrong with the explicit test file paths on a leg for a change to
+ * `file`: each must be run by the root suite and must lead to `file`. A path
+ * the root suite ignores (such as a package replay) is wrong even when it
+ * imports the change.
+ */
+export function legPathProblems(
+  file: string,
+  paths: string[],
+  files: string[] = tracked,
+  read: ReadFile = cachedReader,
+): string[] {
+  const runnable = new Set(runnableTests(files, read));
+  return paths
+    .filter((path) => !path.endsWith("/"))
+    .map((path) => path.slice(2))
+    .flatMap((path) => {
+      if (!runnable.has(path)) return [`${path} is not run by the root suite`];
+      if (!leadsTo(path, file, files, read))
+        return [`${path} does not lead to ${file}`];
+      return [];
+    });
 }

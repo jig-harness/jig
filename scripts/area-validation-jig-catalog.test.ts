@@ -5,6 +5,7 @@ import {
   cachedReader,
   jig,
   leadsTo,
+  legPathProblems,
   pkgFile,
   planOf,
   testLegs,
@@ -70,13 +71,34 @@ test.each([
     expect(new Set(legs.map((leg) => leg.paths)).size).toBe(1);
     const paths = legs[0]?.paths?.split(" ") ?? [];
     expect(paths.filter((path) => path.endsWith("/")).sort()).toEqual(dirs);
-    // A test file listed beside the directories must itself lead to the change.
-    const unrelated = paths
-      .filter((path) => !path.endsWith("/"))
-      .filter((path) => !leadsTo(path.slice(2), file, tracked, cachedReader));
-    expect(unrelated).toEqual([]);
+    // A test file listed beside the directories must be run by the root suite
+    // and must lead to the change.
+    expect(legPathProblems(file, paths)).toEqual([]);
   },
 );
+
+test("an explicit leg path the root suite does not run fails before the reach check", () => {
+  const file = pkgFile("dispatcher", "src/handlers/route-work-order.ts");
+  const replay = pkgFile("dispatcher", "replay/route-work-order.test.ts");
+  // The replay imports the handler, so reach alone would accept it, but the
+  // root suite ignores package replays.
+  expect(leadsTo(replay, file, tracked, cachedReader)).toBe(true);
+  expect(legPathProblems(file, [`./${replay}`])).toEqual([
+    `${replay} is not run by the root suite`,
+  ]);
+  // A controlled fixture: once the suite runs the same path it passes.
+  const files = ["bunfig.toml", file, replay];
+  const source = (path: string) =>
+    path === replay ? 'import "../src/handlers/route-work-order.ts";' : "";
+  const excluded = (path: string) =>
+    path === "bunfig.toml"
+      ? 'test = { pathIgnorePatterns = ["**/replay/**"] }'
+      : source(path);
+  expect(legPathProblems(file, [`./${replay}`], files, excluded)).toEqual([
+    `${replay} is not run by the root suite`,
+  ]);
+  expect(legPathProblems(file, [`./${replay}`], files, source)).toEqual([]);
+});
 
 test("a package change reaches indirect imports and split paths outside its package", () => {
   const file = pkgFile("hub", "src/main.ts");
@@ -108,6 +130,85 @@ test("a package change reaches indirect imports and split paths outside its pack
       leadsTo(path, file, Object.keys(files), read),
     ),
   ).toEqual([indirect, split]);
+});
+
+test("the leadsTo verifier resolves the supported relative import forms", () => {
+  const testFile = "outside/import-form.test.ts";
+  const cases: {
+    name: string;
+    target: string;
+    specifier: string;
+  }[] = [
+    {
+      name: "an extensionless import",
+      target: "outside/target.ts",
+      specifier: "./target",
+    },
+    {
+      name: "a directory index",
+      target: "outside/dir/index.ts",
+      specifier: "./dir",
+    },
+    {
+      name: "a TypeScript source by its compiled .js name",
+      target: "outside/target.ts",
+      specifier: "./target.js",
+    },
+    {
+      name: "a query suffix",
+      target: "outside/target.ts",
+      specifier: "./target.ts?raw",
+    },
+    {
+      name: "a fragment suffix",
+      target: "outside/target.ts",
+      specifier: "./target.ts#fragment",
+    },
+  ];
+  for (const { name, target, specifier } of cases) {
+    const files: Record<string, string> = {
+      [testFile]: 'import "./helper.ts";',
+      "outside/helper.ts": `import "${specifier}";`,
+      [target]: "",
+    };
+    expect(
+      leadsTo(
+        testFile,
+        target,
+        Object.keys(files),
+        (path) => files[path] ?? "",
+      ),
+      name,
+    ).toBe(true);
+  }
+});
+
+test("the leadsTo verifier ignores inline type-only imports and re-exports", () => {
+  const file = "outside/target.ts";
+  const testFile = "outside/type-only.test.ts";
+  const typeOnly = [
+    `import { type T } from "./target.ts";`,
+    `import { type T as U } from "./target.ts";`,
+    `export { type T } from "./target.ts";`,
+    `export { type T, type U as V } from "./target.ts";`,
+    `import type { T } from "./target.ts";`,
+    `export type { T } from "./target.ts";`,
+  ];
+  for (const statement of typeOnly) {
+    const files: Record<string, string> = { [file]: "", [testFile]: statement };
+    expect(
+      leadsTo(testFile, file, Object.keys(files), (path) => files[path] ?? ""),
+      statement,
+    ).toBe(false);
+  }
+  // A value beside a type specifier still names the module.
+  const mixed: Record<string, string> = {
+    [file]: "",
+    [testFile]: `import { type T, value } from "./target.ts";`,
+  };
+  expect(
+    leadsTo(testFile, file, Object.keys(mixed), (path) => mixed[path] ?? ""),
+  ).toBe(true);
 });
 
 test("on Jig's catalog a protocol change selects the areas of its workspace dependents", () => {
