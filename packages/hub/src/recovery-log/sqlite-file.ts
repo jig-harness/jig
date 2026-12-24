@@ -190,6 +190,25 @@ function verifyHome(db: Database, path: string) {
     throw new RecoveryLogFault("log-replaced", path);
 }
 
+/** Make a private copy of a log readable at its own path, whichever log it is
+ * a copy of. Only a rehearsal may do this, on a copy that it deletes: a Hub
+ * that served from such a file would have lost the log's own proof. */
+export function adoptRehearsalCopy(given: string) {
+  try {
+    const path = locate(given);
+    {
+      using db = new Database(path, { readwrite: true, create: false });
+      verifyFormat(db, path);
+      db.run("PRAGMA journal_mode=WAL");
+      db.run("UPDATE log_home SET path=?,file=?", [path, identity(path)]);
+      db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+    }
+    noteChanged(path);
+  } catch (error) {
+    throw faultOf(error, given);
+  }
+}
+
 /** Both files as this handle left them after its last write. */
 interface LastWrite {
   readonly fence: RecoveryFence;

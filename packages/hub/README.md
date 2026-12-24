@@ -108,7 +108,9 @@ checkpoint in memory. The rehearsal and the recovery after fencing each
 verify the retained chain. A lost or changed entry or payload on either side
 of the checkpoint refuses the start. A pause or a stopped recovery logs
 `hub.recovery-failure` once, with a closed code, the kind of partition and
-the entry it concerns. The event excludes messages and connection strings. A
+the entry it concerns. The event excludes messages and connection strings. For
+an entry that this release can't apply it also says
+[what the entry is and what is wrong](#rehearse-a-way-back). A
 cause that concerns no single entry, such as a fence that another start
 moved, names the last decision this Hub recorded.
 The two are left out when recovery stops before it can tell, as when the
@@ -408,8 +410,64 @@ only when it misses at most one decision, which is then replayed. Always run
 put back before the next start is the same database, and it starts.
 
 A restore refused as `recovery-unsafe` found a copy that does not belong to
-this recovery log, for example another installation's backup, and changed
-nothing in the log.
+this recovery log, for example another installation's backup, or a log with an
+entry that this release can't apply. It changed nothing in the log.
+
+#### Rehearse a way back
+
+A release that changes the database's schema can write decisions that the
+release before it can't replay. Then the older release's `restore` refuses, and
+no backup helps. Find out before you need it, with the **older** release's
+`main.js`, a backup that this release wrote, and the recovery log or a copy of
+it:
+
+```sh
+bun --no-env-file --no-install main.js rehearse-restore hub.json \
+  /srv/backups/hub.sqlite /srv/backups/recovery-log.sqlite
+```
+
+The command only reads the files you name, and restores on private copies in a
+new directory beside the database, which it then deletes. Keep enough free
+space there for the log and two databases. A rehearsal that is killed leaves
+that directory, `hub-restore-rehearsal-` and six characters: delete it, since
+it holds copies of both files. It needs none of the Hub's
+secrets. It prints one line and ends with exit code 0 only when this release can
+replay the whole log onto the database:
+
+```json
+{"rehearsed":{"replays":false,"refused":{"code":"invalid-database","partition":"repo","seq":412,"kind":"future_wait","problem":"unknown-kind"},"originalsUnchanged":true}}
+```
+
+- `replayed` counts the decisions it tried, when all of them apply. Only the
+  kinds of entries that this log holds are proven, so rehearse again with the
+  log of a Hub that has served for a while.
+- `refused` is the first entry that stopped it: the kind of partition, the
+  entry's number there, its `kind` (the table it writes) and, for an event, its
+  `family`.
+- `originalsUnchanged` compares SHA-256 digests of the files from before and
+  after. When a program changed them meanwhile, as a serving Hub does, a
+  rehearsal that found no fault ends as `hub-busy`: give it copies.
+
+It rehearses the replay alone. The real `restore` also checks the installed
+package's digest and the [source bindings](#source-bindings-at-a-restore).
+
+`restore` and `start` log the same fields in `hub.recovery-failure`:
+
+| `problem` | What stands in the way |
+| --- | --- |
+| `unknown-kind` | This release has no such table in its entries. |
+| `unknown-column` | The row has a column that this schema lacks. |
+| `missing-column` | The row lacks a column that this schema has. |
+| `refused-value` | A constraint of this schema refuses a value. |
+| `unreadable-value` | This release can store the row but not read it. |
+| `different-row` | The database holds another row than the entry replaces, as when it isn't this Hub's. |
+| `other-partition` | The row belongs to a partition that the entry may not change. |
+| `malformed` | The entry isn't in the log's form. |
+
+The older release must have this command itself. It rehearses a database and
+a log in files, not in PostgreSQL. The release
+notes of each release that moves the schema say "Way back after serving: yes"
+or "no". With no, plan the switch as forward-only.
 
 #### Source bindings at a restore
 
