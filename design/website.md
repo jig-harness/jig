@@ -66,8 +66,8 @@ These rules bind every page:
   repository can [delegate a merge at a certified
   head](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
 - A figure explains the steps themselves. No page carries an invented running
-  example through its sections. Where a reader wants to see a real case, the
-  page links to a merged pull request of Jig's own and says what it shows.
+  example through its sections, and none sends a reader to a bare pull request
+  on GitHub as the example: its many comments explain little to a newcomer.
 - The dashboard's sample data is labelled as sample data wherever it stands.
 - A section says what it has to say without the one before it.
 - [The voice](../docs/VOICE.md) binds headings, captions and labels too.
@@ -77,7 +77,7 @@ These rules bind every page:
 | Menu | Pages | Reader and question |
 |------|-------|---------------------|
 | **Home** `/` (the logo) | The steps from issue to merge, how a team runs it, the dashboard, the audit | Evaluator: what is Jig, and who merges? |
-| **How it works** `/factory/` | Overview, Architecture `/factory/architecture/`, The line, With a hub | Evaluator: what runs where, and who decides? |
+| **How it works** `/factory/` | Overview, The line, With a hub, Architecture `/factory/architecture/` | Evaluator: what runs where, and who decides? |
 | **Dashboard** `/dashboard/` | The dashboard itself, running on sample data | Evaluator: what will I see and do? |
 | **Adopt** `/adopt/` | Getting started, the guides, the plugin, configuration, extending, mechanisms | Adopter: how do I start? |
 | **Docs** `/docs/` | Index of all reference pages, modules, skills, principles, glossary, the Protocol, what's new, statistics | Adopter, agent: where is the exact rule? |
@@ -113,13 +113,15 @@ has these sections, in this order, and fits in about four screens at 1440 by
 900 pixels:
 
 1. **The opening.** The headline and the text under it, with "Install Jig" as
-   the main action and a plain link to How it works. Beside them a scene shows
+   the main action and a plain link to How it works. One line under them says
+   what Jig costs: its license, and that it uses the coding agent and the
+   account the team already has. Beside them a scene shows
    the stations Issue, Build, Check, Repair, Review and Merge. A light carries
    a change from one to the next. Where it stops, the station is lit and the
    sentence under the scene says what happens there and who does it. The
    sentences are in `website/src/lib/steps.ts` and state
    [FACTORY.md](../FACTORY.md)'s facts. On a phone the scene and its sentence
-   fit on one screen. Under the scene stands the link to a real pull request.
+   fit on one screen.
 2. **How a team runs it.** In your session and with a hub, each with a small
    figure, its text from the README and the hub's status.
 3. **The dashboard.** A desktop and a phone picture in frames, and a link to
@@ -406,10 +408,11 @@ The shared scripts keep these rules, so a page uses them instead of its own:
   with 512-pixel PNGs of the first three; the adaptive one, which follows the
   reader's theme, is the favicon, and the accent one on a square background
   is `public/apple-touch-icon.png`).
-- **Dashboard pictures** (`website/public/dashboard/*.webp`): one desktop and
-  one phone view in both themes, for the home page and as the still of the
-  demo. Each stands in a device frame with its alt text and the words "sample
-  data".
+- **Dashboard pictures**
+  (`website/public/dashboard/{desktop,phone}-{dark,light}.webp`): one desktop
+  and one phone view in both themes, for the home page and as the still of
+  [the demo](#the-dashboard-page). Each stands in a device frame with its alt
+  text and the words "sample data".
 
 ### The dashboard page
 
@@ -417,25 +420,33 @@ The page runs Jig's real dashboard, the app of `packages/app`, in the
 reader's browser. A desktop and a phone stand beside each other and show the
 same invented team, and what the reader does on one shows on the other.
 
-- A stand-in for the hub answers the app's calls inside the page. It is typed
-  against the app's protocol, so a protocol change that breaks the demo fails
-  a check. It shows only states the hub can send.
-- The demo asks for nothing but its own files. It has no sign-in, no push
-  permission and no service worker. A link of the app that would leave
-  answers inside the frame that this is sample data.
-- "Sample data" is always in view, and Reset starts the demo again.
-- It loads when the reader comes near it. Until then, and without JavaScript,
-  the still stands in the frame.
-- The things to try beside it act on the frames and do not scroll the page.
-- The demo's own address stays out of search engines, the site's search and
-  `llms.txt`.
+- **The app is unchanged.** `scripts/build-demo.ts` builds it into
+  `public/dashboard/demo/app/` before every build of the site; the output is
+  not in Git.
+- **A stand-in for the hub** (`src/demo/hub.ts`) answers the app's calls in the
+  page around the frames, so both show one team. It is typed against the app's
+  protocol, so a protocol change that breaks the demo fails a check. It shows
+  only states the hub can send.
+- **The demo asks for nothing but its own files.** `src/demo/frame.ts` runs in
+  each frame before the app. It hands the app's calls to the stand-in, keeps
+  storage in memory, and removes push, the service worker and the install
+  prompt. There is no sign-in. A link of the app that would leave answers
+  inside the frame that this is sample data.
+- **"Sample data" is always in view**, and Reset starts the demo again.
+- **It loads when the reader comes near it.** Until then, and without
+  JavaScript, the picture stands in the frame.
+- **The things to try** beside it act on the frames and do not scroll the page.
+- **Its own address** is `/dashboard/demo/`. Search engines, the site's search
+  and `llms.txt` leave it out.
 
-`bun website/scripts/dashboard-shots.ts`, run from the repository root after
-`bun install` with Chromium and `cwebp` available, remakes the still pictures
-from the real app with invented data, never a person's. Whoever changes a
-pictured view looks at the pictures and remakes them where they no longer
-fit. Before changing what the page says a person can do, check the
-[operator guide](../packages/hub/README.md) and the views in `packages/app/src`.
+`bun run check-demo`, in `website/` after a build, presses the controls of the
+built page in Chromium. It fails on a request for anything but the site's own
+files and on a press that moves the page. `bun run dashboard-stills` takes the
+pictures from the demo, and a check fails when the sample team has changed
+since. Whoever changes a pictured view looks at the pictures and remakes them
+where they no longer fit. Before changing what the page says a person can do,
+check the [operator guide](../packages/hub/README.md) and the views in
+`packages/app/src`.
 
 ### Interactions
 

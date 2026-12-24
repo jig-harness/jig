@@ -105,11 +105,11 @@ test("nightly.yml runs Windows non-test checks once, caches Bun packages, and sk
   expect(hasRootBunInstall(wf.jobs.website)).toBe(false);
 });
 
-test("website.yml deploys without an unneeded root bun install", () => {
+test("website.yml installs the root's packages, which the live dashboard is built from", () => {
   const wf = readYaml(".github/workflows/website.yml") as {
     jobs: Record<string, Job>;
   };
-  expect(hasRootBunInstall(wf.jobs.deploy)).toBe(false);
+  expect(hasRootBunInstall(wf.jobs.deploy)).toBe(true);
 });
 
 test("lefthook.yml pre-commit biome hook formats .tsx files", () => {

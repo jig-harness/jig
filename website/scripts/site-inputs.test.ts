@@ -808,7 +808,7 @@ test("an Astro import resolves to a tracked file as the bundler would, or is rep
 
 /**
  * Everything the website's build runs or reads as code: the files Bun's
- * bundler reaches from every script under website/ (its configuration
+ * bundler reaches from the build scripts under website/ (its configuration
  * included), from what the Astro components import and from the audit
  * renderer, and the sources the read analysis covers, which are all of
  * those that are code, so a helper anywhere in the closure has its reads
@@ -825,7 +825,11 @@ async function buildClosure(files: string[]) {
     siteSources(new Map(site.map((f) => [f, text(f)]))),
   );
   const entries = files.filter(
-    (f) => /^website\/.*\.ts$/.test(f) && !f.endsWith(".test.ts"),
+    (f) =>
+      /^website\/.*\.ts$/.test(f) &&
+      !f.endsWith(".test.ts") &&
+      // Chromium captures are an offline generator. Astro reads its committed output.
+      f !== "website/scripts/dashboard-stills.ts",
   );
   entries.push(...astro.code);
   const build = await Bun.build({

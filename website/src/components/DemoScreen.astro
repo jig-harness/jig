@@ -1,0 +1,50 @@
+---
+// One screen of the live demo: a picture of the dashboard, and over it the
+// dashboard itself once scripts/dashboard-demo.ts has loaded it.
+interface Props {
+  screen: "desktop" | "phone";
+  alt: string;
+}
+const { screen, alt } = Astro.props;
+---
+
+<div class="screen" data-demo-screen={screen}>
+  {(["dark", "light"] as const).map((theme) => (
+    <img class={theme} src={`/dashboard/${screen}-${theme}.webp`} alt={alt} width={screen === "desktop" ? 1590 : 780} height={screen === "desktop" ? 1080 : 1640} decoding="async" />
+  ))}
+</div>
+
+<style>
+  .screen {
+    position: relative;
+    height: 100%;
+    overflow: hidden;
+    border-radius: 0 0 14px 14px;
+    background: var(--bg);
+  }
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 0 0;
+  }
+  .light,
+  :global([data-theme="light"]) .dark {
+    display: none;
+  }
+  :global([data-theme="light"]) .light {
+    display: block;
+  }
+  .screen :global(iframe) {
+    position: absolute;
+    inset: 0 auto auto 0;
+    border: 0;
+    background: var(--bg);
+    transform-origin: 0 0;
+    opacity: 0;
+  }
+  .screen :global(iframe[data-ready]) {
+    opacity: 1;
+  }
+</style>

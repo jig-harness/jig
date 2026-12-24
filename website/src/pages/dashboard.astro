@@ -1,0 +1,202 @@
+---
+import DemoControls from "../components/DemoControls.astro";
+import DemoScreen from "../components/DemoScreen.astro";
+import DeviceFrame from "../components/DeviceFrame.astro";
+import FormerAnchors from "../components/FormerAnchors.astro";
+import HubStatus from "../components/HubStatus.astro";
+import Relay from "../layouts/Relay.astro";
+
+const tries = [
+  { id: "question", text: "Answer the question an agent is asking" },
+  { id: "held", text: "See why a change waits" },
+  { id: "merge", text: "Ask for a merge" },
+];
+---
+
+<Relay title="Dashboard" description="Use Jig's dashboard with an invented team, on a desktop screen and a phone that show the same work.">
+  <section class="wrap demo" data-demo>
+    <FormerAnchors ids={["work", "merge", "inbox", "queue", "health"]} />
+    <header class="head-row">
+      <h1 class="display">Try the <em>dashboard</em></h1>
+      <p class="lede">This is the dashboard in which a team follows its agents, answers their questions and asks for merges. <span class="both">The team is invented, and both screens show it: answer on the phone, and the desktop changes.</span><span class="one">The team is invented, and what you do here changes only this sample.</span></p>
+    </header>
+    <a class="past" href="#limits">Skip past the demo</a>
+    <div class="screens">
+      <div class="small-bar"><span>Sample data</span><span class="controls"><DemoControls /></span></div>
+      <DeviceFrame kind="desktop" label="Sample data" class="wide">
+        <DemoControls slot="bar" />
+        <DemoScreen screen="desktop" alt="The dashboard on a desktop: a list of the work of a sample team, and beside it an issue whose agent waits for an answer." />
+      </DeviceFrame>
+      <DeviceFrame kind="phone" class="hand">
+        <DemoScreen screen="phone" alt="The dashboard on a phone: the question an agent asks, with two answers to choose from." />
+      </DeviceFrame>
+    </div>
+    <noscript><p class="said">The live dashboard needs JavaScript. These pictures show it with the same sample data.</p></noscript>
+    <p class="said" role="status" data-demo-said>Press anything in the dashboard, or start with one of these.</p>
+    <div class="tries">
+      {tries.map(({ id, text }) => <button type="button" class="btn outline" data-demo-try={id} aria-pressed="false" disabled>{text}</button>)}
+      <a class="alone go" href="/dashboard/demo/">Open the demo on its own</a>
+    </div>
+  </section>
+
+  <section class="band wrap" id="limits">
+    <h2 class="display">What the demo leaves out</h2>
+    <div class="limits">
+      <div>
+        <h3 class="display">Who may do what</h3>
+        <p>In the demo you may do everything. In a team, each person's access says which repositories they see, whether they may answer agents and hold work, and whether they may ask for a merge.</p>
+      </div>
+      <div>
+        <h3 class="display">Merging starts switched off</h3>
+        <p>A person merges on GitHub until the team turns dashboard merges on. After that, a person with the right to merge can ask for one here, and Jig checks the change once more before it sends the merge.</p>
+      </div>
+      <div>
+        <h3 class="display">Where it runs</h3>
+        <HubStatus />
+      </div>
+    </div>
+  </section>
+</Relay>
+
+<script>
+  import "../scripts/dashboard-demo.ts";
+</script>
+
+<style>
+  .demo {
+    padding-block: 26px 40px;
+    border-bottom: 1px solid var(--line);
+  }
+  .demo h1.display {
+    flex: none;
+    font-size: clamp(38px, 3.9vw, 54px);
+  }
+  .demo .lede {
+    max-width: 68ch;
+    margin: 0;
+    font-size: 16.5px;
+  }
+  .past {
+    position: absolute;
+    left: -9999px;
+  }
+  .past:focus {
+    position: static;
+    display: inline-block;
+    padding-block: 6px;
+  }
+  .screens {
+    --tall: clamp(480px, calc(100svh - 336px), 680px);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 284px;
+    align-items: stretch;
+    gap: clamp(16px, 2vw, 30px);
+    margin-top: 22px;
+  }
+  .screens :global(.device) {
+    height: var(--tall);
+  }
+  .small-bar,
+  .one {
+    display: none;
+  }
+  .tries {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+    margin-top: 12px;
+  }
+  .tries .btn {
+    min-height: 44px;
+    padding: 6px 16px;
+    font-size: 14.5px;
+  }
+  .tries .btn[aria-pressed="true"] {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .tries .btn:disabled {
+    color: var(--muted);
+    cursor: default;
+  }
+  .alone {
+    margin-left: auto;
+  }
+  .said {
+    min-height: 1.6em;
+    margin: 14px 0 0;
+    color: var(--muted);
+    font-size: 15px;
+  }
+  .limits {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 28px clamp(24px, 4vw, 56px);
+    margin-top: 34px;
+  }
+  .limits p {
+    margin: 12px 0 0;
+    text-wrap: pretty;
+  }
+  .limits :global(h3.display + *) {
+    margin-top: 12px;
+  }
+  @media (width <= 1000px) {
+    .limits {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (width <= 900px) {
+    .demo {
+      padding-block: 24px 32px;
+    }
+    .screens {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+    .screens :global(.wide),
+    .both {
+      display: none;
+    }
+    .one {
+      display: inline;
+    }
+    .small-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 6px 2px 14px;
+      border: 1px solid var(--line);
+      border-bottom: 0;
+      border-radius: 14px 14px 0 0;
+      background: var(--raised);
+      font-size: 14px;
+      font-weight: 650;
+    }
+    .controls {
+      display: flex;
+      gap: 6px;
+    }
+    .screens :global(.hand) {
+      height: 68svh;
+      padding: 0;
+      border-radius: 0 0 14px 14px;
+      box-shadow: none;
+    }
+    .screens :global(.hand .screen) {
+      border: 0;
+      border-radius: 0 0 13px 13px;
+    }
+    .tries .btn {
+      width: 100%;
+    }
+    .alone {
+      margin-left: 0;
+    }
+    .said {
+      min-height: 4.8em;
+      line-height: 1.6;
+    }
+  }
+</style>

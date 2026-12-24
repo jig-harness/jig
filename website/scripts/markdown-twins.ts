@@ -77,9 +77,8 @@ function isChrome(el: Element, parent: Element | Root): boolean {
       classesOf(parent).includes("code")) ||
     (el.properties?.hidden !== undefined && !isChoicePanel(el)) ||
     el.properties?.ariaHidden === "true" ||
-    classes.some((c) => ["tabs", "checks-head"].includes(c)) ||
     // A picture drawn once per theme: the light one stands for both.
-    (el.tagName === "img" && classes.includes("shot-dark"))
+    classes.some((c) => ["tabs", "checks-head", "shot-dark"].includes(c))
   );
 }
 
@@ -586,8 +585,12 @@ export async function htmlToMarkdown(
   return String(file).trim().concat("\n");
 }
 
+/** The live dashboard is a program to use, with nothing in it to read. */
+const DEMO = join(dist, "dashboard/demo");
+
 /** The built pages: `index.html` files, by route. */
 function pageFiles(dir: string): string[] {
+  if (dir === DEMO) return [];
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
     e.isDirectory()
       ? pageFiles(join(dir, e.name))

@@ -84,6 +84,11 @@ const START_PAGE: Link = {
 /** Pages that belong to no section's file, listed in the root index. */
 const ROOT_PAGES: readonly Link[] = [
   {
+    title: "Dashboard",
+    route: "/dashboard/",
+    note: "what a team does in the hub's dashboard, with a live version on sample data for a browser",
+  },
+  {
     title: "Docs",
     route: "/docs/",
     note: "every document by what you want to do, and the reference by kind",
