@@ -1,7 +1,9 @@
 /**
  * The grace a claim gives a same-time attempt listed before its own marker
  * (`claim-token.ts`) runs from when its marker's post answered, so a marker
- * the tracker created late never spends it before the other attempt claims.
+ * the tracker created late never spends it before the other attempt claims,
+ * and the attempt listed first keeps reading until the later-listed one's
+ * outcome record lands, however late its writes answer.
  */
 import { expect, it } from "bun:test";
 import type { Clock } from "../../clock.ts";
@@ -13,6 +15,7 @@ import {
   readClaimMarker,
 } from "../../../../packages/harness/src/shared/pickup/claim-marker.ts";
 import {
+  CLAIM_LAPSE_MS,
   claimWithMarker,
   RECOVERY_DEADLINE_MS,
 } from "../../../../packages/harness/src/shared/pickup/claim-token.ts";
@@ -143,4 +146,84 @@ it("keeps reading until a same-time attempt whose marker post answered late yiel
     clock,
   );
   expect(out).toMatchObject({ outcome: "claimed", recovery: "reclaimed" });
+});
+
+/**
+ * This attempt's listing misses its own marker after the write until 66
+ * seconds, so it waits on the same-time attempt listed after it. That
+ * attempt's record lands `recordedAt` after both markers were created, or
+ * never when it is `null`.
+ */
+async function waitOnLaterListed(recordedAt: number | null) {
+  let now = 1_800_000_000_000;
+  const started = now;
+  const sameAt = isoFromMs(now);
+  const ownBackAt = 66_000;
+  const comment = (id: string, body: string): CommentFact => ({
+    id,
+    body,
+    createdAt: sameAt,
+    trusted: true,
+  });
+  const posted: CommentFact[] = [];
+  const rival = comment(
+    "x",
+    claimMarkerBody({ attempt: "other", ...FACTS, at: sameAt }),
+  );
+  const yielded = comment(
+    "x-outcome",
+    claimOutcomeBody({ attempt: "other", outcome: "unresolved", at: sameAt }),
+  );
+  const clock: Clock = {
+    now: () => now,
+    sleep: async (ms) => {
+      now += ms;
+    },
+  };
+  let reads = 0;
+  const out = await claimWithMarker(
+    {
+      postComment: async (_key, body) => {
+        posted.push(comment(`c${posted.length}`, body));
+      },
+      issueComments: async () => {
+        reads++;
+        if (reads === 1) return { uuid: "u", comments: [...posted] };
+        const elapsed = now - started;
+        const listed = elapsed >= ownBackAt ? [...posted, rival] : [rival];
+        const landed = recordedAt !== null && elapsed >= recordedAt;
+        return { uuid: "u", comments: landed ? [...listed, yielded] : listed };
+      },
+      deleteComment: () => Promise.resolve(),
+    },
+    "#5",
+    FACTS,
+    (): Promise<ClaimResult> =>
+      Promise.resolve({
+        outcome: "claimed",
+        issue: "#5",
+        claimant: { id: "u", name: "factory" },
+        state: "In Progress",
+      }),
+    clock,
+  );
+  return { out, elapsed: now - started };
+}
+
+it("keeps reading past the recovery deadline until a later-listed attempt's delayed outcome record lands", async () => {
+  // That attempt's marker post answers 30 seconds late, it yields half a
+  // recovery deadline later, and its `unresolved` record then takes 20
+  // seconds: it lands at 95 seconds, past the 90-second deadline.
+  const { out, elapsed } = await waitOnLaterListed(
+    30_000 + RECOVERY_DEADLINE_MS / 2 + 20_000,
+  );
+  expect(elapsed).toBeGreaterThan(RECOVERY_DEADLINE_MS);
+  expect(out).toMatchObject({ outcome: "claimed", recovery: "reclaimed" });
+});
+
+it("stands down unresolved once a later-listed attempt that never records has lapsed", async () => {
+  const { out, elapsed } = await waitOnLaterListed(null);
+  expect(elapsed).toBeGreaterThanOrEqual(CLAIM_LAPSE_MS);
+  expect(elapsed).toBeLessThan(CLAIM_LAPSE_MS + 10_000);
+  expect(out).toMatchObject({ outcome: "stood_down", recovery: "unresolved" });
 });

@@ -51,9 +51,14 @@
  * by its own host's clock (the tracker's clock and a host's may differ, so the two
  * are never compared), standing down `unresolved`. The one listed first
  * keeps reading through the whole recovery deadline, which covers a marker
- * post's tracker write bound plus that half deadline, so it is still there
- * to reclaim when the later one yields, even when the tracker answered that
- * marker's post late.
+ * post's tracker write bound plus that half deadline. Past that deadline it
+ * goes on reading while every attempt it still waits on is listed after its
+ * own marker: each of those reads this one as earlier, so it ends by
+ * recording an outcome (`claimed` once it sees this one released, or
+ * `unresolved` when it yields or its own reads run out), however late its
+ * marker post and that record land. It waits for that record until
+ * `CLAIM_LAPSE_MS`, when such a marker no longer holds the item; an attempt
+ * that crashed before recording stops it there.
  * An attempt's first recorded outcome is the one that counts.
  *
  * "Earliest" is the tracker's own order of an item's comments
@@ -117,7 +122,8 @@ const RECOVERY_DELAY_MS = 3_000;
  * reads the outcome records again before it calls its ownership unresolved:
  * long enough for an earlier attempt, which takes seconds, to record how it
  * ended, and enough reads to span `RECOVERY_DEADLINE_MS`, so a tied peer's
- * yield cannot land after they stop.
+ * yield cannot land after they stop. Reads awaiting attempts listed after
+ * this one's own marker go on past it (`AWAIT_LATER_MS`).
  */
 export const RECOVERY_READS = RECOVERY_DEADLINE_MS / RECOVERY_DELAY_MS;
 /**
@@ -125,6 +131,12 @@ export const RECOVERY_READS = RECOVERY_DEADLINE_MS / RECOVERY_DELAY_MS;
  * same-time tie keeps reading before it yields to the earlier-listed one.
  */
 const YIELD_GRACE_MS = RECOVERY_DEADLINE_MS / 2;
+/**
+ * The longest recovery reads for while every attempt it waits on is listed
+ * after its own marker: such an attempt records an outcome once its own
+ * writes answer, and its marker holds the item for no longer than this.
+ */
+const AWAIT_LATER_MS = CLAIM_LAPSE_MS;
 
 export type TokenTracker = Pick<
   Tracker,
@@ -399,10 +411,16 @@ export async function claimWithMarker(
     const outcomes = new Map<string, ClaimOutcome>();
     for (const v of [first, after]) remember(outcomes, v);
     const startedAt = clock.now();
-    const expired = () => clock.now() - startedAt >= RECOVERY_DEADLINE_MS;
-    // Read 0 is the listing the claim already holds: `after`.
-    for (let read = 0; read <= RECOVERY_READS; read++) {
-      const listing = read === 0 ? after : await nextListing(expired);
+    // The bound in force: the whole recovery deadline, or, while every
+    // attempt still open is listed after this one's own marker, until that
+    // attempt's outcome record lands, within `AWAIT_LATER_MS`.
+    let bound = RECOVERY_DEADLINE_MS;
+    const expired = () => clock.now() - startedAt >= bound;
+    // Read 0 is the listing the claim already holds: `after`. The bound in
+    // force ends the reads, by the clock (`nextListing`) and by their count
+    // (`RECOVERY_READS` for the recovery deadline).
+    for (let read = 0; read <= bound / RECOVERY_DELAY_MS; read++) {
+      const listing = read === 0 ? after : await nextListing(expired, bound);
       if (typeof listing === "string") {
         failure = listing;
         break;
@@ -415,7 +433,8 @@ export async function claimWithMarker(
         await withdraw(reason, last);
         return { outcome: "stood_down", issue: key, reason, recovery: "held" };
       }
-      if (settled === "reclaimed") return reclaim(last, expired);
+      if (settled === "reclaimed") return reclaim(last, expired, bound);
+      bound = settled === "await" ? AWAIT_LATER_MS : RECOVERY_DEADLINE_MS;
       if (settled === "yield" && clock.now() - postedAt >= YIELD_GRACE_MS)
         return standDownUnresolved(
           `${key} was assigned and started, but a claim listed before this one, whose marker carries the same time or later, recorded no outcome; this one stands down so that one can hold it, and a person must check it if it does not`,
@@ -450,8 +469,11 @@ export async function claimWithMarker(
    * deadline passed before or after the pause, or the read failed or ended
    * past it (such a listing settles nothing).
    */
-  async function nextListing(expired: () => boolean): Promise<View | string> {
-    const ranOut = `recovery ran past ${RECOVERY_DEADLINE_MS / 1000} seconds`;
+  async function nextListing(
+    expired: () => boolean,
+    bound: number,
+  ): Promise<View | string> {
+    const ranOut = `recovery ran past ${bound / 1000} seconds`;
     if (expired()) return ranOut;
     await clock.sleep(RECOVERY_DELAY_MS);
     if (expired()) return ranOut;
@@ -467,15 +489,13 @@ export async function claimWithMarker(
   async function reclaim(
     last: View,
     expired: () => boolean,
+    bound: number,
   ): Promise<TokenResult> {
     const changed =
       (await revalidate?.(result).catch(
         (error: unknown) =>
           `${key} could not be read again to confirm the claim: ${reasonOf(error)}`,
-      )) ??
-      (expired()
-        ? `recovery ran past ${RECOVERY_DEADLINE_MS / 1000} seconds`
-        : null);
+      )) ?? (expired() ? `recovery ran past ${bound / 1000} seconds` : null);
     if (changed)
       return standDownUnresolved(
         `${key} changed while the claim settled, so it is not started here: ${changed}`,
@@ -501,14 +521,16 @@ function remember(outcomes: Map<string, ClaimOutcome>, v: View): void {
  * claim (`held`), none is left while this attempt's own marker lists
  * (`reclaimed`), or the question stays open. It stays open as `yield` when
  * an attempt still in `open` is listed before this one's own marker with a
- * time no earlier than it, so that attempt may be waiting on this one.
+ * time no earlier than it, so that attempt may be waiting on this one; as
+ * `await` when every attempt still in `open` is listed after it, so each
+ * reads this one as earlier and ends by recording an outcome.
  */
 function settle(
   v: View,
   attempt: string,
   ownAt: number,
   open: Set<string>,
-): "held" | "reclaimed" | "yield" | "open" {
+): "held" | "reclaimed" | "yield" | "await" | "open" {
   const listed = earlier(v, attempt);
   const lostOwn = listed === "missing";
   for (const m of lostOwn ? postedBefore(v, attempt, ownAt) : listed)
@@ -519,10 +541,11 @@ function settle(
   if (open.size === 0) return "reclaimed";
   const own = v.markers.findIndex((m) => m.attempt === attempt);
   const at = (v.markers[own] as Marker).createdAt;
-  const tied = v.markers
-    .slice(0, own)
-    .some((m) => open.has(m.attempt) && m.createdAt >= at);
-  return tied ? "yield" : "open";
+  const before = v.markers.slice(0, own);
+  if (before.some((m) => open.has(m.attempt) && m.createdAt >= at))
+    return "yield";
+  const later = new Set(v.markers.slice(own + 1).map((m) => m.attempt));
+  return [...open].every((a) => later.has(a)) ? "await" : "open";
 }
 
 /** Run a tracker claim with the repository's marker and verify the resulting ownership. */
