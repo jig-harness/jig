@@ -121,6 +121,12 @@ function controlText(item: Item): string[] {
   ];
 }
 
+function endedText(item: Item, name: string): string {
+  if (item.attempt?.end !== "asked") return `${name} ended.`;
+  const waits = item.kind === "issue" && item.question;
+  return `${name} asked a person${waits ? " and waits for the answer" : ""}.`;
+}
+
 function attemptText(item: Item, now: number): string[] {
   const { attempt } = item;
   if (!attempt) return [];
@@ -129,13 +135,7 @@ function attemptText(item: Item, now: number): string[] {
       ? `Attempt ${attempt.number}`
       : `Repair round ${attempt.number}`;
   const { approval } = attempt;
-  if (attempt.endedAtMs !== undefined) {
-    if (attempt.end === "asked")
-      return [
-        `${name} asked a person${item.kind === "issue" && item.question ? " and waits for the answer" : ""}.`,
-      ];
-    return [`${name} ended.`];
-  }
+  if (attempt.endedAtMs !== undefined) return [endedText(item, name)];
   if (approval?.approvedBy)
     return [
       `Approved by ${approval.approvedBy} at ${iso(approval.approvedAtMs ?? now)}.`,
@@ -207,6 +207,22 @@ const linkedPull = (pull: Pull): LinkedPullSummary => ({
   linkSource: "dispatcher",
 });
 
+function issueReason(issue: Issue, team: Team, now: number): string[] {
+  const { attempt, opened } = issue;
+  return [
+    ...controlText(issue),
+    ...(opened && attempt
+      ? [
+          `Attempt ${attempt.number} opened draft pull request #${opened.number}.`,
+        ]
+      : attemptText(issue, now)),
+    ...(issue.askedFor && mayStart(issue, team)
+      ? [`Offered to a machine until ${iso(issue.changedAtMs + LEASE_MS)}.`]
+      : []),
+    ...(attempt || issue.askedFor ? [] : ["No offer to a machine is open."]),
+  ];
+}
+
 function issueRow(issue: Issue, team: Team, now: number): ViewerRowUpdate {
   const { attempt, opened } = issue;
   const blocker = team.items.find(
@@ -215,26 +231,13 @@ function issueRow(issue: Issue, team: Team, now: number): ViewerRowUpdate {
   const parent = team.items.find(
     ({ kind, number }) => kind === "issue" && number === issue.epic,
   );
-  const queued = mayStart(issue, team);
-  const reason = [
-    ...controlText(issue),
-    ...(opened && attempt
-      ? [
-          `Attempt ${attempt.number} opened draft pull request #${opened.number}.`,
-        ]
-      : attemptText(issue, now)),
-    ...(issue.askedFor && queued
-      ? [`Offered to a machine until ${iso(issue.changedAtMs + LEASE_MS)}.`]
-      : []),
-    ...(attempt || issue.askedFor ? [] : ["No offer to a machine is open."]),
-  ];
   const kinds = [
     ...(awaitsApproval(issue) ? ["human-decision" as const] : []),
     ...controlKinds(issue),
     ...(blocker ? ["dependency-blocked" as const] : []),
   ];
   return {
-    ...common(issue, reason),
+    ...common(issue, issueReason(issue, team, now)),
     issueKey: String(issue.number),
     issueRef: issueRefOf(issue),
     state: issueState(issue),
@@ -253,13 +256,30 @@ function issueRow(issue: Issue, team: Team, now: number): ViewerRowUpdate {
 const liveWish = ({ wish }: Pull): Wish | undefined =>
   wish && wish.stage !== "ended" && wish.stage !== "merged" ? wish : undefined;
 
-function pullRow(pull: Pull, now: number): ViewerRowUpdate {
-  const target = targetOf(pull);
-  const { issue, mergedAs } = pull;
-  const waits = waitsOf(pull);
-  const ready = isReady(pull);
-  const checked = checkedAt(pull, now);
-  const wish = liveWish(pull);
+function pullReason(pull: Pull, now: number): string[] {
+  const { mergedAs } = pull;
+  if (mergedAs)
+    return [
+      `Pull request #${pull.number} was merged as ${mergedAs.slice(0, 12)}.`,
+      FOLLOWUPS[pull.followup ?? "due"],
+      ...(isRunning(pull) ? attemptText(pull, now) : []),
+    ];
+  return [
+    ...controlText(pull),
+    ...attemptText(pull, now),
+    ...waitsOf(pull).map((wait) => `Waiting for ${WAIT_WORDS[wait]}.`),
+  ];
+}
+
+function pullState(pull: Pull): ViewerRowUpdate["state"] {
+  if (isRunning(pull)) return "running";
+  if (pull.mergedAs) return "merged";
+  if (isStopped(pull)) return "stopped";
+  return isReady(pull) ? "ready-to-merge" : "blocked";
+}
+
+/** What the row of a pull request that is still open says besides. */
+function openPull(pull: Pull, checked: number) {
   const kinds = [
     ...(pull.checks === "failed" ? ["ci-failing" as const] : []),
     ...(!pull.reviewed && pull.checks === "passed"
@@ -267,29 +287,35 @@ function pullRow(pull: Pull, now: number): ViewerRowUpdate {
       : []),
     ...controlKinds(pull),
   ];
-  const reason = mergedAs
-    ? [
-        `Pull request #${pull.number} was merged as ${mergedAs.slice(0, 12)}.`,
-        FOLLOWUPS[pull.followup ?? "due"],
-        ...(isRunning(pull) ? attemptText(pull, now) : []),
-      ]
-    : [
-        ...controlText(pull),
-        ...attemptText(pull, now),
-        ...waits.map((wait) => `Waiting for ${WAIT_WORDS[wait]}.`),
-      ];
   return {
-    ...common(pull, reason),
+    mergeReadiness: isReady(pull) ? ("ready" as const) : ("blocked" as const),
+    checking: false,
+    readinessExpiresAtMs: pull.holds.length ? null : checked + READY_MS,
+    approval: {
+      target: targetOf(pull),
+      sourceRevision: pull.revision,
+      observedAtMs: checked,
+      expiresAtMs: checked + READY_MS,
+      coverage: "complete" as const,
+      forgeDecision: "none" as const,
+      jigRequirement: "unknown" as const,
+      jigReason: "unknown" as const,
+      humanHeadApproval: "unknown" as const,
+      blockersComplete: false,
+      approvalWait: "unknown" as const,
+    },
+    ...(kinds.length ? { blockerKinds: kinds } : {}),
+  } satisfies Partial<ViewerRowUpdate>;
+}
+
+function pullRow(pull: Pull, now: number): ViewerRowUpdate {
+  const { issue, mergedAs } = pull;
+  const checked = checkedAt(pull, now);
+  const wish = liveWish(pull);
+  return {
+    ...common(pull, pullReason(pull, now)),
     prNumber: pull.number,
-    state: isRunning(pull)
-      ? "running"
-      : mergedAs
-        ? "merged"
-        : isStopped(pull)
-          ? "stopped"
-          : ready
-            ? "ready-to-merge"
-            : "blocked",
+    state: pullState(pull),
     author: pull.author,
     isDraft: pull.draft,
     ciStatus: pull.checks,
@@ -299,28 +325,8 @@ function pullRow(pull: Pull, now: number): ViewerRowUpdate {
     ...linesOf(pull.files),
     ...(pull.repairs ? { repairRounds: pull.repairs } : {}),
     updatedAtMs: mergedAs ? pull.changedAtMs : checked,
-    mergeTarget: target,
-    ...(mergedAs
-      ? { closedAtMs: pull.changedAtMs }
-      : {
-          mergeReadiness: ready ? ("ready" as const) : ("blocked" as const),
-          checking: false,
-          readinessExpiresAtMs: pull.holds.length ? null : checked + READY_MS,
-          approval: {
-            target,
-            sourceRevision: pull.revision,
-            observedAtMs: checked,
-            expiresAtMs: checked + READY_MS,
-            coverage: "complete" as const,
-            forgeDecision: "none" as const,
-            jigRequirement: "unknown" as const,
-            jigReason: "unknown" as const,
-            humanHeadApproval: "unknown" as const,
-            blockersComplete: false,
-            approvalWait: "unknown" as const,
-          },
-          ...(kinds.length ? { blockerKinds: kinds } : {}),
-        }),
+    mergeTarget: targetOf(pull),
+    ...(mergedAs ? { closedAtMs: pull.changedAtMs } : openPull(pull, checked)),
     ...(wish?.mode === "when-ready"
       ? { autoMergeUntilMs: wish.askedAtMs + WEEK_MS }
       : {}),

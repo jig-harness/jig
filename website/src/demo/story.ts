@@ -173,31 +173,38 @@ const lapsed =
   ({ untilAtMs }: Hold) =>
     untilAtMs !== undefined && untilAtMs <= now;
 
+/** An approved result is published, and work a person asked for starts. */
+function askedStep(issue: Issue, team: Team, now: number): Step | undefined {
+  if (issue.attempt?.approval?.approvedBy && isRunning(issue))
+    return () => publish(issue, team, now);
+  if (!issue.askedFor || !mayStart(issue, team)) return undefined;
+  const machine = freeMachine(team, issue.repo);
+  return machine
+    ? () => begin(issue, machine, (issue.attempt?.number ?? 0) + 1, now)
+    : makeRoom(issue, team, now);
+}
+
+function consequenceFor(item: Item, team: Team, now: number): Step | undefined {
+  if (item.holds.some(lapsed(now)))
+    return () => {
+      item.holds = item.holds.filter((hold) => !lapsed(now)(hold));
+      touch(item, now);
+    };
+  if (isRunning(item) && item.holds.length)
+    return () => {
+      end(item, "stopped", now);
+      if (item.kind === "pull" && item.mergedAs) item.followup = "due";
+    };
+  return item.kind === "pull"
+    ? advanceWish(item, team, now)
+    : askedStep(item, team, now);
+}
+
 /** What follows from something a person asked for. */
 export function consequence(team: Team, now: number): Step | undefined {
   for (const item of team.items) {
-    if (item.holds.some(lapsed(now)))
-      return () => {
-        item.holds = item.holds.filter((hold) => !lapsed(now)(hold));
-        touch(item, now);
-      };
-    if (isRunning(item) && item.holds.length)
-      return () => {
-        end(item, "stopped", now);
-        if (item.kind === "pull" && item.mergedAs) item.followup = "due";
-      };
-    if (item.kind === "pull") {
-      const step = advanceWish(item, team, now);
-      if (step) return step;
-    } else if (item.attempt?.approval?.approvedBy && isRunning(item))
-      return () => publish(item, team, now);
-    else if (item.askedFor && mayStart(item, team)) {
-      const machine = freeMachine(team, item.repo);
-      const step = machine
-        ? () => begin(item, machine, (item.attempt?.number ?? 0) + 1, now)
-        : makeRoom(item, team, now);
-      if (step) return step;
-    }
+    const step = consequenceFor(item, team, now);
+    if (step) return step;
   }
   return undefined;
 }
