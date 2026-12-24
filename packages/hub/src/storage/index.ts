@@ -78,7 +78,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...pullReadinessOperations(db),
     ...inventoryOperations(db, mutate),
     ...hostOperations(mutate),
-    ...workOperations(db, mutate, undefined, config.repositories),
+    ...workOperations(db, mutate, undefined, config),
     breakerRecord,
     decideBreaker,
     grantOutbound,

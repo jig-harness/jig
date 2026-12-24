@@ -13,20 +13,23 @@ import {
   isOrigin,
 } from "../server/startup.ts";
 import type { HubAddress, HubListener } from "../server/types.ts";
+import { sourceInstanceClaimKeysOption } from "./claim-keys.ts";
 import { ConfigurationError, exact, path } from "./fields.ts";
 import { readConnectors } from "./connectors-config.ts";
 import { readSecretFile } from "./secret-file.ts";
 import { loadOptionalVapidKey, type VapidKeyPair } from "../push/vapid.ts";
 import type { RolloutTrust } from "../storage/rollout-files.ts";
 import {
+  configuredSubjects,
   mergeRepositories,
   readRepositories,
   readSources,
+  typedSources,
   readSourceSecrets,
   type SourceSecrets,
   registrySources,
 } from "./sources-config.ts";
-import { breakerRegistry } from "./sources.ts";
+import { breakerRegistry } from "./source-breakers.ts";
 
 function digest(value: unknown): string {
   if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value))
@@ -154,6 +157,7 @@ function splitFields(value: unknown) {
     serviceWorker,
     pushFrontTermDays,
     rollout,
+    sourceInstanceClaimKeys,
     ...input
   } = value as Record<string, unknown>;
   const sources =
@@ -186,6 +190,10 @@ function splitFields(value: unknown) {
     serviceWorker: serviceWorkerOption(serviceWorker),
     pushFrontTermDays: pushTerm(pushFrontTermDays, trustsFront),
     rollout: readRollout(rollout),
+    sourceInstanceClaimKeys: sourceInstanceClaimKeysOption(
+      sourceInstanceClaimKeys,
+      sources ? configuredSubjects(sources) : [],
+    ),
     trustsFront,
   };
 }
@@ -232,6 +240,7 @@ function readBase(value: unknown) {
     serviceWorker,
     pushFrontTermDays,
     rollout,
+    sourceInstanceClaimKeys,
   } = splitFields(value);
   exact(input, [
     ...(trustsFront ? ["frontSecretFile"] : []),
@@ -289,11 +298,11 @@ function readBase(value: unknown) {
         manifestDigest: expectedManifestDigest,
       },
       registrySources: registrySources(sources),
-      pickupLabels: [
-        sources?.github?.pickupLabel,
-        sources?.linear?.pickupLabel,
-      ].filter((label) => label !== undefined),
+      pickupLabels: typedSources(sources ?? {}).flatMap(
+        ({ pickupLabel = [] }) => pickupLabel,
+      ),
       repositories: mergeRepositories(sources),
+      sourceInstanceClaimKeys,
     },
     recoveryLogPath,
     recoveryCopyPath,

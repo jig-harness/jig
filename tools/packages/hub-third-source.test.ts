@@ -1,6 +1,6 @@
 // Scope: an issue of a source that is neither GitHub nor Linear goes through
-// offer, lease and claim in the Hub, an offer stored before the claim key named
-// the source instance still claims, and the dispatcher refuses a source it has
+// offer, lease and claim in the Hub, an offer stored without the source instance
+// claims under the key that names it, and the dispatcher refuses a source it has
 // no tracker for instead of sending it down another tracker's path.
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
@@ -97,7 +97,7 @@ function offerFake(offers: Offers, offerId: string) {
 }
 
 test("an issue of a third source is offered, leased and claimed once", async () => {
-  await using offers = await openOffers();
+  await using offers = await openOffers({ sourceInstanceClaimKeys: true });
   await offers.join();
   await readFake(offers);
   expect(await offerFake(offers, "e".repeat(32))).toMatchObject({ ok: true });
@@ -121,7 +121,7 @@ test("an issue of a third source is offered, leased and claimed once", async () 
 });
 
 test("an offer stored under the earlier key claims the key that names its source", async () => {
-  await using offers = await openOffers();
+  await using offers = await openOffers({ sourceInstanceClaimKeys: true });
   await offers.join();
   await offers.dispatch();
   const served = await offers.feed.poll(null);

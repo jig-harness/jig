@@ -29,7 +29,15 @@ export interface ListenerStorageConfig {
   /** The repositories the Hub is configured for, by stable ID and by the
    * lower-case `owner/name` an offer names. */
   readonly repositories?: readonly ConfiguredRepository[];
+  /** Whether a stored claim key of a tracker assignment names its source
+   * instance. Both forms are read either way. */
+  readonly sourceInstanceClaimKeys?: boolean;
 }
+
+export type ClaimKeyConfig = Pick<
+  ListenerStorageConfig,
+  "sourceInstanceClaimKeys"
+>;
 
 export interface ConfiguredRepository {
   readonly repositoryId: string;
