@@ -47,8 +47,10 @@
 import { basename } from "node:path";
 import {
   harnessFor,
+  harnessOfRuntime,
   type HarnessName,
 } from "../../../../../../plugin/shared/agent-harness/index.ts";
+import { detectHarness } from "../../../../../../plugin/shared/harness.ts";
 import { passVendor } from "./identity.ts";
 import { CODEX_BYPASS } from "../../../../../../plugin/shared/agent-harness/codex.ts";
 import {
@@ -89,6 +91,14 @@ function configuredPassArgs(): PassArgs {
         source: "the default; drive.pass_args is not set",
       }
     : { words, source: "drive.pass_args" };
+}
+
+/**
+ * The agent tool whose pass command a session arms: Claude Code's in a
+ * Claude Code session, Codex's in a Codex session; `null` for any other.
+ */
+export function sessionVendor(env: NodeJS.ProcessEnv): HarnessName | null {
+  return harnessOfRuntime(detectHarness(env)?.name)?.name ?? null;
 }
 
 /** The words a Codex pass's configuration asks for: `drive.codex_pass_args`, else none. */

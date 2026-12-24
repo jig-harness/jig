@@ -2,6 +2,8 @@
 // and the lease and ledger the loop writes are the records every driver
 // reads.
 import { describe, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { JigError } from "../../../plugin/shared/outcome.ts";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { runLocalLoop } from "../../../packages/harness/src/skills/drive-pr/lib/local/loop.ts";
@@ -11,6 +13,8 @@ import { cloneId } from "../../../packages/harness/src/skills/drive-pr/lib/state
 import {
   type Lease,
   leaseRef,
+  readTreeLease,
+  treeLeaseRef,
   readLease,
   writeLease,
 } from "../../../packages/harness/src/skills/drive-pr/lib/state/lease.ts";
@@ -21,6 +25,7 @@ import { directiveAcked } from "../../../packages/harness/src/skills/drive-pr/li
 import {
   committingAgent,
   conflictingRepo,
+  gitIn,
   LOOP_OPTIONS,
   recordedForge,
   scratch,
@@ -120,6 +125,70 @@ describe("drive-local stop and records", () => {
     expect(last.ledger.driver.clone).not.toContain(root);
     expect(last.ledger.driver.personStop?.reason).toContain(stopId);
   });
+
+  test.each([false, true])(
+    "a canceled round preserves its work, with uncertain process exit %s",
+    async (uncertain) => {
+      const root = scratch("drive-local-cancel-");
+      const repo = conflictingRepo(root);
+      const actor = await resolveActor();
+      const stateDir = join(root, "state", "clone");
+      const records = localRecords({
+        stateDir,
+        actor,
+        pr: LOOP_OPTIONS.pr,
+        worktree: repo.dir,
+        mailboxDir: join(root, "mailbox"),
+      });
+      const forge = recordedForge(repo, [{ failedChecks: [failing] }]);
+      const clock = steppedClock();
+      const cancel = new AbortController();
+      let roundExitUnconfirmed = false;
+      const file = join(repo.dir, "a.txt");
+      const deps = {
+        clock,
+        forge,
+        records,
+        signal: cancel.signal,
+        roundExitUnconfirmed: () => roundExitUnconfirmed,
+        log: () => undefined,
+        task: {
+          nowMs: clock.nowMs,
+          async agent() {
+            writeFileSync(file, "committed repair\n");
+            gitIn(repo.dir, "commit", "-qam", "repair");
+            writeFileSync(file, "pending repair\n");
+            cancel.abort("SIGTERM");
+            roundExitUnconfirmed = uncertain;
+            if (uncertain)
+              throw new JigError("process-liveness", "tree is still live");
+            return { ok: false, summary: "canceled", checksPassed: false };
+          },
+        },
+      };
+      const outcome = await runLocalLoop(
+        { ...LOOP_OPTIONS, workspace: repo.dir, outputRoot: join(root, "out") },
+        deps,
+      );
+
+      expect(outcome.state).toBe(uncertain ? "INDETERMINATE" : "TERMINATED");
+      expect(gitIn(repo.dir, "log", "-1", "--format=%s")).toBe("repair");
+      expect(readFileSync(file, "utf8")).toBe("pending repair\n");
+      expect(forge.calls.some((call) => call.startsWith("push "))).toBe(false);
+      const final = parseLedger(forge.ledgers.at(-1) ?? "");
+      expect(final).toMatchObject({
+        kind: "ledger",
+        ledger: { driver: { state: uncertain ? "running" : "stopped" } },
+      });
+      expect(
+        readLease(leaseRef(stateDir, String(LOOP_OPTIONS.pr), actor)) !== null,
+      ).toBe(uncertain);
+      if (uncertain) {
+        expect(readTreeLease(treeLeaseRef(stateDir, actor))).not.toBeNull();
+        await records.release();
+      }
+    },
+  );
 
   test("a live lease of another working tree refuses the run", async () => {
     const root = scratch("drive-local-held-");

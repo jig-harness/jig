@@ -66,9 +66,12 @@ import {
   DEFAULT_MAX_ROUNDS,
   maxRoundsSetting,
 } from "../../../../../plugin/shared/drive/overlay.ts";
-import { harnessPassArgs, PassArgsUsageError } from "./lib/pass-args.ts";
+import {
+  harnessPassArgs,
+  PassArgsUsageError,
+  sessionVendor,
+} from "./lib/pass-args.ts";
 import { commandAgent } from "./lib/round-tasks/agent.ts";
-import { sessionVendor } from "./lib/arm.ts";
 import {
   defaultHarness,
   harnessFor,
@@ -247,6 +250,7 @@ async function driveLoop(
     nowMs: currentMs,
     sleep: (ms: number) => sleep(ms / 1000, signal),
   };
+  let roundExitUnconfirmed = false;
   const outcome = await runLocalLoop(
     {
       pr: args.pr,
@@ -265,11 +269,15 @@ async function driveLoop(
         agent: commandAgent(currentMs, {
           ...agent,
           signal,
-          runner: runLocalRoundAgent,
+          runner: (argv, options) =>
+            runLocalRoundAgent(argv, options, () => {
+              roundExitUnconfirmed = true;
+            }),
         }),
         nowMs: currentMs,
       },
       signal,
+      roundExitUnconfirmed: () => roundExitUnconfirmed,
       clock,
       log: (line) => console.log(`drive-local: ${line}`),
     },

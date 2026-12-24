@@ -5,6 +5,7 @@ import type {
   RunResult,
 } from "../../../../../../../plugin/shared/drive/proc.ts";
 import { isAlive } from "../../../../../../../plugin/shared/liveness.ts";
+import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import { JigError } from "../../../../../../../plugin/shared/outcome.ts";
 import {
   type Infer,
@@ -277,13 +278,23 @@ export function localLedgerPending(
 /** Observe the independently running agent and await its tree on a signal. */
 export async function runLocalRoundAgent(
   argv: string[],
-  options: RunOptions = {},
+  options: RunOptions | undefined,
+  unconfirmed: () => void,
 ): Promise<RunResult> {
-  const { signal } = options;
+  const { signal } = options ?? {};
   let handle: RunHandle | undefined;
   let stopped: Promise<boolean> | undefined;
   const stop = () => {
-    stopped ??= handle?.stop();
+    stopped ??= handle
+      ?.stop()
+      .catch((error: unknown) => {
+        swallow(error, "could not witness the local round ending");
+        return false;
+      })
+      .then((gone) => {
+        if (!gone) unconfirmed();
+        return gone;
+      });
   };
   signal?.addEventListener("abort", stop, { once: true });
   try {
@@ -303,5 +314,6 @@ export async function runLocalRoundAgent(
     return result;
   } finally {
     signal?.removeEventListener("abort", stop);
+    await stopped;
   }
 }

@@ -102,7 +102,6 @@ import {
   failedReport,
   type LiveDrive,
   liveDriveIn,
-  sessionVendor,
   type TabDeps,
   tabTitle,
 } from "./lib/arm.ts";
@@ -128,6 +127,7 @@ import {
 } from "../../../../../plugin/shared/drive/overlay.ts";
 import {
   harnessPassArgs,
+  sessionVendor,
   type PassArgs,
   PassArgsUsageError,
 } from "./lib/pass-args.ts";

@@ -65,6 +65,8 @@ export interface LoopDeps {
   records: LocalRecords;
   task: Omit<RoundTaskDeps, "outputRoot">;
   signal?: AbortSignal;
+  /** A stopped round still holds its leases until its process tree is witnessed gone. */
+  roundExitUnconfirmed?(): boolean;
   clock: { nowMs(): number; sleep(ms: number): Promise<void> };
   log(line: string): void;
 }
@@ -284,7 +286,7 @@ export async function runLocalLoop(
     deps.records.admitted();
     return await rounds(run);
   } finally {
-    await deps.records.release();
+    if (!deps.roundExitUnconfirmed?.()) await deps.records.release();
   }
 }
 
@@ -393,6 +395,7 @@ async function oneRound(
   try {
     result = await runRoundTask(order, {
       ...deps.task,
+      ...(deps.signal === undefined ? {} : { signal: deps.signal }),
       outputRoot: opts.outputRoot,
     });
   } finally {
@@ -407,6 +410,7 @@ async function oneRound(
     exit: result.exit,
     reply,
   });
+  if (deps.roundExitUnconfirmed?.()) return retainUnconfirmedRound(run);
   const signalled = signalEnd(run);
   if (signalled !== null) return signalled;
   if (reply === null)
@@ -425,6 +429,18 @@ async function oneRound(
       : finish(run, "HITL_PARKED", refusal);
   }
   return published(run, { round, task, order, reply });
+}
+
+function retainUnconfirmedRound(run: Run): LoopOutcome {
+  const reason =
+    "the round's process tree did not confirm exit; ledger and leases retained";
+  run.deps.log(reason);
+  return {
+    exit: LOCAL_EXIT.INDETERMINATE,
+    state: "INDETERMINATE",
+    reason,
+    rounds: run.rounds,
+  };
 }
 
 async function published(

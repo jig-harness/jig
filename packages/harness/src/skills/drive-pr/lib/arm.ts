@@ -58,7 +58,12 @@ import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import { driveTs, drives } from "./driver/paths.ts";
 import type { HarnessName } from "../../../../../../plugin/shared/agent-harness/index.ts";
 import type { ArmDriveMode } from "../../../../../../plugin/shared/drive/overlay.ts";
-import { codexPermission, type PassArgs, permissionMode } from "./pass-args.ts";
+import {
+  codexPermission,
+  type PassArgs,
+  permissionMode,
+  sessionVendor,
+} from "./pass-args.ts";
 import { launchProofWords } from "../../../local/launch-proof.ts";
 import { runTabEnv } from "../../../shared/orca-tabs.ts";
 import {
@@ -68,7 +73,6 @@ import {
 import {
   defaultHarness,
   harnessFor,
-  harnessOfRuntime,
 } from "../../../../../../plugin/shared/agent-harness/index.ts";
 import { passPrompt } from "./pass-command.ts";
 import { withHarnessModel } from "./pass-model.ts";
@@ -82,14 +86,6 @@ type Env = Record<string, string | undefined>;
 export interface ArmModel {
   model: string | null;
   source: string;
-}
-
-/**
- * The agent tool whose pass command a session arms: Claude Code's in a
- * Claude Code session, Codex's in a Codex session; `null` for any other.
- */
-export function sessionVendor(env: Env): HarnessName | null {
-  return harnessOfRuntime(detectHarness(env)?.name)?.name ?? null;
 }
 
 /** The way a drive is armed once the setting meets the session. */
