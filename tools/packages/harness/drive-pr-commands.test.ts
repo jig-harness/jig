@@ -52,13 +52,15 @@ const RETIRED = ["refresh-base-merge"];
 
 /** What the captured release says otherwise, by script: its answer as it reads now. */
 const DIFFERENCES: Readonly<Record<string, (told: Told) => Told>> = {
-  // Targeted checks of a round came after the release.
+  // The arm gained targeted checks, detached launch and local-loop selection.
   "arm-drive": (told) => ({
     ...told,
-    stderr: told.stderr.replace(
-      "[--past-ceiling]",
-      "[--past-ceiling] [--targeted-checks | --no-targeted-checks]",
-    ),
+    stderr: told.stderr
+      .replace(
+        "[--past-ceiling]",
+        "[--past-ceiling] [--targeted-checks | --no-targeted-checks]",
+      )
+      .replace("[--pass-model M]", "[--detach] [--local] [--pass-model M]"),
   }),
   // The report of finished drives went with the dispatcher.
   drives: (told) => ({

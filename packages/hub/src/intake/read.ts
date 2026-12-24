@@ -25,19 +25,36 @@ import {
 import { faultKind } from "./defect.ts";
 import type { SourceScope } from "./scope.ts";
 
-/** One GraphQL request. The transport adds the credential and the HTTP layer. */
-export interface SourceRequest {
-  readonly destination: string;
+/** One page of a source whose API is GraphQL. */
+export interface PageRequest {
   /** The query's operation name. */
   readonly operation: string;
   readonly query: string;
   readonly variables: Readonly<Record<string, unknown>>;
+}
+
+/** One page of a source whose API is REST: a read of a path under the one
+ * address its transport was built with. */
+export interface RestPage {
+  /** A name for the read, as a query has one. */
+  readonly operation: string;
+  /** From the slash on, encoded, without a query. */
+  readonly path: string;
+  readonly query?: Readonly<Record<string, string>>;
+}
+
+/** What the Hub adds to a page it asks for. */
+export interface PageCall {
+  readonly destination: string;
   readonly deadline: Deadline;
   readonly budgetKey?: string | undefined;
   readonly priority?: boolean | undefined;
   /** A transport that tracks sends first reports null, then timestamps each send. */
   readonly onSend?: ((atMs: number | null) => void) | undefined;
 }
+
+/** One GraphQL request. The transport adds the credential and the HTTP layer. */
+export interface SourceRequest extends PageRequest, PageCall {}
 
 /** The decoded answer, as the source sent it. */
 export interface SourceAnswer {
@@ -56,16 +73,16 @@ export interface SourcePage extends SourceAnswer {
  * an error in an HTTP success: a spent rate limit is `quota-wait`, and an
  * unavailable service a `remote-failure`. Give a spent quota its `resetAtMs`
  * when the source states it. */
-export type SourceTransport = (
-  request: SourceRequest,
+export type SourceTransport<Page = PageRequest> = (
+  request: Page & PageCall,
 ) => Promise<SendResult<SourceAnswer>>;
 
 /** What a reader needs to ask one source. */
-export interface GovernedSource {
+export interface GovernedSource<Page = PageRequest> {
   readonly governed: GovernedDependencies;
   /** The breaker and budget key registered for this source. */
   readonly key: string;
-  readonly transport: SourceTransport;
+  readonly transport: SourceTransport<Page>;
   readonly scope: SourceScope;
   /** A new durable identity for one attempt. */
   readonly requestId: () => string;
@@ -193,20 +210,11 @@ export function unread(
   });
 }
 
-export interface PageRequest {
-  readonly operation: string;
-  readonly query: string;
-  readonly variables: SourceRequest["variables"];
-}
-
-export interface PageReader {
+export interface PageReader<Page = PageRequest> {
   /** When the read began: the source's facts are at least this fresh. */
   readonly startedAtMs: number;
   readonly authorityGeneration: number | undefined;
-  page(
-    request: PageRequest,
-    lane?: "background",
-  ): Promise<ReadOutcome<SourcePage>>;
+  page(request: Page, lane?: "background"): Promise<ReadOutcome<SourcePage>>;
 }
 
 interface ReadOrigin {
@@ -221,12 +229,12 @@ interface ReadOrigin {
  * under another authority generation, ends the read. A pull whose first page
  * came in a batch keeps that evidence time and generation for its own reads.
  */
-export function startRead(
-  source: GovernedSource,
+export function startRead<Page = PageRequest>(
+  source: GovernedSource<Page>,
   subject: SourceSubject,
   signal: AbortSignal | undefined,
   origin?: ReadOrigin,
-): PageReader & {
+): PageReader<Page> & {
   readonly lastSentAtMs: number | null;
   readonly deadline: Deadline;
 } {
@@ -290,7 +298,7 @@ export function startRead(
   }
 
   async function sendPage(
-    request: PageRequest,
+    request: Page,
     budgetKey: string | undefined,
     priority: boolean | undefined,
   ) {
