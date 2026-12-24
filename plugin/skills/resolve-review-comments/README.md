@@ -38,6 +38,14 @@ also refuses direct `gh api graphql` `resolveReviewThread` calls on Claude
 Code and trusted Codex; direct mutations outside the hook remain an accepted
 risk ([mechanism map](../../MECHANISMS.md#where-the-boundary-rests-on-instructions)).
 
+A thread that only the resolving login wrote in is refused too, because a
+person may have written it. The exception is a thread an agent opened with
+`open-thread.ts` and answered through `reply-to-thread.ts` with a fixing commit
+and the test that failed before it
+([how](references/agent-threads.md)). Both scripts leave a receipt on the
+machine for each comment they post, and `resolve-thread.ts` checks the receipts
+and the commit.
+
 With a configured reviewer, the review loop waits for its successful check
 and reviewed-commit marker on the current head before reporting convergence.
 The marker check needs the sibling `drive-pr` skill installed; a standalone

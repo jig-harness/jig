@@ -132,6 +132,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/hub-sources-program.test.ts": 141,
   "tools/packages/hub-connector-program.test.ts": 27,
   "tools/packages/hub-dispatch-program.test.ts": 10,
+  "tools/packages/hub-shipped-routes.test.ts": 3,
   "tools/packages/hub-restore-bindings.test.ts": 3,
   "tools/packages/hub-takeover-program.test.ts": 111,
   "tools/packages/hub-merge-readiness.test.ts": 13,

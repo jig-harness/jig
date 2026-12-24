@@ -11,7 +11,7 @@ import type {
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { createRecoveredFeed } from "../adapters/viewer/recovered-feed.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
-import { readsFleet } from "../adapters/viewer/host-capacity.ts";
+import { readsFleet } from "../core/viewer/access.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
 import type { RepoIconStore } from "../intake/repo-icons.ts";

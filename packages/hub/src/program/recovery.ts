@@ -209,11 +209,13 @@ export async function recoverAuthority(
   }
 }
 
-/** Refuse a database that `restore` could not open. This checks every entry of
- * the log, and changes neither the log nor the database. */
+/** Refuse a database that `restore`, or a start, could not open. A restore
+ * checks every entry of the log. This changes neither the log nor the
+ * database. */
 export async function rehearseRestore(
   ports: RecoveryPorts,
   storage: ListenerStorageConfig,
+  reason: Reason = "restore",
 ) {
   const current = await ports.coordinator.readCoordinator(
     storage.instance.instanceId,
@@ -223,14 +225,14 @@ export async function rehearseRestore(
   const result = await databaseOf(storage).rehearse({
     ...ports,
     expectedFence,
-    reason: "restore",
+    reason,
   });
   // Another start opened the log meanwhile: the database is not at fault.
   if (!result.ok && result.code === "stale-fence") throw Refusal.busy(result);
   verified(result);
 }
 
-const failures =
+export const failures =
   (logger: Logger) => (error: unknown, context?: FailureContext) =>
     logger.log({
       level: "error",
@@ -240,7 +242,7 @@ const failures =
 
 /** A log in a file knows better why it refused than the recovery that failed
  * on it. */
-function explained(error: unknown, connection: RecoveryConnection) {
+export function explained(error: unknown, connection: RecoveryConnection) {
   const fault = connection.fault();
   if (fault) return Refusal.log(fault, error);
   if (primary(error) instanceof Refusal) return error;

@@ -6,6 +6,9 @@ export type Lane = Exclude<keyof HubLanes, "retryMs">;
 
 const DEFAULT_CAPACITY: Record<Lane, number> = {
   normal: 32,
+  // A host's feed poll is held for up to 30 seconds. In a lane of its own, the
+  // polls of a whole Team leave claims and reads their places.
+  feed: 128,
   // A viewer's poll is held for up to 30 seconds. Its own lane keeps it from
   // taking a place that a host needs.
   viewer: 128,
@@ -19,6 +22,7 @@ const DEFAULT_CAPACITY: Record<Lane, number> = {
 
 export const REQUEST_DEADLINE_MS: Record<Lane, number> = {
   normal: 40_000,
+  feed: 40_000,
   viewer: 40_000,
   renew: 2_000,
   ack: 2_000,
@@ -38,6 +42,7 @@ export function laneFor(
   if (challenge) return "challenge";
   if (path === "/v1/lease/renew" || path === "/v1/lease/release")
     return "renew";
+  if (path === "/v1/feed") return "feed";
   if (path === "/v1/ack") return "ack";
   if (path === "/v1/work/result") return "result";
   return path.startsWith("/v1/effect/") ? "effect" : "normal";

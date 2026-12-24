@@ -39,6 +39,11 @@ import {
 } from "./fleet-health.ts";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import { isoFromMs, parseMs } from "../../../../../../plugin/shared/time.ts";
+import {
+  guardRealStatePath,
+  homeOf,
+  jigStateDir,
+} from "../../../../../../plugin/shared/jig-home.ts";
 
 const PANEL = "fleet-health";
 
@@ -89,7 +94,7 @@ function configuredSnapshotDir(): string | null {
  */
 export function dashboardDir(
   env: Record<string, string | undefined> = process.env,
-  home: string = homedir(),
+  home?: string,
 ): string {
   const fromEnv = env.DEV_DASHBOARD_DIR?.trim();
   if (fromEnv) return fromEnv;
@@ -99,9 +104,11 @@ export function dashboardDir(
   } catch {
     configured = null;
   }
-  return configured === null
-    ? join(home, ...DEFAULT_SNAPSHOT_SUBDIR)
-    : expandDir(configured, home);
+  if (configured !== null) return expandDir(configured, home ?? homeOf(env));
+  if (home !== undefined) return join(home, ...DEFAULT_SNAPSHOT_SUBDIR);
+  const path = join(jigStateDir(env), "dashboard");
+  guardRealStatePath(path, env);
+  return path;
 }
 
 /**

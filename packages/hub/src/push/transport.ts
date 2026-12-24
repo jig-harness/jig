@@ -141,7 +141,7 @@ function clampRetryDelay(delayMs: number): number {
   return Math.min(MAX_RETRY_AFTER_MS, Math.max(MIN_RETRY_AFTER_MS, delayMs));
 }
 
-function parseRetryAfterMs(
+export function parseRetryAfterMs(
   header: string | null,
   nowMs: number,
 ): number | null {
@@ -160,7 +160,7 @@ function parseRetryAfterMs(
   return null;
 }
 
-function pinnedTlsSocket(
+export function pinnedTlsSocket(
   pinned: Extract<PinEndpointResult, { ok: true }>,
   tlsCaForTest?: string | Buffer,
 ) {
@@ -176,7 +176,7 @@ function pinnedTlsSocket(
   });
 }
 
-function bindRequestAbort(
+export function bindRequestAbort(
   req: ReturnType<typeof httpsRequest>,
   signal: AbortSignal,
   reject: (reason?: unknown) => void,
