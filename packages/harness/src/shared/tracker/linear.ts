@@ -145,7 +145,7 @@ function parseIssue(v: unknown): lf.WithEstimate<lf.CoreIssue> {
     id: str(n.id, `${where}.id`),
     identifier: str(n.identifier, `${where}.identifier`),
     title: str(n.title, `${where}.title`),
-    description: optStr(n.description, `${where}.description`) ?? "",
+    ...issueRead.issueDescription(n.description, `${where}.description`),
     url: optStr(n.url, `${where}.url`),
     ...(typeof n.updatedAt === "string" ? { updatedAt: n.updatedAt } : {}),
     archivedAt: optTimestamp(n.archivedAt, `${where}.archivedAt`),

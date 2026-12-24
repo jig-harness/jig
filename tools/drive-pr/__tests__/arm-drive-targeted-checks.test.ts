@@ -336,24 +336,25 @@ describe("the arm and the targeted-checks flags", () => {
 describe("arm-drive.ts command line", () => {
   async function runArm(args: string[]) {
     const tree = mkdtempSync(join(tmpdir(), "arm-targeted-"));
+    const env: Record<string, string> = {};
+    for (const [k, v] of Object.entries(process.env))
+      if (
+        v !== undefined &&
+        !/^(GIT_|DRIVE_PR_|ORCA_|CONDUCTOR_|CODEX_|JIG__|JIG_LAUNCH$|JIG_DISPATCHED_FROM$|JIG_TARGETED_CHECKS$|CLAUDE_PID$)/.test(
+          k,
+        )
+      )
+        env[k] = v;
     expectSpawnExit(
       Bun.spawnSync(["git", "init", "-q", "-b", "main"], {
         cwd: tree,
+        env,
         stdout: "pipe",
         stderr: "pipe",
       }),
       0,
       "git init",
     );
-    const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries(process.env))
-      if (
-        v !== undefined &&
-        !/^(GIT_|DRIVE_PR_|ORCA_|CONDUCTOR_|CODEX_|JIG__|JIG_LAUNCH$|JIG_DISPATCHED_FROM$|JIG_TARGETED_CHECKS$)/.test(
-          k,
-        )
-      )
-        env[k] = v;
     const proc = Bun.spawn(scriptArgv(SCRIPT, ...args), {
       cwd: tree,
       env: { ...env, CLAUDECODE: "1" },

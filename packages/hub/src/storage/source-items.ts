@@ -1,4 +1,5 @@
 // Scope: reads of the projected source items, their facets and their links.
+import { decoded, itemFacts, sourceKey } from "./item-facts.ts";
 import { isIssueDependencyRef } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import {
@@ -20,6 +21,8 @@ import {
   FACT_COLUMNS,
   type FactColumn,
   HISTORY_FAMILY,
+  ISSUE_TYPE_FACET,
+  ISSUE_TYPE_UNREAD_FACET,
   type ItemFacet,
 } from "./source-facts.ts";
 import { itemLinks } from "./source-links.ts";
@@ -185,6 +188,7 @@ function viewOf(
     closedAtMs: whole(row, "closed_ms"),
     priority: whole(row, "priority"),
     epicId: text(row, "epic_id"),
+    ...issueTypeOf(facets),
     ...epicWorkOf(facets),
     parentId: text(row, "parent_id"),
     ...parentRefOf(row, facet("issue-parent")[0]),
@@ -206,6 +210,16 @@ function viewOf(
     approval: approvalOf(row),
     labels: facet(row.kind === "issue" ? "issue-label" : "pull-label"),
     requestedReviewers: facet("requested-reviewer"),
+  };
+}
+
+function issueTypeOf(facets: ReadonlyMap<string, readonly string[]>) {
+  const issueType = facets.get(ISSUE_TYPE_FACET)?.[0];
+  return {
+    ...(issueType === undefined ? {} : { issueType }),
+    ...(facets.has(ISSUE_TYPE_UNREAD_FACET)
+      ? { issueTypeUnread: true as const }
+      : {}),
   };
 }
 
@@ -341,6 +355,9 @@ export function sourceItemOperations(db: Queries) {
     sourceItem(partition: string, item: string): SourceItemView | undefined {
       const p = checkSourcePartition(partition);
       const key = identifier(item);
+      const known = itemFacts(db)?.items.get(sourceKey(p, key));
+      if (known !== undefined)
+        return known ? readQuery(() => decoded(known, decodeItem)) : undefined;
       return readQuery(() => {
         const row = first<FacetedRow>(
           db,

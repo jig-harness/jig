@@ -119,6 +119,8 @@ export interface RunInput {
   policy: SanitizePolicy;
   /** The most time the whole run may take. */
   runMs: number;
+  /** Checkout directories excluded when resolving the judge's credential command. */
+  checkouts?: readonly string[];
 }
 
 export interface PreparedCase {
@@ -313,6 +315,9 @@ export function prepareRun(
     instance: structuredClone(given.instance),
     cases: structuredClone(given.cases),
     policy: structuredClone(given.policy),
+    ...(given.checkouts === undefined
+      ? {}
+      : { checkouts: Object.freeze([...given.checkouts]) }),
   };
   const sanitizer = policyDigest(input.policy);
   const problem = inputProblem(input) ?? casesProblem(input, sanitizer);
@@ -675,6 +680,9 @@ async function judgeArm(
         policy,
         signal,
         deadline,
+        ...(prepared.input.checkouts === undefined
+          ? {}
+          : { checkouts: prepared.input.checkouts }),
       },
     ),
   );

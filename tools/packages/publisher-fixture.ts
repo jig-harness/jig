@@ -305,7 +305,8 @@ function scriptedForge(headOf: (branch: string) => string) {
       if (asked.state) found.state = asked.state;
       found.updated_at = nextIso();
     }
-    return Response.json(found);
+    // GitHub always shows an issue's labels, an empty list where it has none.
+    return Response.json({ labels: [], ...found });
   }
 
   function handlePullFiles(

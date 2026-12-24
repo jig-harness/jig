@@ -1,6 +1,7 @@
 // Scope: the `sources` part of the configuration file: which repositories and
 // teams the Hub reads, the registries that bind them, and the files that hold
 // each source's secrets. A problem names the field, never its value.
+import { sourceKindOf } from "@jig/protocol/source-kind";
 import type { TargetRepository } from "../core/source-bindings/mode-record.ts";
 import { createPrivateKey, sign } from "node:crypto";
 import { resolve } from "node:path";
@@ -95,6 +96,21 @@ export interface SourcesConfig {
     readonly teamRepositories?: Readonly<Record<string, string>>;
   };
 }
+
+/** One configured source, with its kind. */
+export type TypedSource =
+  | ({ readonly kind: "github" } & NonNullable<SourcesConfig["github"]>)
+  | ({ readonly kind: "linear" } & NonNullable<SourcesConfig["linear"]>);
+
+/** The configured sources as a list. What the Hub does for every source goes
+ * over this list and chooses by kind, so another kind is added here once. */
+export const typedSources = ({
+  github,
+  linear,
+}: Pick<SourcesConfig, "github" | "linear">): readonly TypedSource[] => [
+  ...(github ? [{ kind: "github", ...github } as const] : []),
+  ...(linear ? [{ kind: "linear", ...linear } as const] : []),
+];
 
 const same = (value: string) => value;
 
@@ -290,6 +306,9 @@ function linearSource(value: unknown) {
     (id) => contractId(id, "team ID"),
     same,
   );
+  const organizationId = contractId(source.organizationId, "organizationId");
+  if (sourceKindOf(organizationId) !== "linear")
+    return fail("organizationId is not the ID of a Linear organization");
   const mapped =
     teamRepositories === undefined
       ? undefined
@@ -309,7 +328,7 @@ function linearSource(value: unknown) {
           ),
     tokenFile: path(source.tokenFile),
     callsPerHour: callsPerHourOf(source.callsPerHour),
-    organizationId: contractId(source.organizationId, "organizationId"),
+    organizationId,
     teamIds,
     ...(pickupLabel === undefined
       ? {}
@@ -440,31 +459,28 @@ export function readSources(value: unknown): SourcesConfig {
   return config;
 }
 
-/** Every source the configuration names, by its stable IDs. */
-export function configuredSubjects({
-  github,
-  linear,
-}: SourcesConfig): readonly SourceSubject[] {
-  return [
-    ...(github?.repositories ?? []).map(
-      ({ ownerId, repositoryId }) =>
-        ({
-          kind: "repository",
-          forgeId: GITHUB_FORGE,
-          ownerId,
-          repoId: repositoryId,
-        }) as const,
-    ),
-    ...(linear?.teamIds ?? []).map(
-      (trackerNamespace) =>
-        ({
-          kind: "tracker",
-          trackerInstanceId: linear?.organizationId ?? "",
-          trackerNamespace,
-        }) as const,
-    ),
-  ];
+function subjectsOf(source: TypedSource): readonly SourceSubject[] {
+  switch (source.kind) {
+    case "github":
+      return source.repositories.map(({ ownerId, repositoryId }) => ({
+        kind: "repository",
+        forgeId: GITHUB_FORGE,
+        ownerId,
+        repoId: repositoryId,
+      }));
+    case "linear":
+      return source.teamIds.map((trackerNamespace) => ({
+        kind: "tracker",
+        trackerInstanceId: source.organizationId,
+        trackerNamespace,
+      }));
+  }
 }
+
+/** Every source the configuration names, by its stable IDs. */
+export const configuredSubjects = (
+  config: SourcesConfig,
+): readonly SourceSubject[] => typedSources(config).flatMap(subjectsOf);
 
 /** Expected target repository for a mapped tracker subject, if configured. */
 export function targetRepositoryOf(

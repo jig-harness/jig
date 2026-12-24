@@ -36,7 +36,7 @@ import { pullItem } from "./source-facts.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { itemLinks } from "./source-links.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
-import { targetKey } from "./work.ts";
+import { targetKey } from "./exclusive-target.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
 export interface TakeoverTerms {
