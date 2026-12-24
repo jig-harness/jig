@@ -82,7 +82,7 @@ import {
   sqliteOwnerStore,
   unverifiedAccount,
 } from "./github-owner.ts";
-import { ghRunScope } from "./github-scope.ts";
+import { ghRunScope, ghRunScopeForCall } from "./github-scope.ts";
 import { apiRoute } from "./gh-route.ts";
 import { definedFields } from "../defined-fields.ts";
 import type { GithubBalances } from "./graph-poll-budget.ts";
@@ -326,7 +326,8 @@ async function resolveForgeOwner(
 ): Promise<ForgeOwner | undefined> {
   const owners = override === null ? machine().owners : overrideOwners;
   if (owners === null) return { owner: githubCredential(env) };
-  const scope = ghRunScope(args, env, cwd);
+  const scope = await ghRunScopeForCall(args, env, cwd, options ?? {});
+  if (options?.signal?.aborted) return undefined;
   const misattributed = (userId: number) =>
     owners.misattributed(env, scope, userId);
   const found = asksOwnIdentity(args)

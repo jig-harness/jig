@@ -608,7 +608,7 @@ test("a snapshot checks cancellation between bounded round reads", async () => {
   using scratch = enrollmentScratch();
   const base = scratch.clock.now();
   await using hub = await opened(scratch);
-  for (let prNumber = 7; prNumber < 34; prNumber++) {
+  for (let prNumber = 7; prNumber < 59; prNumber++) {
     await commitForge(hub, WIDGETS, prNumber, base + HOUR);
   }
   const original = hub.hub.readViewer;
@@ -641,7 +641,7 @@ test("a snapshot checks cancellation between bounded round reads", async () => {
       snapshotQuery,
       asking,
     );
-    expect(batches).toEqual([25, 2]);
+    expect(batches).toEqual([50, 2]);
     expect(checkedBetweenReads).toBe(true);
   } finally {
     hub.hub.readViewer = original;

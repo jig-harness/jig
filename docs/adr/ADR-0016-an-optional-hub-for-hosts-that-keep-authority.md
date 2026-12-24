@@ -509,7 +509,7 @@ grow. The added time is calculated for a round trip of 0.5 ms:
 | Call                                   | Statements | Added time |
 | -------------------------------------- | ---------: | ---------: |
 | Claim                                  |         63 |      32 ms |
-| First page, 1,000 open pull requests   |        607 |      0.3 s |
+| First page, 1,000 open pull requests   |        408 |      0.2 s |
 | A later page of the same list          |          7 |       4 ms |
 
 **So PostgreSQL serves nobody until two limits hold:**

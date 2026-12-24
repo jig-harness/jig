@@ -546,7 +546,6 @@ export function githubOwnerResolver(deps: {
 
   const discoverOnce = async (
     asked: Question,
-    slot: string,
     owner: string,
     deadlineAt: number,
     admit: boolean,
@@ -559,16 +558,10 @@ export function githubOwnerResolver(deps: {
     const left = deadlineAt - clock();
     if (left <= 0 || signal?.aborted)
       return { failure: stoppedLookup, unsent: true };
-    const answer = await discover(asked.env, left, asked.cwd, {
+    return discover(asked.env, left, asked.cwd, {
       deadlineAt,
       ...(signal === undefined ? {} : { signal }),
     });
-    // A drive needs one successful identity per slot, but a sent failure is
-    // recoverable after the persisted backoff. Keeping it here would turn a
-    // transient forge outage into a process-lifetime failure.
-    if (deps.singleLookup?.() === true && "user" in answer)
-      queried.set(slot, null);
-    return answer;
   };
 
   const ask = async (
@@ -591,21 +584,17 @@ export function githubOwnerResolver(deps: {
     const began = currentMs();
     const answer = await discoverOnce(
       asked,
-      slot,
       fallback.owner,
       deadlineAt,
       admit,
       signal,
     );
+    if (signal?.aborted) return stopped(env);
     if ("unsent" in answer)
       return withDiscoveryFailure(current, answer.failure);
     const user = "user" in answer ? answer.user : null;
     const owner =
-      user !== null
-        ? userOwner(githubHost(env), user.id)
-        : entry?.verified === true
-          ? entry.owner
-          : fallback.owner;
+      user === null ? current.owner : userOwner(githubHost(env), user.id);
     // The answer's own quota headers were observed against the unverified
     // record, the owner not being known then: apply them to the owner it
     // named, when that record was read during this discovery.
@@ -623,6 +612,9 @@ export function githubOwnerResolver(deps: {
       ledgerLookup(credential, owner, answer, currentMs() - began);
     const next = nextEntry(user, owner, entry, now, githubToken(env) !== null);
     deps.owners.write(asked.slot, githubHost(env), next);
+    // Only a published identity satisfies the drive's single lookup.
+    if (user !== null && deps.singleLookup?.() === true)
+      queried.set(slot, null);
     return withDiscoveryFailure(
       fromEntry(env, credential, next),
       "failure" in answer ? answer.failure : null,
