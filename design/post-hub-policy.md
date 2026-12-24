@@ -92,8 +92,9 @@ Reconcile an uncertain publication and settle its original reservation
 before admitting a successor. Never transfer credentials or charges.
 An executor can serve both developers without owning either identity.
 
-My work shows eligible accounts, model, payer, remaining slots
-([question 6](hub-two-people.md#open-questions)), quota,
+My work shows eligible accounts, model, payer, remaining slots (for a shared
+account only to viewers of the whole fleet, proposed,
+[question 6](hub-two-people.md#open-questions)), quota,
 last refresh and a safe reason for waiting. Hide other people's private
 accounts. Require provider-supported personal consent on the executor,
 with scoped revocation. Account freshness, monetary reservations and slot

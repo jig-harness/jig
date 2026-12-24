@@ -389,10 +389,10 @@ The maintainers decide these. None is decided by this document.
    takes over, whoever pays. *Recommendation:* the shared accounts of one payer
    stand in for each other, and any other pair only if the administrator lists
    it. A personal account never stands in.
-4. **Is a finished result published after the issue is reassigned?** `main`
-   does it on a shared account; the policy said it must stop.
-   *Recommendation:* publish on a shared account, because the money is spent,
-   and stop on a person's own.
+4. **Is a finished result published after the issue is reassigned?** The work
+   is paid for, but the new assignee may want it otherwise. *Recommendation:*
+   on a shared account as `main` does it: publish, unless the claim itself
+   assigned the issue and somebody took it away. On a person's own account, stop.
 5. **What may start work on a person's own account?** An assignment can come
    from anybody. *Recommendation:* only that person's own dispatch, retry or
    answer. After a revocation they consent again.
