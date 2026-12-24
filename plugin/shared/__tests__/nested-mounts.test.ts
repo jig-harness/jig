@@ -477,13 +477,15 @@ ${probe}`;
  * Runs the mount probe on a snapshot of the target's proc entries: `status`,
  * each thread's `task/<tid>/stat`, and a `task/<tid>/mountinfo` for the
  * threads `tables` names, readable or denied (absent, as a released one is
- * refused, otherwise). The process's mount table cannot be opened, and the
- * real PID still answers kill -0.
+ * refused, otherwise). `between` runs between the probe's two listings of
+ * the threads. The process's mount table cannot be opened, and the real PID
+ * still answers kill -0.
  */
 function probeSnapshot(
   status: string,
   threads: Record<string, string> = {},
   tables: Readonly<Record<string, "opens" | "denied">> = {},
+  between = "",
 ) {
   const proc = mkdtempSync(join(tmpdir(), "mount-probe-proc-"));
   const pid = String(process.pid);
@@ -499,7 +501,9 @@ function probeSnapshot(
       if (tables[tid] === "denied") chmodSync(table, 0);
     }
     const argv = mountsArgv([pid]);
-    argv[2] = String(argv[2]).replaceAll('"/proc/$', '"$TEST_PROC/$');
+    argv[2] = String(argv[2])
+      .replaceAll('"/proc/$', '"$TEST_PROC/$')
+      .replace("second=$(", `${between}\n  second=$(`);
     const read = Bun.spawnSync(argv, {
       cwd: "/",
       env: { ...process.env, TEST_PROC: proc },
@@ -574,6 +578,7 @@ test.skipIf(process.platform !== "linux").each([
     BOTH_EXITING,
     { "101": "denied" },
   ],
+  ["a thread whose stat cannot be read", { ...BOTH_EXITING, "101": "" }, {}],
   ["a live process", { "100": threadStat("100", "R", RUNNING_FLAGS) }, {}],
   ["a process whose threads cannot be listed", {}, {}],
   ["a thread whose stat does not parse", { "100": "100 (a) R\n" }, {}],
@@ -585,6 +590,30 @@ test.skipIf(process.platform !== "linux").each([
       "State:\tR (running)\nThreads:\t2\n",
       threads,
       tables,
+    );
+    expect("unknown" in nested && nested.unknown).toBe(
+      `process ${pid}'s working directory and mounts cannot be read`,
+    );
+  },
+);
+
+test.skipIf(process.platform !== "linux").each([
+  [
+    "a thread started after the first listing",
+    `mkdir -p "$TEST_PROC/$1/task/102" && printf '%s\\n' '${threadStat("102", "R", RUNNING_FLAGS | EXITING).trim()}' > "$TEST_PROC/$1/task/102/stat"`,
+  ],
+  [
+    "a thread that no longer reads as exiting (an exec handing a live thread the leader's id)",
+    `printf '%s\\n' '${threadStat("100", "R", RUNNING_FLAGS).trim()}' > "$TEST_PROC/$1/task/100/stat"`,
+  ],
+] as const)(
+  "an unreadable mount table still blocks collection for %s",
+  (_name, between) => {
+    const { pid, nested } = probeSnapshot(
+      "State:\tR (running)\nThreads:\t2\n",
+      BOTH_EXITING,
+      {},
+      between,
     );
     expect("unknown" in nested && nested.unknown).toBe(
       `process ${pid}'s working directory and mounts cannot be read`,

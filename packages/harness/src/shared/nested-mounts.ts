@@ -77,15 +77,11 @@ released_table() {
   esac
   return 1
 }
-all_released() {
-  # Every thread has begun to exit (PF_EXITING, 0x4 in the flags field of
-  # its stat) and its own mount table is refused as released_table names.
-  # The kernel drops a thread's working directory and mount namespace after
-  # its open files, so such a thread holds nothing in any tree, though it is
-  # not a zombie yet (a sandbox's process waiting for its namespace to
-  # empty, say). A thread gone since the listing is passed over; one whose
-  # stat cannot be read proves nothing.
-  seen=
+released_threads() {
+  # Prints the threads listed under task/, failing unless each has begun to
+  # exit (PF_EXITING, 0x4 in the flags field of its stat) and its own mount
+  # table is refused as released_table names. A thread gone since the
+  # listing is passed over; one whose stat cannot be read proves nothing.
   for task in "/proc/$1/task/"*; do
     line=
     { read -r line; } 2>/dev/null < "$task/stat" || line=
@@ -99,9 +95,23 @@ all_released() {
     case "\${7:-}" in ''|*[!0-9]*) return 1 ;; esac
     [ "$(( $7 & 4 ))" -ne 0 ] || return 1
     released_table "$task" || return 1
-    seen=1
+    printf '%s ' "\${task##*/}"
   done
-  [ -n "$seen" ]
+}
+all_released() {
+  # Every thread has released its working directory and files: the kernel
+  # drops both before the mount namespace, so such a process holds nothing
+  # in any tree, though it is not a zombie yet (a sandbox's process waiting
+  # for its namespace to empty, say). A thread that has begun to exit can
+  # start no other, so a second listing that names a thread the first did
+  # not (one started meanwhile), or a thread that no longer reads as
+  # released (an exec handing a live thread the leader's id), is no proof.
+  first=$(released_threads "$1") || return 1
+  [ -n "$first" ] || return 1
+  second=$(released_threads "$1") || return 1
+  for tid in $second; do
+    case " $first" in *" $tid "*) ;; *) return 1 ;; esac
+  done
 }
 exited() {
   # kill -0 succeeds for zombies and exiting processes. Read the status after
