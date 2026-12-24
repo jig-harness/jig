@@ -330,7 +330,12 @@ module loaded before the program (`hub-sources-preload.ts`) answers for GitHub
 and Linear on loopback. `hub-dispatch-program.test.ts` enrolls a host and offers
 it one issue with the command and one by its label. `hub-connector-program.test.ts`
 enrolls a private connector, sends its reports beside such deliveries and narrows
-its grant while one commits. The Hub's adapter refuses to start without a connected
+its grant while one commits. `hub-shipped-routes.test.ts` asks the installed Hub
+for every path its program names, on each listener, and compares its routes,
+tools and handlers with the operation registry. A route, tool or handler that
+only one side has fails, unless the test's own lists name it: what is served
+ahead of its scope or beside the registry, and what is mounted without a
+handler. The Hub's adapter refuses to start without a connected
 synchronous standby, so the tests need a primary and a standby (a second server that confirms each
 write before it counts as committed), not one server. They skip when
 `JIG_HUB_POSTGRES_TEST_URL` is unset. The `packages` job in CI starts the pair
@@ -347,7 +352,8 @@ JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh) &&
   bun run test --parallel=1 ./tools/packages/hub-program.test.ts \
     ./tools/packages/hub-sources-program.test.ts \
     ./tools/packages/hub-dispatch-program.test.ts \
-    ./tools/packages/hub-connector-program.test.ts
+    ./tools/packages/hub-connector-program.test.ts \
+    ./tools/packages/hub-shipped-routes.test.ts
 ```
 
 Each walkthrough provisions and drops its own database. Walkthroughs can
