@@ -173,6 +173,7 @@ function launch(
       prompt: spec.promptOnStdin === false ? prompt : undefined,
       settingsFile: isolation?.settingsFile,
       timeoutSeconds: remainingSec,
+      clientVersion: resolveToolClientVersion(tool),
     },
     process.env,
   );

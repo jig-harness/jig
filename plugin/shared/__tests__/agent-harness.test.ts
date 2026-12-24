@@ -276,6 +276,51 @@ describe("Claude Code's and Codex's commands", () => {
     ]);
   });
 
+  it("give Codex its effort as its version takes it (#4915)", () => {
+    const pass = (programVersion: string | null) =>
+      codex.passCommand({
+        prompt: "p",
+        model: "gpt-x",
+        effort: "high",
+        programVersion,
+      });
+    for (const version of [
+      "0.180.0",
+      "0.180.0+build.1",
+      "codex-cli 0.180.0",
+      "0.181.0",
+    ])
+      expect(pass(version)).toEqual([
+        "codex",
+        "exec",
+        "-m",
+        "gpt-x",
+        "--effort",
+        "high",
+        "p",
+      ]);
+    for (const version of ["0.159.0", "0.179.0", "0.180.0-alpha.1", null])
+      expect(pass(version)).toEqual([
+        "codex",
+        "exec",
+        "-m",
+        "gpt-x",
+        "-c",
+        'model_reasoning_effort="high"',
+        "p",
+      ]);
+    expect(
+      codex.passCommand({ prompt: "p", programVersion: "0.180.0" }),
+    ).toEqual(["codex", "exec", "p"]);
+    // The interactive client takes no `--effort` on 0.180.0.
+    expect(codex.interactiveCommand({ prompt: "p", effort: "high" })).toEqual([
+      "codex",
+      "-c",
+      'model_reasoning_effort="high"',
+      "p",
+    ]);
+  });
+
   it("run a skill as each takes it, and resume a session", () => {
     expect(claudeCode.skillPrompt("/jig:do-item 7")).toBe("/jig:do-item 7");
     expect(codex.skillPrompt("/jig:do-item 7")).toBe(
