@@ -58,8 +58,12 @@ transfer. Use UTF-8 byte order for identifiers and encoded sort keys.
 | SQLite | Local file, integer affinity for `BIGINT`, `BINARY` comparison, foreign keys on for each connection, write-ahead logging and full synchronization | One gated writer, `BEGIN IMMEDIATE` before deciding. Keep read transactions short and checkpoint outside decisions. |
 | PostgreSQL | Dedicated UTF-8 database with C collation, `BIGINT`, synchronous commit, logged tables, partial and composite B-tree indexes as shown | Read committed with `SELECT … FOR UPDATE` on the existing partition head before reading decision inputs. Use fresh statements after locking. Use repeatable read for snapshot construction. |
 
-Define the storage interface around complete operations.
-Each [Drizzle](../../GLOSSARY.md#drizzle) adapter owns its SQL, decoding,
+Define the storage interface around complete operations. Both engines run the
+same ones
+([ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v120)):
+the PostgreSQL connection runs in a worker thread that the Hub waits on under
+a deadline, and one place holds the statements it needs in other words. The
+adapter owns the [Drizzle](../../GLOSSARY.md#drizzle) queries, decoding,
 constraints and transaction handle. Expose decisions such as claim,
 consume and apply-source-change. No caller supplies a table name or
 generic row edits. Require a supported schema version and exact typed
