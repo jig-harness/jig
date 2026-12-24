@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -56,10 +57,23 @@ test("run alone, it runs the protocol's generate script and passes on its status
   expect(existsSync(failing.mark)).toBe(true);
 });
 
-test("after the gate runner prepared the protocol, it generates nothing", () => {
+test("after the gate runner prepared this checkout, it generates nothing", () => {
   const { cwd, mark } = checkout(0);
-  expectSpawnExit(run(cwd, { ...process.env, JIG_PROTOCOL_PREPARED: "1" }), 0);
+  const env = { ...process.env, JIG_PROTOCOL_PREPARED: realpathSync(cwd) };
+  expectSpawnExit(run(cwd, env), 0);
   expect(existsSync(mark)).toBe(false);
+});
+
+test("a mark the run inherited for another checkout, or no checkout, does not stop it", () => {
+  const other = checkout(0).cwd;
+  for (const prepared of [realpathSync(other), "1"]) {
+    const { cwd, mark } = checkout(0);
+    expectSpawnExit(
+      run(cwd, { ...process.env, JIG_PROTOCOL_PREPARED: prepared }),
+      0,
+    );
+    expect(readFileSync(mark, "utf8")).toBe("yes");
+  }
 });
 
 test("each standalone check that reads the generated protocol prepares it first", () => {

@@ -6,6 +6,7 @@
 // (`check-generated-files`), and synchronous repository checks sharing one
 // memoized `repoFiles()` snapshot. Test stages always run alone with inherited
 // stdio so live output streams cleanly without CPU contention.
+import { realpathSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { timeoutSec } from "../lib/bounded-shell.ts";
 import { withRepoFilesCache } from "../lib/files.ts";
@@ -402,12 +403,12 @@ async function runConcurrentBatch(
  * Split `stages` around any test or prepare stage, running each concurrent
  * batch under one shared `repoFiles()` snapshot and one shared import graph,
  * and bounded CPU slot budget, and each test or prepare stage alone with
- * inherited stdio. Every stage after a prepare stage runs with the
- * protocol named prepared (`PREPARED_ENV`), so the root scripts that prepare
- * it when run alone (`typecheck`, `build`, `test` and the scanners) leave the
- * files they and the stages beside them read as that stage wrote them. A
- * failed preparation is that stage's own finding; preparing again in each
- * stage would only repeat it, concurrently.
+ * inherited stdio. Every stage after a passed prepare stage runs with
+ * `root` named prepared (`PREPARED_ENV`), so the root scripts that prepare
+ * the protocol when run alone (`typecheck`, `build`, `test` and the scanners)
+ * leave the files they and the stages beside them read as that stage wrote
+ * them. Stages before it, or after a failed one, run with no mark, whatever
+ * this process inherited, and prepare for themselves.
  */
 export async function runStagesConcurrent(
   stages: RunnableStage[],
@@ -418,7 +419,7 @@ export async function runStagesConcurrent(
     withImportGraphCache(async () => {
       const outcomes: StageOutcome[] = [];
       let batch: RunnableStage[] = [];
-      let extraEnv: Record<string, string> | undefined;
+      let extraEnv: Record<string, string> = { [PREPARED_ENV]: "" };
       const flush = async () => {
         if (batch.length === 0) return;
         outcomes.push(
@@ -432,7 +433,11 @@ export async function runStagesConcurrent(
           outcomes.push(
             ...(await runConcurrentBatch([stage], root, options, extraEnv)),
           );
-          if (isPrepareStage(stage)) extraEnv = { [PREPARED_ENV]: "1" };
+          if (isPrepareStage(stage))
+            extraEnv = {
+              [PREPARED_ENV]:
+                outcomes.at(-1)?.status === 0 ? realpathSync(root) : "",
+            };
         } else {
           batch.push(stage);
         }
