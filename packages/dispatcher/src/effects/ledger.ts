@@ -19,7 +19,7 @@ import {
   EnrollmentFailure,
   HubRefusal,
 } from "@jig/protocol/enrollment-failure";
-import { LinearRateLimited } from "../publisher/problem.ts";
+import { RateLimited } from "../publisher/problem.ts";
 import type { EffectHub } from "./hub.ts";
 import {
   type AppliedProof,
@@ -165,21 +165,47 @@ const isIsolated = ({ target }: Effect, extra?: ReadonlySet<string>): boolean =>
   (extra?.has(target.model) === true ||
     ISOLATED_MODELS.some((pattern) => pattern.test(target.model)));
 
-const LINEAR_RATE_LIMIT = "Linear rate limit";
+const RATE_LIMITS = new Set(["Linear rate limit", "GitHub rate limit"]);
+const RATE_REFUSALS = {
+  "tracker.write": "tracker-http-rejected",
+  "forge.write": "forge-http-rejected",
+} as const;
 
-export const linearRateRefusal = (proof: object | null): boolean =>
+/** A write's refusal for a request limit, which applied nothing. */
+export const rateRefusal = (proof: object | null): boolean =>
   proof !== null &&
   "kind" in proof &&
-  proof.kind === "tracker-http-rejected" &&
+  Object.values(RATE_REFUSALS).some((kind) => kind === proof.kind) &&
   "httpStatus" in proof &&
-  proof.httpStatus === 429 &&
+  (proof.httpStatus === 429 || proof.httpStatus === 403) &&
   "reason" in proof &&
-  proof.reason === LINEAR_RATE_LIMIT;
+  typeof proof.reason === "string" &&
+  RATE_LIMITS.has(proof.reason);
+
+/** The proof of a tracker or forge write that a request limit refused before
+ * applying it; undefined for any other failure, which may have applied. */
+export function throttledRefusal(
+  error: unknown,
+  effectKind: string,
+  nowMs: number,
+): RefusalProof | undefined {
+  if (
+    !(error instanceof RateLimited) ||
+    !Object.hasOwn(RATE_REFUSALS, effectKind)
+  )
+    return undefined;
+  return {
+    kind: RATE_REFUSALS[effectKind as keyof typeof RATE_REFUSALS],
+    httpStatus: error.httpStatus,
+    refusedAtMs: nowMs,
+    reason: error.message,
+  };
+}
 
 /** A transient refusal does not spend the effect's retry budget. */
 const costsNothing = ({ step, code, proof }: EffectTry): boolean =>
   (step === "not-started" && PASSING.has(code ?? "")) ||
-  (step === "refused" && linearRateRefusal(proof));
+  (step === "refused" && rateRefusal(proof));
 
 /** Whether this is the exit of the very worker that the launch started. */
 const endsRun = (effect: EffectTry, proof: AppliedProof): boolean =>
@@ -755,21 +781,10 @@ export function effectLedger(options: LedgerOptions) {
           ? applied(spent, result.applied, result.code)
           : journal.move(spent, "refused", { proof: result.refused });
     } catch (error) {
-      if (
-        !(error instanceof LinearRateLimited) ||
-        asked.effectKind !== "tracker.write"
-      ) {
-        // It may have happened. Ask the destination, and else the owner.
-        return outcome(await close(spent));
-      }
-      ended = journal.move(spent, "refused", {
-        proof: {
-          kind: "tracker-http-rejected",
-          httpStatus: 429,
-          refusedAtMs: now(),
-          reason: LINEAR_RATE_LIMIT,
-        },
-      });
+      const proof = throttledRefusal(error, asked.effectKind, now());
+      // Else it may have happened. Ask the destination, and else the owner.
+      if (!proof) return outcome(await close(spent));
+      ended = journal.move(spent, "refused", { proof });
     }
     return outcome(await close(ended));
   }

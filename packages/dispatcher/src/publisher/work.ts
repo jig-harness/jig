@@ -7,7 +7,7 @@ import type {
   PublisherEffects,
 } from "./effects.ts";
 import { comparisonMoved } from "./prepare-round.ts";
-import { linearRateRefusal } from "../effects/ledger.ts";
+import { rateRefusal } from "../effects/ledger.ts";
 import { person, PublicationProblem, Unanswered } from "./problem.ts";
 import type { PublicationClaim } from "./proposal.ts";
 import type { Ended, Publication, Waiting } from "./publications.ts";
@@ -123,9 +123,9 @@ function waitsOn(
     case "running":
       return { for: "hub", reason: `${what}: the hub has yet to record it` };
     case "refused": {
-      if (linearRateRefusal(outcome.proof))
-        return { for: "forge", reason: "Linear rate limit" };
       const { reason } = outcome.proof as { reason?: string };
+      if (rateRefusal(outcome.proof))
+        return { for: "forge", reason: String(reason) };
       if (reason && comparisonMoved(reason))
         throw new PublicationProblem("failed", reason);
       throw person(
