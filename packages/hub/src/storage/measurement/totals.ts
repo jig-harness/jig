@@ -26,7 +26,15 @@ import {
   type Sample,
   samplesOf,
 } from "./samples.ts";
-import { add, decodeStats, EMPTY, ofValue, type Stats } from "./stats.ts";
+import {
+  add,
+  decodeStats,
+  EMPTY,
+  negated,
+  ofValue,
+  possible,
+  type Stats,
+} from "./stats.ts";
 
 export interface Total {
   readonly kind: MeasuredKind;
@@ -107,13 +115,24 @@ function checksOf(tx: Queries, partition: string, startMs: number) {
   );
 }
 
-function evidenceOf(tx: Queries, partition: string, startMs: number) {
+/** The evidence of one day. A day has far more checks than anything else, so
+ * they are read only for a kind that needs them. */
+function evidenceOf(
+  tx: Queries,
+  partition: string,
+  startMs: number,
+  kinds?: ReadonlySet<MeasuredKind>,
+) {
+  const checks = kinds?.has("check") ?? true;
+  const others = !kinds || [...kinds].some((kind) => kind !== "check");
   return [
-    ...readEvidence(
-      tx,
-      sql`o.p=${partition} AND ${DAY} AND ${within(countedSql, startMs, startMs + DAY_MS)} AND ${newestSql}`,
-    ),
-    ...checksOf(tx, partition, startMs),
+    ...(others
+      ? readEvidence(
+          tx,
+          sql`o.p=${partition} AND ${DAY} AND ${within(countedSql, startMs, startMs + DAY_MS)} AND ${newestSql}`,
+        )
+      : []),
+    ...(checks ? checksOf(tx, partition, startMs) : []),
   ];
 }
 
@@ -197,16 +216,18 @@ function fromCharges(
   );
 }
 
-/** Every total of one day, from the evidence that is stored for it now. */
+/** Every total of one day, from the evidence that is stored for it now. With
+ * `kinds`, only the totals of these kinds are whole. */
 export function dayTotals(
   tx: Queries,
   partition: string,
   startMs: number,
+  kinds?: ReadonlySet<MeasuredKind>,
 ): Map<string, Total> {
   const boundaries = boundaryReader(tx);
   const openings = openingsOf(tx);
   return sumTotals([
-    ...evidenceOf(tx, partition, startMs).flatMap((row) =>
+    ...evidenceOf(tx, partition, startMs, kinds).flatMap((row) =>
       fromEvidence(tx, boundaries, row, startMs, openings),
     ),
     ...(partition === "work"
@@ -215,6 +236,57 @@ export function dayTotals(
         )
       : []),
   ]);
+}
+
+/** The kinds whose facts add the same to a day whatever else is stored. */
+export const ALONE: ReadonlySet<MeasuredKind> = new Set([
+  "check",
+  "review",
+  "finding",
+  "thread",
+]);
+
+/** What one change took from a day and added to it. */
+export interface Move {
+  readonly removes?: Evidence | undefined;
+  readonly adds?: Evidence | undefined;
+}
+
+/** The totals of a stored day after some of its facts changed, from the stored
+ * totals and those facts alone. Undefined when the stored totals cannot say,
+ * and the day has to be worked out from its evidence. */
+export function movedTotals(
+  tx: Queries,
+  partition: string,
+  startMs: number,
+  kinds: ReadonlySet<MeasuredKind>,
+  moves: readonly Move[],
+): ReadonlyMap<string, Total> | undefined {
+  if (![...kinds].every((kind) => ALONE.has(kind))) return undefined;
+  const held = storedTotals(
+    tx,
+    partition,
+    sql`resolution='day' AND start_ms=${startMs}`,
+  ).filter(({ kind }) => kinds.has(kind));
+  const boundaries = boundaryReader(tx);
+  const openings = openingsOf(tx);
+  const of = (row: Evidence | undefined) =>
+    row ? fromEvidence(tx, boundaries, row, startMs, openings) : [];
+  const parts = [
+    ...held,
+    ...moves.flatMap(({ adds }) => of(adds)),
+    ...moves.flatMap(({ removes }) =>
+      of(removes).map((total) => ({ ...total, stats: negated(total.stats) })),
+    ),
+  ];
+  if (parts.some(({ withdrawnAtMs }) => withdrawnAtMs !== null))
+    return undefined;
+  const totals = sumTotals(parts);
+  for (const [key, { stats }] of totals) {
+    if (!possible(stats)) return undefined;
+    if (stats.count + stats.missing === 0) totals.delete(key);
+  }
+  return totals;
 }
 
 /** Those of a day's merges alone, which leaves its many checks unread. */
