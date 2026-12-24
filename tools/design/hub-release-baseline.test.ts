@@ -112,7 +112,8 @@ describe("the recorded release baseline", () => {
   test("a workflow that disappears from a later release needs an acknowledged change", () => {
     const dir = copyParity();
     const index = readJson(join(dir, "release-baseline.json"), isReleaseIndex);
-    const earlier = index.releases[0];
+    // The check compares each release with the one before it.
+    const earlier = index.releases.at(-2);
     const later = index.releases.at(-1);
     if (earlier === undefined || later === undefined || earlier === later)
       throw new Error("the fixture needs two captured releases");

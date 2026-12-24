@@ -6,6 +6,7 @@ import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { isReleaseRecord, type ReleaseRecord } from "./hub-parity/baseline.ts";
 import { captureTags, checkReleases } from "./hub-parity/capture.ts";
 import { listWorkflows } from "./hub-parity/release.ts";
+import { resetScratch } from "./hub-parity/observe-sandbox.ts";
 import type { Workflow } from "./hub-parity/inventory.ts";
 import {
   capture,
@@ -50,6 +51,10 @@ describe("capturing a release", () => {
         "PreToolUse hook group hooks entry 0 is not an object",
       ],
       [
+        { hooks: { PreToolUse: [{ matcher: 1, hooks: [] }] } },
+        "PreToolUse hook matcher is not text",
+      ],
+      [
         {
           hooks: {
             PreToolUse: [
@@ -85,6 +90,23 @@ describe("capturing a release", () => {
       writeFileSync(join(plugin, "hooks", "hooks.json"), JSON.stringify(value));
       expect(() => listWorkflows(plugin, runner)).toThrow(message);
     }
+  });
+
+  test("each observation starts from an empty scratch area with only home and work in it", () => {
+    const scratch = temp("jig-hub-release-scratch-");
+    const home = join(scratch, "home");
+    const cwd = join(scratch, "work");
+    mkdirSync(join(home, ".config"), { recursive: true });
+    mkdirSync(cwd, { recursive: true });
+    writeFileSync(join(scratch, "marker"), "x");
+    writeFileSync(join(home, ".config", "marker"), "x");
+    writeFileSync(join(cwd, "marker"), "x");
+    resetScratch({ scratch, home, cwd });
+    expect(readdirSync(scratch).sort()).toEqual(["home", "work"]);
+    expect(readdirSync(home).sort()).toEqual([".config", ".local"]);
+    expect(readdirSync(join(home, ".config"))).toEqual([]);
+    expect(readdirSync(join(home, ".local"))).toEqual(["state"]);
+    expect(readdirSync(cwd)).toEqual([]);
   });
 
   test("an install directory inside the checkout is refused and removed", () => {
@@ -268,7 +290,7 @@ process.exit(0);
   );
 
   confinedTest(
-    "one observation's writes to home or work do not reach the next",
+    "one observation's writes anywhere in scratch do not reach the next",
     async () => {
       const { repo, parity } = fixtureRepo();
       const source = `import { existsSync, writeFileSync } from "node:fs";
@@ -283,12 +305,13 @@ if (!commands.includes(name)) process.exit(2);
 if (rest[0] === "--help") {
   writeFileSync("work-marker", "x");
   writeFileSync(process.env.HOME + "/home-marker", "x");
+  writeFileSync("../scratch-marker", "x");
   console.log("Runs " + name + "\\n");
   console.log("  --flag VALUE  A flag.");
   console.log("  NAME          ");
   process.exit(0);
 }
-console.log("seen " + [existsSync("work-marker"), existsSync(process.env.HOME + "/home-marker")].join(","));
+console.log("seen " + [existsSync("work-marker"), existsSync(process.env.HOME + "/home-marker"), existsSync("../scratch-marker")].join(","));
 console.error("Error: Unexpected option or subcommand: \`" + rest[0] + "\`.");
 process.exit(2);
 `;
@@ -296,7 +319,7 @@ process.exit(2);
       release(repo, "v1.0.1", ["alpha"]);
       const [record] = await captureTags(repo, parity, ["v1.0.1"]);
       const alpha = record?.workflows.find((w) => w.id === "cli:alpha");
-      expect(alpha?.refusal?.output).toContain("seen false,false");
+      expect(alpha?.refusal?.output).toContain("seen false,false,false");
     },
     120_000,
   );

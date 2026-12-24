@@ -22,7 +22,7 @@ import {
 } from "../../plugin/artifact.ts";
 import type { CheckRunner, StagedFile } from "../../procedures/contract.ts";
 import { examineHost } from "../../procedures/examination.ts";
-import { DEFAULT_LIMITS } from "../../procedures/sandbox.ts";
+import { DEFAULT_LIMITS, SCRATCH } from "../../procedures/sandbox.ts";
 import {
   INDEX_FILE,
   loadReleases,
@@ -179,8 +179,9 @@ function confinedBatchRunner(
       preload: "/procedure/fixed-clock.ts",
       clock: CLOCK,
       timeoutMs: COMMAND_TIMEOUT_MS,
-      cwd: "/scratch/work",
-      home: "/scratch/home",
+      scratch: SCRATCH,
+      cwd: `${SCRATCH}/work`,
+      home: `${SCRATCH}/home`,
       commands,
     };
     const outcome = await run.run({

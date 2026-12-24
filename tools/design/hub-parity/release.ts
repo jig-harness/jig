@@ -166,8 +166,6 @@ function registration(
   if (typeof hook.command !== "string" || hook.command.trim() === "")
     throw new ObservationError(`${file}: ${event} hook has no command`);
   const name = hookName(hook.command, file);
-  if (group.matcher !== undefined && typeof group.matcher !== "string")
-    throw new ObservationError(`${file}: ${event} hook matcher is not text`);
   if (hook.timeout !== undefined && typeof hook.timeout !== "number")
     throw new ObservationError(
       `${file}: ${event} hook timeout is not a number`,
@@ -200,11 +198,16 @@ function registrationsIn(file: string, text: string): HookRegistration[] {
       `${file}: hook registrations have no hooks mapping`,
     );
   return Object.entries(record.hooks).flatMap(([event, groups]) =>
-    records(groups, `${file}: ${event} hook groups`).flatMap((group) =>
-      records(group.hooks, `${file}: ${event} hook group hooks`).flatMap(
+    records(groups, `${file}: ${event} hook groups`).flatMap((group) => {
+      // Checked before the hooks, so a group with none still fails closed.
+      if (group.matcher !== undefined && typeof group.matcher !== "string")
+        throw new ObservationError(
+          `${file}: ${event} hook matcher is not text`,
+        );
+      return records(group.hooks, `${file}: ${event} hook group hooks`).flatMap(
         (hook) => registration(file, event, group, hook),
-      ),
-    ),
+      );
+    }),
   );
 }
 
