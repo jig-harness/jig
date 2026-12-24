@@ -21,6 +21,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
@@ -82,9 +83,24 @@ const WARM_KILL_GRACE_MS = CLEANUP_BUDGET_MS + 5_000;
 const ORPHAN_BUDGET_MS = 10_000;
 
 const scratchDirs: string[] = [];
-afterAll(() => {
+// A scratch copy a test is done with is removed while the later tests run, so
+// the teardown hook, bound by the per-hook deadline, removes only what the last
+// tests still read (on a slow disk each copy costs seconds) and waits for these.
+const removals: Promise<void>[] = [];
+afterAll(async () => {
   for (const dir of scratchDirs) rmSync(dir, { recursive: true, force: true });
+  await Promise.all(removals);
 });
+
+/** Starts removing `dir`, a scratch directory no test reads again. */
+function removeInBackground(dir: string): void {
+  const index = scratchDirs.indexOf(dir);
+  if (index !== -1) scratchDirs.splice(index, 1);
+  const removal = rm(dir, { recursive: true, force: true });
+  // The teardown reports a failed removal; until then it is not unhandled.
+  removal.catch(() => undefined);
+  removals.push(removal);
+}
 
 function writeFixture(root: string, path: string, text: string): void {
   const file = join(root, path);
@@ -823,6 +839,7 @@ describe.skipIf(
         if (running.length > 0) await Bun.sleep(50);
       }
       expect(running).toEqual([]);
+      removeInBackground(copy.scratch);
     },
     // Let fixture setup, the longest watchdog and its cleanup all finish.
     120_000,
