@@ -150,6 +150,10 @@ RETURN hub_type(body::json #> hub_path(path));
 CREATE FUNCTION json_type(body jsonb, path text) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
 RETURN json_type(as_text(body),path);
 CREATE FUNCTION json_type(body text) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN json_type(body,'$');
+CREATE FUNCTION json_array_length(body text) RETURNS bigint IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN CASE json_typeof(body::json) WHEN 'array' THEN json_array_length(body::json) ELSE 0 END;
+CREATE FUNCTION json_array_length(body jsonb) RETURNS bigint IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN json_array_length(as_text(body));
 CREATE FUNCTION json_valid(body text) RETURNS boolean IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN body IS JSON;
 CREATE FUNCTION json_each(body text, path text DEFAULT '$', OUT key jsonb, OUT value jsonb, OUT type text)
   RETURNS SETOF record IMMUTABLE STRICT PARALLEL SAFE ROWS 25 LANGUAGE plpgsql AS $$

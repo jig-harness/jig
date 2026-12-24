@@ -1,4 +1,5 @@
 // Scope: reads of the projected source items, their facets and their links.
+import { decoded, itemFacts, sourceKey } from "./item-facts.ts";
 import { isIssueDependencyRef } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import {
@@ -341,6 +342,9 @@ export function sourceItemOperations(db: Queries) {
     sourceItem(partition: string, item: string): SourceItemView | undefined {
       const p = checkSourcePartition(partition);
       const key = identifier(item);
+      const known = itemFacts(db)?.items.get(sourceKey(p, key));
+      if (known !== undefined)
+        return known ? readQuery(() => decoded(known, decodeItem)) : undefined;
       return readQuery(() => {
         const row = first<FacetedRow>(
           db,

@@ -120,6 +120,7 @@ const differences = [
     },
   ],
   [{ sqlite: "CHECK (json_valid(keys))", postgres: "CHECK (keys IS JSON)" }],
+  [],
 ] as const satisfies readonly (readonly Difference[])[] & {
   readonly length: typeof HUB_SCHEMA_VERSION;
 };

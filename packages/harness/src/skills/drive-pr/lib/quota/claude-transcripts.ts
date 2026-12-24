@@ -16,6 +16,7 @@ import {
   MAX_TRANSCRIPT_READ_BYTES,
   maxCandidateScanMs,
   scanBudgetExceeded,
+  type TranscriptSnapshot,
 } from "./types.ts";
 import { currentMs } from "../../../../../../../plugin/shared/time.ts";
 
@@ -155,7 +156,10 @@ function projectsRoot(): string {
  * remove. The mtime filter keeps the scan small; the `cwd` field inside the
  * record is what actually binds evidence to this worktree.
  */
-export function candidateFiles(sinceMs: number): CandidateScan {
+export function candidateFiles(
+  sinceMs: number,
+  transcripts?: Map<string, TranscriptSnapshot>,
+): CandidateScan {
   const root = projectsRoot();
   const out: string[] = [];
   let scanned = 0;
@@ -185,7 +189,11 @@ export function candidateFiles(sinceMs: number): CandidateScan {
         if (depth < MAX_DIRECTORY_DEPTH) walk(path, depth + 1);
       } else if (depth > 0 && entry.name.endsWith(".jsonl")) {
         try {
-          if (statSync(path).mtimeMs >= sinceMs) out.push(path);
+          const { mtimeMs, size, dev, ino } = statSync(path);
+          if (mtimeMs >= sinceMs) {
+            out.push(path);
+            transcripts?.set(path, { size, dev, ino });
+          }
         } catch (err) {
           // A vanished file is absent; any other failure makes the snapshot
           // incomplete, so detection must not mistake the missed file for new.

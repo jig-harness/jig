@@ -159,13 +159,22 @@ function passProbe(scratch: string) {
     process.platform === "win32" ? `${command}.exe` : command,
   );
   writeFileSync(shim, "", { mode: 0o755 });
+  // The preload scopes the drive-pr directories under the temp scope; every
+  // other carried pass key must be gone.
+  const scopedDirs = `
+import { scopedDrivePrDirs } from ${JSON.stringify(join(import.meta.dir, "test-env.ts"))};
+const names = ${JSON.stringify(CARRIED_PASS_KEYS)};
+const scope = process.env.JIG_TEST_TMPDIR;
+const scoped = scope ? scopedDrivePrDirs(scope) : {};
+const leaked = () => Object.keys(process.env).filter((key) =>
+  names.includes(key.toUpperCase()) && !(key in scoped && process.env[key] === scoped[key]));
+`;
   const childProbe = join(scratch, "pass-env-child.ts");
   writeFileSync(
     childProbe,
-    `const names = ${JSON.stringify(CARRIED_PASS_KEYS)};
-const executable = Bun.which(${JSON.stringify(command)});
+    `${scopedDirs}const executable = Bun.which(${JSON.stringify(command)});
 console.log(JSON.stringify({
-  leaked: Object.keys(process.env).filter((key) => names.includes(key.toUpperCase())),
+  leaked: leaked(),
   executable,
 }));
 `,
@@ -176,9 +185,11 @@ console.log(JSON.stringify({
     `
       import { expect, test } from "bun:test";
       import { expectSpawnExit } from ${JSON.stringify(join(import.meta.dir, "test-helpers/expect-spawn-exit.ts"))};
-      const names = ${JSON.stringify(CARRIED_PASS_KEYS)};
+      ${scopedDirs}
       test("pass variables are gone and the command still resolves to the shim", () => {
-        expect(Object.keys(process.env).filter((key) => names.includes(key.toUpperCase()))).toEqual([]);
+        expect(leaked()).toEqual([]);
+        expect(scope).toBeString();
+        expect(process.env).toMatchObject(scoped);
         const result = Bun.spawnSync(
           [process.execPath, ${JSON.stringify(childProbe)}],
           process.env.PROBE_EXPLICIT_ENV === "1" ? { env: { ...process.env } } : {});

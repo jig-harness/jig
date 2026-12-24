@@ -1,6 +1,7 @@
 // Scope: which repositories a fact tells something about, and which of them a
 // reader may see now. A fact about two repositories is shown to a reader of
 // both. A fact whose repositories are not all known is shown to nobody.
+import { once } from "../item-facts.ts";
 import { sql } from "drizzle-orm/sql";
 import {
   first,
@@ -260,10 +261,12 @@ export const TOTALS_CAPABILITIES = [
   "capability:fleet.read",
 ] as const;
 
-export const repositoryPartitions = (tx: Queries) =>
-  tx
-    .all<{ p: string }>(sql`SELECT p FROM partition_head WHERE kind='repo'`)
-    .map(({ p }) => p);
+export const repositoryPartitions = (tx: Queries): readonly string[] =>
+  once(tx, ["repository-partitions"], () =>
+    tx
+      .all<{ p: string }>(sql`SELECT p FROM partition_head WHERE kind='repo'`)
+      .map(({ p }) => p),
+  );
 
 /** The reader's repositories under the grant that both the directory and the
  * work partition hold now. Any other revision reads nothing, and neither does

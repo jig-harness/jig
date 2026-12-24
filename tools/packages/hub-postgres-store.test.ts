@@ -325,6 +325,75 @@ test.skipIf(!address)(
   60_000,
 );
 
+test.skipIf(!address)(
+  "a read that loses the session inside a decision leaves nothing of the decision",
+  async () => {
+    await using store = await postgres();
+    await using proxy = await cutProxy(store.database.url);
+    using hub = await openPostgresStorage({
+      ...store.config,
+      url: proxy.url.href,
+      timeoutMs: STANDSTILL,
+    });
+    await proxy.breakAt({ at: "AS broken", how: "closed-before" });
+    expect(() =>
+      hub.mutate("work", [], (tx) => {
+        order(tx, "before");
+        expect(() => hub.db.all("SELECT 1 AS broken")).toThrow();
+        order(tx, "after");
+        return accepted;
+      }),
+    ).toThrow(expect.objectContaining({ code: "storage-error" }));
+    await turn();
+    expect(orders(hub.db)).toEqual([]);
+    expect(hub.mutate("work", [], work("next"))).toEqual(accepted);
+    expect(orders(hub.db)).toEqual(["next"]);
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "a decision inside another is refused, and nothing of either is stored",
+  async () => {
+    await using store = await postgres();
+    using hub = await openPostgresStorage(store.config);
+    expect(() =>
+      hub.mutate("work", [], (tx) => {
+        order(tx, "outer");
+        hub.mutate("directory", [], work("inner"));
+        return accepted;
+      }),
+    ).toThrow(expect.objectContaining({ code: "storage-error" }));
+    expect(orders(hub.db)).toEqual([]);
+    expect(hub.mutate("work", [], work("next"))).toEqual(accepted);
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "a lost session is ended also when the server's time zone has changed",
+  async () => {
+    await using store = await postgres();
+    await using proxy = await cutProxy(store.database.url);
+    using hub = await openPostgresStorage({
+      ...store.config,
+      url: proxy.url.href,
+      timeoutMs: STANDSTILL,
+    });
+    const [{ name }] = await store.database
+      .owner`SELECT current_database() AS name`;
+    await store.database.owner.unsafe(
+      `ALTER DATABASE ${name} SET timezone = 'Asia/Tokyo'`,
+    );
+    await proxy.breakAt({ at: "UPDATE partition_head", how: "answer-lost" });
+    expect(() => hub.mutate("work", [], work("lost"))).toThrow();
+    const [sessions] = await store.database
+      .owner`SELECT count(*) AS n FROM pg_stat_activity WHERE datname=current_database() AND state LIKE 'idle in transaction%'`;
+    expect(Number(sessions.n)).toBe(0);
+  },
+  60_000,
+);
+
 test("a deadline that isn't one is refused before a connection is opened", async () => {
   for (const timeoutMs of [Number.POSITIVE_INFINITY, Number.NaN, 0, -1, 1.5])
     for (const open of [openPostgresStorage, provisionPostgres])
