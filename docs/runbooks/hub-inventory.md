@@ -100,8 +100,8 @@ bun --no-env-file tools/hub-install/inventory.ts /path/to/inventory.json
 ```
 
 It exits 0 when every repository is `ready` or `waits` with your reason, 1
-while one is on `hold`, and 2 when it can't read the file. `--json` prints the
-same as data.
+while one is on `hold` or a person chose one outside their grant, and 2 when it
+can't read the file. `--json` prints the same as data.
 
 | Hold | What to do |
 | --- | --- |

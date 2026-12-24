@@ -244,6 +244,36 @@ test("an eligible host without a checkout holds the repository", () => {
   expect(row(result, "1001").holds).toContain("checkout-missing:builder-two");
 });
 
+test.each([
+  "tracker",
+  "publisher",
+  "account",
+  "payer",
+  "initialWriter",
+  "trialScope",
+  "rollbackOwner",
+] as const)("a repository without its %s is held", (field) => {
+  const result = inventory((draft) => {
+    for (const r of draft.repositories)
+      if (r.repositoryId === "1001") delete r[field];
+  });
+  expect(row(result, "1001").state).toBe("hold");
+  expect(row(result, "1001").holds).toContain(`${field}-missing`);
+});
+
+test("a repository with no host, or one that nobody read, is held", () => {
+  const on = (hosts: readonly string[]) =>
+    row(
+      inventory((draft) => {
+        for (const r of draft.repositories)
+          if (r.repositoryId === "1001") r.hosts = hosts;
+      }),
+      "1001",
+    ).holds;
+  expect(on([])).toContain("host-missing");
+  expect(on(["builder-one", "laptop"])).toContain("host-unknown:laptop");
+});
+
 test("a clone on every host gives a person nothing that was not granted", () => {
   const [before] = inventory().people;
   expect(before).toEqual({
@@ -331,6 +361,9 @@ test("the program prints the example's holds and exits 1 while one is open", () 
     "may discover: acme/app, acme-labs/tools",
   );
   expect(shown.stdout.toString()).toContain("works on: acme/app");
+  expect(shown.stdout.toString()).toContain(
+    "first run: one issue labelled for the trial; way back: operator",
+  );
   expect(
     JSON.parse(run(example, "--json").stdout.toString()).rows,
   ).toHaveLength(4);
