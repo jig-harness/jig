@@ -693,7 +693,7 @@ test.skipIf(!address)(
         VALUES (${ref.partition},'forge',${`read-${atMs}`},${atMs},${ref.item},${atMs},'complete',
           ${JSON.stringify({ trust: "trusted", observation: { headSha: seen, state } })})`);
     const asked = (tx: Queries) =>
-      askedOneMoreRoundAt(tx, ref, work, head, round);
+      askedOneMoreRoundAt(tx, ref, work, head, round, askedAtMs + HOUR);
     /** Every step of a request's life, as this engine reads it. */
     const life = (tx: Queries) => {
       const target = JSON.stringify([ref.partition, ref.item]);

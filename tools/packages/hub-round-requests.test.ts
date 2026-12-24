@@ -184,9 +184,28 @@ async function redPull() {
       });
   }
 
+  /** A host claims the round and finds the pull request held at its source. */
+  async function refuseAtSource() {
+    expect(await offer()).toMatchObject({ ok: true, changed: true });
+    await claim();
+    expect(
+      await hub.hub.releaseLease({
+        hostId: enrolled.hostId,
+        nowMs: scratch.clock.now(),
+        workId: PULL,
+        attempt: offers,
+        leaseId: String(offers).padStart(32, "0"),
+        authorityGeneration: 1,
+        reason: "source-ineligible",
+        id: `round-refusal-${offers}`,
+      }),
+    ).toMatchObject({ ok: true });
+  }
+
   return {
     scratch,
     hub,
+    refuseAtSource,
     /** The pull requests the Hub was asked to read. */
     asked,
     read,
@@ -342,6 +361,26 @@ test("one more round is refused for another head, and an earlier ask ends with i
   expect((await oneMore(on, shown, "now", alice)).status).toBe(200);
   await on.read();
   expect(on.due()).toEqual([PULL]);
+});
+
+test("one more round starts where hosts kept finding the pull request held", async () => {
+  await using on = await redPull();
+  for (let round = 0; round < 3; round += 1) {
+    await on.read();
+    await on.refuseAtSource();
+  }
+  await on.read();
+  expect(on.due()).toEqual([]);
+  const shown = await snapshot(on.hub);
+  expect(shown.card?.summary).toStartWith("Machines find it held or closed");
+  expect((await oneMore(on, shown, "ask", await browser(on.hub))).status).toBe(
+    200,
+  );
+  await on.read();
+  expect(on.due()).toEqual([PULL]);
+  await on.refuseAtSource();
+  await on.read();
+  expect(on.due()).toEqual([]);
 });
 
 test("one more round starts nothing while a round runs", async () => {
@@ -693,6 +732,39 @@ test("another head ends a request for good, also when the earlier one returns", 
   await on.read();
   expect(on.due()).toEqual([PULL]);
 });
+
+test.each([
+  ["another head", "open", HEAD_B],
+  ["a close", "closed", HEAD_A],
+] as const)(
+  "a request that %s ended stays ended once the Hub drops that read",
+  async (_ending, state, headSha) => {
+    await using on = await handedOff();
+    const { hub, scratch } = on;
+    const shown = await snapshot(hub);
+    expect((await oneMore(on, shown, "ask", await browser(hub))).status).toBe(
+      200,
+    );
+    await on.read(state, headSha);
+    await on.read();
+    expect(on.due()).toEqual([]);
+
+    scratch.advance(30 * 24 * HOUR);
+    await on.read();
+    const ref = sourceItemOf(PULL);
+    assert(ref);
+    using db = new Database(hub.config.databasePath, { readonly: true });
+    const reads = () =>
+      db.query("SELECT 1 FROM observation WHERE source='forge'").all().length;
+    for (let pass = 0; reads() > 1 && pass < 100; pass += 1)
+      await hub.hub.maintainMeasurements(ref.partition);
+    expect(reads()).toBe(1);
+    expect(on.due()).toEqual([]);
+    expect((await snapshot(hub)).card?.occurrenceId).toBe(
+      shown.card?.occurrenceId,
+    );
+  },
+);
 
 test.each(["work", "target"] as const)(
   "an administrator's stop of the %s ends a request, and its release revives none",

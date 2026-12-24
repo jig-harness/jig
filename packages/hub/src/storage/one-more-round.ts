@@ -7,6 +7,7 @@
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
+import { horizons } from "./measurement/periods.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { inboxSubjectId } from "./work-id.ts";
 
@@ -29,13 +30,15 @@ const standing = sql`r.p='work' AND r.action='retry' AND r.disposition IS NULL
 
 /** When a person last asked for exactly this round. Another head that the Hub
  * saw since then ends the request for good, and so does the end of the pull
- * request, also when the same commit or the pull request comes back. */
+ * request, also when the same commit or the pull request comes back. The reads
+ * that say so are kept for a time, and a request ends before the first goes. */
 export function askedOneMoreRoundAt(
   db: Queries,
   { partition, item }: SourceItemRef,
   workId: string,
   headSha: string,
   roundId: string,
+  nowMs: number,
 ): number | undefined {
   const placed = first<{ placed: bigint | null }>(
     db,
@@ -45,6 +48,7 @@ export function askedOneMoreRoundAt(
   )?.placed;
   if (placed === null || placed === undefined) return undefined;
   const askedAtMs = storedInteger(placed, "one more round request time");
+  if (askedAtMs < horizons(nowMs).evidenceMs) return undefined;
   const ended = first(
     db,
     sql`SELECT 1 FROM head_change AS c

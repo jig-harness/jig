@@ -412,7 +412,14 @@ function decideWithRequest(
   const { decision, since } = standing;
   if (decision.kind !== "person") return standing;
   const oneMoreRound = oneMoreRoundId(workId, headSha, newestAttemptOf(rounds));
-  const askedAtMs = askedOneMoreRoundAt(db, ref, workId, headSha, oneMoreRound);
+  const askedAtMs = askedOneMoreRoundAt(
+    db,
+    ref,
+    workId,
+    headSha,
+    oneMoreRound,
+    nowMs,
+  );
   const readByMs =
     askedAtMs === undefined ? 0 : askedAtMs + REPAIR_READ_BOUND_MS;
   if (decision.reason === "wait-expired")

@@ -2176,9 +2176,10 @@ repository has two answers there, and a service has none:
   the press once the head, the newest attempt or the state has changed, while an
   attempt runs, and while nobody knows how an effect ended. The start of that
   round, another head, the end of the pull request or a stop ends the request
-  for good, also when the earlier head comes back. Until then an offer that no
-  machine claims in time is made again. The card has no such button while no
-  round could start, for instance while checks of the head still run.
+  for good, also when the earlier head comes back. A request that started no
+  round ends after 28 days. Until then an offer that no machine claims in time
+  is made again. The card has no such button while no round could start, for
+  instance while checks of the head still run.
 - **Stop here** stops the pull request. The Hub starts no more work on it and
   does not merge it. Work shows the stop, and a person releases it there. The
   release alone starts no round beyond the limits, also when somebody had asked
