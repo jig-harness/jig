@@ -362,7 +362,12 @@ function toldCredential(
   answer: SendResult<HttpAnswer>,
 ): SendResult<HttpAnswer> {
   const verdict = credentialVerdict(status, answer);
-  if (verdict !== undefined) onCredential?.(verdict, sent);
+  try {
+    if (verdict !== undefined) onCredential?.(verdict, sent);
+  } catch {
+    // A token file that cannot be read now tells nothing, and the answer the
+    // source gave stays what it was.
+  }
   return answer;
 }
 

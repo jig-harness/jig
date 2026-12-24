@@ -30,7 +30,8 @@ export interface CredentialRefusals {
   /** Since when GitHub refuses a credential this owner is read with, if it
    * still does. */
   githubSince(ownerId: string): number | undefined;
-  /** Whether GitHub has answered for this owner's credentials since the start. */
+  /** Whether GitHub has answered both the owner's reads and its registry
+   * token since the start: either may be the one refused. */
   githubKnown(ownerId: string): boolean;
 }
 
@@ -78,6 +79,9 @@ export function createCredentialRefusals({
       const refused = ownedBy(ownerId).flatMap((key) => since.get(key) ?? []);
       return refused.length === 0 ? undefined : Math.min(...refused);
     },
-    githubKnown: (ownerId) => ownedBy(ownerId).some((key) => heard.has(key)),
+    githubKnown: (ownerId) =>
+      heard.has(keyOf("github", ownerId)) &&
+      (heard.has(keyOf("registry", ownerId)) ||
+        heard.has(keyOf("registry", null))),
   };
 }

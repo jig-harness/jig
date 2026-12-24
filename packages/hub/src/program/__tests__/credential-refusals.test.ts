@@ -174,6 +174,8 @@ describe("a refused GitHub owner through Web Push", () => {
     using push = alarms(oneRepository(token.file));
     const refusals = createCredentialRefusals({ nowMs: () => 4_000 });
     const github = refusals.of("github", OWNER);
+    // The scope check reads the registry before any read of the repository.
+    refusals.of("registry")("accepted");
     github("accepted");
     expect(push.pass(refusals)).toEqual([]);
     github("refused");
@@ -205,6 +207,9 @@ describe("a refused GitHub owner through Web Push", () => {
     after.of("github", OWNER)("refused");
     expect(push.pass(after)).toEqual([]);
     after.of("github", OWNER)("accepted");
+    // The registry token may be the one refused: it has not answered yet.
+    expect(push.pass(after)).toEqual([]);
+    after.of("registry")("accepted");
     expect(push.pass(after)).toEqual([{ alert: "clear", path: "/#health" }]);
   });
 });

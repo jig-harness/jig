@@ -28,6 +28,8 @@ function harness(answer: () => Response, token: () => string | undefined) {
   return { governed, clock, heard, http };
 }
 
+let answered: unknown;
+
 async function verdicts(
   source: "github" | "linear",
   answer: () => Response,
@@ -35,7 +37,7 @@ async function verdicts(
 ) {
   const { clock, heard, http } = harness(answer, token);
   const transport = createGraphqlTransport({ ...http, source });
-  await transport.send({
+  answered = await transport.send({
     destination: GRAPHQL_URL[source],
     operation: "Sample",
     query: "query Sample { viewer { login } }",
@@ -116,4 +118,15 @@ test.each([
     deadlineAt: clock.wallMs() + 4_000,
   });
   expect(heard).toEqual([...expected]);
+});
+
+test("a token file that cannot be read after the answer tells nothing and keeps the answer", async () => {
+  let reads = 0;
+  const token = () => {
+    reads += 1;
+    if (reads > 1) throw new Error("token file is gone");
+    return "example-token";
+  };
+  expect(await verdicts("github", () => json({ data: {} }), token)).toEqual([]);
+  expect(answered).toEqual({ kind: "success", value: { data: {} } });
 });
