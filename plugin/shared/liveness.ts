@@ -226,9 +226,19 @@ function platformUuid(): string {
 
 const HOST_ID_TEXT = /^[0-9a-f-]{32,36}$/;
 
+/**
+ * The file that keeps the host id when the system has no machine id. It stays
+ * under the home whatever `JIG_STATE_DIR` names: every process on the machine,
+ * a test's or not, must read the same id, or a collector cannot prove another
+ * process's holders local.
+ */
+export function hostIdFile(): string {
+  return join(homedir(), ".local", "state", "jig", "host-id");
+}
+
 /** The id in `~/.local/state/jig/host-id`, created once, published whole so concurrent first readers agree. */
 function userHostId(): string {
-  const file = join(homedir(), ".local", "state", "jig", "host-id");
+  const file = hostIdFile();
   const read = (): string => {
     try {
       const text = readFileSync(file, "utf8").trim();

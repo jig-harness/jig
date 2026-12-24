@@ -259,6 +259,41 @@ const accessOf = async (hub: TestHub): Promise<ViewerAccess> => {
   } as unknown as ViewerAccess;
 };
 
+test("each person and each scope of one person has a count of its own", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openBoth(scratch);
+  const wide = {
+    ...(await accessOf(hub)),
+    scopeDigest: "wide",
+    repositories: [WIDGETS.repoId, SECRETS.repoId],
+  };
+  const narrow = {
+    ...wide,
+    scopeDigest: "narrow",
+    repositories: [WIDGETS.repoId],
+  };
+  const start = scratch.clock.now();
+  let nowMs = start;
+  const open = () =>
+    viewPositions({
+      hub: hub.hub,
+      repositories: [WIDGETS, SECRETS],
+      now: () => nowMs,
+    });
+  const positions = open();
+  const of = (access: ViewerAccess, from = positions) =>
+    from.of(access, hub.hub.feedPosition(nowMs));
+  const [wideFirst, narrowFirst] = [of(wide), of(narrow)];
+  await keepIssue(hub, HIDDEN, start + 1, { title: "One" });
+  expect(of(wide)).toBe(wideFirst + 1);
+  expect(of(narrow)).toBe(narrowFirst);
+
+  // Another person with the same grant starts as if nobody had read before.
+  nowMs += 1_000;
+  const other = { ...narrow, principalId: "bob" };
+  expect(of(other)).toBe(of(other, open()));
+});
+
 test("a position never goes back over a restart, an idle hour or a gap", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openBoth(scratch);

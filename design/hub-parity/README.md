@@ -263,6 +263,11 @@ without one fails the dashboard run instead of skipping its browser
 checks, and tests the host's platform cannot run are still recorded as
 skipped.
 
+`--run --missing` keeps each passing run that the record already has of the
+same release bytes and runs only the other areas, so a deletion that joins
+the list later costs its own areas alone. A kept run names the Bun version it
+ran on.
+
 A kept workflow keeps its proof when a passing cold run and, when
 recorded, a passing warm run (exit status 0, no failure, at least one
 executed test) cover each area its deletion lists, by a run of that area
@@ -270,12 +275,15 @@ or of one containing it. A workflow the inventory retires needs no run:
 its retirement row is its record. The parity check fails when the
 deletion list is missing, when a listed prefix names no workflow, when a
 listed workflow is installed by no captured release (dispatcher actions
-excepted), when the record is missing, replays other bytes than the last
-captured release, lacks a run of a listed area or does not list a
-workflow as the deletion list derives it (its id, deletion, disposition
-and areas or retirement), and when a kept workflow is left without a
-passing run. `--check` reports the same without running anything. An
-area deletion that drops a check cites the record, or the workflow's
+excepted), when a workflow that a captured release installs and the tree
+no longer does is on no deletion list and has no retirement, when the
+record is missing, replays other bytes than the last captured release,
+lacks a run of a listed area or does not list a workflow as the deletion
+list derives it (its id, deletion, disposition and areas or retirement),
+and when a kept workflow is left without a passing run. `--check`
+reports the same without running anything, except a workflow on no
+deletion list: only `verify-hub-parity.ts` compares the tree. An area
+deletion that drops a check cites the record, or the workflow's
 retirement row, for each workflow it affects. The record belongs to the
 last captured release, so capturing a later release fails the parity
 check until the replay runs against it.

@@ -631,6 +631,7 @@ export function signedBy(
   path: string,
   message: object,
   changed: Partial<SignedComponents> = {},
+  sending: Pick<RequestInit, "keepalive" | "signal"> = {},
 ) {
   const body = JSON.stringify(message);
   const createdSec = Math.floor(clock.now() / 1_000);
@@ -661,6 +662,7 @@ export function signedBy(
   );
   return async () => {
     const response = await fetch(`${hub.hubUrl}${path}`, {
+      ...sending,
       method: "POST",
       body,
       headers: {

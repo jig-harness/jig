@@ -200,6 +200,19 @@
     },
     {
       "kind": "active",
+      "name": "agent-review-comment",
+      "part": "marker",
+      "marker": "jig:agent-comment",
+      "fieldType": null,
+      "fieldRequired": null,
+      "medium": "forge",
+      "version": 0,
+      "key": null,
+      "writtenBy": "Jig",
+      "meaning": "The station and run that opened a review thread with a finding, for a reader who asks where it came from. It proves nothing: a person can copy it. Whether an agent posted the comment, `resolve-thread` reads from the receipt on its machine."
+    },
+    {
+      "kind": "active",
       "name": "deferred-section",
       "part": "marker",
       "marker": "jig-deferred",
