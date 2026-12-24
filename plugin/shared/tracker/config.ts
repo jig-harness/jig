@@ -33,7 +33,7 @@
  * with a message naming the field.
  */
 
-import { readOverlay, withSource } from "../consumer.ts";
+import { layeredConfig, readOverlay, withSource } from "../consumer.ts";
 import { parseTrackerLabels, type TrackerLabels } from "../tracker-labels.ts";
 import { refuseRenamedSection } from "../pickup/overlay.ts";
 import {
@@ -443,6 +443,21 @@ export function trackerConfigFrom(
   } catch (err) {
     throw withSource(values, ["issue_tracker", "review"], err);
   }
+}
+
+/**
+ * Tracker settings from a repository configuration as a branch holds it
+ * (`text`, `null` when the branch has none), with the user layer laid under
+ * those values and the environment layer over them. The repository's own
+ * tracker settings keep coming from that branch; the user file supplies what
+ * only it may set, such as the Linear application.
+ */
+export function trackerConfigFromBranch(
+  root: string,
+  text: string | null,
+  env: Record<string, string | undefined> = process.env,
+): TrackerConfig {
+  return trackerConfigFrom(layeredConfig(root, env, text).values);
 }
 
 /** The consumer's tracker settings; throws when the overlay is missing or invalid. */
