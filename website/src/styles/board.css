@@ -205,16 +205,18 @@
 }
 /* Where a phone's window is lower than the figure, the explanation stays at
    the window's lower edge until its own place comes into view, so whatever
-   can be pressed has its answer in view. */
+   can be pressed has its answer in view. Where a page
+   opens with its figure, or the text follows the choices directly, nothing
+   sticks: there the explanation would lie over the choices. */
 @media (width <= 760px) and (height >= 560px) {
-  .board.live > .stack {
+  .board.live:not(.opens *, .crossings) > .stack {
     position: sticky;
     bottom: 0;
     z-index: 3;
     background: var(--card);
   }
   /* What it says stays in view; its named facts may hang below the edge. */
-  .board.live > .stack:has(.facts) {
+  .board.live:not(.opens *, .crossings) > .stack:has(.facts) {
     bottom: -170px;
   }
 }

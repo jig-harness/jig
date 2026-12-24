@@ -460,11 +460,21 @@ const RISKS = [
       padding-right: 44px;
     }
   }
-  /* Until its own place is in view, the reason stays at the window's edge. */
+  /* Until its own place is in view, the reason stays at the window's edge. It
+     never lies over the kinds of work: the margin, which the form takes back,
+     keeps it below them, and the page opens with every kind in view. */
   @media (width <= 700px) and (height >= 560px) {
+    .choice {
+      --kinds: 138px;
+    }
+    :global(.live) > form {
+      margin-bottom: calc(-1 * var(--kinds));
+    }
     :global(.live) > .tell {
       position: sticky;
       bottom: 0;
+      margin-top: var(--kinds);
+      padding-block: 10px;
       z-index: 3;
       background: var(--card);
     }

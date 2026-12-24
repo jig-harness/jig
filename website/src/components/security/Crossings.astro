@@ -397,8 +397,8 @@ const lines = (all: readonly string[], tone: Tone) => all.map((d, i) => ({ d, to
       grid-template-rows: auto auto 1fr;
     }
   }
-  /* On a phone what is outside lies below, and the text stands between the
-     maps, near the buttons and both drawings. */
+  /* On a phone the text follows the buttons directly, so a press shows its
+     answer there, and the drawings follow in full. What is outside lies below. */
   @media (width <= 760px) {
     .crossings {
       display: flex;
@@ -421,11 +421,11 @@ const lines = (all: readonly string[], tone: Tone) => all.map((d, i) => ({ d, to
     .field {
       height: var(--slim-tall);
     }
-    .hub {
+    .field {
       order: 1;
     }
     .crossings .stack {
-      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
     }
     .field :global(.at) {
       --r: 42px;
@@ -485,7 +485,7 @@ const lines = (all: readonly string[], tone: Tone) => all.map((d, i) => ({ d, to
     }
   }
   /* The narrowest phones: the buttons, names and labels give a little each. */
-  @media (width <= 359px) {
+  @media (width <= 389px) {
     .choose {
       gap: 4px;
       padding-inline: 8px;
@@ -493,6 +493,11 @@ const lines = (all: readonly string[], tone: Tone) => all.map((d, i) => ({ d, to
     .kinds {
       gap: 4px;
     }
+    .kinds button {
+      padding: 0 10px;
+    }
+  }
+  @media (width <= 359px) {
     .kinds button {
       padding: 0 8px;
       font-size: 13px;

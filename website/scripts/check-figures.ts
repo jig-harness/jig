@@ -10,6 +10,10 @@
  *    is out of view before anyone scrolls (a drawing in steps and a part's
  *    named facts may run on below), or an explanation is out of view at the moment its
  *    control can first be pressed on the way down the page;
+ *  - on a phone of any size in PHONES, the figure's own explanation lies over
+ *    one of its choices, when the page opens or when the choice is scrolled to
+ *    the middle of the window; of a form in groups only the first group counts
+ *    when the page opens, because the result stays under what is being set;
  *  - a press moves the page: its height, scroll position, headline, address
  *    or history;
  *  - at any size, the browser reports an error, such as something the content
@@ -45,6 +49,12 @@ const WINDOWS = [
   { name: "phone", width: 390, height: 700 },
 ] as const;
 type Window = (typeof WINDOWS)[number];
+/** The phones on which an explanation may not lie over its choices. */
+const PHONES = [
+  { width: 390, height: 700 },
+  { width: 360, height: 640 },
+  { width: 390, height: 844 },
+] as const;
 const FIGURES = "[data-picks], [data-steps], [data-next], [data-choice]";
 const CONTROLS = "[data-pick], [data-go], label:has(input)";
 /** A heading and the first line under it. */
@@ -260,6 +270,55 @@ async function pressAll(page: Page, path: string, window: Window) {
   }
 }
 
+/** The choices of every figure that lie under the figure's own explanation. */
+const covered = (page: Page) =>
+  page.evaluate(
+    ([figures, controls]) => {
+      const to = (top: number) => scrollTo({ top, behavior: "instant" });
+      const found: string[] = [];
+      for (const [f, root] of [
+        ...document.querySelectorAll<HTMLElement>(figures),
+      ].entries()) {
+        const groups = root.querySelector("fieldset");
+        for (const choice of root.querySelectorAll<HTMLElement>(controls)) {
+          if (!choice.checkVisibility({ visibilityProperty: true })) continue;
+          // All that moves with the text: the largest part without the choice.
+          let said = root.querySelector(
+            root.matches("[data-next]") ? "ol" : ".stack > .now",
+          );
+          while (said?.parentElement && !said.parentElement.contains(choice))
+            said = said.parentElement;
+          if (!said) continue;
+          const under = () => {
+            const a = choice.getBoundingClientRect();
+            const b = said.getBoundingClientRect();
+            const top = Math.max(a.top, b.top, 0);
+            const bottom = Math.min(a.bottom, b.bottom, innerHeight);
+            const side =
+              Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1;
+            return side && bottom - top > 1;
+          };
+          const name = (choice.getAttribute("aria-label") ?? choice.textContent)
+            .trim()
+            .replace(/\s+/g, " ")
+            .slice(0, 40);
+          const says = (when: string) =>
+            found.push(
+              `figure ${f + 1}: its explanation lies over "${name}" ${when}`,
+            );
+          to(0);
+          if ((!groups || groups.contains(choice)) && under())
+            says("when the page opens");
+          choice.scrollIntoView({ block: "center", behavior: "instant" });
+          if (under()) says("in the middle of the window");
+        }
+      }
+      to(0);
+      return found;
+    },
+    [FIGURES, CONTROLS] as const,
+  );
+
 async function visit(
   browser: Browser,
   origin: string,
@@ -276,6 +335,13 @@ async function visit(
   page.on("pageerror", (error) => problems.push(`${path}: ${error.message}`));
   await page.goto(origin + path);
   await page.evaluate(() => document.fonts.ready);
+  if (window.name === "phone")
+    for (const phone of PHONES) {
+      await page.setViewportSize(phone);
+      for (const what of await covered(page))
+        problems.push(`${path} at ${phone.width}x${phone.height}, ${what}`);
+    }
+  await page.setViewportSize({ width, height });
   await pressAll(page, path, window);
   await context.close();
 }

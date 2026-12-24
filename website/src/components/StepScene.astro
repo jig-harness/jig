@@ -183,14 +183,24 @@ const pc = (part: number, whole: number) => `${((part / whole) * 100).toFixed(2)
       margin: -30px 4% 0 6%;
     }
   }
-  /* On a phone the sentence stays at the window's lower edge while the scene
-     is in view, so a pressed station has its answer in view. */
+  /* On a phone the sentence stands over the scene and stays at the window's
+     upper edge, so a pressed station has its answer in view and no station
+     lies under it when the page opens. */
   @media (width <= 760px) and (height >= 560px) {
+    .steps:global(.live) {
+      display: flex;
+      flex-direction: column;
+    }
+    .steps:global(.live) .hint {
+      bottom: 6px;
+    }
     .steps:global(.live) .caption {
+      order: -1;
       position: sticky;
-      bottom: 0;
+      top: 0;
       z-index: 3;
-      padding-bottom: 14px;
+      margin-bottom: 0;
+      padding-bottom: 30px;
       background: var(--bg);
       box-shadow:
         -24px 0 var(--bg),

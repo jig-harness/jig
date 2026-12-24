@@ -345,10 +345,16 @@ These rules bind everything a reader can press:
   stands after the figure. A drawing in steps may run on below its text, and a
   part's named facts below what it says. In any other figure the explanation, or
   the first 160 pixels of a longer one, is in view from the moment its control
-  can be pressed: it stays at the window's edge while the figure passes. Where the height is short on a wide window, the
-  explanation stands beside the drawing. `bun run check-figures`,
-  in `website/` after a build, presses every control and measures this and the
-  next rule.
+  can be pressed: it stays at the window's edge while the figure passes.
+  Where the height is short on a wide window, the explanation stands beside the
+  drawing. `bun run check-figures`, in `website/` after a build, presses every
+  control and measures this and the next two rules.
+- **An explanation does not cover its choices.** On a phone no choice lies
+  under the figure's own explanation when the page opens or when the choice is
+  scrolled to the middle of the window. An explanation taller than about a third
+  of the window follows its choices directly, before the drawing, and does not
+  stick. Where the choices themselves are too tall for that, as in the form on
+  `/models-and-learning/`, the result sticks and leaves the first group free.
 - **Nothing moves on the page.** The place for an explanation is as tall as
   its longest text at that width. The page's height and scroll position are
   the same before and after a press, and what was pressed stays under the
