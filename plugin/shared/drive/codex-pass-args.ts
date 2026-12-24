@@ -14,7 +14,10 @@
  * and `--` ends the options. The model is `routing.models.codex`'s, so
  * `-m`/`--model` and `-c model=…` are refused, and the bypass is
  * `drive.codex_bypass`'s, so the list cannot hold it. Option names are
- * those `codex exec --help` lists in 0.167.
+ * those `codex exec --help` lists in 0.180.0. The check has no Codex version
+ * to consult, so an option that only newer supported releases take, such as
+ * `--effort` (0.180.0 and later; 0.159.0 to 0.179.0 refuse it), is accepted
+ * as value-taking; a host sets it only where its Codex takes it.
  */
 import { CODEX_BYPASS } from "../agent-harness/codex.ts";
 
@@ -50,6 +53,17 @@ const CODEX_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   "--color",
   "-o",
   "--output-last-message",
+  // Codex 0.180.0's additions, accepted since the list is read without a
+  // Codex version (see the module header).
+  "--effort",
+  "--service-tier",
+  "--verbosity",
+  "--reasoning-summary",
+  "--web-search",
+  "--approvals-reviewer",
+  "--env",
+  "--remote",
+  "--remote-auth-token-env",
 ]);
 
 const MODEL = "routing.models.codex or --pass-model sets a Codex pass's model";
