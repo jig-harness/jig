@@ -374,9 +374,11 @@ describe.skipIf(
   test("the program of a worker is checked like the file that holds it", () => {
     const problems = (source: string, options = "{ eval: true }") =>
       hubProblems(`${THREADS}new Worker(${source}, ${options});\n`);
-    expect(problems("`console.log(1)`")).toBe("");
+    const text = `${JSON.stringify(`${THREADS}String(1);`)}`;
+    expect(problems(text)).toBe("");
+    expect(problems(`\`${THREADS}String(1);\``)).toBe("");
     expect(
-      problems("'1'", "{ eval: true, workerData: 1, transferList: [] }"),
+      problems(text, "{ eval: true, workerData: 1, transferList: [] }"),
     ).toBe("");
     expect(problems("'import \"node:dgram\"'")).toContain(
       "main.js's worker imports node:dgram",
@@ -401,7 +403,7 @@ describe.skipIf(
     const from = 'from "node:worker_threads";\n';
     expect(
       hubProblems(
-        `import { Worker as W } ${from}new W("1", { eval: true });\n`,
+        `import { Worker as W } ${from}new W(${JSON.stringify(THREADS)}, { eval: true });\n`,
       ),
     ).toBe("");
     expect(
@@ -443,37 +445,44 @@ describe.skipIf(
       ).toContain("main.js's worker starts a worker of its own");
   });
 
-  test("a worker's program makes no code out of text", () => {
+  test("a worker's program uses only what the check can read", () => {
     const problems = (program: string) =>
       hubProblems(
         `${THREADS}new Worker(${JSON.stringify(program)}, { eval: true });\n`,
       );
+    const data = 'import { workerData } from "node:worker_threads";\n';
     expect(
       problems(
-        "class A { constructor(list) { this.first = list[0]; } }\nnew A([1]);",
+        `${data}class A { constructor(list) { this.first = list[0]; } }\nnew A(Object.entries(workerData));`,
       ),
     ).toBe("");
+    expect(problems("Math.max(1);")).toContain("may not run as a module");
     for (const program of [
       "eval('Bun.fetch(\"http://x\")')",
       "(0, eval)('1')",
       "const run = eval; run('1')",
       "new Function('1')()",
-      "Function('1')()",
       "globalThis.eval('1')",
-      "globalThis['Function']('1')",
       "(() => {}).constructor('1')()",
       "(() => {})['constructor']('1')()",
       "(() => {})[`constructor`]('1')()",
       "const name = 'constr' + 'uctor'; (() => {})[name]('1')()",
       "const { constructor: Make } = () => {}; Make('1')()",
+      "const { 'constructor': Make } = () => {}; Make('1')()",
       "const { ['constr' + 'uctor']: Make } = () => {}; Make('1')()",
-      "Reflect.get(() => {}, 'constructor')('1')()",
+      "Reflect.get(() => {}, 'con' + 'structor')('1')()",
+      "const { get } = Reflect; get(() => {}, 'con' + 'structor')('1')()",
+      "Object.getOwnPropertyDescriptor(Object.getPrototypeOf(() => {}), 'con' + 'structor')",
+      "const O = Object; O.getPrototypeOf(() => {})",
+      "import('data:text/javascript,1')",
+      "import.meta.require('util')",
+      "import { inspect } from 'node:util'; inspect(1)",
+      "setTimeout('1')",
     ])
-      expect({ program, found: problems(program) }).toEqual({
+      expect({ program, found: problems(data + program) }).toEqual({
         program,
-        found: expect.stringContaining("main.js's worker makes code of text"),
+        found: expect.stringContaining("main.js's worker uses more than"),
       });
-    expect(problems("import('data:text/javascript,1')")).not.toBe("");
   });
 
   test("a comment or string holding a require-like example passes", () => {
