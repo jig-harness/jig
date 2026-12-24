@@ -150,6 +150,7 @@ function heldFeed() {
     } as unknown as Parameters<typeof feedReads>[0]["viewers"],
     repositories: [],
     now: () => 0,
+    positions: { of: () => 0 },
   });
   return { feed, held };
 }

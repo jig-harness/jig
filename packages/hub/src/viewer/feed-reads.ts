@@ -27,6 +27,7 @@ import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { viewerLimiter } from "./limit.ts";
 import { checkAuthority } from "./recovery-authority.ts";
+import type { ViewPositions } from "./view-positions.ts";
 import { withReviewRounds } from "./work-rounds.ts";
 
 export interface FeedReadOptions {
@@ -37,6 +38,8 @@ export interface FeedReadOptions {
   >;
   readonly repositories: readonly BoundRepository[];
   readonly now: () => number;
+  /** Shared with the other reads of Work. */
+  readonly positions: ViewPositions;
   readonly budgetHealth?:
     | Parameters<typeof createRecoveredFeed>[0]["budgetHealth"]
     | undefined;
@@ -70,6 +73,7 @@ export function feedReads({
   viewers,
   repositories,
   now,
+  positions,
   budgetHealth,
   sourceHealth,
   repoIcons,
@@ -168,10 +172,13 @@ export function feedReads({
     },
   });
 
-  function positionOf({ cursor }: { cursor: string | null }) {
+  function positionOf(
+    { cursor }: { cursor: string | null },
+    reader: ViewerAccess,
+  ) {
     const position = feed.positionOf(cursor);
     return position
-      ? { viewPosition: `${position.serial}:${position.atMs}` }
+      ? { viewPosition: `${positions.of(reader, position)}:${position.atMs}` }
       : {};
   }
 
@@ -320,7 +327,7 @@ export function feedReads({
           const { currentActiveWork, ...page } = viewerValue(found);
           return {
             ...answer("viewer.snapshot", message, page, reader),
-            ...positionOf(page),
+            ...positionOf(page, reader),
             ...(request.activeWork && payload.views.includes("work")
               ? {
                   activeWork: currentActiveWork
@@ -376,7 +383,7 @@ export function feedReads({
                 { ...batch, updates },
                 verified,
               ),
-              ...positionOf(batch),
+              ...positionOf(batch, verified),
             };
           });
         } finally {
