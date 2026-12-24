@@ -32,9 +32,13 @@ const routes = (repair: readonly string[], other?: readonly string[]) => [
       ]),
 ];
 
-/** A Hub whose host holds an open repair offer for the taken-over pull, with
- * the host's first report in, and what a viewer reads of Work. */
-async function offeredRound(on: Awaited<ReturnType<typeof openOffers>>) {
+/** A Hub whose host holds an open repair offer for the taken-over pull (none
+ * with `offer: false`), with the host's first report in, and what a viewer
+ * reads of Work. */
+async function offeredRound(
+  on: Awaited<ReturnType<typeof openOffers>>,
+  { offer = true, first = "openai" } = {},
+) {
   const { hub, scratch, reads, source, host } = on;
   await on.join();
   expect((await hub.hub.addPartition(PULL.partition)).ok).toBe(true);
@@ -62,16 +66,17 @@ async function offeredRound(on: Awaited<ReturnType<typeof openOffers>>) {
   await reads.refresher.refresh(PULL);
   const enrollment = host.state.current();
   if (!enrollment) throw new Error("the host is not enrolled");
-  expect(
-    await hub.hub.offerRound({
-      hostId: enrollment.hostId,
-      boot: enrollment.incarnation,
-      grantRevision: enrollment.grantRevision,
-      workId: PULL_WORK,
-      offerId: "offer-round",
-      lifetimeMs: 60_000,
-    }),
-  ).toMatchObject({ ok: true });
+  if (offer)
+    expect(
+      await hub.hub.offerRound({
+        hostId: enrollment.hostId,
+        boot: enrollment.incarnation,
+        grantRevision: enrollment.grantRevision,
+        workId: PULL_WORK,
+        offerId: "offer-round",
+        lifetimeMs: 60_000,
+      }),
+    ).toMatchObject({ ok: true });
 
   const report = (
     seq: number,
@@ -105,7 +110,7 @@ async function offeredRound(on: Awaited<ReturnType<typeof openOffers>>) {
             }),
       },
     })();
-  expect(await report(1, ["openai"])).toMatchObject({ status: 200 });
+  expect(await report(1, [first])).toMatchObject({ status: 200 });
 
   const snapshot = async () => {
     const answer = await ask(
@@ -234,4 +239,30 @@ test("Work shows a host's first word for a work it names twice, and so does the 
   const now = rowIn(batch.updates);
   expect(now.reason).toContain("No machine fits.");
   expect(now).toEqual(rowIn((await snapshot()).rows));
+});
+
+test("a held Work poll refreshes a repair place when only a host's routes change", async () => {
+  await using on = await openOffers();
+  const { report, snapshot, changes, settled, rowIn } = await offeredRound(on, {
+    offer: false,
+    first: "anthropic",
+  });
+  const PLACE = "holds one of the repair places";
+  const start = await snapshot();
+  expect(rowIn(start.rows).reason).not.toContain(PLACE);
+  let cursor = start.cursor;
+  // No offer and no word of the host: its allowed route alone gives the pull a
+  // repair place, and taking that route back takes the place away.
+  for (const [seq, provider, holds] of [
+    [2, "openai", true],
+    [3, "anthropic", false],
+  ] as const) {
+    const held = changes(await settled(cursor), 2_000);
+    expect(await report(seq, [provider])).toMatchObject({ status: 200 });
+    const batch = await held;
+    const row = rowIn(batch.updates);
+    expect(row.reason?.includes(PLACE)).toBe(holds);
+    expect(row).toEqual(rowIn((await snapshot()).rows));
+    cursor = batch.cursor as string;
+  }
 });

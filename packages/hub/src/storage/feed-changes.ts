@@ -27,6 +27,8 @@ export interface FeedChange {
   readonly hostGrantScopes?: readonly string[];
   /** Repository scope entries whose observed dispatch policy changed. */
   readonly providerPolicyScopes?: readonly string[];
+  /** Repository scope entries whose runner routes a host report changed. */
+  readonly hostRouteScopes?: readonly string[];
   /** Work whose review measurements alone changed. */
   readonly rounds?: readonly string[];
   /** Work whose order, offer or attempt changed. */
@@ -218,6 +220,7 @@ function optionalFeedItems(
  * offer: the runners its account limits hold back, and why it places no
  * runner for a particular work. */
 interface HostWordStatus {
+  readonly runnerProviderRoutes?: readonly { readonly repo: string }[];
   readonly accountWalls?: readonly {
     readonly provider: string;
     readonly state: string;
@@ -298,6 +301,31 @@ function hostStatusWork(db: Queries, row: StoredCells): readonly string[] {
     .filter((workId) => skippedChanged || changed.has(workId));
 }
 
+/** Repositories whose runner routes this report of a host process states
+ * otherwise than its report before: a repair place reads the newest report of
+ * the host's present process, and the first report of a process states all. */
+function hostRouteScopes(db: Queries, row: StoredCells): readonly string[] {
+  if (typeof row.p !== "string" || typeof row.event_id !== "string") return [];
+  const earlier = first<{ details: string }>(
+    db,
+    sql`SELECT details FROM observation WHERE p=${row.p} AND source='host-status'
+      AND event_id=${row.event_id} AND revision<${Number(row.revision ?? 0)}
+      ORDER BY revision DESC LIMIT 1`,
+  );
+  const routes = (details: unknown) =>
+    new Map(
+      (hostWordStatus(details)?.runnerProviderRoutes ?? []).map((route) => [
+        `repository:${route.repo.toLowerCase()}`,
+        canonicalJson(route),
+      ]),
+    );
+  const before = routes(earlier?.details);
+  const after = routes(row.details);
+  return [...new Set([...before.keys(), ...after.keys()])].filter(
+    (scope) => before.get(scope) !== after.get(scope),
+  );
+}
+
 function hostRepositoryScopes(row: StoredCells | null): readonly string[] {
   if (
     typeof row?.incarnation !== "string" ||
@@ -318,6 +346,7 @@ export function feedChangeOf(
   const waiting = new Set<string>();
   const rounds = new Set<string>();
   const providerPolicyScopes = new Set<string>();
+  const routeScopes = new Set<string>();
   const work = new Set<string>();
   const targets = new Set<string>();
   const left = new Map<string, string>();
@@ -392,8 +421,10 @@ export function feedChangeOf(
       kindOf(source, String(row.event_id))
     )
       rounds.add(String(row.work_id));
-    if (source === "host-status" && after)
+    if (source === "host-status" && after) {
       for (const workId of hostStatusWork(db, after)) work.add(workId);
+      for (const scope of hostRouteScopes(db, after)) routeScopes.add(scope);
+    }
   }
 
   /** An admitted launch says which model runs, and its later steps when the
@@ -468,6 +499,7 @@ export function feedChangeOf(
   );
   return {
     ...(hostGrantScopes.size ? { hostGrantScopes: [...hostGrantScopes] } : {}),
+    ...(routeScopes.size ? { hostRouteScopes: [...routeScopes] } : {}),
     ...(providerPolicyScopes.size
       ? { providerPolicyScopes: [...providerPolicyScopes] }
       : {}),
