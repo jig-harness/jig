@@ -29,6 +29,9 @@ import trimmedLineage from "./migrations/0010_trimmed_lineage.sql" with {
   type: "text",
 };
 import pushSeed from "./migrations/0011_push_seed.sql" with { type: "text" };
+import hostStatusIndex from "./migrations/0012_host_status_index.sql" with {
+  type: "text",
+};
 
 import {
   BACKUP_APPLICATION_ID,
@@ -37,8 +40,9 @@ import {
 } from "./version.ts";
 
 // Preserved versioned steps: an upgrade adds a new file and never edits an
-// earlier one, so each predecessor keeps the baseline it was released with.
-const migrations = [
+// earlier one, so each predecessor keeps the baseline it was released with. The
+// PostgreSQL schema is made from the same steps.
+export const migrations: readonly string[] = [
   authority,
   inventory,
   recovery,
@@ -50,6 +54,7 @@ const migrations = [
   workGroups,
   trimmedLineage,
   pushSeed,
+  hostStatusIndex,
 ];
 
 const ROLLOUT_TABLES = [
@@ -87,6 +92,7 @@ export function withoutRollouts(db: Database): string | undefined {
     db.query("SELECT 1 FROM push_seed_boundary LIMIT 1").get()
   )
     return "push_seed_boundary";
+  db.exec("DROP INDEX IF EXISTS host_status_observed");
   db.exec("DROP INDEX IF EXISTS open_work_groups");
   db.exec("DROP INDEX IF EXISTS work_tracker_assignee");
   db.exec("DROP INDEX IF EXISTS work_forge_assignee");

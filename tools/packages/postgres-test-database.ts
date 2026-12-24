@@ -18,8 +18,10 @@ async function adminSession<T>(
  * connections, so provisioning, WAL and permissions cannot affect another. */
 export async function disposableDatabase(
   address: string,
-  kind: "walk" | "recovery",
+  kind: "walk" | "recovery" | "storage",
   roles: readonly string[],
+  /** A locale other than the server's own. */
+  locale?: "C",
 ) {
   const admin = new URL(address);
   if (
@@ -65,7 +67,10 @@ export async function disposableDatabase(
         }
       });
       // template0 never accepts connections and has no test data.
-      await sql.unsafe(`CREATE DATABASE ${name} TEMPLATE template0`).simple();
+      const order = locale ? ` ENCODING 'UTF8' LOCALE '${locale}'` : "";
+      await sql
+        .unsafe(`CREATE DATABASE ${name} TEMPLATE template0${order}`)
+        .simple();
     });
     return {
       owner,

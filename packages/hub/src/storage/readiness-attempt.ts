@@ -127,6 +127,17 @@ export function unansweredReadiness(
     : undefined;
 }
 
+/** Each open pull with the newest event of one family, as `i` and `e`. It goes
+ * from the open pulls to one full key each. Starting at the events instead
+ * reads every body that any pull ever had, on each decision. */
+export const openPullsWithLatest = (family: string) =>
+  sql`partition_head AS h
+    CROSS JOIN source_item AS i ON i.p=h.p AND i.closed_ms IS NULL
+      AND i.source_kind='pull'
+    CROSS JOIN event_record AS e ON e.p=i.p AND e.family=${family} AND e.entity=i.item
+      AND e.revision=(SELECT max(r.revision) FROM event_record AS r
+        WHERE r.p=i.p AND r.family=${family} AND r.entity=i.item)`;
+
 /** Open pulls whose current unanswered run crosses its deadline after this time. */
 export function readinessDeadlinesAfter(fromMs: number, repairWaitMs?: number) {
   const waitMs = repairWaitMs ?? READINESS_UNANSWERED_MS;
@@ -136,15 +147,10 @@ export function readinessDeadlinesAfter(fromMs: number, repairWaitMs?: number) {
       ? sql`1`
       : sql`i.head_sha=json_extract(e.body,'$.headSha')`;
   return sql`
-    SELECT e.p AS partition,e.entity AS item,${since}+${waitMs} AS at
-    FROM partition_head AS h
-    CROSS JOIN event_record AS e ON e.p=h.p AND e.family=${READINESS_ATTEMPT}
-    JOIN source_item AS i ON i.p=e.p AND i.item=e.entity
-    WHERE h.p>='repo:' AND h.p<'repo;' AND i.source_kind='pull'
+    SELECT i.p AS partition,i.item,${since}+${waitMs} AS at
+    FROM ${openPullsWithLatest(READINESS_ATTEMPT)}
+    WHERE h.p>='repo:' AND h.p<'repo;'
       AND i.source_state IS NOT 'closed' AND i.source_state IS NOT 'merged'
       AND ${since}>${Math.max(0, fromMs - waitMs)} AND ${head}
-      AND NOT EXISTS (SELECT 1 FROM event_record AS newer
-        WHERE newer.p=e.p AND newer.family=e.family AND newer.entity=e.entity
-          AND newer.revision>e.revision)
   `;
 }
