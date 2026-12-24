@@ -2,6 +2,7 @@
 // whole fleet gets, and that nobody with a narrower grant learns of it.
 import { expect, test } from "bun:test";
 import type { PrioritiesOverview } from "../../packages/hub/src/program/priorities-overview.ts";
+import { HEALTH_USE_PATH } from "../../packages/protocol/src/health-use.ts";
 import {
   isPrioritiesStatusReply,
   MAX_PRIORITY_LIST,
@@ -169,4 +170,35 @@ test("a narrower viewer gets the answer of a Hub without priorities", async () =
   await using without = await openStatus("priorities-without");
   await without.allow();
   expect((await without.read()).status).toBe(404);
+});
+
+test("fleet-wide reads withhold results when native names identify different repositories", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "ambiguous-native", {
+    repositories: [REPO_A, { ...REPO_B, repoId: REPO_A.repoId }],
+    prioritiesOverview: () => OVERVIEW,
+  });
+  await hub.admin.allowViewer({
+    viewer: ALICE,
+    capabilities: ["work.read", "health.read"],
+    repositories: [REPO_A.repoId],
+    fleetScope: "all",
+    lifetimeMs: 86_400_000,
+    actor: "operator",
+  });
+  const read = (path: string, kind: string) =>
+    fetch(`${hub.listeners.feed?.origin}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...asAlice },
+      body: JSON.stringify(frame(kind, {})),
+    });
+  const health = await read(HEALTH_USE_PATH, "health.use");
+  const priorities = await read(PRIORITIES_STATUS_PATH, "priorities.status");
+  expect({
+    health: await health.json(),
+    priorities: priorities.status,
+  }).toMatchObject({
+    health: { payload: { withheld: true, hosts: [], waitingForHost: 0 } },
+    priorities: 404,
+  });
 });

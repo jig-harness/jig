@@ -23,11 +23,8 @@
  * they are left out of an issue's labels.
  */
 
-import {
-  type GitHubSettings,
-  PRIORITY_NAMES,
-  type PriorityName,
-} from "./settings.ts";
+import { type GitHubSettings, PRIORITY_NAMES } from "./settings.ts";
+import { PRIORITIES } from "../facets/facet-values.ts";
 import {
   type CanonicalState,
   type IssueState,
@@ -196,23 +193,25 @@ export function gitHubModel(
           .map((label) => label.toLowerCase()),
       ).size > 1,
     priorityOf: (labels) => {
-      for (const [i, p] of PRIORITY_NAMES.entries())
+      for (const p of PRIORITY_NAMES)
         if (
           labels.some((l) =>
             settings.priorityLabels[p].some((name) => same(l, name)),
           )
         )
-          return i + 1;
+          return PRIORITIES[p].number;
       return 0;
     },
     visibleLabels: (labels) => labels.filter((l) => !isReserved(l)),
     isReserved,
-    priorityLabel: (priority) =>
-      priority === 0
+    priorityLabel: (priority) => {
+      const name = PRIORITY_NAMES.find(
+        (p) => PRIORITIES[p].number === priority,
+      );
+      return name === undefined
         ? null
-        : (settings.priorityLabels[
-            PRIORITY_NAMES[priority - 1] as PriorityName
-          ][0] as string),
+        : (settings.priorityLabels[name][0] as string);
+    },
     priorityLabels,
     stateLabel,
     stateLabels,

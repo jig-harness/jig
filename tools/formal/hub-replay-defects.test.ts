@@ -27,6 +27,7 @@ import {
 
 const root = new URL("../..", import.meta.url).pathname;
 const STORAGE = "packages/hub/src/storage";
+const APPEND_REQUEST = "options.log.append(request)";
 let cases: ReplayCase[];
 
 beforeAll(async () => {
@@ -56,10 +57,10 @@ async function withMutation<T>(
 const skipAppendOf = (marker: string): Replacement[] => [
   {
     file: `${STORAGE}/recovered.ts`,
-    find: "const confirmed = await options.log.append(request);",
-    replace: `const confirmed = new TextDecoder().decode(payload).includes(${JSON.stringify(marker)})
+    find: APPEND_REQUEST,
+    replace: `(new TextDecoder().decode(payload).includes(${JSON.stringify(marker)})
         ? ({ ok: true, value: { seq, digest: expected } } as const)
-        : await options.log.append(request);`,
+        : ${APPEND_REQUEST})`,
   },
 ];
 
@@ -215,9 +216,12 @@ test("an error inside storage stops the replay with its cause, not a refusal cod
     [
       {
         file: `${STORAGE}/recovered.ts`,
-        find: "const confirmed = await options.log.append(request);",
-        replace:
-          'if (new TextDecoder().decode(payload).includes("possibly-started")) throw new Error("the disk is gone"); const confirmed = await options.log.append(request);',
+        find: APPEND_REQUEST,
+        replace: `(() => {
+          if (new TextDecoder().decode(payload).includes("possibly-started"))
+            throw new Error("the disk is gone");
+          return ${APPEND_REQUEST};
+        })()`,
       },
     ],
     (module) =>

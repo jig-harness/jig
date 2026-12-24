@@ -43,9 +43,10 @@ import { pause } from "./lease.ts";
 import { askOpsCheck } from "./ops-check.ts";
 import {
   claimLinearIssue,
+  claimToUndo,
+  launchBlocksClaimUndo,
   observeLinearClaim,
   undoLinearClaim,
-  workerMayHaveStarted,
   writtenClaim,
 } from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
@@ -297,28 +298,40 @@ export function hostEffects(
             );
           }
         },
-        async undoClaim(grant, record, ended, refusedHolds, liveHolds) {
+        async undoClaim(grant, record, ended, lease) {
           const { workId, attempt } = grant;
           const tries = ledger.history(workId, attempt);
           const written = writtenClaim(record, tries);
-          if (
-            written.revision === undefined ||
-            (!refusedHolds && workerMayHaveStarted(tries))
-          )
-            return;
+          if (!written) return undefined;
+          if (launchBlocksClaimUndo(tries, lease?.afterLaunch))
+            return lease?.afterLaunch === "shutdown"
+              ? "worker-exit-pending"
+              : undefined;
+          const traced = await claimToUndo(
+            settings,
+            grant,
+            record,
+            tries,
+            lease?.afterLaunch === "shutdown",
+          );
+          if ("reason" in traced) {
+            log("claim-left", { workId, attempt, reason: traced.reason });
+            return undefined;
+          }
           const left = await undoLinearClaim(
             settings,
             grant,
-            written,
+            traced,
             ended,
-            refusedHolds,
-            liveHolds,
+            lease?.holds,
+            lease?.live,
           );
           log(left ? "claim-left" : "claim-undone", {
             workId,
             attempt,
             ...left,
           });
+          return undefined;
         },
         claim: (offer, grant, signal, record, save) =>
           claimLinearIssue({
@@ -449,7 +462,7 @@ export function hostEffects(
     },
     async measure(grant, measured) {
       try {
-        await report(measuredResult(grant, measured));
+        await report(measuredResult(grant, measured, publisher.written(grant)));
       } catch (error) {
         // The attempt had closed with a report of its own.
         if (!(error instanceof HubRefusal) || error.code !== "key-reused")

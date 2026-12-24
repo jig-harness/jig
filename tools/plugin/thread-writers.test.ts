@@ -36,6 +36,8 @@ for (const name of [
   "JIG_REVIEW_TRIAGE_CONFIG",
   "JIG_CONSUMER_ROOT",
   "DRIVE_PR_TARGET",
+  "DRIVE_PR_STATE_DIR",
+  "DRIVE_PR_STATE_DIR_IDENTITY",
 ])
   delete env[name];
 
@@ -43,7 +45,11 @@ beforeAll(() => {
   scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-writers-")));
   const home = join(scratch, "home");
   mkdirSync(home);
-  Object.assign(env, { HOME: home, USERPROFILE: home });
+  Object.assign(env, {
+    HOME: home,
+    USERPROFILE: home,
+    JIG_HOME: join(home, ".jig"),
+  });
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 

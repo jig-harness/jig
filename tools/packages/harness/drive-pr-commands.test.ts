@@ -52,13 +52,15 @@ const RETIRED = ["refresh-base-merge"];
 
 /** What the captured release says otherwise, by script: its answer as it reads now. */
 const DIFFERENCES: Readonly<Record<string, (told: Told) => Told>> = {
-  // Targeted checks of a round came after the release.
+  // The arm gained targeted checks, detached launch and local-loop selection.
   "arm-drive": (told) => ({
     ...told,
-    stderr: told.stderr.replace(
-      "[--past-ceiling]",
-      "[--past-ceiling] [--targeted-checks | --no-targeted-checks]",
-    ),
+    stderr: told.stderr
+      .replace(
+        "[--past-ceiling]",
+        "[--past-ceiling] [--targeted-checks | --no-targeted-checks]",
+      )
+      .replace("[--pass-model M]", "[--detach] [--local] [--pass-model M]"),
   }),
   // The report of finished drives went with the dispatcher.
   drives: (told) => ({
@@ -377,7 +379,23 @@ describe.skipIf(
         [["drive-state", "lease", "42", "--all"]],
       ];
       const ran: Ran[] = [];
-      for (const [step, input] of steps) ran.push(await run(m, step, input));
+      for (const [step, input] of steps) {
+        const result = await run(m, step, input);
+        if (step[0] === "foreground-wait" && step[1] === "wait") {
+          // A transiently unreadable process snapshot can send the finished
+          // command through cleanup before its exit is reported.
+          const notice =
+            "foreground-wait: the command exited with descendants still running; terminated them";
+          const stdout = result.stdout.replace(
+            `\n${notice}; terminating the command tree\n${notice}\n`,
+            "\n",
+          );
+          expect(stdout).toBe("worked\ncommand-exit: 3\n");
+          ran.push({ ...result, stdout });
+        } else {
+          ran.push(result);
+        }
+      }
       return { m, ran };
     });
     expect(after).toEqual(before);

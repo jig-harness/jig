@@ -1,3 +1,4 @@
+import { issueSourceKind } from "@jig/protocol/source-kind";
 import { sql } from "drizzle-orm/sql";
 import { recordAttemptContact } from "./attempt-contact.ts";
 import {
@@ -14,7 +15,8 @@ import {
 import { roundHeld, roundOfAttempt, roundRuns } from "./drive-rounds.ts";
 import { grantContinues } from "./enrollment-records.ts";
 import { followupOfAttempt, issueControls } from "./followup.ts";
-import { giveBackInterruptedTry, writeUnderWay } from "./lapse.ts";
+import { recordFollowupWait } from "./followup-waits.ts";
+import { giveBackInterruptedTry, LAPSED, writeUnderWay } from "./lapse.ts";
 import {
   pullRepositoryId,
   recordSourceIneligible,
@@ -86,6 +88,8 @@ export interface LeaseRelease extends HeldLease, KeyedRequest {
   readonly hostId: string;
   readonly authorityGeneration: number;
   readonly reason: string;
+  /** When the request limit that ended the attempt lets work go on. */
+  readonly retryAtMs?: number;
   readonly nowMs: number;
 }
 
@@ -171,6 +175,9 @@ function markLeaseReleased(
     reason === "runner-tool-unavailable"
   )
     returnRunnerBudget(tx, workId, attempt, nowMs);
+  // A launch the account had no budget for never ran.
+  if (reason === "runner-budget-exhausted")
+    returnPickupBudget(tx, workId, attempt, reason);
   if (reason === "source-ineligible" && !hasLaunchEffect(tx, workId, attempt))
     recordSourceIneligible(tx, workId, attempt, leaseId, nowMs);
   if (
@@ -359,7 +366,7 @@ function returnPickupBudget(
   if (
     !workId.startsWith("issue:") ||
     (reason === "tracker-rate-limited" &&
-      workId.startsWith("issue:github.com:")) ||
+      issueSourceKind(workId) !== "linear") ||
     hasLaunchEffect(tx, workId, attempt) ||
     (reason === "source-ineligible" && endsTooOften(tx, workId))
   )
@@ -417,12 +424,18 @@ export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
      * held, so a host that lost its process can give the work back. */
     releaseLease(request: LeaseRelease) {
       checkLease(request);
-      const { hostId, leaseId, workId, attempt, reason } = request;
+      const { hostId, leaseId, workId, attempt, reason, retryAtMs } = request;
       const identity = replayIdentity(
         hostId,
         "OP-HOST-06",
         request,
-        { leaseId, workId, attempt, reason },
+        {
+          leaseId,
+          workId,
+          attempt,
+          reason,
+          ...(retryAtMs === undefined ? {} : { retryAtMs }),
+        },
         safeInteger(request.nowMs, "release time"),
       );
       return mutate(
@@ -440,6 +453,23 @@ export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
           if (lease?.host_id !== hostId) return refuse("not-found");
           if (lease.terminal === null)
             markLeaseReleased(tx, request, lease, nowMs);
+          // Another host waits as well when the lease lapsed before this came.
+          // An attempt that ended otherwise keeps its end and its try.
+          const hasLapsed = lease.terminal === LAPSED;
+          if (
+            (lease.terminal === null || hasLapsed) &&
+            reason === "tracker-rate-limited" &&
+            retryAtMs !== undefined &&
+            followupOfAttempt(tx, workId, attempt)
+          )
+            recordFollowupWait(
+              tx,
+              workId,
+              attempt,
+              retryAtMs,
+              nowMs,
+              hasLapsed,
+            );
           recordAttemptContact(tx, workId, attempt, nowMs);
           const value: LeaseReleaseReceipt = {
             leaseId,

@@ -3,11 +3,13 @@
 // follow-ups handed to a person, merge-ready pull requests, then remaining
 // exhausted work. Every item stays strictly within the viewer's repositories
 // and visible hosts.
+import { fleetScopeOn, hostsOn } from "../../core/viewer/access.ts";
 import { createHash } from "node:crypto";
 import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { RoundDecision } from "../../drives/round.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
+import { prepareFrom } from "../../storage/prepare-items.ts";
 import type { ReadTurn } from "../../storage/viewer-read.ts";
 import {
   holdIdOf,
@@ -23,6 +25,7 @@ import {
   awaitsApproval,
   isFollowup,
   isPublished,
+  ROUND_WAIT_EXPIRED,
 } from "./attempt-facts.ts";
 import {
   inConflict,
@@ -31,7 +34,8 @@ import {
   readinessOf,
 } from "./merge-facts.ts";
 import { boundedQuestions, questionItem } from "./question-card.ts";
-import type { BoundRepository } from "./work-rows.ts";
+import type { WorkRepository } from "../../storage/work-repositories.ts";
+import { type BoundRepository, repositoryNameOf } from "./work-rows.ts";
 
 /** Maximum Inbox items carried in one snapshot or batch part by the contract. */
 const MAX_INBOX = 200;
@@ -62,6 +66,7 @@ const MAX_SUMMARY = 256;
 export type InboxStorage = Pick<
   RecoveredHubStorage,
   | "workItem"
+  | "prepareItems"
   | "escalatedEffects"
   | "describedEffect"
   | "needsPersonMergeWishes"
@@ -155,16 +160,14 @@ export function inboxStampOf(items: readonly ViewerInboxItem[]): string {
 
 type DescribedEffect = NonNullable<ReturnType<InboxStorage["describedEffect"]>>;
 
-function effectVisible(
+/** Whether whoever sees these hosts beside the work sees this effect. */
+const effectVisible = (
   access: ViewerAccess,
-  described: DescribedEffect | undefined,
-): described is DescribedEffect {
-  if (described?.state !== "escalated") return false;
-  return (
-    access.visibleHostIds.includes(described.hostId) ||
-    (described.hostRevoked && access.fleetScope === "all")
-  );
-}
+  repoId: string,
+  { hostId, hostRevoked }: DescribedEffect,
+): boolean =>
+  hostsOn(access, repoId).includes(hostId) ||
+  (hostRevoked && fleetScopeOn(access, repoId) === "all");
 
 function publicationEntry(
   work: WorkItem,
@@ -216,7 +219,7 @@ function questionEntry(work: WorkItem, repoId: string): RankedItem | undefined {
 }
 
 const ROUND_HANDOFFS: Record<
-  Extract<RoundDecision, { kind: "person" }>["reason"],
+  Exclude<Extract<RoundDecision, { kind: "person" }>["reason"], "wait-expired">,
   string
 > = {
   "no-progress": "Two repair rounds made no progress",
@@ -226,14 +229,22 @@ const ROUND_HANDOFFS: Record<
 };
 
 function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
-  if (!work.open || work.repair?.decision.kind !== "person") return undefined;
-  const { reason } = work.repair.decision;
+  const decision = work.repair?.decision;
+  if (!work.open || decision?.kind !== "person") return undefined;
+  const { reason } = decision;
   const attemptNo = work.attempt?.number ?? 0;
+  const expired = reason === "wait-expired" ? decision : undefined;
+  const occurrence = expired
+    ? `${work.item.headSha}:${expired.waitingFor}:${expired.deadlineAtMs}`
+    : String(attemptNo);
   const inboxId = inboxSubjectId(
     "round",
-    `${work.workId}:${attemptNo}:${reason}`,
+    `${work.workId}:${occurrence}:${reason}`,
   );
-  const text = `${ROUND_HANDOFFS[reason]}: ${itemName(work)}`;
+  const summary =
+    decision.reason === "wait-expired"
+      ? `${ROUND_WAIT_EXPIRED[decision.waitingFor]} — needs a person`
+      : ROUND_HANDOFFS[decision.reason];
   return {
     rank: 2,
     item: {
@@ -242,8 +253,8 @@ function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
       repoId,
       occurrenceId: inboxId,
       category: "budget-exhausted",
-      summary: clipSummary(text),
-      createdAtMs: Math.max(0, work.changedAtMs),
+      summary: clipSummary(`${summary}: ${itemName(work)}`),
+      createdAtMs: expired?.deadlineAtMs ?? Math.max(0, work.changedAtMs),
     },
   };
 }
@@ -463,15 +474,12 @@ export function createInboxItems({
   readonly storage: InboxStorage;
   readonly repositories: readonly BoundRepository[];
 }) {
-  const repoNames = new Map(
-    repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
-  );
-  const repoOf = (work: WorkItem) =>
-    repoNames.get(work.item.repositoryId ?? "");
+  const nameOf = repositoryNameOf(repositories);
+  const repoOf = (work: WorkItem) => nameOf(work.item);
 
   function loadWork(
     works: Map<string, WorkItem | undefined>,
-    repositoryIds: readonly string[],
+    repositoryIds: readonly WorkRepository[],
     workId: string,
   ): WorkItem | undefined {
     if (!works.has(workId))
@@ -481,17 +489,18 @@ export function createInboxItems({
 
   function* escalatedEffectEntries(
     access: ViewerAccess,
-    repositoryIds: readonly string[],
+    repositoryIds: readonly WorkRepository[],
     works: Map<string, WorkItem | undefined>,
   ) {
     const entries: RankedItem[] = [];
     for (const reservationId of storage.escalatedEffects()) {
       yield;
       const described = storage.describedEffect(reservationId);
-      if (!effectVisible(access, described)) continue;
+      if (described?.state !== "escalated") continue;
       const work = loadWork(works, repositoryIds, described.workId);
       const repoId = work && repoOf(work);
-      if (!work || !repoId) continue;
+      if (!work || !repoId || !effectVisible(access, repoId, described))
+        continue;
       const inboxId = inboxSubjectId("effect", reservationId);
       const write = effectWriteLabel(described.effectKind, described.target);
       entries.push({
@@ -516,7 +525,7 @@ export function createInboxItems({
   }
 
   function* escalatedMergeEntries(
-    repositoryIds: readonly string[],
+    repositoryIds: readonly WorkRepository[],
     works: Map<string, WorkItem | undefined>,
   ) {
     const entries: RankedItem[] = [];
@@ -556,7 +565,7 @@ export function createInboxItems({
   ): RankedItem[] {
     const { attempt } = work;
     const hostVisible =
-      attempt !== undefined && access.visibleHostIds.includes(attempt.hostId);
+      attempt !== undefined && hostsOn(access, repoId).includes(attempt.hostId);
     const hasLiveWish =
       work.open &&
       isOpenPull(work.item) &&
@@ -577,7 +586,7 @@ export function createInboxItems({
    * urgency rank, then oldest first. */
   function* scan(
     access: ViewerAccess,
-    repositoryIds: readonly string[],
+    repositoryIds: readonly WorkRepository[],
     nowMs: number,
     keepCandidates = false,
     previousManagedPulls?: ManagedPullRoster,
@@ -603,8 +612,9 @@ export function createInboxItems({
       nowMs,
       managedPulls?.inbox,
     );
-    for (const workId of candidates) {
+    for (const [index, workId] of candidates.entries()) {
       yield;
+      yield* prepareFrom(storage, candidates, index);
       const work = loadWork(works, repositoryIds, workId);
       const repoId = work && repoOf(work);
       if (!work || !repoId) continue;

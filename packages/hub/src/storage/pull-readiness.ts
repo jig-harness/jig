@@ -1,18 +1,23 @@
+import { once } from "./item-facts.ts";
 import { publisherBasePending } from "./base-mergeability.ts";
 // The evidence and verdict of a governed read belong to the same decision as
 // the pull projection. Both replay through the existing durable tables.
 import { sql } from "drizzle-orm/sql";
 import {
+  FAILED_CHECK_NAMES,
   judgePull,
   MERGE_REASONS,
   type MergeReason,
   type PullJudgment,
   type PullReadinessFacts,
+  UNREAD_FACTS,
 } from "../core/pull-readiness.ts";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { decidedNow } from "./records.ts";
+import { recordReviewerHealth, reviewerReadFields } from "./reviewer-health.ts";
 import { APPROVAL_FAMILY } from "./source-facts.ts";
 import { readRow } from "./source-row.ts";
+import { type WorkRepository, within } from "./work-repositories.ts";
 import {
   matchesOpeningBase,
   openedPullEffect,
@@ -43,8 +48,8 @@ import type {
 } from "./source-model.ts";
 
 import { standingObservation } from "./standing-merge.ts";
+import { PULL_READINESS as FAMILY, roundWaitOfRead } from "./round-waits.ts";
 
-const FAMILY = "pull-readiness";
 const FRESH_MS = 120_000;
 const QUIET_POLL_MS = 300_000;
 export const PULL_POLL_LIMIT = 100;
@@ -71,11 +76,13 @@ const isQuiet = ({ reasons, checks }: PullJudgment) =>
 const lifetimeMs = (quiet: boolean) => FRESH_MS + (quiet ? QUIET_POLL_MS : 0);
 
 const generationOf = (db: Queries) =>
-  Number(
-    first<{ generation: bigint }>(
-      db,
-      sql`SELECT generation FROM instance_root WHERE singleton=1`,
-    )?.generation ?? 0,
+  once(db, ["authority-generation"], () =>
+    Number(
+      first<{ generation: bigint }>(
+        db,
+        sql`SELECT generation FROM instance_root WHERE singleton=1`,
+      )?.generation ?? 0,
+    ),
   );
 
 function hasTrustedComparison(row: ReturnType<typeof readRow>): boolean {
@@ -131,6 +138,8 @@ export function recordPullReadiness(
   });
   const quiet = isQuiet(verdict);
   const expiresAtMs = observedAtMs + lifetimeMs(quiet);
+  const ref = { partition, item: target };
+  const roundWait = roundWaitOfRead(db, ref, pull, pullReadiness, complete);
   const { nowMs } = decidedNow({ nowMs: observedAtMs }, now);
   // The feed wakes at this deadline for both a ready and a waiting verdict.
   const current =
@@ -151,15 +160,34 @@ export function recordPullReadiness(
       baseRef: pull.approvalEvidence?.baseRef,
       verdict,
       quiet,
+      ...(roundWait ? { roundWait } : {}),
+      ...reviewerReadFields(
+        db,
+        partition,
+        target,
+        pull,
+        pullReadiness,
+        complete,
+      ),
       ...(standing ? { standing } : {}),
     },
   });
   // Keep the changed comparison so a merge wish can end even if the pull
   // is later retargeted back. Only a merge into the recorded base can settle.
-  if (!sameBase) return withholdPullReadiness(db, { partition, target });
+  if (!sameBase) {
+    withholdPullReadiness(db, { partition, target });
+    return recordReviewerHealth(
+      db,
+      partition,
+      pull,
+      pullReadiness,
+      nowMs,
+      false,
+    );
+  }
   db.run(sql`UPDATE source_item SET readiness_expires=${current ? expiresAtMs : null}
     WHERE p=${partition} AND item=${target}`);
-  const ref = { partition, item: target };
+  recordReviewerHealth(db, partition, pull, pullReadiness, nowMs, complete);
   settlePull(db, ref, pull.state, pullReadiness, observedAtMs);
 }
 
@@ -173,18 +201,13 @@ export const storedReadinessBody = sql`(SELECT body FROM event_record
 export const expiredReviewPermissions = (
   fromMs: number,
   toMs: number,
-  repositoryIds?: readonly string[],
+  repositoryIds?: readonly WorkRepository[],
 ) =>
   sql`SELECT i.p AS partition,i.item FROM partition_head AS h
     CROSS JOIN source_item AS i ON i.p=h.p AND i.closed_ms IS NULL
     CROSS JOIN json_each(${storedReadinessBody},'$.facts.reviewPermissionPoints') AS point
     WHERE h.p>='repo:' AND h.p<'repo;' AND i.source_kind='pull'
-      AND ${
-        repositoryIds
-          ? sql`json_extract(substr(h.p,6),'$[1]') IN
-        (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))`
-          : sql`1`
-      }
+      AND ${repositoryIds ? within(repositoryIds) : sql`1`}
       AND i.readiness_expires>${fromMs}
       AND json_extract(point.value,'$.expiresAtMs')>${fromMs}
       AND json_extract(point.value,'$.expiresAtMs')<=${toMs}`;
@@ -205,6 +228,11 @@ function lastRead(db: Queries, item: SourceItemView, nowMs: number) {
     expiresAtMs > nowMs &&
     event.occurredAtMs <= nowMs;
   return { event, isCurrent };
+}
+
+/** When the latest governed read of a pull happened, current or not. */
+export function lastReadAtMs(db: Queries, item: SourceItemView): number {
+  return latestEvent(db, item.partition, FAMILY, item.item)?.occurredAtMs ?? 0;
 }
 
 /** What that read found about checks and reviewers. Work that already runs may
@@ -248,6 +276,7 @@ function recordedVerdict(
   return {
     checkedAtMs: event.occurredAtMs,
     ...fileFacts(event.body.facts, item),
+    ...blockerFacts(verdict as PullJudgment),
     reasons: Array.isArray(reasons)
       ? MERGE_REASONS.filter((reason) => reasons.includes(reason))
       : ["evidence"],
@@ -255,6 +284,30 @@ function recordedVerdict(
       checks === "failed" || checks === "queued" || checks === "passed"
         ? checks
         : null,
+  };
+}
+
+/** The failed checks and unread facts a stored verdict names, where they are
+ * of the expected form. An older verdict names neither. */
+function blockerFacts({
+  failedChecks,
+  unread,
+}: PullJudgment): Pick<PullJudgment, "failedChecks" | "unread"> {
+  const names =
+    Array.isArray(failedChecks) &&
+    failedChecks.length <= FAILED_CHECK_NAMES &&
+    failedChecks.every(
+      (name) =>
+        typeof name === "string" && name.length > 0 && name.length <= 256,
+    )
+      ? [...new Set(failedChecks)]
+      : [];
+  const facts = Array.isArray(unread)
+    ? UNREAD_FACTS.filter((fact) => unread.includes(fact))
+    : [];
+  return {
+    ...(names.length ? { failedChecks: names } : {}),
+    ...(facts.length ? { unread: facts } : {}),
   };
 }
 

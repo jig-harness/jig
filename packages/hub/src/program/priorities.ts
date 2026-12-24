@@ -174,10 +174,10 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
     const shareAt = (atMs: number) =>
       past.findLast(({ fromMs }) => fromMs <= atMs)?.share ?? byDefault;
     return storage.issueStarts(since).map((start) => {
-      const { workId, atMs, pending, ...issue } = start;
+      const { workId, atMs, pending, repositoryId, ...issue } = start;
       const repository = names
         .find(({ partition }) => partition === issue.partition)
-        ?.find(issue.item);
+        ?.find(issue.item, repositoryId);
       const repo = repository ? repoName(repository) : null;
       const { lane, objectiveId = null } =
         repo && classify

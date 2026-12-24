@@ -113,6 +113,10 @@ export interface HostConfig {
   /** The most attempts this host holds at once, with those whose agent has
    * ended and whose result is not published yet. */
   readonly limit: number;
+  /** The most workspaces this host prepares at once: a preparation checks the
+   * commit out and installs its dependencies, which writes much in a short
+   * time. The next attempt waits for its turn. One when the file says none. */
+  readonly preparations?: number;
   /** Without it the host's memory limits nothing. */
   readonly memory?: MemorySettings;
   /** Without it nothing limits one agent but the unit. */
@@ -664,6 +668,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     "execution",
     "runners",
     "limit",
+    "preparations",
     "memory",
     "agentLimits",
     "git",
@@ -703,6 +708,10 @@ export function parseHostConfig(value: unknown): HostConfig {
       ? {}
       : { guidance: readGuidance(config.guidance) }),
     ...readRunners(config, Object.keys(repositories)),
+    preparations:
+      config.preparations === undefined
+        ? 1
+        : count(config, "preparations", MOST_SLOTS),
     ...(config.memory === undefined
       ? {}
       : { memory: readMemorySettings(config.memory) }),
@@ -736,6 +745,8 @@ interface RunnerQuota {
   /** A full Claude login for quota reads, kept outside every agent mount. */
   readonly quotaSource?: string;
   readonly account?: Pick<AccountBudget, "name" | "provider" | "shared">;
+  /** The account is paid by use. The Hub must have a spend cap for it. */
+  readonly metered?: true;
   readonly reserve?: Readonly<Partial<Record<QuotaWindow, number>>>;
 }
 
@@ -786,10 +797,12 @@ function publicAccount(value: unknown): NonNullable<Runner["account"]> {
 }
 
 function readRunnerWithQuota(value: unknown, scope: readonly string[]): Runner {
-  const { account, quotaSource, reserve, supplier, ...execution } = fields(
-    value,
-    "A runner",
-  );
+  const { account, metered, quotaSource, reserve, supplier, ...execution } =
+    fields(value, "A runner");
+  if (metered !== undefined && typeof metered !== "boolean")
+    throw invalid('"metered" is true or false');
+  if (metered && account === undefined)
+    throw invalid('A "metered" runner needs the public "account" it bills');
   const runner = readRunner(execution, scope);
   return {
     ...runner,
@@ -805,5 +818,6 @@ function readRunnerWithQuota(value: unknown, scope: readonly string[]): Runner {
           ),
         }),
     ...(account === undefined ? {} : { account: publicAccount(account) }),
+    ...(metered ? { metered } : {}),
   };
 }

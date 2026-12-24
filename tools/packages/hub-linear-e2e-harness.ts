@@ -108,6 +108,8 @@ export function stubRunners(): AttemptRunners {
     toolRetryAt: () => undefined,
     canLaunch: () => true,
     accountWaiting: () => false,
+    spendCapped: () => undefined,
+    spendCapOn: () => undefined,
     capacityUntil: () => undefined,
     ready: async () => ({}),
     start: () => true,
@@ -163,18 +165,17 @@ export function openAttempts(
     clock,
     log,
   };
-  const attempts = hostAttempts(
-    ports,
-    openSeats(
-      config,
-      () => true,
-      () => undefined,
-    ),
-    { ...stubRunners(), ...runnerChecks },
-    shutdown.signal,
+  const seats = openSeats(
+    config,
+    () => true,
+    () => undefined,
   );
-  async function newestOffer() {
-    const feed = await hub.feed(null, shutdown.signal);
+  const runners = { ...stubRunners(), ...runnerChecks };
+  const attemptsFor = (signal: AbortSignal) =>
+    hostAttempts(ports, seats, runners, signal);
+  const attempts = attemptsFor(shutdown.signal);
+  async function newestOffer(signal = shutdown.signal) {
+    const feed = await hub.feed(null, signal);
     const offer = feed.events.findLast((e) => e.kind === "work.offered");
     if (offer?.kind !== "work.offered")
       throw new HubFixtureError("No work was offered");
@@ -211,16 +212,18 @@ export function openAttempts(
     /** The text of the issue that the agent was given. */
     issueText: () =>
       JSON.parse(readFileSync(capture, "utf8")).snapshot.tracker.body as string,
-    /** Take the newest offer. */
-    async start() {
-      const taken = await attempts.take(await newestOffer());
+    /** Take the newest offer. A new lifetime can reuse the fixture's journal. */
+    async start(signal = shutdown.signal) {
+      const current =
+        signal === shutdown.signal ? attempts : attemptsFor(signal);
+      const taken = await current.take(await newestOffer(signal));
       if (typeof taken === "string") throw new HubFixtureError(taken);
       if ("reason" in taken) throw new HubFixtureError(taken.reason);
       return taken;
     },
     /** Take the newest offer, and wait until its lease is given back. */
-    async takeNewest() {
-      await (await this.start()).ended;
+    async takeNewest(signal?: AbortSignal) {
+      await (await this.start(signal)).ended;
     },
   };
 }

@@ -3,7 +3,6 @@ import { HUB_SCHEMA_VERSION } from "../../packages/hub/src/storage/version.ts";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
 import { digestBytes } from "../../packages/hub/src/recovery-log/integrity.ts";
 import { expectSpawnKilled } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { Database } from "bun:sqlite";
 import {
   burnAttestationBytes,
   canonicalDigest,
@@ -12,7 +11,12 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import type { LocalBurnAttestation } from "../../packages/protocol/src/contract/entry.ts";
 import { expect, test } from "bun:test";
 import * as storage from "../../packages/hub/src/storage/index.ts";
-import { assignment, grant } from "./hub-storage-fixture.ts";
+import {
+  assignment,
+  grant,
+  databaseAt,
+  onPostgres,
+} from "./hub-storage-fixture.ts";
 import {
   chainLink,
   CONFIRMED_APPEND_WAIT_MS,
@@ -413,7 +417,7 @@ test("applies independent purge markers to a pre-purge backup and retains the un
     state: "possibly-started",
     invocationId,
   });
-  using local = new Database(databasePath, { readonly: true });
+  using local = databaseAt(databasePath, { readonly: true });
   expect(local.query("SELECT through_rev FROM applied_purge").all()).toEqual([
     { through_rev: 1 },
   ]);
@@ -587,11 +591,14 @@ test("a partition the log refuses to add pauses once, naming its empty head", as
   expect(reported).toEqual([["unavailable", { partition, seq: 0 }]]);
 });
 
-test("replays a confirmed directory append after killing its standalone SQLite writer", async () => {
-  using f = recoveryFixture();
-  const moduleUrl = (relative: string) =>
-    new URL(relative, import.meta.url).href;
-  const script = `
+// A killed writer on PostgreSQL: hub-postgres-recovery.test.ts.
+test.skipIf(onPostgres)(
+  "replays a confirmed directory append after killing its standalone SQLite writer",
+  async () => {
+    using f = recoveryFixture();
+    const moduleUrl = (relative: string) =>
+      new URL(relative, import.meta.url).href;
+    const script = `
     import { recoverHubStorage } from ${JSON.stringify(moduleUrl("../../packages/hub/src/storage/index.ts"))};
     import { openLocalRecoveryAnchor } from ${JSON.stringify(moduleUrl("../packages/recovery-log/local-anchor.ts"))};
     const { config, path, expectedFence, grant } = await Bun.stdin.json();
@@ -608,82 +615,84 @@ test("replays a confirmed directory append after killing its standalone SQLite w
     using store = opened.value;
     await store.recordDirectoryGrant(grant);
   `;
-  const ready = Promise.withResolvers<{ opId: string; sequence: number }>();
-  const child = Bun.spawn({
-    cmd: [process.execPath, "--no-env-file", "-e", script],
-    cwd: f.dir,
-    stdout: "pipe",
-    stderr: "pipe",
-    stdin: new Blob([
-      JSON.stringify({
-        config: f.config,
-        path: join(f.dir, "anchor.sqlite"),
-        expectedFence: initial,
-        grant,
-      }),
-    ]),
-    ipc(message: { opId: string; sequence: number }) {
-      ready.resolve(message);
-    },
-  });
-  const output = Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  const deadline = setTimeout(
-    () => ready.reject(new Error("Writer did not reach confirmed append")),
-    CONFIRMED_APPEND_WAIT_MS,
-  );
-  let confirmed: { opId: string; sequence: number };
-  try {
-    confirmed = await Promise.race([
-      ready.promise,
-      child.exited.then(async (status) => {
-        const [stdout, stderr] = await output;
-        throw new Error(
-          `Writer exited ${status} before confirmed append\n${stdout}\n${stderr}`,
-        );
-      }),
+    const ready = Promise.withResolvers<{ opId: string; sequence: number }>();
+    const child = Bun.spawn({
+      cmd: [process.execPath, "--no-env-file", "-e", script],
+      cwd: f.dir,
+      stdout: "pipe",
+      stderr: "pipe",
+      stdin: new Blob([
+        JSON.stringify({
+          config: f.config,
+          path: join(f.dir, "anchor.sqlite"),
+          expectedFence: initial,
+          grant,
+        }),
+      ]),
+      ipc(message: { opId: string; sequence: number }) {
+        ready.resolve(message);
+      },
+    });
+    const output = Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
     ]);
-    expect(
-      f.db
-        .query("SELECT applied_seq FROM partition_head WHERE p='directory'")
-        .get(),
-    ).toEqual({ applied_seq: 0 });
-  } finally {
-    clearTimeout(deadline);
-    if (child.exitCode === null && child.signalCode === null)
-      child.kill("SIGKILL");
-    await child.exited;
-  }
-  const [stdout, stderr] = await output;
-  expectSpawnKilled(
-    {
-      exitCode: child.signalCode === "SIGKILL" ? null : child.exitCode,
-      stdout,
-      stderr,
-    },
-    "uncommitted Hub writer",
-  );
-  const fence = await f.anchor.readCoordinator(initial.instanceId);
-  if (!fence.ok) throw new Error(fence.code);
-  const reopened = await storage.recoverHubStorage(f.config, {
-    log: f.anchor,
-    coordinator: f.anchor,
-    expectedFence: fence.value,
-    reason: "reconcile",
-  });
-  if (!reopened.ok) throw new Error(reopened.code);
-  using recovered = reopened.value;
-  expect(recovered.partitionHead("directory")).toMatchObject({
-    sequence: confirmed.sequence,
-    operationId: confirmed.opId,
-  });
-  expect(await recovered.recordDirectoryGrant(grant)).toEqual({
-    ok: true,
-    changed: false,
-  });
-}, 20_000);
+    const deadline = setTimeout(
+      () => ready.reject(new Error("Writer did not reach confirmed append")),
+      CONFIRMED_APPEND_WAIT_MS,
+    );
+    let confirmed: { opId: string; sequence: number };
+    try {
+      confirmed = await Promise.race([
+        ready.promise,
+        child.exited.then(async (status) => {
+          const [stdout, stderr] = await output;
+          throw new Error(
+            `Writer exited ${status} before confirmed append\n${stdout}\n${stderr}`,
+          );
+        }),
+      ]);
+      expect(
+        f.db
+          .query("SELECT applied_seq FROM partition_head WHERE p='directory'")
+          .get(),
+      ).toEqual({ applied_seq: 0 });
+    } finally {
+      clearTimeout(deadline);
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill("SIGKILL");
+      await child.exited;
+    }
+    const [stdout, stderr] = await output;
+    expectSpawnKilled(
+      {
+        exitCode: child.signalCode === "SIGKILL" ? null : child.exitCode,
+        stdout,
+        stderr,
+      },
+      "uncommitted Hub writer",
+    );
+    const fence = await f.anchor.readCoordinator(initial.instanceId);
+    if (!fence.ok) throw new Error(fence.code);
+    const reopened = await storage.recoverHubStorage(f.config, {
+      log: f.anchor,
+      coordinator: f.anchor,
+      expectedFence: fence.value,
+      reason: "reconcile",
+    });
+    if (!reopened.ok) throw new Error(reopened.code);
+    using recovered = reopened.value;
+    expect(recovered.partitionHead("directory")).toMatchObject({
+      sequence: confirmed.sequence,
+      operationId: confirmed.opId,
+    });
+    expect(await recovered.recordDirectoryGrant(grant)).toEqual({
+      ok: true,
+      changed: false,
+    });
+  },
+  20_000,
+);
 
 test("host reply signing stops at the independent fence and rejects async signers", async () => {
   using f = recoveryFixture();
@@ -797,7 +806,7 @@ test("replays interleaved directory, source and work decisions from a genesis ba
   expect(
     await recovered.consumeEffect({ ...consume, authorityGeneration: 2 }),
   ).toMatchObject({ ok: false, code: "quarantine-active" });
-  using restored = new Database(databasePath, { readonly: true });
+  using restored = databaseAt(databasePath, { readonly: true });
   for (const statement of [
     "SELECT * FROM partition_head ORDER BY p",
     "SELECT * FROM access_revision ORDER BY p,subject",

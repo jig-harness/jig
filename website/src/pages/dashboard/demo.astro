@@ -1,0 +1,80 @@
+---
+// The live demo on its own, for a phone or a tab: one screen of the dashboard
+// with a bar that says it is sample data. It is not a page of the site's
+// contents: search, the indexes and search engines leave it out.
+import "../../styles/global.css";
+import "../../styles/motion.css";
+import DemoControls from "../../components/DemoControls.astro";
+import DemoScreen from "../../components/DemoScreen.astro";
+---
+
+<!doctype html>
+<html lang="en" data-theme="dark" data-demo-alone>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <title>Dashboard with sample data · Jig Harness</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script is:inline>
+      try {
+        if (localStorage.getItem("jig-theme") === "light")
+          document.documentElement.dataset.theme = "light";
+      } catch {}
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+        document.documentElement.dataset.motion = "on";
+    </script>
+  </head>
+  <body>
+    <main id="main" data-demo>
+      <header>
+        <h1>Sample data</h1>
+        <a href="/dashboard/">About it</a>
+        <span class="controls"><DemoControls /></span>
+      </header>
+      <noscript><p>The live dashboard needs JavaScript. This picture shows it with the same sample data.</p></noscript>
+      <DemoScreen screen="phone" alt="The dashboard: the question an agent asks, with two answers to choose from." />
+      <p class="vh" role="status" data-demo-said></p>
+    </main>
+    <script>
+      import "../../scripts/dashboard-demo.ts";
+    </script>
+  </body>
+</html>
+
+<style>
+  main {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+  main > :global(.screen) {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    white-space: nowrap;
+    padding: 2px max(14px, env(safe-area-inset-left));
+    border-bottom: 1px solid var(--line);
+    background: var(--raised);
+    font-size: 14px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .controls {
+    display: flex;
+    gap: 6px;
+    margin-left: auto;
+  }
+  noscript p {
+    margin: 0;
+    padding: 12px 14px;
+  }
+</style>

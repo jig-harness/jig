@@ -51,9 +51,22 @@ export const FACT_COLUMNS = [
 export type FactColumn = (typeof FACT_COLUMNS)[number];
 export type FactColumns = Record<FactColumn, Cell>;
 
+export const EPIC_SUMMARY_FACET = "epic-work-summary";
+export const EPIC_COMPLETE_FACET = "epic-work-complete";
+export const EPIC_CHILD_FACET = "epic-work-child";
+export const EPIC_RETRY_FACET = "epic-work-retry";
+export const ISSUE_TYPE_FACET = "issue-type";
+export const ISSUE_TYPE_UNREAD_FACET = "issue-type-unread";
+
 export type ItemFacet =
   | "issue-label"
   | "issue-parent"
+  | typeof EPIC_CHILD_FACET
+  | typeof EPIC_SUMMARY_FACET
+  | typeof EPIC_COMPLETE_FACET
+  | typeof EPIC_RETRY_FACET
+  | typeof ISSUE_TYPE_FACET
+  | typeof ISSUE_TYPE_UNREAD_FACET
   | "pull-label"
   | "requested-reviewer"
   | "assignee";
@@ -186,7 +199,7 @@ export const readsClosed = (details: SQL) =>
     OR json_extract(${details},'$.observation.closedAtMs') IS NOT NULL
     OR json_extract(${details},'$.observation.workflowState') IN ('done','cancelled'))`;
 
-export function trackerFacts(
+export function trackerFactFamilies(
   o: TrackerObservation,
   source: FactSource,
 ): readonly FactFamily[] {
@@ -356,7 +369,7 @@ export function forgeFacts(
 export function reportedFamilies(input: SourceObservation): readonly string[] {
   switch (input.kind) {
     case "tracker":
-      return trackerFacts(input.observation, input).map((f) => f.family);
+      return trackerFactFamilies(input.observation, input).map((f) => f.family);
     case "forge":
       return forgeFacts(input.observation, input).map((f) => f.family);
     case "ci":

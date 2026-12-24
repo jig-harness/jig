@@ -101,17 +101,26 @@ export async function openOffers({
   takeOverAuthors,
   dashboardApprovalHosts,
   agentQuestions,
+  sourceInstanceClaimKeys = false,
   forgeId = FORGE,
   relay,
   pickupLabel,
+  repositories = [{ repositoryId: String(REPO_ID), repoId: REPO }],
+  scope = SCOPE,
 }: {
   /** The dashboard's files, where a test opens the page. */
   relay?: NonNullable<Parameters<typeof openHub>[2]>["relay"];
   /** Optional GitHub pickup label protected from follow-up label removals. */
   pickupLabel?: string;
+  /** The repositories configured in the Hub, by ID and offer name. */
+  repositories?: readonly { repositoryId: string; repoId: string }[];
+  /** The repository names the joining host's grant allows. */
+  scope?: typeof SCOPE;
   /** The hosts whose agents are known not to reach the dashboard. */
   dashboardApprovalHosts?: readonly string[];
   agentQuestions?: (() => boolean) | undefined;
+  /** Whether the stored claim keys name the source instance. */
+  sourceInstanceClaimKeys?: boolean;
   /** The forge of the repository, where a test needs GitHub's own name. */
   forgeId?: string;
   /** The authors whose pull requests the Hub takes over. */
@@ -141,6 +150,7 @@ export async function openOffers({
     ...(relay ? { relay } : {}),
     ...(dashboardApprovalHosts ? { dashboardApprovalHosts } : {}),
     ...(agentQuestions ? { agentQuestions } : {}),
+    sourceInstanceClaimKeys,
     withoutDeclines,
     ...(checkProviderPolicy
       ? {
@@ -155,14 +165,14 @@ export async function openOffers({
     githubCloseLabels: (repositoryId, scope) =>
       githubCloseLabelsFor(sourceRef)(repositoryId, scope),
     ...(wrapLog ? { wrapLog } : {}),
-    repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],
+    repositories,
   });
   if (partition)
     expect((await hub.hub.addPartition(trackerPartition(forgeId))).ok).toBe(
       true,
     );
   const host = openHost(scratch, hub);
-  const asked = { ...request, scope: SCOPE };
+  const asked = { ...request, scope };
   const reads = await openReads({
     // A restart opens the storage again: the readers follow it.
     storage: new Proxy(hub.hub, {

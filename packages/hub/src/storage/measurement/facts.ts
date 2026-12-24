@@ -19,7 +19,7 @@ import {
   kindOf,
   readEvidence,
 } from "./model.ts";
-import { changeOf, evidenceChanged } from "./publish.ts";
+import { type Change, changeOf, evidenceChanged } from "./publish.ts";
 
 export type Fact = Omit<
   Evidence,
@@ -108,13 +108,22 @@ export function trimmedEventsOf(
   return sql`p=${partition} AND source=${source} AND event_id>=${`${stem},`} AND event_id<${`${stem}-`}`;
 }
 
+const REVISIONS = {
+  all: sql.raw("o.revision DESC"),
+  newest: sql.raw("o.revision DESC LIMIT 1"),
+  "newest-two": sql.raw("o.revision DESC LIMIT 2"),
+  oldest: sql.raw("o.revision LIMIT 1"),
+};
+
+/** The revisions stored of a fact, newest first, or only the ones asked for. */
 export function storedFacts(
   tx: Queries,
   { partition, source, eventId }: Named,
+  which: keyof typeof REVISIONS = "all",
 ): Evidence[] {
   return readEvidence(
     tx,
-    sql`o.p=${partition} AND o.source=${source} AND o.event_id=${eventId} ORDER BY o.revision DESC`,
+    sql`o.p=${partition} AND o.source=${source} AND o.event_id=${eventId} ORDER BY ${REVISIONS[which]}`,
   );
 }
 
@@ -143,7 +152,7 @@ export const isErased = (tx: Queries, fact: Fact) =>
 
 /** The newest revision known of a fact, stored or trimmed. */
 export function newestOf(tx: Queries, boundaries: BoundaryReader, fact: Named) {
-  const [stored] = storedFacts(tx, fact);
+  const [stored] = storedFacts(tx, fact, "newest");
   const [trimmed] = trimmedFacts(tx, fact);
   if (stored && stored.revision >= (trimmed?.revision ?? 0))
     return {
@@ -162,6 +171,9 @@ interface Arrival {
   /** The source left out something it can no longer report, which disputes
    * nothing. */
   readonly partial?: boolean;
+  /** Takes what the fact changes, for a caller that keeps several facts and
+   * brings the totals up to date once. */
+  readonly changed?: (changes: readonly Change[]) => void;
 }
 
 /** Compare a fact with what is known of it, and store what it adds. */
@@ -190,7 +202,7 @@ function settle(
 export function keepFact(
   tx: Queries,
   fact: Fact,
-  { nowMs = fact.observedAtMs, partial = false }: Arrival = {},
+  { nowMs = fact.observedAtMs, partial = false, changed }: Arrival = {},
 ): Kept {
   const kind = kindOf(fact.source, fact.eventId);
   if (!kind || kind === "report")
@@ -200,11 +212,22 @@ export function keepFact(
   const known = newestOf(tx, boundaries, fact);
   const kept = settle(tx, fact, known, partial);
   if (kept === "repeat" || kept === "older") return kept;
-  const changes = [
-    changeOf(boundaries, { ...fact, workId: fact.workId ?? null }),
+  // A dispute changes the stored statement, so only a new one is a plain move.
+  const adds =
+    kept === "stored" ? storedFacts(tx, fact, "newest")[0] : undefined;
+  const changes: Change[] = [
+    {
+      ...changeOf(boundaries, { ...fact, workId: fact.workId ?? null }),
+      ...(adds ? { move: { adds } } : {}),
+    },
   ];
   if (known)
-    changes.push({ atMs: known.countedAtMs, boundary: known.boundary });
-  evidenceChanged(tx, fact.partition, [kind], changes, nowMs);
+    changes.push({
+      atMs: known.countedAtMs,
+      boundary: known.boundary,
+      ...(adds && known.stored ? { move: { removes: known.stored } } : {}),
+    });
+  if (changed) changed(changes);
+  else evidenceChanged(tx, fact.partition, [kind], changes, nowMs);
   return kept;
 }

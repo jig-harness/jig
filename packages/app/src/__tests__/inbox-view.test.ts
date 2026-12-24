@@ -188,6 +188,30 @@ test("a Hub that did send a question says with an empty list that none is open",
   ]);
 });
 
+test("an answer in the person's own words is bound to the question and receipted", async () => {
+  const { fixture, view, said, press, choose } = await open([question]);
+  const text =
+    view.detail.querySelector<HTMLInputElement>('input[type="text"]');
+  if (!text) throw new Error("No text field");
+  choose("in-words");
+  expect(said(view.detail, "fieldset label.facet-field")).toEqual([
+    "Your answer (public)",
+  ]);
+  expect(() => press("Preview answer")).toThrow("Cannot press");
+  text.value = "Only the first half";
+  text.dispatchEvent(new Event("input"));
+  press("Preview answer");
+  await until(() => view.detail.textContent?.includes("Confirm your answer"));
+  const sent = view.detail.querySelector("pre")?.textContent;
+  expect(sent).toStartWith("answer scope: Only the first half [16b74bb8ddf6]");
+  press("Send as Person");
+  await until(() => view.detail.textContent?.includes("Decision receipt"));
+  expect(fixture.github.comments.at(-1)?.body).toBe(sent);
+  expect(said(view.detail, ".send-panel > strong")).toEqual([
+    "You · in your own words",
+  ]);
+});
+
 test("the oldest question stands open where there is room, and nowhere else", async () => {
   const { view, show, said } = await open([asked("later"), question]);
   expect(view.detail.hidden).toBe(false);
@@ -723,6 +747,41 @@ test("Inbox and Work show a decline as literal text", async () => {
     }
   } finally {
     view.dispose();
+    detail.dispose();
+  }
+});
+
+test("Work links what a failed follow-up already wrote, and only web addresses", async () => {
+  const fixture = await writesFixture();
+  const url = "https://github.com/example/app/issues/31";
+  const row = {
+    workId: "pull:github.com:1:7",
+    repoId: REPO,
+    state: "waiting" as const,
+    evidenceRevision: 1,
+    updatedAtMs: NOW,
+    reason: "Follow-up attempt 1 failed.",
+    followupWrites: [
+      { what: "Filed", url },
+      { what: "Commented", url: "javascript:alert(1)" },
+    ],
+  };
+  fixture.rows(row);
+  const detail = new WorkDetail(
+    fixture.viewer,
+    new WorkActions(fixture.viewer, fixture.writes),
+  );
+  detail.update(fixture.state, { section: "work", workId: row.workId });
+  try {
+    const written = detail.root.querySelector(".followup-writes");
+    const lines = [...(written?.querySelectorAll("li") ?? [])];
+    expect(lines.map((line) => line.textContent)).toEqual([
+      `Filed ${url}`,
+      "Commented javascript:alert(1)",
+    ]);
+    const links = [...(written?.querySelectorAll("a") ?? [])];
+    expect(links.map((link) => link.href)).toEqual([url]);
+  } finally {
     detail.dispose();
   }
 });

@@ -1,0 +1,21 @@
+---
+// A line of a figure, with its head at `tip`.
+interface Props {
+  d: string;
+  /** Where the head points: x, y and its direction in degrees (0 is right). */
+  tip?: readonly [number, number, number];
+  from?: number;
+  /** The last step it is drawn at. */
+  until?: number;
+  /** Its line stands faintly in the figure before its step. */
+  ghost?: boolean;
+}
+const { d, tip, from, until, ghost } = Astro.props;
+---
+
+<g data-from={from} data-until={until} class:list={{ ghost }}>
+  <g class="wire">
+    <path class="line draw" pathLength="1" d={d} />
+    {tip && <path class="tip-head" transform={`translate(${tip[0]} ${tip[1]}) rotate(${tip[2]})`} d="M0 0-9-5v10Z" />}
+  </g>
+</g>

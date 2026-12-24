@@ -16,6 +16,8 @@ import { tmpdir } from "node:os";
 import nodePath, { delimiter, join } from "node:path";
 import { swallow } from "../errors.ts";
 import { currentMs } from "../time.ts";
+import type { OutboundFailure } from "./failure.ts";
+import { endedFailure } from "./forge-pacing.ts";
 import {
   type DirectApiRequest,
   type DirectParseOptions,
@@ -45,6 +47,7 @@ const RATE_LIMIT_RE = /rate limit/i;
 interface DirectFetchOptions extends DirectParseOptions {
   env?: Env;
   timeoutSec?: number;
+  deadlineAt?: number;
   maxBufferBytes?: number;
   signal?: AbortSignal;
   onSpawn?: (handle: {
@@ -478,6 +481,7 @@ function makeRunResult<T extends GhRun>(fields: {
   timedOut: boolean;
   bufferExceeded?: boolean;
   httpStatus?: number;
+  held?: OutboundFailure;
 }): T {
   const tail = fields.stderr.trimEnd();
   return {
@@ -488,6 +492,7 @@ function makeRunResult<T extends GhRun>(fields: {
     bufferExceeded: fields.bufferExceeded ?? false,
     spawnFailed: false,
     stderrTail: tail,
+    ...(fields.held === undefined ? {} : { held: fields.held }),
     ...(fields.httpStatus === undefined
       ? {}
       : { httpStatus: fields.httpStatus }),
@@ -628,6 +633,16 @@ function timeoutRunResult<T extends GhRun>(): T {
   });
 }
 
+function unsentRun<T extends GhRun>(failure: OutboundFailure): T {
+  return makeRunResult<T>({
+    code: 1,
+    stdout: "",
+    stderr: failure.reason,
+    timedOut: false,
+    held: failure,
+  });
+}
+
 function refusedRedirectResult<T extends GhRun>(reason: string): { result: T } {
   return {
     result: makeRunResult<T>({
@@ -686,15 +701,28 @@ async function sendDirectRequest<T extends GhRun>(
 ): Promise<
   { response: Response; body: string; tookMs: number } | { result: T }
 > {
+  const headers = buildRequestHeaders(req, token);
+  const late = endedFailure(
+    deadlineAt,
+    opts.signal,
+    "before sending the HTTP request",
+  );
+  if (late !== null) return { result: unsentRun<T>(late) };
   const lifecycle = createAbortLifecycle(opts, deadlineAt);
   const startedAt = currentMs();
   const maxBytes = opts.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES;
   const method = req.kind === "graphql" ? "POST" : "GET";
   const body = req.kind === "graphql" ? req.body : undefined;
   try {
+    const stopped = endedFailure(
+      deadlineAt,
+      lifecycle.controller.signal,
+      "before sending the HTTP request",
+    );
+    if (stopped !== null) return { result: unsentRun<T>(stopped) };
     const response = await fetchImpl(req.url, {
       method,
-      headers: buildRequestHeaders(req, token),
+      headers,
       signal: lifecycle.controller.signal,
       redirect: "manual",
       ...(body === undefined ? {} : { body }),
@@ -728,7 +756,8 @@ async function executeDirectRequest<T extends GhRun>(
   fetchImpl: typeof fetch,
   deadlineAt: number,
 ): Promise<T> {
-  if (remainingSec(deadlineAt) <= 0) return timeoutRunResult<T>();
+  if (directOpts.deadlineAt === undefined && remainingSec(deadlineAt) <= 0)
+    return timeoutRunResult<T>();
   const attempt = await sendDirectRequest<T>(
     parsed,
     auth.token,
@@ -782,13 +811,13 @@ function cliFallback<T extends GhRun, O extends { timeoutSec?: number }>(
   opts: O,
   deadlineAt: number,
 ): Promise<T> {
-  // A cancelled call starts nothing, as the shared deadline path does once
-  // the budget is spent.
-  if ((opts as { signal?: AbortSignal }).signal?.aborted) {
-    return Promise.resolve(
-      makeRunResult<T>({ code: 1, stdout: "", stderr: "", timedOut: false }),
-    );
-  }
+  const directOpts = opts as DirectFetchOptions;
+  const late = endedFailure(
+    directOpts.deadlineAt ?? Infinity,
+    directOpts.signal,
+    "before starting the CLI fallback",
+  );
+  if (late !== null) return Promise.resolve(unsentRun<T>(late));
   const left = remainingSec(deadlineAt);
   if (left <= 0) return Promise.resolve(timeoutRunResult<T>());
   return cliRun(argv, { ...opts, timeoutSec: left } as O);
@@ -849,6 +878,7 @@ export function withDirectGhFetch<
     // request; no later stage starts once it is spent, and the fallback gets
     // only what is left.
     const deadlineAt =
+      directOpts.deadlineAt ??
       currentMs() + Math.max(1, directOpts.timeoutSec ?? 30) * 1000;
 
     // Classify the call before any local Git read: a mutating or unsupported

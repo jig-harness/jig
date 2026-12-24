@@ -6,6 +6,7 @@ import { type Queries, readQuery, storedInteger } from "./connection.ts";
 import { type FeedChange, FEED_DECISIONS } from "./feed-changes.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { workIdOf } from "./work-id.ts";
+import { type WorkRepository, within } from "./work-repositories.ts";
 
 const AUDIENCE = "push";
 /** Items one page looks at. Most pulls of an old repository are closed. */
@@ -85,14 +86,14 @@ export function pushReadOperations(db: Queries) {
      * walks the primary key and ends after `limit` pulls or a fixed number of
      * items, so a page can be empty while `after` still names a next one. */
     openPullIds: (
-      repositoryIds: readonly string[],
+      repositoryIds: readonly WorkRepository[],
       after: SourceItemRef | undefined,
       limit: number,
     ) =>
       readQuery(() => {
         const rows = db.all<SourceItemRef & { wanted: bigint }>(
           sql`SELECT p AS partition, item, source_kind='pull' AND closed_ms IS NULL
-                AND repo IN (SELECT value FROM json_each(${JSON.stringify(repositoryIds)})) AS wanted
+                AND ${within(repositoryIds, "source_item")} AS wanted
               FROM source_item
               WHERE (p,item)>(${after?.partition ?? "repo:"},${after?.item ?? ""}) AND p<'repo;'
               ORDER BY p,item LIMIT ${ITEMS_PER_PAGE}`,
@@ -109,6 +110,23 @@ export function pushReadOperations(db: Queries) {
               : undefined,
         };
       }),
+
+    /** Every key that a decision after `afterSerial` left active, with the
+     * first such decision. It reads those decisions only. */
+    pushTransitionsAfter: (afterSerial: number) =>
+      readQuery(() =>
+        db
+          .all<{ key: string; serial: bigint }>(
+            sql`SELECT k.value AS key, MIN(d.stream_seq) AS serial
+              FROM stream_delta AS d, json_each(d.delta) AS k
+              WHERE d.p='work' AND d.audience=${AUDIENCE} AND d.stream_seq>${afterSerial}
+              GROUP BY k.value`,
+          )
+          .map(({ key, serial }) => ({
+            dedupKey: key,
+            serial: storedInteger(serial, "stream_delta.stream_seq"),
+          })),
+      ),
 
     /** The first decision after `afterSerial` that left each key active. A key
      * is absent when no decision recorded it. */

@@ -4,7 +4,7 @@
 // works them. Each version is the record a registry would hold, linked to the
 // one before it, so a move into a registry keeps generation and history. From
 // that move on, the registry alone says who works the owner's sources.
-import { sql } from "drizzle-orm/sql";
+import { type SQL, sql } from "drizzle-orm/sql";
 import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import { nextRecord } from "../core/source-bindings/changes.ts";
 import {
@@ -12,10 +12,13 @@ import {
   type SourceHistory,
 } from "../core/source-bindings/extension.ts";
 import {
+  confirmedRepositories,
+  MAX_CONFIRMED_REPOSITORIES,
   type ModeRecord,
-  sameTargetRepository,
+  confirmsRepository,
   serializeModeRecord,
   type TrackerBinding,
+  withRepository,
 } from "../core/source-bindings/mode-record.ts";
 import {
   type SourceSubject,
@@ -50,7 +53,7 @@ import {
   type GiveBackState,
   keepGiveBack,
 } from "./source-give-back.ts";
-import type { ExclusiveTarget } from "./work.ts";
+import type { ExclusiveTarget } from "./exclusive-target.ts";
 
 const BINDING = "source-binding";
 const OWNER = "source-owner";
@@ -103,6 +106,9 @@ export interface SourceBindingChange {
   readonly actor: string;
   /** The repository that a team's issues are worked in, when one is mapped. */
   readonly trackerBinding?: TrackerBinding | undefined;
+  /** A person confirms the repository of `trackerBinding` beside those that the
+   * team is bound for already. */
+  readonly addsRepository?: boolean | undefined;
 }
 
 /** The namespace a registry would hold the source for: a forge account or a
@@ -113,6 +119,10 @@ const ownerOf = (subject: SourceSubject): string =>
       ? [subject.kind, subject.forgeId, subject.ownerId]
       : [subject.kind, subject.trackerInstanceId],
   );
+
+/** The source instance that the source is part of. */
+const instanceOf = (subject: SourceSubject): string =>
+  subject.kind === "repository" ? subject.forgeId : subject.trackerInstanceId;
 
 /** The ID that work and grants name the source by. */
 const idOf = (subject: SourceSubject): string =>
@@ -280,17 +290,26 @@ function startedWork(
 ): readonly OpenSourceWork[] {
   const id = idOf(subject);
   /** The keys of `targetKey` that begin with these parts. */
-  const targets = (kind: ExclusiveTarget["kind"], ...parts: string[]) =>
+  const targets = (kinds: SQL, ...parts: string[]) =>
     sql`SELECT DISTINCT 'attempt' AS kind,work_id AS workId FROM exclusive_target
-      WHERE p='work' AND resource_kind=${kind}
+      WHERE p='work' AND resource_kind IN (${kinds})
         AND ${startsWith("resource_id", `${canonicalJson(parts).slice(0, -1)},`)}`;
-  const assigned = targets("tracker-assignment", id);
+  /** An assignment stored before the source instance joined its key begins with
+   * the workspace. */
+  const earlier = sql`${targets(sql`'tracker-assignment'`, id)}
+    AND json_array_length(resource_id)=2`;
+  // Branches and assignments both begin with the source instance and this ID.
+  const held = targets(
+    sql`'branch','tracker-assignment'`,
+    instanceOf(subject),
+    id,
+  );
   // Only a repository has branches and pull requests.
   if (subject.kind === "tracker")
-    return db.all(sql`${assigned} ORDER BY workId`);
+    return db.all(sql`${earlier} UNION ${held} ORDER BY workId`);
   return db.all<OpenSourceWork>(
-    sql`${assigned}
-      UNION ${targets("branch", subject.forgeId, id)}
+    sql`${earlier}
+      UNION ${held}
       UNION SELECT 'merge',pull_id FROM merge_wish
         WHERE p='work' AND ${startsWith("pull_id", `pull:${subject.forgeId}:${id}:`)}
           AND ${inFlight(nowMs, epoch)}
@@ -304,14 +323,17 @@ function hasOpenOffer(
   subject: SourceSubject,
   nowMs: number,
 ): boolean {
-  // A branch names its repository second, an assignment its workspace first.
+  // A target names its source instance first and its repository or workspace
+  // second. An assignment stored before that names its workspace first.
+  const id = sql`json_extract(target.value,'$.id')`;
   return !!first(
     db,
     sql`SELECT 1 FROM offer, json_each(offer.payload,'$.targets') AS target
       WHERE offer.p='work' AND offer.status='pending' AND offer.expires_ms>${nowMs}
-        AND ${idOf(subject)}=CASE json_extract(target.value,'$.kind')
-          WHEN 'branch' THEN json_extract(json_extract(target.value,'$.id'),'$[1]')
-          ELSE json_extract(json_extract(target.value,'$.id'),'$[0]') END
+        AND CASE json_array_length(${id})
+          WHEN 2 THEN json_extract(${id},'$[0]')=${idOf(subject)}
+          ELSE json_extract(${id},'$[0]')=${instanceOf(subject)}
+            AND json_extract(${id},'$[1]')=${idOf(subject)} END
       LIMIT 1`,
   );
 }
@@ -450,26 +472,37 @@ export function sourceBindingOperations(
   return {
     /** Bind a source here. The owner's first one records the owner with it. */
     bindSource(input: SourceBindingChange): Promise<Decision> {
-      const { subject, instanceId, actor, trackerBinding } = input;
+      const { subject, instanceId, actor, trackerBinding, addsRepository } =
+        input;
       return mutate("directory", [], (db) => {
         const owner = readOwner(db, ownerOf(subject));
         if (owner && !answersFor(owner.record, subject, epoch))
           return refuse("person-required");
         const latest = readBinding(db, subject);
-        // Work of the repository it was bound for may still be open.
-        if (isBound(latest))
-          return sameTargetRepository(
-            latest?.trackerBinding?.targetRepository,
-            trackerBinding?.targetRepository,
+        const bound = isBound(latest) ? latest?.trackerBinding : undefined;
+        if (isBound(latest)) {
+          const isKnown = trackerBinding
+            ? confirmsRepository(bound, trackerBinding.targetRepository)
+            : bound === undefined;
+          if (isKnown) return unchanged;
+          // Work of the repository it was bound for may still be open.
+          if (
+            !addsRepository ||
+            !bound ||
+            confirmedRepositories(bound).length >= MAX_CONFIRMED_REPOSITORIES
           )
-            ? unchanged
-            : refuse("stale-revision");
+            return refuse("stale-revision");
+        }
+        const kept =
+          bound && trackerBinding
+            ? withRepository(bound, trackerBinding.targetRepository)
+            : trackerBinding;
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
         if (!owner) keepOwner(db, subject, actor, nowMs);
         keepBinding(db, input, nowMs, () => ({
           mode: "managed",
           pinnedInstanceId: instanceId,
-          ...(trackerBinding ? { trackerBinding } : {}),
+          ...(kept ? { trackerBinding: kept } : {}),
         }));
         return changed;
       });

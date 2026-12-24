@@ -2985,6 +2985,9 @@
                     "runner-tool-unavailable"
                   ],
                   "type": "string"
+                },
+                "retryAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
                 }
               },
               "additionalProperties": false

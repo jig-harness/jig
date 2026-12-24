@@ -23,8 +23,10 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { observePlaceAfterRead } from "./drive-rounds.ts";
 import { completeDeliveryRefresh } from "./delivery-receipts.ts";
-import { canonicalJson } from "./records.ts";
+import { canonicalJson, parseStoredJson } from "./records.ts";
+import { checksReported } from "./measurement/checks.ts";
 import { foldReviewRead } from "./measurement/review.ts";
 import { commitOf } from "./source-checks.ts";
 import {
@@ -34,8 +36,13 @@ import {
   type Provenance,
   recordProvenance,
 } from "./source-events.ts";
+import {
+  epicWorkChildRead,
+  keepEpicWork,
+  overtakenEpicWork,
+} from "./source-epic-work.ts";
 import { CHECKS_FAMILY, reportedFamilies } from "./source-facts.ts";
-import { pageLimit } from "./source-items.ts";
+import { pageLimit, sourceItemOperations } from "./source-items.ts";
 import { isLinkRelation, replaceAssertions } from "./source-links.ts";
 import {
   type CapturedTarget,
@@ -64,6 +71,7 @@ import {
   checkSourcePartition,
   observationEntity,
   type RecordedObservation,
+  newerTrustedWatermark,
   sourceEvidenceMatches,
   sourceKeys,
   type SourceObservation,
@@ -92,6 +100,14 @@ export function checkedCapture(captured: CapturedTarget): CapturedTarget {
   return {
     ...checkedTarget(captured),
     watermark: safeInteger(captured.watermark, "captured watermark"),
+    ...(captured.trackerRevision === undefined
+      ? {}
+      : {
+          trackerRevision: safeInteger(
+            captured.trackerRevision,
+            "captured tracker revision",
+          ),
+        }),
     ...(captured.baseRevision === undefined
       ? {}
       : {
@@ -233,15 +249,21 @@ function bindingOf(
 /** Keep every answer as its own observation, all at one revision. */
 function keepAnswers(
   tx: Queries,
-  { coverage, reads }: TrustedReadCommit,
+  { captured: { partition }, coverage, reads }: TrustedReadCommit,
   revision: number,
 ): readonly StoredAnswer[] {
   const recorded: StoredAnswer[] = [];
+  const checks: string[] = [];
+  let checkedAtMs = 0;
   const source = sourceOperations(
     tx,
     (_partition, _alsoLock, decide) => decide(tx),
     (_tx, observation, delta) => {
       recorded.push({ observation, delta });
+    },
+    (_tx, _partition, eventId, observedAtMs) => {
+      checks.push(eventId);
+      checkedAtMs = Math.max(checkedAtMs, observedAtMs);
     },
   );
   for (const read of reads)
@@ -251,6 +273,7 @@ function keepAnswers(
       "invalid-database",
       "a stored observation is ahead of its target",
     );
+  checksReported(tx, partition, checks, checkedAtMs);
   return recorded;
 }
 
@@ -352,6 +375,9 @@ function commitRead(
 ) {
   const { captured, coverage, reads, links = [], sourceUpdatedAtMs } = input;
   const { partition, target, watermark } = captured;
+  epicWorkChildRead(tx, input, () =>
+    sourceItemOperations(tx).sourceItem(partition, target),
+  );
   const sourceRevision = allocateRevision(tx, input, entities);
   const answers = keepAnswers(tx, input, sourceRevision);
   const { kind, observedAtMs, factFamilies, delta } = confirmationOf(
@@ -392,14 +418,26 @@ function commitRead(
     },
     links,
   );
+  keepEpicWork(tx, input);
   recordPullReadiness(tx, input, now);
   foldReviewRead(tx, input);
   closeGap(tx, captured, observedAtMs);
   completeDeliveryRefresh(tx, captured, observedAtMs);
-  const confirmed = provenMergeability(input)
-    ? canonicalJson({ ...JSON.parse(delta), mergeabilityResolved: true })
-    : delta;
+  const { issueTypeUnread, issueType = issueTypeUnread && "" } = input;
+  const confirmed = canonicalJson({
+    ...JSON.parse(delta),
+    ...(provenMergeability(input) ? { mergeabilityResolved: true } : {}),
+    // The type is no part of the observation, so an offer compares it here.
+    // An empty name is a type the read could not see.
+    ...(issueType === undefined ? {} : { issueType }),
+  });
   addInvalidation(tx, partition, target, confirmed);
+  if (input.pullReadiness && coverage === "complete")
+    observePlaceAfterRead(
+      tx,
+      { partition, item: target },
+      now?.() ?? observedAtMs,
+    );
 }
 
 function isGapReason(value: unknown): value is CoverageGapReason {
@@ -493,6 +531,34 @@ export function readPending(db: Queries, item: SourceTarget): boolean {
 export function readUpToDate(db: Queries, item: SourceTarget): boolean {
   const watermark = latestWatermark(db, item);
   return watermark > 0 && offerEvidenceMatches(db, { ...item, watermark });
+}
+
+/** Whether a later read found another native type than the read an automatic
+ * offer was made on. A type can make the issue an epic, as a label can. A
+ * person's own dispatch goes ahead whatever the type. */
+export const pickupTypeMoved = (
+  tx: Queries,
+  inputs: readonly SourcePosition[],
+  automatic: boolean | undefined,
+) =>
+  automatic === true && inputs.some((position) => issueTypeMoved(tx, position));
+
+function issueTypeMoved(tx: Queries, input: SourcePosition): boolean {
+  const { partition, target, watermark } = input;
+  const current = newerTrustedWatermark(tx, input);
+  if (current === undefined) return false;
+  const typeAt = (position: number) => {
+    const read = first<{ delta: string }>(
+      tx,
+      sql`SELECT delta FROM invalidation
+      WHERE p=${partition} AND target=${target} AND watermark=${position}`,
+    );
+    const delta = parseStoredJson(read?.delta) as
+      | { issueType?: string | null }
+      | undefined;
+    return delta?.issueType ?? null;
+  };
+  return typeAt(watermark) !== typeAt(current);
 }
 
 /** Whether a dependency of the issue is not known to be closed. A delivery
@@ -662,6 +728,9 @@ export function sourceReadOperations<Result>(
           ...target,
           watermark: latestWatermark(db, target),
           ...(baseRevision ? { baseRevision } : {}),
+          ...(target.partition.startsWith("tracker:")
+            ? { trackerRevision: readHead(db, target.partition)?.sequence ?? 0 }
+            : {}),
         };
       });
     },
@@ -686,7 +755,8 @@ export function sourceReadOperations<Result>(
           if (
             answeredBefore(tx, read) ||
             overtakenReadiness(tx, read) ||
-            overtakenBase(tx, read)
+            overtakenBase(tx, read) ||
+            overtakenEpicWork(tx, read)
           )
             return refuse("stale-evidence");
           commitRead(tx, read, entities, now);

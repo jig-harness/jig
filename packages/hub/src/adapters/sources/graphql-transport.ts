@@ -1,3 +1,4 @@
+import { PULL_CHECK_REPLAY_OPERATION } from "@jig/protocol/merge-readiness";
 import { MERGEABILITY_OPERATION } from "../../intake/github-base-mergeability.ts";
 // Scope: how the Hub's trusted readers send a GraphQL query to GitHub or
 // Linear. The credential is read again for each query, so the host can
@@ -19,10 +20,13 @@ import {
   type HttpAnswer,
   type HttpOptions,
   type HttpRequest,
+  linearQuotaReset,
   sendOnce,
   sendRead,
 } from "./http.ts";
+import { createQuotaWindow } from "./quota-window.ts";
 
+/** The sources that are read with GraphQL queries. */
 export type SourceName = "github" | "linear";
 
 export const GRAPHQL_URL = {
@@ -37,8 +41,6 @@ const PROBE_QUERY = {
 } as const satisfies Record<SourceName, string>;
 
 const LINEAR_QUOTA_WINDOW_MS = 3_600_000;
-const FIRST_LINEAR_WAIT_MS = 2_000;
-const MAX_LINEAR_WAIT_MS = 60_000;
 
 export interface GraphqlTransportOptions extends HttpOptions {
   readonly source: SourceName;
@@ -47,11 +49,15 @@ export interface GraphqlTransportOptions extends HttpOptions {
   readonly token: () => string | undefined;
 }
 
-/** Linear takes a personal API key bare, and every other token as a bearer. */
-const authorization = (source: SourceName, token: string | undefined) =>
-  token === undefined || (source === "linear" && token.startsWith("lin_api_"))
-    ? token
-    : `Bearer ${token}`;
+const bearer = (token: string | undefined) =>
+  token === undefined ? undefined : `Bearer ${token}`;
+
+/** How each source takes its token. Linear takes a personal API key bare, and
+ * every other token as a bearer. */
+const AUTHORIZATION = {
+  github: bearer,
+  linear: (token) => (token?.startsWith("lin_api_") ? token : bearer(token)),
+} as const satisfies Record<SourceName, typeof bearer>;
 
 function restPath({
   operation,
@@ -99,6 +105,7 @@ function restPath({
 const PULL_FAULTS: ReadonlyMap<string, "split" | "isolate"> = new Map([
   ["JigPullBatch", "split"],
   ["JigPullReadiness", "isolate"],
+  [PULL_CHECK_REPLAY_OPERATION, "isolate"],
 ]);
 
 export function createGraphqlTransport(options: GraphqlTransportOptions): {
@@ -108,34 +115,21 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
   readonly quotaResetAtMs: () => number | undefined;
 } {
   const { source, key, token, clock } = options;
-  let resetAtMs = 0;
-  let linearBackoffMs = FIRST_LINEAR_WAIT_MS;
-  const quotaResetAtMs = () =>
-    resetAtMs > 0 && resetAtMs > clock.wallMs() ? resetAtMs : undefined;
+  const authorization = AUTHORIZATION[source];
+  /** GitHub's budget keeps its waits; Linear's readers share this one. */
+  const quota =
+    source === "linear"
+      ? createQuotaWindow(clock, LINEAR_QUOTA_WINDOW_MS)
+      : undefined;
+  const quotaResetAtMs = () => quota?.resetAtMs();
 
-  async function sendGraphql(
+  const sendGraphql = (
     send: typeof sendRead,
     request: HttpRequest,
-  ): Promise<SendResult<HttpAnswer>> {
-    const reset = quotaResetAtMs();
-    if (reset !== undefined)
-      return { kind: "refused", code: "quota-wait", resetAtMs: reset };
-    if (source !== "linear") return await send(options, request);
-    const answer = await send(options, request);
-    if (answer.kind === "success") linearBackoffMs = FIRST_LINEAR_WAIT_MS;
-    if (answer.kind !== "refused" || answer.code !== "quota-wait")
-      return answer;
-    const now = clock.wallMs();
-    const nextReset = answer.resetAtMs ?? now + linearBackoffMs;
-    // Readers that were under way together met one refusal, not several.
-    if (quotaResetAtMs() === undefined)
-      linearBackoffMs = Math.min(linearBackoffMs * 2, MAX_LINEAR_WAIT_MS);
-    resetAtMs = Math.max(
-      resetAtMs,
-      Math.min(nextReset, now + LINEAR_QUOTA_WINDOW_MS),
-    );
-    return { ...answer, resetAtMs };
-  }
+  ): Promise<SendResult<HttpAnswer>> => {
+    const ask = () => send(options, request);
+    return quota ? quota.send(ask) : ask();
+  };
 
   const request = (
     query: string,
@@ -143,15 +137,14 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     deadline: Deadline,
     admission?: Pick<HttpRequest, "budgetKey" | "priority" | "onSend">,
   ): HttpRequest => {
-    const initial =
-      source === "github" ? authorization(source, token()) : undefined;
+    const initial = source === "github" ? authorization(token()) : undefined;
     return {
       key,
       url: GRAPHQL_URL[source],
       ...admission,
-      ...(source === "linear" && { linearBackoffMs }),
+      quotaReset: quota && linearQuotaReset(quota.backoffMs()),
       get authorization() {
-        return source === "linear" ? authorization(source, token()) : initial;
+        return source === "linear" ? authorization(token()) : initial;
       },
       headers: {},
       graphql: { query, variables },
@@ -171,7 +164,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
       onSend,
       priority: permission ? false : priority,
       url: `https://api.github.com${path}`,
-      authorization: authorization(source, token()),
+      authorization: authorization(token()),
       headers: {},
       deadline,
     };

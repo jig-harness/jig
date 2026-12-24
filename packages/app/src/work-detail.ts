@@ -44,6 +44,7 @@ import {
 } from "./record-presentation.ts";
 import { repoName } from "./repo.ts";
 import { hostHref, relayHref, type Route } from "./routes.ts";
+import { endedAtAddress, endedHref } from "./ended-filter.ts";
 import { outsideWorkHref, workGroupAtAddress } from "./work-groups.ts";
 import type { WorkActions } from "./work-actions.ts";
 import { type TimeFact, tick, timeFacts } from "./work-time.ts";
@@ -142,6 +143,23 @@ function elsewhere(
   return links;
 }
 
+/** What a follow-up wrote to the tracker, also when it then failed. */
+const trackerWrites = (
+  writes: NonNullable<ViewerRowUpdate["followupWrites"]>,
+) =>
+  h(
+    "div",
+    "followup-writes",
+    h("p", "muted reason", "The follow-up wrote to the tracker:"),
+    h(
+      "ul",
+      "",
+      ...writes.map(({ what, url }) =>
+        h("li", "", `${revealProse(what)} `, sourceLink(url, url)),
+      ),
+    ),
+  );
+
 function recordIntroduction(
   row: ViewerRowUpdate,
   route: Route,
@@ -173,6 +191,7 @@ function recordIntroduction(
     row.reason && reasonText(row.reason),
     row.attemptDecline &&
       h("p", "muted reason attempt-decline", revealProse(row.attemptDecline)),
+    row.followupWrites && trackerWrites(row.followupWrites),
     h(
       "p",
       "muted",
@@ -653,8 +672,10 @@ export class WorkDetail {
   #heading(): HTMLElement {
     const { section, workId, epicId } = this.#route;
     // These have an item open beside their list, and nothing to close.
-    const back =
-      section === "work" && workGroupAtAddress() === "outside"
+    const ended = section === "work" ? endedAtAddress() : undefined;
+    const back = ended
+      ? link("← These items", endedHref(ended), "detail-back")
+      : section === "work" && workGroupAtAddress() === "outside"
         ? link("← In progress outside Jig", outsideWorkHref(), "detail-back")
         : section === "work" || section === "merge"
           ? link(

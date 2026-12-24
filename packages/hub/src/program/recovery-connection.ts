@@ -11,6 +11,7 @@ import {
   openSqliteRecoveryLog,
   RecoveryLogFault,
 } from "../recovery-log/sqlite.ts";
+import { sameFileSystem } from "../recovery-log/sqlite-place.ts";
 import type { BoundedLogger } from "../core/logger.ts";
 import type { RecoverySource } from "./config.ts";
 import { checked, Refusal } from "./failure.ts";
@@ -38,9 +39,20 @@ export function openLogFile<T>(open: () => T): T {
   }
 }
 
-function connectFile(logPath: string, logger: Logger): RecoveryConnection {
+function connectFile(
+  logPath: string,
+  copyPath: string | undefined,
+  logger: Logger,
+): RecoveryConnection {
   let last: RecoveryLogFault | undefined;
+  if (copyPath !== undefined && sameFileSystem(logPath, copyPath))
+    logger.log({
+      level: "warn",
+      event: "hub.recovery-copy",
+      fields: { state: "same-filesystem" },
+    });
   const options = {
+    ...(copyPath === undefined ? {} : { copyPath }),
     onFault(fault: RecoveryLogFault) {
       last = fault;
       logger.log({
@@ -102,5 +114,5 @@ function connectPostgres(
 
 export const connect = (source: RecoverySource, logger: Logger) =>
   "logPath" in source
-    ? connectFile(source.logPath, logger)
+    ? connectFile(source.logPath, source.copyPath, logger)
     : connectPostgres(source.url, source.readOperatorUrl, logger);

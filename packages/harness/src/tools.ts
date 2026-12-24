@@ -11,7 +11,12 @@ import {
   antigravityUsage,
   isAntigravityOrchestrator,
 } from "./antigravity.ts";
+import {
+  type ClaudeAccountRefusal,
+  claudeAccountRefusal,
+} from "./claude-refusal.ts";
 import { MODEL_PORT } from "./model-gateway.ts";
+import { codexExecEffort } from "../../../plugin/shared/agent-harness/codex-effort.ts";
 import {
   OPENCODE_CONFIG_DIR,
   OPENCODE_MODEL_RE,
@@ -42,6 +47,8 @@ interface OrderLaunch {
   readonly guidance?: string | undefined;
   readonly settingsFile?: string | undefined;
   readonly timeoutSeconds?: number | undefined;
+  /** The managed client's version, for a tool whose command line depends on it; none keeps the spelling every supported version takes. */
+  readonly clientVersion?: string | undefined;
 }
 
 /** A skill's launch, with the person at the terminal or without. */
@@ -89,8 +96,11 @@ interface Tool {
     dirs: readonly string[],
     env: Readonly<Record<string, string | undefined>>,
   ) => readonly string[];
-  /** The status the model's service refused the run with, where the tool's output says one. */
-  readonly refusedWith?: (stdout: string) => number | undefined;
+  /** What the model's account did to a run that left no result, where the tool's output says it. */
+  readonly refusedWith?: (
+    stdout: string,
+    nowMs: number,
+  ) => ClaudeAccountRefusal | undefined;
   /** The tokens used, read from the tool's output; undefined when it says none. */
   readonly usage: (
     stdout: string,
@@ -242,12 +252,7 @@ const TABLE = {
         join(dir, ".claude", "settings.local.json"),
       ]),
     ],
-    refusedWith: (stdout) =>
-      lastLine(stdout, (line) =>
-        line.type === "result"
-          ? held(tokens(line.api_error_status, "status"))
-          : undefined,
-      ),
+    refusedWith: claudeAccountRefusal,
     usage: (stdout, model) =>
       lastLine(stdout, (line) => {
         if (line.type !== "result") return undefined;
@@ -314,10 +319,10 @@ const TABLE = {
       launch.model,
       ...(launch.effort === undefined
         ? []
-        : [
-            "-c",
-            `model_reasoning_effort="${launch.effort === "max" ? "xhigh" : launch.effort}"`,
-          ]),
+        : codexExecEffort(
+            launch.effort === "max" ? "xhigh" : launch.effort,
+            launch.clientVersion,
+          )),
       "-",
     ],
     usage: (stdout, model) =>

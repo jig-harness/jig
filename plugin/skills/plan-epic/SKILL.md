@@ -369,7 +369,13 @@ propose a closure of a child waiting on an operator step, as an approval row.
 Any other answer (`false`, an empty or malformed line, a non-zero exit, a
 timeout) keeps the child open and is reported by `lint`. With no command, the
 planner never closes such a child. The post-merge move to `done` asks the same
-command about each merged issue.
+command only when the issue's own evidence shows a step is owed: its
+`issue_tracker.labels.manual_ops` label, an unticked box under its
+`Operator Checklist` or `Manual Steps` heading, or labels or a description
+the tracker did not show.
+An issue that owes no such step closes without asking the command; one that
+owes a step waits in `ops_pending` unless the check answers complete with
+evidence.
 
 ## Sweep
 

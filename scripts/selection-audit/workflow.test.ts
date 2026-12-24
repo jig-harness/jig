@@ -70,15 +70,15 @@ function expectRecordSteps(
   wf: { jobs: Record<string, Job> },
   id: string,
   producer: string,
+  recording: number,
 ): void {
   const jobSteps = (wf.jobs[id]?.steps ?? []).filter(isRecord);
   const recordSteps = jobSteps.filter(
     (s) => isRecord(s.env) && typeof s.env[AUDIT_RESULTS_ENV] === "string",
   );
-  expect({ id, hasEnv: recordSteps.length > 0 }).toEqual({
-    id,
-    hasEnv: true,
-  });
+  // Each step that runs tests records its own failures: one that lost the
+  // variable would leave the others' records looking complete.
+  expect({ id, recording: recordSteps.length }).toEqual({ id, recording });
   for (const step of recordSteps) {
     const env = auditStepEnv(step);
     const auditEnv: Record<string, unknown> = {
@@ -99,11 +99,11 @@ function expectRecordSteps(
       s.uses.startsWith("actions/upload-artifact@"),
   );
   expect(upload?.if).toBe(
-    `\${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}`,
+    `\${{ failure() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}`,
   );
 }
 
-test("gates.yml wires main-only failure capture and a lightweight selection-audit job outside gates.needs", () => {
+test("gates.yml wires failure capture and a lightweight selection-audit job outside gates.needs", () => {
   const wf = readWorkflow("gates.yml");
   const auditJob = wf.jobs["selection-audit"];
   expect(auditJob).toBeDefined();
@@ -134,17 +134,17 @@ test("gates.yml wires main-only failure capture and a lightweight selection-audi
   // Runs with Bun built-ins only — no `bun install` overhead on push to main.
   expect(steps.some(runIncludes("bun install"))).toBe(false);
 
-  // Every full-run suite job records failures on push to main, attributed
+  // Every suite job records failures, attributed
   // to its own readable job name (the matrix leg that ran), and uploads only
   // on failure. The expected producer is the job's own `name` field, so a
   // rename that leaves the producer string behind fails here.
-  for (const id of [
-    "gate-set",
-    "drive-pr-suite",
-    "procedures-suite",
-    "formal-proofs",
-    "packages",
-  ]) {
+  for (const [id, recording] of [
+    ["gate-set", 2],
+    ["drive-pr-suite", 1],
+    ["procedures-suite", 1],
+    ["formal-proofs", 1],
+    ["packages", 2],
+  ] as const) {
     const name = wf.jobs[id]?.name;
     expect({ id, named: typeof name === "string" && name !== "" }).toEqual({
       id,
@@ -152,7 +152,7 @@ test("gates.yml wires main-only failure capture and a lightweight selection-audi
     });
     expect(auditJob?.needs).toContain(id);
     expect(downloadStep?.if).toContain(`needs.${id}.result == 'failure'`);
-    expectRecordSteps(wf, id, name ?? "");
+    expectRecordSteps(wf, id, name ?? "", recording);
   }
 });
 
@@ -195,6 +195,9 @@ test("scripts/test.ts records failing tests when JIG_SELECTION_AUDIT_RESULTS is 
       'test("intentional failure", () => {',
       "  expect(1).toBe(2);",
       "});",
+      'test("never ends", async () => {',
+      "  await new Promise(() => {});",
+      "}, 50);",
       "",
     ].join("\n"),
   );
@@ -224,8 +227,21 @@ test("scripts/test.ts records failing tests when JIG_SELECTION_AUDIT_RESULTS is 
   expectSpawnExit({ ...failRun, exitCode: failRun.status }, 1);
   const recorded = readAuditFailures({ auditDir: failOut });
   expect(recorded.unreadable).toEqual([]);
-  expect(recorded.tests).toHaveLength(1);
-  expect(recorded.tests[0]?.name).toBe("intentional failure");
+  expect(recorded.tests.map((failure) => failure.name)).toEqual([
+    "intentional failure",
+    "never ends",
+  ]);
+  // Only the test that bun stopped at its limit is recorded as timed out.
+  const [file] = readdirSync(failOut);
+  expect(
+    JSON.parse(readFileSync(join(failOut, file ?? ""), "utf8")).tests,
+  ).toMatchObject([
+    { name: "intentional failure" },
+    { name: "never ends", timedOut: true },
+  ]);
+  expect(
+    readFileSync(join(failOut, file ?? ""), "utf8").match(/timedOut/g),
+  ).toHaveLength(1);
   expect(recorded.producers).toEqual(["gates (linux, tests 1)"]);
 
   const passOut = join(work, "out-pass");

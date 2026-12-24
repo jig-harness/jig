@@ -40,7 +40,7 @@ const MAX_PROOF_LINKS = 256;
 const UNSEEN_EXIT = 255;
 
 /** What the hub granted the attempt, as the claim or renewal last said it. */
-export interface AttemptLease {
+export interface AttemptLease extends OwnerProof {
   readonly workId: string;
   readonly attempt: number;
   readonly leaseId: string;
@@ -51,6 +51,15 @@ export interface AttemptLease {
 }
 
 type Reserve = EffectReserveRequest["payload"];
+type OwnerProof = Pick<Reserve, "ownerLeaseId" | "ownerGeneration">;
+
+function ownerProof({ ownerLeaseId, ownerGeneration }: OwnerProof): OwnerProof {
+  return {
+    ...(ownerLeaseId === undefined ? {} : { ownerLeaseId }),
+    ...(ownerGeneration === undefined ? {} : { ownerGeneration }),
+  };
+}
+
 /** What to do, with the same closed kinds and targets as the hub's. */
 export type Effect = Reserve extends infer Each
   ? Each extends Reserve
@@ -60,8 +69,14 @@ export type Effect = Reserve extends infer Each
 
 /** How a hand-over ended. If it throws, nobody knows. */
 export type HandedOver =
-  | { readonly applied: AppliedProof }
+  | {
+      readonly applied: AppliedProof;
+      readonly code?: typeof TRACKER_WRITE_RECEIPT;
+    }
   | { readonly refused: RefusalProof };
+
+/** Local evidence that the tracker answered a mutation, rather than a read. */
+export const TRACKER_WRITE_RECEIPT = "tracker-write-receipt";
 
 /** What the destination shows of an effect that may have happened. Say nothing
  * unless it proves something: a branch that has not moved proves nothing. The
@@ -82,6 +97,10 @@ type EffectOutcome =
       readonly state: "not-started" | "uncertain";
       readonly code: string;
       readonly reported: boolean;
+      /** Why the hub refused the reservation, in its own words. */
+      readonly reason?: string;
+      /** When the hub says that asking again can help. */
+      readonly retryMs?: number;
     }
   /** Every try failed. Only a person decides on another. */
   | { readonly state: "waiting-for-person"; readonly tries: number };
@@ -195,6 +214,15 @@ function outcome(effect: EffectTry): EffectOutcome {
       return { state: "uncertain", code: "crash-after-handoff", reported };
   }
   return { state: "not-started", code: code ?? step, reported };
+}
+
+/** The outcome with what the hub said of its refusal. The journal keeps only
+ * the code, so a later look at the same try has no more than that. */
+function explained(ended: EffectOutcome, refusal?: HubRefusal): EffectOutcome {
+  if (ended.state !== "not-started" || refusal?.code !== ended.code)
+    return ended;
+  const { message: reason, retryMs } = refusal;
+  return { ...ended, reason, ...(retryMs === undefined ? {} : { retryMs }) };
 }
 
 export function effectLedger(options: LedgerOptions) {
@@ -393,10 +421,14 @@ export function effectLedger(options: LedgerOptions) {
     }
   }
 
-  function applied(effect: EffectTry, proof: AppliedProof): EffectTry {
+  function applied(
+    effect: EffectTry,
+    proof: AppliedProof,
+    code?: typeof TRACKER_WRITE_RECEIPT,
+  ): EffectTry {
     return proof.kind === "launch-started"
       ? journal.move(effect, "running", { proof, started: proof })
-      : journal.move(effect, "applied", { proof });
+      : journal.move(effect, "applied", { proof, ...(code && { code }) });
   }
 
   /** A launch by an earlier incarnation whose place has ended. Its worker and
@@ -553,7 +585,11 @@ export function effectLedger(options: LedgerOptions) {
     begun: EffectTry,
     digest: string,
     signal?: AbortSignal,
-  ): Promise<{ expiresAtMs?: number; effect: EffectTry }> {
+  ): Promise<{
+    expiresAtMs?: number;
+    effect: EffectTry;
+    refusal?: HubRefusal;
+  }> {
     let effect = begun;
     try {
       const { request } = begun;
@@ -579,6 +615,7 @@ export function effectLedger(options: LedgerOptions) {
         journalTipSeq: tip.seq,
         journalTipDigest: tip.digest,
         anchorExtension: journal.links(incarnation, lastAnchoredJournalSeq),
+        ...ownerProof(request),
         ...("patchDigest" in target ? { patchDigest: target.patchDigest } : {}),
       });
       const { instanceId, hostId } = options.identity();
@@ -603,6 +640,7 @@ export function effectLedger(options: LedgerOptions) {
       )
         return {
           effect: journal.move(effect, "not-started", { code }),
+          refusal: error,
         };
       if (step === "consuming")
         return { effect: journal.burn(effect, now(), code) };
@@ -677,16 +715,20 @@ export function effectLedger(options: LedgerOptions) {
       leaseId: lease.leaseId,
       grantRevision: lease.grantRevision,
       expectedEvidenceRevision: lease.evidenceRevision,
+      ...ownerProof(lease),
       effectDigest: digest,
     } as Reserve;
     const { incarnation } = options.identity();
-    const { expiresAtMs, effect } = await admit(
+    const { expiresAtMs, effect, refusal } = await admit(
       journal.begin(slot, incarnation, request),
       digest,
       reservationSignal,
     );
     if (expiresAtMs === undefined)
-      return outcome(await close(effect, reservationSignal));
+      return explained(
+        outcome(await close(effect, reservationSignal)),
+        refusal,
+      );
     try {
       if (beforeHandOver) await beforeHandOver();
     } catch (error) {
@@ -710,7 +752,7 @@ export function effectLedger(options: LedgerOptions) {
       const result = await handOver(spent);
       ended =
         "applied" in result
-          ? applied(spent, result.applied)
+          ? applied(spent, result.applied, result.code)
           : journal.move(spent, "refused", { proof: result.refused });
     } catch (error) {
       if (
@@ -782,6 +824,23 @@ export function effectLedger(options: LedgerOptions) {
     /** Every effect this host tried in an attempt, oldest first. */
     history: (workId: string, attempt: number) =>
       journal.tries(workId, attempt),
+
+    /** A released lease or vanished harness alone says nothing about a worker. */
+    launchEnded(workId: string, attempt: number): boolean {
+      const tries = journal.tries(workId, attempt, "launch");
+      return (
+        tries.length > 0 &&
+        tries.every(
+          ({ step, proof }) =>
+            step === "not-started" ||
+            (step === "applied" &&
+              proof?.kind === "launch-exited" &&
+              proof.zeroLiveProcesses) ||
+            (step === "absent" && proof?.kind === "runtime-fence") ||
+            (step === "refused" && proof?.kind === "launch-spawn-failed"),
+        )
+      );
+    },
   };
 }
 

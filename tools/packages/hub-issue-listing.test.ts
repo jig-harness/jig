@@ -30,9 +30,25 @@ async function openListing(
 ) {
   const reads = await openReads(budget);
   const labels: Record<string, readonly string[]> = {};
-  const state = { issues, labels, closed: new Set<string>() };
-  reads.answer("JigOpenIssues", () =>
-    openIssuesAnswer(state.issues, undefined, state.labels),
+  const relationships: Record<string, object> = {};
+  const listedRelationships: Record<string, object> = {};
+  const state = {
+    issues,
+    labels,
+    relationships,
+    listedRelationships,
+    closed: new Set<string>(),
+  };
+  reads.answer("JigOpenIssues", ({ query }) =>
+    openIssuesAnswer(
+      state.issues,
+      undefined,
+      state.labels,
+      undefined,
+      query.includes("parent {") && query.includes("blockedBy(")
+        ? { ...state.relationships, ...state.listedRelationships }
+        : {},
+    ),
   );
   reads.answer("JigIssue", ({ variables }) => {
     const number = String(variables.number);
@@ -41,6 +57,7 @@ async function openListing(
       updatedAt: state.issues[number] ?? LATE,
       state: state.closed.has(number) ? "CLOSED" : "OPEN",
       labels: labelled(state.labels[number] ?? []),
+      ...state.relationships[number],
     });
   });
   const nowMs = () => reads.clock.wallMs();
@@ -96,6 +113,103 @@ test("an issue no delivery named is read once, and again only after a change", a
   }).watermark;
   expect(watermark).toBe(2);
   expect(reads.storage.nextSourceInvalidation(ISSUE_PARTITION)).toBe(undefined);
+});
+
+test("the GitHub poll finds parent and blocker edits at the same update time", async () => {
+  using listing = await openListing({ 12: EARLY, 13: EARLY });
+  const { reads, state, list } = listing;
+  const issue = () => reads.storage.sourceItem(ISSUE_PARTITION, target(12));
+  const blockers = () =>
+    reads.storage
+      .sourceLinks(ISSUE_PARTITION, target(12))
+      .map(({ peer }) => peer.item);
+  const parent = { number: 9, repository: { databaseId: 31 } };
+  const blocker = { number: 14, repository: { databaseId: REPO_ID } };
+  state.relationships[12] = { parent: null, blockedBy: connection([]) };
+  await list();
+
+  state.relationships[12] = { parent, blockedBy: connection([blocker]) };
+  expect((await list()).issues).toEqual([12]);
+  expect(issue()?.parentIssueRef).toMatchObject({
+    namespace: "31",
+    issueId: "9",
+  });
+  expect(blockers()).toEqual([target(14)]);
+  expect((await list()).issues).toEqual([]);
+
+  state.relationships[12] = { parent: null, blockedBy: connection([blocker]) };
+  expect((await list()).issues).toEqual([12]);
+  expect(issue()?.parentIssueRef).toBeUndefined();
+  expect(blockers()).toEqual([target(14)]);
+
+  state.relationships[12] = {
+    parent: null,
+    blockedBy: connection([{ ...blocker, number: 15 }]),
+  };
+  expect((await list()).issues).toEqual([12]);
+  expect(blockers()).toEqual([target(15)]);
+
+  state.relationships[12] = { parent: null, blockedBy: connection([]) };
+  expect((await list()).issues).toEqual([12]);
+  expect(blockers()).toEqual([]);
+});
+
+test("a truncated GitHub blocker set asks for a full read and never clears edges itself", async () => {
+  using listing = await openListing({ 12: EARLY });
+  const { reads, state, list } = listing;
+  const blockers = () =>
+    reads.storage
+      .sourceLinks(ISSUE_PARTITION, target(12))
+      .map(({ peer }) => peer.item);
+  const blocker = { number: 14, repository: { databaseId: REPO_ID } };
+  const nextBlocker = { ...blocker, number: 15 };
+  state.relationships[12] = { blockedBy: connection([blocker]) };
+  await list();
+
+  state.listedRelationships[12] = { blockedBy: connection([], "blockers-2") };
+  reads.answer("JigIssue", () => refused("invalid-reply"));
+  expect((await list()).issues).toEqual([]);
+  await reads.clock.advance(3_600_000);
+  expect((await list()).issues).toEqual([12]);
+  expect(blockers()).toEqual([target(14)]);
+
+  await reads.clock.advance(3_600_000);
+  reads.answer("JigIssue", () =>
+    issueAnswer({ blockedBy: connection([nextBlocker]) }),
+  );
+  expect((await list()).issues).toEqual([12]);
+  expect(blockers()).toEqual([target(15)]);
+  await reads.clock.advance(300_000);
+  expect((await list()).issues).toEqual([]);
+});
+
+test("an unreadable GitHub parent leaves its known value and the other issues visible", async () => {
+  using listing = await openListing({ 12: EARLY, 13: EARLY });
+  const { reads, state, list } = listing;
+  const parentOf = () =>
+    reads.storage.sourceItem(ISSUE_PARTITION, target(12))?.parentId;
+  state.relationships[12] = {
+    parent: { number: 9, repository: { databaseId: REPO_ID } },
+  };
+  await list();
+  expect(parentOf()).toBe("9");
+
+  state.issues[13] = LATE;
+  reads.answer("JigOpenIssues", () => {
+    const reply = openIssuesAnswer(state.issues, undefined, {}, undefined, {
+      12: { parent: null },
+    });
+    if (reply.kind !== "success") return reply;
+    return {
+      ...reply,
+      value: {
+        ...reply.value,
+        errors: [{ path: ["repository", "issues", "nodes", 0, "parent"] }],
+      },
+    };
+  });
+  expect(await list()).toMatchObject({ issues: [13], read: 1 });
+  expect(parentOf()).toBe("9");
 });
 
 test("an issue that is no longer listed is read, if the listing is whole", async () => {

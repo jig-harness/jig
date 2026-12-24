@@ -1,0 +1,91 @@
+---
+// What every agent of a repository shares: each works in its own copy, and
+// all of them stand on the same instructions, checks and knowledge. The wires
+// draw themselves once.
+const AGENTS = ["An agent", "Another agent", "A reviewer"];
+const SHARED = [
+  { name: "Instructions", text: "The rules of this repository, the words your team uses, and the plan written in the issue." },
+  { name: "Checks", text: "Tests and rules that stop a wrong change, whichever agent wrote it." },
+  { name: "Knowledge", text: "The decisions your team made and the reasons, so nobody settles them again." },
+];
+---
+
+<div class="shared" data-play>
+  <ul class="agents">{AGENTS.map((a, i) => <li style={`--at:${i * 0.25}s`}>{a}</li>)}</ul>
+  <svg viewBox="0 0 600 64" preserveAspectRatio="none" aria-hidden="true">
+    <path pathLength="1" d="M100 0V14Q100 32 118 32H282Q300 32 300 50V64" />
+    <path pathLength="1" d="M300 0V64" />
+    <path pathLength="1" d="M500 0V14Q500 32 482 32H318Q300 32 300 50V64" />
+  </svg>
+  <dl>{SHARED.map((s, i) => <div style={`--at:${1.4 + i * 0.35}s`}><dt>{s.name}</dt><dd>{s.text}</dd></div>)}</dl>
+</div>
+
+<style>
+  .agents {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    display: grid;
+    place-items: center;
+    min-height: 52px;
+    padding: 4px 8px;
+    border: 1.5px solid var(--accent);
+    border-radius: 13px;
+    background: color-mix(in srgb, var(--accent) 8%, var(--card));
+    box-shadow: 0 0 20px color-mix(in srgb, var(--accent) 18%, transparent);
+    font-weight: 680;
+    line-height: 1.25;
+    text-align: center;
+    animation: appear 0.5s var(--at) both;
+  }
+  svg {
+    display: block;
+    width: 100%;
+    height: 64px;
+    overflow: visible;
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 2.5;
+    filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 55%, transparent));
+  }
+  path {
+    vector-effect: non-scaling-stroke;
+    animation: draw 0.8s 0.6s both;
+  }
+  dl {
+    margin: 0;
+    border-top: 2.5px solid var(--accent);
+  }
+  dl div {
+    display: grid;
+    grid-template-columns: 9rem 1fr;
+    gap: 4px 20px;
+    align-items: baseline;
+    padding: 17px 0;
+    border-bottom: 1px solid var(--line);
+    animation: appear 0.5s var(--at) both;
+  }
+  dt {
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+  }
+  dd {
+    margin: 0;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  @media (width <= 520px) {
+    li {
+      font-size: 14px;
+    }
+    dl div {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

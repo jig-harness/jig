@@ -20,6 +20,7 @@ import {
   row,
 } from "./inbox-fixture.ts";
 import { writesFixture } from "./personal-fixtures.ts";
+import { withStorage } from "./storage.ts";
 
 useDocument();
 
@@ -302,26 +303,6 @@ test("Work offers no Release where only a label holds, nor where a Hub names no 
     ?.dispatchEvent(new Event("submit", { cancelable: true }));
   expect(older.sent).toEqual([]);
 });
-
-/** Runs `body` with a storage of its own for the request that is kept. */
-async function withStorage(body: () => Promise<void>): Promise<void> {
-  const kept = new Map<string, string>();
-  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: {
-      getItem: (key: string) => kept.get(key) ?? null,
-      setItem: (key: string, value: string) => void kept.set(key, value),
-      removeItem: (key: string) => void kept.delete(key),
-    },
-  });
-  try {
-    await body();
-  } finally {
-    if (original) Object.defineProperty(globalThis, "localStorage", original);
-    else Reflect.deleteProperty(globalThis, "localStorage");
-  }
-}
 
 test("Merge names the card's occurrence in its wish", () =>
   withStorage(async () => {

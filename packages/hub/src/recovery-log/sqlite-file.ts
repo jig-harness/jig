@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
+import { observeLoopPass } from "../adapters/loop-stalls.ts";
 import { openAlone, unreadable } from "../storage/alone.ts";
 import anchorSchema from "./anchor.sql" with { type: "text" };
 import {
@@ -28,6 +29,12 @@ import {
   type RecoveryResult,
 } from "./port.ts";
 import fileSchema from "./sqlite.sql" with { type: "text" };
+import {
+  buildCopyFromSource,
+  type CopySupport,
+  reconcileCopyOnOpen,
+  syncSqliteRecoveryCopyWith,
+} from "./sqlite-copy.ts";
 import {
   faultOf,
   identity,
@@ -188,6 +195,8 @@ interface LastWrite {
   readonly fence: RecoveryFence;
   readonly main: string;
   readonly wal: string;
+  readonly copyMain?: string;
+  readonly copyWal?: string;
 }
 
 export type SqliteLogFile = ReturnType<typeof openLogFile>;
@@ -199,6 +208,9 @@ export interface SqliteLogOptions {
   /** The payload bytes that one recovery may read into memory, 512 MiB unless
    * given. Entries up to the caller's checkpoint do not count. */
   readonly maxTailBytes?: number;
+  /** A synchronous copy on another disk. Every write reaches it before it is
+   * acknowledged. */
+  readonly copyPath?: string;
 }
 
 function connect(path: string) {
@@ -227,21 +239,58 @@ function connect(path: string) {
   }
 }
 
+function copySupport(): CopySupport {
+  return {
+    applicationId: LOG_APPLICATION_ID,
+    formatVersion: LOG_FORMAT_VERSION,
+    walFile,
+    connect,
+    countChanges,
+    settledChanges,
+  };
+}
+
 /** Open a log that provisioning created, and refuse any other file. */
 export function openLogFile(given: string, options: SqliteLogOptions = {}) {
   let path = given;
-  let connection: ReturnType<typeof connect>;
+  let connection: ReturnType<typeof connect> | undefined;
+  let copy:
+    | { path: string; connection: ReturnType<typeof connect> }
+    | undefined;
+  let foldDue = false;
   try {
     path = locate(given);
     connection = connect(path);
+    if (options.copyPath !== undefined) {
+      const copyPath = locate(options.copyPath);
+      if (copyPath === path)
+        throw new RecoveryLogFault("log-replaced", copyPath);
+      const copyConnection = connect(copyPath);
+      copy = { path: copyPath, connection: copyConnection };
+      const reconciled = reconcileCopyOnOpen(
+        connection.db,
+        copyConnection.db,
+        path,
+        copyPath,
+        { countChanges, settledChanges },
+      );
+      if (reconciled.needsFold) foldDue = true;
+    }
   } catch (error) {
+    copy?.connection.close();
+    connection?.close();
     throw faultOf(error, path);
   }
-  const { db, close } = connection;
+  const { close } = connection;
   const opened = identity(path);
+  const copyPath = copy?.path;
+  const copyDb = copy?.connection.db;
+  const copyOpened = copyPath === undefined ? undefined : identity(copyPath);
+  const db =
+    copyDb && copyPath
+      ? mirroredDb(connection.db, copyDb, copyPath)
+      : connection.db;
   let last: LastWrite | undefined;
-  /** The write-ahead log still has to be emptied, perhaps of purged evidence. */
-  let foldDue = false;
   let stopped = false;
 
   function refuse(error: unknown) {
@@ -266,11 +315,25 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     return refusal;
   }
 
+  /** The copy must also be the open file at its path. */
+  function requireCopyInPlace() {
+    if (copyPath === undefined || copyOpened === undefined) return;
+    const found = identity(copyPath);
+    if (found === copyOpened) return;
+    throw new RecoveryLogFault(
+      found === "none" ? "log-missing" : "log-replaced",
+      copyPath,
+    );
+  }
+
   /** The file at the path must still be the open one. Two Hubs could serve
    * otherwise, one on the open file and one on its replacement. */
   function requireInPlace() {
     const found = identity(path);
-    if (found === opened) return;
+    if (found === opened) {
+      requireCopyInPlace();
+      return;
+    }
     throw new RecoveryLogFault(
       found === "none" ? "log-missing" : "log-replaced",
       path,
@@ -289,25 +352,45 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
   function requireNoted() {
     if (!matchesNote(path, settledChanges))
       throw new RecoveryLogFault("log-replaced", path);
+    if (copyPath !== undefined && !matchesNote(copyPath, settledChanges))
+      throw new RecoveryLogFault("log-replaced", copyPath);
   }
 
   /** While a fence is current, only its holder writes. So what else changed a
    * file since the last write replaced it. */
   function requireUntouched(expected: RecoveryFence) {
-    if (!last || !matchesFence(last.fence, expected)) requireNoted();
-    else if (last.main !== stamp(path) || last.wal !== stamp(walFile(path)))
+    if (!last || !matchesFence(last.fence, expected)) {
+      requireNoted();
+      return;
+    }
+    if (last.main !== stamp(path) || last.wal !== stamp(walFile(path)))
       throw new RecoveryLogFault("log-replaced", path);
+    if (
+      copyPath !== undefined &&
+      (last.copyMain !== stamp(copyPath) ||
+        last.copyWal !== stamp(walFile(copyPath)))
+    )
+      throw new RecoveryLogFault("log-replaced", copyPath);
   }
 
+  /** A write waits twice on this thread: for another writer's lock at BEGIN
+   * IMMEDIATE, and for the disk at COMMIT. Each wait has its own name, so a
+   * stall says which of the two it was. A read waits for neither. The copy's
+   * own waits have names of their own inside these (`mirroredDb`). */
   function inTransaction<T>(
     begin: "BEGIN" | "BEGIN IMMEDIATE",
     run: () => RecoveryResult<T>,
   ): RecoveryResult<T> {
     requireInPlace();
-    db.run(begin);
+    const writes = begin === "BEGIN IMMEDIATE";
+    const step = (name: string, statement: string) =>
+      writes
+        ? observeLoopPass(name, () => db.run(statement))
+        : db.run(statement);
+    step("storage.recovery-lock-wait", begin);
     try {
       const result = run();
-      if (result.ok) db.run("COMMIT");
+      if (result.ok) step("storage.recovery-flush", "COMMIT");
       return result;
     } finally {
       if (db.inTransaction) db.run("ROLLBACK");
@@ -317,10 +400,20 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
   /** Move the write-ahead log into the main file and empty it. The write lock
    * is held while the main file changes and is noted, so no process can find
    * one without the other. SQLite starts the write-ahead log again at the next
-   * commit, unless a reader still needs it. */
+   * commit, unless a reader still needs it. Its own lock waits and flushes
+   * keep their names; the rest, the checkpoint above all, is the fold's. */
   function fold(fence: RecoveryFence) {
+    observeLoopPass("storage.recovery-fold", () => foldNow(fence));
+  }
+
+  function foldNow(fence: RecoveryFence) {
     using folder = new Database(path, { readwrite: true, create: false });
     folder.run("PRAGMA synchronous=FULL");
+    using copyFolder =
+      copyPath === undefined
+        ? undefined
+        : new Database(copyPath, { readwrite: true, create: false });
+    copyFolder?.run("PRAGMA synchronous=FULL");
     const folded = inTransaction("BEGIN IMMEDIATE", () => {
       const current = requireCurrent(fence);
       if (!current.ok) return current;
@@ -329,23 +422,41 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       noteChanging(path, settledChanges(path) ?? 0);
       folder.query("PRAGMA wal_checkpoint(PASSIVE)").all();
       noteChanged(path);
+      if (copyFolder && copyPath !== undefined) {
+        try {
+          observeLoopPass("storage.recovery-copy-fold", () => {
+            noteChanging(copyPath, settledChanges(copyPath) ?? 0);
+            copyFolder.query("PRAGMA wal_checkpoint(PASSIVE)").all();
+            noteChanged(copyPath);
+          });
+        } catch (error) {
+          throw faultOf(error, copyPath);
+        }
+      }
       return success(undefined);
     });
     if (!folded.ok) return;
     const before = walSalts(path);
+    const copyBefore = copyPath === undefined ? undefined : walSalts(copyPath);
     const emptied = inTransaction("BEGIN IMMEDIATE", () => {
       const current = requireCurrent(fence);
       if (current.ok) countChange(db);
       return current;
     });
-    if (emptied.ok && walSalts(path) !== before) foldDue = false;
+    const copyEmptied =
+      copyPath === undefined || walSalts(copyPath) !== copyBefore;
+    if (emptied.ok && walSalts(path) !== before && copyEmptied) foldDue = false;
   }
 
   function afterCommit(fence: RecoveryFence) {
     // The first write of a run folds. An older copy of the main file then never
     // equals the one in use, whatever the copy program compares.
     if (!last || !matchesFence(last.fence, fence)) foldDue = true;
-    if (walSize(path) > walLimitBytes) foldDue = true;
+    if (
+      walSize(path) > walLimitBytes ||
+      (copyPath !== undefined && walSize(copyPath) > walLimitBytes)
+    )
+      foldDue = true;
     try {
       if (foldDue) fold(fence);
     } finally {
@@ -354,6 +465,12 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
         fence: { ...fence },
         main: stamp(path),
         wal: stamp(walFile(path)),
+        ...(copyPath === undefined
+          ? {}
+          : {
+              copyMain: stamp(copyPath),
+              copyWal: stamp(walFile(copyPath)),
+            }),
       };
     }
   }
@@ -365,12 +482,14 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
   ): RecoveryResult<T> {
     if (stopped) return failure("unavailable");
     let main = "";
+    let copyMain = "";
     try {
       const result = inTransaction("BEGIN IMMEDIATE", () => {
         const current = requireCurrent(expected);
         if (!current.ok) return current;
         requireUntouched(expected);
         main = stamp(path);
+        copyMain = copyPath === undefined ? "" : stamp(copyPath);
         const changed = run();
         if (changed.ok) countChange(db);
         return changed;
@@ -378,6 +497,9 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       // A copy that arrived during the commit may have destroyed the entry.
       if (result.ok && stamp(path) !== main)
         throw new RecoveryLogFault("log-replaced", path);
+      if (result.ok && copyPath !== undefined && stamp(copyPath) !== copyMain)
+        throw new RecoveryLogFault("log-replaced", copyPath);
+      if (result.ok) requireInPlace();
       return result;
     } catch (error) {
       return stop(error);
@@ -448,10 +570,92 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       } catch (error) {
         refuse(error);
       } finally {
+        copy?.connection.close();
         close();
       }
     },
   };
+}
+
+/** The copy is on another disk, so its waits are named apart from the log's. */
+const copyWaits = new Map([
+  ["BEGIN IMMEDIATE", "storage.recovery-copy-lock-wait"],
+  ["COMMIT", "storage.recovery-copy-flush"],
+]);
+
+/** Runs every write on both files. The copy reaches the disk before the primary
+ * transaction is acknowledged. */
+function mirroredDb(
+  primary: Database,
+  copy: Database,
+  copyPath: string,
+): Database {
+  return new Proxy(primary, {
+    get(target, property, receiver) {
+      if (property === "run") {
+        return (sql: string, ...params: unknown[]) => {
+          const result = target.run(sql, ...(params as never[]));
+          try {
+            const onCopy = () => copy.run(sql, ...(params as never[]));
+            const wait = copyWaits.get(sql);
+            if (wait) observeLoopPass(wait, onCopy);
+            else onCopy();
+          } catch (error) {
+            const begin = /^\s*BEGIN\b/i.test(sql);
+            const commit = /^\s*COMMIT\b/i.test(sql);
+            if (begin) {
+              try {
+                target.run("ROLLBACK");
+              } catch {
+                // The primary transaction is already gone.
+              }
+            } else if (commit) {
+              try {
+                copy.run("ROLLBACK");
+              } catch {
+                // The copy transaction is already gone.
+              }
+            }
+            throw faultOf(error, copyPath);
+          }
+          return result;
+        };
+      }
+      if (property === "inTransaction")
+        return Boolean(target.inTransaction) || Boolean(copy.inTransaction);
+      const value = Reflect.get(target, property, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+/** Bring an existing copy up to the log's state, keeping the copy's path,
+ * identity and note. A copy misses only entries that the log already holds. */
+export function syncSqliteRecoveryCopy(sourceGiven: string, copyGiven: string) {
+  syncSqliteRecoveryCopyWith(sourceGiven, copyGiven, copySupport());
+}
+
+/** Make a new copy of the log at another path. */
+export function createSqliteRecoveryCopy(
+  sourceGiven: string,
+  copyGiven: string,
+) {
+  buildCopyFromSource(sourceGiven, copyGiven, copySupport());
+}
+
+/** Rebuild a lost log from its synchronous copy, advancing its recovery epoch
+ * in the draft before linking the log into place, then bringing the copy to
+ * the new epoch. */
+export function rebuildSqliteRecoveryLogFile(
+  logPath: string,
+  copyPath: string,
+  instanceId: string,
+): RecoveryResult<RecoveryFence> {
+  const support = copySupport();
+  const rebuilt = buildCopyFromSource(copyPath, logPath, support, instanceId);
+  if (!rebuilt.ok) return rebuilt;
+  syncSqliteRecoveryCopyWith(logPath, copyPath, support);
+  return rebuilt;
 }
 
 export function readFence(

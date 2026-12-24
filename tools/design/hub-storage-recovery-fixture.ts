@@ -61,6 +61,7 @@ export async function offerToRunner(
   runner = host,
   lifetimeMs?: number,
   workId = "work-order",
+  details: Pick<storage.WorkOffer, "ownerDuty"> = {},
 ) {
   const accepted = { ok: true, changed: true } as const;
   expect(
@@ -102,6 +103,7 @@ export async function offerToRunner(
       expiresAtMs: lifetimeMs ?? 500,
       targets: [branch, assignment],
       inputs: [input],
+      ...details,
     }),
   ).toEqual(accepted);
   return {

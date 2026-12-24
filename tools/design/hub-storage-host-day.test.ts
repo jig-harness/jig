@@ -1,7 +1,6 @@
 // What a host did in its last day, from reports as a dispatcher sends them: the
 // one that proposes a result says what the run took, and the one that ends the
 // attempt only says how it ended.
-import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL, sql } from "drizzle-orm/sql";
@@ -20,7 +19,7 @@ import {
   startedHub,
   usageOf,
 } from "./hub-measurement-fixture.ts";
-import { accepted } from "./hub-storage-fixture.ts";
+import { accepted, databaseAt, onPostgres } from "./hub-storage-fixture.ts";
 import {
   type Fixture,
   recoveryFixture,
@@ -77,7 +76,7 @@ async function reportSlots({ hub }: MeasuredHub) {
 
 /** The Hub's own record of a launch whose agent started and has exited. */
 function launched(f: Fixture, workId: string, ranMs: number) {
-  using db = new Database(f.config.databasePath, { readwrite: true });
+  using db = databaseAt(f.config.databasePath, { readwrite: true });
   db.run(
     `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
     VALUES ('work',?,?,1,?,'launch','{}','digest',?,'settled',?,?)`,
@@ -157,17 +156,20 @@ test("a host's last day has what its runs took, also when the last report does n
     const read = metrics();
     return read.ok ? read.metrics?.medianAttemptDurationMs : undefined;
   };
-  using db = new Database(f.config.databasePath, { readwrite: true });
+  using db = databaseAt(f.config.databasePath, { readwrite: true });
   // A later launch whose exit nobody proved hides no earlier one.
   db.run(
-    `INSERT INTO effect SELECT p,'launch-later',work_id,attempt_no,?,effect_kind,target_body,digest,
+    `INSERT INTO effect (p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,
+      expires_ms,status,evidence,consumed_ms) SELECT p,'launch-later',work_id,attempt_no,?,effect_kind,target_body,digest,
       expires_ms,status,'{}',consumed_ms+1 FROM effect WHERE reservation=?`,
     ["8".repeat(32), `launch-${BETA.workId}`],
   );
   expect(median()).toBe(2 * MINUTE);
   // Another run of the attempt shares the event of its last report.
   db.run(
-    `INSERT INTO observation SELECT p,source,event_id,revision+1,binding,occurred_ms,observed_ms,coverage,
+    `INSERT INTO observation (p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,work_id,attempt_no,
+      generation,host_id,run_id,parent_id,external_actor_id,principal_id,details,boundary)
+      SELECT p,source,event_id,revision+1,binding,occurred_ms,observed_ms,coverage,
       work_id,attempt_no,generation,host_id,'another-run',parent_id,external_actor_id,principal_id,
       json_object('resultKind','proposal','execution',json_object('durationMs',?)),boundary
       FROM observation WHERE work_id=? AND json_extract(details,'$.resultKind')='terminal'`,
@@ -175,7 +177,9 @@ test("a host's last day has what its runs took, also when the last report does n
   );
   expect(median()).toBe(3 * MINUTE);
 
-  using stored = new Database(f.config.databasePath, {
+  // The rest is about SQLite's own query plan.
+  if (onPostgres) return;
+  using stored = databaseAt(f.config.databasePath, {
     readonly: true,
     safeIntegers: true,
   });

@@ -3,6 +3,7 @@
 // records nothing.
 import { sql } from "drizzle-orm/sql";
 import type { PullReadinessFacts } from "../core/pull-readiness.ts";
+import type { RepairPlace, RoundWait } from "../drives/round.ts";
 import {
   changed,
   first,
@@ -15,6 +16,7 @@ import {
 } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { roundState } from "./drive-rounds.ts";
+import type { RepairServing } from "./host-load.ts";
 import { holdsWork } from "./lapse.ts";
 import { opensPull } from "./publication.ts";
 import { readinessFacts } from "./pull-readiness.ts";
@@ -33,10 +35,11 @@ import { quarantined, repoPartition } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceId } from "./source-bindings.ts";
 import { pullItem } from "./source-facts.ts";
+import { observedPlaceWait, recordPlaceWait } from "./round-waits.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { itemLinks } from "./source-links.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
-import { targetKey } from "./work.ts";
+import { targetKey } from "./exclusive-target.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
 export interface TakeoverTerms {
@@ -299,9 +302,105 @@ function unwanted(
   const branch = headBranch?.name ?? "";
   const assumed = { repo, branch, baseBranch, issue, actor: "" };
   if (blockingControls(tx, issue, issue, nowMs).length) return "held";
-  return roundState(tx, workId, nowMs, assumed)?.decision.kind === "round"
+  return roundState(tx, workId, nowMs, { assumed })?.decision.kind === "round"
     ? undefined
     : "no-work";
+}
+
+interface PlaceHolder {
+  readonly workId: string;
+  readonly place: RepairPlace;
+}
+
+/** An open attempt counts even when the pull no longer targets its base. */
+function runningPlace(db: Queries, workId: string): RepairPlace | undefined {
+  return first(
+    db,
+    sql`SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId} AND terminal IS NULL`,
+  )
+    ? "attempt"
+    : undefined;
+}
+
+function repairPlaces(
+  db: Queries,
+  forgeId: string,
+  repositoryId: string,
+  nowMs: number,
+  served: RepairServing,
+  observe?: (
+    workId: string,
+    ref: SourceItemRef,
+    reason: RoundWait | null,
+  ) => void,
+): readonly PlaceHolder[] {
+  const partition = repoPartition(forgeId, repositoryId);
+  return db
+    .all<{ number: string }>(takenNumbers(partition))
+    .flatMap(({ number }) => {
+      const workId = `pull:${forgeId}:${repositoryId}:${number}`;
+      const running = runningPlace(db, workId);
+      const state = running
+        ? undefined
+        : roundState(db, workId, nowMs, { served });
+      observe?.(
+        workId,
+        { partition, item: pullItem(Number(number)) },
+        state?.waitToRecord ?? null,
+      );
+      const place = running ?? state?.place;
+      return place ? [{ workId, place }] : [];
+    });
+}
+
+function repairPlaceReads(
+  mutate: RecoveryMutation,
+  read: Queries,
+  now: () => number,
+  held: HeldSources,
+  served: RepairServing,
+) {
+  const holdingPlaces = (forgeId: string, repositoryId: string) =>
+    readQuery(() => repairPlaces(read, forgeId, repositoryId, now(), served));
+  return {
+    pullsHoldingPlaces: holdingPlaces,
+    pullsInRepair: (forgeId: string, repositoryId: string) =>
+      holdingPlaces(forgeId, repositoryId).length,
+
+    /** Adoption observes the actual decision, recording only wait transitions.
+     * Work reads the same persisted start without scanning forge reads. */
+    async observeRepairPlaces(forgeId: string, repositoryId: string) {
+      const transitions: { workId: string; ref: SourceItemRef }[] = [];
+      const holders = readQuery(() =>
+        repairPlaces(
+          read,
+          forgeId,
+          repositoryId,
+          now(),
+          served,
+          (workId, ref, reason) => {
+            if ((observedPlaceWait(read, ref)?.body.reason ?? null) !== reason)
+              transitions.push({ workId, ref });
+          },
+        ),
+      );
+      if (!transitions.length || held(read, [sourceId(forgeId, repositoryId)]))
+        return holders;
+      const partition = repoPartition(forgeId, repositoryId);
+      await mutate(partition, ["directory", "work"], (tx) => {
+        if (held(tx, [sourceId(forgeId, repositoryId)])) return unchanged;
+        const nowMs = safeInteger(now(), "Hub clock");
+        let wrote = false;
+        for (const { workId, ref } of transitions) {
+          const state = roundState(tx, workId, nowMs);
+          if (recordPlaceWait(tx, ref, state?.waitToRecord ?? null, nowMs))
+            wrote = true;
+        }
+        return wrote ? changed : unchanged;
+      });
+      return holdingPlaces(forgeId, repositoryId);
+    },
+  };
 }
 
 export function takeOverOperations(
@@ -309,6 +408,7 @@ export function takeOverOperations(
   read: Queries,
   now: () => number,
   held: HeldSources,
+  served: RepairServing,
 ) {
   return {
     /** The open pull requests of these authors that would get a round, if the
@@ -349,28 +449,7 @@ export function takeOverOperations(
       });
     },
 
-    /** How many pull requests of a repository that were taken over may still get
-     * work by themselves. A round that waits for a person counts too, since it
-     * keeps its slot. */
-    pullsInRepair(forgeId: string, repositoryId: string): number {
-      return readQuery(() => {
-        const nowMs = now();
-        const partition = repoPartition(forgeId, repositoryId);
-        return read
-          .all<{ number: string }>(takenNumbers(partition))
-          .filter(({ number }) => {
-            const workId = `pull:${forgeId}:${repositoryId}:${number}`;
-            // An attempt also counts while nothing can be said of rounds.
-            return (
-              !!first(
-                read,
-                sql`SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId}
-                  AND terminal IS NULL`,
-              ) || roundState(read, workId, nowMs)?.inRepair
-            );
-          }).length;
-      });
-    },
+    ...repairPlaceReads(mutate, read, now, held, served),
 
     /** Hand a pull request over, as it was read right before. Another issue
      * than the recorded one corrects that. The same call again changes nothing. */

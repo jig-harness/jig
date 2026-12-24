@@ -22,20 +22,14 @@ wins.
 This is the design of the routing work whose open steps are the backlog
 issues [#1319](https://github.com/jig-harness/jig/issues/1319), [#1320](https://github.com/jig-harness/jig/issues/1320) and [#1321](https://github.com/jig-harness/jig/issues/1321), a change to `do-item` and
 `work-batch`, with one line added to the
-workspace launcher's first prompt. The launcher left with the `hub-1.0`
-cutover and lives on `main`, so every requirement below that names the
-launcher (the `route: yours` and `route: settings` sources, the first-prompt
-line in the build order and the launcher items under left out) holds on
-`main` only; this line has no producer of that line, and its `do-item`
-derives the route from the rules alone. The
-derivation and the complexity tiers ([build order](#build-order) steps 1
+workspace launcher's first prompt. The launcher and the `route: rules`
+prompt below describe the earlier local dispatch path. Hosted pickup admission
+instead asks the harness for the complexity tier from the offered base checkout.
+The derivation and the complexity tiers ([build order](#build-order) steps 1
 and 2) are built, of step 4 the known-families list, `routing.family_tiers`
 and the loader's checks, and of step 5 the forwarding in dispatched passes
 behind a declared `routing` section. Step 7 has the
 [model profiles](#model-profiles) catalog, its loader and `jig models`.
-References below to `jig dispatch`, its pickup admission, and `route: rules`
-describe the frozen `main` release. This branch has no dispatcher producer
-for them.
 It builds on the agent selection that exists
 (`packages/harness/src/skills/do-item/determine_agent.ts`) and on the
 [work type](../GLOSSARY.md) derivation of item 27
@@ -188,9 +182,10 @@ implementer ran ([the record](#where-it-is-read)):
    nothing here; a second way to pick the agent would disagree with the
    first ([work-types.md § Left out](work-types.md#left-out)).
 2. **The base**: the tier from the [complexity table](#complexity-tiers),
-   replaced by an explicit `routing.types.<type>.tier` when present,
-   with complex flags still forcing complex,
-   and the effort from the work type's row of `routing.types` (defaults
+   replaced by an explicit `routing.types.<type>.tier` when present. A
+   matching `routing.pickup_tiers_by_size` entry sets the pickup tier for
+   a known type that has no explicit tier. Complex flags still force complex. The effort comes from
+   the work type's row of `routing.types` (defaults
    below). `unknown` takes the strictest row: the complex tier and the
    highest effort any row names. An unattended run
    stops on an `unknown` item anyway ([work-types.md](work-types.md#the-depth-table)),
@@ -416,7 +411,7 @@ is policy, not an override, and the reasons name the rule that fired.
   effort across its items, each item's reasons kept. An epic whose issue
   routes to more than two agents keeps its integrator on the session's
   model, and each delegate gets the route.
-- **The dispatcher's pickup admission** (`accounts[].tiers` in the machine
+- **The earlier local dispatcher's pickup admission** (`accounts[].tiers` in the machine
   file `dispatch.yaml` and host-local `dispatch.local.yaml`) narrows which
   complexity tiers (`simple`, `standard`, `complex`) an account may absorb
   during `pickup`. Before reserving a slot, admission derives the
@@ -528,12 +523,34 @@ from different suppliers.
   installation, since they describe its repositories and prompts. They are
   shown above the vendor's claims, with the number of runs, and are marked
   preliminary below 30 runs.
-- **Nothing is fetched.** The catalog changes in a pull request, where
-  somebody reads the sources.
+- **A person updates the catalog in a pull request** after reading the
+  sources. Publisher observations live in separate upkeep records.
 
 `jig models` prints the merged profiles and `jig models <model>` one of
 them, with each value's layer, source and age. It also says where a family
 in the list names another model than the profile does.
+
+Run `jig model-check` for the daily publisher check. It compares exact
+model and supplier IDs from the shipped profiles, family list and installed
+profiles. Pass `--runner-settings /absolute/path/to/host.json` to include the
+dispatcher's configured runner models. The check reports listing changes and
+warns once when a published retirement date is within 30 UTC calendar days.
+It records the source's date again when an unchanged page is revalidated.
+A source outage leaves its last reading marked stale. Missing lifecycle
+coverage and disappearance from a list are recorded without a retirement
+date. An API notice applies to the service it names.
+
+`jig model-check install-timer` previews a daily run at 04:00 local time.
+Pass the same runner settings option when scheduling the check. Apply the
+preview with `--yes` and remove the job with
+`jig model-check uninstall-timer --yes`. The manual and scheduled checks
+keep their latest publisher evidence and result in
+`~/.jig/harness/model-upkeep/observations.json` and `result.json`.
+The saved result holds the newly issued warnings and those already on
+record, even when scheduler output is unavailable. Repeating the command
+shows the saved warning while reporting zero new warnings. Systemd,
+launchd and cron handle command output through their usual logging or
+mail configuration.
 
 **Who reads it**, in the order of value:
 
@@ -592,6 +609,7 @@ person, not by themselves.
 | `routing` | mapping; `{}` accepts every default | absent: routes derived and recorded, none applied | `determine_route.ts`, do-item, work-batch |
 | `routing.complex_flags` | list of labels | `[has-migration, api-change, dpa-relevant]`: an item carrying one is complex at any size | `determine_route.ts` |
 | `routing.types.<type>.effort` | `low`, `medium`, `high`, `max` | the table above | `determine_route.ts` |
+| `routing.pickup_tiers_by_size` | optional map from size steps to complexity tiers | absent: derive from type and size | `determine_route.ts`, hosted pickups |
 | `routing.types.<type>.tier` | optional complexity tier; legacy `execution` and `strategic` mean `standard` and `complex` | absent: derive from type and size | `determine_route.ts` |
 | `routing.raise.flags` | list of labels, or `catalog` | `catalog`: every flag the catalog's areas declare | `determine_route.ts` |
 | `routing.raise.sizes` | list of labels | the known sizes (`work_batch.sizes`, else the batchable sizes, always with `review.taxonomy.sizes`) outside `batch_sizes`; `[large]` where that leaves none | `determine_route.ts` |

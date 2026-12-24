@@ -22,6 +22,11 @@ import {
 } from "@jig/protocol/health-stall";
 import { HEALTH_TOTALS_ROUTE } from "@jig/protocol/health-totals";
 import { HEALTH_USE_ROUTE } from "@jig/protocol/health-use";
+import {
+  INBOX_POST_PATH,
+  INBOX_ROUTES,
+  MAX_INBOX_POST_BYTES,
+} from "@jig/protocol/inbox-post";
 import { PRIORITIES_STATUS_ROUTE } from "@jig/protocol/priorities-status";
 import { WORK_DIFF_ROUTE } from "@jig/protocol/work-diff";
 import { WORK_ROUNDS_ROUTE } from "@jig/protocol/work-rounds";
@@ -30,6 +35,7 @@ import { PUSH_ROUTES } from "@jig/protocol/web-push";
 import { RequestRefusal } from "./refusal.ts";
 import { digestHex, isNonNegativeInteger } from "./startup.ts";
 import type { HubListener, HubPrincipal, WebhookSource } from "./types.ts";
+import { WEBHOOK_SOURCES } from "./webhook-events.ts";
 import { object } from "./wire.ts";
 
 type Audience = "host" | "integration" | "browser" | "cli" | "mcp";
@@ -139,6 +145,15 @@ function mountRollout(table: ListenerRoutes): void {
     });
 }
 
+/** The only viewer routes served without a session. */
+const SIGN_IN_ROUTES = new Map([
+  ["/auth/login", "auth.login.start"],
+  ["/auth/callback", "auth.login.callback"],
+]);
+
+export const isSignInRoute = (listener: HubListener, path: string): boolean =>
+  listener === "auth" && SIGN_IN_ROUTES.has(path);
+
 function routeTables(): Record<HubListener, ListenerRoutes> {
   const tables: Record<HubListener, ListenerRoutes> = {
     host: new Map(),
@@ -190,12 +205,13 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
       name: "priorities-status",
       routes: { [PRIORITIES_STATUS_ROUTE.name]: PRIORITIES_STATUS_ROUTE },
     });
+    mountBinding(tables, audience, { name: "inbox", routes: INBOX_ROUTES });
   }
   mountBinding(tables, "browser", {
     name: "push",
     routes: PUSH_ROUTES,
   });
-  for (const source of ["github", "linear"] as const) {
+  for (const source of WEBHOOK_SOURCES) {
     addRoute(tables.webhooks, `/webhooks/${source}`, "POST", {
       audience: "native",
       name: source,
@@ -210,10 +226,22 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
   addRoute(tables.auth, "/auth/me", "GET", session);
   addRoute(tables.auth, "/auth/logout", "POST", session);
   addRoute(tables.auth, "/auth/logout-all", "POST", session);
+  for (const [path, name] of SIGN_IN_ROUTES)
+    addRoute(tables.auth, path, "GET", { audience: "native", name });
   return tables;
 }
 
 const TABLES = routeTables();
+
+/** Every route of a listener, for a check that has to reach them all. */
+export const mountedRoutes = (
+  listener: HubListener,
+): { path: string; method: string; route: ListenerRoute }[] =>
+  [...TABLES[listener]].flatMap(([path, methods]) =>
+    [...methods].flatMap(([method, routes]) =>
+      routes.map((route) => ({ path, method, route })),
+    ),
+  );
 
 export function routesAt(
   listener: HubListener,
@@ -260,6 +288,8 @@ export function browserWrite(
 export function bodyLimit(listener: HubListener, path: string): number {
   if (listener === "webhooks") return 25 * 1024 * 1024;
   switch (path) {
+    case INBOX_POST_PATH:
+      return MAX_INBOX_POST_BYTES;
     case "/feed/merge/wish":
     case "/feed/work/publication/decide":
     case "/feed/work/answer":

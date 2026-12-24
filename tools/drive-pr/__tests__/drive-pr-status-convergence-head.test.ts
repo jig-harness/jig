@@ -3,7 +3,7 @@
  * Shared fixtures and probes live in drive-pr-harness.ts.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 
 import { writeFileSync } from "node:fs";
 
@@ -31,6 +31,14 @@ import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 import { writeState } from "./state-rows.ts";
 
 useDrivePrSuite();
+
+// These cases spawn drive-status through real subprocesses and stub forges.
+// Measured on an idle machine, the slowest case takes about 0.5 s; a shared
+// runner starved of CPU has taken process-heavy cases past 10 s and near the
+// suite's 30s per-test default. This is the end-to-end budget the suite's
+// other driver cases declare.
+setDefaultTimeout(120_000);
+
 describe("drive-status.ts refuses to converge — the measured false-convergence modes", () => {
   it("mode 12b: EVERY terminal return re-checks the head, not just CONVERGED", async () => {
     // The first version of this guard covered CONVERGED alone. HITL_PARKED is
