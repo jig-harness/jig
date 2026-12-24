@@ -128,6 +128,33 @@ test("a recovery append attributes synchronous work and leaves asynchronous wait
 
 const isLogFile = (db: Database) => db.filename.endsWith("anchor.sqlite");
 
+/** Call `charge` for every statement of any connection, before it runs. */
+function chargeStatements(
+  charge: (db: Database, statement: string) => void,
+): Disposable {
+  const { run, query } = Database.prototype;
+  const spies = new DisposableStack();
+  spies.use(
+    spyOn(Database.prototype, "run").mockImplementation(function (
+      this: Database,
+      ...args: Parameters<Database["run"]>
+    ) {
+      charge(this, args[0]);
+      return run.apply(this, args);
+    } as Database["run"]),
+  );
+  spies.use(
+    spyOn(Database.prototype, "query").mockImplementation(function (
+      this: Database,
+      statement: string,
+    ) {
+      charge(this, statement);
+      return query.call(this, statement);
+    } as Database["query"]),
+  );
+  return spies;
+}
+
 /** Append one decision to the real SQLite recovery log. `delay` returns the
  * milliseconds that one statement of the log's file takes. */
 async function timedAppend(
@@ -145,26 +172,11 @@ async function timedAppend(
   let time = 0;
   let armed = false;
   const statements: string[] = [];
-  const run = Database.prototype.run;
-  const query = Database.prototype.query;
-  const charge = (db: Database, statement: string) => {
+  using _charged = chargeStatements((db, statement) => {
     if (!armed || !isLogFile(db)) return;
     statements.push(statement);
     time += delay(statement);
-  };
-  using _runs = spyOn(Database.prototype, "run").mockImplementation(function (
-    this: Database,
-    ...args: Parameters<Database["run"]>
-  ) {
-    charge(this, args[0]);
-    return run.apply(this, args);
-  } as Database["run"]);
-  using _queries = spyOn(Database.prototype, "query").mockImplementation(
-    function (this: Database, statement: string) {
-      charge(this, statement);
-      return query.call(this, statement);
-    } as Database["query"],
-  );
+  });
   const samples: LoopStall[] = [];
   let worst: LoopStall | null = null;
   {
@@ -320,27 +332,12 @@ async function timedMirroredAppend(
       head = first.value;
     }
     let time = 0;
-    const charge = (db: Database, statement: string) => {
+    using _charged = chargeStatements((db, statement) => {
       time += delay(
         db.filename.endsWith("copy.sqlite") ? "copy" : "log",
         statement,
       );
-    };
-    const run = Database.prototype.run;
-    const query = Database.prototype.query;
-    using _runs = spyOn(Database.prototype, "run").mockImplementation(function (
-      this: Database,
-      ...args: Parameters<Database["run"]>
-    ) {
-      charge(this, args[0]);
-      return run.apply(this, args);
-    } as Database["run"]);
-    using _queries = spyOn(Database.prototype, "query").mockImplementation(
-      function (this: Database, statement: string) {
-        charge(this, statement);
-        return query.call(this, statement);
-      } as Database["query"],
-    );
+    });
     const samples: LoopStall[] = [];
     let worst: LoopStall | null = null;
     {
