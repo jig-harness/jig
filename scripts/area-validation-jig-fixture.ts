@@ -1,14 +1,16 @@
 // Shared fixtures for the cases on Jig's own catalog and files, split over
 // several test files so each stays well inside the single-file time cap.
 import { posix, resolve } from "node:path";
+import { parseSync, type Statement } from "oxc-parser";
 import { repoFiles } from "../lib/files.ts";
-import { fullMatrix } from "./area-validation.ts";
+import { fullMatrix, TEST_PATH } from "./area-validation.ts";
 import { planChange, validDocument } from "./change-areas.ts";
 import {
   fileReader,
   type ReadFile,
   runnableTests,
   TEST_FILE,
+  testConfig,
 } from "./test-reach.ts";
 
 export const root = resolve(import.meta.dir, "..");
@@ -38,17 +40,62 @@ export const pkgFile = (name: string, rel: string) =>
 
 const inPackages = (file: string) => file.startsWith("packages/");
 
+/** Whether every one of a declaration's specifiers, at least one, is a type. */
+const allTypes = (kinds: (string | null | undefined)[]) =>
+  kinds.length > 0 && kinds.every((kind) => kind === "type");
+
+/** Whether `statement` imports or re-exports types alone, so it loads nothing. */
+function isTypeOnly(statement: Statement): boolean {
+  switch (statement.type) {
+    case "ImportDeclaration":
+      return (
+        statement.importKind === "type" ||
+        allTypes(
+          statement.specifiers.map((named) =>
+            named.type === "ImportSpecifier" ? named.importKind : "value",
+          ),
+        )
+      );
+    case "TSImportEqualsDeclaration":
+      return statement.importKind === "type";
+    case "ExportAllDeclaration":
+      return statement.exportKind === "type";
+    case "ExportNamedDeclaration": {
+      const { declaration, source, specifiers } = statement;
+      if (declaration?.type === "TSTypeAliasDeclaration")
+        return declaration.typeAnnotation.type === "TSImportType";
+      if (declaration?.type === "TSImportEqualsDeclaration")
+        return declaration.importKind === "type";
+      return (
+        source !== null &&
+        (statement.exportKind === "type" ||
+          allTypes(specifiers.map((named) => named.exportKind)))
+      );
+    }
+    default:
+      return false;
+  }
+}
+
 /**
- * Type-only imports and re-exports, including an inline `{ type T }` list:
- * they load nothing at run time, so the paths they spell name nothing here.
+ * `text` without its type-only declarations. It asks a parser other than the
+ * one the production walk asks, so a mistake there does not repeat here. Code
+ * inside a string is not parsed, so the paths it spells all count.
  */
-const TYPE_ONLY =
-  /\b(?:import|export)\s+(?:type\b[^;"'`]*?|\{\s*(?:type\s+[\w$]+(?:\s+as\s+[\w$]+)?\s*(?:,\s*)?)+\}\s*)from\s*["'`][^"'`]*["'`]/g;
+function withoutTypes(file: string, text: string): string {
+  const { program } = parseSync(file, text);
+  return program.body
+    .filter(isTypeOnly)
+    .reduceRight(
+      (kept, { start, end }) => kept.slice(0, start) + kept.slice(end),
+      text,
+    );
+}
 
 /** The paths and names `text` spells, without leading `./`, `../` or `/`. */
 const spelledIn = (text: string) =>
   new Set(
-    (text.replace(TYPE_ONLY, "").match(/[\w./-]+/g) ?? []).map((path) =>
+    (text.match(/[\w./-]+/g) ?? []).map((path) =>
       path.replace(/^(?:\.{0,2}\/)+|[./]+$/g, ""),
     ),
   );
@@ -127,7 +174,7 @@ function resolveImported(
   known: ReadonlySet<string>,
 ): string | undefined {
   const target = posix.normalize(
-    posix.join(posix.dirname(from), specifier.replace(/[?#].*$/, "")),
+    posix.join(posix.dirname(from), specifier.replace(/[?#].*$/s, "")),
   );
   const candidates = [target, ...IMPLIED.map((suffix) => `${target}${suffix}`)];
   const compiled = target.replace(/\.[cm]?jsx?$/, "");
@@ -157,7 +204,7 @@ function namedFiles(
 ): string[] {
   if (!TEST_FILE.test(file) && !/\/(?:__tests__|test-helpers)\//.test(file))
     return [];
-  const spelled = spelledIn(text);
+  const spelled = spelledIn(withoutTypes(file, text));
   return [...spelled].flatMap((path) =>
     (byName.get(posix.basename(path)) ?? []).filter(
       (named) => !TEST_FILE.test(named) && names(file, spelled, named),
@@ -166,10 +213,12 @@ function namedFiles(
 }
 
 /**
- * What is wrong with the explicit test file paths on a leg for a change to
- * `file`: each must be run by the root suite and must lead to `file`. A path
- * the root suite ignores (such as a package replay) is wrong even when it
- * imports the change.
+ * What is wrong with the paths on a leg for a change to `file`: the gate
+ * runner must accept each as written, and each test file among them must be run
+ * by the root suite and must lead to `file`. A path the root suite ignores
+ * (such as a package replay) is wrong even when it imports the change. When the
+ * run configuration cannot be read, what the suite runs is unknown, which is
+ * itself a problem.
  */
 export function legPathProblems(
   file: string,
@@ -177,11 +226,15 @@ export function legPathProblems(
   files: string[] = tracked,
   read: ReadFile = cachedReader,
 ): string[] {
+  if (testConfig(new Set(files), read) === undefined)
+    return ["what the root suite runs is unknown: bunfig.toml is unreadable"];
   const runnable = new Set(runnableTests(files, read));
   return paths
-    .filter((path) => !path.endsWith("/"))
-    .map((path) => path.slice(2))
-    .flatMap((path) => {
+    .filter((token) => !token.endsWith("/") || !TEST_PATH.test(token))
+    .flatMap((token) => {
+      if (!TEST_PATH.test(token))
+        return [`${token} is not a path the gate runner accepts`];
+      const path = token.slice("./".length);
       if (!runnable.has(path)) return [`${path} is not run by the root suite`];
       if (!leadsTo(path, file, files, read))
         return [`${path} does not lead to ${file}`];

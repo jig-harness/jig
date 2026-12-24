@@ -13,6 +13,7 @@ import {
   tracked,
 } from "./area-validation-jig-fixture.ts";
 import { planChange } from "./change-areas.ts";
+import { testReach } from "./test-reach.ts";
 
 test("on Jig's catalog a documentation-only change runs no test leg", () => {
   expect(
@@ -90,14 +91,71 @@ test("an explicit leg path the root suite does not run fails before the reach ch
   const files = ["bunfig.toml", file, replay];
   const source = (path: string) =>
     path === replay ? 'import "../src/handlers/route-work-order.ts";' : "";
-  const excluded = (path: string) =>
-    path === "bunfig.toml"
-      ? 'test = { pathIgnorePatterns = ["**/replay/**"] }'
-      : source(path);
+  // Reading the replay would mean its reach was checked first.
+  const excluded = (path: string) => {
+    if (path === "bunfig.toml")
+      return 'test = { pathIgnorePatterns = ["**/replay/**"] }';
+    throw new Error(`read ${path}`);
+  };
   expect(legPathProblems(file, [`./${replay}`], files, excluded)).toEqual([
     `${replay} is not run by the root suite`,
   ]);
   expect(legPathProblems(file, [`./${replay}`], files, source)).toEqual([]);
+});
+
+test("a runnable leg path that does not lead to the change is a problem", () => {
+  const files = ["outside/target.ts", "outside/unrelated.test.ts"];
+  expect(
+    legPathProblems(
+      "outside/target.ts",
+      ["./outside/unrelated.test.ts"],
+      files,
+      () => "",
+    ),
+  ).toEqual(["outside/unrelated.test.ts does not lead to outside/target.ts"]);
+});
+
+test("a leg path the gate runner refuses is a problem even when the file it nearly spells is right", () => {
+  const files = ["outside/target.ts", "outside/reach.test.ts"];
+  const read = (path: string) =>
+    path === "outside/reach.test.ts" ? 'import "./target.ts";' : "";
+  const problems = (path: string) =>
+    legPathProblems("outside/target.ts", [path], files, read);
+  expect(problems("./outside/reach.test.ts")).toEqual([]);
+  expect(problems("./outside/")).toEqual([]);
+  for (const bad of [
+    "xxoutside/reach.test.ts",
+    "outside/reach.test.ts",
+    "//outside/reach.test.ts",
+    "outside/",
+  ])
+    expect(problems(bad)).toEqual([
+      `${bad} is not a path the gate runner accepts`,
+    ]);
+});
+
+test("run configuration that cannot be read is a problem, not an empty exclusion list", () => {
+  const files = ["bunfig.toml", "outside/target.ts", "outside/reach.test.ts"];
+  const problems = (config: () => string) =>
+    legPathProblems(
+      "outside/target.ts",
+      ["./outside/reach.test.ts"],
+      files,
+      (path) => {
+        if (path === "bunfig.toml") return config();
+        return path === "outside/reach.test.ts" ? 'import "./target.ts";' : "";
+      },
+    );
+  const unknown = [
+    "what the root suite runs is unknown: bunfig.toml is unreadable",
+  ];
+  expect(problems(() => "not = [toml")).toEqual(unknown);
+  expect(
+    problems(() => {
+      throw new Error("cannot read");
+    }),
+  ).toEqual(unknown);
+  expect(problems(() => "[test]\n")).toEqual([]);
 });
 
 test("a package change reaches indirect imports and split paths outside its package", () => {
@@ -132,7 +190,7 @@ test("a package change reaches indirect imports and split paths outside its pack
   ).toEqual([indirect, split]);
 });
 
-test("the leadsTo verifier resolves the supported relative import forms", () => {
+test("the leadsTo verifier and the walk resolve the supported relative import forms", () => {
   const testFile = "outside/import-form.test.ts";
   const cases: {
     name: string;
@@ -164,6 +222,11 @@ test("the leadsTo verifier resolves the supported relative import forms", () => 
       target: "outside/target.ts",
       specifier: "./target.ts#fragment",
     },
+    {
+      name: "a suffix with a line break",
+      target: "outside/target.ts",
+      specifier: "./target.ts?one\\ntwo",
+    },
   ];
   for (const { name, target, specifier } of cases) {
     const files: Record<string, string> = {
@@ -171,44 +234,114 @@ test("the leadsTo verifier resolves the supported relative import forms", () => 
       "outside/helper.ts": `import "${specifier}";`,
       [target]: "",
     };
-    expect(
-      leadsTo(
-        testFile,
-        target,
-        Object.keys(files),
-        (path) => files[path] ?? "",
-      ),
-      name,
-    ).toBe(true);
+    const read = (path: string) => files[path] ?? "";
+    expect(leadsTo(testFile, target, Object.keys(files), read), name).toBe(
+      true,
+    );
+    expect(testReach([target], Object.keys(files), read).tests, name).toEqual([
+      testFile,
+    ]);
   }
 });
 
-test("the leadsTo verifier ignores inline type-only imports and re-exports", () => {
+test("a relative import leads to the first file it can mean, and to none when no file matches", () => {
+  const testFile = "outside/import-form.test.ts";
+  const reachOf = (specifier: string, targets: string[]) => {
+    const files: Record<string, string> = {
+      [testFile]: 'import "./helper.ts";',
+      "outside/helper.ts": `import "${specifier}";`,
+      ...Object.fromEntries(targets.map((target) => [target, ""])),
+    };
+    const read = (path: string) => files[path] ?? "";
+    const known = Object.keys(files);
+    const reached = targets.filter((target) =>
+      leadsTo(testFile, target, known, read),
+    );
+    // The walk picks the same winner.
+    expect(
+      targets.filter((target) =>
+        testReach([target], known, read).tests.includes(testFile),
+      ),
+      specifier,
+    ).toEqual(reached);
+    return reached;
+  };
+  // The loser comes first, so the order of the files does not decide.
+  expect(
+    reachOf("./target", ["outside/target.tsx", "outside/target.ts"]),
+  ).toEqual(["outside/target.ts"]);
+  expect(
+    reachOf("./target", ["outside/target/index.ts", "outside/target.json"]),
+  ).toEqual(["outside/target.json"]);
+  expect(
+    reachOf("./target.js", ["outside/target.ts", "outside/target.js"]),
+  ).toEqual(["outside/target.js"]);
+  expect(
+    reachOf("./missing", ["outside/target.ts", "outside/missing.css"]),
+  ).toEqual([]);
+});
+
+/** Declarations beside `outside/target.ts` that load nothing. */
+const TYPE_ONLY_FORMS = [
+  `import { type T } from "./target.ts";`,
+  `import { type T as U } from "./target.ts";`,
+  `export { type T } from "./target.ts";`,
+  `export { type T, type U as V } from "./target.ts";`,
+  `import type { T } from "./target.ts";`,
+  `import type T from "./target.ts";`,
+  `import type * as all from "./target.ts";`,
+  `export type { T } from "./target.ts";`,
+  `export type * from "./target.ts";`,
+  `import{type T}from"./target.ts"`,
+  `import { type /* why; "so" */ T } from "./target.ts";`,
+  `import { // the user's\n  type T,\n} from "./target.ts";`,
+  `import /* why */ type { T } from "./target.ts";`,
+  `export { type Röle } from "./target.ts";`,
+  `// import type names\nimport type { T } from "./target.ts";`,
+  `import type T = require("./target.ts");`,
+  `export import type T = require("./target.ts");`,
+  `export type T = import("./target.ts").T;`,
+];
+
+/**
+ * Declarations that load a module and name `outside/target.ts`. All but the
+ * first are found by the path they spell alone: the specifier is not relative,
+ * or the declaration is code in a string.
+ */
+const VALUE_FORMS = [
+  `import { type T, value } from "./target.ts";`,
+  `import { type T, value } from "outside/target.ts";`,
+  `export { type T, value } from "outside/target.ts";`,
+  `import type from "outside/target.ts";`,
+  `import type, { type T } from "outside/target.ts";`,
+  `import { type } from "outside/target.ts";`,
+  `import { type as kind } from "outside/target.ts";`,
+  'const code = `import type from "./target.ts"`;',
+  `export type T = 1\nrun("outside/target.ts")`,
+];
+
+test("the leadsTo verifier and the walk ignore type-only declarations and keep every value one", () => {
   const file = "outside/target.ts";
   const testFile = "outside/type-only.test.ts";
-  const typeOnly = [
-    `import { type T } from "./target.ts";`,
-    `import { type T as U } from "./target.ts";`,
-    `export { type T } from "./target.ts";`,
-    `export { type T, type U as V } from "./target.ts";`,
-    `import type { T } from "./target.ts";`,
-    `export type { T } from "./target.ts";`,
-  ];
-  for (const statement of typeOnly) {
+  const reached = (statement: string) => {
     const files: Record<string, string> = { [file]: "", [testFile]: statement };
-    expect(
-      leadsTo(testFile, file, Object.keys(files), (path) => files[path] ?? ""),
-      statement,
-    ).toBe(false);
-  }
-  // A value beside a type specifier still names the module.
-  const mixed: Record<string, string> = {
-    [file]: "",
-    [testFile]: `import { type T, value } from "./target.ts";`,
+    const read = (path: string) => files[path] ?? "";
+    const known = Object.keys(files);
+    return {
+      verifier: leadsTo(testFile, file, known, read),
+      walk: testReach([file], known, read).tests.includes(testFile),
+    };
   };
-  expect(
-    leadsTo(testFile, file, Object.keys(mixed), (path) => mixed[path] ?? ""),
-  ).toBe(true);
+  for (const statement of TYPE_ONLY_FORMS)
+    expect(reached(statement), statement).toEqual({
+      verifier: false,
+      walk: false,
+    });
+  for (const statement of VALUE_FORMS)
+    expect(reached(statement), statement).toEqual({
+      verifier: true,
+      walk: true,
+    });
 });
 
 test("on Jig's catalog a protocol change selects the areas of its workspace dependents", () => {

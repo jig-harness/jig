@@ -86,9 +86,50 @@ const DIR_PATH = /(?<![\w./-])(?:\.{0,2}\/)*[\w.-]+(?:\/[\w.-]+)+\/?/g;
 const bare = (spelled: string) =>
   spelled.replace(/^(?:\.{0,2}\/)+/, "").replace(/\/$/, "");
 
-/** An import or re-export of types alone: its path names nothing that runs. */
-const TYPE_ONLY =
-  /\b(?:import|export)\s+(?:type\b[^;"'`]*?|\{\s*(?:type\s+[\w$]+(?:\s+as\s+[\w$]+)?\s*(?:,\s*)?)+\}\s*)from\s*["'`][^"'`]*["'`]/g;
+const COMMENT = String.raw`/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*\n`;
+const GAP = String.raw`(?:\s|${COMMENT})*`;
+
+/**
+ * Where an `import` or `export` that may declare types alone starts, up to the
+ * end of its first string and a parenthesis closing it. Bun's parser decides
+ * what the text is (`loadsNothing`). A declaration this does not span, such as
+ * a type with a `;` or another string before its path, keeps its path.
+ */
+const TYPE_CANDIDATE = new RegExp(
+  String.raw`\b(?:import|export)\b${GAP}(?:type\b|import\b|\{)(?:${COMMENT}|[^;"'\x60/])*(["'])[^"'\x60]*\1(?:${GAP}\))?`,
+  "g",
+);
+
+/** Whether Bun erases `statement` whole, so the path it spells never loads. */
+function loadsNothing(statement: string): boolean {
+  try {
+    return transpilerOf("ts").transformSync(statement).trim() === "";
+  } catch (error) {
+    swallow(error, "not a statement of its own: the paths it spells count");
+    return false;
+  }
+}
+
+/** `source` without the declarations of types alone: their paths name nothing that runs. */
+function withoutTypeOnly(source: string): string {
+  let kept = "";
+  let from = 0;
+  TYPE_CANDIDATE.lastIndex = 0;
+  for (
+    let match = TYPE_CANDIDATE.exec(source);
+    match !== null;
+    match = TYPE_CANDIDATE.exec(source)
+  ) {
+    if (/\btype\b/.test(match[0]) && loadsNothing(match[0])) {
+      kept += source.slice(from, match.index);
+      from = TYPE_CANDIDATE.lastIndex;
+    } else {
+      // Prose or a value declaration may run into a declaration of types.
+      TYPE_CANDIDATE.lastIndex = match.index + "import".length;
+    }
+  }
+  return kept + source.slice(from);
+}
 
 /** Helpers beside the tests: they start scripts on the tests' behalf. */
 const TEST_SUPPORT = /(?:^|\/)(?:__tests__|test-helpers)\//;
@@ -134,18 +175,24 @@ function loaderOf(file: string): Bun.JavaScriptLoader | undefined {
 
 const transpilers = new Map<Bun.JavaScriptLoader, Bun.Transpiler>();
 
-/** The specifiers `source` loads at run time; throws when it does not parse. */
-function scanSpecifiers(file: string, source: string): string[] {
-  const loader = loaderOf(file);
-  if (loader === undefined) return [];
+function transpilerOf(loader: Bun.JavaScriptLoader): Bun.Transpiler {
   let transpiler = transpilers.get(loader);
   if (transpiler === undefined) {
     transpiler = new Bun.Transpiler({ loader });
     transpilers.set(loader, transpiler);
   }
+  return transpiler;
+}
+
+/** The specifiers `source` loads at run time; throws when it does not parse. */
+function scanSpecifiers(file: string, source: string): string[] {
+  const loader = loaderOf(file);
+  if (loader === undefined) return [];
   // The scanner refuses a `#!` line, which Bun itself skips when running.
   const body = source.startsWith("#!") ? `//${source}` : source;
-  return transpiler.scanImports(body).map((entry) => entry.path);
+  return transpilerOf(loader)
+    .scanImports(body)
+    .map((entry) => entry.path);
 }
 
 /** The known file a relative specifier in `from` loads, if any. */
@@ -175,7 +222,7 @@ function append(lists: Map<string, string[]>, key: string, value: string) {
 }
 
 /** What `bunfig.toml` says about test runs; undefined when it cannot be read. */
-function testConfig(
+export function testConfig(
   known: Set<string>,
   read: ReadFile,
 ): { preload: string[]; ignored: Bun.Glob[] } | undefined {
@@ -238,7 +285,7 @@ function addEdges(
     !VERIFIER_INPUTS.test(file)
   )
     return;
-  const text = source.replace(TYPE_ONLY, "");
+  const text = withoutTypeOnly(source);
   edges.dirs.set(file, new Set((text.match(DIR_PATH) ?? []).map(bare)));
   for (const spelled of new Set(text.match(FILE_NAME))) {
     const path = bare(spelled);
