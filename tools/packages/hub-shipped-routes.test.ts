@@ -67,8 +67,8 @@ const BESIDE = new Map<string, string>([
 /** Whether the Hub is ready, which the server says without a handler. */
 const READY = "feed GET /ready";
 
-/** Handlers of a second version of a message, on a path the registry holds. */
-const SECOND_VERSIONS = ["host host.hello.v2"];
+/** Second versions of a message, on a path the registry holds. */
+const SECOND_VERSIONS = ["host POST /v1/hello host.hello.v2"];
 /** What the server answers itself, before it looks for a handler. */
 const OWN = ["host epoch.fetch"];
 
@@ -86,9 +86,14 @@ const UNANSWERED = [
 interface Row {
   readonly status: string;
   readonly route: string;
-  readonly handler: string;
+  readonly name: string;
   readonly tool?: string;
 }
+
+/** A route with the handler and the tool it leads to. */
+const wired = ({ route, name, tool }: Omit<Row, "status">) =>
+  `${route} ${name}${tool === undefined ? "" : ` (${tool})`}`;
+const listenerOf = (route: string) => route.split(" ")[0] ?? "";
 
 /** Every request a Hub listener could be sent, as the registry has it. */
 function registryRows(): Row[] {
@@ -100,11 +105,10 @@ function registryRows(): Row[] {
       .map(({ listener, route, mcpTool }) => ({
         status: signature.status,
         route: `${listener} ${route}`,
-        handler: `${listener} ${
+        name:
           listener === "webhooks"
-            ? route.split("/").at(-1)
-            : signature.routeName
-        }`,
+            ? (route.split("/").at(-1) ?? "")
+            : signature.routeName,
         ...(mcpTool === undefined ? {} : { tool: mcpTool }),
       })),
   );
@@ -112,10 +116,59 @@ function registryRows(): Row[] {
 
 const sorted = (values: Iterable<string>) => [...new Set(values)].sort();
 
-/** Every path written in the shipped program, whatever it is for. A webhook's
- * is put together from its source, so that one comes from the registry. */
+/** The paths written in the shipped program, for what its server may answer
+ * before it looks at a route table. */
 const pathsIn = (program: string) =>
-  program.match(/(?<=["'`])\/[a-z][\w:.-]*(?:\/[\w:.-]+)*(?=["'`])/gu) ?? [];
+  program.match(/(?<=["'`])\/[a-z][\w:.-]*(?:\/[\w:.-]+)*\/?(?=["'`])/gu) ?? [];
+
+/** A lookup of a handler in the running Hub, with every route it has mounted. */
+interface Lookup {
+  readonly asked: string;
+  readonly names: readonly string[];
+  readonly routes: readonly (readonly {
+    readonly method: string;
+    readonly path: string;
+    readonly name: string;
+    readonly tool?: string;
+  }[])[];
+}
+
+/** A path that only one listener serves, to know each route table by. */
+const ANCHORS = {
+  webhooks: "/webhooks/github",
+  host: "/v1/epoch",
+  feed: "/mcp",
+  auth: "/auth/me",
+};
+
+/** The routes the running Hub has mounted, on each listener. */
+function mountedIn([lookup]: readonly Lookup[]) {
+  const tables = lookup?.routes ?? [];
+  expect(tables).toHaveLength(4);
+  return Object.entries(ANCHORS).flatMap(([listener, anchor]) => {
+    const own = tables.filter((table) =>
+      table.some(({ path }) => path === anchor),
+    );
+    expect(own).toHaveLength(1);
+    return own.flat().map(({ method, path, ...rest }) => ({
+      route: `${listener} ${method} ${path}`,
+      ...rest,
+    }));
+  });
+}
+
+/** The handlers the running Hub has, on each listener. */
+const handlersIn = (lookups: readonly Lookup[]) =>
+  Object.entries({
+    webhooks: "github",
+    host: "epoch.fetch",
+    feed: "viewer.snapshot",
+    auth: "auth.session.manage",
+  }).flatMap(([listener, call]) =>
+    (lookups.find(({ asked }) => asked === call)?.names ?? []).map(
+      (name) => `${listener} ${name}`,
+    ),
+  );
 
 /** The routes a retired operation had, as its contract cases name them. */
 function retiredRoutes(): string[] {
@@ -150,19 +203,15 @@ test.skipIf(!postgres)(
         preload: join(import.meta.dirname, "hub-shipped-routes-preload.ts"),
         overrides,
       };
+      const lookups = () =>
+        readFileSync(handlersFile, "utf8")
+          .trim()
+          .split("\n")
+          .map((line): Lookup => JSON.parse(line));
       const rows = registryRows();
       const retired = retiredRoutes();
       expect(retired.length).toBeGreaterThan(0);
       const shipped = readFileSync(join(cwd, "hub", "main.js"), "utf8");
-      const paths = sorted([
-        ...pathsIn(shipped),
-        ...rows.map(
-          ({ route }) =>
-            methodAndPath(route.split(" ").slice(1).join(" ")).path,
-        ),
-        ...retired.map((route) => methodAndPath(route).path),
-      ]);
-
       clock.set(-HOLD_MS);
       await serve(async (listeners) => {
         clock.set(0);
@@ -172,7 +221,31 @@ test.skipIf(!postgres)(
           return { status, text: bytes.toString() };
         };
 
-        // The listener looks for the route before it asks who calls.
+        // Each mounted route leads to its own operation, and there is no other.
+        const mounted = mountedIn(lookups());
+        const expected = [
+          ...rows
+            .filter(
+              ({ status, route, tool }) =>
+                status === "cutover" ||
+                (tool === undefined && AHEAD.has(route)),
+            )
+            .map(wired),
+          ...[...BESIDE].map(([route, name]) => wired({ route, name })),
+          ...SECOND_VERSIONS,
+        ];
+        expect(sorted(mounted.map(wired))).toEqual(sorted(expected));
+
+        // The sockets answer what is mounted. The listener looks for the route
+        // before it asks who calls.
+        const paths = sorted([
+          ...pathsIn(shipped),
+          ...retired.map((route) => methodAndPath(route).path),
+          ...[...mounted, ...rows].map(
+            ({ route }) =>
+              methodAndPath(route.slice(listenerOf(route).length + 1)).path,
+          ),
+        ]);
         const served: string[] = [];
         for (const listener of Object.keys(listeners))
           for (const path of paths)
@@ -186,20 +259,8 @@ test.skipIf(!postgres)(
               else if (status !== 405)
                 served.push(`${listener} ${method} ${path}`);
             }
-        const expected = rows.filter(
-          ({ status, route, tool }) =>
-            tool === undefined && (status === "cutover" || AHEAD.has(route)),
-        );
         expect(sorted(served)).toEqual(
-          sorted([
-            ...expected.map(({ route }) => route),
-            ...rows
-              .filter(({ status, tool }) => tool && status === "cutover")
-              .map(({ route }) => route),
-            ...AHEAD,
-            ...BESIDE.keys(),
-            READY,
-          ]),
+          sorted([...mounted.map(({ route }) => route), READY]),
         );
 
         // One admitted request to each listener shows what it calls.
@@ -268,29 +329,12 @@ test.skipIf(!postgres)(
             listener,
             ...(await send(listener, request)),
           }).toMatchObject({ listener, status });
-        const looked = readFileSync(handlersFile, "utf8")
-          .trim()
-          .split("\n")
-          .map((line): { asked: string; names: string[] } => JSON.parse(line));
-        const answered = Object.entries({
-          webhooks: "github",
-          host: "epoch.fetch",
-          feed: "viewer.snapshot",
-          auth: "auth.session.manage",
-        }).flatMap(([listener, call]) =>
-          (looked.find(({ asked }) => asked === call)?.names ?? []).map(
-            (name) => `${listener} ${name}`,
-          ),
-        );
         // A route with no handler shows here, and a handler with no route.
+        const answered = handlersIn(lookups());
         expect(sorted([...answered, ...OWN, ...UNANSWERED])).toEqual(
-          sorted([
-            ...expected.map(({ handler }) => handler),
-            ...SECOND_VERSIONS,
-            ...[...BESIDE].map(
-              ([route, name]) => `${route.split(" ")[0]} ${name}`,
-            ),
-          ]),
+          sorted(
+            mounted.map(({ route, name }) => `${listenerOf(route)} ${name}`),
+          ),
         );
         expect(answered.filter((name) => UNANSWERED.includes(name))).toEqual(
           [],
@@ -298,9 +342,9 @@ test.skipIf(!postgres)(
 
         // A tool the Hub has is refused for a version it does not speak, and
         // any other as no request at all.
-        for (const { status, tool, handler } of rows) {
+        for (const { status, tool, name } of rows) {
           if (tool === undefined) continue;
-          const old = message(handler.split(" ")[1] ?? "", 99);
+          const old = message(name, 99);
           const answer = await send("feed", call(tool, old));
           expect({ tool, status: answer.status }).toEqual({
             tool,
