@@ -23,6 +23,8 @@ export interface GatesRun {
   branch: string;
   title: string;
   message: string;
+  /** The pull requests GitHub links the run to: none for a fork's. */
+  pulls: number[];
 }
 
 export interface GatesRuns {
@@ -40,6 +42,14 @@ const text = (value: unknown): string | undefined =>
 const id = (value: unknown): number | undefined =>
   Number.isSafeInteger(value) && Number(value) > 0 ? Number(value) : undefined;
 
+function pullNumbers(value: unknown): number[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const numbers = value.map((pull) =>
+    isRecord(pull) ? id(pull.number) : undefined,
+  );
+  return numbers.every((number) => number !== undefined) ? numbers : undefined;
+}
+
 function parseRun(value: unknown): GatesRun | undefined {
   if (!isRecord(value)) return undefined;
   const run = {
@@ -53,6 +63,7 @@ function parseRun(value: unknown): GatesRun | undefined {
     message: isRecord(value.head_commit)
       ? text(value.head_commit.message)
       : undefined,
+    pulls: pullNumbers(value.pull_requests),
   };
   if (Object.values(run).some((field) => field === undefined)) return undefined;
   return { ...(run as GatesRun), conclusion: text(value.conclusion) ?? null };
@@ -73,14 +84,21 @@ function secondsBetween(start: unknown, end: unknown): number | undefined {
 }
 
 function toJob(job: Record<string, unknown>): RunJob {
-  const steps = Array.isArray(job.steps) ? job.steps.filter(isRecord) : [];
   return {
     id: Number(job.id),
     name: String(job.name),
     completed: job.status === "completed",
     conclusion: text(job.conclusion),
     seconds: secondsBetween(job.started_at, job.completed_at),
-    failedSteps: steps.filter((step) => step.conclusion === "failure").length,
+    badSteps: Array.isArray(job.steps)
+      ? job.steps
+          .filter(isRecord)
+          .filter(
+            ({ conclusion }) =>
+              conclusion !== "success" && conclusion !== "skipped",
+          )
+          .map((step) => String(step.name))
+      : undefined,
   };
 }
 
@@ -113,29 +131,29 @@ export function githubRuns(repo: string, gh: GhTransport): GatesRuns {
     const runs = value.workflow_runs.map(parseRun);
     return runs.every((run) => run !== undefined) ? runs : undefined;
   };
-  let green: RunJob[] | undefined;
-  const greenJobs = (): RunJob[] => {
-    green ??= (
-      list(`branch=main&event=push&status=success&per_page=${SAMPLE_RUNS}`) ??
-      []
-    )
-      .flatMap(
-        (run) =>
-          jobList(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`) ??
-          [],
-      )
-      .filter((job) => job.conclusion === "success");
-    return green;
+  let green: { jobs: RunJob[] | undefined } | undefined;
+  // One listing that cannot be read leaves no usual time: the runs that could
+  // be read may be the shorter ones.
+  const readGreen = (): RunJob[] | undefined => {
+    const lists = list(
+      `branch=main&event=push&status=success&per_page=${SAMPLE_RUNS}`,
+    )?.map((run) =>
+      jobList(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`),
+    );
+    return lists?.every((jobs) => jobs !== undefined)
+      ? lists.flat().filter((job) => job.conclusion === "success")
+      : undefined;
   };
   return {
     run: (run) => parseRun(json(`actions/runs/${run}`)),
     jobs: (run) => jobList(`actions/runs/${run}/attempts/1/jobs?per_page=100`),
-    times: (name) =>
-      medianSeconds(
-        greenJobs().flatMap((job) =>
-          job.name === name && job.seconds !== undefined ? [job.seconds] : [],
-        ),
-      ),
+    times(name) {
+      green ??= { jobs: readGreen() };
+      const same = (green.jobs ?? []).filter((job) => job.name === name);
+      return medianSeconds(
+        same.flatMap((job) => (job.seconds === undefined ? [] : [job.seconds])),
+      );
+    },
     branchRuns: (branch) =>
       list(
         `branch=${encodeURIComponent(branch)}&event=pull_request&per_page=100`,

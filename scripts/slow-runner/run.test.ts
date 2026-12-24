@@ -4,6 +4,7 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -52,6 +53,7 @@ const gatesRun = (over: Json = {}): Json => ({
   head_branch: "main",
   display_title: "a change",
   head_commit: { message: "fix: a change" },
+  pull_requests: [],
   ...over,
 });
 
@@ -60,6 +62,7 @@ const pullRun = (over: Json = {}) =>
     event: "pull_request",
     head_branch: "a/branch&x=1",
     display_title: "gates - a change",
+    pull_requests: [{ number: 7 }],
     ...over,
   });
 
@@ -68,6 +71,8 @@ interface Github {
   jobs?: Json[];
   branch?: Json[] | "unreadable";
   greenRuns?: number;
+  /** The green run whose job listing GitHub does not give. */
+  lost?: number;
   refuses?: boolean;
 }
 
@@ -103,8 +108,9 @@ function github(state: Github = {}) {
       return state.branch === "unreadable"
         ? fail
         : ok({ workflow_runs: state.branch ?? [pullRun()] });
+    if (state.lost && path.startsWith(`runs/${state.lost}/jobs`)) return fail;
     if (/^runs\/10\d\/jobs/.test(path))
-      return listing([job(1, SHARD, 250, "success")]);
+      return listing([job(1, SHARD, 258, "success")]);
     return fail;
   });
   return { runs, asked, posts: () => asked.filter((a) => a.includes("POST")) };
@@ -153,13 +159,14 @@ test("a slow runner's run is re-run once, by its number alone", () => {
     `repos/acme/app/actions/runs/${RUN}`,
     POST,
   ]);
-  expect(text).toContain("2.16 times its median, 4 timeouts in 4 files");
+  expect(text).toContain("2.09 times its median, 4 timeouts in 4 files");
 });
 
 test("a pull request's newest run is re-run, its branch name escaped", () => {
   const hub = github({
     run: pullRun(),
     branch: [
+      pullRun({ id: RUN + 2, pull_requests: [{ number: 8 }] }),
       pullRun({ id: RUN + 1, display_title: "gates mirror (x label)" }),
       pullRun(),
     ],
@@ -190,7 +197,20 @@ test.each<[string, Github]>([
     "a run that a newer one replaced",
     { run: pullRun(), branch: [pullRun({ id: RUN + 1 }), pullRun()] },
   ],
+  [
+    "a run beside a newer one of no known pull request",
+    {
+      run: pullRun(),
+      branch: [pullRun({ id: RUN + 1, pull_requests: [] }), pullRun()],
+    },
+  ],
   ["an unreadable branch", { run: pullRun(), branch: "unreadable" }],
+  ["a branch listing without the run", { run: pullRun(), branch: [] }],
+  ["a fork's run", { run: pullRun({ pull_requests: [] }) }],
+  [
+    "a run of two pull requests",
+    { run: pullRun({ pull_requests: [{ number: 7 }, { number: 8 }] }) },
+  ],
 ])("%s is refused although it fits a slow runner", (_, state) => {
   const hub = github(state);
   const { status, text } = printed(() => rerun(hub.runs, RUN, results()));
@@ -207,6 +227,7 @@ test("nothing is re-run without a median, enough files or readable records", () 
   for (const [state, dir] of [
     [{ greenRuns: 4 }, results()],
     [{ greenRuns: 0 }, results()],
+    [{ greenRuns: 9, lost: 103 }, results()],
     [{}, results(2)],
     [{}, broken],
     [{}, odd],
@@ -218,6 +239,42 @@ test("nothing is re-run without a median, enough files or readable records", () 
     expect(hub.posts()).toEqual([]);
   }
   expect(readRecords(broken)).toBeUndefined();
+});
+
+test("a step that was cancelled or has no outcome keeps the job red", () => {
+  for (const conclusion of ["cancelled", "timed_out", null, undefined]) {
+    const shard = job(1, SHARD, 540, "failure");
+    const steps = [...shard.steps, { name: "Upload records", conclusion }];
+    const hub = github({ jobs: [{ ...shard, steps }] });
+    printed(() => rerun(hub.runs, RUN, results()));
+    expect(hub.posts()).toEqual([]);
+  }
+});
+
+test("records keep one spelling of a path and one job, or count for nothing", () => {
+  const record = (over: Json, test: Json = {}) => {
+    const dir = join(tempDir(), "artifact");
+    mkdirSync(dir);
+    const tests = [
+      { file: "a/./b.test.ts", name: "t", timedOut: true, ...test },
+    ];
+    writeFileSync(
+      join(dir, "r.json"),
+      JSON.stringify({ kind: "test-failures", job: SHARD, tests, ...over }),
+    );
+    return readRecords(join(dir, ".."));
+  };
+  expect(record({})?.[0]?.tests?.[0]?.file).toBe("a/b.test.ts");
+  for (const [over, test] of [
+    [{ job: undefined }, {}],
+    [{ job: "" }, {}],
+    [{ job: 7 }, {}],
+    [{}, { job: "another" }],
+    [{}, { file: "" }],
+    [{}, { file: "/etc/x" }],
+    [{}, { file: "a/../../x" }],
+  ] as [Json, Json][])
+    expect(record(over, test)).toBeUndefined();
 });
 
 test("a dry run starts nothing, and a refused re-run fails the step", () => {
@@ -233,11 +290,11 @@ test("the note keeps a verdict beside the notice, and a flake leaves none", () =
   const out = join(tempDir(), "deep", "verdict.json");
   const hub = github();
   const { text } = printed(() => note(hub.runs, RUN, results(), out));
-  expect(text).toContain(`::notice title=Slow runner::${SHARD} took 2.16`);
+  expect(text).toContain(`::notice title=Slow runner::${SHARD} took 2.09`);
   expect(JSON.parse(readFileSync(out, "utf8"))).toMatchObject({
     run: RUN,
     rerun: true,
-    jobs: [{ id: 1, name: SHARD, slowRunner: true, ratio: 2.16 }],
+    jobs: [{ id: 1, name: SHARD, slowRunner: true, ratio: 2.09 }],
   });
   expect(hub.posts()).toEqual([]);
 

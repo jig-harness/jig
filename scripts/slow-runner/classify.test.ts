@@ -1,6 +1,7 @@
 // Scope: which red test jobs count as a slow hosted runner. The three-shard
-// cases are the red shards of 2026-12-24, with the failed tests' files as
-// their failure records gave them and the durations of the job listing.
+// cases are the red shards of 2026-12-24: the failed tests' files are those of
+// their failure records, and the lengths and medians, in seconds, those that a
+// dry run read from GitHub's job listings that day.
 import { expect, test } from "bun:test";
 import {
   type SelectionAuditRecord,
@@ -22,7 +23,11 @@ const red = (name: string, seconds: number, over: Partial<RunJob> = {}) => ({
   completed: true,
   conclusion: "failure",
   seconds,
-  failedSteps: 1,
+  badSteps: [
+    name.startsWith("drive-pr")
+      ? "Run this shard of the drive-pr suite"
+      : "Run gate set",
+  ],
   ...over,
 });
 
@@ -51,7 +56,7 @@ const medians =
 const classify = (
   jobs: RunJob[],
   records: SelectionAuditRecord[],
-  times: Record<string, number> = { [TESTS_7]: 250, [DRIVE_2]: 240 },
+  times: Record<string, number> = { [TESTS_7]: 258, [DRIVE_2]: 240 },
 ) => classifyRun({ jobs, records, median: medians(times) });
 
 const E5BF = [
@@ -66,7 +71,10 @@ const E5BF = [
   "tools/packages/hub-priorities.test.ts",
 ];
 const F523B = [
-  "tools/design/hub-read-model-benchmark.test.ts",
+  ...Array.from(
+    { length: 4 },
+    () => "tools/design/hub-read-model-benchmark.test.ts",
+  ),
   "tools/formal/check-hub-replay.test.ts",
   "tools/packages/dispatcher-pickup-effort.test.ts",
   "tools/packages/harness/resolve-conflicts/rates-cli.test.ts",
@@ -86,8 +94,8 @@ test("a slow shard as the run's only red test job is re-run, and the note's figu
       name: TESTS_7,
       slowRunner: true,
       seconds: 540,
-      medianSeconds: 250,
-      ratio: 2.16,
+      medianSeconds: 258,
+      ratio: 2.09,
       timeouts: 9,
       files: 6,
     },
@@ -97,13 +105,16 @@ test("a slow shard as the run's only red test job is re-run, and the note's figu
 test("a slow shard beside another red job is classified, and the run is not re-run", () => {
   const verdict = classify(
     [
-      red(TESTS_7, 714),
+      red(TESTS_7, 712),
       red("packages (linux, program)", 700, { id: 2 }),
       ...aggregators,
     ],
     [timeouts(TESTS_7, F523B)],
   );
-  expect(verdict.jobs.map((job) => job.slowRunner)).toEqual([true, false]);
+  expect(verdict.jobs).toMatchObject([
+    { slowRunner: true, ratio: 2.76, timeouts: 9, files: 6 },
+    { slowRunner: false },
+  ]);
   expect(verdict.rerun).toBe(false);
 });
 
@@ -168,7 +179,7 @@ rejects(
   [{ ...evidence, gaps: ["bun reported 1 error(s) outside any test"] }],
 );
 rejects("a shard at its normal speed", [red(TESTS_7, 260)], [evidence]);
-rejects("just under the ratio", [red(TESTS_7, 449)], [evidence]);
+rejects("just under the ratio", [red(TESTS_7, 464)], [evidence]);
 rejects("no median for the job", [slow], [evidence], {});
 rejects("a median of zero", [slow], [evidence], { [TESTS_7]: 0 });
 rejects("a median that is not a number", [slow], [evidence], {
@@ -182,8 +193,18 @@ rejects(
 rejects("no failure record", [slow], []);
 rejects("a record of another job alone", [slow], [timeouts(DRIVE_2, E5BF)]);
 rejects(
-  "two failed steps",
-  [red(TESTS_7, 540, { failedSteps: 2 })],
+  "a second step that failed",
+  [red(TESTS_7, 540, { badSteps: ["Run gate set", "Upload records"] })],
+  [evidence],
+);
+rejects(
+  "a failed step other than its tests, beside a record of timeouts",
+  [red(TESTS_7, 540, { badSteps: ["Install strace"] })],
+  [evidence],
+);
+rejects(
+  "a job whose steps are not listed",
+  [red(TESTS_7, 540, { badSteps: undefined })],
   [evidence],
 );
 rejects(
@@ -199,7 +220,7 @@ rejects(
 );
 
 test("the ratio itself classifies", () => {
-  expect(classify([red(TESTS_7, 450)], [evidence]).rerun).toBe(true);
+  expect(classify([red(TESTS_7, 465)], [evidence]).rerun).toBe(true);
 });
 
 test("a job still going, or a run with no red test job, is never re-run", () => {
@@ -226,17 +247,22 @@ test("the median needs enough samples and ignores the order they come in", () =>
   expect(medianSeconds([])).toBeUndefined();
 });
 
-test.each<[string, number | undefined, boolean]>([
-  ["test timed out", 0.1, true],
-  ["The request deadline has passed", 8.7, true],
-  ["exit 2\nstderr: deadline-passed: The request deadline has passed", 9, true],
-  // A longer test whose own wait or child gave up first.
-  ["never saw: the event started", 67.3, true],
-  ["expected exit 3, got -1", 30, true],
-  ["never saw: the event started", 29.9, false],
-  ["never saw: the event started", undefined, false],
-  ['expected "deadline-passed", received "ok"', 1, false],
-  ["", 1, false],
-])("%j after %p s is a timeout: %p", (message, seconds, expected) => {
-  expect(timedOut(message, seconds)).toBe(expected);
+test("one test recorded twice counts once", () => {
+  const verdict = classify([slow], [evidence, evidence]);
+  expect(verdict.jobs[0]?.timeouts).toBe(9);
+});
+
+test.each<[string, boolean]>([
+  ["test timed out", true],
+  ["The request deadline has passed", true],
+  ["exit 2\nstderr: deadline-passed: The request deadline has passed", true],
+  ["never saw: the event started", true],
+  // However long the test ran, a wrong value is no timeout.
+  ["expect(received).toBe(expected)", false],
+  ["expected exit 3, got -1", false],
+  ["it was never saw: anything", false],
+  ['expected "deadline-passed", received "ok"', false],
+  ["", false],
+])("%j says a time limit was reached: %p", (message, expected) => {
+  expect(timedOut(message)).toBe(expected);
 });

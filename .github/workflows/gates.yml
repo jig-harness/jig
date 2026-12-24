@@ -99,9 +99,11 @@ permissions:
 # checked at its tip): the release workflow (release.yml) tags a release commit
 # only once its own `gates` check passed, and the merges into hub-1.0 reach
 # main tested whole.
+# A re-run cancels nothing: a newer run in its group is the one that counts, and
+# the re-run waits behind it.
 concurrency:
   group: gates-${{ github.event.label.name && github.event.label.name != 'ci:hold' && format('mirror-{0}', github.run_id) || github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
 jobs:
   areas:
@@ -1011,13 +1013,14 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
       - name: Download the failed jobs' records
+        id: download
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           pattern: selection-audit-results-*
-          merge-multiple: true
           path: ${{ runner.temp }}/failure-records
       - name: Note the jobs a slow runner explains
+        if: steps.download.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
         run: bun scripts/slow-runner/run.ts --mode note --run "$GITHUB_RUN_ID" --results "$RUNNER_TEMP/failure-records" --out "$RUNNER_TEMP/slow-runner/verdict.json"

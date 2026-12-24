@@ -4,11 +4,13 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { load as loadYaml } from "../../lib/vendor/js-yaml.mjs";
-import { NOTE_JOB } from "./classify.ts";
+import { NOTE_JOB, TEST_JOBS } from "./classify.ts";
 
 const ROOT = resolve(import.meta.dir, "..", "..");
 
 interface Step {
+  id?: string;
+  if?: string;
   name?: string;
   uses?: string;
   run?: string;
@@ -25,7 +27,7 @@ interface Job {
 interface Workflow {
   on: unknown;
   permissions?: Record<string, string>;
-  concurrency?: { group: string; "cancel-in-progress": boolean };
+  concurrency?: { group: string; "cancel-in-progress": boolean | string };
   jobs: Record<string, Job>;
 }
 
@@ -33,6 +35,9 @@ const workflow = (file: string) =>
   loadYaml(
     readFileSync(join(ROOT, ".github/workflows", file), "utf8"),
   ) as Workflow;
+
+const oneLine = (text: string | undefined) =>
+  (text ?? "").replace(/\s+/g, " ").trim();
 
 const checkoutOf = (job: Job | undefined) =>
   job?.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
@@ -49,14 +54,10 @@ test("the re-run starts from a finished gates run with the rights it needs and n
     actions: "write",
   });
   expect(wf.concurrency?.["cancel-in-progress"]).toBe(false);
-  const condition = wf.jobs.rerun?.if ?? "";
-  for (const part of [
-    "github.event.workflow_run.conclusion == 'failure'",
-    "github.event.workflow_run.run_attempt == 1",
-    "github.event.workflow_run.head_branch == 'main'",
-    "!startsWith(github.event.workflow_run.display_title, 'gates mirror (')",
-  ])
-    expect(condition).toContain(part);
+  // Whole, since a part of it could stay while the rest opens it.
+  expect(oneLine(wf.jobs.rerun?.if)).toBe(
+    "github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1 && (github.event.workflow_run.event == 'pull_request' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')) && !startsWith(github.event.workflow_run.display_title, 'gates mirror (')",
+  );
 });
 
 test("the re-run runs main's code and gives a shell nothing but the run's number", () => {
@@ -74,11 +75,19 @@ test("the re-run runs main's code and gives a shell nothing but the run's number
     GH_TOKEN: `\${{ github.token }}`,
     RUN_ID: `\${{ github.event.workflow_run.id }}`,
   });
-  // The records land outside the checkout.
-  const download = job?.steps.find((s) =>
-    s.uses?.includes("download-artifact"),
-  );
-  expect(download?.with?.path).toBe(`\${{ runner.temp }}/failure-records`);
+  // The records are those of the red run, land outside the checkout, and are
+  // read only when all of them arrived.
+  const at = job?.steps.findIndex((s) => s.uses?.includes("download-artifact"));
+  const download = job?.steps[at ?? -1];
+  expect(download?.with).toEqual({
+    "run-id": `\${{ github.event.workflow_run.id }}`,
+    "github-token": `\${{ github.token }}`,
+    pattern: "selection-audit-results-*",
+    path: `\${{ runner.temp }}/failure-records`,
+  });
+  expect(download?.id).toBe("download");
+  expect(job?.steps[(at ?? -1) + 1]).toBe(scripts[0]);
+  expect(scripts[0]?.if).toBe("steps.download.outcome == 'success'");
 });
 
 test("the note waits for every job it judges, writes nothing on GitHub and blocks nothing", () => {
@@ -87,7 +96,11 @@ test("the note waits for every job it judges, writes nothing on GitHub and block
   expect(job?.name).toBe(NOTE_JOB);
   expect(job?.permissions).toEqual({ contents: "read", actions: "read" });
   expect(checkoutOf(job)?.with).toEqual({ "persist-credentials": false });
-  expect(job?.if).toContain("github.run_attempt == 1");
+  expect(job?.if).toBe(
+    `\${{ !cancelled() && github.run_attempt == 1 && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (needs.gate-set.result == 'failure' || needs.drive-pr-suite.result == 'failure' || needs.procedures-suite.result == 'failure') }}`,
+  );
+  const reader = job?.steps.find((s) => s.run?.includes("slow-runner/run.ts"));
+  expect(reader?.if).toBe("steps.download.outcome == 'success'");
   const reporting = new Set([
     "gates",
     "selection-audit",
@@ -100,4 +113,22 @@ test("the note waits for every job it judges, writes nothing on GitHub and block
       .sort(),
   );
   expect(jobs.gates?.needs).not.toContain("slow-runner-note");
+});
+
+test("a re-run of gates cancels no newer run of its pull request", () => {
+  expect(workflow("gates.yml").concurrency?.["cancel-in-progress"]).toBe(
+    `\${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}`,
+  );
+});
+
+test("each job a slow runner may explain has the one test step it is judged by", () => {
+  const { jobs } = workflow("gates.yml");
+  const found = Object.values(jobs).flatMap(({ steps }) =>
+    steps.filter(({ name }) => TEST_JOBS.some(({ step }) => step === name)),
+  );
+  expect(found.map(({ name }) => name)).toEqual(
+    TEST_JOBS.map(({ step }) => step),
+  );
+  for (const step of found)
+    expect(step.env).toHaveProperty("JIG_SELECTION_AUDIT_RESULTS");
 });

@@ -70,15 +70,15 @@ function expectRecordSteps(
   wf: { jobs: Record<string, Job> },
   id: string,
   producer: string,
+  recording: number,
 ): void {
   const jobSteps = (wf.jobs[id]?.steps ?? []).filter(isRecord);
   const recordSteps = jobSteps.filter(
     (s) => isRecord(s.env) && typeof s.env[AUDIT_RESULTS_ENV] === "string",
   );
-  expect({ id, hasEnv: recordSteps.length > 0 }).toEqual({
-    id,
-    hasEnv: true,
-  });
+  // Each step that runs tests records its own failures: one that lost the
+  // variable would leave the others' records looking complete.
+  expect({ id, recording: recordSteps.length }).toEqual({ id, recording });
   for (const step of recordSteps) {
     const env = auditStepEnv(step);
     const auditEnv: Record<string, unknown> = {
@@ -138,13 +138,13 @@ test("gates.yml wires failure capture and a lightweight selection-audit job outs
   // to its own readable job name (the matrix leg that ran), and uploads only
   // on failure. The expected producer is the job's own `name` field, so a
   // rename that leaves the producer string behind fails here.
-  for (const id of [
-    "gate-set",
-    "drive-pr-suite",
-    "procedures-suite",
-    "formal-proofs",
-    "packages",
-  ]) {
+  for (const [id, recording] of [
+    ["gate-set", 2],
+    ["drive-pr-suite", 1],
+    ["procedures-suite", 1],
+    ["formal-proofs", 1],
+    ["packages", 2],
+  ] as const) {
     const name = wf.jobs[id]?.name;
     expect({ id, named: typeof name === "string" && name !== "" }).toEqual({
       id,
@@ -152,7 +152,7 @@ test("gates.yml wires failure capture and a lightweight selection-audit job outs
     });
     expect(auditJob?.needs).toContain(id);
     expect(downloadStep?.if).toContain(`needs.${id}.result == 'failure'`);
-    expectRecordSteps(wf, id, name ?? "");
+    expectRecordSteps(wf, id, name ?? "", recording);
   }
 });
 

@@ -602,11 +602,14 @@ on `main` or a pull request ends its first attempt,
 down to its runner only when tests ran into time limits in three or more files,
 nothing else failed in it, and it took at least 1.8 times the median of recent
 green runs on `main`. The run's page then carries a "Slow runner" note, and the
-verdict is kept as the artifact `slow-runner-verdict`, whose count shows a
-rising rate. When that explains every red job,
-`.github/workflows/rerun-slow-runner.yml` re-runs the failed jobs once. The
-test shards of a narrowed pull request have no counterpart on `main`, so no
-median, and stay red.
+verdict stays 90 days as the artifact `slow-runner-verdict`, also when nothing
+is re-run; compare their number with that of the `gates` runs of the same days
+to see a rate. When that explains every red job,
+`.github/workflows/rerun-slow-runner.yml` re-runs the failed jobs once. These
+stay red for a person to settle: a release commit's run, a pull request's run
+that a newer one replaced, a fork's run (GitHub links it to no pull request), a
+mirror run, and the test shards of a narrowed pull request, which have no
+counterpart on `main` and so no median.
 
 ### Local validation in dispatched passes
 

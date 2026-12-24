@@ -74,25 +74,18 @@ function writeRecord(
 /** How long a test may run before bun stops it, unless it sets its own limit. */
 export const TEST_TIMEOUT_MS = 30_000;
 
-/** Bun's message for a test it stopped, and the hub client's for a request past its deadline. */
-const TIMEOUT_MESSAGE =
-  /^test timed out$|\bdeadline-passed: |\bThe request deadline has passed\b/;
-
 /**
- * Whether a failed case ran into a time limit: bun or a request deadline
- * stopped it, or it ran for the default limit or longer. The last covers a
- * test with a longer limit of its own whose inner wait or child process gave
- * up first, which fails with that wait's own message.
+ * What a test that ran into a time limit fails with: bun's message for a test
+ * it stopped, the hub client's for a request past its deadline, and that of
+ * the dispatcher fixture's `eventually`, whose wait ran out. A long test is
+ * none by its length alone: a wrong value found late is no timeout.
  */
-export function timedOut(
-  message: string,
-  seconds: number | undefined,
-): boolean {
-  return (
-    TIMEOUT_MESSAGE.test(message) ||
-    (seconds !== undefined && seconds * 1000 >= TEST_TIMEOUT_MS)
-  );
-}
+const TIMEOUT_MESSAGE =
+  /^test timed out$|\bdeadline-passed: |\bThe request deadline has passed\b|^never saw: /;
+
+/** Whether a failed case's message says it ran into a time limit. */
+export const timedOut = (message: string): boolean =>
+  TIMEOUT_MESSAGE.test(message);
 
 /** The distinct failing tests of a parsed JUnit report, each attributed to `job`. */
 function failedTests(
@@ -100,11 +93,11 @@ function failedTests(
   job: string | undefined,
 ): TestFailure[] {
   const tests = new Map<string, TestFailure>();
-  for (const [i, outcome] of outcomes(report).entries()) {
+  for (const outcome of outcomes(report)) {
     if (outcome.result !== "failed") continue;
     const file = normalizePath(outcome.file);
     const key = `${file}\0${outcome.name}`;
-    const late = timedOut(outcome.message, report.cases[i]?.time);
+    const late = timedOut(outcome.message);
     const seen = tests.get(key);
     // Two failures under one name are a timeout only when both are.
     if (seen && !late) delete seen.timedOut;

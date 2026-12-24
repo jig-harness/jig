@@ -19,13 +19,22 @@ export const NOTE_JOB = "slow runner note";
 const REPORTING_JOBS = new Set(["gates", "selection audit", NOTE_JOB]);
 
 /**
- * The jobs whose every failure is in their test records: one step runs one
- * `bun run test`. The checks, packages and formal-proofs jobs also fail for
- * reasons no test record shows (a finding, a shard deadline, a proof), so a
- * red one is never put down to its runner.
+ * The jobs whose every failure is in their test records, each with its one
+ * step that runs one `bun run test`. The checks, packages and formal-proofs
+ * jobs also fail for reasons no test record shows (a finding, a shard
+ * deadline, a proof), so a red one is never put down to its runner.
  */
-const TEST_JOB =
-  /^(?:gates \(linux, tests [1-9]\d?\/[1-9]\d?\)|drive-pr suite \(linux, [1-9]\d?\/[1-9]\d?\)|procedures suite \(linux\))$/;
+export const TEST_JOBS: readonly { name: RegExp; step: string }[] = [
+  {
+    name: /^gates \(linux, tests [1-9]\d?\/[1-9]\d?\)$/,
+    step: "Run gate set",
+  },
+  {
+    name: /^drive-pr suite \(linux, [1-9]\d?\/[1-9]\d?\)$/,
+    step: "Run this shard of the drive-pr suite",
+  },
+  { name: /^procedures suite \(linux\)$/, step: "Run the procedures suite" },
+];
 
 /** One job of the run, as GitHub's job listing gives it. */
 export interface RunJob {
@@ -35,7 +44,11 @@ export interface RunJob {
   conclusion: string | undefined;
   /** From its start to its end; undefined when the listing gives no such time. */
   seconds: number | undefined;
-  failedSteps: number;
+  /**
+   * The steps that neither passed nor were skipped, one without a readable
+   * outcome included; undefined when the listing gives no steps.
+   */
+  badSteps: readonly string[] | undefined;
 }
 
 /** The median length in seconds of the green jobs of one name, when known. */
@@ -85,7 +98,7 @@ function timeoutsOf(
   if (tests.some((t) => t.timedOut !== true))
     return "a test failed for another reason than a timeout";
   return {
-    timeouts: tests.length,
+    timeouts: new Set(tests.map((t) => `${t.file}\0${t.name}`)).size,
     files: new Set(tests.map((t) => t.file)).size,
   };
 }
@@ -102,10 +115,14 @@ function judge(
     reason,
     ...seen,
   });
-  if (!TEST_JOB.test(job.name))
-    return not("its failures are not all in test records");
-  if (job.conclusion !== "failure" || job.failedSteps !== 1)
-    return not("it did not end with one failed step");
+  const suite = TEST_JOBS.find(({ name }) => name.test(job.name));
+  if (!suite) return not("its failures are not all in test records");
+  if (
+    job.conclusion !== "failure" ||
+    job.badSteps?.length !== 1 ||
+    job.badSteps[0] !== suite.step
+  )
+    return not("another step than its tests failed");
   const found = timeoutsOf(job, records);
   if (typeof found === "string") return not(found);
   if (found.files < MIN_TIMEOUT_FILES)

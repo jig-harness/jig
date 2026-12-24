@@ -18,12 +18,16 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { cli, strictOptions } from "../../lib/cli.ts";
 import { ghProcess } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
 import { cell, code } from "../report-format.ts";
-import type { SelectionAuditRecord } from "../selection-audit/failure-record.ts";
+import {
+  normalizePath,
+  type SelectionAuditRecord,
+  type TestFailure,
+} from "../selection-audit/failure-record.ts";
 import { isAuditRecord } from "../selection-audit/records.ts";
 import { classifyRun, type JobVerdict, type RunVerdict } from "./classify.ts";
 import { type GatesRun, type GatesRuns, githubRuns } from "./github.ts";
@@ -34,15 +38,43 @@ const USAGE =
 /** The command line or its environment cannot be used. */
 class UsageError extends Error {}
 
-/** Every failure record in `dir`; undefined when one cannot be read, since it could be any job's. */
+/** A test file's one spelling, or undefined for no path inside the repository. */
+function repositoryPath(file: string): string | undefined {
+  const path = posix.normalize(normalizePath(file));
+  return path === "." || path.startsWith("/") || /^\.\.(?:\/|$)/.test(path)
+    ? undefined
+    : path;
+}
+
+/** The record with its paths in one spelling, or undefined when it does not name the one job all of it belongs to. */
+function ownRecord(value: unknown): SelectionAuditRecord | undefined {
+  if (!isAuditRecord(value) || typeof value.job !== "string" || !value.job)
+    return undefined;
+  const tests: TestFailure[] = [];
+  for (const failure of value.tests ?? []) {
+    const file = repositoryPath(failure.file);
+    if (!file || (failure.job ?? value.job) !== value.job) return undefined;
+    tests.push({ ...failure, file });
+  }
+  return { ...value, tests };
+}
+
+/**
+ * Every failure record under `dir`, each artifact in a folder of its own;
+ * undefined when one cannot be read or credited to one job, since it could be
+ * any job's.
+ */
 export function readRecords(dir: string): SelectionAuditRecord[] | undefined {
   if (!existsSync(dir)) return [];
   const records: SelectionAuditRecord[] = [];
-  for (const file of readdirSync(dir).filter((f) => f.endsWith(".json"))) {
+  const files = readdirSync(dir, { recursive: true, encoding: "utf8" });
+  for (const file of files.filter((name) => name.endsWith(".json"))) {
     try {
-      const value: unknown = JSON.parse(readFileSync(join(dir, file), "utf8"));
-      if (!isAuditRecord(value)) return undefined;
-      records.push(value);
+      const record = ownRecord(
+        JSON.parse(readFileSync(join(dir, file), "utf8")),
+      );
+      if (!record) return undefined;
+      records.push(record);
     } catch (error) {
       swallow(error, `slow-runner: ${file} is unreadable`);
       return undefined;
@@ -81,12 +113,21 @@ export function refusal(runs: GatesRuns, id: number): string | undefined {
 /** The start of a label event's run name, which run-name in gates.yml writes. */
 const isMirror = (run: GatesRun) => run.title.startsWith("gates mirror (");
 
-/** A re-run joins the pull request's concurrency group and would cancel a newer run there. */
+/**
+ * Whether the run may be stale: a re-run of it would check a head the pull
+ * request has left. The listing has to show the run itself, linked to one pull
+ * request, and no newer run that is, or may be, that pull request's.
+ */
 function superseded(runs: GatesRuns, run: GatesRun): string | undefined {
-  const others = runs.branchRuns(run.branch);
-  if (!others) return "the branch's runs could not be read";
-  return others.some((other) => other.id > run.id && !isMirror(other))
-    ? "a newer run of its branch exists"
+  const [pull] = run.pulls;
+  if (pull === undefined || run.pulls.length !== 1)
+    return "GitHub links it to no single pull request";
+  const listed = runs.branchRuns(run.branch);
+  if (!listed?.some((other) => other.id === run.id))
+    return "the branch's runs could not be read";
+  const newer = listed.filter((o) => o.id > run.id && !isMirror(o));
+  return newer.some(({ pulls }) => !pulls.length || pulls.includes(pull))
+    ? "a newer run of its pull request exists"
     : undefined;
 }
 
