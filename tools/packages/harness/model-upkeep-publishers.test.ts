@@ -250,6 +250,34 @@ test("Gemini reads the shutdown heading after a table grouping row", () => {
   ]);
 });
 
+test("Gemini refuses mixed headings instead of losing preceding notices", () => {
+  const gemini = source("gemini-api", "lifecycle");
+  const previous = [
+    "<tr><th>Model</th><th>Retirement date</th></tr>",
+    "<tr><td>gemini-fixture-1</td><td>January 10, 2027</td></tr>",
+  ].join("\n");
+  const current = [
+    "<tr><th>Model</th><th>Shutdown date</th></tr>",
+    "<tr><td>gemini-fixture-2</td><td>February 11, 2027</td></tr>",
+  ].join("\n");
+  for (const boundary of ["", "</table><table>"]) {
+    expect(
+      gemini.parse(`<table>${previous}${boundary}${current}</table>`),
+    ).toBeNull();
+  }
+});
+
+test("Gemini distinguishes an unannounced shutdown from an unknown date format", () => {
+  const gemini = source("gemini-api", "lifecycle");
+  const table = (date: string) =>
+    "<table><tr><th>Model</th><th>Shutdown date</th></tr>" +
+    `<tr><td>gemini-fixture-1</td><td>${date}</td></tr></table>`;
+  expect(gemini.parse(table("No shutdown date announced"))).toEqual([
+    { model: "gemini-fixture-1" },
+  ]);
+  expect(gemini.parse(table("11 February 2027"))).toBeNull();
+});
+
 test("Alibaba retains a regional date without treating it as a supplier-wide shutdown", () => {
   const page = [
     "## Models scheduled for retirement",

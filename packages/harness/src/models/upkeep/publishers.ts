@@ -73,16 +73,21 @@ function noticeRows(
   return markdownRows(lines.slice(heading + 2, end).join("\n"));
 }
 
-function htmlTables(body: string): string[][][] {
-  const tables: string[][][] = [];
-  let activeTable: string[][] | undefined;
-  let activeRow: string[] | undefined;
+interface HtmlRow {
+  readonly cells: string[];
+  headingSpan?: number;
+}
+
+function htmlTables(body: string): HtmlRow[][] {
+  const tables: HtmlRow[][] = [];
+  let activeTable: HtmlRow[] | undefined;
+  let activeRow: HtmlRow | undefined;
   let activeCell: string[] | undefined;
   new HTMLRewriter()
     .on("table", {
       element(element) {
         const previous = activeTable;
-        const table: string[][] = [];
+        const table: HtmlRow[] = [];
         activeTable = table;
         tables.push(table);
         element.onEndTag(() => {
@@ -93,7 +98,7 @@ function htmlTables(body: string): string[][][] {
     .on("table tr", {
       element(element) {
         const previous = activeRow;
-        const row: string[] = [];
+        const row: HtmlRow = { cells: [] };
         activeRow = row;
         activeTable?.push(row);
         element.onEndTag(() => {
@@ -106,9 +111,11 @@ function htmlTables(body: string): string[][][] {
         const previous = activeCell;
         const row = activeRow;
         const cell: string[] = [];
+        if (row && element.tagName === "th")
+          row.headingSpan = Number(element.getAttribute("colspan"));
         activeCell = cell;
         element.onEndTag(() => {
-          row?.push(cell.join("").trim());
+          row?.cells.push(cell.join("").trim());
           activeCell = previous;
         });
       },
@@ -118,6 +125,10 @@ function htmlTables(body: string): string[][][] {
     })
     .transform(body);
   return tables;
+}
+
+function htmlRows(body: string): string[][] {
+  return htmlTables(body).flatMap((table) => table.map(({ cells }) => cells));
 }
 
 function models(ids: readonly string[]): ModelEvidence[] {
@@ -170,7 +181,21 @@ function openaiLifecycle(body: string): ModelEvidence[] | null {
   return entries;
 }
 
-function geminiTable(
+function geminiDate(
+  stated: string,
+  provisional: boolean,
+): string | null | undefined {
+  if (/^(?:N\/A|No shutdown date announced)$/i.test(stated)) return undefined;
+  const confirmed = /^(?:confirmed|scheduled(?: for)?)[: ]+(.+)$/i.exec(
+    stated,
+  )?.[1];
+  const date = calendarDate(confirmed ?? stated);
+  if (date === undefined) return null;
+  // The publisher's policy treats bare dates as earliest possible.
+  return provisional && confirmed === undefined ? undefined : date;
+}
+
+function geminiDataRows(
   rows: readonly string[][],
   shutdownColumn: number,
   provisional: boolean,
@@ -181,13 +206,41 @@ function geminiTable(
     const ids = MODEL_ID.test(model) ? [model] : idsInCode(model);
     const stated = cells[shutdownColumn];
     if (ids.length === 0 || !stated) return null;
-    const confirmed = /^(?:confirmed|scheduled(?: for)?)[: ]+(.+)$/i.exec(
-      stated,
-    )?.[1];
-    // The publisher's policy treats bare dates as earliest possible.
-    result.push(...dated(ids, confirmed ?? (provisional ? "" : stated)));
+    const retiresOn = geminiDate(stated, provisional);
+    if (retiresOn === null) return null;
+    result.push(
+      ...ids.map((model) =>
+        retiresOn === undefined ? { model } : { model, retiresOn },
+      ),
+    );
   }
   return result;
+}
+
+function geminiTable(
+  rows: readonly HtmlRow[],
+  provisional: boolean,
+): ModelEvidence[] | null {
+  const heading = rows.findIndex(
+    ({ cells }) =>
+      (cells[0] === "Model" || cells[0] === "Agent") &&
+      cells.includes("Shutdown date"),
+  );
+  const columns = rows[heading]?.cells;
+  if (columns === undefined) return null;
+  const grouping = ({ cells, headingSpan }: HtmlRow) =>
+    cells.length === 1 && headingSpan === columns.length;
+  if (!rows.slice(0, heading).every(grouping)) return null;
+  const data = rows
+    .slice(heading + 1)
+    .filter((row) => !grouping(row))
+    .map(({ cells }) => cells);
+  const notices = geminiDataRows(
+    data,
+    columns.indexOf("Shutdown date"),
+    provisional,
+  );
+  return columns[0] === "Agent" && notices !== null ? [] : notices;
 }
 
 function geminiLifecycle(body: string): ModelEvidence[] | null {
@@ -199,16 +252,7 @@ function geminiLifecycle(body: string): ModelEvidence[] | null {
     /\bshutdown dates\b[^.!?]{0,150}\bearliest possible\b/i.test(clean);
   const result: ModelEvidence[] = [];
   for (const rows of htmlTables(body)) {
-    const heading = rows.findIndex(
-      (cells) => cells[0] === "Model" && cells.includes("Shutdown date"),
-    );
-    const columns = rows[heading];
-    if (columns === undefined) continue;
-    const notices = geminiTable(
-      rows.slice(heading + 1),
-      columns.indexOf("Shutdown date"),
-      provisional,
-    );
+    const notices = geminiTable(rows, provisional);
     if (notices === null) return null;
     result.push(...notices);
   }
@@ -250,8 +294,7 @@ function goModels(body: string): ModelEvidence[] {
 function antigravityList(body: string): ModelEvidence[] {
   if (!body.includes("CLI / API Identifier")) return [];
   return models(
-    htmlTables(body)
-      .flat()
+    htmlRows(body)
       .map(([, id]) => id ?? "")
       .filter((id) => id.startsWith("gemini-")),
   );
@@ -456,11 +499,7 @@ export const PUBLISHERS: readonly Publisher[] = [
     "model-list",
     (body) =>
       models(
-        (
-          htmlTables(body)
-            .flat()
-            .find(([label]) => label === "MODEL") ?? []
-        ).slice(1),
+        (htmlRows(body).find(([label]) => label === "MODEL") ?? []).slice(1),
       ),
   ),
   publisher(
@@ -478,8 +517,7 @@ export const PUBLISHERS: readonly Publisher[] = [
     "model-list",
     (body) =>
       models(
-        htmlTables(body)
-          .flat()
+        htmlRows(body)
           .map(([id]) => id ?? "")
           .filter((id) => id.startsWith("MiniMax-")),
       ),
