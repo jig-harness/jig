@@ -90,8 +90,13 @@ import { readLedgerSnapshot, resolveLogin } from "./lib/state/ledger-forge.ts";
 import type { Ledger } from "./lib/state/ledger.ts";
 import { isUsableState } from "./lib/state/schema.ts";
 import type { GroundsReplayInput } from "./lib/grounds-metrics.ts";
-import { churnRoundsSetting } from "./lib/status/churn-brake.ts";
-import { type PrSample, resolveRepo, samplePr } from "./lib/sample.ts";
+import { readSummaryReport } from "./summary-findings.ts";
+import {
+  type PrSample,
+  type Repo,
+  resolveRepo,
+  samplePr,
+} from "./lib/sample.ts";
 
 /**
  * Is `oid` an ancestor of `base` in this clone's LOCAL history?
@@ -378,48 +383,53 @@ export interface ReportDeps {
   durableRounds: (pr: string) => Promise<number | null>;
   /** This clone's drive state's autonomy record; absent reads as none held. */
   durableAutonomy?: (pr: string) => Promise<DurableAutonomy | null>;
-  /** The ladder config and durable round evidence the grounds simulation reads; best-effort. */
-  resolveGroundsReplay?: (pr: string) => Promise<GroundsReplayInput>;
+  /** The recorded verdicts and summary-only findings the grounds report reads; best-effort. */
+  resolveGroundsReplay?: (
+    pr: string,
+    repo: Repo,
+    head: string,
+  ) => Promise<GroundsReplayInput>;
   resolveSiblingCommitOids: (sample: PrSample) => Promise<ReadonlySet<string>>;
   resolveEscapeBaseline: typeof resolveEscapeBaseline;
   write: (s: string) => void;
 }
 
-type GroundsEvidence = Pick<
-  GroundsReplayInput,
-  "roundPaths" | "ladderVerdicts" | "churnAckRound"
->;
-
-/** The observations this clone holds for the requested PR, when readable. */
-async function durableGroundsEvidence(pr: string): Promise<GroundsEvidence> {
+/** The ladder verdicts this clone holds for the requested PR, when readable. */
+async function durableLadderVerdicts(
+  pr: string,
+): Promise<Pick<GroundsReplayInput, "ladderVerdicts">> {
   const r = await runDriveState(["get", pr], { stderr: "pipe" });
   if (r.code !== 0) return {};
   try {
     const state: unknown = JSON.parse(r.stdout);
     if (!isUsableState(state, Number.parseInt(pr, 10))) return {};
-    return {
-      roundPaths: state.roundPaths,
-      ...(state.ladderVerdicts === undefined
-        ? {}
-        : { ladderVerdicts: state.ladderVerdicts }),
-      ...(state.churnAckRound === undefined
-        ? {}
-        : { churnAckRound: state.churnAckRound }),
-    };
+    return state.ladderVerdicts === undefined
+      ? {}
+      : { ladderVerdicts: state.ladderVerdicts };
   } catch (error) {
     swallow(error, "drive-state.ts get printed no JSON");
     return {};
   }
 }
 
-/** Read the recorded observations and resolve the current brake setting. */
-async function resolveGroundsReplay(pr: string): Promise<GroundsReplayInput> {
-  const setting = churnRoundsSetting();
+/** Read the recorded observations and the reviewers' summary-only findings. */
+async function resolveGroundsReplay(
+  pr: string,
+  repo: Repo,
+  head: string,
+): Promise<GroundsReplayInput> {
+  const summary = await readSummaryReport(
+    Number.parseInt(pr, 10),
+    `${repo.owner}/${repo.name}`,
+    true,
+    undefined,
+    head,
+  );
   return {
-    ...(await durableGroundsEvidence(pr)),
-    ...(setting.ok
-      ? { churnRounds: setting.value }
-      : { churnRoundsProblem: setting.failure.reason }),
+    ...(await durableLadderVerdicts(pr)),
+    ...(summary.report === null
+      ? { summaryProblem: summary.failure }
+      : { summaryFindings: summary.report.findings }),
   };
 }
 
@@ -461,7 +471,7 @@ export async function runReport(
     await deps.durableRounds(pr),
     await deps.resolveSiblingCommitOids(sample),
     (await deps.durableAutonomy?.(pr)) ?? null,
-    (await deps.resolveGroundsReplay?.(pr)) ?? {},
+    (await deps.resolveGroundsReplay?.(pr, repo, sample.headRefOid)) ?? {},
   );
   const escapeBaseline = await deps.resolveEscapeBaseline();
   deps.write(renderReport(metrics, escapeBaseline, json));

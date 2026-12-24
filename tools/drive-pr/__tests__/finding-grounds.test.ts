@@ -29,8 +29,19 @@ import {
   computeLoopMetrics,
   renderLoopMetrics,
 } from "../../../packages/harness/src/skills/drive-pr/lib/metrics.ts";
-import { isUsableState } from "../../../packages/harness/src/skills/drive-pr/lib/state/schema.ts";
-import type { RoundPaths } from "../../../packages/harness/src/skills/drive-pr/lib/state/round-paths.ts";
+import {
+  type DriveState,
+  freshState,
+  isUsableState,
+} from "../../../packages/harness/src/skills/drive-pr/lib/state/schema.ts";
+import { structuralChurn } from "../../../packages/harness/src/skills/drive-pr/lib/state/churn.ts";
+import {
+  ledgerFromState,
+  renderLedger,
+  seedFromLedger,
+} from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger.ts";
+import { classify } from "../../../packages/harness/src/skills/drive-pr/summary-findings.ts";
+import { runReport } from "../../../packages/harness/src/skills/drive-pr/loop-metrics.ts";
 import type {
   LadderConfig,
   LoadResult,
@@ -65,6 +76,65 @@ const NONE = "This feels messy; please clean it up.";
 const HIGH_HEADER = "**Correctness** | **🟠 Major** | **⚡ Quick win**";
 const LOW_HEADER = "**Style** | **🟡 Minor** | **⚡ Quick win**";
 const highBody = `${HIGH_HEADER}\n\n**Where:** src/app.ts:42\n**What:** \`if (token) return;\`\n**When:** when the token is empty\n**So what:** the operator sees a crash`;
+
+const threadSample = (over: Partial<ThreadSample> = {}): ThreadSample => ({
+  threadId: "t",
+  path: "a.ts",
+  line: 10,
+  isResolved: true,
+  startedBy: "bot-app",
+  startedByBot: true,
+  url: "https://example.invalid/1",
+  outcome: "accepted",
+  reason: "fixed it",
+  settledBody: "fixed it",
+  originalLine: null,
+  diffSide: "RIGHT",
+  isOutdated: false,
+  createdAt: "2026-08-01T00:00:00Z",
+  settledAt: "2026-08-01T01:00:00Z",
+  commentsTruncated: false,
+  category: "correctness",
+  severity: "medium",
+  reviewedHeadOid: null,
+  body: null,
+  ...over,
+});
+const review = (oid: string): ReviewSample => ({
+  oid,
+  submittedAt: `2026-08-0${oid.slice(-1)}T00:00:00Z`,
+  author: "bot-app",
+  isBot: true,
+  initiating: true,
+});
+const sample = (over: Partial<PrSample> = {}): PrSample => ({
+  pr: 1,
+  title: "a pr",
+  state: "OPEN",
+  additions: 0,
+  deletions: 0,
+  changedFiles: 0,
+  baseRefName: "main",
+  headRefOid: "head-5",
+  createdAt: "2026-08-01T00:00:00Z",
+  mergedAt: null,
+  mergeCommitOid: "",
+  commits: [],
+  reviews: [
+    review("head-1"),
+    review("head-2"),
+    review("head-3"),
+    review("head-4"),
+    review("head-5"),
+  ],
+  threads: [],
+  ...over,
+});
+const REJECTED_SAMPLE = sample({
+  threads: [threadSample({ severity: "high", body: NONE })],
+});
+/** Path padding that puts the ledger of the cut-boundary fixture just under the limit. */
+const PATH_PAD = 167;
 
 async function state(
   stateDir: string,
@@ -315,88 +385,7 @@ describe("the round record holds the grounds reading", () => {
 });
 
 describe("the loop-economy grounds report", () => {
-  const thread = (over: Partial<ThreadSample> = {}): ThreadSample => ({
-    threadId: "t",
-    path: "a.ts",
-    line: 10,
-    isResolved: true,
-    startedBy: "bot-app",
-    startedByBot: true,
-    url: "https://example.invalid/1",
-    outcome: "accepted",
-    reason: "fixed it",
-    settledBody: "fixed it",
-    originalLine: null,
-    diffSide: "RIGHT",
-    isOutdated: false,
-    createdAt: "2026-08-01T00:00:00Z",
-    settledAt: "2026-08-01T01:00:00Z",
-    commentsTruncated: false,
-    category: "correctness",
-    severity: "medium",
-    reviewedHeadOid: null,
-    body: null,
-    ...over,
-  });
-  const review = (oid: string): ReviewSample => ({
-    oid,
-    submittedAt: `2026-08-0${oid.slice(-1)}T00:00:00Z`,
-    author: "bot-app",
-    isBot: true,
-    initiating: true,
-  });
-  const sample = (over: Partial<PrSample> = {}): PrSample => ({
-    pr: 1,
-    title: "a pr",
-    state: "OPEN",
-    additions: 0,
-    deletions: 0,
-    changedFiles: 0,
-    baseRefName: "main",
-    headRefOid: "head-5",
-    createdAt: "2026-08-01T00:00:00Z",
-    mergedAt: null,
-    mergeCommitOid: "",
-    commits: [],
-    reviews: [
-      review("head-1"),
-      review("head-2"),
-      review("head-3"),
-      review("head-4"),
-      review("head-5"),
-    ],
-    threads: [],
-    ...over,
-  });
-  const roundPaths: RoundPaths[] = [1, 2, 3, 4].map((round) => ({
-    round,
-    paths: ["a.ts"],
-    severe: true,
-    blobs: { "a.ts": String(round).repeat(40) },
-  }));
-  const ungroundedRecord = (round: number): RoundRecord => ({
-    round,
-    head: `head-${round}`,
-    at: AT,
-    newComments: 1,
-    unresolved: 1,
-    buildFailed: false,
-    conflict: false,
-    gaps: {},
-    seenComment: 1,
-    grounds: [
-      {
-        severity: "high",
-        status: "absent",
-        grounds: {
-          where: "absent",
-          what: "absent",
-          when: "absent",
-          soWhat: "absent",
-        },
-      },
-    ],
-  });
+  const thread = threadSample;
 
   it("prints the grounded share per reviewer with denominators and the replay as a simulation", () => {
     const m = computeLoopMetrics(
@@ -458,11 +447,6 @@ describe("the loop-economy grounds report", () => {
             loweredStance: "declined",
           },
         ],
-        roundPaths: roundPaths.map((entry) => ({
-          ...entry,
-          loweredSevere: false,
-        })),
-        churnRounds: 4,
       },
     );
     expect(m.grounds.severe).toBe(4);
@@ -491,9 +475,6 @@ describe("the loop-economy grounds report", () => {
       wouldDecline: 1,
       changed: true,
     });
-    expect(m.grounds.replay.brake.available).toBe(true);
-    expect(m.grounds.replay.brake.changed).toBe(true);
-    expect(m.grounds.replay.brake.wouldPark?.kind).toBe("same-file");
     const out = renderLoopMetrics(m);
     expect(out).toContain(
       "bot-app — 1/3 severe claims grounded (33.3%) · 1 unreadable · 1 absent",
@@ -506,53 +487,14 @@ describe("the loop-economy grounds report", () => {
     expect(out).toContain(
       "1/2 compared ungrounded severe claim(s) would switch from accepted to declined; 1 without a recorded comparison (simulated)",
     );
-    expect(out).toContain(
-      "churn predicate would trip over the final retained window: same-file",
-    );
     expect(m.grounds.scope).toBe("inline-threads");
+    expect(out).toContain("inline threads only: summary findings not read");
+    // The round evidence holds no judgment per finding, so nothing about the
+    // churn brake is claimed.
+    expect(m.grounds.replay).toEqual({ ladder: m.grounds.replay.ladder });
+    expect(out).not.toContain("churn predicate");
     expect(out.indexOf("thresholds declared")).toBeLessThan(
       out.indexOf("simulation (NOT applied"),
-    );
-  });
-
-  const replayOf = (input: Parameters<typeof computeLoopMetrics>[4]) =>
-    computeLoopMetrics(sample(), null, new Set(), null, input).grounds.replay;
-  it("keeps a round severe when an ungrounded blocker is only lowered to high", () => {
-    const blocker = roundEvidence(
-      [],
-      [{ path: "a.ts", severity: "blocker", text: NONE }],
-    );
-    expect(blocker.loweredSevere).toBe(true);
-    const brake = replayOf({
-      roundPaths: roundPaths.map((entry) => ({
-        ...entry,
-        loweredSevere: blocker.loweredSevere === true,
-      })),
-      churnRounds: 4,
-    }).brake;
-    expect(brake.available).toBe(true);
-    expect(brake.changed).toBe(false);
-    expect(brake.actualPark).toBeNull();
-    expect(brake.wouldPark).toBeNull();
-  });
-
-  it("withholds the brake comparison for older rounds recorded without it", () => {
-    const missing = replayOf({ roundPaths, churnRounds: 4 }).brake;
-    expect(missing.available).toBe(false);
-    expect(missing.reason).toBe(
-      "4 round(s) carry no matching grounds comparison",
-    );
-    expect(missing.wouldPark).toBeNull();
-  });
-
-  it("leaves the brake replay unavailable when the churn setting could not be read", () => {
-    const m = computeLoopMetrics(sample(), null, new Set(), null, {
-      roundPaths,
-      churnRoundsProblem: "DRIVE_PR_CHURN_ROUNDS is not a count",
-    });
-    expect(m.grounds.replay.brake.available).toBe(false);
-    expect(renderLoopMetrics(m)).toContain(
-      "brake    unavailable (the churn-brake setting could not be read: DRIVE_PR_CHURN_ROUNDS is not a count) (simulated)",
     );
   });
 
@@ -635,90 +577,131 @@ describe("the loop-economy grounds report", () => {
     });
   });
 
-  it("replaces the brake comparison on retry while preserving the original round record", async () => {
-    await withStateDir(async (dir) => {
-      for (const entry of roundPaths) {
-        expectSpawnExit(
-          await state(dir, [
-            "bump-round",
-            "999",
-            "--head",
-            String(entry.round).repeat(40),
-          ]),
-          0,
-        );
-        const first = {
-          ...entry,
-          loweredSevere: false,
-          evidence: {
-            head: String(entry.round).repeat(40),
-            comments: [],
-            replies: [],
-            unresolved: 1,
-            buildFailed: false,
-            conflict: false,
-            gaps: {},
-            grounds: ungroundedRecord(entry.round).grounds,
+  it("counts severe summary-only findings per reviewer and in the ladder replay", () => {
+    const m = computeLoopMetrics(
+      sample({
+        threads: [
+          thread({
+            threadId: "inline",
+            startedBy: "bot-app",
+            severity: "high",
+            body: ALL_FOUR,
+            path: "a.ts",
+            line: null,
+            originalLine: 10,
+          }),
+        ],
+      }),
+      null,
+      new Set(),
+      null,
+      {
+        summaryFindings: [
+          {
+            fingerprint: "only-in-summary",
+            source: "body",
+            reviewer: "summary-bot[bot]",
+            path: "b.ts",
+            line: 3,
+            severity: "high",
+            text: NONE,
           },
-        };
-        expectSpawnExit(
-          await state(
-            dir,
-            ["record-paths", "999", "--stdin-json"],
-            JSON.stringify(first),
-          ),
-          0,
-        );
-      }
-
-      const read = async () =>
-        JSON.parse((await state(dir, ["get", "999"])).stdout) as {
-          roundPaths: RoundPaths[];
-          roundRecords: RoundRecord[];
-        };
-      const firstReplay = replayOf(await read()).brake;
-      expect(firstReplay.wouldPark?.kind).toBe("same-file");
-      expect(firstReplay.actualPark).toBeNull();
-
-      const last = roundPaths.at(-1);
-      if (last === undefined) throw new Error("expected a final round");
-      const retry = { ...last, loweredSevere: true };
-      expectSpawnExit(
-        await state(
-          dir,
-          ["record-paths", "999", "--stdin-json"],
-          JSON.stringify(retry),
-        ),
-        0,
-      );
-      const measured = await read();
-      expect(measured.roundRecords[3]?.grounds).toEqual(
-        ungroundedRecord(4).grounds,
-      );
-      expect(replayOf(measured).brake).toMatchObject({
-        available: true,
-        actualPark: firstReplay.actualPark,
-        wouldPark: null,
-        changed: false,
-      });
-
-      const withdraw = { paths: last.paths, round: last.round, withdraw: true };
-      expectSpawnExit(
-        {
-          ...(await state(
-            dir,
-            ["record-paths", "999", "--stdin-json"],
-            JSON.stringify(withdraw),
-          )),
-          stderr: "",
-        },
-        4,
-      );
-      expect((await read()).roundPaths[3]).toEqual({
-        round: last.round,
-        paths: last.paths,
-      });
+          {
+            fingerprint: "carried-inline",
+            source: "backlog",
+            reviewer: "bot-app[bot]",
+            path: "a.ts",
+            line: 10,
+            severity: "high",
+            text: NONE,
+          },
+          {
+            fingerprint: "carried-alone",
+            source: "backlog",
+            reviewer: "bot-app[bot]",
+            path: "a.ts",
+            line: 10,
+            severity: "high",
+            text: ALL_FOUR,
+          },
+          {
+            fingerprint: "minor",
+            source: "body",
+            reviewer: "summary-bot[bot]",
+            path: "b.ts",
+            line: 4,
+            severity: "medium",
+            text: NONE,
+          },
+        ],
+        ladderVerdicts: [
+          {
+            key: "only-in-summary",
+            severity: "high",
+            round: 5,
+            stance: "accepted",
+            passGrounds: "absent",
+            loweredStance: "declined",
+          },
+        ],
+      },
+    );
+    expect(m.grounds.byAuthor["summary-bot"]).toMatchObject({
+      severe: 1,
+      grounded: 0,
+      absent: 1,
+      passJudged: 1,
     });
+    // One backlog entry is the inline thread's own finding; the second at the
+    // same line has no thread left to be, so it still counts.
+    expect(m.grounds.byAuthor["bot-app"]).toMatchObject({
+      severe: 2,
+      grounded: 2,
+    });
+    expect(m.grounds.scope).toBe("inline-threads-and-summary");
+    const out = renderLoopMetrics(m);
+    expect(out).toContain("summary-bot — 0/1 severe claims grounded (0.0%)");
+    expect(out).toContain(
+      "1/1 compared ungrounded severe claim(s) would switch from accepted to declined (simulated)",
+    );
+  });
+
+  it("names the reviewer on each summary finding it classifies", () => {
+    const report = classify({
+      pr: 1,
+      stickyCommentId: 1,
+      stickyBody: "- `src/b.ts:3` — **high** — broken",
+      stickyAuthor: "summary-bot[bot]",
+      anchoredKeys: [],
+      addressedFingerprints: new Set(),
+    });
+    expect(report.findings).toHaveLength(1);
+    expect(report.findings[0]?.reviewer).toBe("summary-bot[bot]");
+  });
+
+  it("reads the summary findings of the sampled pull request into the printed report", async () => {
+    let out = "";
+    const asked: unknown[] = [];
+    await runReport("1", false, {
+      resolveRepo: async () => ({ owner: "o", name: "r" }),
+      samplePr: async () => sample(),
+      durableRounds: async () => null,
+      resolveSiblingCommitOids: async () => new Set<string>(),
+      resolveEscapeBaseline: async () => null,
+      resolveGroundsReplay: (pr, repo, head) => {
+        asked.push(pr, repo, head);
+        return Promise.resolve({
+          summaryProblem: "cannot read the summary-only findings of #1",
+        });
+      },
+      write: (text) => {
+        out += text;
+      },
+    });
+    expect(asked).toEqual(["1", { owner: "o", name: "r" }, "head-5"]);
+    expect(out).toContain(
+      "inline threads only: cannot read the summary-only findings of #1",
+    );
   });
 
   it("counts an unreadable text apart from absent and keeps it ungrounded", () => {
@@ -740,6 +723,215 @@ describe("the loop-economy grounds report", () => {
 });
 
 describe("recording grounds changes no outcome, ladder verdict, park or exit code", () => {
+  it("records the pass's judgment of a finding it did not accept", async () => {
+    await withStateDir(async (dir) => {
+      expectSpawnExit(
+        await state(dir, ["bump-round", "999", "--head", SHA]),
+        0,
+      );
+      const record = (value: unknown) =>
+        state(dir, ["record-grounds", "999"], JSON.stringify(value));
+      const verdicts = async () =>
+        JSON.parse((await state(dir, ["get", "999"])).stdout).ladderVerdicts;
+      const rejected = { key: "rejected", severity: "high", grounds: "absent" };
+      expectSpawnExit(await record(rejected), 0);
+      const observed = {
+        key: "rejected",
+        stance: "declined",
+        observed: true,
+        round: 1,
+        severity: "high",
+        passGrounds: "absent",
+      };
+      expect(await verdicts()).toEqual([observed]);
+      // An observation never admits an accepted hold.
+      const hold = await state(dir, [
+        "hold",
+        "999",
+        "--key",
+        "rejected",
+        "--kind",
+        "thread",
+        "--outcome",
+        "accepted",
+        "--comment-url",
+        "https://github.com/o/r/pull/999#discussion_r1",
+      ]);
+      expect(hold.exitCode).toBe(2);
+      expect(hold.stderr).toContain("no accepted decline-ladder verdict");
+
+      // A verdict the ladder gave keeps its stance and round.
+      const accepted = { key: "accepted", stance: "accepted", round: 1 };
+      expectSpawnExit(
+        await state(dir, ["record-ladder", "999"], JSON.stringify(accepted)),
+        0,
+      );
+      expectSpawnExit(
+        await record({ key: "accepted", severity: "high", grounds: "present" }),
+        0,
+      );
+      expect(await verdicts()).toEqual([
+        observed,
+        { ...accepted, severity: "high", passGrounds: "present" },
+      ]);
+
+      for (const bad of [
+        { ...rejected, severity: "medium" },
+        { ...rejected, grounds: "maybe" },
+        { ...rejected, key: "" },
+        { ...rejected, stance: "accepted" },
+      ])
+        expect((await record(bad)).exitCode).toBe(2);
+
+      const m = computeLoopMetrics(
+        {
+          ...REJECTED_SAMPLE,
+          threads: REJECTED_SAMPLE.threads.map((t) => ({
+            ...t,
+            threadId: "rejected",
+          })),
+        },
+        null,
+        new Set(),
+        null,
+        { ladderVerdicts: await verdicts() },
+      );
+      expect(m.grounds.byAuthor["bot-app"]).toMatchObject({
+        severe: 1,
+        absent: 1,
+        passJudged: 1,
+      });
+      expect(m.grounds.replay.ladder).toMatchObject({
+        unattributed: 1,
+        wouldDecline: 0,
+      });
+    });
+  });
+
+  it("leaves the churn brake's evidence and the ledger's cut as they are without it", async () => {
+    // Four rounds of 40 paths, sized so that a few bytes more per round push
+    // the ledger over the forge's 65,536-byte limit.
+    const capture = (withGrounds: boolean) =>
+      withStateDir(async (dir) => {
+        for (const round of [1, 2, 3, 4]) {
+          const head = String(round).repeat(40);
+          expectSpawnExit(
+            await state(dir, ["bump-round", "999", "--head", head]),
+            0,
+          );
+          const paths = Array.from(
+            { length: 40 },
+            (_, i) =>
+              `src/${"p".repeat(PATH_PAD + (i === 0 ? 9 : 0))}${String(i).padStart(2, "0")}.ts`,
+          );
+          const evidence = roundEvidence(
+            [],
+            [{ path: "src/a.ts", severity: "high", text: NONE }],
+          );
+          expectSpawnExit(
+            await state(
+              dir,
+              ["record-paths", "999", "--stdin-json"],
+              JSON.stringify({
+                paths,
+                severe: evidence.severe,
+                blobs: Object.fromEntries(paths.map((p) => [p, head])),
+                evidence: roundObservation({
+                  ...emptyReport(),
+                  apiHead: head,
+                  roundGrounds: withGrounds ? evidence.grounds : null,
+                }),
+              }),
+            ),
+            0,
+          );
+        }
+        const stored = JSON.parse(
+          (await state(dir, ["get", "999"])).stdout,
+        ) as DriveState;
+        const built = ledgerFromState(stored, {
+          generation: 1,
+          driver: {
+            actor: "wt-aaaaaaaaaaaaaaaa",
+            clone: "clone-a",
+            heartbeat: AT,
+            state: "running",
+          },
+          narrative: [],
+          claims: [],
+        });
+        const plain = { ...built };
+        delete plain.roundRecords;
+        const rendered = renderLedger(plain);
+        if ("error" in rendered) throw new Error(rendered.error);
+        const whole = renderLedger(built);
+        if ("error" in whole) throw new Error(whole.error);
+        const seeded = seedFromLedger(freshState(999), whole.ledger);
+        if ("error" in seeded) throw new Error(seeded.error);
+        return {
+          bytes: Buffer.byteLength(rendered.body, "utf8"),
+          roundPaths: whole.ledger.roundPaths,
+          lost: seeded.state.churnEvidenceLost,
+          brake: structuralChurn(stored, { rounds: 4 }),
+        };
+      });
+    const [off, on] = await Promise.all([capture(false), capture(true)]);
+    // The fixture sits right under the limit, so any added byte is seen.
+    expect(off.bytes).toBeGreaterThan(65_536 - 84);
+    expect(off.bytes).toBeLessThanOrEqual(65_536);
+    expect(off.roundPaths).toHaveLength(4);
+    expect(on).toEqual(off);
+    expect(on.lost).not.toBe(true);
+  }, 30_000);
+
+  it("parks a same-file streak at the same round with the recording on", async () => {
+    const parkedAt = (severity: string, withGrounds: boolean) =>
+      withStateDir(async (dir) => {
+        const evidence = roundEvidence(
+          [],
+          [{ path: "a.ts", severity, text: NONE }],
+        );
+        const trips: unknown[] = [];
+        for (const round of [1, 2, 3, 4]) {
+          const head = String(round).repeat(40);
+          await state(dir, ["bump-round", "999", "--head", head]);
+          expectSpawnExit(
+            await state(
+              dir,
+              ["record-paths", "999", "--stdin-json"],
+              JSON.stringify({
+                paths: evidence.paths,
+                severe: evidence.severe,
+                blobs: { "a.ts": head },
+                evidence: roundObservation({
+                  ...emptyReport(),
+                  apiHead: head,
+                  roundGrounds: withGrounds ? evidence.grounds : null,
+                }),
+              }),
+            ),
+            0,
+          );
+          trips.push(
+            structuralChurn(
+              JSON.parse((await state(dir, ["get", "999"])).stdout),
+              { rounds: 4 },
+            ),
+          );
+        }
+        return trips;
+      });
+    for (const severity of ["medium", "high"]) {
+      const [off, on] = await Promise.all([
+        parkedAt(severity, false),
+        parkedAt(severity, true),
+      ]);
+      expect(on).toEqual(off);
+      expect(off.slice(0, 3)).toEqual([null, null, null]);
+      expect(off[3] === null).toBe(severity === "high");
+    }
+  }, 30_000);
+
   it("records the comparison without changing the keyed ladder verdict or exit", async () => {
     await withStateDir(async (dir) => {
       for (const head of ["a", "b", "c", "d"])
@@ -868,7 +1060,9 @@ reply:
         );
         const stored = JSON.parse(
           (await state(dir, ["get", "999"])).stdout,
-        ) as { roundRecords?: RoundRecord[] };
+        ) as {
+          roundRecords?: RoundRecord[];
+        };
         const escalation = await state(dir, ["escalation-due", "999"]);
         const entry = stored.roundRecords?.[0];
         if (entry === undefined) throw new Error("no round record");

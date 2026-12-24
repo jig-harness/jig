@@ -17,8 +17,6 @@ import {
 /** What `record-paths` may store beside a round's paths. */
 export interface RoundFacts {
   severe?: boolean;
-  /** Whether a severe round stays severe in the observational comparison. */
-  loweredSevere?: boolean;
   blobs?: Record<string, string>;
 }
 
@@ -41,23 +39,14 @@ export function isObjectId(v: unknown): v is string {
 export function isRoundFacts(
   severe: unknown,
   blobs: unknown,
-  loweredSevere: unknown,
   paths: readonly string[],
 ): boolean {
   if (severe !== undefined && typeof severe !== "boolean") return false;
-  if (!usableLoweredSeverity(severe, loweredSevere)) return false;
   if (blobs === undefined) return true;
   if (!isRecord(blobs)) return false;
   const recorded = new Set(paths);
   return Object.entries(blobs).every(
     ([path, id]) => recorded.has(path) && isObjectId(id),
-  );
-}
-
-/** Only a measured severe round may carry its lowered comparison. */
-function usableLoweredSeverity(severe: unknown, lowered: unknown): boolean {
-  return (
-    lowered === undefined || (severe === true && typeof lowered === "boolean")
   );
 }
 
@@ -78,9 +67,6 @@ export function roundFactsFor(
   );
   return {
     ...(facts.severe === undefined ? {} : { severe: facts.severe }),
-    ...(facts.severe === true && facts.loweredSevere !== undefined
-      ? { loweredSevere: facts.loweredSevere }
-      : {}),
     ...(Object.keys(blobs).length === 0 ? {} : { blobs }),
   };
 }
@@ -134,18 +120,6 @@ function judgedProblem(judged: unknown): string | null {
   return null;
 }
 
-/** Can accompany a new observation, and must be absent when withdrawing one. */
-const MEASURED_FIELDS = ["severe", "blobs", "loweredSevere"];
-
-/** Why a request to withdraw a particular observation is malformed. */
-function judgedInputProblem(value: Record<string, unknown>): string | null {
-  if (value.judged === undefined) return null;
-  if (value.round === undefined) return "judged requires round";
-  if (MEASURED_FIELDS.some((field) => value[field] !== undefined))
-    return "judged cannot be combined with measured facts";
-  return judgedProblem(value.judged);
-}
-
 /** Why `withdraw` in `--stdin-json` is malformed, or `null`. */
 function withdrawProblem(value: Record<string, unknown>): string | null {
   if (value.withdraw === undefined) return null;
@@ -153,13 +127,13 @@ function withdrawProblem(value: Record<string, unknown>): string | null {
     return "withdraw must be true or false";
   if (value.withdraw && value.round === undefined)
     return "withdraw requires round";
-  if (value.withdraw && value.judged !== undefined)
-    return "withdraw cannot be combined with judged";
   if (
     value.withdraw &&
-    MEASURED_FIELDS.some((field) => value[field] !== undefined)
+    (value.judged !== undefined ||
+      value.severe !== undefined ||
+      value.blobs !== undefined)
   )
-    return "withdraw cannot be combined with measured facts";
+    return "withdraw cannot be combined with judged, severe or blobs";
   return null;
 }
 
@@ -232,12 +206,6 @@ function optionalRoundFields(
   };
 }
 
-function loweredSeverityProblem(value: Record<string, unknown>): string | null {
-  return usableLoweredSeverity(value.severe, value.loweredSevere)
-    ? null
-    : "loweredSevere must be Boolean and requires severe: true";
-}
-
 /**
  * Read the JSON form of `record-paths --stdin-json`: `{"paths": [...],
  * "severe"?: bool, "blobs"?: {path: id}, "round"?: n, "evidence"?: {…}}`
@@ -268,20 +236,25 @@ export function parseRoundInput(text: string):
   const problem =
     inputProblem(value) ??
     withdrawProblem(value) ??
-    judgedInputProblem(value) ??
-    loweredSeverityProblem(value) ??
+    judgedProblem(value.judged) ??
+    (value.judged !== undefined && value.round === undefined
+      ? "judged requires round"
+      : null) ??
+    (value.judged !== undefined &&
+    (value.severe !== undefined || value.blobs !== undefined)
+      ? "judged cannot be combined with severe or blobs"
+      : null) ??
     observationProblem(value.evidence);
   if (problem !== null) return { problem };
   const roundEvidence = parseRecordedRoundEvidence(value.roundEvidence);
   if ("problem" in roundEvidence) return roundEvidence;
-  const { severe, blobs, loweredSevere } = value as RoundFacts;
+  const { severe, blobs } = value as RoundFacts;
   return {
     paths: value.paths as string[],
     ...optionalRoundFields(value, roundEvidence.value),
     facts: {
       ...(severe === undefined ? {} : { severe }),
       ...(blobs === undefined ? {} : { blobs }),
-      ...(loweredSevere === undefined ? {} : { loweredSevere }),
     },
   };
 }

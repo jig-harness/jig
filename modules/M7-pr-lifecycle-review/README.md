@@ -266,8 +266,8 @@ per-forge, per-bot wiring lives in [mappings.md](mappings.md).
    whose text is missing, truncated or otherwise unreadable is not a
    question: it keeps the severity it claims and stays blocking until someone
    reads it. The round record stores the automatic reading for every severe
-   finding it enumerates. The keyed ladder verdict stores the pass's judgment
-   when one is supplied. The loop-economy report prefers a matching pass
+   finding it enumerates. The drive's keyed ladder verdicts store
+   the pass's judgment, whatever the finding's disposition. The loop-economy report prefers a matching pass
    judgment and reports how many it used. It prints the grounded share per
    reviewer and simulates reading ungrounded claims one severity lower.
    It declares the thresholds before showing the replay. Recording these
@@ -528,7 +528,8 @@ a profile for. Teams that drive with drive-pr need a reviewer that produces that
 each reviewer Jig knows of meets. The same table's **Finding grounds**
 column says whether a reviewer emits the four grounds as labelled fields the
 drive can read, or the triaging pass must judge them from prose. The pass
-records its judgment of a prose finding with its keyed ladder verdict. The
+records its judgment of a prose finding beside the drive's keyed ladder
+verdicts. The
 round record reads labelled fields with
 [`finding-grounds.ts`](../../plugin/shared/drive/finding-grounds.ts).
 The economy report prefers a matching pass judgment and includes its

@@ -30,7 +30,7 @@ pages avoid the primary REST rate limit. Reads before actions remain fresh.
 The [cost report](../../CONFIGURATION.md#outbound-cost-reports) counts
 `304 Not Modified` answers separately so you can check the savings.
 
-The practice it implements is Jig's [M7 — PR lifecycle & review](https://github.com/jig-harness/jig/blob/main/modules/M7-pr-lifecycle-review/README.md); its loop-cost reports belong to [M11 — Process observability](https://github.com/jig-harness/jig/blob/main/modules/M11-process-observability/README.md). Its loop-economy block also prints, per reviewer with denominators, how many severe findings showed the four finding grounds, and a declared simulation of what the decline ladder and the structural-churn brake would have done had ungrounded claims been read one severity lower; recording the grounds changes no outcome, verdict, park or exit code ([loop cost](references/loop-cost.md)).
+The practice it implements is Jig's [M7 — PR lifecycle & review](https://github.com/jig-harness/jig/blob/main/modules/M7-pr-lifecycle-review/README.md); its loop-cost reports belong to [M11 — Process observability](https://github.com/jig-harness/jig/blob/main/modules/M11-process-observability/README.md). Its loop-economy block also prints, per reviewer with denominators, how many severe findings showed the four finding grounds, and a declared simulation of what the decline ladder would have done had ungrounded claims been read one severity lower; recording the grounds changes no outcome, verdict, park or exit code ([loop cost](references/loop-cost.md)).
 
 This page is for **you, the human** — the operator contract agents follow is the skill itself: [`SKILL.md`](SKILL.md) and [`terminal-states.md`](references/terminal-states.md).
 

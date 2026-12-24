@@ -482,7 +482,7 @@ export function reviewBodyReport(input: ReviewBodyInput): SummaryReport {
       if (seen.has(f.fingerprint)) return;
       seen.add(f.fingerprint);
       const addressed = addressedAt(review.commit).has(f.fingerprint);
-      findings.push({ ...f, addressed });
+      findings.push({ ...f, reviewer: input.login, addressed });
     };
     const parsed = parseReviewBody(input.format, review.body);
     for (const e of parsed.entries) {

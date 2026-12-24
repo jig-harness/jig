@@ -126,9 +126,9 @@ it, and an old record without the field still loads. The drive's keyed
 `ladderVerdicts` can carry `severity`, an automatic field reading in
 `grounds`, or the pass's aggregate judgment in `passGrounds`. For an
 absent reading with a measured ladder round, `loweredStance` records the
-counterfactual with the same policy and inputs. A severe `roundPaths` entry
-can carry `loweredSevere`, measured with that entry's own severity and
-anchors and replaced or withdrawn with those facts.
+counterfactual with the same policy and inputs. An entry with `observed: true`
+holds the pass's judgment of a finding the ladder did not judge; its stance is
+always `declined`, so it admits no hold.
 
 No gate, brake or re-arm reads these records, and they cost nothing else its
 place. A ledger too large for its comment first keeps the newest three entries

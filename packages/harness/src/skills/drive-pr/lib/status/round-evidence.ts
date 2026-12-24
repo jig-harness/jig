@@ -86,7 +86,6 @@ export function roundEvidence(
   paths: string[];
   severe: boolean | null;
   grounds: SevereFindingGrounds[];
-  loweredSevere: boolean | null;
 } {
   const paths = [
     ...new Set([
@@ -114,19 +113,7 @@ export function roundEvidence(
     paths,
     severe: grounds.length > 0 ? true : unknown ? null : false,
     grounds,
-    loweredSevere: loweredSeverity(grounds, unknown),
   };
-}
-
-/** Unknown severity or unreadable grounds can still keep the round severe. */
-function loweredSeverity(
-  grounds: readonly SevereFindingGrounds[],
-  unknown: boolean,
-): boolean | null {
-  if (grounds.length === 0) return null;
-  if (grounds.some((g) => g.severity === "blocker" || g.status !== "absent"))
-    return true;
-  return unknown ? null : false;
 }
 
 /**
@@ -138,12 +125,10 @@ export function applyRoundEvidence(
     openThreadPaths: string[] | null;
     roundSevere: boolean | null;
     roundGrounds: SevereFindingGrounds[] | null;
-    roundLoweredSevere: boolean | null;
   },
   evidence: ReturnType<typeof roundEvidence>,
 ): void {
   report.openThreadPaths = evidence.paths;
   report.roundSevere = evidence.severe;
   report.roundGrounds = evidence.grounds;
-  report.roundLoweredSevere = evidence.loweredSevere;
 }

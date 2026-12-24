@@ -118,10 +118,13 @@ fact. A design or maintainability concern is advisory unless the choice is a
 
 For a keyed ladder verdict on a `high` or `blocker` finding, record the
 pass's judgment with `--grounds present|absent|unreadable`. To read labelled
-fields automatically, use `--finding-text <file>`. The round record reads
+fields automatically, use `--finding-text <file>`. In a driven pull request, a
+severe finding with any other disposition gets its judgment from
+`drive-state record-grounds`
+([round triage](../../drive-pr/references/round-triage.md)). The round record reads
 labelled fields for each severe finding it enumerates. The loop-economy
 report prefers the pass's judgment when it matches the finding and
-severity, and presents the share and its ladder and brake comparisons with
+severity, and presents the share and its ladder comparison with
 denominators.
 
 An unreadable finding keeps its claimed severity and stays blocking until

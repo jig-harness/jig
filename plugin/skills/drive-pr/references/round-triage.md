@@ -76,8 +76,21 @@ For a `high` or `blocker` finding, pass `--grounds` with the triaging pass's
 reading of the four [finding grounds](../../resolve-review-comments/references/triage-rubric.md#finding-grounds)
 from prose, or `--finding-text <file>` for a text the reader can read; a
 missing reading records `unreadable`. The verdict stores that reading beside
-the severity it read. It is an observation only and changes no outcome,
-verdict, ladder stance, park or exit code.
+the severity it read. A `high` or `blocker` finding that lands on any other
+disposition (rejected, parked, deferred, `wont-fix` or a question) never
+reaches the ladder, so record its reading with `record-grounds`, one JSON
+object on stdin
+(`{"key": "<threadId|fingerprint>", "severity": "high", "grounds": "absent"}`):
+
+**exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
+
+```bash
+bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/grounds.json -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state record-grounds [PR]
+```
+
+Either reading is an observation only and changes no outcome, verdict, ladder
+stance, park or exit code. `record-grounds` never writes an accepting verdict,
+and missing grounds are no reason to change a disposition.
 
 The command records its verdict in the drive state, with the severity it read
 and, for a `high` or `blocker` finding, its grounds reading beside it. The

@@ -20,6 +20,11 @@ export interface RecordedLadderVerdict extends LadderGroundsObservation {
   round: number;
   /** The severity the triaging pass read for the finding, beside its verdict. */
   severity?: (typeof SEVERITY_TOKENS)[number];
+  /**
+   * Written by `record-grounds` for a finding the ladder did not judge. Its
+   * stance is always `declined`, so no reader takes it for an accepting one.
+   */
+  observed?: true;
 }
 
 function usableGrounds(value: Record<string, unknown>): boolean {
@@ -46,6 +51,8 @@ export function isVerdict(value: unknown): value is RecordedLadderVerdict {
     (value.severity === undefined ||
       (typeof value.severity === "string" &&
         (SEVERITY_TOKENS as readonly string[]).includes(value.severity))) &&
+    (value.observed === undefined ||
+      (value.observed === true && value.stance === "declined")) &&
     usableGrounds(value)
   );
 }

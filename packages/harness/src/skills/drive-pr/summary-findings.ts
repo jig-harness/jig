@@ -165,6 +165,8 @@ export interface SummaryFinding {
   /** A `categories` token from `.config/review-triage.yaml`, or `unknown` — see `categoryOf`. */
   category: string;
   text: string;
+  /** The login whose summary or review body states it; absent when not known. */
+  reviewer?: string;
   addressed: boolean;
   backlogEvidence?: BacklogEvidence;
   answerOutcome?: string;
@@ -357,6 +359,7 @@ export function classify(input: ClassifyInput): SummaryReport {
     const answer = input.addressedOutcomes?.get(f.fingerprint);
     findings.push({
       ...f,
+      ...(input.stickyAuthor ? { reviewer: input.stickyAuthor } : {}),
       addressed: addressedFingerprints.has(f.fingerprint),
       ...(answer !== undefined
         ? {

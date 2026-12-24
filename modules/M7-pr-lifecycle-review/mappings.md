@@ -520,11 +520,13 @@ four grounds as labelled fields (`Where:`, `What:`, `When:`, `So what:`)
 lets the drive read them directly (the reader is
 `plugin/shared/drive/finding-grounds.ts`), while a reviewer that posts
 prose relies on the triaging pass to judge them. A keyed ladder verdict
-can record that judgment with `--grounds present|absent|unreadable`.
+can record that judgment with `--grounds present|absent|unreadable`, and
+`drive-state record-grounds` records it for a severe finding the ladder does
+not judge.
 `--finding-text` reads labelled fields automatically. The round record
 uses the automatic reading, and the economy report prefers a matching
 pass judgment when available. It prints the grounded share per reviewer
-and the simulated ladder and brake comparisons. These observations leave
+and the simulated ladder comparison. These observations leave
 the outcome, verdict, park and exit code as decided by the gate. No
 reviewer in the table emits the grounds as fields today; the reference
 reviewer's companion issue covers adding them.

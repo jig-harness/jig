@@ -1,9 +1,11 @@
 /**
  * The loop-economy grounds block: how many of each reviewer's severe claims
  * (`high` or `blocker`) showed the four grounds, with unreadable counted
- * apart from absent, and a declared simulation of what the decline ladder and
- * the structural-churn brake would have done had ungrounded severe claims
- * been read one severity lower.
+ * apart from absent, and a declared simulation of what the decline ladder
+ * would have done had ungrounded severe claims been read one severity lower.
+ * The structural-churn brake is not simulated: a round's evidence holds its
+ * severity and files, not the pass's judgment of each finding, so a replay
+ * could contradict the share printed above it.
  *
  * It is a REPORT and nothing acts on it: recording grounds changes no
  * triage outcome, ladder verdict, park or exit code, and no threshold below
@@ -16,9 +18,8 @@ import {
   type GroundStatus,
 } from "../../../../../../plugin/shared/drive/finding-grounds.ts";
 import type { PrSample, ThreadSample } from "./sample.ts";
-import { structuralChurn, type ChurnTrip } from "./state/churn.ts";
 import type { RecordedLadderVerdict } from "./state/ladder-verdict-model.ts";
-import { ROUND_PATHS_WINDOW, type RoundPaths } from "./state/round-paths.ts";
+import type { SummaryFinding } from "../summary-findings.ts";
 
 /** Declared before the replay is read: thresholds for acting on the grounds report. */
 const GROUNDS_REPLAY_THRESHOLDS = {
@@ -30,7 +31,7 @@ const GROUNDS_REPLAY_THRESHOLDS = {
 
 /** The threshold declaration a reader sees before the simulated replay. */
 function declareGroundsThresholds(): string {
-  return `thresholds declared before the replay is read: act on a reviewer with ${GROUNDS_REPLAY_THRESHOLDS.minSevereClaims}+ severe claim(s) whose grounded share is below ${(GROUNDS_REPLAY_THRESHOLDS.minGroundedShare * 100).toFixed(1)}%, or when the simulated ladder or churn-brake outcome changes`;
+  return `thresholds declared before the replay is read: act on a reviewer with ${GROUNDS_REPLAY_THRESHOLDS.minSevereClaims}+ severe claim(s) whose grounded share is below ${(GROUNDS_REPLAY_THRESHOLDS.minGroundedShare * 100).toFixed(1)}%, or when the simulated ladder outcome changes`;
 }
 
 export interface ReviewerGrounds {
@@ -42,15 +43,19 @@ export interface ReviewerGrounds {
   passJudged: number;
 }
 
+/** A summary-only finding as far as this report reads it. */
+export type SummaryClaim = Pick<
+  SummaryFinding,
+  "fingerprint" | "source" | "reviewer" | "path" | "line" | "severity" | "text"
+>;
+
 export interface GroundsReplayInput {
   /** Verdicts and their comparisons from the policy that decided each finding. */
   ladderVerdicts?: readonly RecordedLadderVerdict[];
-  /** The durable per-round anchor evidence, for the churn-brake replay. */
-  roundPaths?: readonly RoundPaths[];
-  churnAckRound?: number;
-  churnRounds?: number;
-  /** Why the churn-brake setting could not be read; the brake replay is then unavailable with this reason. */
-  churnRoundsProblem?: string;
+  /** The reviewers' summary-only findings, which have no thread. */
+  summaryFindings?: readonly SummaryClaim[];
+  /** Why the summary-only findings could not be read; the report then says so. */
+  summaryProblem?: string;
 }
 
 export interface LadderReplay {
@@ -63,22 +68,15 @@ export interface LadderReplay {
   changed: boolean;
 }
 
-export interface BrakeReplay {
-  available: boolean;
-  reason: string;
-  actualPark: ChurnTrip | null;
-  wouldPark: ChurnTrip | null;
-  changed: boolean;
-}
-
 export interface GroundsReplay {
   ladder: LadderReplay;
-  brake: BrakeReplay;
 }
 
 export interface GroundsMetrics {
-  /** What the share and the replay read: bot-started inline review threads only, never summary findings. */
-  scope: "inline-threads";
+  /** What the share and the replay read: bot-started inline review threads, and summary-only findings when they were read. */
+  scope: "inline-threads" | "inline-threads-and-summary";
+  /** Why the summary-only findings are not counted; `null` when they are. */
+  summaryProblem: string | null;
   severe: number;
   grounded: number;
   absent: number;
@@ -87,32 +85,6 @@ export interface GroundsMetrics {
   passJudged: number;
   byAuthor: Record<string, ReviewerGrounds>;
   replay: GroundsReplay;
-}
-
-function sameTrip(a: ChurnTrip | null, b: ChurnTrip | null): boolean {
-  if (a === null || b === null) return a === b;
-  return (
-    a.kind === b.kind &&
-    JSON.stringify(a.paths) === JSON.stringify(b.paths) &&
-    JSON.stringify(a.rounds) === JSON.stringify(b.rounds)
-  );
-}
-
-/** Replace severity only with a comparison published alongside the same facts. */
-function loweredRounds(roundPaths: readonly RoundPaths[]): {
-  rounds: RoundPaths[];
-  missing: number;
-} {
-  let missing = 0;
-  const rounds = roundPaths.map((entry) => {
-    if (entry.severe === false) return entry;
-    if (entry.loweredSevere === undefined) {
-      missing += 1;
-      return entry;
-    }
-    return { ...entry, severe: entry.loweredSevere };
-  });
-  return { rounds, missing };
 }
 
 function ladderReplayOf(
@@ -132,45 +104,6 @@ function ladderReplayOf(
     unattributed: ungrounded.length - compared.length,
     wouldDecline,
     changed: wouldDecline > 0,
-  };
-}
-
-function brakeReplayOf(input: GroundsReplayInput): BrakeReplay {
-  const unavailable = (reason: string): BrakeReplay => ({
-    available: false,
-    reason,
-    actualPark: null,
-    wouldPark: null,
-    changed: false,
-  });
-  if (input.churnRoundsProblem !== undefined)
-    return unavailable(
-      `the churn-brake setting could not be read: ${input.churnRoundsProblem}`,
-    );
-  const opts = { rounds: input.churnRounds ?? 4 };
-  const ack = input.churnAckRound ?? 0;
-  const paths = (input.roundPaths?.filter((p) => p.round > ack) ?? []).slice(
-    -ROUND_PATHS_WINDOW,
-  );
-  if (paths.length === 0)
-    return unavailable("no durable round evidence was read");
-  const lowered = loweredRounds(paths);
-  if (opts.rounds !== 0 && lowered.missing > 0)
-    return unavailable(
-      `${lowered.missing} round(s) carry no matching grounds comparison`,
-    );
-  const base = { roundPaths: paths };
-  const actualPark = structuralChurn(base, opts);
-  const wouldPark = structuralChurn(
-    { ...base, roundPaths: lowered.rounds },
-    opts,
-  );
-  return {
-    available: true,
-    reason: "",
-    actualPark,
-    wouldPark,
-    changed: !sameTrip(actualPark, wouldPark),
   };
 }
 
@@ -202,32 +135,80 @@ function total(
   return buckets.reduce((n, bucket) => n + pick(bucket), 0);
 }
 
-/** A recorded judgment applies only to the same finding and claimed severity. */
-function verdictFor(
-  thread: ThreadSample,
-  verdicts: ReadonlyMap<string, RecordedLadderVerdict>,
-): RecordedLadderVerdict | undefined {
-  const verdict = verdicts.get(thread.threadId);
-  return verdict?.severity === thread.severity ? verdict : undefined;
+/** One severe claim, inline or summary-only. */
+interface SevereClaim {
+  key: string;
+  reviewer: string;
+  severity: string;
+  text: string | null | undefined;
 }
 
-function readBotGrounds(
-  sample: PrSample,
-  records: GroundsReplayInput["ladderVerdicts"],
-) {
-  const byAuthor: Record<string, ReviewerGrounds> = Object.create(null);
-  const verdicts = new Map(records?.map((record) => [record.key, record]));
-  const ungrounded: (RecordedLadderVerdict | undefined)[] = [];
-  const severe = sample.threads.filter(
-    (thread) => thread.startedByBot && isSevereSeverity(thread.severity),
+/** GraphQL names a bot without the `[bot]` that REST appends. */
+const reviewerName = (login: string | null | undefined): string =>
+  login ? login.replace(/\[bot\]$/, "") : "(unknown author)";
+
+/** Whether a carried summary finding restates the finding of `thread`. */
+function restates(finding: SummaryClaim, thread: ThreadSample): boolean {
+  return (
+    finding.line !== null &&
+    (thread.line === finding.line || thread.originalLine === finding.line) &&
+    thread.path === finding.path &&
+    thread.severity === finding.severity &&
+    reviewerName(thread.startedBy) === reviewerName(finding.reviewer)
   );
-  for (const thread of severe) {
-    const author = thread.startedBy ?? "(unknown author)";
-    byAuthor[author] ??= emptyGrounds();
-    const bucket = byAuthor[author];
-    const verdict = verdictFor(thread, verdicts);
+}
+
+/**
+ * The summary findings with no inline thread of their own. The reader already
+ * leaves out a fresh entry that has one; a carried backlog entry can restate
+ * an earlier round's thread, and each thread accounts for one such entry.
+ */
+function withoutThreads(
+  findings: readonly SummaryClaim[],
+  threads: readonly ThreadSample[],
+): SummaryClaim[] {
+  const unmatched = [...threads];
+  return findings.filter((finding) => {
+    if (finding.source !== "backlog") return true;
+    const at = unmatched.findIndex((thread) => restates(finding, thread));
+    if (at >= 0) unmatched.splice(at, 1);
+    return at < 0;
+  });
+}
+
+function severeClaims(
+  sample: PrSample,
+  summary: readonly SummaryClaim[],
+): SevereClaim[] {
+  const threads = sample.threads.filter((thread) => thread.startedByBot);
+  return [
+    ...threads.map((thread) => ({
+      key: thread.threadId,
+      reviewer: reviewerName(thread.startedBy),
+      severity: thread.severity,
+      text: thread.body,
+    })),
+    ...withoutThreads(summary, threads).map((finding) => ({
+      key: finding.fingerprint,
+      reviewer: reviewerName(finding.reviewer),
+      severity: finding.severity,
+      text: finding.text,
+    })),
+  ].filter((claim) => isSevereSeverity(claim.severity));
+}
+
+function readBotGrounds(sample: PrSample, input: GroundsReplayInput) {
+  const byAuthor: Record<string, ReviewerGrounds> = Object.create(null);
+  const verdicts = new Map(input.ladderVerdicts?.map((v) => [v.key, v]));
+  const ungrounded: (RecordedLadderVerdict | undefined)[] = [];
+  for (const claim of severeClaims(sample, input.summaryFindings ?? [])) {
+    const bucket = (byAuthor[claim.reviewer] ??= emptyGrounds());
+    // A recorded judgment applies only to the severity it was made for.
+    const recorded = verdicts.get(claim.key);
+    const verdict =
+      recorded?.severity === claim.severity ? recorded : undefined;
     const pass = verdict?.passGrounds;
-    const status = pass ?? readFindingGrounds(thread.body).status;
+    const status = pass ?? readFindingGrounds(claim.text).status;
     bucket.passJudged += Number(pass !== undefined);
     tallyGrounds(bucket, status);
     if (status !== "present")
@@ -241,14 +222,20 @@ export function computeGroundsMetrics(
   sample: PrSample,
   input: GroundsReplayInput = {},
 ): GroundsMetrics {
-  const { byAuthor, ungrounded } = readBotGrounds(sample, input.ladderVerdicts);
+  const { byAuthor, ungrounded } = readBotGrounds(sample, input);
   const buckets = Object.values(byAuthor);
   for (const bucket of buckets)
     bucket.groundedShare = bucket.grounded / bucket.severe;
   const severe = total(buckets, (b) => b.severe);
+  const summaryProblem =
+    input.summaryFindings === undefined
+      ? (input.summaryProblem ?? "summary findings not read")
+      : null;
   const grounded = total(buckets, (b) => b.grounded);
   return {
-    scope: "inline-threads",
+    scope:
+      summaryProblem === null ? "inline-threads-and-summary" : "inline-threads",
+    summaryProblem,
     severe,
     grounded,
     absent: total(buckets, (b) => b.absent),
@@ -258,7 +245,6 @@ export function computeGroundsMetrics(
     byAuthor,
     replay: {
       ladder: ladderReplayOf(ungrounded),
-      brake: brakeReplayOf(input),
     },
   };
 }
@@ -277,25 +263,6 @@ function renderLadderReplay(l: LadderReplay): string {
   return `${l.wouldDecline}/${replayed} compared ungrounded severe claim(s) would switch from accepted to declined${missing} (simulated)`;
 }
 
-function describePark(trip: ChurnTrip): string {
-  return `${trip.kind} on ${trip.paths.slice(0, 5).join(", ")} in rounds ${trip.rounds.join(", ")}`;
-}
-
-/**
- * The brake replay compares the churn predicate over the final retained
- * window, not the gate's decision at each round: a trip is the predicate's
- * result, which the live gate may still have withheld (lost evidence, an
- * unmeasured newest round, an unchanged head or base).
- */
-function renderBrakeReplay(b: BrakeReplay): string {
-  if (!b.available) return `unavailable (${b.reason}) (simulated)`;
-  if (!b.changed)
-    return `no predicate change over the final retained window (simulated)`;
-  if (b.wouldPark !== null)
-    return `churn predicate would trip over the final retained window: ${describePark(b.wouldPark)} (simulated)`;
-  return `churn predicate would no longer trip over the final retained window (simulated)`;
-}
-
 /** Render the grounds share per reviewer and the declared, simulated replay. */
 export function renderGroundsMetrics(m: GroundsMetrics): string[] {
   const lines: string[] = [];
@@ -305,7 +272,7 @@ export function renderGroundsMetrics(m: GroundsMetrics): string[] {
       : `${m.grounded}/${m.severe} severe bot findings grounded (${pct(m.groundedShare)}) · ${m.unreadable} unreadable · ${m.absent} absent · ${m.passJudged} judged by the pass`;
   lines.push(`  grounds    ${share}`);
   lines.push(
-    "             (severe = high or blocker; grounds = where, what, when and so what; inline threads only)",
+    `             (severe = high or blocker; grounds = where, what, when and so what; ${m.summaryProblem === null ? "inline threads and summary-only findings" : `inline threads only: ${m.summaryProblem}`})`,
   );
   const authors = Object.entries(m.byAuthor).sort(([a], [b]) =>
     a.localeCompare(b),
@@ -316,9 +283,8 @@ export function renderGroundsMetrics(m: GroundsMetrics): string[] {
     );
   lines.push(`             ${declareGroundsThresholds()}`);
   lines.push(
-    "  simulation (NOT applied — what the ladder and the churn brake would have done had ungrounded severe claims been read one severity lower):",
+    "  simulation (NOT applied — what the ladder would have done had ungrounded severe claims been read one severity lower):",
   );
   lines.push(`    ladder   ${renderLadderReplay(m.replay.ladder)}`);
-  lines.push(`    brake    ${renderBrakeReplay(m.replay.brake)}`);
   return lines;
 }

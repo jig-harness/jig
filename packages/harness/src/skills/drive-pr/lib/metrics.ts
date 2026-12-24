@@ -285,7 +285,7 @@ export interface LoopMetrics {
    * Churn over churn, so the ratio is coherent; `null` when nothing was added.
    */
   postReviewShare: number | null;
-  /** Grounds share per reviewer and the simulated ladder/brake replay (`grounds-metrics.ts`). */
+  /** Grounds share per reviewer and the simulated ladder replay (`grounds-metrics.ts`). */
   grounds: GroundsMetrics;
   /** What the drive decided and recovered from without a person (`metrics-autonomy.ts`). */
   autonomy: AutonomyMetrics;
@@ -440,7 +440,7 @@ export function computeLoopMetrics(
   siblingCommitOids: ReadonlySet<string>,
   /** The drive state this clone holds for the pull request, `null` for none. */
   durable: DurableAutonomy | null = null,
-  /** The ladder config and durable round evidence the grounds simulation reads, best-effort. */
+  /** The recorded verdicts and summary-only findings the grounds report reads, best-effort. */
   groundsInput: GroundsReplayInput = {},
 ): LoopMetrics {
   // Only INITIATING bot reviews mark a round. A thread reply is recorded as a

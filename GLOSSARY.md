@@ -1941,8 +1941,8 @@ make, use the entry's term instead.
   triaging pass records whether the four grounds are present, absent or
   unreadable for every `high` or `blocker` finding, beside the severity it
   read; the round record holds the reading, and the loop-economy report prints
-  the grounded share per reviewer with denominators and the simulated effect
-  on the ladder and the churn brake. Recording changes no triage outcome,
+  the grounded share per reviewer with denominators and the simulated effect on
+  the ladder. Recording changes no triage outcome,
   ladder verdict, park or exit code, and an unreadable or missing ground never
   lowers a severity silently
   ([M7](modules/M7-pr-lifecycle-review/README.md#core-pieces)).

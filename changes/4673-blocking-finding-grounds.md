@@ -14,12 +14,14 @@ the severity it read, without changing any outcome or verdict.
   [glossary](../GLOSSARY.md)).
 - The round record holds the grounds reading for every severe (`high` or
   `blocker`) finding, and the triaging pass records its reading beside the
-  severity in the drive's ladder verdicts
+  severity in the drive's ladder verdicts, for
+  a finding it did not accept through `drive-state record-grounds`
   ([triage rubric](../plugin/skills/resolve-review-comments/references/triage-rubric.md#finding-grounds)).
 - The loop-economy report prints the grounded share per reviewer with
   denominators, unreadable counted apart, and a declared simulation of the
-  ladder and churn-brake effect of reading ungrounded severe claims one
-  severity lower, over inline review threads only
+  ladder's answer had ungrounded severe claims been read one severity lower,
+  over inline review threads and summary-only findings; the churn brake is not
+  simulated
   ([loop cost](../plugin/skills/drive-pr/references/loop-cost.md)).
 - The reviewer mapping table carries a finding-grounds column saying whether
   each reviewer emits the grounds as fields or the pass judges them from

@@ -59,6 +59,7 @@ export function usage(): void {
   reverse-decision [PR]             a person's reversal of a provisional decision, JSON on stdin
   record-event [PR]                 a self-restart or re-arm, JSON on stdin
   rule         [PR]                 the arbiter's ruling on a thread, JSON on stdin
+  record-grounds [PR]               the pass's grounds judgment of a severe finding, {key,severity,grounds} on stdin
   unpark       [PR] --key K [--key K …] [--stdin]  unpark keys
   parked-keys  [PR]                 newline-delimited keys
   class-parked-keys [PR] --class C  newline-delimited keys of the parks under class C
