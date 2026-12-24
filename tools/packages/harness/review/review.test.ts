@@ -755,31 +755,9 @@ function withPersonLockedBase(reason: string): void {
   const root = fixture();
   const first = setup(root, "kept.ts");
   expireSession(first);
-  const bin = mkdtempSync(join(dirname(root), "review tools "));
-  roots.push(bin);
-  // This case exercises the Git lock. Other cases exercise real file holders.
-  writeFakeProgram(
-    join(bin, "lsof"),
-    `#!/bin/sh
-if [ "$1" = -a ]; then
-  printf 'p%s\\nn/\\n' "$$"
-  exit 0
-fi
-exit 1
-`,
-  );
-  writeFakeProgram(
-    join(bin, "find"),
-    "#!/bin/sh\nprintf '/proc/%s\\t/\\n' \"$$\"\n",
-  );
-  const setupWithIdleBase = () => {
-    const result = run(root, process.execPath, [...launch, "setup"], {
-      ...process.env,
-      PATH: [bin, process.env.PATH ?? ""].join(delimiter),
-    });
-    expectSpawnExit(result, 0);
-    sessions.push(JSON.parse(result.stdout).session);
-  };
+  // This case exercises the Git lock. Cases without `idleHolders` exercise real file holders.
+  const idle = idleHolders(root);
+  const setupWithIdleBase = () => setupWith(root, idle);
   git(root, "worktree", "lock", "--reason", reason, first.baseTree);
   setupWithIdleBase();
   expect(existsSync(first.baseTree)).toBe(true);
@@ -833,10 +811,13 @@ test.skipIf(process.platform === "win32")(
     const first = setup(root, "kept.ts");
     expireSession(first);
     const directory = dirname(first.session);
+    // No process holds the session's files, whatever else runs on the
+    // machine, so the fence is the only reason left to keep the session.
+    const idle = idleHolders(root);
     const holder = holdFence(root, directory);
     try {
       await holder.ready;
-      setup(root, "kept.ts");
+      setupWith(root, idle, "kept.ts");
       expect(existsSync(first.baseTree)).toBe(true);
       expect(existsSync(first.session)).toBe(true);
       expect(git(root, "worktree", "list")).toContain(first.baseTree);
@@ -844,17 +825,57 @@ test.skipIf(process.platform === "win32")(
       await holder.stop();
     }
 
-    const again = run(root, process.execPath, [
-      ...launch,
-      "setup",
-      "--files",
-      "kept.ts",
-    ]);
-    sessions.push(JSON.parse(again.stdout).session);
+    // The holder released the fence before it exited, so this setup takes
+    // the fence at once instead of reclaiming a dead holder's lock in time.
+    setupWith(root, idle, "kept.ts");
     expect(existsSync(first.baseTree)).toBe(false);
     expect(existsSync(directory)).toBe(false);
   },
 );
+
+/**
+ * An environment whose `lsof` and `find` see no process in a review session
+ * directory, so a collection's proof turns on the lease, a lock and the fence
+ * alone.
+ */
+function idleHolders(root: string): Record<string, string | undefined> {
+  const bin = mkdtempSync(join(dirname(root), "review tools "));
+  roots.push(bin);
+  writeFakeProgram(
+    join(bin, "lsof"),
+    `#!/bin/sh
+if [ "$1" = -a ]; then
+  printf 'p%s\\nn/\\n' "$$"
+  exit 0
+fi
+exit 1
+`,
+  );
+  writeFakeProgram(
+    join(bin, "find"),
+    "#!/bin/sh\nprintf '/proc/%s\\t/\\n' \"$$\"\n",
+  );
+  return {
+    ...process.env,
+    PATH: [bin, process.env.PATH ?? ""].join(delimiter),
+  };
+}
+
+/** Run a setup in `env` that must succeed, and record its session for cleanup. */
+function setupWith(
+  root: string,
+  env: Record<string, string | undefined>,
+  ...files: string[]
+) {
+  const result = run(
+    root,
+    process.execPath,
+    [...launch, "setup", ...(files.length ? ["--files", ...files] : [])],
+    env,
+  );
+  expectSpawnExit(result, 0);
+  sessions.push(JSON.parse(result.stdout).session);
+}
 
 test.skipIf(process.platform === "win32")(
   "a review command neither reads nor renews a session a collection holds",
@@ -889,12 +910,16 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-/** A child that holds the session's collection fence until `stop`. */
+/**
+ * A child that holds the session's collection fence until `stop`, which asks
+ * it to leave the fence and waits until it has exited after releasing it.
+ */
 function holdFence(
   root: string,
   directory: string,
 ): { ready: Promise<void>; stop: () => Promise<void> } {
   const marker = join(root, `fence-held-${process.pid}-${directory.length}`);
+  const leave = `${marker}.leave`;
   const module = resolve(
     import.meta.dir,
     "../../../../packages/harness/src/shared/review-session.ts",
@@ -905,13 +930,18 @@ function holdFence(
       "--no-env-file",
       "-e",
       `
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { withReviewSessionFence } from ${JSON.stringify(module)};
 const held = await withReviewSessionFence(${JSON.stringify(directory)}, async () => {
   writeFileSync(${JSON.stringify(marker)}, "");
-  await new Promise((done) => setTimeout(done, 60000));
+  const deadline = Date.now() + 60000;
+  while (!existsSync(${JSON.stringify(leave)})) {
+    if (Date.now() >= deadline) process.exit(4);
+    // fixed-delay: the pause between polls for the request to leave
+    await Bun.sleep(10);
+  }
 });
-if (held === null) process.exit(3);
+process.exit(held === null ? 3 : 0);
 `,
     ],
     // Both commands must find the fence beside the session even when they
@@ -933,9 +963,23 @@ if (held === null) process.exit(3);
         await Bun.sleep(10);
       }
     })(),
-    stop: () => {
-      child.kill("SIGKILL");
-      return child.exited.then(() => undefined);
+    stop: async () => {
+      writeFileSync(leave, "");
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const left = await Promise.race([
+        child.exited,
+        new Promise<null>((done) => {
+          // fixed-delay: the deadline for the holder to exit
+          timer = setTimeout(() => done(null), 20_000);
+        }),
+      ]).finally(() => clearTimeout(timer));
+      if (left === null) {
+        child.kill("SIGKILL");
+        await child.exited;
+        throw new Error("the fence holder did not leave the fence");
+      }
+      if (left !== 0)
+        throw new Error(`the fence holder exited with status ${left}`);
     },
   };
 }
