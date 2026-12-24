@@ -219,7 +219,7 @@ describe("orchestrate's contract", () => {
 
   test("the configuration command printed by the skill parses with its real CLI", () => {
     const blocks = [...skill.matchAll(/```bash\n([\s\S]*?)```/g)];
-    expect(blocks).toHaveLength(3);
+    expect(blocks).toHaveLength(4);
     for (const [, block] of blocks.slice(1, 2)) {
       const line = (block ?? "").trim();
       const match = /^skill (\S+) (\S+) dispatch\.identity --json$/.exec(
@@ -241,9 +241,33 @@ describe("orchestrate's contract", () => {
     }
   });
 
-  test("the start command printed by the skill parses with its real arguments", async () => {
+  test("the way-finding command printed by the skill runs with its real CLI", () => {
     const blocks = [...skill.matchAll(/```bash\n([\s\S]*?)```/g)];
     const line = (blocks[2]?.[1] ?? "").trim();
+    const argv = (script(line).match(/"[^"]*"|\S+/g) ?? []).map((word) =>
+      word.replaceAll('"', ""),
+    );
+    expect(argv.slice(0, 3)).toEqual(["skill", "orchestrate", "start-way"]);
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        ...scriptArgv("orchestrate", "start-way"),
+        "--repo",
+        "example-org/example-repo",
+        ...argv.slice(5),
+      ],
+      { env: { ...process.env, JIG_HUB_URL: undefined } },
+    );
+    expectSpawnExit(result, 0);
+    expect(JSON.parse(new TextDecoder().decode(result.stdout))).toEqual({
+      way: "dispatcher",
+      identity: "<identity>",
+    });
+  });
+
+  test("the start command printed by the skill parses with its real arguments", async () => {
+    const blocks = [...skill.matchAll(/```bash\n([\s\S]*?)```/g)];
+    const line = (blocks[3]?.[1] ?? "").trim();
     const argv = (line.match(/"[^"]*"|\S+/g) ?? []).map((word) =>
       word.replaceAll('"', ""),
     );
