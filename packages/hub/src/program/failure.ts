@@ -16,6 +16,8 @@ type Code =
   | "registry-unavailable"
   | "backup-exists"
   | "hub-busy"
+  | "hub-not-stopped"
+  | "database-in-use"
   | "hub-unreachable"
   | "insecure-secret-file";
 
