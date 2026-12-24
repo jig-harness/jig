@@ -631,6 +631,20 @@ h3.display {
   white-space: nowrap;
 }
 
+/* A thumb gets more than the drawn button: the press counts around it. */
+@media (pointer: coarse) {
+  .copy {
+    position: relative;
+    min-height: 32px;
+    padding-inline: 14px;
+  }
+  .copy::after {
+    content: "";
+    position: absolute;
+    inset: -7px -8px;
+  }
+}
+
 .copy:hover {
   background: var(--accent-soft);
   border-color: var(--accent);

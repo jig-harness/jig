@@ -166,10 +166,56 @@ const { id, label, steps, beside = false } = Astro.props;
       gap: 5px;
     }
     .numbers button {
-      width: 31px;
-      height: 34px;
-      border-radius: 17px;
       font-size: 13px;
+    }
+  }
+  /* On a phone the text and the numbers stand over the drawing, and stay at
+     the window's upper edge while the drawing passes under them. */
+  @media (width <= 760px) {
+    .walk {
+      display: flex;
+      flex-direction: column;
+    }
+    .tell {
+      order: -1;
+      gap: 8px;
+      padding: 14px 18px 8px;
+      border-top: 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .walk:global(.live) .tell {
+      z-index: 3;
+      background: var(--card);
+    }
+    .controls {
+      order: 1;
+    }
+    .dwell {
+      inset: auto 0 -1px;
+    }
+    .numbers {
+      min-width: 0;
+    }
+    .numbers button {
+      flex: 0 1 auto;
+      width: 44px;
+      min-width: 0;
+      height: 40px;
+      border-radius: 20px;
+    }
+    li p {
+      margin-top: 3px;
+      font-size: 15.5px;
+      line-height: 1.5;
+    }
+    .field {
+      padding: 14px 12px;
+    }
+  }
+  @media (width <= 760px) and (height >= 560px) {
+    .walk:global(.live) .tell {
+      position: sticky;
+      top: 0;
     }
   }
 </style>

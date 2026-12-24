@@ -22,7 +22,7 @@ export interface Change {
 export const CHANGES: readonly Change[] = [
   {
     id: "ready",
-    name: "Keep the filter when you go back",
+    name: "Keep the chosen filter",
     state: "ready",
     status: "Repaired and ready",
     marks: [
@@ -50,7 +50,7 @@ export const CHANGES: readonly Change[] = [
   },
   {
     id: "question",
-    name: "Send a reminder before a booking",
+    name: "Send a booking reminder",
     state: "question",
     status: "Waits for an answer",
     marks: [
@@ -70,7 +70,7 @@ export const CHANGES: readonly Change[] = [
   },
   {
     id: "repair",
-    name: "Make the search page load faster",
+    name: "Make the search faster",
     state: "repair",
     status: "In repair",
     marks: [
@@ -90,7 +90,7 @@ export const CHANGES: readonly Change[] = [
   },
   {
     id: "moving",
-    name: "Show opening hours on the map",
+    name: "Show hours on the map",
     state: "moving",
     status: "Being built",
     marks: [

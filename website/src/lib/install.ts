@@ -48,3 +48,10 @@ export function installFrom(readme: string): Install {
 }
 
 export const install = (): Install => installFrom(read(FROM));
+
+/**
+ * A command in the pieces a narrow window may break it into: its words, and
+ * an address after each part of its path. Joined, they are the command.
+ */
+export const breakable = (command: string): string[] =>
+  command.match(/\s+|[^\s/]*\/\/[^\s/]*\/?|[^\s/]+\/?|\//g) ?? [];

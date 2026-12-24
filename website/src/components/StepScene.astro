@@ -183,6 +183,16 @@ const pc = (part: number, whole: number) => `${((part / whole) * 100).toFixed(2)
       margin: -30px 4% 0 6%;
     }
   }
+  /* On a phone the sentence stays at the window's lower edge while the scene
+     is in view, so a pressed station has its answer in view. */
+  @media (width <= 760px) and (height >= 560px) {
+    .steps:global(.live) .caption {
+      position: sticky;
+      bottom: 0;
+      z-index: 3;
+      background: var(--bg);
+    }
+  }
   @media (width <= 550px) {
     .art {
       width: 116%;

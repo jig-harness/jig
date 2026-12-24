@@ -19,7 +19,7 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
 ---
 
 <Relay title="Architecture" description="What runs where when Jig works in your session or with a hub, how one issue travels, and who may do what.">
-  <section class="wrap band top" id="parts">
+  <section class="wrap band opens top" id="parts">
     <FormerAnchors ids={["two-steps", "roles"]} />
     <div class="opening">
       <h1 class="display">What runs where, and <em>who decides.</em></h1>
@@ -34,7 +34,7 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
   <section class="wrap band" id="journey">
     <div class="head-row">
       <h2 class="display">What one issue leaves behind</h2>
-      <p>The line shows where the work is. Each box is a record, in the row of the part that keeps it, so interrupted work can go on from there.</p>
+      <p>The line shows where the work is. Each box is a record, kept where its row says, so interrupted work can go on from there.</p>
     </div>
     <Walk id="journey-figure" label="What an issue leaves behind on its way, in steps" steps={STEPS.journey}><Journey /></Walk>
   </section>
@@ -105,5 +105,15 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
   }
   .label {
     margin: 0 0 12px;
+  }
+  @media (width <= 760px) {
+    .head-row {
+      margin-bottom: 20px;
+    }
+    dl > div,
+    li {
+      padding: 11px 0;
+      line-height: 1.5;
+    }
   }
 </style>
