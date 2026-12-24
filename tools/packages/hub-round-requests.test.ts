@@ -588,3 +588,52 @@ test("the card comes back an hour after the press when the read still fails", as
   expect((await oneMore(on, back, "once-more", alice)).status).toBe(200);
   expect((await snapshot(hub)).card).toBeUndefined();
 });
+
+test("a card of an earlier head asks for nothing at a later one that Jig could not read either", async () => {
+  const on = await unread();
+  await using _hub = on;
+  const { hub, scratch } = on;
+  const alice = await browser(hub);
+  const earlier = await snapshot(hub);
+  await on.read("open", HEAD_B);
+  await on.fail();
+  scratch.advance(HOUR);
+  const later = await snapshot(hub);
+  expect(later.card?.occurrenceId).toStartWith("one-more-round:");
+  expect(
+    await oneMore(on, { ...later, card: earlier.card }, "earlier", alice),
+  ).toEqual(refused(409, "stale-revision"));
+  expect((await snapshot(hub)).card).toEqual(later.card);
+  expect((await oneMore(on, later, "later", alice)).status).toBe(200);
+});
+
+test("storage itself refuses one more round to a service", async () => {
+  await using on = await handedOff();
+  const { card } = await snapshot(on.hub);
+  const decide = (principalKind: "human" | "service") =>
+    on.hub.hub.decideViewerWork(`direct-${principalKind}`, (rows) => ({
+      value: rows.record({
+        action: "retry",
+        principalId: `viewer-${principalKind}`,
+        principalKind,
+        key: principalKind,
+        payloadDigest: "digest",
+        requestId: `direct-${principalKind}`,
+        requestRevision: 1,
+        workId: PULL,
+        repoId: WIDGETS.repoId,
+        attempt: null,
+        arguments: { expectedInboxId: card?.occurrenceId },
+        reason: null,
+        outcome: {},
+      }),
+      keep: true,
+    }));
+  expect(await decide("service")).toEqual({
+    ok: true,
+    value: { ok: false, code: "person-required" },
+  });
+  expect(on.due()).toEqual([]);
+  expect(await decide("human")).toEqual({ ok: true, value: undefined });
+  expect(on.due()).toEqual([PULL]);
+});

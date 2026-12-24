@@ -1,6 +1,6 @@
 // Scope: what a person asks of a pull request whose repair rounds stopped: one
 // more round, or a stop before it ever had one.
-import { first, type Queries, refuse } from "./connection.ts";
+import { first, type Queries, refuse, storedInteger } from "./connection.ts";
 import { roundState } from "./drive-rounds.ts";
 import { canonicalJson } from "./records.ts";
 import { latestWatermark } from "./source-fence.ts";
@@ -27,15 +27,27 @@ export function admitOneMoreRound(
 }
 
 /** The work order a pull request gets with its first offer, for one that this
- * Hub looks after and has not offered yet. */
+ * Hub looks after and has not offered yet. Until it is kept, a request stands on
+ * the item's own evidence revision, which is the one its row shows. */
 export function unofferedPull(tx: Queries, workId: string, nowMs: number) {
   const ref = sourceItemOf(workId);
   if (!ref || !roundState(tx, workId, nowMs)) return undefined;
   const { partition, item } = ref;
-  return {
-    target: canonicalJson([partition, item]),
-    evidenceRevision: latestWatermark(tx, { partition, target: item }),
-  };
+  const source = first<{ evidence_rev: bigint }>(
+    tx,
+    sql`SELECT evidence_rev FROM source_item WHERE p=${partition} AND item=${item}`,
+  );
+  return (
+    source && {
+      target: canonicalJson([partition, item]),
+      evidenceRevision: storedInteger(
+        source.evidence_rev,
+        "source_item.evidence_rev",
+        1,
+      ),
+      watermark: latestWatermark(tx, { partition, target: item }),
+    }
+  );
 }
 
 /** Keep that order, so a request has work to stand on. */
@@ -50,5 +62,5 @@ export function openPullOrder(tx: Queries, workId: string, nowMs: number) {
   const order = unofferedPull(tx, workId, nowMs);
   if (order)
     tx.run(sql`INSERT INTO work_order (p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
-      VALUES ('work',${workId},${order.target},${order.evidenceRevision},1,1,'{}')`);
+      VALUES ('work',${workId},${order.target},${order.watermark},1,1,'{}')`);
 }
