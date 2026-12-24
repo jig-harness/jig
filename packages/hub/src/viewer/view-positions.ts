@@ -55,6 +55,8 @@ export function viewPositions({
   const { scope } = workRows({ storage: hub, repositories });
   /** By viewer and grant, the one that read longest ago first. */
   const views = new Map<string, View>();
+  /** The same views, the one that looked at the decisions longest ago first. */
+  const looks = new Set<View>();
 
   let decisions = 0;
 
@@ -75,11 +77,17 @@ export function viewPositions({
     };
   }
 
+  function looked(view: View) {
+    view.lookedAt = decisions;
+    looks.delete(view);
+    looks.add(view);
+  }
+
   function follow(view: View): boolean {
     const found = hub.feedAdmittedSince(view.serial, view.repositories);
     if (!found) return false;
     view.serial = found.serial;
-    view.lookedAt = decisions;
+    looked(view);
     for (const serial of found.admitted) view.admitted.push(serial);
     const oldest = view.serial - FEED_DECISIONS;
     if ((view.admitted[0] ?? oldest) < oldest) {
@@ -95,9 +103,10 @@ export function viewPositions({
   }
 
   function dropIdle(nowMs: number) {
-    for (const [key, { usedAtMs }] of views) {
-      if (nowMs - usedAtMs <= VIEW_IDLE_MS) break;
+    for (const [key, view] of views) {
+      if (nowMs - view.usedAtMs <= VIEW_IDLE_MS) break;
       views.delete(key);
+      looks.delete(view);
     }
   }
 
@@ -106,11 +115,9 @@ export function viewPositions({
   hub.onDecision(() => {
     decisions += 1;
     dropIdle(now());
-    const behind = views
-      .values()
-      .find(({ lookedAt }) => decisions - lookedAt >= FOLLOW_DECISIONS);
-    if (!behind) return;
-    behind.lookedAt = decisions;
+    const [behind] = looks;
+    if (!behind || decisions - behind.lookedAt < FOLLOW_DECISIONS) return;
+    looked(behind);
     try {
       follow(behind);
     } catch {
@@ -134,7 +141,9 @@ export function viewPositions({
     if (!follow(view)) {
       const after = known ? known.base + known.admitted.length + 1 : 0;
       const { serial } = hub.feedPosition(nowMs);
+      looks.delete(view);
       view = start(view.repositories, serial, nowMs, after);
+      looked(view);
     }
     view.usedAtMs = nowMs;
     views.delete(key);
