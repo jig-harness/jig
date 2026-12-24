@@ -106,7 +106,7 @@ function splitBatch(
   };
 }
 
-// The same runs supply whole-file estimates. Unknown files start at 30 seconds.
+// Hosted serial timings supply whole-file estimates. Unknown files start at 30 seconds.
 const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/first-run-owners.test.ts": 27,
   "tools/packages/hub-program.test.ts": 28,
@@ -114,7 +114,8 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/hub-connector-program.test.ts": 27,
   "tools/packages/hub-dispatch-program.test.ts": 8,
   "tools/packages/hub-restore-bindings.test.ts": 3,
-  "tools/packages/after-merge.test.ts": 365,
+  "tools/packages/after-merge.test.ts": 423,
+  "tools/packages/hub-postgres-store.test.ts": 82,
   "tools/packages/hub-takeover-program.test.ts": 115,
   "tools/packages/hub-merge-readiness.test.ts": 8,
   "tools/packages/hub-retry.test.ts": 10,

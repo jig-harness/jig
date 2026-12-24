@@ -17,6 +17,7 @@ import { join, basename } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
+  DORMANT_ARM,
   SCRIPTS,
   tmpRoot,
   useDrivePrSuite,
@@ -831,3 +832,56 @@ describe("a successful pass that left a background task running", () => {
     expect(await backgroundGone(name, 1)).toBe(true);
   }, 120_000);
 });
+
+it.skipIf(process.platform !== "linux").each([0, 17])(
+  "stops a held repair that exits %i with an unreadable process scan and refuses a re-arm",
+  async (exit) => {
+    const name = `held-repair-unreadable-${exit}`;
+    const procRoot = unreadableProc(name, Number.MAX_SAFE_INTEGER);
+    const tree = trackedTree(name);
+    const { dir, stateDir } = writeFixture(
+      {
+        threads: [],
+        checkRuns: [DORMANT_ARM],
+        mergeable: "CONFLICTING",
+        mergeStateStatus: "DIRTY",
+      },
+      tree,
+    );
+    const writer = join(
+      import.meta.dir,
+      "drive-pr-push-held-finish-fixtures.ts",
+    );
+    const args = [
+      "--no-head-sync",
+      "--",
+      "sh",
+      "-c",
+      `: pass for 999; '${process.execPath}' '${writer}' || exit 70; exit ${exit}`,
+    ];
+    const settings = {
+      env: {
+        DRIVE_PR_PROC_ROOT: procRoot,
+        DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "2",
+      },
+    };
+    const stopped = await runDriveIn(dir, stateDir, args, tree, settings);
+    expectSpawnExit({ ...stopped, stdout: null }, 9);
+    expect(stopped.stderr).toMatch(
+      /could NOT be witnessed gone.*confined-helper/i,
+    );
+    expect(stopped.stderr).not.toContain(
+      "Running conflict-resolution pass 2/2",
+    );
+
+    const rearmed = await runDriveIn(dir, stateDir, args, tree, settings);
+    expectSpawnExit({ ...rearmed, stdout: null }, 11);
+    expect(rearmed.stderr).toMatch(
+      /retains an unwitnessed pass.*confined-helper/,
+    );
+    const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
+    expect(lockHeld(locks.worktree)).toBe(true);
+    expect(lockHeld(locks.pr)).toBe(true);
+  },
+  120_000,
+);

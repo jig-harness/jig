@@ -200,6 +200,7 @@ async function conflictPassOutcome(
     );
     return 5;
   }
+  if (unsettledTree) return undefined;
   if (resolve.providerWall != null)
     return await handleRepairProviderWall(
       resolve.providerWall,
@@ -213,8 +214,7 @@ async function conflictPassOutcome(
         ? undefined
         : "no conflict-resolution pass remains to use the reopened window",
     );
-  // A tree the driver could not settle is not retried over, held or not.
-  if (resolve.pushHeld === true && !unsettledTree) {
+  if (resolve.pushHeld === true) {
     // A push refused by a mailbox `hold-push` directive is an interruption,
     // not a spent conflict repair: give the allowance back, wait out the hold
     // within its bound, and let the loop re-run the conflict round.

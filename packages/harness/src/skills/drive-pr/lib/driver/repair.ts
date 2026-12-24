@@ -57,6 +57,7 @@ import {
   pendingPassStart,
 } from "./pass-processes.ts";
 import { stopHeldPassTasks } from "./held-pass-tasks.ts";
+import { rememberPendingPass } from "./pending-pass-record.ts";
 
 import { finishDriverPassRegistrations, touchLock } from "./lifecycle.ts";
 
@@ -480,13 +481,18 @@ async function unstoppedHeldTasks(
   if (!pushHeld) return null;
   const unstopped = await stopHeldPassTasks(spawned, task);
   if (unstopped === null) return null;
+  driverRuntime.retainedPassStop = rememberPendingPass(
+    locks,
+    spawned,
+    unstopped,
+  );
   console.error(
     `  They could NOT be witnessed gone (${unstopped}). NOT releasing this drive's locks: a live task under a released lock could go on writing the tree. Stop them, then re-arm.`,
   );
   locks.length = 0;
   return {
     dispatched: true,
-    code: res.code,
+    code: res.code === 0 ? 1 : res.code,
     timedOut: false,
     pushHeld: false,
     unwitnessed: true,
