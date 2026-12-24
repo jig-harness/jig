@@ -259,6 +259,14 @@ describe("the isolation scan", () => {
       passed: `${named}export const f = (g: (w: unknown) => void) => g(Worker);\n`,
       exported: `${named}export { Worker };\n`,
       derived: `${named}export class Mine extends Worker {}\n`,
+      "own-url": `class URL {}\nnew Worker(${file});\n`,
+      "taken-url": `export const f = (URL: any) => new Worker(${file});\n`,
+      "unpacked-url": `export const f = ({ URL }: any) => new Worker(${file});\n`,
+      "imported-url": `import { URL } from "./ok.ts";\nnew Worker(${file});\n`,
+      "replaced-url": `(globalThis as any).URL = null;\nnew Worker(${file});\n`,
+      "assigned-url": `URL = null as any;\nnew Worker(${file});\n`,
+      "named-url": `(globalThis as any)["URL"] = null;\nnew Worker(${file});\n`,
+      "own-worker": `class Worker {}\nnew Worker(${file});\n`,
       "global-alias": 'const Start = Worker;\nnew Start("./ok.ts");\n',
     };
     expect(issuesOf(workers)).toEqual(

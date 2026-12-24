@@ -67,6 +67,13 @@ for (const [name, run] of Object.entries(contractCases)) {
   );
 }
 
+/** The longest that a store of these tests keeps its thread waiting. Half of
+ * it is for finding out what became of a lost answer. */
+const STANDSTILL = 2_000;
+
+/** Give the rest of the program its turn, as a Hub does between requests. */
+const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
 const breaks = [
   "request-lost",
   "answer-lost",
@@ -77,6 +84,7 @@ const breaks = [
  * zero byte of its message, because `BEGIN` says `COMMITTED`. */
 const steps = [
   "BEGIN",
+  "recovery_position",
   "FOR UPDATE",
   "INSERT INTO work_order",
   "UPDATE partition_head",
@@ -102,7 +110,7 @@ for (const at of steps)
         using hub = await openPostgresStorage({
           ...store.config,
           url: proxy.url.href,
-          timeoutMs: 400,
+          timeoutMs: STANDSTILL,
         });
         await proxy.breakAt({ at, how } satisfies Break);
         const landed =
@@ -117,6 +125,7 @@ for (const at of steps)
             expect.objectContaining({ code: "storage-error" }),
           );
         expect(await proxy.broken(), how).toBe(true);
+        await turn();
         // The next decision needs the locks that the lost session held.
         expect(orders(hub.db), how).toEqual(expected.toSorted());
         expect(hub.partitionHead("work")?.sequence).toBe(expected.length);
@@ -144,7 +153,7 @@ test.skipIf(!address)(
       using hub = await openPostgresStorage({
         ...store.config,
         url: proxy.url.href,
-        timeoutMs: 400,
+        timeoutMs: STANDSTILL,
       });
       await proxy.breakAt({ at, how: "answer-lost", alone: true });
       const paused = { ok: false, code: "recovery-paused" } as const;
@@ -160,6 +169,145 @@ test.skipIf(!address)(
   },
   60_000,
 );
+
+for (const at of ["pg_terminate_backend", "pg_xact_status"])
+  test.skipIf(!address)(
+    `a store pauses when finding out breaks as well, at ${at}`,
+    async () => {
+      await using store = await postgres();
+      await using proxy = await cutProxy(store.database.url);
+      const landed: string[] = [];
+      for (const how of breaks) {
+        using hub = await openPostgresStorage({
+          ...store.config,
+          url: proxy.url.href,
+          timeoutMs: STANDSTILL,
+        });
+        await proxy.breakAt({
+          at: "COMMIT\0",
+          how: "answer-lost",
+          and: { at, how },
+        });
+        const paused = { ok: false, code: "recovery-paused" } as const;
+        const from = performance.now();
+        expect(hub.mutate("work", [], work(how)), how).toEqual(paused);
+        expect(performance.now() - from, how).toBeLessThan(STANDSTILL + 300);
+        landed.push(how);
+        expect(await proxy.broken(), how).toBe(true);
+        expect(hub.mutate("work", [], work("later")), how).toEqual(paused);
+        expect(() => orders(hub.db), how).toThrow("paused");
+        using again = await openPostgresStorage(store.config);
+        expect(orders(again.db), how).toEqual(landed.toSorted());
+      }
+    },
+    60_000,
+  );
+
+test.skipIf(!address)(
+  "many statements together keep the Hub waiting no longer than one may",
+  async () => {
+    await using store = await postgres(STANDSTILL);
+    using hub = await openPostgresStorage(store.config);
+    const many = (db: Pick<typeof hub.db, "all">) => {
+      for (let n = 0; n < 100; n++) db.all("SELECT pg_sleep(0.05)");
+    };
+    const waited = (run: () => void) => {
+      const from = performance.now();
+      run();
+      return performance.now() - from;
+    };
+    await turn();
+    expect(
+      waited(() =>
+        expect(() => many(hub.db)).toThrow(/no time left|no answer within/),
+      ),
+    ).toBeLessThan(STANDSTILL);
+    // The rest of the Hub had its turn, so the next request may wait again.
+    await turn();
+    expect(orders(hub.db)).toEqual([]);
+    await turn();
+    let code: string | undefined;
+    expect(
+      waited(() => {
+        try {
+          const refused = hub.mutate("work", [], (tx) => {
+            order(tx, "slow");
+            many(tx);
+            return accepted;
+          });
+          code = "code" in refused ? refused.code : undefined;
+        } catch (error) {
+          code = (error as { code?: string }).code;
+        }
+      }),
+    ).toBeLessThan(STANDSTILL);
+    // Refused between two statements, or lost in the middle of one.
+    expect(code).toBeOneOf(["busy", "storage-error"]);
+    await turn();
+    expect(orders(hub.db)).toEqual([]);
+    expect(hub.partitionHead("work")?.sequence).toBe(0);
+    expect(hub.mutate("work", [], work("quick"))).toEqual(accepted);
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "a decision is on the server's disk before the Hub hears of it, whatever the server's default",
+  async () => {
+    await using store = await postgres();
+    const [{ name }] = await store.database
+      .owner`SELECT current_database() AS name`;
+    await store.database.owner.unsafe(
+      `ALTER DATABASE ${name} SET synchronous_commit = off`,
+    );
+    using hub = await openPostgresStorage(store.config);
+    expect(
+      hub.db.all("SELECT current_setting('synchronous_commit') AS value"),
+    ).toEqual([{ value: "on" }]);
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "opening and provisioning give up a wait that is ended",
+  async () => {
+    await using store = await postgres();
+    const holder = await store.database.owner.reserve();
+    await holder
+      .unsafe("BEGIN; LOCK TABLE instance_root IN ACCESS EXCLUSIVE MODE")
+      .simple();
+    try {
+      for (const open of [openPostgresStorage, provisionPostgres])
+        expect(
+          await Promise.race([
+            open(store.config, AbortSignal.timeout(500)).then(
+              () => "opened",
+              ({ name }) => name,
+            ),
+            Bun.sleep(10_000).then(() => "still waiting"),
+          ]),
+        ).toBe("TimeoutError");
+    } finally {
+      await holder.unsafe("ROLLBACK").simple();
+      holder.release();
+    }
+    using hub = await openPostgresStorage(store.config);
+    expect(orders(hub.db)).toEqual([]);
+  },
+  60_000,
+);
+
+test("a deadline that isn't one is refused before a connection is opened", async () => {
+  for (const timeoutMs of [Number.POSITIVE_INFINITY, Number.NaN, 0, -1, 1.5])
+    for (const open of [openPostgresStorage, provisionPostgres])
+      expect(
+        await open({
+          url: "postgres://nobody@127.0.0.1:1/none",
+          instance,
+          timeoutMs,
+        }).then(() => "opened", String),
+      ).toMatch(/invalid PostgreSQL deadline/);
+});
 
 test.skipIf(!address)(
   "a statement that failed can't be committed around",

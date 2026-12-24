@@ -65,8 +65,13 @@ to look up with. The Hub's identifiers can't hold either.
 
 The [PostgreSQL store](../../packages/hub/src/storage/postgres/connection.ts)
 runs the same decisions as SQLite's through the same writer. Its connection
-lives in a worker thread, and the Hub waits for each answer under a deadline
+lives in a worker thread, and the Hub waits for its answers under a deadline
 ([ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).
+All waits between two turns of the event loop share it, however many
+statements there are, because nothing else runs in the meantime. Statements may
+use half of the time. The other half is kept for the steps below. A decision
+that runs out of time is undone and refused.
+
 When an answer is missing:
 
 1. A second session ends the lost one and sees that the server is rid of it.

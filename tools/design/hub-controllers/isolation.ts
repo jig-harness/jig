@@ -10,7 +10,8 @@
  * - `import … from`, `export … from` and `import(…)` with a literal path,
  *   type-only ones included, are followed, and so is
  *   `new Worker(new URL("./file.ts", import.meta.url), { … })` with no option
- *   but `workerData` and `transferList`. `node:worker_threads` may be imported
+ *   but `workerData` and `transferList`. A file that starts one may name `URL`
+ *   only to construct it or as a type. `node:worker_threads` may be imported
  *   for that, by the names in `THREAD_NAMES` and under no other name;
  * - a path is relative, a built-in, an installed package, or a workspace
  *   package's entry that its `exports` maps to one plain file. Subpath
@@ -240,6 +241,11 @@ const isPlainWorker = (node: AstNode, parent: AstNode | undefined): boolean =>
   parent?.type === "TSTypeReference" ||
   (parent?.type === "NewExpression" && parent.callee === node);
 
+/** Whether `node` names `URL` where it can't give the name another meaning. */
+const isPlainUrl = (node: AstNode, parent: AstNode | undefined): boolean =>
+  parent?.type === "TSTypeReference" ||
+  (parent?.type === "NewExpression" && parent.callee === node);
+
 const isImportMetaUrl = (node: AstNode | undefined): boolean =>
   node?.type === "MemberExpression" &&
   isNode(node.object) &&
@@ -339,9 +345,16 @@ function sourceOf(tree: Tree, from: string, program: AstNode): Source {
     if (to === undefined) problem ??= STARTS_WORKER;
     else loads.push(to);
   };
+  let startsWorker = false;
+  let rebindsUrl = false;
   const visit = (node: AstNode, parent?: AstNode): void => {
-    if (node.type === "NewExpression" && isNamed(node.callee, "Worker"))
+    if (node.type === "NewExpression" && isNamed(node.callee, "Worker")) {
+      startsWorker = true;
       start(node);
+    }
+    rebindsUrl ||=
+      (isNamed(node, "URL") && !isPlainUrl(node, parent)) ||
+      literalText(node) === "URL";
     if (SOURCED.has(node.type)) load(node);
     else {
       problem ??= refusedForm(node, parent, ownRequire);
@@ -350,6 +363,7 @@ function sourceOf(tree: Tree, from: string, program: AstNode): Source {
     for (const child of childNodes(node)) visit(child, node);
   };
   visit(program);
+  if (startsWorker && rebindsUrl) problem ??= STARTS_WORKER;
   return { loads, ...(problem === undefined ? {} : { problem }) };
 }
 

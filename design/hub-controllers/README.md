@@ -141,8 +141,10 @@ rest:
   walk. `new Worker(new URL("./file.ts", import.meta.url))` with a literal
   relative path is followed like an import; its options may be `workerData`
   and `transferList` only, and `node:worker_threads` may be imported for it by
-  the few names the check lists. Generated files are followed when the build has written them; the gate
-  prepares the protocol bindings first.
+  the few names the check lists. A file that starts a worker may name `URL`
+  only to construct it or as a type, so the name can't mean another
+  constructor. Generated files are followed when the build has written them;
+  the gate prepares the protocol bindings first.
 - **Refused:** a computed path; `require` and `createRequire`, whatever they
   are read from; any other use of `Worker`; importing `bun:test`,
   `node:module` or `node:vm`, or anything else from `node:worker_threads`; a `#name` subpath, path alias,

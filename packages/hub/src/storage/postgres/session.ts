@@ -1,6 +1,6 @@
 // Scope: one PostgreSQL session that the Hub waits on. The connection lives in
 // a worker thread, so a decision never spans an `await` (ADR-0016, 2026-12-23).
-// Every wait has a deadline. A session that missed one is lost for good, and
+// All waits of one turn share a deadline. A session that missed one is lost for good, and
 // `ended` tells whether the server is rid of it.
 import {
   MessageChannel,
@@ -14,6 +14,7 @@ import type {
   SessionRequest,
   SessionSetup,
 } from "./session-worker.ts";
+import type { Standstill } from "./standstill.ts";
 
 export type Row = Record<string, unknown>;
 
@@ -32,7 +33,10 @@ export interface PostgresSession {
 
 /** A session with the server's own limits, for the case that the Hub is gone:
  * it then ends an open transaction by itself. */
-export function openSession(server: PostgresServer): PostgresSession {
+export function openSession(
+  server: PostgresServer,
+  waits: Standstill,
+): PostgresSession {
   const { timeoutMs } = server;
   const { port1: port, port2 } = new MessageChannel();
   const flag = new Int32Array(new SharedArrayBuffer(4));
@@ -53,30 +57,47 @@ export function openSession(server: PostgresServer): PostgresSession {
 
   function send(text: string, params: readonly unknown[] = []): Row[] {
     if (lost) throw new PostgresFailure("lost", "the session is closed");
+    const left = waits.left();
+    if (!left)
+      throw new PostgresFailure(
+        "deadline",
+        "no time left to wait for the database",
+      );
     const answered = Atomics.load(flag, 0);
     port.postMessage({ text, params } satisfies SessionRequest);
-    Atomics.wait(flag, 0, answered, timeoutMs);
+    waits.spend(() => Atomics.wait(flag, 0, answered, left));
     const reply = receiveMessageOnPort(port)?.message as
       | SessionReply
       | undefined;
     if (reply && "rows" in reply) return [...reply.rows];
     const { code, message } = reply ?? {
       code: "lost",
-      message: `no answer within ${timeoutMs} ms`,
+      message: `no answer within ${left} ms`,
     };
     if (code === "lost") close();
     throw new PostgresFailure(code, message);
   }
 
-  const milliseconds = (value: number) => `'${value}ms'`;
-  send(`SET lock_timeout = ${milliseconds(Math.min(1_000, timeoutMs / 2))}`);
-  send(
-    `SET idle_in_transaction_session_timeout = ${milliseconds(2 * timeoutMs)}`,
-  );
-  send("SET client_connection_check_interval = '1s'");
-  const [backend] = send(
-    "SELECT pid, backend_start::text AS started FROM pg_stat_activity WHERE pid=pg_backend_pid()",
-  );
+  const settings: Readonly<Record<string, string>> = {
+    // The server or the role may have another default. A decision that the Hub
+    // answered for must be on disk.
+    synchronous_commit: "on",
+    // Shorter than the wait for a statement, or the session would be lost.
+    lock_timeout: `${Math.max(1, Math.min(1_000, Math.floor(timeoutMs / 4)))}ms`,
+    idle_in_transaction_session_timeout: `${2 * timeoutMs}ms`,
+    client_connection_check_interval: "1s",
+  };
+  let backend: Row | undefined;
+  try {
+    for (const [name, value] of Object.entries(settings))
+      send(`SET ${name} = '${value}'`);
+    [backend] = send(
+      "SELECT pid, backend_start::text AS started FROM pg_stat_activity WHERE pid=pg_backend_pid()",
+    );
+  } catch (error) {
+    close();
+    throw error;
+  }
   return {
     backend: backend as unknown as Backend,
     get lost() {

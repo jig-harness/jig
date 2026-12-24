@@ -17,9 +17,14 @@ import {
 import { directoryOperations } from "../directory.ts";
 import { postgresStatement } from "./dialect.ts";
 import { PostgresFailure, PostgresPaused } from "./failure.ts";
-import { migratePostgresHub, requirePostgresHub } from "./schema.ts";
+import {
+  migratePostgresHub,
+  requirePostgresHub,
+  withinMinute,
+} from "./schema.ts";
 import { type PostgresServer, serverOf } from "./server.ts";
-import { ended, openSession } from "./session.ts";
+import { ended, openSession, type PostgresSession } from "./session.ts";
+import { standstill } from "./standstill.ts";
 
 type Instance = ListenerStorageConfig["instance"];
 
@@ -30,7 +35,8 @@ export interface PostgresStoreConfig extends PostgresServer {
 /** One session after another. A lost one is replaced only once the server is
  * rid of it. When that can't be seen, everything here pauses for good. */
 function keptSession(server: PostgresServer) {
-  let session = openSession(server);
+  const waits = standstill(server.timeoutMs);
+  let session = waits.recover(() => openSession(server, waits));
   let paused = false;
 
   function pause(): never {
@@ -46,22 +52,24 @@ function keptSession(server: PostgresServer) {
   /** Put a new session in the lost one's place. */
   function replace() {
     const { backend } = session;
+    let next: PostgresSession | undefined;
     try {
-      const next = openSession(server);
+      next = openSession(server, waits);
       if (ended(next, backend)) {
         session = next;
         return;
       }
-      next.close();
     } catch (error) {
       if (!(error instanceof PostgresFailure)) throw error;
     }
+    next?.close();
     pause();
   }
 
   return {
     send,
-    replace,
+    replace: () => waits.recover(replace),
+    recover: waits.recover,
     pause,
     get lost() {
       return session.lost;
@@ -84,14 +92,19 @@ const queriesOf = (send: KeptSession["send"]): Queries => {
   } as Queries;
 };
 
-/** Whether the server committed a transaction whose session is gone. */
+/** Whether the server committed a transaction whose session is gone. Without
+ * an answer to that, everything pauses. */
 function committed(session: KeptSession, transaction: unknown): boolean {
-  const [found] = session.send(
-    "SELECT pg_xact_status($1::text::xid8) AS status",
-    [transaction],
-  );
-  if (found?.status === "committed") return true;
-  if (found?.status === "aborted") return false;
+  let status: unknown;
+  try {
+    status = session.send("SELECT pg_xact_status($1::text::xid8) AS status", [
+      transaction,
+    ])[0]?.status;
+  } catch (error) {
+    if (!(error instanceof PostgresFailure)) throw error;
+  }
+  if (status === "committed") return true;
+  if (status === "aborted") return false;
   return session.pause();
 }
 
@@ -121,16 +134,21 @@ function postgresConnection(server: PostgresServer) {
       // `COMMIT` with a rollback and no error.
       id = session.send("SELECT pg_current_xact_id()::text AS id")[0]?.id;
     } catch (error) {
-      if (!(error instanceof PostgresPaused)) undo(session);
+      if (!(error instanceof PostgresPaused))
+        session.recover(() => undo(session));
       throw error;
     }
     try {
       session.send("COMMIT");
       return result;
     } catch (error) {
-      if (!session.lost) throw error;
-      session.replace();
-      if (committed(session, id)) return result;
+      const landed = session.recover(() => {
+        // The server refused it, or it was never sent.
+        if (!session.lost) return undo(session);
+        session.replace();
+        return committed(session, id);
+      });
+      if (landed) return result;
       throw error;
     }
   }
@@ -152,8 +170,9 @@ function postgresConnection(server: PostgresServer) {
 }
 
 /** Another session held what this one needed, and nothing was changed: a lock
- * that took too long, a deadlock, a conflict between two transactions. */
-const CONTENDED: readonly string[] = ["55P03", "40P01", "40001"];
+ * that took too long, a deadlock, a conflict between two transactions. Or the
+ * Hub had waited as long as it may, and undid what it had. */
+const CONTENDED: readonly string[] = ["55P03", "40P01", "40001", "deadline"];
 
 function refusal(error: unknown) {
   if (error instanceof PostgresPaused) return refuse("recovery-paused");
@@ -194,7 +213,10 @@ function requireInstance(db: Queries, pin: Instance) {
       throw new HubStorageError("invalid-database", `missing ${key} partition`);
 }
 
-function requirePin({ instanceId, generation, manifestDigest }: Instance) {
+function requireConfig({ instance, timeoutMs }: PostgresStoreConfig) {
+  const { instanceId, generation, manifestDigest } = instance;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000)
+    throw new HubStorageError("invalid-input", "invalid PostgreSQL deadline");
   identifier(instanceId);
   identifier(manifestDigest);
   safeInteger(generation, "pinned generation", 1);
@@ -202,16 +224,17 @@ function requirePin({ instanceId, generation, manifestDigest }: Instance) {
 
 /** Bring a dedicated database to the current schema and give it its identity.
  * A run that was interrupted is finished by the next one, and a database of
- * another instance is refused. */
+ * another instance is refused. `signal` ends its wait early. */
 export async function provisionPostgres(
   config: PostgresStoreConfig,
+  signal?: AbortSignal,
 ): Promise<void> {
+  requireConfig(config);
   const { instance } = config;
-  requirePin(instance);
   const server = serverOf(config);
   try {
-    await migratePostgresHub(server);
-    await server.begin(async (tx) => {
+    await migratePostgresHub(server, { signal });
+    await withinMinute(server, signal, async (tx) => {
       const { instanceId, generation, manifestDigest } = instance;
       // The row's key lets only one of two provisioners write its identity.
       const [added] = await tx`
@@ -233,12 +256,16 @@ export async function provisionPostgres(
 }
 
 /** Open a provisioned PostgreSQL store before independent authority is enabled.
- * It has the operations whose statements PostgreSQL is known to run. */
-export async function openPostgresStorage(config: PostgresStoreConfig) {
-  requirePin(config.instance);
+ * It has the operations whose statements PostgreSQL is known to run. `signal`
+ * ends the wait for the checks early. */
+export async function openPostgresStorage(
+  config: PostgresStoreConfig,
+  signal?: AbortSignal,
+) {
+  requireConfig(config);
   const server = serverOf(config);
   try {
-    await requirePostgresHub(server);
+    await requirePostgresHub(server, signal);
   } finally {
     await server.close({ timeout: 1 });
   }

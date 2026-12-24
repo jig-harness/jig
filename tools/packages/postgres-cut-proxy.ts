@@ -21,6 +21,8 @@ export interface Break {
     | "closed-after";
   /** Whether later connections are refused as well. */
   readonly alone?: boolean;
+  /** A second break, once this one has happened. */
+  readonly and?: Break;
 }
 
 export async function cutProxy(target: URL) {
@@ -40,7 +42,7 @@ export async function cutProxy(target: URL) {
       worker.postMessage(plan);
       await ready;
     },
-    /** Whether the last plan met its statement. */
+    /** Whether every break of the last plan has happened. */
     async broken() {
       const answer = next();
       worker.postMessage("broken?");
@@ -86,7 +88,7 @@ function serve(server: { hostname: string; port: number }) {
         if (pair.state !== "open") return;
         const found = plan && bytes.includes(plan.at) ? plan : undefined;
         if (found) {
-          plan = undefined;
+          plan = found.and;
           refusing = found.alone ?? false;
           if (found.how === "request-lost") {
             pair.state = "deaf";

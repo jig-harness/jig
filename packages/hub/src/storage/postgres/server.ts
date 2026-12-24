@@ -7,7 +7,8 @@ export interface PostgresServer {
   readonly url: string;
   /** The certificate authority of a server that isn't on this machine. */
   readonly ca?: string | undefined;
-  /** How long the Hub waits for one answer. */
+  /** How long the Hub may stand still for the database: all waits between two
+   * turns of its event loop together, and at most a minute. */
   readonly timeoutMs: number;
 }
 

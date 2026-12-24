@@ -1,0 +1,47 @@
+// Scope: how long the Hub stands still for its database. While it waits for an
+// answer nothing else runs, so what counts is all the waiting between two turns
+// of the event loop, however many statements it was for (ADR-0016, 2026-12-23).
+
+export interface Standstill {
+  /** Milliseconds that the next wait may take, or zero. */
+  left(): number;
+  /** Count the time that `wait` takes. */
+  spend<Result>(wait: () => Result): Result;
+  /** Statements may use half of the time. The rest is for this: opening a
+   * session, and finding out what became of a lost answer. */
+  recover<Result>(work: () => Result): Result;
+}
+
+export function standstill(mostMs: number): Standstill {
+  let limit = mostMs / 2;
+  let spent = 0;
+  let isCounting = false;
+  return {
+    left: () => Math.max(0, Math.floor(limit - spent)),
+    spend(wait) {
+      if (!isCounting) {
+        isCounting = true;
+        // Runs once everything else had its turn.
+        setImmediate(() => {
+          isCounting = false;
+          spent = 0;
+        });
+      }
+      const from = performance.now();
+      try {
+        return wait();
+      } finally {
+        spent += performance.now() - from;
+      }
+    },
+    recover(work) {
+      const before = limit;
+      limit = mostMs;
+      try {
+        return work();
+      } finally {
+        limit = before;
+      }
+    },
+  };
+}
