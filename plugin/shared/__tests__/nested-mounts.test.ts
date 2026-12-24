@@ -606,6 +606,10 @@ test.skipIf(process.platform !== "linux").each([
     "a thread that no longer reads as exiting (an exec handing a live thread the leader's id)",
     `printf '%s\\n' '${threadStat("100", "R", RUNNING_FLAGS).trim()}' > "$TEST_PROC/$1/task/100/stat"`,
   ],
+  [
+    "threads that cannot be listed again while the PID still answers",
+    `rm -rf "$TEST_PROC/$1/task"`,
+  ],
 ] as const)(
   "an unreadable mount table still blocks collection for %s",
   (_name, between) => {

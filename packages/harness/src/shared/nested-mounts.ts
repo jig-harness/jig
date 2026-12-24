@@ -105,10 +105,13 @@ all_released() {
   # for its namespace to empty, say). A thread that has begun to exit can
   # start no other, so a second listing that names a thread the first did
   # not (one started meanwhile), or a thread that no longer reads as
-  # released (an exec handing a live thread the leader's id), is no proof.
+  # released (an exec handing a live thread the leader's id), is no proof,
+  # and neither is a second listing that names no thread while the PID
+  # still answers.
   first=$(released_threads "$1") || return 1
   [ -n "$first" ] || return 1
   second=$(released_threads "$1") || return 1
+  [ -n "$second" ] || pid_gone "$1" || return 1
   for tid in $second; do
     case " $first" in *" $tid "*) ;; *) return 1 ;; esac
   done
