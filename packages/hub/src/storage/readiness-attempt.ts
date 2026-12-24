@@ -129,21 +129,20 @@ export function noteReadinessAttempt(
 
 /** When the reads of a pull began to bring no answer after its last read, or
  * undefined when the last one was answered. An attempt of an earlier Hub
- * version does not say which it was, unless its run began after that read. */
+ * version does not say so. One later than that read was not answered, and
+ * where its run began before the read, the read itself is the safe bound. */
 export function unreadSince(
   db: Queries,
   { partition, item }: SourceItemRef,
   readAtMs: number,
 ): number | undefined {
-  const attempt = latestReadinessAttempt(db, {
-    partition,
-    target: item,
-  })?.attempt;
-  if (!attempt) return undefined;
-  return (
-    attempt.unreadSince ??
-    (attempt.since > readAtMs ? attempt.since : undefined)
-  );
+  const latest = latestReadinessAttempt(db, { partition, target: item });
+  if (!latest) return undefined;
+  const { since, unreadSince: began } = latest.attempt;
+  if (began !== undefined) return began;
+  return since > 0 && latest.atMs > readAtMs
+    ? Math.max(since, readAtMs)
+    : undefined;
 }
 
 export function failedReadinessSince(

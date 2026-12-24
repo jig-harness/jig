@@ -162,6 +162,14 @@ test.each(["checks", "reviewer", "review-witness", "evidence"] as const)(
   },
 );
 
+/** Attempts as the version before wrote them. */
+const asVersionBefore = (hub: TestHub) =>
+  storeWork(hub, (db) =>
+    db.run(
+      "UPDATE event_record SET body=json_remove(body,'$.next','$.unreadSince') WHERE family='readiness-attempt'",
+    ),
+  );
+
 /** A pull request that Jig looks after, and the reads of it that fail. */
 async function openPull(
   scratch: ReturnType<typeof enrollmentScratch>,
@@ -189,13 +197,16 @@ async function openPull(
     hub,
     read,
     /** The background poll found the hour's request share spent. */
-    async refuse(holdUntilAtMs = scratch.clock.now() + 60 * MINUTE) {
+    async refuse(
+      holdUntilAtMs = scratch.clock.now() + 60 * MINUTE,
+      sent = false,
+    ) {
       const captured = hub.hub.captureSourceTarget(target);
       expect(
         await hub.hub.recordReadinessAttempt({
           ...captured,
           atMs: scratch.clock.now(),
-          sent: false,
+          sent,
           holdUntilAtMs,
         }),
       ).toMatchObject({ ok: true });
@@ -450,6 +461,22 @@ test.each(["budget-exhausted", "server-fault"] as const)(
   },
 );
 
+test("a try that failed under the version before ends the word of an answer without evidence", async () => {
+  using scratch = enrollmentScratch();
+  const on = await openPull(scratch, UNDECIDED);
+  await using hub = on.hub;
+  for (let minute = 0; minute < 59; minute++) {
+    scratch.advance(MINUTE);
+    await on.read();
+  }
+  scratch.advance(MINUTE / 2);
+  // That version kept only a try that left the Hub.
+  await on.refuse(undefined, true);
+  asVersionBefore(hub);
+  scratch.advance(MINUTE / 2);
+  expect(await on.inbox()).toEqual([]);
+});
+
 test("an outage that began under the version before is named without its next try", async () => {
   using scratch = enrollmentScratch();
   const on = await openPull(scratch, PENDING);
@@ -457,11 +484,7 @@ test("an outage that began under the version before is named without its next tr
   const since = minuteOf(scratch.clock.now());
   scratch.advance(MINUTE);
   await on.refuse();
-  storeWork(hub, (db) =>
-    db.run(
-      "UPDATE event_record SET body=json_remove(body,'$.next','$.unreadSince') WHERE family='readiness-attempt'",
-    ),
-  );
+  asVersionBefore(hub);
   scratch.advance(11 * MINUTE);
   expect(await on.reason()).toContain(
     `Jig has not read the pull request since ${since}. The next try is due soon.`,
