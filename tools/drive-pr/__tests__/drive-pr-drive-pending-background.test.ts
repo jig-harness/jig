@@ -27,12 +27,14 @@ import {
   lockDirs,
   lockHeld,
   pollUntil,
+  refuseWrites,
   state,
   runDrive,
   runDriveIn,
   worktreeLockNameFor,
 } from "./drive-loop-harness.ts";
 import { parseLedger } from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger.ts";
+import { lockRow } from "./state-rows.ts";
 import { trackedTree } from "./drive-pr-pickup-fixtures.ts";
 
 useDrivePrSuite();
@@ -882,6 +884,109 @@ it.skipIf(process.platform !== "linux").each([0, 17])(
     const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
     expect(lockHeld(locks.worktree)).toBe(true);
     expect(lockHeld(locks.pr)).toBe(true);
+  },
+  120_000,
+);
+
+it
+  .skipIf(process.platform !== "linux")
+  .each(["storage recovers", "processes end", "driver is stopped"] as const)(
+  "keeps a held repair's driver alive while its pass can be neither recorded nor witnessed gone, until %s",
+  async (ending) => {
+    const name = `held-repair-unrecorded-${ending.replaceAll(" ", "-")}`;
+    const procRoot = unreadableProc(name, Number.MAX_SAFE_INTEGER);
+    const tree = trackedTree(name);
+    const { dir, stateDir } = writeFixture(
+      {
+        threads: [],
+        checkRuns: [DORMANT_ARM],
+        mergeable: "CONFLICTING",
+        mergeStateStatus: "DIRTY",
+      },
+      tree,
+    );
+    const writer = join(
+      import.meta.dir,
+      "drive-pr-push-held-finish-fixtures.ts",
+    );
+    const ready = join(tmpRoot, `${name}-ready`);
+    const args = [
+      "--no-head-sync",
+      "--",
+      "sh",
+      "-c",
+      `: pass for 999; n=0; while [ ! -e '${ready}' ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; if [ -e '${ready}-ran' ]; then exit 1; fi; : > '${ready}-ran'; '${process.execPath}' '${writer}' || exit 70; exit 17`,
+    ];
+    const settings = {
+      env: {
+        DRIVE_PR_PROC_ROOT: procRoot,
+        DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "2",
+      },
+    };
+    const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
+    const allowWrites = refuseWrites(
+      stateDir,
+      "locks",
+      { name: locks.pr.name },
+      ["detail"],
+    );
+    const running = runDriveIn(dir, stateDir, args, tree, settings);
+    const row = await pollUntil(
+      () => lockRow(stateDir, locks.pr.name) ?? undefined,
+      1200,
+    );
+    if (row === undefined) throw new Error("the drive never took its lock");
+    // A directory where the fallback record is staged makes its write fail
+    // while the record itself still reads as absent.
+    const staged = join(
+      stateDir,
+      `pending-pass-${row.token}.json.${row.pid}.tmp`,
+    );
+    mkdirSync(staged);
+    writeFileSync(ready, "");
+    const log = join(stateDir, "drive-pr-999.log");
+    const waiting = await pollUntil(
+      () =>
+        existsSync(log) &&
+        /Staying alive|NOT releasing/.test(readFileSync(log, "utf8")),
+      1600,
+    );
+    expect(waiting).toBe(true);
+    expect(readFileSync(log, "utf8")).toContain(
+      "Staying alive and keeping the locks",
+    );
+
+    if (ending === "processes end") {
+      rmSync(join(procRoot, String(UNREADABLE_PID)), { recursive: true });
+      const ended = await running;
+      expectSpawnExit({ ...ended, stdout: null }, 9);
+      const { stderr } = ended;
+      expect(stderr).toContain("They are gone now.");
+      expect(stderr).toContain("Running conflict-resolution pass");
+      expect(stderr).toContain("re-running the round");
+      expect(stderr).not.toContain("NOT releasing this drive's locks");
+      allowWrites();
+      return;
+    }
+    if (ending === "driver is stopped") {
+      process.kill(row.pid, "SIGTERM");
+      const ended = await running;
+      expectSpawnExit({ ...ended, stdout: null }, 143);
+      const { stderr } = ended;
+      expect(stderr).toContain("NOT releasing the locks");
+      expect(lockHeld(locks.worktree)).toBe(true);
+      expect(lockHeld(locks.pr)).toBe(true);
+      allowWrites();
+      return;
+    }
+    allowWrites();
+    const stopped = await running;
+    expectSpawnExit({ ...stopped, stdout: null }, 9);
+    const rearmed = await runDriveIn(dir, stateDir, args, tree, settings);
+    expectSpawnExit({ ...rearmed, stdout: null }, 11);
+    expect(rearmed.stderr).toMatch(
+      /retains an unwitnessed pass.*confined-helper/,
+    );
   },
   120_000,
 );

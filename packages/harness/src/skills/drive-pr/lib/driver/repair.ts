@@ -56,8 +56,7 @@ import {
   pendingPassCgroup,
   pendingPassStart,
 } from "./pass-processes.ts";
-import { stopHeldPassTasks } from "./held-pass-tasks.ts";
-import { rememberPendingPass } from "./pending-pass-record.ts";
+import { retainHeldPass, stopHeldPassTasks } from "./held-pass-tasks.ts";
 
 import { finishDriverPassRegistrations, touchLock } from "./lifecycle.ts";
 
@@ -469,7 +468,7 @@ function repairPassIdentity(env: NodeJS.ProcessEnv): PendingPass {
  * A held pass is retried, so what it left running is stopped, witnessed,
  * before the next pass can share the tree or a hold timeout drop the locks.
  * The dispatch to report when a task could not be witnessed gone (the locks
- * are kept), or `null`.
+ * are kept, with the pass recorded for the next driver), or `null`.
  */
 async function unstoppedHeldTasks(
   pushHeld: boolean,
@@ -481,11 +480,11 @@ async function unstoppedHeldTasks(
   if (!pushHeld) return null;
   const unstopped = await stopHeldPassTasks(spawned, task);
   if (unstopped === null) return null;
-  driverRuntime.retainedPassStop = rememberPendingPass(
-    locks,
-    spawned,
-    unstopped,
-  );
+  if ((await retainHeldPass(locks, spawned, unstopped)) === "gone") {
+    console.error("  They are gone now.");
+    return null;
+  }
+  driverRuntime.retainedPassStop = true;
   console.error(
     `  They could NOT be witnessed gone (${unstopped}). NOT releasing this drive's locks: a live task under a released lock could go on writing the tree. Stop them, then re-arm.`,
   );
