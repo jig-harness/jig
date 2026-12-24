@@ -158,20 +158,19 @@ describe("which cancelled jobs ran out of time", () => {
     ]);
   });
 
-  test("a job with no annotation, or an unknown count, is not read", async () => {
+  test("only a known-zero annotation count rules out a read", async () => {
     const asked: number[] = [];
     const read = async (id: number) => {
       asked.push(id);
       return ok(TIMEOUT);
     };
-    expect(
-      await timedOutJobs(
-        [job({ annotationsCount: 0 }), job({ id: 12, annotationsCount: null })],
-        RUNS,
-        read,
-      ),
-    ).toEqual([]);
-    expect(asked).toEqual([]);
+    const timedOut = await timedOutJobs(
+      [job({ annotationsCount: 0 }), job({ id: 12, annotationsCount: null })],
+      RUNS,
+      read,
+    );
+    expect(timedOut.map((job) => job.checkRunId)).toEqual([12]);
+    expect(asked).toEqual([12]);
   });
 
   test("annotations that cannot be read leave the job a cancellation", async () => {

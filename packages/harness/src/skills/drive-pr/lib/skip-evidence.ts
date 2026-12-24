@@ -25,32 +25,35 @@ import {
 export async function skipPreservedOptions(
   jobs: readonly AnnotatedJobEvidence[],
   workflowRuns: readonly WorkflowRun[] | null,
-  context: { owner?: string; repo?: string; pr?: string; head?: string } = {},
+  context: {
+    owner?: string;
+    repo?: string;
+    pr?: string | undefined;
+    head?: string;
+  } = {},
 ): Promise<WithoutSupersededOptions | undefined> {
   if (workflowRuns === null) return undefined;
   if (skipRetiredCancelledJobs(jobs, workflowRuns).length === 0)
     return undefined;
-  const keepOnSkip = await skipKeptTimeoutIds(jobs, workflowRuns, {
-    ...(context.owner === undefined ? {} : { owner: context.owner }),
-    ...(context.repo === undefined ? {} : { repo: context.repo }),
-  });
-  let keepSuitesOnSkip: Set<number> | undefined;
-  if (context.pr !== undefined && context.head !== undefined) {
-    try {
-      const record = await readCancellation(context.pr, context.head);
-      const suites = laterCancelledSuiteIds(workflowRuns, record);
-      if (suites.size > 0) keepSuitesOnSkip = suites;
-    } catch (err) {
-      swallow(
-        err,
-        "cancelled-CI recovery state is unavailable when evaluating skip replacement",
-      );
-    }
+  const recovery = await recoverySkipOptions(workflowRuns, context);
+  if (recovery.allowSkipReplacement === false) return recovery;
+  const keepOnSkip = await skipKeptTimeoutIds(jobs, workflowRuns, context);
+  return { ...recovery, keepOnSkip };
+}
+
+async function recoverySkipOptions(
+  workflowRuns: readonly WorkflowRun[],
+  { pr, head }: { pr?: string | undefined; head?: string },
+): Promise<WithoutSupersededOptions> {
+  if (pr === undefined || head === undefined) return {};
+  try {
+    const record = await readCancellation(pr, head);
+    return { keepSuitesOnSkip: laterCancelledSuiteIds(workflowRuns, record) };
+  } catch (err) {
+    swallow(
+      err,
+      "cancelled-CI recovery state is unavailable when evaluating skip replacement",
+    );
+    return { allowSkipReplacement: false };
   }
-  return keepOnSkip.size === 0 && keepSuitesOnSkip === undefined
-    ? undefined
-    : {
-        ...(keepOnSkip.size > 0 ? { keepOnSkip } : {}),
-        ...(keepSuitesOnSkip !== undefined ? { keepSuitesOnSkip } : {}),
-      };
 }

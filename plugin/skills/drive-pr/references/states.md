@@ -440,7 +440,8 @@ matrix template, because that run left the job out by design; a replacing run
 that failed, was cancelled or never started does not, nor does a retained skip
 from an earlier attempt of a partial re-run, nor does a skip retire a timed-out
 job (whose annotations are classified first) or a cancellation that occurred
-after a standing recovery request. The event
+after a standing recovery request. If the recovery record cannot be read,
+skips leave cancellations in the verdict. The event
 that started either run does not matter. A failure beside a cancelled check is
 still a failure, and reads `failing: …`. When every failing check is a job of a run that concluded
 `cancelled` (an always-run aggregator fails when a job it needs was cancelled),
@@ -498,8 +499,9 @@ that cancels itself blocking the merge.
 runner stops a job that runs past its `timeout-minutes` and the forge
 reports it `cancelled`, with an annotation on its check run saying it
 "exceeded the maximum execution time". Before recovering a cancelled job
-whose check run carries annotations, the drive reads them (one request per
-page, once per driver process) and classes such a job as a
+whose check run has a positive or unknown annotation count, the drive reads
+its annotations (one request per page, once per driver process) and classes
+a job with that annotation as a
 [timed-out job](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md): its run is never re-run, counted
 against the head's re-run or parked `cancelled-ci`, since a re-run stops at
 the same limit, and the other cancelled jobs of that run (a matrix's

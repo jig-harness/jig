@@ -744,14 +744,11 @@ export async function ciReportFor(
     "observed",
   );
   const ownRuns = runs.filter((r) => !isReviewerCheck(r));
-  const supersededOpts = runsUnreadable
-    ? undefined
-    : await skipPreservedOptions(ownRuns, workflowRuns, {
-        owner,
-        repo,
-        ...(pr === undefined ? {} : { pr }),
-        head,
-      });
+  const supersededOpts = await skipPreservedOptions(
+    runsUnreadable ? [] : ownRuns,
+    workflowRuns,
+    { owner, repo, pr, head },
+  );
   const held = pr === undefined ? [] : await liveHeldChecks(pr);
   const reduced = readChecks(runs, workflowRuns, new Set(), supersededOpts);
   const heldRuns = reduced.failing.filter((r) => held.includes(r.name));

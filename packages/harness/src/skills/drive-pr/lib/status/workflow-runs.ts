@@ -234,12 +234,15 @@ function hasResult(run: WorkflowRun, jobs: readonly JobEvidence[]): boolean {
     run.status === "completed" &&
     run.conclusion !== null &&
     RESULT_CONCLUSIONS.has(run.conclusion) &&
-    attemptJobsOf(run, jobs).some(
-      (job) =>
-        job.status === "completed" &&
-        job.conclusion !== null &&
-        RESULT_CONCLUSIONS.has(job.conclusion),
-    )
+    attemptJobsOf(run, jobs).some(hasCompletedResult)
+  );
+}
+
+function hasCompletedResult(job: JobEvidence): boolean {
+  return (
+    job.status === "completed" &&
+    job.conclusion !== null &&
+    RESULT_CONCLUSIONS.has(job.conclusion)
   );
 }
 
@@ -276,6 +279,18 @@ function replacedSuites(
   return replaced;
 }
 
+function keepsCancellationOnSkip(
+  job: JobEvidence,
+  opts: WithoutSupersededOptions | undefined,
+): boolean {
+  return (
+    opts?.allowSkipReplacement === false ||
+    (job.id !== undefined && opts?.keepOnSkip?.has(job.id) === true) ||
+    (typeof job.suiteId === "number" &&
+      opts?.keepSuitesOnSkip?.has(job.suiteId) === true)
+  );
+}
+
 /**
  * Whether a replaced run's job stays as evidence. It goes when a successor
  * reports its name with a result, when a successful successor skips a
@@ -300,90 +315,79 @@ function answeredBySkip(
   job: JobEvidence,
   successors: readonly WorkflowRun[],
   jobs: readonly JobEvidence[],
-  suiteJobs: readonly JobEvidence[] = jobs,
+  suiteJobs: readonly JobEvidence[],
   opts?: WithoutSupersededOptions,
 ): boolean {
-  if (job.name === undefined) return false;
+  const name = job.name;
+  if (name === undefined) return false;
   if (job.conclusion !== null && PASSING_CONCLUSIONS.has(job.conclusion))
     return false;
-  const template = matrixTemplate(job.name);
-  const isMatrixTemplate = template !== job.name;
+  const template = matrixTemplate(name);
+  const matrixName = template === name ? undefined : name;
   const prefix = `${template} (`;
   const skipAllowed =
-    opts?.allowSkipReplacement !== false &&
-    (job.id === undefined || !(opts?.keepOnSkip?.has(job.id) ?? false)) &&
-    (job.suiteId === undefined ||
-      job.suiteId === null ||
-      !(opts?.keepSuitesOnSkip?.has(job.suiteId) ?? false));
+    job.conclusion === "cancelled" && !keepsCancellationOnSkip(job, opts);
   // Judged within each successor: one successor's skipped report must not hide
   // the completed legs another successor ran.
   let reported = false;
   for (const successor of successors) {
-    const suite = successor.checkSuiteId;
-    const namedAttempt = attemptJobsOf(successor, jobs).filter(
-      (other) => other.name !== undefined,
-    );
-    const namedSuite = suiteJobs.filter(
-      (other) => other.name !== undefined && other.suiteId === suite,
-    );
-    const exactAttempt = namedAttempt.filter(
-      (other) => other.name === job.name,
-    );
-    const exactSuite = namedSuite.filter((other) => other.name === job.name);
-    let reports: JobEvidence[];
-    let isExact: boolean;
-    if (exactAttempt.length > 0) {
-      reports = exactAttempt;
-      isExact = true;
-    } else if (exactSuite.length > 0) {
-      // An earlier attempt reported the job and the latest attempt did not (a
-      // partial re-run of other jobs): it neither ran nor skipped the job.
-      reported = true;
-      continue;
-    } else {
-      const prefixAttempt = namedAttempt.filter(
-        (other) => other.name?.startsWith(prefix) === true,
-      );
-      const prefixSuite = namedSuite.filter(
-        (other) => other.name?.startsWith(prefix) === true,
-      );
-      if (prefixAttempt.length === 0 && prefixSuite.length === 0) continue;
-      reported = true;
-      const attemptNames = new Set(prefixAttempt.map((other) => other.name));
-      if (
-        prefixAttempt.length === 0 ||
-        prefixSuite.some((other) => !attemptNames.has(other.name))
-      )
-        continue;
-      reports = prefixAttempt;
-      isExact = false;
-    }
+    const report = successorReports(successor, jobs, suiteJobs, name, prefix);
+    if (report === "unreported") continue;
     reported = true;
-    // A successful run's skip is by design for a cancelled job when it names
-    // the job directly or expands an unexpanded matrix template; a plain-name
-    // prefix match cannot tell a matrix leg from an independent job.
-    const canSkipReplace =
-      skipAllowed &&
-      job.conclusion === "cancelled" &&
-      successor.conclusion === "success";
-    // Reports sharing a name are separate legs (a matrix axis the name omits),
-    // so every one of them needs a result, not any one.
-    const complete = reports.every(
-      (other) =>
-        (other.status === "completed" &&
-          other.conclusion !== null &&
-          RESULT_CONCLUSIONS.has(other.conclusion)) ||
-        (canSkipReplace &&
-          (isExact ||
-            (isMatrixTemplate &&
-              other.name !== undefined &&
-              matchesTemplate(job.name as string, other.name))) &&
-          other.status === "completed" &&
-          other.conclusion === "skipped"),
-    );
-    if (complete) return false;
+    if (report === "earlier-attempt") continue;
+
+    const canSkipReplace = skipAllowed && successor.conclusion === "success";
+    if (everyReportComplete(report, canSkipReplace, matrixName)) return false;
   }
   return reported;
+}
+
+type SuccessorReports = { jobs: JobEvidence[]; exact: boolean };
+
+function successorReports(
+  successor: WorkflowRun,
+  jobs: readonly JobEvidence[],
+  suiteJobs: readonly JobEvidence[],
+  name: string,
+  prefix: string,
+): SuccessorReports | "unreported" | "earlier-attempt" {
+  const attempt = attemptJobsOf(successor, jobs);
+  const exact = attempt.filter((job) => job.name === name);
+  if (exact.length > 0) return { jobs: exact, exact: true };
+
+  // A partial re-run can omit jobs that an earlier attempt reported.
+  const suite = suiteJobs.filter(
+    (job) => job.suiteId === successor.checkSuiteId,
+  );
+  if (suite.some((job) => job.name === name)) return "earlier-attempt";
+
+  const legs = attempt.filter((job) => job.name?.startsWith(prefix));
+  const suiteLegs = suite.filter((job) => job.name?.startsWith(prefix));
+  if (legs.length === 0 && suiteLegs.length === 0) return "unreported";
+  const names = new Set(legs.map((job) => job.name));
+  if (legs.length === 0 || suiteLegs.some((job) => !names.has(job.name)))
+    return "earlier-attempt";
+  return { jobs: legs, exact: false };
+}
+
+function everyReportComplete(
+  report: SuccessorReports,
+  canSkipReplace: boolean,
+  matrixName: string | undefined,
+): boolean {
+  // Jobs sharing a name can be separate legs of a matrix. Each needs a
+  // result or a skip that names the job directly or expands its template.
+  return report.jobs.every(
+    (job) =>
+      hasCompletedResult(job) ||
+      (canSkipReplace &&
+        job.status === "completed" &&
+        job.conclusion === "skipped" &&
+        (report.exact ||
+          (matrixName !== undefined &&
+            job.name !== undefined &&
+            matchesTemplate(matrixName, job.name)))),
+  );
 }
 
 /**

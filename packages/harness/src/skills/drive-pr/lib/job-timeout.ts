@@ -6,10 +6,11 @@
  * minutes." (or "... of 5m0s"). A timed-out job is a failure to repair, not
  * an absence of evidence to re-run: its re-run runs into the same limit.
  *
- * Its annotations are read only for a cancelled job whose check run carries
- * any, one request per page of up to 100 (at most ten pages); a read that fails, or an answer that does not
- * parse, leaves the job a cancellation. So does a run of its workflow still
- * going on the head (a re-run of it, queued before its jobs exist): the
+ * Its annotations are read for a cancelled job whose check run reports a
+ * positive or unknown count, one request per page of up to 100 (at most ten
+ * pages). A failed or malformed read leaves the job a cancellation. So does
+ * a run of its workflow still going on the head (a re-run of it, queued
+ * before its jobs exist): the
  * recovery waits for that run as it waits for any replacement.
  */
 import {
@@ -189,9 +190,9 @@ function runBehind(
 
 /**
  * The completed `cancelled` jobs among `jobs` that the runner stopped at
- * their time limit. Only a job whose check run carries annotations, and whose
- * workflow has no run still going on the head, is asked about; a read that
- * fails is logged and leaves the job a cancellation.
+ * their time limit. The read skips known-zero counts and workflows with a run
+ * still going on the head. A failed read is logged and leaves the job a
+ * cancellation.
  */
 export async function timedOutJobs(
   jobs: readonly CheckRunLite[],
@@ -204,7 +205,7 @@ export async function timedOutJobs(
     if (
       job.status !== "completed" ||
       job.conclusion !== "cancelled" ||
-      (job.annotationsCount ?? 0) === 0 ||
+      job.annotationsCount === 0 ||
       workflowGoing(job, runs)
     )
       continue;
@@ -243,8 +244,8 @@ export interface AnnotatedJobEvidence extends JobEvidence {
 /**
  * Check-run ids among `jobs` that a successful successor's skip would retire,
  * yet must stay because their annotations name a runner time limit or could
- * not be read to rule one out. Jobs with zero or unknown annotation counts
- * spend no API call.
+ * not be read to rule one out. Only a known-zero annotation count rules out a
+ * timeout without a read.
  */
 export async function skipKeptTimeoutIds(
   jobs: readonly AnnotatedJobEvidence[],
@@ -255,7 +256,7 @@ export async function skipKeptTimeoutIds(
   if (runs === null) return kept;
   const candidates = skipRetiredCancelledJobs(jobs, runs).filter(
     (job): job is AnnotatedJobEvidence & { id: number } =>
-      job.id !== undefined && (job.annotationsCount ?? 0) > 0,
+      job.id !== undefined && job.annotationsCount !== 0,
   );
   if (candidates.length === 0) return kept;
   const read =

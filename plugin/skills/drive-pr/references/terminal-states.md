@@ -1816,10 +1816,10 @@ false "green":
   `timeout-minutes` and the forge reports it `cancelled`; the annotation the
   runner leaves on its check run ("has exceeded the maximum execution time
   of 30 minutes", or "of 5m0s") is what tells it apart (`lib/job-timeout.ts`).
-  The recovery reads the annotations of each unreplaced cancelled job whose
-  check run carries any and whose workflow has no run still going on the
-  head (a queued re-run of it is waited for as any replacement is), page by page, once
-  per job and driver process, and keeps a
+  The recovery reads annotations once per job and driver process for each
+  unreplaced cancelled job with a positive or unknown annotation count.
+  It waits when the workflow still has a run going on the head, including
+  a queued re-run. It keeps a
   [timed-out job](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s
   workflow run out of the once-per-head recovery: not
   re-run, not counted, not parked `cancelled-ci`. Its answer names the job,

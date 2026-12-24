@@ -405,14 +405,14 @@ export async function recoverCancelledOnHead(
 export async function timedOutOnHead(head: string): Promise<TimedOutJob[]> {
   const checks = await recoveryRead("check runs", () => readCheckRuns(head));
   if (!checks.ok) return [];
-  // No completed cancelled job with annotations: nothing to classify, so the
-  // workflow runs are not listed.
+  // If every completed cancelled job has a known-zero annotation count, there
+  // are no timeouts to classify.
   if (
     !checks.value.some(
       (job) =>
         job.status === "completed" &&
         job.conclusion === "cancelled" &&
-        (job.annotationsCount ?? 0) > 0,
+        job.annotationsCount !== 0,
     )
   )
     return [];

@@ -109,11 +109,18 @@ function fixture() {
       console.log(JSON.stringify(await timedOutOnHead(head)));
       process.exit(0);
     }
-    if (mode === "ci-report") {
+    if (mode === "corrupt-recovery-state") {
+      await observeCancellation("5", head);
+      const drive = driveDb(await resolveStateDir());
+      drive.db.run("UPDATE cancelled_ci SET requested_runs = 'null' WHERE pr = ? AND head = ?", ["5", head]);
+      process.exit(0);
+    }
+    if (mode === "ci-report" || mode === "ci-report-for-pr") {
       const listing = await checkRunListing("o", "r", head);
       console.log(
         JSON.stringify(
-          await ciReportFor("o", "r", head, listing.runs ?? [], listing.runs === null),
+          await ciReportFor("o", "r", head, listing.runs ?? [], listing.runs === null,
+            mode === "ci-report-for-pr" ? "5" : undefined),
         ),
       );
       process.exit(0);
@@ -131,7 +138,7 @@ function fixture() {
     const phase = existsSync(phasePath) ? readFileSync(phasePath, "utf8") : "held";
     const ready = phase === "ready-started" || phase === "ready-displaced";
     // Phases with a cancelled gate the runner stopped at its limit, or (concurrency) did not.
-    const STOPPED = ["timeout", "paged", "concurrency", "mixed", "rerunning", "garbled", "timeout-skipped", "concurrency-skipped", "garbled-skipped"];
+    const STOPPED = ["timeout", "paged", "concurrency", "mixed", "rerunning", "garbled", "timeout-skipped", "unknown-count-skipped", "concurrency-skipped", "garbled-skipped"];
     const args = process.argv.slice(2);
     const failPath = ${JSON.stringify(join(dir, "fail"))};
     if (existsSync(failPath)) {
@@ -155,6 +162,10 @@ function fixture() {
     } else if (args[0] === "api" && args.at(-1).includes("/issues/") && args.at(-1).includes("/comments")) {
       console.log("[[]]");
     } else if (args[0] === "api" && args.at(-1).includes("/annotations")) {
+      if (!STOPPED.includes(phase) || !args.at(-1).includes("/check-runs/1/")) {
+        console.log("[]");
+        process.exit(0);
+      }
       const message = phase === "concurrency" || phase === "concurrency-skipped"
         ? "Canceling since a higher priority waiting request for 'ci-refs/pull/5' exists"
         : "The job running on runner r1 has exceeded the maximum execution time of 30 minutes.";
@@ -173,7 +184,7 @@ function fixture() {
         {id: 21, name: "gate", head_sha: ${JSON.stringify(HEAD)}, status: "completed", conclusion: "skipped", check_suite: {id: 2}, started_at: "2026-01-01T00:35:00Z", completed_at: "2026-01-01T00:35:00Z", output: {annotations_count: 0}},
       ];
       const checks = stopped ? [{id: 1, name: "gate", head_sha: ${JSON.stringify(HEAD)}, status: "completed", conclusion: "cancelled", check_suite: {id: 1},
-        started_at: "2026-01-01T00:00:00Z", completed_at: phase === "concurrency" || phase === "concurrency-skipped" ? "2026-01-01T00:02:00Z" : "2026-01-01T00:30:04Z", output: {annotations_count: 1}},
+        started_at: "2026-01-01T00:00:00Z", completed_at: phase === "concurrency" || phase === "concurrency-skipped" ? "2026-01-01T00:02:00Z" : "2026-01-01T00:30:04Z", output: phase === "unknown-count-skipped" ? {} : {annotations_count: 1}},
         ...(phase === "mixed" ? [lint] : []),
         ...(skippedSuccessor ? successorChecks : [])]
         : phase === "external" ? [{id: 2, name: "reviewer", head_sha: ${JSON.stringify(HEAD)}, status: "completed", conclusion: "cancelled", check_suite: {id: 2}}] : [{id: 1, name: "gate", head_sha: ${JSON.stringify(HEAD)},
@@ -677,6 +688,34 @@ describe("a cancelled job the runner stopped at its time limit", () => {
         { name: "gate", checkRunId: 1, limitMs: 30 * 60_000 },
       ]);
       expect((await f.run("ci-report")).ci).toBe("cancelled: gate");
+    }),
+  );
+
+  const timedOutGate = { name: "gate", checkRunId: 1, limitMs: 30 * 60_000 };
+  const unknownCountAnswers = [
+    ["ci-report", { ci: "cancelled: gate" }],
+    ["timed-out-on-head", [timedOutGate]],
+    ["fenced", { recovery: "none", timedOut: [timedOutGate] }],
+  ] as const;
+
+  test.each(unknownCountAnswers)(
+    "%s checks the annotations of a skipped cancellation with an unknown count",
+    (mode, answer) =>
+      withFixture(async (f) => {
+        writeFileSync(join(f.dir, "phase"), "unknown-count-skipped");
+        expect(await f.run(mode)).toMatchObject(answer);
+        expect(f.reruns()).toEqual([]);
+      })(),
+  );
+
+  test(
+    "an unreadable recovery record keeps a skipped cancellation in the CI verdict",
+    withFixture(async (f) => {
+      writeFileSync(join(f.dir, "phase"), "concurrency-skipped");
+      expect((await f.run("ci-report-for-pr")).ci).toBe("green");
+      await f.run("corrupt-recovery-state");
+      expect((await f.run("ci-report-for-pr")).ci).toBe("cancelled: gate");
+      expect(f.stderr()).toContain("stored re-run runs are unreadable");
     }),
   );
 
