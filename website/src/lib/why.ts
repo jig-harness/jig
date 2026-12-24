@@ -32,20 +32,20 @@ export const CROWDS: readonly (Step & { mark: string; agents: number })[] = [
     agents: 1,
     mark: "1",
     title: "With one agent, a person keeps up",
-    text: "Some changes go back for repair and are read again. With one agent there is time for that.",
+    text: "Some changes go back for repair and are read again. With one agent there is time for that, and nothing is left waiting.",
   },
   {
     id: "four-agents",
     agents: 4,
     mark: "4",
     title: "With four agents, unchecked changes pile up",
-    text: "On the upper road a person finds every mistake. On the lower road, agents repair what the checks and the review find before a person reads the change.",
+    text: "A person finds every mistake in a change that comes straight from an agent, so changes wait. Where Jig's checks and review come first, agents repair what these find, and nothing waits.",
   },
   {
     id: "eight-agents",
     agents: 8,
     mark: "8",
     title: "With eight agents, changes wait on both roads",
-    text: "Jig makes the lower pile smaller, but a person reads each change before the merge. Start only as many agents as your team can answer.",
+    text: "The pile behind Jig's checks and review is smaller. It grows too when a person reads each change before the merge, so start only as many agents as your team can answer.",
   },
 ];

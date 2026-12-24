@@ -3,7 +3,9 @@
 // straight to that person, or past Jig's rules, checks and review. What the
 // person cannot read in time lies on a pile. The steps of the walk set how
 // many agents work; the piles are lib/why.ts's. Written as it stands after
-// the last step, once for a wide page and once for a phone.
+// the last step, once for a wide page and once for a phone. Its motion holds
+// until it comes into view, and each step's ends by itself. The steps' texts
+// say which piles grow, for a reader who does not see them.
 import { SIGNS, type Sign } from "../../lib/scene.ts";
 import { CROWDS, type Road, waiting } from "../../lib/why.ts";
 
@@ -97,7 +99,7 @@ const marksOf = (g: Geometry, road: Road): { x: number; name: string; sign: Sign
 ];
 ---
 
-<div class="pile" aria-hidden="true">
+<div class="pile" data-play aria-hidden="true">
   {
     DRAWINGS.map((g) => (
       <svg class={g.class} viewBox={`0 0 ${g.view.w} ${g.view.h}`}>
