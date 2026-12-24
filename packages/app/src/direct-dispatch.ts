@@ -588,6 +588,16 @@ function bounded(value: unknown, max: number): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= max;
 }
 
+/** An attempt a kept dispatch may have named: a number, null for none, or no
+ * name at all. */
+function isKeptAttempt(value: unknown): value is number | null | undefined {
+  return (
+    value === undefined ||
+    value === null ||
+    (typeof value === "number" && Number.isSafeInteger(value) && value >= 1)
+  );
+}
+
 function readHostedRecovery(value: unknown): HostedRecovery | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const { phase, workId, evidenceRevision, idempotencyKey, reason, attempt } =
@@ -601,17 +611,11 @@ function readHostedRecovery(value: unknown): HostedRecovery | undefined {
   const validReason =
     reason === undefined ||
     (typeof reason === "string" && reason.length <= HOSTED_REASON_MAX);
-  const validAttempt =
-    attempt === undefined ||
-    attempt === null ||
-    (typeof attempt === "number" &&
-      Number.isSafeInteger(attempt) &&
-      attempt >= 1);
   if (
     !validPhase ||
     !validRev ||
     !validReason ||
-    !validAttempt ||
+    !isKeptAttempt(attempt) ||
     !bounded(workId, 256) ||
     !bounded(idempotencyKey, 128)
   )
