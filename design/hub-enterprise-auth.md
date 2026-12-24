@@ -137,6 +137,7 @@ The maintainers decided both on 2026-12-24.
 | CSRF check on every state-changing request: exact `Origin` and a per-session token | `verifyCsrf` in `packages/hub/src/server/auth.ts` | Live. |
 | Viewer names in separate namespaces: `front:`, `github:`, `oidc:`, `service:` | `packages/hub/src/identity/viewer-names.ts` | Live. An `oidc:` name is made from a checked sign-in or, with `oidc-subject:`, from the subject at the provider. |
 | A grant per person: repositories, capabilities (`work.read`, `work.operate`, `work.merge`, `health.read`, `fleet.read`, `fleet.admin`), a host scope, a revision and an end date | `LiveViewerGrant` in `packages/hub/src/core/viewer/ports.ts` | Live. |
+| `doctor`: the settings, the secret's file and the provider's discovery document, and from the running Hub the names of another issuer, the front grants and what became of the groups of each sign-in | `packages/hub/src/program/doctor.ts`, `packages/hub/src/identity/sign-in-report.ts`; `tools/hub-install/doctor.ts` adds the dashboard's host name | Live. |
 | The administrator's commands: `allow`, `revoke viewer`, `viewers`, `token` | `packages/hub/src/program/administration-cli.ts` | Live. Revoking ends a person's sessions and tokens at once. |
 | The front: names the person from the private network, passes only listed headers, and speaks for that person to the Hub | `packages/front/src/front.ts` | Live. It passes no cookie with that name. |
 | "Sign in with your company": the offer on the page, `/auth/*` and session requests passed to the `auth` listener without the front's identity, a limit per person | `packages/front/src/company-sign-in.ts`, `packages/app/src/company-sign-in.ts` | Live where `hubAuthSocketPath` is set in `front.json`. |
@@ -199,8 +200,9 @@ the sign-in asks for the `groups` scope; the scope alone is not enough. The
 keys of `groupGrants` are the values the provider sends. Okta's organization
 server sends group names, which are not unique everywhere and may come from
 another directory; the app's groups claim filter narrows the claim to the
-groups meant for the Hub, and `doctor` and the live step check that it is
-set. Okta fails the request when more than 100 of a person's groups match the
+groups meant for the Hub. The provider does not say whether it is set, so
+`doctor` judges it by the sign-ins since the Hub started, and the live step
+checks it. Okta fails the request when more than 100 of a person's groups match the
 filter. On a provider where people can create groups, the mapping names group
 IDs. A missing claim, a claim that is not a list of strings, and a provider's
 "too many groups" marker all count as no groups, and the refusal page and
@@ -214,7 +216,8 @@ person, and the digest fits the characters and the 128-character limit of
 for access. A change of issuer (another authorization server) or of app
 registration, at a provider whose subjects differ per app, gives everyone a
 new name and leaves every per-person grant behind; `doctor` warns when the
-configured issuer differs from the one the stored names were made under.
+configured issuer differs from the one the stored names were made under: the
+issuer of the last start before the name was first written.
 `allow` and `revoke viewer` also take the provider's subject (Okta's user ID)
 and compute the name from it, so the administrator ties the name to a person
 they can see at the provider, never only to what a person sent them.
@@ -290,8 +293,8 @@ routes on the `auth` listener served without a session.
    `SameSite=Lax`, `Path=/`) and redirects to the provider's authorization
    endpoint with `response_type=code`, `code_challenge_method=S256` and the
    answer in the query. `?return=` names the page to go back to. A provider
-   whose discovery does not list `S256` gets no sign-in, and the Hub's log says
-   why, as `doctor` will (O6).
+   whose discovery does not list `S256` gets no sign-in, and the Hub's log and
+   `doctor` say why.
 2. `GET /auth/callback` requires that cookie, deletes the flow in the same
    step that reads it, and only then exchanges the code at the token endpoint
    with the verifier and the client secret. A callback carrying `error`

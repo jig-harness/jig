@@ -2741,6 +2741,29 @@ When sign-in fails for a reason that the person cannot repair, the log has
 
 Any other code says what was wrong with the provider's answer or its ID token.
 
+`doctor` checks all of this before anybody signs in, and changes nothing. Run it
+as the Hub's account, which alone can read the secret:
+
+```sh
+bun --no-env-file --no-install main.js doctor hub.json
+```
+
+It prints a line for each check, beginning with `ok`, `warn` or `fail`, and ends
+with exit code 1 when one failed. It never prints a secret.
+
+| Check | What it looks at |
+| --- | --- |
+| `settings` | Every field of `oidc`, and `authMode`. |
+| `redirect` | `dashboardOrigin`, and the redirect address made from it, to compare with the one at the provider. |
+| `secret` | The mode, owner and form of `clientSecretFile`. Whether the provider takes the secret shows only when somebody signs in. |
+| `provider` | The provider's discovery document, read once the way a sign-in reads it: a public address, the same `issuer`, endpoints on named hosts, and `S256`. |
+| `issuer` | The people who were allowed or revoked by name under another `issuer`. Their names are new now, so allow or revoke each again by `oidc-subject:`. To clear the warning, revoke an old name that has a grant, and `allow` an old name that is revoked, without `--scope`. |
+| `front` | Who may come in through the front without signing in. In `both`, only the owner should. |
+| `groups` | Whether the sign-ins since the Hub started named their groups. A claim that is missing, has another form or is cut off counts as no groups. |
+
+The last three come from the running Hub. While it is stopped, `doctor` says
+that they are not known.
+
 Each entry of `groupGrants` names one group value as the provider sends it, and
 what it gives.
 `"repositories": "all"` is every repository the Hub serves. `work.merge` and

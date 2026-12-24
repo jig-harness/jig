@@ -1,7 +1,7 @@
 // Scope: from a verified ID token to a session or a refusal. The caller has
 // checked the token; here its subject becomes the person's name, its groups
 // become access, and a person who holds none gets the page that says so.
-import { groupsOf } from "../core/viewer/group-access.ts";
+import { type GroupProblem, groupsOf } from "../core/viewer/group-access.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { ViewerProfile } from "../storage/viewers.ts";
 import type { IdentityContext } from "./context.ts";
@@ -45,6 +45,7 @@ export function companySignIn(
     openSession,
     groups: access,
   }: Pick<ViewerSessions, "openSession" | "groups">,
+  onGroups: (problem: GroupProblem | undefined) => void,
 ) {
   /** Open a session for the person of this verified ID token, or say why not. */
   return async (
@@ -56,6 +57,7 @@ export function companySignIn(
       oidcPrincipal(oidc.issuer, claims.sub);
     if (!principalId) throw new RequestRefusal("unauthorized");
     const { groups, problem } = groupsOf(claims, oidc.groupClaim);
+    onGroups(problem);
     const profile = profileOf(claims);
     try {
       const session = await openSession(principalId, { groups, profile });

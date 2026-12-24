@@ -1,0 +1,319 @@
+// Scope: `doctor`, the operator's check of sign-in with the company's provider:
+// the settings, the secret's file, the provider's discovery document through
+// the Hub's own governed door, and what only the running Hub knows. It changes
+// nothing, and it names a setting that is wrong, never a secret or the value of
+// a setting that it could not read.
+import { readFileSync } from "node:fs";
+import { createSystemClock } from "../adapters/system-clock.ts";
+import type { GroupTally, SignInReport } from "../identity/sign-in-report.ts";
+import { createOidcProvider, type OidcFailure } from "../oidc/provider.ts";
+import type { OidcTransportOptions } from "../oidc/transport.ts";
+import { isOrigin } from "../server/startup.ts";
+import { askHub, printable } from "./administration-cli.ts";
+import { readConfig } from "./config.ts";
+import { checked, diagnostic, Refusal } from "./failure.ts";
+import { ConfigurationError } from "./fields.ts";
+import {
+  clientSecret,
+  type OidcSettings,
+  readOidc,
+  wrongFields,
+} from "./oidc-config.ts";
+import { readSecretFile } from "./secret-file.ts";
+
+export interface Finding {
+  /** A `fail` keeps people from signing in, or from what their groups give. */
+  readonly level: "ok" | "warn" | "fail";
+  readonly check:
+    | "settings"
+    | "redirect"
+    | "secret"
+    | "provider"
+    | "hub"
+    | "issuer"
+    | "front"
+    | "groups"
+    | "host name";
+  readonly text: string;
+}
+
+export interface DoctorOptions {
+  /** How the provider is reached, for a test that has none. */
+  readonly transport?: Pick<
+    OidcTransportOptions,
+    "clock" | "lookup" | "sendRaw"
+  >;
+  /** What the running Hub says. */
+  readonly ask?: (file: string) => Promise<SignInReport>;
+}
+
+const ok = (check: Finding["check"], text: string): Finding => ({
+  level: "ok",
+  check,
+  text,
+});
+const warn = (check: Finding["check"], text: string): Finding => ({
+  level: "warn",
+  check,
+  text,
+});
+const fail = (check: Finding["check"], text: string): Finding => ({
+  level: "fail",
+  check,
+  text,
+});
+
+type Settings = Readonly<Record<string, unknown>>;
+
+function readSettings(file: string): Settings | Finding {
+  let settings: unknown;
+  try {
+    settings = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return fail("settings", "The configuration cannot be read as JSON.");
+  }
+  return typeof settings === "object" && settings !== null
+    ? (settings as Settings)
+    : fail("settings", "The configuration is no JSON object.");
+}
+
+function redirectOf({ dashboardOrigin }: Settings): Finding {
+  return typeof dashboardOrigin === "string" &&
+    dashboardOrigin.startsWith("https://") &&
+    isOrigin(dashboardOrigin)
+    ? ok(
+        "redirect",
+        `The provider must know this redirect address, exactly: ${dashboardOrigin}/auth/callback`,
+      )
+    : fail(
+        "redirect",
+        "dashboardOrigin must be an HTTPS address alone, in lower case and without a path or a last slash: the redirect address is made from it.",
+      );
+}
+
+/** The provider's settings, or what is wrong with them. The check of the
+ * dashboard's address has its own line. */
+function settingsOf(settings: Settings): OidcSettings | Finding {
+  const { authMode, oidc } = settings;
+  try {
+    return (
+      readOidc(oidc, { authMode, dashboardOrigin: "https://any.invalid" }) ??
+      warn("settings", "This Hub has no oidc settings: nobody signs in here.")
+    );
+  } catch (error) {
+    if (!(error instanceof ConfigurationError)) throw error;
+    const fields = wrongFields(oidc);
+    return fail(
+      "settings",
+      fields.length ? `In oidc: ${fields.join(", ")}.` : `${error.message}.`,
+    );
+  }
+}
+
+function secretOf({ clientSecretFile }: OidcSettings): Finding {
+  try {
+    clientSecret(readSecretFile(clientSecretFile, 0o600));
+    return ok("secret", "clientSecretFile is private and holds a secret.");
+  } catch (error) {
+    if (error instanceof Refusal)
+      return fail(
+        "secret",
+        "clientSecretFile must be a file with mode 0600 that the Hub's account owns. Run doctor as that account.",
+      );
+    return fail(
+      "secret",
+      error instanceof ConfigurationError
+        ? "clientSecretFile must hold the client secret alone: 8 to 1024 visible characters."
+        : "clientSecretFile cannot be read.",
+    );
+  }
+}
+
+const PROVIDER: Readonly<Partial<Record<OidcFailure, string>>> = {
+  "provider-unavailable": "The provider gives no answer.",
+  "address-refused":
+    "The issuer's host has no public address, and the Hub asks no other.",
+  "redirect-refused":
+    "The provider answers with a redirect, which the Hub does not follow. The issuer is probably not exact.",
+  "request-refused":
+    "The provider has no discovery document at the issuer. The issuer is probably not exact.",
+  "answer-invalid":
+    "The provider's discovery document cannot be read, or it lacks an endpoint.",
+  "discovery-issuer-mismatch":
+    "The provider calls itself by another issuer. Copy its own spelling, down to the last slash.",
+  "discovery-endpoint-refused":
+    "The provider has an endpoint on a host that endpointHosts does not name, or one without HTTPS.",
+  "pkce-unsupported":
+    "The provider does not say that it takes S256 code challenges, so nobody can sign in.",
+};
+
+async function providerOf(
+  { issuer, clientId, endpointHosts }: OidcSettings,
+  transport: DoctorOptions["transport"],
+): Promise<Finding> {
+  const provider = createOidcProvider({
+    clock: createSystemClock(),
+    ...transport,
+    issuer,
+    clientId,
+    // Reading the discovery document needs no secret, so none is at hand.
+    clientSecret: "",
+    endpointHosts,
+    recoveryEpoch: 1,
+    instanceId: "doctor",
+  });
+  const found = await provider.endpoints();
+  if (found.ok)
+    return ok("provider", `The provider answers as the issuer ${issuer}.`);
+  const { code } = found.failure;
+  return fail("provider", PROVIDER[code] ?? `The provider's answer: ${code}.`);
+}
+
+async function runningHub(file: string): Promise<SignInReport> {
+  const config = checked("invalid-configuration", () =>
+    readConfig(file, "provision"),
+  );
+  const answer = await askHub(config, { command: "sign-in" });
+  // Only a Hub of an earlier release does not know the question.
+  if (!answer.ok) throw new Refusal("hub-unreachable");
+  return answer.value as SignInReport;
+}
+
+const people = (count: number) =>
+  count === 1 ? "1 person" : `${count} people`;
+
+function issuerOf({ issuer }: OidcSettings, report: SignInReport): Finding {
+  if (report.issuer === null)
+    return warn(
+      "issuer",
+      "The running Hub started without company sign-in. Restart it to turn it on.",
+    );
+  const others = report.names.filter((one) => one.issuer !== issuer);
+  const names = others.flatMap(({ viewers }) => viewers);
+  const moved =
+    report.issuer === issuer
+      ? ""
+      : ` The running Hub still has the issuer ${report.issuer}: a restart ends every session that signing in opened.`;
+  if (names.length)
+    return warn(
+      "issuer",
+      `${people(names.length)} allowed or revoked by name under another issuer (${others.map((one) => one.issuer).join(", ")}). Their names are new here, so neither the grant nor the revocation holds: allow or revoke each again by oidc-subject. The old names: ${names.join(", ")}.${moved}`,
+    );
+  return moved
+    ? warn("issuer", moved.trim())
+    : ok("issuer", "Every stored name was made under this issuer.");
+}
+
+function frontOf({ frontViewers }: SignInReport): Finding {
+  return frontViewers.length > 1
+    ? warn(
+        "front",
+        `${people(frontViewers.length)} may come in through the front without signing in: ${frontViewers.join(", ")}. Only the owner should. Revoke the others, who keep what they have under their company name.`,
+      )
+    : ok("front", "Nobody but the owner has a grant for the front.");
+}
+
+const PROBLEMS = {
+  missing: "named no groups",
+  malformed: "named groups in a form that the Hub does not read",
+  "too-many": "came with more groups than the provider sends",
+} as const satisfies Partial<Record<keyof GroupTally, string>>;
+
+const FILTER =
+  "Set the provider's groups claim filter for this application, so that it sends the groups meant for the Hub under the name in groupClaim";
+
+/** Whether the provider sends groups shows only in what it sent. */
+function groupsOf(settings: OidcSettings, groups?: GroupTally): Finding {
+  if (!settings.groupGrants.length)
+    return ok("groups", "groupGrants is empty: no group gives anything.");
+  const scope = settings.scopes.includes("groups")
+    ? ""
+    : ' Some providers also want "groups" in scopes.';
+  if (!groups?.signIns)
+    return warn(
+      "groups",
+      `Not known until somebody has signed in since the Hub started. ${FILTER}.${scope}`,
+    );
+  const { signIns } = groups;
+  const wrong = (["missing", "malformed", "too-many"] as const).filter(
+    (problem) => groups[problem],
+  );
+  if (!wrong.length)
+    return ok(
+      "groups",
+      `Every sign-in since the Hub started named its groups (${signIns}).`,
+    );
+  const count = wrong.reduce((sum, problem) => sum + groups[problem], 0);
+  const text = `Of ${signIns} sign-ins since the Hub started, ${wrong
+    .map((problem) => `${groups[problem]} ${PROBLEMS[problem]}`)
+    .join(", ")}. These count as no groups. ${FILTER}.${scope}`;
+  return count === signIns ? fail("groups", text) : warn("groups", text);
+}
+
+async function hubFindings(
+  file: string,
+  settings: OidcSettings,
+  ask: NonNullable<DoctorOptions["ask"]>,
+): Promise<Finding[]> {
+  let report: SignInReport;
+  try {
+    report = await ask(file);
+  } catch (error) {
+    const code = diagnostic(error);
+    return [
+      code === "hub-unreachable"
+        ? warn(
+            "hub",
+            "The Hub does not answer, so its stored names and its front grants are not checked.",
+          )
+        : fail(
+            "hub",
+            `Another part of the configuration is wrong, so the Hub cannot start with it (${code}).`,
+          ),
+      groupsOf(settings),
+    ];
+  }
+  return [
+    issuerOf(settings, report),
+    frontOf(report),
+    groupsOf(settings, report.groups),
+  ];
+}
+
+const isFinding = (value: object): value is Finding =>
+  "level" in value && "check" in value;
+
+export async function signInFindings(
+  file: string,
+  { transport, ask = runningHub }: DoctorOptions = {},
+): Promise<readonly Finding[]> {
+  const settings = readSettings(file);
+  if (isFinding(settings)) return [settings];
+  const oidc = settingsOf(settings);
+  if (isFinding(oidc))
+    return oidc.level === "fail" ? [oidc, redirectOf(settings)] : [oidc];
+  return [
+    ok("settings", "The oidc settings can be read."),
+    redirectOf(settings),
+    secretOf(oidc),
+    await providerOf(oidc, transport),
+    ...(await hubFindings(file, oidc, ask)),
+  ];
+}
+
+/** One finding as a line for a terminal. */
+export const findingLine = ({ level, check, text }: Finding) =>
+  printable(`${level.padEnd(4)} ${check}: ${text}`);
+
+/** Print a line for each check. The exit code is 1 when one of them failed. */
+export async function runDoctor(args: readonly string[]): Promise<void> {
+  const [file, ...rest] = args;
+  if (!file || rest.length) {
+    console.error("usage: main.js doctor <configuration>");
+    process.exitCode = 1;
+    return;
+  }
+  const findings = await signInFindings(file);
+  for (const finding of findings) console.log(findingLine(finding));
+  if (findings.some(({ level }) => level === "fail")) process.exitCode = 1;
+}
