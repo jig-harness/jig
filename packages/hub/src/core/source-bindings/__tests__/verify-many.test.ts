@@ -1,18 +1,33 @@
 import { describe, expect, test } from "bun:test";
+import type { GitRefStore } from "../git-ref-store.ts";
 import { MemoryGitRefStore } from "../memory-git-ref-store.ts";
+import { serializeOrgDefault } from "../mode-record.ts";
+import type { SourceBindings } from "../service.ts";
+import { generateCheckpointKeyPair } from "../signing.ts";
+import {
+  CHECKPOINT_PATH,
+  ORG_DEFAULT_PATH,
+  registryPath,
+  type RepositorySubject,
+  type SourceSubject,
+} from "../subjects.ts";
+import { withKeys } from "./checkpoint-fixtures.ts";
 import {
   append,
   BRANCH,
   delegate,
   FORK,
+  manualClock,
   REPO,
   REPO_PATH,
   recordText,
   refused,
+  START_MS,
   seededStore,
   service,
+  TRACKER,
+  unmanagedRecordText,
 } from "./fixtures.ts";
-import type { RepositorySubject } from "../subjects.ts";
 
 const FORK_PATH = `repos/${FORK.repoId}.json`;
 const THIRD: RepositorySubject = { ...REPO, repoId: "4004" };
@@ -21,6 +36,34 @@ const UNMANAGED = recordText({
   mode: "unmanaged",
   pinnedInstanceId: null,
   authorityGeneration: 0,
+});
+
+/** `store`, counting how often each path is read. */
+function countingReads(store: GitRefStore) {
+  const reads = new Map<string, number>();
+  const counted = delegate(store, {
+    readFile(oid, path, bounds) {
+      reads.set(path, (reads.get(path) ?? 0) + 1);
+      return store.readFile(oid, path, bounds);
+    },
+  });
+  return { counted, reads };
+}
+
+/** What a fresh reader answers for each subject alone. */
+function oneByOne(
+  subjects: readonly SourceSubject[],
+  reader: () => SourceBindings,
+) {
+  return Promise.all(subjects.map((subject) => reader().verify(subject)));
+}
+
+const NEVER_ENROLLED = serializeOrgDefault({
+  schemaVersion: 1,
+  mode: "unmanaged",
+  neverEnrolled: true,
+  updatedAtMs: START_MS,
+  priorDigest: null,
 });
 
 async function seededSubjects(): Promise<MemoryGitRefStore> {
@@ -95,13 +138,7 @@ describe("verifying several subjects in one call", () => {
   test("each subject keeps its own refusal while the others verify, and a duplicate subject is read once", async () => {
     const store = await seededSubjects();
     store.deny(FORK_PATH);
-    let forkReads = 0;
-    const counted = delegate(store, {
-      readFile(oid, path, bounds) {
-        if (path === FORK_PATH) forkReads += 1;
-        return store.readFile(oid, path, bounds);
-      },
-    });
+    const { counted, reads } = countingReads(store);
 
     const results = await service(counted).verifyMany([
       REPO,
@@ -116,7 +153,232 @@ describe("verifying several subjects in one call", () => {
       { mode: "managed", pinnedInstanceId: "hub-a" },
       { mode: "managed", pinnedInstanceId: "hub-b" },
     ]);
-    expect(forkReads).toBe(1);
+    expect(reads.get(REPO_PATH)).toBe(1);
+  });
+
+  test("the checkpoint and the declaration are read as often for several subjects as for one", async () => {
+    const { publicKey, signer } = await generateCheckpointKeyPair("owner-k1");
+    const store = await seededSubjects();
+    const clock = manualClock(START_MS + 1_000);
+    expect(
+      await withKeys(store, [publicKey], clock).checkpoint({ signer }),
+    ).toMatchObject({ sequence: 1 });
+    await append(store, { "README.md": "One.\n" });
+    await append(store, { "README.md": "Two.\n" });
+
+    const single = countingReads(store);
+    expect(
+      await withKeys(single.counted, [publicKey], clock).verify(REPO),
+    ).toMatchObject({ mode: "managed" });
+    const batch = countingReads(store);
+    expect(
+      await withKeys(batch.counted, [publicKey], clock).verifyMany([
+        REPO,
+        FORK,
+        THIRD,
+      ]),
+    ).toMatchObject([
+      { mode: "managed", pinnedInstanceId: "hub-a" },
+      { mode: "unmanaged" },
+      { mode: "managed", pinnedInstanceId: "hub-b" },
+    ]);
+
+    for (const path of [CHECKPOINT_PATH, ORG_DEFAULT_PATH]) {
+      expect(single.reads.get(path)).toBeGreaterThan(1);
+      expect(batch.reads.get(path)).toBe(single.reads.get(path) as number);
+    }
+  });
+
+  test("a long list is read a few histories at a time, and each answer is about its own subject", async () => {
+    const subjects = Array.from({ length: 23 }, (_, index) => ({
+      ...REPO,
+      repoId: String(5000 + index),
+    }));
+    const store = await seededStore(
+      Object.fromEntries(
+        subjects.map(({ repoId }, index) => [
+          `repos/${repoId}.json`,
+          recordText({
+            pinnedInstanceId: `hub-${repoId}`,
+            authorityGeneration: index + 1,
+          }),
+        ]),
+      ),
+    );
+    let active = 0;
+    let mostActive = 0;
+    const slow = delegate(store, {
+      async readFile(oid, path, bounds) {
+        if (!path.startsWith("repos/"))
+          return store.readFile(oid, path, bounds);
+        active += 1;
+        mostActive = Math.max(mostActive, active);
+        // Later subjects answer sooner, so answers settle out of order.
+        const turns = 30 - (Number(path.slice(6, 10)) - 5000);
+        for (let turn = 0; turn < turns; turn += 1) await Promise.resolve();
+        active -= 1;
+        return store.readFile(oid, path, bounds);
+      },
+    });
+
+    const results = await service(slow).verifyMany(subjects);
+
+    expect(mostActive).toBe(4);
+    expect(results).toHaveLength(subjects.length);
+    expect(results).toMatchObject(
+      subjects.map(({ repoId }, index) => ({
+        mode: "managed",
+        subject: { repoId },
+        pinnedInstanceId: `hub-${repoId}`,
+        authorityGeneration: index + 1,
+      })),
+    );
+  });
+
+  test("each subject gets the answer it gets alone, whatever its neighbours' records hold and in any order", async () => {
+    const repo = (repoId: string): RepositorySubject => ({ ...REPO, repoId });
+    const [denied, corrupt, deleted, absent, moved] = [
+      "6001",
+      "6002",
+      "6003",
+      "6004",
+      "6005",
+    ].map(repo) as [
+      RepositorySubject,
+      RepositorySubject,
+      RepositorySubject,
+      RepositorySubject,
+      RepositorySubject,
+    ];
+    const files = {
+      [REPO_PATH]: recordText(),
+      [FORK_PATH]: UNMANAGED,
+      [await registryPath(TRACKER)]: unmanagedRecordText(),
+      [await registryPath(denied)]: recordText(),
+      [await registryPath(corrupt)]: "{}\n",
+    };
+    const store = new MemoryGitRefStore();
+    const root = await append(store, {
+      ...files,
+      [await registryPath(deleted)]: recordText(),
+    });
+    store.forceRewrite(
+      BRANCH,
+      await store.forgeCommit({ parents: [root], files }),
+    );
+    store.deny(await registryPath(denied));
+    store.markRepositoryTransferred(moved);
+    const subjects: SourceSubject[] = [
+      denied,
+      REPO,
+      corrupt,
+      TRACKER,
+      deleted,
+      absent,
+      FORK,
+      moved,
+      REPO,
+      { ...REPO, ownerId: "owner-2" },
+      { ...TRACKER, trackerNamespace: "namespace-8" },
+    ];
+
+    const alone = await oneByOne(subjects, () => service(store));
+    expect(alone).toMatchObject([
+      refused("registry-denied"),
+      { mode: "managed", subject: REPO },
+      refused("record-corrupt"),
+      { mode: "unmanaged", subject: TRACKER },
+      refused("history-disputed"),
+      { mode: "unmanaged", proof: "verified-absence", subject: absent },
+      { mode: "unmanaged", proof: "explicit-record", subject: FORK },
+      refused("transfer-history-unverified"),
+      { mode: "managed", subject: REPO },
+      refused("outside-registry"),
+      refused("tracker-unproven"),
+    ]);
+    for (let turn = 0; turn < subjects.length; turn += 1) {
+      const rotate = <T>(list: readonly T[]) => [
+        ...list.slice(turn),
+        ...list.slice(0, turn),
+      ];
+      expect(await service(store).verifyMany(rotate(subjects))).toEqual(
+        rotate(alone),
+      );
+    }
+  });
+
+  test("the shared declaration, valid, contradicted or invalid, answers each subject as it does alone", async () => {
+    const subjects = [REPO, FORK, THIRD, { ...REPO, repoId: "6004" }, TRACKER];
+    const records = {
+      [REPO_PATH]: recordText(),
+      [FORK_PATH]: UNMANAGED,
+      [THIRD_PATH]: "{}\n",
+      [await registryPath(TRACKER)]: recordText(),
+    };
+    for (const [declared, expected] of [
+      [
+        NEVER_ENROLLED,
+        [
+          refused("namespace-declaration-contradicted"),
+          { mode: "unmanaged", proof: "explicit-record" },
+          refused("record-corrupt"),
+          { mode: "unmanaged", proof: "namespace-never-enrolled" },
+          { mode: "managed" },
+        ],
+      ],
+      [
+        "{}\n",
+        [
+          refused("namespace-declaration-invalid"),
+          refused("namespace-declaration-invalid"),
+          refused("record-corrupt"),
+          refused("namespace-declaration-invalid"),
+          refused("namespace-declaration-invalid"),
+        ],
+      ],
+    ] as const) {
+      const store = await seededStore({
+        ...records,
+        [ORG_DEFAULT_PATH]: declared,
+      });
+      const together = await service(store).verifyMany(subjects);
+      expect(together).toMatchObject([...expected]);
+      expect(together).toEqual(await oneByOne(subjects, () => service(store)));
+    }
+  });
+
+  test("a deadline that ends in the middle refuses the subjects not reached and keeps the answers proven", async () => {
+    const subjects = Array.from({ length: 9 }, (_, index) => ({
+      ...REPO,
+      repoId: String(7000 + index),
+    }));
+    const store = await seededStore(
+      Object.fromEntries(
+        subjects.map(({ repoId }) => [`repos/${repoId}.json`, recordText()]),
+      ),
+    );
+    const clock = manualClock();
+    const late = delegate(store, {
+      readFile(oid, path, bounds) {
+        if (path === "repos/7008.json") clock.advance(15_001);
+        return store.readFile(oid, path, bounds);
+      },
+    });
+    const results = await service(late, clock).verifyMany(subjects);
+    expect(results[0]).toMatchObject({ mode: "managed", subject: subjects[0] });
+    expect(results[8]).toMatchObject(refused("deadline-passed"));
+  });
+
+  test("a caller that changes its list during the call cannot change what an answer is about", async () => {
+    const store = await seededSubjects();
+    const first = { ...REPO };
+    const second = { ...REPO };
+    const pending = service(store).verifyMany([first, second]);
+    first.repoId = THIRD.repoId;
+    expect(await pending).toMatchObject([
+      { subject: REPO, pinnedInstanceId: "hub-a" },
+      { subject: REPO, pinnedInstanceId: "hub-a" },
+    ]);
   });
 
   test("a registry-level refusal answers every in-scope subject, while an invalid or outside one keeps its own", async () => {

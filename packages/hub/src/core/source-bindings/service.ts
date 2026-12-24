@@ -41,12 +41,8 @@ import {
   subjectProblem,
   type TrackerSubject,
 } from "./subjects.ts";
-import {
-  type Registry,
-  readSubjectState,
-  requireBinding,
-  verifySubjects,
-} from "./verify.ts";
+import { type Registry, readSubjectState, requireBinding } from "./verify.ts";
+import { verifySubjects } from "./verify-many.ts";
 
 export interface SourceBindings {
   /** Whether this registry holds `subject`, from its location alone (no read). */
@@ -56,9 +52,10 @@ export interface SourceBindings {
     subject: SourceSubject,
     signal?: AbortSignal,
   ): Promise<VerifiedBinding | Refusal>;
-  /** Verifies several subjects in one pass of the registry's head, reading
-   * their histories concurrently. Each result is what `verify` would return
-   * for that subject, in the input's order. */
+  /** Verifies several subjects in one pass of the registry's head, reading a
+   * bounded number of their histories at once. Each result is what `verify`
+   * would return for that subject, in the input's order; the one pass deadline
+   * covers them all, and a subject it does not reach is refused. */
   verifyMany(
     subjects: readonly SourceSubject[],
     signal?: AbortSignal,

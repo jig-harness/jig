@@ -44,13 +44,7 @@ import {
   read,
   startPass,
 } from "./reader.ts";
-import {
-  authorityUnverified,
-  isRefusal,
-  type Refusal,
-  refuse,
-  settle,
-} from "./refusals.ts";
+import { refuse } from "./refusals.ts";
 import {
   coverageProblem,
   locationProblem,
@@ -63,7 +57,6 @@ import {
   type RepositorySubject,
   registryPath,
   type SourceSubject,
-  subjectKey,
   subjectProblem,
 } from "./subjects.ts";
 
@@ -148,7 +141,8 @@ export function checkRegistryConfig(registry: Registry): void {
   if (problem !== null) refuse(problem);
 }
 
-function scopeProblem(
+/** Why this registry cannot answer for `subject`, or null when it can. */
+export function scopeProblem(
   registry: Registry,
   subject: SourceSubject,
 ): string | null {
@@ -607,32 +601,26 @@ async function bindingOf(
   return unmanaged("namespace-never-enrolled");
 }
 
-/** Verifies a subject's history from a head already loaded and verified for this registry. */
-async function readSubjectStateAtHead(
+/** The namespace declaration a verified head proves; the digest is null when there is none. */
+interface Declaration {
+  declared: boolean;
+  digest: string | null;
+}
+
+/** A verified head, and what every subject proven from it shares. */
+export interface OpenedRegistry {
+  pass: Pass;
+  loaded: LoadedHead;
+  continuity: ContinuityPass;
+  /** Verifies the namespace declaration's history when first asked, and answers every later call with that one result or refusal. */
+  declaration: () => Promise<Declaration>;
+}
+
+/** Verifies `org-default.json` along the walk, and against every subject the checkpoint states. */
+async function readDeclaration(
   pass: Pass,
   loaded: LoadedHead,
-  continuity: ContinuityPass,
-  subject: SourceSubject,
-): Promise<SubjectState> {
-  const atCommit = loaded.checkpoint?.checkpoint.atCommit ?? null;
-  const path = await registryPath(subject);
-  const modeBaseline = await baselineForSubject(pass, loaded.checkpoint, path);
-  const recordVersions = await versionsOf(
-    pass,
-    loaded.walkCommits,
-    path,
-    modeBaseline?.text ?? null,
-  );
-  const modeHistory = verifyModeHistoryFrom(path, modeBaseline, recordVersions);
-  if (
-    subject.kind === "repository" &&
-    (modeBaseline?.record.trackerBinding !== undefined ||
-      modeHistory.records.some((r) => r.trackerBinding !== undefined))
-  )
-    refuse(
-      `history-disputed: repository record ${path} carries a trackerBinding`,
-    );
-
+): Promise<Declaration> {
   const declBaseline = await baselineForDeclaration(pass, loaded.checkpoint);
   const declarationVersions = await versionsOf(
     pass,
@@ -658,13 +646,62 @@ async function readSubjectStateAtHead(
         );
     }
   }
+  return {
+    declared: declaration.latest !== null,
+    digest: declaration.digest,
+  };
+}
 
+/** Starts a pass and verifies the registry's protection, head, checkpoint and continuity. */
+export async function openRegistry(
+  registry: Registry,
+  signal?: AbortSignal,
+): Promise<OpenedRegistry> {
+  const continuity = registry.continuity.begin();
+  const pass = newPass(registry, undefined, signal);
+  const loaded = await loadVerifiedHead(registry, pass);
+  const atCommit = loaded.checkpoint?.checkpoint.atCommit ?? null;
+  await continuity.verify(pass, loaded.head, loaded.chain, atCommit);
+  let declaration: Promise<Declaration> | undefined;
+  return {
+    pass,
+    loaded,
+    continuity,
+    declaration: () => (declaration ??= readDeclaration(pass, loaded)),
+  };
+}
+
+/** Verifies one subject's own history from an opened registry, or throws its refusal. */
+export async function readSubjectStateAt(
+  { pass, loaded, continuity, declaration }: OpenedRegistry,
+  subject: SourceSubject,
+): Promise<SubjectState> {
+  const atCommit = loaded.checkpoint?.checkpoint.atCommit ?? null;
+  const path = await registryPath(subject);
+  const modeBaseline = await baselineForSubject(pass, loaded.checkpoint, path);
+  const recordVersions = await versionsOf(
+    pass,
+    loaded.walkCommits,
+    path,
+    modeBaseline?.text ?? null,
+  );
+  const modeHistory = verifyModeHistoryFrom(path, modeBaseline, recordVersions);
+  if (
+    subject.kind === "repository" &&
+    (modeBaseline?.record.trackerBinding !== undefined ||
+      modeHistory.records.some((r) => r.trackerBinding !== undefined))
+  )
+    refuse(
+      `history-disputed: repository record ${path} carries a trackerBinding`,
+    );
+
+  const { declared, digest: declarationDigest } = await declaration();
   const binding = await bindingOf(
     pass,
     subject,
     modeHistory.latest,
     modeHistory.everManaged,
-    declaration.latest !== null,
+    declared,
     { head: loaded.head, verifiedAtMs: pass.startedAtMs },
   );
   await continuity.record(pass, loaded.head, loaded.chain, atCommit);
@@ -681,8 +718,8 @@ async function readSubjectStateAtHead(
       ...modeHistory.records,
     ],
     recordDigest: modeHistory.digest,
-    declarationDigest: declaration.digest,
-    neverEnrolled: declaration.latest !== null,
+    declarationDigest,
+    neverEnrolled: declared,
   };
 }
 
@@ -693,68 +730,7 @@ export async function readSubjectState(
   signal?: AbortSignal,
 ): Promise<SubjectState> {
   checkScope(registry, subject);
-  const continuity = registry.continuity.begin();
-  const pass = newPass(registry, undefined, signal);
-  const loaded = await loadVerifiedHead(registry, pass);
-  const atCommit = loaded.checkpoint?.checkpoint.atCommit ?? null;
-  await continuity.verify(pass, loaded.head, loaded.chain, atCommit);
-  return readSubjectStateAtHead(pass, loaded, continuity, subject);
-}
-
-/**
- * Verifies several subjects of one registry in one pass: the protection, head
- * and checkpoint are read and verified once, then each subject's history is
- * read concurrently. A registry-level refusal is returned for every subject;
- * a subject's own refusal stays its own. Results keep the input's order, and
- * a repeated subject is verified once.
- */
-export async function verifySubjects(
-  registry: Registry,
-  subjects: readonly SourceSubject[],
-  signal?: AbortSignal,
-): Promise<readonly (VerifiedBinding | Refusal)[]> {
-  const results = new Array<VerifiedBinding | Refusal>(subjects.length);
-  const unique = new Map<string, { subject: SourceSubject; at: number[] }>();
-  for (const [index, subject] of subjects.entries()) {
-    const problem = scopeProblem(registry, subject);
-    if (problem !== null) {
-      results[index] = authorityUnverified(problem);
-      continue;
-    }
-    const key = subjectKey(subject);
-    const seen = unique.get(key);
-    if (seen === undefined) unique.set(key, { subject, at: [index] });
-    else seen.at.push(index);
-  }
-  if (unique.size === 0) return results;
-  const continuity = registry.continuity.begin();
-  const pass = newPass(registry, undefined, signal);
-  const shared = await settle(async () => {
-    const loaded = await loadVerifiedHead(registry, pass);
-    await continuity.verify(
-      pass,
-      loaded.head,
-      loaded.chain,
-      loaded.checkpoint?.checkpoint.atCommit ?? null,
-    );
-    return loaded;
-  });
-  if (isRefusal(shared)) {
-    for (const { at } of unique.values())
-      for (const index of at) results[index] = shared;
-    return results;
-  }
-  await Promise.all(
-    [...unique.values()].map(async ({ subject, at }) => {
-      const result = await settle(async () =>
-        requireBinding(
-          await readSubjectStateAtHead(pass, shared, continuity, subject),
-        ),
-      );
-      for (const index of at) results[index] = result;
-    }),
-  );
-  return results;
+  return readSubjectStateAt(await openRegistry(registry, signal), subject);
 }
 
 /** An empty history needs further evidence before it proves a binding. */
