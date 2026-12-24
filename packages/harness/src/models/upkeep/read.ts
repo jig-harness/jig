@@ -68,7 +68,12 @@ function parsedModels(
     return [
       ...new Map(
         models.map((model) => [
-          JSON.stringify([model.maker, model.model, model.retiresOn]),
+          JSON.stringify([
+            model.maker,
+            model.model,
+            model.retiresOn,
+            model.retirementScope,
+          ]),
           model,
         ]),
       ).values(),

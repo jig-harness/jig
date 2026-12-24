@@ -179,3 +179,75 @@ test("one lifecycle response keeps competing dates and unrelated notices", async
     ],
   });
 });
+
+test("HTML model lists ignore examples and old rows inside comments", () => {
+  const page = [
+    "<!-- <table><tr><td>MODEL</td><td>deepseek-old-example</td></tr></table> -->",
+    "<table><tr><td>MODEL</td><td><code>deepseek-current</code></td></tr></table>",
+  ].join("\n");
+  expect(source("deepseek", "model-list").parse(page)).toEqual([
+    { model: "deepseek-current" },
+  ]);
+});
+
+test("an unrecognized notice row leaves the last dated reading stale", async () => {
+  const prior = await isolatedPublisher(
+    openai,
+    "2026-12-24",
+    undefined,
+    (async () => new Response(content)) as unknown as typeof fetch,
+  );
+  const changedLayout = content.replace(
+    "`example-old`",
+    "**example old name**",
+  );
+  const next = await isolatedPublisher(
+    openai,
+    "2026-12-25",
+    prior,
+    (async () => new Response(changedLayout)) as unknown as typeof fetch,
+  );
+  expect(next.observation).toMatchObject({
+    status: "stale",
+    observedOn: "2026-12-24",
+    models: [{ model: "example-old", retiresOn: "2027-01-23" }],
+  });
+});
+
+test("lifecycle language drift does not look like a DeepSeek withdrawal or a firm Gemini date", () => {
+  expect(
+    source("deepseek", "lifecycle").parse(
+      [
+        "<title>Change Log</title><h2>Date: 2026-12-24</h2>",
+        "<p>The old API model <code>example-old</code> will shut down in January.</p>",
+      ].join("\n"),
+    ),
+  ).toBeNull();
+  const gemini = source("gemini-api", "lifecycle");
+  expect(
+    gemini.parse(
+      [
+        "Shutdown dates are the earliest possible dates.",
+        "<table><tr><th>Model</th><th>Shutdown date</th></tr>",
+        "<tr><td>`gemini-fixture-1`</td><td>January 10, 2027</td></tr></table>",
+      ].join("\n"),
+    ),
+  ).toEqual([{ model: "gemini-fixture-1" }]);
+});
+
+test("Alibaba retains a regional date without treating it as a supplier-wide shutdown", () => {
+  const page = [
+    "## Models scheduled for retirement",
+    "| Date | Model IDs |",
+    "| --- | --- |",
+    '| <span className="retirement-date">January 19, 2027</span> | qwen-fixture-1, qwen-fixture-2 (US deployment mode in US East (Virginia) only) |',
+  ].join("\n");
+  expect(source("alibaba", "lifecycle").parse(page)).toEqual([
+    { model: "qwen-fixture-1", retiresOn: "2027-01-19" },
+    {
+      model: "qwen-fixture-2",
+      retiresOn: "2027-01-19",
+      retirementScope: "US deployment mode in US East (Virginia) only",
+    },
+  ]);
+});

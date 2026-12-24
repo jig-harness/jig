@@ -43,7 +43,9 @@ function model(value: unknown): value is ModelEvidence {
     typeof value.model === "string" &&
     MODEL_ID.test(value.model) &&
     (value.maker === undefined || typeof value.maker === "string") &&
-    (value.retiresOn === undefined || day(value.retiresOn))
+    (value.retiresOn === undefined || day(value.retiresOn)) &&
+    (value.retirementScope === undefined ||
+      typeof value.retirementScope === "string")
   );
 }
 
@@ -76,7 +78,8 @@ function coverage(value: unknown): boolean {
       ? value.status === "unavailable"
       : day(value.observedOn)) &&
     (value.failure === undefined || typeof value.failure === "string") &&
-    (value.onlyModel === undefined || typeof value.onlyModel === "string")
+    (value.onlyModel === undefined || typeof value.onlyModel === "string") &&
+    (value.partial === undefined || value.partial === true)
   );
 }
 

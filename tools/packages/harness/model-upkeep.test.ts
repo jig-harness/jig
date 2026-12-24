@@ -158,3 +158,34 @@ test("a withdrawal clears a warning and reannouncement of the same date warns ag
     { ...configured, retiresOn: "2027-01-23" },
   ]);
 });
+
+test("an incomplete notice source cannot withdraw a previously observed date by omission", () => {
+  const seen = {
+    ...observation("2026-12-29", [retires]),
+    coverage: "lifecycle",
+    partial: true,
+  } as const;
+  const first = checkModels("2026-12-29", [configured], [seen]);
+  const next = checkModels(
+    "2026-12-30",
+    [configured],
+    [{ ...seen, observedOn: "2026-12-30", models: [] }],
+    first,
+  );
+  expect(next.warned).toEqual(first.warned);
+  expect(next.warnings).toEqual([]);
+});
+
+test("a region-specific date is evidence without a supplier-wide warning", () => {
+  const result = checkModels(
+    "2026-12-29",
+    [configured],
+    [
+      observation("2026-12-29", [
+        { ...retires, retirementScope: "Example region only" },
+      ]),
+    ],
+  );
+  expect(result.warnings).toEqual([]);
+  expect(result.retirements).toEqual([]);
+});

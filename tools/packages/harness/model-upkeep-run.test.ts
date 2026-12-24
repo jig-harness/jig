@@ -27,13 +27,21 @@ const publisher: Publisher = {
   coverage: "lifecycle",
   parse: (body) =>
     body === "fixture notice"
-      ? [{ model: "claude-fixture-1", retiresOn: "2027-01-19" }]
+      ? [{ model: "claude-fixture-1", retiresOn: "2030-02-19" }]
       : [],
 };
 
 test("a daily check records its evidence and result without changing inputs", async () => {
   const home = mkdtempSync(join(tmpdir(), "jig-model-check-"));
   try {
+    const frozenClock = join(home, "fixture-clock.ts");
+    writeFileSync(
+      frozenClock,
+      `
+      Temporal.Now.instant = () => Temporal.Instant.from("2030-01-24T12:00:00Z");
+      globalThis.fetch = () => { throw new Error("a cached fixture must not use the network"); };
+    `,
+    );
     const settings = join(home, "host.json");
     const profiles = join(home, "models.yaml");
     const configured = JSON.stringify({
@@ -54,7 +62,7 @@ test("a daily check records its evidence and result without changing inputs", as
     }) as unknown as typeof fetch;
     const input = {
       home,
-      day: "2026-12-24",
+      day: "2030-01-24",
       publishers: [{ ...publisher, onlyModel: "claude-fixture-1" }],
       fetchImpl,
     };
@@ -75,7 +83,7 @@ test("a daily check records its evidence and result without changing inputs", as
       supplier: "anthropic",
       model: "claude-fixture-1",
       source: publisher.source,
-      retiresOn: "2027-01-19",
+      retiresOn: "2030-02-19",
       observedOn: input.day,
     };
     expect(first).toMatchObject({
@@ -89,6 +97,8 @@ test("a daily check records its evidence and result without changing inputs", as
     const cli = Bun.spawnSync({
       cmd: [
         process.execPath,
+        "--preload",
+        frozenClock,
         "packages/harness/src/main.ts",
         "model-check",
         "--runner-settings",
@@ -113,6 +123,8 @@ test("a daily check records its evidence and result without changing inputs", as
     const display = Bun.spawnSync({
       cmd: [
         process.execPath,
+        "--preload",
+        frozenClock,
         "packages/harness/src/main.ts",
         "model-check",
         "--runner-settings",
@@ -162,6 +174,7 @@ test("model-check is a distinct harness command and its timer points at that com
       "model-check",
       "--help",
     ],
+    env: personEnv(process.env),
     stdout: "pipe",
     stderr: "pipe",
   });

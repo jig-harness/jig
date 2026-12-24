@@ -151,10 +151,6 @@ export const listedCommands = {
     "stdio",
     message`Speak the hosted hub's worker protocol on standard input and output.`,
   ),
-  modelCheck: listed(
-    "model-check",
-    message`Check publisher model listings and retirement notices, or manage the daily model check timer.`,
-  ),
   hub: listed(
     "hub",
     message`Read and control managed work through the private viewer origin.`,

@@ -27,10 +27,10 @@ const modelLabel = ({ maker, supplier, model }: ModelReference): string =>
   `${maker} ${model} (${supplier})`;
 
 interface Options {
-  readonly help?: boolean;
-  readonly json?: boolean;
-  readonly "runner-settings"?: string;
-  readonly yes?: boolean;
+  readonly help: boolean;
+  readonly json: boolean;
+  readonly runnersFile: string | undefined;
+  readonly yes: boolean;
 }
 
 function readOptions(
@@ -38,14 +38,21 @@ function readOptions(
   check: boolean,
   remove: boolean,
 ): Options {
-  return parseArgs({
+  const { values } = parseArgs({
     args: check ? [...args] : args.slice(1),
     options: {
       help: { type: "boolean" },
       ...(remove ? {} : { "runner-settings": { type: "string" } }),
       ...(check ? { json: { type: "boolean" } } : { yes: { type: "boolean" } }),
     },
-  }).values;
+  });
+  const runners = values["runner-settings"];
+  return {
+    help: values.help === true,
+    json: "json" in values && values.json === true,
+    runnersFile: typeof runners === "string" ? runners : undefined,
+    yes: "yes" in values && values.yes === true,
+  };
 }
 
 function printCheck(
@@ -118,18 +125,13 @@ export async function modelUpkeepCommand(
       ),
     );
 
-  const runnersFile = values["runner-settings"];
+  const { runnersFile } = values;
   if (check) {
     const ran = await runModelUpkeep({ home, runnersFile });
     if (!ran.ok) return refused(ran);
-    printCheck(ran.value, values.json === true);
+    printCheck(ran.value, values.json);
   } else {
-    const timer = await manageModelTimer(
-      home,
-      runnersFile,
-      remove,
-      values.yes === true,
-    );
+    const timer = await manageModelTimer(home, runnersFile, remove, values.yes);
     if (!timer.ok) return refused(timer);
     console.log(timer.value);
   }

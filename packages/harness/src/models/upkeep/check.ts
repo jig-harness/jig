@@ -10,6 +10,7 @@ export type ModelEvidence = {
   readonly model: string;
   readonly maker?: string;
   readonly retiresOn?: string;
+  readonly retirementScope?: string;
 };
 
 export interface Observation {
@@ -22,6 +23,7 @@ export interface Observation {
   readonly models: readonly ModelEvidence[];
   readonly failure?: string;
   readonly onlyModel?: string;
+  readonly partial?: true;
 }
 
 type Evidence = ModelReference & {
@@ -124,7 +126,7 @@ function datedNotices(observations: readonly Observation[]): Retirement[] {
     const { observedOn } = source;
     if (source.status !== "fresh" || observedOn === null) return [];
     return source.models.flatMap((model) =>
-      model.retiresOn === undefined
+      model.retiresOn === undefined || model.retirementScope !== undefined
         ? []
         : [
             {
@@ -145,9 +147,9 @@ function updateWarnings(
   previous: CheckResult | undefined,
 ): Pick<CheckResult, "warned" | "warnings"> {
   const until = Temporal.PlainDate.from(day).add({ days: 30 }).toString();
-  const stale = new Set(
+  const incomplete = new Set(
     observations
-      .filter(({ status }) => status !== "fresh")
+      .filter(({ status, partial }) => status !== "fresh" || partial === true)
       .map(({ source }) => source),
   );
   const prior = new Map(
@@ -155,7 +157,7 @@ function updateWarnings(
   );
   const warned = new Map(
     [...prior].filter(
-      ([key, notice]) => stale.has(notice.source) || conflicts.has(key),
+      ([key, notice]) => incomplete.has(notice.source) || conflicts.has(key),
     ),
   );
   const warnings: Retirement[] = [];

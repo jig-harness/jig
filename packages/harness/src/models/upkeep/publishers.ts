@@ -2,13 +2,13 @@
 // extractor is tied to the source's list or lifecycle fields. An unfamiliar
 // layout is an unavailable reading.
 import { CODEX_RUNTIME } from "../../../../../plugin/shared/agent-harness/port.ts";
-import { swallow } from "../../../../../plugin/shared/errors.ts";
 import { isRecord } from "../../../../../plugin/shared/guards.ts";
+import { isCalendarDate } from "../../../../../plugin/shared/time.ts";
 import type { ModelEvidence, Observation } from "./check.ts";
 
 export type Publisher = Pick<
   Observation,
-  "source" | "maker" | "supplier" | "coverage" | "onlyModel"
+  "source" | "maker" | "supplier" | "coverage" | "onlyModel" | "partial"
 > & {
   readonly parse: (body: string) => readonly ModelEvidence[] | null;
 };
@@ -25,13 +25,7 @@ export function calendarDate(raw: string): string | undefined {
   const iso = named
     ? `${named[3]}-${String(months.indexOf(named[1]?.slice(0, 3) ?? "") + 1).padStart(2, "0")}-${named[2]?.padStart(2, "0")}`
     : clean;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return undefined;
-  try {
-    return Temporal.PlainDate.from(iso).toString();
-  } catch (error) {
-    swallow(error, "an impossible publisher date is not a retirement date");
-    return undefined;
-  }
+  return isCalendarDate(iso) ? iso : undefined;
 }
 
 function idsInCode(text: string): string[] {
@@ -52,15 +46,61 @@ function markdownRows(body: string): string[][] {
     );
 }
 
+function noticeRows(
+  section: string,
+  dateHeader: string,
+  idsHeader: string,
+): string[][] | null {
+  const lines = section.trimEnd().split("\n");
+  const heading = lines.findIndex((line) => {
+    const [row] = markdownRows(line);
+    return row?.[0] === dateHeader && row[1] === idsHeader;
+  });
+  const separator = markdownRows(lines[heading + 1] ?? "")[0];
+  if (
+    heading < 0 ||
+    !separator?.every((cell) => cell === "" || /^:?-+:?$/.test(cell))
+  )
+    return null;
+  let end = heading + 2;
+  while (lines[end]?.startsWith("|")) end++;
+  if (end === heading + 2 && end < lines.length) return null;
+  return markdownRows(lines.slice(heading + 2, end).join("\n"));
+}
+
 function htmlRows(body: string): string[][] {
-  return Array.from(
-    body.matchAll(/<tr(?:\s[^>]*)?>([\s\S]*?)<\/tr>/gi),
-    (row) =>
-      Array.from(
-        (row[1] ?? "").matchAll(/<t[dh](?:\s[^>]*)?>([\s\S]*?)<\/t[dh]>/gi),
-        (cell) => (cell[1] ?? "").replace(/<[^>]*>/g, "").trim(),
-      ),
-  );
+  const rows: string[][] = [];
+  let activeRow: string[] | undefined;
+  let activeCell: string[] | undefined;
+  new HTMLRewriter()
+    .on("table tr", {
+      element(element) {
+        const previous = activeRow;
+        const row: string[] = [];
+        activeRow = row;
+        rows.push(row);
+        element.onEndTag(() => {
+          activeRow = previous;
+        });
+      },
+    })
+    .on("tr > td, tr > th", {
+      element(element) {
+        const previous = activeCell;
+        const row = activeRow;
+        const cell: string[] = [];
+        activeCell = cell;
+        element.onEndTag(() => {
+          row?.push(cell.join("").trim());
+          activeCell = previous;
+        });
+      },
+      text(chunk) {
+        activeCell?.push(chunk.text);
+      },
+    })
+    .transform(body);
+  return rows;
 }
 
 function models(ids: readonly string[]): ModelEvidence[] {
@@ -85,7 +125,7 @@ function claudeLifecycle(body: string): ModelEvidence[] | null {
     )
   )
     return null;
-  return rows.flatMap(([model, status, , date]) =>
+  const entries = rows.flatMap(([model, status, , date]) =>
     model?.startsWith("claude-") && status
       ? dated(
           [model],
@@ -93,6 +133,7 @@ function claudeLifecycle(body: string): ModelEvidence[] | null {
         )
       : [],
   );
+  return entries.length > 0 ? entries : null;
 }
 
 function openaiLifecycle(body: string): ModelEvidence[] | null {
@@ -100,23 +141,22 @@ function openaiLifecycle(body: string): ModelEvidence[] | null {
   if (section === undefined) return null;
   if (/^\s*No upcoming (?:model )?deprecations[.!]?\s*$/i.test(section))
     return [];
-  const rows = markdownRows(section);
-  if (
-    !rows.some(
-      ([date, model]) => date === "Shutdown date" && model === "Affected model",
-    )
-  )
-    return null;
-  return rows.flatMap(([date, model, status]) => {
-    if (!date || !model || status !== "Deprecated") return [];
-    return dated(idsInCode(model), date);
-  });
+  const rows = noticeRows(section, "Shutdown date", "Affected model");
+  if (rows === null) return null;
+  const entries: ModelEvidence[] = [];
+  for (const [date = "", model = "", status] of rows) {
+    const ids = idsInCode(model);
+    if (!calendarDate(date) || ids.length === 0 || status !== "Deprecated")
+      return null;
+    entries.push(...dated(ids, date));
+  }
+  return entries;
 }
 
 function geminiLifecycle(body: string): ModelEvidence[] | null {
   const result: ModelEvidence[] = [];
   const provisional =
-    /shutdown dates listed in the table indicate the earliest possible dates/i.test(
+    /\bshutdown dates\b[^.!?]{0,150}\bearliest possible\b/i.test(
       body.replace(/^> ?/gm, "").replaceAll("*", "").replace(/\s+/g, " "),
     );
   let recognized = false;
@@ -138,7 +178,7 @@ function geminiLifecycle(body: string): ModelEvidence[] | null {
       ...dated(idsInCode(model), confirmed ?? (provisional ? "" : stated)),
     );
   }
-  return recognized ? result : null;
+  return recognized && result.length > 0 ? result : null;
 }
 
 const makerNames: Readonly<Record<string, string>> = {
@@ -183,18 +223,62 @@ function antigravityList(body: string): ModelEvidence[] {
 }
 
 function deepseekLifecycle(body: string): ModelEvidence[] | null {
-  const notice =
-    /<p>The [^<]+ API model names, ((?:<code>[^<>]+<\/code>|[, ]|and)+), will be discontinued [^<.]*?\((\d{4}-\d{2}-\d{2})\)/g;
-  if (!body.includes("Change Log") || !body.includes("Date: ")) return null;
-  return Array.from(body.matchAll(notice), (match) =>
-    dated(
-      Array.from(
-        (match[1] ?? "").matchAll(/<code>([^<>]+)<\/code>/g),
-        (id) => id[1] ?? "",
-      ),
-      match[2] ?? "",
-    ),
-  ).flat();
+  const paragraphs: string[] = [];
+  let active: string[] = [];
+  new HTMLRewriter()
+    .on("p", {
+      element(element) {
+        active = [];
+        element.onEndTag(() => {
+          paragraphs.push(active.join("").replace(/\s+/g, " ").trim());
+        });
+      },
+      text(chunk) {
+        active.push(chunk.text);
+      },
+    })
+    .transform(body);
+
+  const entries: ModelEvidence[] = [];
+  for (const paragraph of paragraphs) {
+    if (
+      !/\bmodel\b/i.test(paragraph) ||
+      !/\b(?:will|scheduled|planned)\b[^.]{0,80}(?:retir|deprecat|discontinu|shut down)/i.test(
+        paragraph,
+      )
+    )
+      continue;
+    const notice =
+      /^The .+ API model names, ([a-z0-9 ,._-]+), will be discontinued [^.!?]+?\((\d{4}-\d{2}-\d{2})\)/.exec(
+        paragraph,
+      );
+    if (notice === null) return null;
+    entries.push(
+      ...dated((notice[1] ?? "").split(/,? and |, */), notice[2] ?? ""),
+    );
+  }
+  return entries.length > 0 ? entries : null;
+}
+
+function qwenModels(ids: string, retiresOn: string): ModelEvidence[] | null {
+  const entries: ModelEvidence[] = [];
+  for (const raw of ids.split(",")) {
+    const id = raw.replaceAll("\\_", "_").trim();
+    const regional =
+      /^([a-z0-9._:/@+-]+) \(([a-z0-9 ()-]{1,100} only)\)(?:<span id="[a-z0-9-]+" \/>)*$/i.exec(
+        id,
+      );
+    const model = regional?.[1] ?? id;
+    if (!MODEL_ID.test(model)) return null;
+    if (!/^(?:qwen|tongyi)/.test(model)) continue;
+    const retirementScope = regional?.[2];
+    entries.push({
+      model,
+      retiresOn,
+      ...(retirementScope === undefined ? {} : { retirementScope }),
+    });
+  }
+  return entries;
 }
 
 function qwenLifecycle(body: string): ModelEvidence[] | null {
@@ -202,22 +286,20 @@ function qwenLifecycle(body: string): ModelEvidence[] | null {
     .split("## Models scheduled for retirement")[1]
     ?.split("</div>")[0];
   if (section === undefined) return null;
-  const rows = markdownRows(section);
-  if (!rows.some(([day, ids]) => day === "Date" && ids === "Model IDs"))
-    return null;
-  return rows.flatMap(([label, ids]) => {
+  const rows = noticeRows(section, "Date", "Model IDs");
+  if (rows === null) return null;
+  const entries: ModelEvidence[] = [];
+  for (const [label = "", ids = ""] of rows) {
     const date = /className="retirement-date">([A-Za-z]+ \d{1,2}, \d{4})/.exec(
-      label ?? "",
+      label,
     )?.[1];
-    if (!date || !ids) return [];
-    return dated(
-      ids
-        .split(",")
-        .map((id) => id.replaceAll("\\_", "_").trim())
-        .filter((id) => /^(?:qwen|tongyi)/.test(id)),
-      date,
-    );
-  });
+    const retirement = date === undefined ? undefined : calendarDate(date);
+    if (!retirement) return null;
+    const models = qwenModels(ids, retirement);
+    if (models === null) return null;
+    entries.push(...models);
+  }
+  return entries;
 }
 
 function firstColumnModels(body: string, prefix: string): ModelEvidence[] {
@@ -234,16 +316,9 @@ function publisher(
   source: string,
   coverage: Observation["coverage"],
   parse: Publisher["parse"],
-  onlyModel?: string,
+  scope?: Pick<Observation, "onlyModel" | "partial">,
 ): Publisher {
-  return {
-    maker,
-    supplier,
-    source,
-    coverage,
-    parse,
-    ...(onlyModel === undefined ? {} : { onlyModel }),
-  };
+  return { maker, supplier, source, coverage, parse, ...scope };
 }
 
 // Budget ceiling: one bounded GET for each of these fixed readings, with
@@ -354,6 +429,7 @@ export const PUBLISHERS: readonly Publisher[] = [
     "https://api-docs.deepseek.com/updates/",
     "lifecycle",
     deepseekLifecycle,
+    { partial: true },
   ),
   publisher(
     "MiniMax",
@@ -421,7 +497,7 @@ export const PUBLISHERS: readonly Publisher[] = [
         `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`,
       );
     },
-    "step-5-preview",
+    { onlyModel: "step-5-preview" },
   ),
   publisher(
     "Z.ai",

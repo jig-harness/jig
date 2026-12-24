@@ -70,8 +70,10 @@ function lifecycleMissing(
   const maintained = new Set(
     publishers
       .filter(
-        ({ coverage, onlyModel }) =>
-          coverage === "lifecycle" && onlyModel === undefined,
+        ({ coverage, onlyModel, partial }) =>
+          coverage === "lifecycle" &&
+          onlyModel === undefined &&
+          partial !== true,
       )
       .map(({ supplier }) => supplier),
   );
