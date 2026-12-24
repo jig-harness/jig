@@ -15,7 +15,7 @@ import { pageFiles, routeOf } from "./markdown-twins.ts";
 
 /** The parts of the site a reader follows to install, configure and use Jig. */
 const USER_PAGES =
-  /^\/(?:(?:adopt|skills|modules|protocol|features|dashboard)\/|docs\/$|$)/;
+  /^\/(?:(?:adopt|skills|modules|protocol|features|dashboard)\/|docs\/(?:how-it-works\/)?$|$)/;
 
 /** What a plugin that needs the harness starts it with. */
 const LAUNCHER = "plugin/runtime/standalone-harness.ts";
@@ -33,12 +33,13 @@ function readable(html: string): { text: string; code: string[] } {
     if (node.type === "text") return node.value;
     if (!("children" in node)) return "";
     const tag = node.type === "element" ? node.tagName : "";
+    if (tag === "br") return " ";
     if (tag === "script" || tag === "style") return "";
-    const text = node.children.map(textOf).join("");
+    const text = node.children.map(textOf).join("").replace(/\s+/g, " ");
     if (tag === "code") code.push(text);
     return text;
   };
-  return { text: textOf(parser.parse(html)).replace(/\s+/g, " "), code };
+  return { text: textOf(parser.parse(html)), code };
 }
 
 function asksForHarness(html: string): boolean {

@@ -5,7 +5,9 @@ test("names the user's pages that ask for the standalone harness, by name or by 
   const pages = new Map([
     ["/adopt/plugin/", "<p>Install the <b>standalone</b>\n harness first.</p>"],
     ["/docs/", "<p>It needs the standalone harness.</p>"],
+    ["/docs/how-it-works/", "<p>Install the standalone<br>harness first.</p>"],
     ["/modules/M14/", "<pre><code>jig skill fix-ci probe-base</code></pre>"],
+    ["/protocol/", "<pre><code>jig  skill fix-ci probe-base</code></pre>"],
     ["/skills/audit/", '<p title="standalone harness">Run the audit.</p>'],
     ["/skills/jig/", "<p>The <code>jig</code> skill answers.</p>"],
     ["/glossary/", "<p>Standalone harness: the separate jig.</p>"],
@@ -14,7 +16,9 @@ test("names the user's pages that ask for the standalone harness, by name or by 
   expect(pagesAhead(pages)).toEqual([
     "/adopt/plugin/",
     "/docs/",
+    "/docs/how-it-works/",
     "/modules/M14/",
+    "/protocol/",
   ]);
 });
 
