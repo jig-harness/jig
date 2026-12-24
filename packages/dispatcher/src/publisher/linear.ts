@@ -29,7 +29,7 @@ import {
   sendLinearMutation,
   verifyLinearTeam,
 } from "./linear-graphql.ts";
-import type { Written } from "./tracker.ts";
+import { descriptionShown, type Written } from "./tracker.ts";
 
 type SnapshotTracker = NonNullable<WorkerSnapshotFile["tracker"]>;
 type SnapshotComment = NonNullable<SnapshotTracker["comments"]>[number];
@@ -614,8 +614,7 @@ export function linearClient(
       issue,
       issueKey,
       fullBody: str(node.description),
-      bodyIncomplete:
-        node.description !== null && typeof node.description !== "string",
+      bodyIncomplete: !descriptionShown(node.description),
       fullLabels,
       labelsIncomplete:
         !Array.isArray(labelPage.nodes) ||
