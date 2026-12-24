@@ -17,22 +17,35 @@ import {
   type VerifiedCheckpoint,
   verifyCheckpointProgression,
 } from "./checkpoint.ts";
+import {
+  checkpointFiles,
+  readCheckpointFile,
+  readCheckpointDocument,
+} from "./checkpoint-files.ts";
 import { sha256Hex } from "./digest.ts";
 import {
   descendsFrom,
+  type ModeBaseline,
   verifyDeclarationHistoryFrom,
   verifyModeHistoryFrom,
+  verifyModeVersion,
   versionsOf,
 } from "./history.ts";
 import { isCount, type OrgDefault } from "./mode-record.ts";
-import { isPathList, isTextOrNull, type Pass, read } from "./reader.ts";
+import {
+  checkStopped,
+  isPathList,
+  isTextOrNull,
+  type Pass,
+  read,
+} from "./reader.ts";
 import { messageOf, refuse } from "./refusals.ts";
 import {
   ED25519_SIGNATURE_BYTES,
   encodeBase64Url,
   verifyEd25519Signature,
 } from "./signing.ts";
-import { idProblem, ORG_DEFAULT_PATH, CHECKPOINT_PATH } from "./subjects.ts";
+import { CHECKPOINT_PATH, idProblem, ORG_DEFAULT_PATH } from "./subjects.ts";
 import {
   baselineForDeclaration,
   baselineForSubject,
@@ -93,17 +106,130 @@ async function collectSegmentSubjects(
   return [...paths].sort(byCodeUnit);
 }
 
-async function verifySegmentSubjects(
+type ReadSubjectFiles = NonNullable<Pass["store"]["readSubjectFiles"]>;
+
+// One wave of the GitHub adapter's eight parallel queries of 50 blobs each.
+const SUBJECTS_PER_READ = 400;
+
+function* subjectBatches(paths: readonly string[]): Generator<string[]> {
+  for (let at = 0; at < paths.length; at += SUBJECTS_PER_READ)
+    yield paths.slice(at, at + SUBJECTS_PER_READ);
+}
+
+function readSubjectBatch(
+  pass: Pass,
+  readFiles: ReadSubjectFiles,
+  oid: string,
+  paths: readonly string[],
+): Promise<(string | null)[]> {
+  return read(
+    pass,
+    `reading subject records at ${oid}`,
+    () => readFiles(oid, paths),
+    (value): value is (string | null)[] =>
+      Array.isArray(value) &&
+      value.length === paths.length &&
+      [...value].every(isTextOrNull),
+    "history-unreadable",
+  );
+}
+
+interface SubjectState extends ModeBaseline {
+  versions: number;
+}
+
+async function checkpointSubjects(
+  pass: Pass,
+  { checkpoint }: LoadedHead,
+  readFiles: ReadSubjectFiles,
+): Promise<Map<string, SubjectState>> {
+  const verified = new Map<string, SubjectState>();
+  if (checkpoint === null) return verified;
+
+  const cp = checkpoint.checkpoint;
+  for (const path of await listValidSubjectFiles(pass, cp.atCommit)) {
+    if (!Object.hasOwn(cp.subjects, path))
+      refuse(
+        `checkpoint-disputed: checkpoint ${cp.sequence} omits ${path}, which exists at ${cp.atCommit}`,
+      );
+  }
+  for (const paths of subjectBatches(Object.keys(cp.subjects))) {
+    const texts = await readSubjectBatch(pass, readFiles, cp.atCommit, paths);
+    for (const [i, path] of paths.entries()) {
+      const baseline = await baselineForSubject(
+        pass,
+        checkpoint,
+        path,
+        texts[i],
+      );
+      if (baseline !== null) verified.set(path, { ...baseline, versions: 0 });
+    }
+  }
+  return verified;
+}
+
+async function verifySubjectChanges(
+  verified: Map<string, SubjectState>,
+  oid: string,
+  paths: readonly string[],
+  texts: readonly (string | null)[],
+): Promise<void> {
+  for (const [i, path] of paths.entries()) {
+    const text = texts[i];
+    if (text == null)
+      refuse(
+        `history-unreadable: ${path} appeared in the tree listing but could not be read at ${oid}`,
+      );
+    const previous = verified.get(path);
+    if (text === previous?.text) continue;
+    const versions = (previous?.versions ?? 0) + 1;
+    const digest = await sha256Hex(text);
+    const record = verifyModeVersion(
+      path,
+      versions,
+      { text, digest },
+      previous ?? null,
+    );
+    const everManaged =
+      (previous?.everManaged ?? false) || record.mode === "managed";
+    verified.set(path, { text, record, digest, everManaged, versions });
+  }
+}
+
+/** Read each tree once and retain only the latest verified record for each subject. */
+async function subjectsByCommit(
   pass: Pass,
   loaded: LoadedHead,
-  subjectPaths: readonly string[],
-): Promise<{
-  subjects: Record<string, CheckpointSubjectEntry>;
-  maxUpdatedAtMs: number;
-}> {
+  readFiles: ReadSubjectFiles,
+): Promise<Record<string, CheckpointSubjectEntry>> {
+  const verified = await checkpointSubjects(pass, loaded, readFiles);
+  for (const oid of loaded.walkCommits) {
+    const paths = await listValidSubjectFiles(pass, oid);
+    const present = new Set(paths);
+    for (const path of verified.keys()) {
+      if (!present.has(path))
+        refuse(`history-disputed: ${path} was deleted at commit ${oid}`);
+    }
+
+    for (const batch of subjectBatches(paths)) {
+      const texts = await readSubjectBatch(pass, readFiles, oid, batch);
+      await verifySubjectChanges(verified, oid, batch, texts);
+    }
+  }
+  return Object.fromEntries(
+    Array.from(verified, ([path, { digest, record, everManaged }]) => [
+      path,
+      { digest, record, everManaged },
+    ]),
+  );
+}
+
+async function subjectsByPath(
+  pass: Pass,
+  loaded: LoadedHead,
+): Promise<Record<string, CheckpointSubjectEntry>> {
   const subjects: Record<string, CheckpointSubjectEntry> = {};
-  let maxUpdatedAtMs = 0;
-  for (const path of subjectPaths) {
+  for (const path of await collectSegmentSubjects(pass, loaded)) {
     const baseline = await baselineForSubject(pass, loaded.checkpoint, path);
     const versions = await versionsOf(
       pass,
@@ -116,15 +242,13 @@ async function verifySegmentSubjects(
       refuse(
         `history-unreadable: ${path} appeared in the tree listing but could not be read along the segment`,
       );
-    if (verified.latest.updatedAtMs > maxUpdatedAtMs)
-      maxUpdatedAtMs = verified.latest.updatedAtMs;
     subjects[path] = {
       digest: verified.digest,
       record: verified.latest,
       everManaged: verified.everManaged,
     };
   }
-  return { subjects, maxUpdatedAtMs };
+  return subjects;
 }
 
 function checkDeclarationConsistency(
@@ -194,7 +318,11 @@ async function buildPayload(
   pass: Pass,
   loaded: LoadedHead,
 ): Promise<CheckpointPayload> {
-  const subjectPaths = await collectSegmentSubjects(pass, loaded);
+  const readFiles = pass.store.readSubjectFiles;
+  const subjects =
+    readFiles === undefined
+      ? await subjectsByPath(pass, loaded)
+      : await subjectsByCommit(pass, loaded, readFiles);
   const declBaseline = await baselineForDeclaration(pass, loaded.checkpoint);
   const declVersions = await versionsOf(
     pass,
@@ -203,16 +331,10 @@ async function buildPayload(
     declBaseline?.text ?? null,
   );
   const declaration = verifyDeclarationHistoryFrom(declBaseline, declVersions);
-  const { subjects, maxUpdatedAtMs } = await verifySegmentSubjects(
-    pass,
-    loaded,
-    subjectPaths,
-  );
   checkDeclarationConsistency(declaration.latest, subjects);
-  const maxRecordTime = Math.max(
-    declaration.latest?.updatedAtMs ?? 0,
-    maxUpdatedAtMs,
-  );
+  let maxRecordTime = declaration.latest?.updatedAtMs ?? 0;
+  for (const { record } of Object.values(subjects))
+    maxRecordTime = Math.max(maxRecordTime, record.updatedAtMs);
   const createdAtMs = requireMonotonicClock(registry, loaded, maxRecordTime);
   const coords = nextCheckpointCoordinates(loaded);
   return {
@@ -242,7 +364,7 @@ async function signAndVerify(
   payload: CheckpointPayload,
   signer: CheckpointInput["signer"],
   publicKey: string,
-): Promise<{ checkpoint: Checkpoint; text: string; digest: string }> {
+): Promise<{ checkpoint: Checkpoint; text: string }> {
   const bytes = checkpointSigningBytes(payload, signer.keyId, "ed25519");
   let rawSig: Uint8Array;
   try {
@@ -273,7 +395,7 @@ async function signAndVerify(
     authority: { keyId: signer.keyId, algorithm: "ed25519", signature },
   };
   const text = serializeCheckpoint(checkpoint);
-  return { checkpoint, text, digest: await sha256Hex(text) };
+  return { checkpoint, text };
 }
 
 function summarizeCheckpoint(
@@ -316,7 +438,7 @@ async function checkpointLanded(
   loadedHead: string,
   commit: string,
   checkpoint: Checkpoint,
-  text: string,
+  checkpointFile: string,
   digest: string,
   after: LoadedHead,
 ): Promise<boolean> {
@@ -330,20 +452,17 @@ async function checkpointLanded(
   )
     return true;
   if (after.checkpoint.checkpoint.sequence <= checkpoint.sequence) return false;
-  const committedText = await read(
-    pass,
-    `reading ${CHECKPOINT_PATH} at ${commit}`,
-    () => pass.store.readFile(commit, CHECKPOINT_PATH),
-    isTextOrNull,
-    "history-unreadable",
-  );
-  return committedText === text;
+  const committedText = await readCheckpointFile(pass, commit);
+  if (committedText !== checkpointFile) return false;
+  await readCheckpointDocument(pass, commit, committedText);
+  return true;
 }
 
 /** Creates, signs, commits, and verifies a registry checkpoint at the current verified head. */
 export async function applyCheckpoint(
   registry: Registry,
   input: CheckpointInput,
+  signal?: AbortSignal,
 ): Promise<VerifiedCheckpoint> {
   checkRegistryConfig(registry);
   if (input.deadlineMs !== undefined && !isCount(input.deadlineMs))
@@ -361,7 +480,7 @@ export async function applyCheckpoint(
 
   let lastFailure: { failed: string; cause?: unknown } | null = null;
   for (let attempt = 1; attempt <= MAX_SWAPS; attempt += 1) {
-    const pass = newPass(registry, input.deadlineMs);
+    const pass = newPass(registry, input.deadlineMs, signal);
     const continuity = registry.continuity.begin();
     const loaded = await loadVerifiedHead(registry, pass);
     const loadedAtCommit = loaded.checkpoint?.checkpoint.atCommit ?? null;
@@ -369,16 +488,19 @@ export async function applyCheckpoint(
 
     const payload = await buildPayload(registry, pass, loaded);
     await continuity.record(pass, loaded.head, loaded.chain, loadedAtCommit);
-    const { checkpoint, text, digest } = await signAndVerify(
+    const { checkpoint, text } = await signAndVerify(
       payload,
       input.signer,
       trusted.publicKey,
     );
     await selfValidateCheckpoint(text, loaded);
+    const files = await checkpointFiles(text);
+    const checkpointFile = files[CHECKPOINT_PATH];
+    const digest = await sha256Hex(checkpointFile);
     const message = `checkpoint ${checkpoint.sequence}: at ${checkpoint.atCommit} (height ${checkpoint.commitHeight})\n\nAttempt: ${crypto.randomUUID()}`;
     const { commit, answer: outcome } = await swapFiles(registry, pass, {
       parent: loaded.head,
-      files: { [CHECKPOINT_PATH]: text },
+      files,
       message,
     });
     lastFailure = typeof outcome === "object" ? outcome : null;
@@ -400,7 +522,7 @@ export async function applyCheckpoint(
         loaded.head,
         commit,
         checkpoint,
-        text,
+        checkpointFile,
         digest,
         after,
       ));
@@ -415,6 +537,7 @@ export async function applyCheckpoint(
       refuse(
         "readback-mismatch: the checkpoint update landed but could not be verified on readback",
       );
+    checkStopped(signal);
   }
 
   if (lastFailure !== null)

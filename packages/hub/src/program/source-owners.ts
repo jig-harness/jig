@@ -7,9 +7,16 @@ import type {
   GithubReader,
   GithubRepository,
 } from "../intake/github-reader.ts";
+import type {
+  GithubEpicChildren,
+  GithubReaderOptions,
+} from "../intake/github-reader-types.ts";
+import type { RecoveredHubStorage } from "../storage/index.ts";
+import { RefusedCommand } from "./administration-input.ts";
 import { unread } from "../intake/read.ts";
 import { scopeNamespace, targetNamespace } from "../intake/targets.ts";
 import {
+  GITHUB_FORGE,
   ownerTokenFile,
   readToken,
   registryTokenFile,
@@ -64,6 +71,58 @@ export function readsOf(
   return () => readToken(file);
 }
 
+/** Record policies for the managed branch. Reads of a different default
+ * branch can identify that branch without replacing the managed policies. */
+export function managedBaseRecorder(
+  repositories: readonly GithubRepository[],
+  storage: Pick<
+    RecoveredHubStorage,
+    "recordRepoProviderPolicy" | "recordReviewerBase"
+  >,
+): NonNullable<GithubReaderOptions["onManagedBase"]> {
+  return async (requested, base, observedAtMs) => {
+    const repository = repositories.find(
+      ({ repositoryId }) => repositoryId === requested.repositoryId,
+    );
+    if (!repository) return;
+    const branch = base?.baseBranch ?? requested.baseBranch;
+    if (repository.baseBranch !== undefined && repository.baseBranch !== branch)
+      return;
+    await storage.recordRepoProviderPolicy(
+      `${repository.owner}/${repository.name}`,
+      base ? (base.allowedProviders ?? null) : "unread",
+      observedAtMs,
+    );
+    if (base && base.reviewerPolicy !== undefined)
+      await storage.recordReviewerBase(
+        GITHUB_FORGE,
+        repository.repositoryId,
+        base.baseBranch,
+        base.reviewerPolicy,
+        observedAtMs,
+      );
+  };
+}
+
+/** Let one owner's issue read ask the reader that owns a child repository. */
+export function createGithubReadersByOwner(
+  github: NonNullable<SourcesConfig["github"]>,
+  create: (ownerId: string, readChildren: GithubEpicChildren) => GithubReader,
+): GithubReader {
+  const readChildren: GithubEpicChildren = (...args) =>
+    reader.readEpicChildFacts(...args);
+  const reader = byOwner(
+    new Map(
+      github.owners.map(({ ownerId }) => [
+        ownerId,
+        create(ownerId, readChildren),
+      ]),
+    ),
+    github.repositories,
+  );
+  return reader;
+}
+
 /** One reader per owner, as one. Every request goes to the reader of the
  * repository's owner, and one that no owner reads goes to none. */
 export function byOwner(
@@ -111,6 +170,8 @@ export function byOwner(
         enabled,
         signal,
       ),
+    releaseInventory: (repositoryId, signal) =>
+      ofRepository(repositoryId).releaseInventory(repositoryId, signal),
     followupThreads: (repositoryId, number, mergeSha, signal) =>
       ofRepository(repositoryId).followupThreads(
         repositoryId,
@@ -118,8 +179,25 @@ export function byOwner(
         mergeSha,
         signal,
       ),
+    readEpicChildFacts: (repositoryId, numbers, signal, timeoutMs) =>
+      ofRepository(repositoryId).readEpicChildFacts(
+        repositoryId,
+        numbers,
+        signal,
+        timeoutMs,
+      ),
     readPulls: (repositoryId, targets, signal) =>
       ofRepository(repositoryId).readPulls(repositoryId, targets, signal),
+    readMergeability: (requests, signal, onInvalid) => {
+      const first = requests[0];
+      return first
+        ? ofRepository(first.repositoryId).readMergeability(
+            requests,
+            signal,
+            onInvalid,
+          )
+        : Promise.resolve(unread("outside-scope"));
+    },
     openIssues: (repositoryId, cursor, signal) =>
       ofRepository(repositoryId).openIssues(repositoryId, cursor, signal),
     // Only a configured repository, under its own owner, is read, and with
@@ -170,5 +248,35 @@ export function forgeByOwner(
           })
         : apiOf(ownerId).rest(request);
     },
+  };
+}
+
+/** Resolve an administrator's report through the configured repository's reader. */
+export function releaseInventoryFor(
+  reader: GithubReader | undefined,
+  repositories: readonly GithubRepository[] | undefined,
+  signal: AbortSignal,
+) {
+  if (!reader || !repositories) return undefined;
+  return async (repo: string) => {
+    const repository = repositories.find(
+      ({ owner, name }) =>
+        `${owner}/${name}`.toLowerCase() === repo.toLowerCase(),
+    );
+    if (!repository)
+      throw new RefusedCommand(
+        "not-bound",
+        "the GitHub repository is not configured",
+      );
+    const answer = await reader.releaseInventory(
+      repository.repositoryId,
+      signal,
+    );
+    if (!answer.ok)
+      throw new RefusedCommand(
+        answer.failure.code,
+        "the release inventory could not be read",
+      );
+    return answer.value;
   };
 }

@@ -2,6 +2,7 @@
 // outbound calls in the work partition. Each family is registered in
 // design/hub-storage/families.ts and keeps one counter per entity, so the
 // highest revision is the current entry.
+import { decoded, eventKey, itemFacts } from "./item-facts.ts";
 import { sql } from "drizzle-orm/sql";
 import {
   first,
@@ -17,15 +18,22 @@ import type {
 } from "./source-model.ts";
 
 export type SourceEventFamily =
+  | "base-move"
+  | "mergeability-attempt"
+  | "readiness-attempt"
+  | "publisher-base-move"
   | "connector-hint"
   | "connector-dispute"
   | "trusted-confirmation"
   | "coverage-gap"
   | "pull-readiness"
+  | "repair-place-wait"
+  | "reviewer-health"
   | "pull-settlement"
   | "pull-takeover"
   | "merge-author-policy"
   | "owner-priorities"
+  | "inbox-message"
   | "link"
   | "inventory-scan"
   | "inventory-page"
@@ -74,6 +82,9 @@ export function latestEvent(
   family: SourceEventFamily,
   entity: string,
 ): SourceEvent | undefined {
+  const known = itemFacts(db)?.events.get(eventKey(partition, family, entity));
+  if (known !== undefined)
+    return known ? decoded(known, decodeEvent) : undefined;
   const row = first<StoredEvent>(
     db,
     sql`SELECT revision,occurred_ms,body FROM event_record

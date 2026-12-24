@@ -17,6 +17,7 @@ import {
   type FakeRequest,
 } from "../source-bindings/fake-github.ts";
 import {
+  type FakeFile,
   FakeRepository,
   type Role,
 } from "../source-bindings/fake-repository.ts";
@@ -57,6 +58,13 @@ export class Estate {
   readonly absent = new Set<number>();
   /** The head repository of each pull request of `APP`, `APP` itself unless set: its slug, or null for a deleted fork. */
   readonly heads = new Map<number, string | null>();
+  /** The files at each pull request's head commit, empty unless set. */
+  readonly headFiles = new Map<
+    number,
+    Readonly<Record<string, string | FakeFile>>
+  >();
+  /** An explicit `head.sha` for a pull request, for tests of missing or broken commits. */
+  readonly headShas = new Map<number, string | null>();
   /** The nodes GitHub shows a writer who asks where what it names is, or what answers for the IDs asked about. */
   nodes: unknown[] | ((ids: readonly string[]) => unknown[]) = [];
   /** The open pull requests GitHub lists of every repository. */
@@ -148,9 +156,40 @@ export class Estate {
     if (this.absent.has(number)) return json(404, NOT_FOUND);
     if (isIssue) return json(200, { number });
     const head = this.heads.has(number) ? this.heads.get(number) : "acme/app";
+    if (head === null) return json(200, { head: { sha: null, repo: null } });
     const [login = "", name = ""] = (head ?? "").split("/");
+    const sha = this.headShas.has(number)
+      ? this.headShas.get(number)
+      : this.#headCommit(head ?? "", number);
     return json(200, {
-      head: { repo: head === null ? null : { name, owner: { login } } },
+      head: { sha, repo: { name, owner: { login } } },
+    });
+  }
+
+  /** The head commit of pull request `number` in `slug`, seeded on demand from `headFiles`. */
+  #headCommit(slug: string, number: number): string {
+    const repo = this.repositories.find(
+      (candidate) =>
+        `${candidate.owner.login}/${candidate.name}`.toLowerCase() ===
+        slug.toLowerCase(),
+    );
+    if (repo === undefined) return "a".repeat(40);
+    const files = new Map<string, FakeFile>(
+      Object.entries(this.headFiles.get(number) ?? {}).map(([path, file]) => [
+        path,
+        typeof file === "string" ? { mode: "100644", text: file } : file,
+      ]),
+    );
+    const tree = repo.addTree(files);
+    return repo.addCommit({
+      tree,
+      parents: [],
+      message: `head of pull request ${number}`,
+      signature: {
+        name: "t",
+        email: "t@example.com",
+        date: "2026-01-01T00:00:00Z",
+      },
     });
   }
 

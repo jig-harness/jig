@@ -20,6 +20,7 @@ import {
   row,
 } from "./inbox-fixture.ts";
 import { writesFixture } from "./personal-fixtures.ts";
+import { withStorage } from "./storage.ts";
 
 useDocument();
 
@@ -303,26 +304,6 @@ test("Work offers no Release where only a label holds, nor where a Hub names no 
   expect(older.sent).toEqual([]);
 });
 
-/** Runs `body` with a storage of its own for the request that is kept. */
-async function withStorage(body: () => Promise<void>): Promise<void> {
-  const kept = new Map<string, string>();
-  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: {
-      getItem: (key: string) => kept.get(key) ?? null,
-      setItem: (key: string, value: string) => void kept.set(key, value),
-      removeItem: (key: string) => void kept.delete(key),
-    },
-  });
-  try {
-    await body();
-  } finally {
-    if (original) Object.defineProperty(globalThis, "localStorage", original);
-    else Reflect.deleteProperty(globalThis, "localStorage");
-  }
-}
-
 test("Merge names the card's occurrence in its wish", () =>
   withStorage(async () => {
     const {
@@ -568,6 +549,51 @@ test("an earlier commit's answered request leaves no receipt on the new card", (
     second.view.dispose();
   }));
 
+test("Ask again waits for recovery of an unanswered merge request", () =>
+  withStorage(async () => {
+    const first = await inbox(MERGE, ready, pull, [mergeable()]);
+    const answer = first.holdReply();
+    await first.press("Merge");
+    first.view.detail
+      .querySelector<HTMLButtonElement>("[data-confirm-merge]")
+      ?.click();
+    await until(() => first.sent.length > 0);
+    first.view.dispose();
+    answer(new Error("page closed"));
+
+    const fixture = await writesFixture();
+    const asks: string[] = [];
+    Object.defineProperties(fixture.viewer, {
+      merge: {
+        value: async (id: string, _signal: AbortSignal, again?: boolean) => {
+          if (again) asks.push(id);
+          return { items: [mergeable({ button: "none" })], truncated: false };
+        },
+      },
+      change: {
+        value: async () => ({ requestId: "req-1", state: "recorded" }),
+      },
+    });
+    const actions = new MergeActions(fixture.viewer);
+    actions.update(
+      fixture.set({ authority: { ...hello, capabilities: MERGE } as never }),
+      {
+        workId: pull.workId,
+        repoId: pull.repoId,
+        prNumber: 7,
+        unanswered: "The forge gave no answer. Last asked at 12:00 UTC.",
+      },
+    );
+    expect(labels(actions.root)).toContain("Check request");
+    expect(labels(actions.root)).not.toContain("Ask again");
+    press(actions.root, "Check request");
+    await until(() => labels(actions.root).includes("Ask again"));
+    press(actions.root, "Ask again");
+    await until(() => asks.length > 0);
+    expect(asks).toEqual([pull.workId]);
+    actions.dispose();
+  }));
+
 test("Merge lifts each hold by its name", async () => {
   const fixture = await writesFixture();
   const sent: unknown[] = [];
@@ -658,7 +684,12 @@ const spent = {
   summary: "No attempts remain: #22 · Export report",
 };
 test.each([
-  ["Retry", spent, "work-stopped", "Lift that first"],
+  [
+    "Retry",
+    spent,
+    "work-stopped",
+    "In Work, use Release a hold or stop, or release a related or wider control at its source (or ask whoever runs the hub). If a label holds the issue, remove it in the tracker, or ask the repository administrator to fix an invalid hold-label policy. Only a person can release a stop. Then choose Evaluate again or retry from Inbox.",
+  ],
   ["Retry", spent, "budget-exhausted", "Look at it again in Work"],
   ["Retry", spent, "stale-revision", "changed since"],
   ["Publish", publication, "work-stopped", "Release it in Work"],

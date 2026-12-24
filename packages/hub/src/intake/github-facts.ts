@@ -163,6 +163,12 @@ function landedChange(pull: Json) {
   };
 }
 
+export function mergeableStateOf(pull: Json) {
+  if (pull.mergeable === "UNKNOWN") return "unknown";
+  if (pull.mergeable === "CONFLICTING") return "dirty";
+  return named(MERGEABLE, pull.mergeStateStatus) ?? "unknown";
+}
+
 export function pullFacts(
   pages: PullPages,
   context: GithubContext,
@@ -180,7 +186,7 @@ export function pullFacts(
     observedAtMs: context.observedAtMs,
     headSha: commitSha(pull.headRefOid),
     baseSha: commitSha(pull.baseRefOid),
-    mergeableState: named(MERGEABLE, pull.mergeStateStatus) ?? "unknown",
+    mergeableState: mergeableStateOf(pull),
     unresolvedThreadCount: unresolvedThreads(threads),
     ...stated("pullLabels", wholeList(labels)),
     ...stated("requestedReviewers", wholeList(reviewers)),
@@ -188,6 +194,16 @@ export function pullFacts(
     ...stated("title", text(pull.title, 256)),
     ...stated("url", text(pull.url, 512)),
     ...stated("author", text(object(pull.author)?.login, 128)),
+    ...stated(
+      "assignees",
+      wholeList(
+        members(
+          pull.assignees,
+          (person) => text(person.login, 128),
+          MAX_MEMBERS,
+        ),
+      ),
+    ),
     ...(typeof pull.isDraft === "boolean" ? { isDraft: pull.isDraft } : {}),
     ...stated(
       "commentCount",
@@ -263,28 +279,33 @@ function soleAssignee(issue: Json): {
   return { assignee: assignees.values[0] ?? null, complete: true };
 }
 
-/** The parent inside the same repository. One elsewhere needs a namespace the
- * contract has no place for. */
-function parentOf(issue: Json, context: GithubContext) {
+/** Issue numbers are local to the repository that issued them. */
+export function githubIssueParent(
+  issue: Json,
+  { forgeId, repositoryId }: Pick<GithubContext, "forgeId" | "repositoryId">,
+) {
   if (issue.parent === null) return { parentIssueId: null, complete: true };
   const parent = issueIdentity(object(issue.parent) ?? {});
-  return parent?.namespace === context.repositoryId
-    ? { parentIssueId: parent.itemId, complete: true }
-    : { complete: false };
+  if (!parent) return { complete: false };
+  if (parent.namespace === repositoryId)
+    return { parentIssueId: parent.itemId, complete: true };
+  return {
+    parentIssueRef: {
+      trackerInstanceId: forgeId,
+      namespace: parent.namespace,
+      issueId: parent.itemId,
+      issueKey: parent.itemId,
+    },
+    complete: true,
+  };
 }
 
 /** The labels of an issue, if the answer holds them all. */
 export const issueLabels = (issue: Json) =>
   wholeList(members(issue.labels, labelName, MAX_MEMBERS));
 
-export function issueFacts(
-  issue: Json,
-  context: GithubContext,
-  priority?: number | null,
-): Found | undefined {
-  const { forgeId, repositoryId, observedAtMs } = context;
-  const labels = members(issue.labels, labelName, MAX_MEMBERS);
-  const blockers = members(
+export function githubIssueBlockers(issue: Json, forgeId: string) {
+  return members(
     issue.blockedBy,
     (blocker) => {
       const blocking = issueIdentity(blocker);
@@ -299,8 +320,18 @@ export function issueFacts(
     },
     MAX_MEMBERS,
   );
+}
+
+export function issueFacts(
+  issue: Json,
+  context: GithubContext,
+  priority?: number | null,
+): Found | undefined {
+  const { forgeId, repositoryId, observedAtMs } = context;
+  const labels = members(issue.labels, labelName, MAX_MEMBERS);
+  const blockers = githubIssueBlockers(issue, forgeId);
   const { complete: assigned, ...assignee } = soleAssignee(issue);
-  const { complete: placed, ...parent } = parentOf(issue, context);
+  const { complete: placed, ...parent } = githubIssueParent(issue, context);
   const number = itemNumber(issue.number);
   const sourceUpdatedAtMs = instantMs(issue.updatedAt);
   const closedAtMs = issue.closedAt === null ? null : instantMs(issue.closedAt);
@@ -315,6 +346,16 @@ export function issueFacts(
     ...stated("issueLabels", wholeList(labels)),
     ...stated("blockedBy", wholeList(blockers)),
     ...assignee,
+    ...stated(
+      "assignees",
+      wholeList(
+        members(
+          issue.assignees,
+          (person) => text(person.login, 128),
+          MAX_MEMBERS,
+        ),
+      ),
+    ),
     ...parent,
     ...stated("title", text(issue.title, 256)),
     ...stated("url", text(issue.url, 512)),
@@ -411,6 +452,18 @@ export function commitStatus(status: Json) {
     url: status.targetUrl,
     changedAt: status.createdAt,
   };
+}
+
+/** Every check of a commit, or undefined when one answer does not hold them
+ * all. GitHub answers null for a commit that has none. */
+export function checksOf(commit: Json): readonly unknown[] | undefined {
+  if (commit.statusCheckRollup === null) return [];
+  const contexts = members(
+    object(commit.statusCheckRollup)?.contexts,
+    (check) => check,
+    100,
+  );
+  return contexts.complete ? contexts.values : undefined;
 }
 
 /**

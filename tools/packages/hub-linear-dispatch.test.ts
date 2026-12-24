@@ -361,6 +361,62 @@ test.each([true, false])(
   },
 );
 
+test.each([
+  { type: "started", facts: {} },
+  { type: "backlog", facts: { assignee: { id: "person-2" } } },
+])(
+  "a returned Linear dispatch waits while claimed ($type)",
+  async ({ type, facts }) => {
+    const { env, workId, seed } = await openLinearDispatch(false);
+    await using _env = env;
+    const expectedEvidenceRevision = await seed("backlog");
+    expect(
+      (await env.dispatchRequest({ workId, expectedEvidenceRevision })).status,
+    ).toBe(200);
+    const served = await env.feed.poll(null);
+    const claimed = await claim(env, served);
+    expect(claimed).toMatchObject({ ok: true });
+    const host = env.host.state.read();
+    if (!claimed.ok || !host)
+      throw new Error("expected an enrolled host and lease");
+    expect(
+      await env.storage.releaseLease({
+        id: "linear-shutdown",
+        idempotencyKey: "linear-shutdown",
+        hostId: host.hostId,
+        authorityGeneration: 1,
+        workId,
+        attempt: claimed.value.attempt,
+        leaseId: claimed.value.leaseId,
+        reason: "host-shutdown",
+        nowMs: env.scratch.clock.now(),
+      }),
+    ).toMatchObject({ ok: true });
+    await seed(type, facts);
+    const pickups = createPickups({
+      storage: env.storage,
+      clock: { wallMs: env.scratch.clock.now, sleep: async () => "elapsed" },
+      source: env.source,
+      inTurn: env.inTurn,
+      label: PICKUP_LABEL,
+      random: randomBytes,
+    });
+    await pickups.evaluate(AbortSignal.timeout(5_000));
+    expect((await env.feed.poll(served.cursor)).events).toEqual([]);
+
+    await seed("unstarted");
+    await pickups.evaluate(AbortSignal.timeout(5_000));
+    const returned = await env.feed.poll(served.cursor);
+    expect(returned.events).toMatchObject([
+      { kind: "work.offered", payload: { workId } },
+    ]);
+    expect(await claim(env, returned, "returned-lease")).toMatchObject({
+      ok: true,
+      value: { attempt: 2 },
+    });
+  },
+);
+
 test("a Linear issue gets one attempt from two people, the Hub's own pickup and a restart", async () => {
   const { env, workId, seed } = await openLinearDispatch();
   await using _env = env;
@@ -462,6 +518,46 @@ test("a Linear dispatch reaches no other repository by a forged team, issue or k
     capabilities: ["work.read", "work.operate"],
   });
   expect((await env.dispatchRequest(press)).status).toBeGreaterThanOrEqual(400);
+});
+
+test("a repeated dispatch gives its receipt back after a label names another repository", async () => {
+  const { env, workId, seed } = await openLinearDispatch();
+  await using _env = env;
+  const { linear } = env.source;
+  const byLabel = {
+    sample: REPOSITORY.repositoryId,
+    other: OTHER_REPO.repositoryId,
+  };
+  Object.assign(env.source, {
+    linear: {
+      ...linear,
+      teams: [
+        {
+          teamId: TEAM,
+          repository: REPOSITORY,
+          labelled: {
+            mapping: { byLabel },
+            repositories: [REPOSITORY, OTHER_REPO],
+          },
+        },
+      ],
+    },
+  });
+  const labelled = (name: string) => ({ labels: list([{ name }]) });
+  const press = {
+    workId,
+    expectedEvidenceRevision: await seed("backlog", labelled("sample")),
+    idempotencyKey: "press",
+  };
+  expect((await env.dispatchRequest(press)).status).toBe(200);
+  // This viewer may not see the other repository.
+  await seed("backlog", labelled("other"));
+  expect((await env.dispatchRequest(press)).status).toBe(200);
+  expect(
+    await codeOf(
+      await env.dispatchRequest({ ...press, idempotencyKey: "second" }),
+    ),
+  ).toBe("not-found");
 });
 
 test("an explicit Linear dispatch can be rebuilt after a decline and an issue change", async () => {

@@ -11,7 +11,12 @@ import {
   antigravityUsage,
   isAntigravityOrchestrator,
 } from "./antigravity.ts";
+import {
+  type ClaudeAccountRefusal,
+  claudeAccountRefusal,
+} from "./claude-refusal.ts";
 import { MODEL_PORT } from "./model-gateway.ts";
+import { codexExecEffort } from "../../../plugin/shared/agent-harness/codex-effort.ts";
 import {
   OPENCODE_CONFIG_DIR,
   OPENCODE_MODEL_RE,
@@ -39,8 +44,11 @@ interface OrderLaunch {
   readonly outputDir: string;
   readonly pluginRoot: string;
   readonly prompt?: string | undefined;
+  readonly guidance?: string | undefined;
   readonly settingsFile?: string | undefined;
   readonly timeoutSeconds?: number | undefined;
+  /** The managed client's version, for a tool whose command line depends on it; none keeps the spelling every supported version takes. */
+  readonly clientVersion?: string | undefined;
 }
 
 /** A skill's launch, with the person at the terminal or without. */
@@ -78,6 +86,8 @@ interface Tool {
   readonly managed: Managed;
   /** Whether the prompt is passed on standard input (default true) or as a CLI flag. */
   readonly promptOnStdin?: boolean | undefined;
+  /** How the tool takes extra system guidance, or false when it cannot. */
+  readonly guidance: "append-system-prompt" | "developer-instructions" | false;
   readonly order: (launch: OrderLaunch) => readonly string[];
   /** A person's own run of a skill from the plugin at `pluginRoot`; absent when the tool cannot be held to that plugin. */
   readonly skill?: (launch: SkillLaunch) => readonly string[];
@@ -86,8 +96,11 @@ interface Tool {
     dirs: readonly string[],
     env: Readonly<Record<string, string | undefined>>,
   ) => readonly string[];
-  /** The status the model's service refused the run with, where the tool's output says one. */
-  readonly refusedWith?: (stdout: string) => number | undefined;
+  /** What the model's account did to a run that left no result, where the tool's output says it. */
+  readonly refusedWith?: (
+    stdout: string,
+    nowMs: number,
+  ) => ClaudeAccountRefusal | undefined;
   /** The tokens used, read from the tool's output; undefined when it says none. */
   readonly usage: (
     stdout: string,
@@ -195,6 +208,7 @@ const TABLE = {
         NODE_EXTRA_CA_CERTS: GATEWAY_CERTIFICATE,
       },
     },
+    guidance: "append-system-prompt",
     // No settings file and no MCP server of the host or the checkout applies:
     // either could bring a hook or a connector that writes.
     order: (launch) => [
@@ -215,6 +229,9 @@ const TABLE = {
       "",
       "--permission-mode",
       "dontAsk",
+      ...(launch.guidance === undefined
+        ? []
+        : ["--append-system-prompt", launch.guidance]),
       "--allowed-tools",
       "Bash,Edit,Glob,Grep,NotebookEdit,Read,Skill,Task,TodoWrite,Write",
       "--plugin-dir",
@@ -235,12 +252,7 @@ const TABLE = {
         join(dir, ".claude", "settings.local.json"),
       ]),
     ],
-    refusedWith: (stdout) =>
-      lastLine(stdout, (line) =>
-        line.type === "result"
-          ? held(tokens(line.api_error_status, "status"))
-          : undefined,
-      ),
+    refusedWith: claudeAccountRefusal,
     usage: (stdout, model) =>
       lastLine(stdout, (line) => {
         if (line.type !== "result") return undefined;
@@ -270,6 +282,7 @@ const TABLE = {
       helpers: ["codex-code-mode-host", "codex-exec-server"],
       settings: {},
     },
+    guidance: "developer-instructions",
     // No `skill`: Codex takes no plugin folder for one run, so it could
     // follow another installed copy of the skill, or none.
     // No configuration and no rule of the host applies. Codex reads a
@@ -295,6 +308,9 @@ const TABLE = {
       ...["-c", "skills.include_instructions=false"],
       ...["-c", 'web_search="disabled"'],
       ...["-c", 'model_provider="jig"', "-c", CODEX_PROVIDER],
+      ...(launch.guidance === undefined
+        ? []
+        : ["-c", `developer_instructions=${JSON.stringify(launch.guidance)}`]),
       "--cd",
       launch.workspace,
       "--add-dir",
@@ -303,10 +319,10 @@ const TABLE = {
       launch.model,
       ...(launch.effort === undefined
         ? []
-        : [
-            "-c",
-            `model_reasoning_effort="${launch.effort === "max" ? "xhigh" : launch.effort}"`,
-          ]),
+        : codexExecEffort(
+            launch.effort === "max" ? "xhigh" : launch.effort,
+            launch.clientVersion,
+          )),
       "-",
     ],
     usage: (stdout, model) =>
@@ -332,6 +348,7 @@ const TABLE = {
       settings: { AGY_CA_CERT: GATEWAY_CERTIFICATE },
     },
     promptOnStdin: false,
+    guidance: false,
     // Its own terminal sandbox needs a namespace inside the isolation, which
     // allows none, so the isolation is the boundary, as for Codex.
     order: (launch) => [
@@ -359,6 +376,7 @@ const TABLE = {
     usage: antigravityUsage,
   },
   opencode: {
+    guidance: false,
     provider: "opencode",
     models: OPENCODE_MODEL_RE,
     // Nothing: the harness reads the key file outside and adds the key in
@@ -396,6 +414,21 @@ export type ToolId = keyof typeof TABLE;
 
 export const TOOLS: Readonly<Record<ToolId, Tool>> = TABLE;
 export const TOOL_IDS = Object.keys(TABLE) as readonly ToolId[];
+
+/** A tool's arguments for an order. A tool that takes guidance gets the text
+ * the dispatcher handed the harness in `JIG_BRIEF_GUIDANCE`, unless blank. */
+export function orderArgs(
+  id: ToolId,
+  launch: Omit<OrderLaunch, "guidance">,
+  env: Readonly<Record<string, string | undefined>>,
+): readonly string[] {
+  const spec = TOOLS[id];
+  const guidance = spec.guidance ? env.JIG_BRIEF_GUIDANCE : undefined;
+  return spec.order({
+    ...launch,
+    ...(guidance === undefined || guidance.trim() === "" ? {} : { guidance }),
+  });
+}
 
 /** What a tool that runs isolated is given there, or undefined for a tool that does not. */
 export function isolatedTool(id: ToolId) {

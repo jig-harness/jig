@@ -5,7 +5,9 @@ import type {
   WorkListSortSpec,
 } from "@jig/protocol/contract";
 import { button, choice, h, nameMenu, setChoices, words } from "./dom.ts";
+import { workFilterLayout, type WorkScopeMenu } from "./filter-menu.ts";
 import { icon } from "./icons.ts";
+import { workSearch } from "./work-search.ts";
 import {
   blockerKinds,
   defaultSort,
@@ -203,6 +205,7 @@ function dateValue(control: HTMLInputElement): number | undefined {
 export function makeFacets(
   apply: (query: ListQuery) => void,
   section: "work" | "merge" = "work",
+  ownership?: WorkScopeMenu,
 ) {
   const merging = section === "merge";
   const start = merging ? mergeQuery : initialQuery;
@@ -254,6 +257,7 @@ export function makeFacets(
     sort,
     merging ? "Suggested order" : namedOrders[0][0],
   );
+  if (!merging) order.control.title = "Sorting does not affect scheduling.";
   const limit = input("number");
   limit.min = "1";
   limit.max = "200";
@@ -273,6 +277,16 @@ export function makeFacets(
   toggle.append(h("span", "", "Filters"), count);
   toggle.setAttribute("aria-expanded", "false");
   toggle.setAttribute("aria-controls", "relay-filters");
+  const sortOptions = h(
+    "fieldset",
+    "facet-group",
+    h("legend", "", "Sort and page size"),
+    !merging && h("p", "", "Sorting does not affect scheduling."),
+    ...sort.map(({ property, direction }) =>
+      h("div", "sort-term", property, direction),
+    ),
+    field("Rows per page", limit),
+  );
   const group = h(
     "div",
     "facets",
@@ -316,15 +330,7 @@ export function makeFacets(
         field("Updated before (UTC)", before),
         field("Closed after (UTC)", closed),
       ),
-      h(
-        "fieldset",
-        "facet-group",
-        h("legend", "", "Sort and page size"),
-        ...sort.map(({ property, direction }) =>
-          h("div", "sort-term", property, direction),
-        ),
-        field("Rows per page", limit),
-      ),
+      sortOptions,
     ),
     h("div", "facet-actions", submit, reset),
   );
@@ -337,12 +343,11 @@ export function makeFacets(
   toggle.addEventListener("click", () => open(group.hidden !== false));
   // A browser cannot point at a wrong value in a panel that is closed.
   group.addEventListener("invalid", () => open(true), true);
-  const form = h(
-    "form",
-    "query-form",
-    h(
-      "div",
-      "query-bar",
+  const compact = ownership && workSearch(query);
+  const bar = h(
+    "div",
+    ownership ? "query-bar work-query-bar" : "query-bar",
+    compact?.root ??
       h(
         "label",
         "query-find",
@@ -350,13 +355,41 @@ export function makeFacets(
         h("span", "sr-only", "Find work"),
         query,
       ),
-      repository,
-      order.control,
-      toggle,
-    ),
+    repository,
+    order.control,
+    toggle,
+  );
+  const form = h(
+    "form",
+    ownership ? "query-form work-query-form" : "query-form",
+    bar,
+    ownership?.note,
     group,
     error,
   );
+  let active = 0;
+  let orderInPanel = false;
+  const showCount = () => {
+    // An order other than the first one counts once it is under Filters.
+    const hiddenOrder = orderInPanel && order.control.value !== "0" ? 1 : 0;
+    const total = active + hiddenOrder;
+    count.textContent = total > 0 ? String(total) : "";
+  };
+  const layout =
+    ownership &&
+    workFilterLayout(
+      ownership,
+      bar,
+      repository,
+      order.control,
+      toggle,
+      sortOptions,
+      () => open(true),
+      (inPanel) => {
+        orderInPanel = inPanel;
+        showCount();
+      },
+    );
   let live = false;
   let owed = false;
   let typing: ReturnType<typeof setTimeout> | undefined;
@@ -448,8 +481,9 @@ export function makeFacets(
       readLabelsAndDates(filter);
       const terms = readTerms(sort);
       order.follow(terms);
-      const active = Object.keys(filter).length - open;
-      count.textContent = active > 0 ? String(active) : "";
+      layout?.sync();
+      active = Object.keys(filter).length - open;
+      showCount();
       fail("");
       apply({ filter, sort: terms, limit: limit.valueAsNumber });
     } catch (issue) {
@@ -460,9 +494,14 @@ export function makeFacets(
   const clear = () => {
     clearTimeout(typing);
     owed = false;
+    const scope = ownership?.control.value;
     form.reset();
+    compact?.sync();
+    if (ownership && scope !== undefined) ownership.control.value = scope;
     order.follow(start.sort);
-    count.textContent = "";
+    layout?.sync();
+    active = 0;
+    showCount();
     fail("");
     apply(start);
   };
@@ -480,10 +519,12 @@ export function makeFacets(
   return {
     form,
     clear,
+    dispose: () => layout?.dispose(),
     /** Without priorities the first order is only the Hub's own. */
     nameOrder(ranked: boolean): void {
       const [first] = order.control.options;
       if (first) first.text = ranked ? namedOrders[0][0] : "Default order";
+      layout?.sync();
     },
     update(
       visible: readonly HostCapacityEntry[],
@@ -497,6 +538,7 @@ export function makeFacets(
           if (form.isConnected) ask();
         });
       offerRepositories(repositories);
+      layout?.sync();
       submit.disabled = !live;
       reset.disabled = !live;
       hostField.hidden = visible.length === 0;

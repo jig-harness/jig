@@ -245,7 +245,7 @@ export interface EntryRow {
   bytes: Uint8Array | null;
 }
 
-function verifyEntry(
+export function verifyEntry(
   request: ReadRecoveryTail,
   previous: RecoveryCheckpoint,
   head: RecoveryCheckpoint,

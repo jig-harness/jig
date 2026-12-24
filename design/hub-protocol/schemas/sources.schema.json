@@ -5,12 +5,11 @@
   "$defs": {
     "deliveryHistory": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["coverage", "events"],
       "properties": {
         "coverage": {
-          "type": "string",
-          "enum": ["complete", "partial", "unknown"]
+          "enum": ["complete", "partial", "unknown"],
+          "type": "string"
         },
         "events": {
           "type": "array",
@@ -27,11 +26,11 @@
           "minItems": 1,
           "maxItems": 64
         }
-      }
+      },
+      "additionalProperties": false
     },
     "workflowTransition": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["eventId", "revision", "occurredAtMs", "eventKind", "state"],
       "properties": {
         "eventId": {
@@ -44,6 +43,7 @@
           "$ref": "common.schema.json#/$defs/epochMs"
         },
         "eventKind": {
+          "type": "string",
           "const": "workflow"
         },
         "state": {
@@ -51,11 +51,11 @@
           "minLength": 1,
           "maxLength": 64
         }
-      }
+      },
+      "additionalProperties": false
     },
     "scopeRevision": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "eventId",
         "revision",
@@ -75,6 +75,7 @@
           "$ref": "common.schema.json#/$defs/epochMs"
         },
         "eventKind": {
+          "type": "string",
           "const": "scope"
         },
         "criteriaDigest": {
@@ -84,7 +85,6 @@
           "type": "array",
           "items": {
             "type": "object",
-            "additionalProperties": false,
             "required": ["forgeId", "repo", "prNumber"],
             "properties": {
               "forgeId": {
@@ -98,7 +98,8 @@
                 "minimum": 1,
                 "maximum": 99999999
               }
-            }
+            },
+            "additionalProperties": false
           },
           "minItems": 0,
           "maxItems": 64,
@@ -114,11 +115,11 @@
           "minLength": 1,
           "maxLength": 512
         }
-      }
+      },
+      "additionalProperties": false
     },
     "landedChange": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "eventId",
         "revision",
@@ -142,11 +143,11 @@
         "afterSha": {
           "$ref": "common.schema.json#/$defs/gitSha40"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "trackerObservation": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "sourceInstanceId",
         "itemId",
@@ -197,18 +198,30 @@
         "parentIssueId": {
           "$ref": "common.schema.json#/$defs/nullableSubjectId"
         },
+        "parentIssueRef": {
+          "$ref": "common.schema.json#/$defs/issueDependencyRef"
+        },
         "blockedBy": {
           "type": "array",
-          "maxItems": 64,
           "items": {
             "$ref": "common.schema.json#/$defs/issueDependencyRef"
-          }
+          },
+          "maxItems": 64
         },
         "closedAtMs": {
           "$ref": "common.schema.json#/$defs/nullableEpochMs"
         },
         "assignee": {
           "$ref": "common.schema.json#/$defs/nullableString"
+        },
+        "assignees": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "maxItems": 64
         },
         "assigneeId": {
           "$ref": "common.schema.json#/$defs/nullableString"
@@ -227,12 +240,12 @@
         },
         "issueLabels": {
           "type": "array",
-          "maxItems": 64,
           "items": {
             "type": "string",
             "minLength": 1,
             "maxLength": 64
-          }
+          },
+          "maxItems": 64
         },
         "deliveryHistory": {
           "$ref": "#/$defs/deliveryHistory"
@@ -240,17 +253,19 @@
         "actorAttribution": {
           "$ref": "common.schema.json#/$defs/actorAttribution"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "trackerObservedRequest": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "tracker.observed"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -258,7 +273,6 @@
         },
         "payload": {
           "type": "object",
-          "additionalProperties": false,
           "required": ["idempotencyKey", "observations"],
           "properties": {
             "idempotencyKey": {
@@ -266,19 +280,20 @@
             },
             "observations": {
               "type": "array",
-              "minItems": 1,
-              "maxItems": 100,
               "items": {
                 "$ref": "#/$defs/trackerObservation"
-              }
+              },
+              "minItems": 1,
+              "maxItems": 100
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "forgeObservation": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "sourceInstanceId",
         "repo",
@@ -315,12 +330,12 @@
           "$ref": "common.schema.json#/$defs/gitSha40"
         },
         "mergeableState": {
-          "type": "string",
-          "enum": ["clean", "dirty", "blocked", "behind", "unknown"]
+          "enum": ["clean", "dirty", "blocked", "behind", "unknown"],
+          "type": "string"
         },
         "state": {
-          "type": "string",
-          "enum": ["open", "merged", "closed"]
+          "enum": ["open", "merged", "closed"],
+          "type": "string"
         },
         "unresolvedThreadCount": {
           "type": "integer",
@@ -342,14 +357,23 @@
           "minLength": 1,
           "maxLength": 128
         },
-        "requestedReviewers": {
+        "assignees": {
           "type": "array",
-          "maxItems": 64,
           "items": {
             "type": "string",
             "minLength": 1,
             "maxLength": 128
-          }
+          },
+          "maxItems": 64
+        },
+        "requestedReviewers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "maxItems": 64
         },
         "isDraft": {
           "type": "boolean"
@@ -376,12 +400,12 @@
         },
         "pullLabels": {
           "type": "array",
-          "maxItems": 64,
           "items": {
             "type": "string",
             "minLength": 1,
             "maxLength": 64
-          }
+          },
+          "maxItems": 64
         },
         "requiredChecksPassed": {
           "type": "boolean"
@@ -395,17 +419,19 @@
         "actorAttribution": {
           "$ref": "common.schema.json#/$defs/actorAttribution"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "forgeObservedRequest": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "forge.observed"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -413,7 +439,6 @@
         },
         "payload": {
           "type": "object",
-          "additionalProperties": false,
           "required": ["idempotencyKey", "observations"],
           "properties": {
             "idempotencyKey": {
@@ -421,19 +446,20 @@
             },
             "observations": {
               "type": "array",
-              "minItems": 1,
-              "maxItems": 50,
               "items": {
                 "$ref": "#/$defs/forgeObservation"
-              }
+              },
+              "minItems": 1,
+              "maxItems": 50
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "ciObservation": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "sourceInstanceId",
         "repo",
@@ -477,25 +503,27 @@
           "$ref": "common.schema.json#/$defs/epochMs"
         },
         "status": {
-          "type": "string",
-          "enum": ["queued", "running", "passed", "failed", "cancelled"]
+          "enum": ["queued", "running", "passed", "failed", "cancelled"],
+          "type": "string"
         },
         "conclusionUrl": {
           "type": "string",
           "minLength": 8,
           "maxLength": 512
         }
-      }
+      },
+      "additionalProperties": false
     },
     "ciObservedRequest": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "ci.observed"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -503,7 +531,6 @@
         },
         "payload": {
           "type": "object",
-          "additionalProperties": false,
           "required": ["idempotencyKey", "observations"],
           "properties": {
             "idempotencyKey": {
@@ -511,25 +538,28 @@
             },
             "observations": {
               "type": "array",
-              "minItems": 1,
-              "maxItems": 100,
               "items": {
                 "$ref": "#/$defs/ciObservation"
-              }
+              },
+              "minItems": 1,
+              "maxItems": 100
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "intakeInventoryStartRequest": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "intake.inventory.start"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -537,7 +567,6 @@
         },
         "payload": {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "idempotencyKey",
             "sourceInstanceId",
@@ -555,22 +584,25 @@
               "$ref": "common.schema.json#/$defs/subjectId"
             },
             "factFamily": {
-              "type": "string",
-              "enum": ["tracker", "forge", "ci"]
+              "enum": ["tracker", "forge", "ci"],
+              "type": "string"
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "intakeInventoryBoundaryReply": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "replyTo", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "intake.inventory.boundary"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -584,7 +616,6 @@
         },
         "payload": {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "scanBoundaryId",
             "sourceInstanceId",
@@ -622,19 +653,22 @@
               "minimum": 1,
               "maximum": 500
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "intakeInventorySubmitRequest": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "intake.inventory.submit"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -644,7 +678,6 @@
           "oneOf": [
             {
               "type": "object",
-              "additionalProperties": false,
               "required": [
                 "idempotencyKey",
                 "scanBoundaryId",
@@ -675,24 +708,23 @@
                   "type": "boolean"
                 },
                 "consistencyMode": {
+                  "type": "string",
                   "const": "individually-confirmed"
                 },
                 "presentIds": {
                   "type": "array",
-                  "maxItems": 500,
                   "items": {
                     "$ref": "common.schema.json#/$defs/subjectId"
-                  }
+                  },
+                  "maxItems": 500
                 },
                 "snapshotToken": {
                   "$ref": "common.schema.json#/$defs/idToken"
                 },
                 "candidateDeletions": {
                   "type": "array",
-                  "maxItems": 100,
                   "items": {
                     "type": "object",
-                    "additionalProperties": false,
                     "required": [
                       "subjectId",
                       "lastKnownSourceRevision",
@@ -712,14 +744,16 @@
                       "scanBoundaryId": {
                         "$ref": "common.schema.json#/$defs/hex128"
                       }
-                    }
-                  }
+                    },
+                    "additionalProperties": false
+                  },
+                  "maxItems": 100
                 }
-              }
+              },
+              "additionalProperties": false
             },
             {
               "type": "object",
-              "additionalProperties": false,
               "required": [
                 "idempotencyKey",
                 "scanBoundaryId",
@@ -750,21 +784,21 @@
                   "type": "boolean"
                 },
                 "consistencyMode": {
+                  "type": "string",
                   "const": "consistent-snapshot"
                 },
                 "presentIds": {
                   "type": "array",
-                  "maxItems": 500,
                   "items": {
                     "$ref": "common.schema.json#/$defs/subjectId"
-                  }
+                  },
+                  "maxItems": 500
                 },
                 "snapshotToken": {
                   "$ref": "common.schema.json#/$defs/idToken"
                 },
                 "providerSnapshotAttestation": {
                   "type": "object",
-                  "additionalProperties": false,
                   "required": [
                     "providerId",
                     "sourceInstanceId",
@@ -800,6 +834,7 @@
                       "$ref": "common.schema.json#/$defs/posSeq"
                     },
                     "completenessScope": {
+                      "type": "string",
                       "const": "full-scope-complete"
                     },
                     "generatedAtMs": {
@@ -808,23 +843,27 @@
                     "providerSignature": {
                       "$ref": "common.schema.json#/$defs/base64UrlToken"
                     }
-                  }
+                  },
+                  "additionalProperties": false
                 }
-              }
+              },
+              "additionalProperties": false
             }
           ]
         }
-      }
+      },
+      "additionalProperties": false
     },
     "intakeAcceptedReply": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "replyTo", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "intake.accepted"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -838,7 +877,6 @@
         },
         "payload": {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "acceptedCount",
             "ignoredStaleCount",
@@ -858,10 +896,8 @@
             },
             "assignedEvidenceRevisions": {
               "type": "array",
-              "maxItems": 500,
               "items": {
                 "type": "object",
-                "additionalProperties": false,
                 "required": ["subjectId", "evidenceRevision"],
                 "properties": {
                   "subjectId": {
@@ -870,15 +906,19 @@
                   "evidenceRevision": {
                     "$ref": "common.schema.json#/$defs/posSeq"
                   }
-                }
-              }
+                },
+                "additionalProperties": false
+              },
+              "maxItems": 500
             },
             "recordedAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     }
   }
 }

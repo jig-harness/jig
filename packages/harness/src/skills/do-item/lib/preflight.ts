@@ -31,11 +31,7 @@ import {
   type PolicySnapshot,
   runRepoCommand,
 } from "../../../../../../plugin/shared/repo-command.ts";
-import {
-  asCommand,
-  FIELD,
-  preflightCommandOf,
-} from "../../../shared/pickup/preflight-command.ts";
+import { asCommand, FIELD } from "../../../shared/pickup/preflight-command.ts";
 import type { ClaimResult } from "../../../shared/pickup/claim.ts";
 
 import {
@@ -67,15 +63,11 @@ export interface PreflightOverridden {
  * The command the claim runs: the setting `policy` holds, the claim's one
  * snapshot of the branch the item's work merges into (`policySnapshot`; the
  * default branch when no base is known), which its claim settings come from
- * as well. When a known base cannot be read, the claim is refused. When
- * only the default branch was asked and cannot be read, a working tree that
- * sets the command refuses the claim (the command it names is not the
- * reviewed one, and running none would skip the repository's rules); one
- * that sets none claims with no check, as before the setting existed.
+ * as well. A snapshot that cannot be read refuses the claim: running no
+ * command would skip the repository's rules unseen.
  */
 export function claimPreflightCommand(
   policy: Outcome<PolicySnapshot, PolicyFailure>,
-  workingTree: Record<string, unknown> | null,
 ): Outcome<string | null, "unreadable"> {
   const read = policyFields(policy, "do_item", ["preflight_command"]);
   if (read.ok)
@@ -86,12 +78,6 @@ export function claimPreflightCommand(
         `, as ${read.value.ref} sets it`,
       ),
     };
-  // A known base that cannot be read refuses whatever the working tree says.
-  if (
-    read.failure.code === "unreadable" &&
-    preflightCommandOf(workingTree) === null
-  )
-    return { ok: true, value: null };
   return {
     ok: false,
     failure: {

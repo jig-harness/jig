@@ -1,3 +1,4 @@
+import { ACTIVE_WORK_HEADER } from "@jig/protocol/contract";
 import { randomUUID } from "node:crypto";
 import {
   isEffectAdmittedReply,
@@ -10,10 +11,17 @@ import {
   type RequestFailure,
   requestFailure,
   RequestRefusal,
+  checkOf,
 } from "./refusal.ts";
 import type { ListenerRoute } from "./routes.ts";
 import type { createHubReplySigner } from "./signatures.ts";
-import type { HubListener, HubOptions, HubReply, HubRequest } from "./types.ts";
+import type {
+  HubListener,
+  HubOptions,
+  HubReply,
+  HubRequest,
+  WebhookSource,
+} from "./types.ts";
 import { object } from "./wire.ts";
 
 type ReplySigner = ReturnType<typeof createHubReplySigner>;
@@ -37,6 +45,11 @@ export interface ReplyCorrelation {
   traceId?: string;
   method?: string;
   deadlineAtMs?: number;
+  /** Who a webhook request says it comes from, for its refusal report. */
+  webhook?: {
+    readonly source: WebhookSource | "unknown";
+    readonly event: string;
+  };
 }
 
 export interface ReplyFrame {
@@ -64,9 +77,37 @@ export function viewerRowFields(
     workTiming,
     workRunFacts,
     workAttemptContact,
-  }: Pick<HubRequest, "workTiming" | "workRunFacts" | "workAttemptContact">,
+    reviewOpenComments,
+    workIdentity,
+    workParentRef,
+    pausedLane,
+    followupWrites,
+    workChangeAreas,
+  }: Pick<
+    HubRequest,
+    | "workTiming"
+    | "workRunFacts"
+    | "workAttemptContact"
+    | "reviewOpenComments"
+    | "workIdentity"
+    | "workParentRef"
+    | "pausedLane"
+    | "followupWrites"
+    | "workChangeAreas"
+  >,
 ): HubReply {
-  if (workTiming && workRunFacts && workAttemptContact) return reply;
+  if (
+    workTiming &&
+    workRunFacts &&
+    workAttemptContact &&
+    reviewOpenComments &&
+    workIdentity &&
+    workParentRef &&
+    pausedLane &&
+    followupWrites &&
+    workChangeAreas
+  )
+    return reply;
   const message = object(reply.message);
   const field =
     typeof message?.kind === "string" && viewerRows.get(message.kind);
@@ -76,6 +117,14 @@ export function viewerRowFields(
     const row = object(value);
     if (!row) return value;
     const fields = { ...row };
+    if (!pausedLane) delete fields.pausedLane;
+    if (!followupWrites) delete fields.followupWrites;
+    if (!workChangeAreas) delete fields.changeAreas;
+    if (!workParentRef) delete fields.parentIssueRef;
+    if (!workIdentity) {
+      delete fields.assigneeId;
+      delete fields.assignees;
+    }
     if (!workTiming) {
       delete fields.agentStartedAtMs;
       delete fields.agentEndedAtMs;
@@ -88,6 +137,11 @@ export function viewerRowFields(
     if (!workAttemptContact) {
       delete fields.agentAccount;
       delete fields.lastContactAtMs;
+    }
+    const rounds = !reviewOpenComments && object(fields.reviewRounds);
+    if (rounds && "openComments" in rounds) {
+      const { openComments: _openComments, ...known } = rounds;
+      fields.reviewRounds = known;
     }
     return fields;
   };
@@ -104,12 +158,26 @@ const hostCapacityRows = new Map([
   ["viewer.batch", "healthDelta"],
 ]);
 
-/** Older viewers use a closed schema for hosts in pages and Health. */
-export function withoutHostCapacityReason(reply: HubReply): HubReply {
+function healthEnvelope(reply: HubReply) {
   const message = object(reply.message);
   const payload = object(message?.payload);
-  if (!message || !payload || typeof message.kind !== "string") return reply;
-  const section = hostCapacityRows.get(message.kind);
+  if (!message || !payload || typeof message.kind !== "string")
+    return undefined;
+  return { message, payload, section: hostCapacityRows.get(message.kind) };
+}
+
+/** Older viewers use a closed schema for hosts in pages and Health. */
+export function hostCapacityFields(
+  reply: HubReply,
+  {
+    hostCapacityReason,
+    partialHostMetrics,
+  }: Pick<HubRequest, "hostCapacityReason" | "partialHostMetrics">,
+): HubReply {
+  if (hostCapacityReason && partialHostMetrics) return reply;
+  const envelope = healthEnvelope(reply);
+  if (!envelope) return reply;
+  const { message, payload, section } = envelope;
   const container = section ? object(payload[section]) : payload;
   const field = section ? "hosts" : "items";
   if ((!section && message.kind !== "host.capacity") || !container)
@@ -119,7 +187,15 @@ export function withoutHostCapacityReason(reply: HubReply): HubReply {
   const stripped = rows.map((value: unknown) => {
     const row = object(value);
     if (!row) return value;
-    const { limitedBy: _limitedBy, ...rest } = row;
+    const rest = { ...row };
+    if (!hostCapacityReason) delete rest.limitedBy;
+    const metrics = !partialHostMetrics && object(rest.metrics24h);
+    if (
+      metrics &&
+      (metrics.medianAttemptDurationMs === null ||
+        metrics.slotUtilizationPct === null)
+    )
+      delete rest.metrics24h;
     return rest;
   });
   const result = { ...container, [field]: stripped };
@@ -132,13 +208,28 @@ export function withoutHostCapacityReason(reply: HubReply): HubReply {
   };
 }
 
+function accountWindows(
+  value: unknown,
+  withDetails: boolean,
+  withDuration: boolean,
+) {
+  if (!Array.isArray(value)) return value;
+  const windows = withDetails
+    ? value
+    : value
+        .filter((window: unknown) => !object(window)?.group)
+        .map(without("applies"));
+  return withDuration ? windows : windows.map(without("durationMs"));
+}
+
 /** Older viewers use a closed schema for the accounts in Health. */
 export function accountFields(
   reply: HubReply,
   withReasons: boolean,
   withDetails: boolean,
+  withDuration: boolean,
 ): HubReply {
-  if (withReasons && withDetails) return reply;
+  if (withReasons && withDetails && withDuration) return reply;
   const message = object(reply.message);
   const payload = object(message?.payload);
   const section =
@@ -156,12 +247,7 @@ export function accountFields(
       const { noReading, models, windows, ...rest } = account;
       return {
         ...rest,
-        windows:
-          !withDetails && Array.isArray(windows)
-            ? windows
-                .filter((value: unknown) => !object(value)?.group)
-                .map(without("applies"))
-            : windows,
+        windows: accountWindows(windows, withDetails, withDuration),
         ...(withReasons && noReading ? { noReading } : {}),
         ...(withDetails && models ? { models } : {}),
       };
@@ -252,6 +338,28 @@ const inboxSections = new Map([
   ["viewer.batch", "inboxUpdates"],
 ]);
 
+/** Older viewers use closed schemas for Work rows and Inbox items. */
+export function attemptDeclineFields(
+  reply: HubReply,
+  withDeclines: boolean | undefined,
+): HubReply {
+  if (withDeclines) return reply;
+  const message = object(reply.message);
+  if (typeof message?.kind !== "string") return reply;
+  const row = viewerRows.get(message.kind);
+  const inbox = inboxSections.get(message.kind);
+  const payload = object(message.payload);
+  if (!payload || (!row && !inbox)) return reply;
+  const strip = without("attemptDecline");
+  const fields = { ...payload };
+  for (const field of [row, inbox]) {
+    if (!field || !(field in fields)) continue;
+    const value = fields[field];
+    fields[field] = Array.isArray(value) ? value.map(strip) : strip(value);
+  }
+  return { ...reply, message: { ...message, payload: fields } };
+}
+
 /** An older dashboard would send the answer to the forge, where nobody reads
  * it, so it sees nothing of a question that an agent asks through the Hub. */
 export function withoutHubQuestions(reply: HubReply): HubReply {
@@ -271,20 +379,32 @@ export function withoutHubQuestions(reply: HubReply): HubReply {
   };
 }
 
-/** Older viewers use a closed schema for `viewerHealthSummary`. */
-export function withoutTokenRenewals(reply: HubReply): HubReply {
-  const message = object(reply.message);
-  const payload = object(message?.payload);
-  if (!message || !payload || typeof message.kind !== "string") return reply;
-  const section = hostCapacityRows.get(message.kind);
+/** Older viewers use a closed schema for `viewerHealthSummary`, so a field
+ * added to it goes only to a viewer that asks for it. */
+function withoutHealthField(reply: HubReply, field: string): HubReply {
+  const envelope = healthEnvelope(reply);
+  if (!envelope) return reply;
+  const { message, payload, section } = envelope;
   const container = section ? object(payload[section]) : undefined;
-  if (!section || !container || !("tokenRenewals" in container)) return reply;
-  const { tokenRenewals: _tokenRenewals, ...rest } = container;
+  if (!section || !container || !(field in container)) return reply;
+  const { [field]: _field, ...rest } = container;
   return {
     ...reply,
     message: { ...message, payload: { ...payload, [section]: rest } },
   };
 }
+
+export const withoutTokenRenewals = (reply: HubReply) =>
+  withoutHealthField(reply, "tokenRenewals");
+
+export const withoutWebhookRefusals = (reply: HubReply) =>
+  withoutHealthField(reply, "webhookRefusals");
+
+export const withoutReviewerHealth = (reply: HubReply) =>
+  withoutHealthField(
+    withoutHealthField(reply, "reviewers"),
+    "reviewersOmitted",
+  );
 
 export function checkReply(
   reply: HubReply,
@@ -322,6 +442,7 @@ export function frameReply(
   reply: HubReply,
   permitSigning = true,
 ): ReplyFrame {
+  if (reply.page) return pageFrame(reply.status, reply.page);
   const bytes =
     correlation.method === "HEAD"
       ? Buffer.alloc(0)
@@ -335,6 +456,15 @@ export function frameReply(
     }),
     bytes,
   };
+  // The address of a sign-in's answer carries its code.
+  if (listener === "auth") frame.headers.set("Referrer-Policy", "no-referrer");
+  if (reply.activeWork) frame.headers.set(ACTIVE_WORK_HEADER, reply.activeWork);
+  if (replyKind(reply.message).kind === "viewer.hello") {
+    frame.headers.set(ACTIVE_WORK_HEADER, "1");
+    frame.headers.set("X-Jig-View-Position", "1");
+  }
+  if (reply.viewPosition)
+    frame.headers.set("X-Jig-View-Position", reply.viewPosition);
   if (reply.linearPickupLabel)
     frame.headers.set("X-Jig-Linear-Pickup-Label", reply.linearPickupLabel);
   if (reply.clearSession)
@@ -345,6 +475,19 @@ export function frameReply(
   return listener === "host" && permitSigning
     ? signFrame(context, correlation, frame, replyKind(reply.message))
     : frame;
+}
+
+function pageFrame(
+  status: number,
+  { headers, cookies, body }: NonNullable<HubReply["page"]>,
+): ReplyFrame {
+  const bytes = Buffer.from(body, "utf8");
+  const sent = new Headers({
+    ...headers,
+    "Content-Length": String(bytes.length),
+  });
+  for (const cookie of cookies) sent.append("Set-Cookie", cookie);
+  return { status, headers: sent, bytes };
 }
 
 function replyKind(value: unknown) {
@@ -372,6 +515,29 @@ function signFrame(
   return frame;
 }
 
+export function reportWebhookRefusal(
+  context: ReplyContext,
+  correlation: ReplyCorrelation,
+  refused: RequestFailure,
+): void {
+  try {
+    context.onWebhookRefusal?.({
+      code: refused.code,
+      status: refused.status,
+      source: correlation.webhook?.source ?? "unknown",
+      event: correlation.webhook?.event ?? "unknown",
+      check: checkOf(refused),
+    });
+  } catch (cause) {
+    reportDefect(context.onDefect, {
+      phase: "request",
+      listener: "webhooks",
+      traceId: replyTraceId(correlation),
+      cause,
+    });
+  }
+}
+
 export function frameRefusal(
   context: ReplyContext,
   listener: HubListener,
@@ -380,18 +546,8 @@ export function frameRefusal(
   permitSigning = true,
 ): ReplyFrame {
   const traceId = replyTraceId(correlation);
-  if (listener === "webhooks") {
-    try {
-      context.onWebhookRefusal?.(refused.code, refused.status);
-    } catch (cause) {
-      reportDefect(context.onDefect, {
-        phase: "request",
-        listener,
-        traceId,
-        cause,
-      });
-    }
-  }
+  if (listener === "webhooks")
+    reportWebhookRefusal(context, correlation, refused);
   if (refused.cause !== undefined) {
     reportDefect(context.onDefect, {
       phase: "request",
@@ -533,7 +689,10 @@ export async function guardHostFrame(
   const late = () =>
     correlation.deadlineAtMs !== undefined &&
     context.now() >= correlation.deadlineAtMs;
-  const lapsed = () => claim && context.now() >= claim.payload.leaseExpiresAtMs;
+  const lapsed = () =>
+    claim &&
+    (context.now() >= claim.payload.leaseExpiresAtMs ||
+      !authority.claimOwnerLive(claim.payload));
   let refused: RefusalCode | undefined;
   function render() {
     if (late()) refused = "deadline-passed";

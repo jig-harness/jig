@@ -24,7 +24,11 @@ const POSTGRES_FIXTURE_SOURCES: Readonly<Record<string, ReadonlySet<string>>> =
   };
 
 /** Dual-backend helpers that fall back to SQLite when JIG_HUB_POSTGRES_TEST_URL is unset. */
-const DUAL_BACKEND_FIXTURES = new Set(["tools/packages/hub-offers-fixture.ts"]);
+const DUAL_BACKEND_FIXTURES = new Set([
+  "tools/packages/hub-offers-fixture.ts",
+  // Loaded only when hub-postgres-storage.test.ts asks for this engine.
+  "tools/packages/hub-postgres-engine.ts",
+]);
 
 // Bun's local ESM resolution order (matching scripts/import-graph.ts).
 const MODULE_EXTENSIONS = [
@@ -846,7 +850,10 @@ function walkTests(root: string, relDir: string): string[] {
  * runs in its own `recovery-gate` job) that needs the `packages` job's
  * PostgreSQL pair, plus any parse errors encountered while scanning.
  */
-export function scanPostgresPackageTests(root: string): {
+export function scanPostgresPackageTests(
+  root: string,
+  wanted: (file: string) => boolean = () => true,
+): {
   files: string[];
   parseErrors: string[];
   stats: DiscoveryStats;
@@ -861,15 +868,21 @@ export function scanPostgresPackageTests(root: string): {
     stats: { parsedFiles: 0, astWalks: 0, graphVisits: 0 },
   };
   const files = walkTests(root, "tools/packages")
-    .filter((rel) => !rel.startsWith(RECOVERY_GATE_PREFIX))
+    .filter((rel) => !rel.startsWith(RECOVERY_GATE_PREFIX) && wanted(rel))
     .filter((rel) => requiresPostgres(ctx, rel))
     .sort((a, b) => a.localeCompare(b));
   return { files, parseErrors: ctx.parseErrors, stats: ctx.stats };
 }
 
-/** Discover PostgreSQL test files under `tools/packages/`; throws on syntax errors. */
-export function discoverPostgresPackageTests(root: string): string[] {
-  const { files, parseErrors } = scanPostgresPackageTests(root);
+/**
+ * Discover the wanted PostgreSQL test files under `tools/packages/`; throws on a
+ * syntax error in one of them or in what it imports, never for another file.
+ */
+export function discoverPostgresPackageTests(
+  root: string,
+  wanted?: (file: string) => boolean,
+): string[] {
+  const { files, parseErrors } = scanPostgresPackageTests(root, wanted);
   if (parseErrors.length > 0) throw new Defect(parseErrors.join("; "));
   return files;
 }

@@ -121,6 +121,7 @@ export async function openReads(
       },
       options.storage,
     );
+  const policyStorage = options.storage;
   const github = createGithubReader({
     ...source,
     forgeId,
@@ -134,6 +135,13 @@ export async function openReads(
             options.storage?.tracksPullReadiness(repo, number) ?? false,
           isTakenOver: (workId) =>
             options.storage?.isTakenOver(workId) || isListed?.(workId) || false,
+          onManagedBase: async (_repository, base, observedAtMs) => {
+            await policyStorage?.recordRepoProviderPolicy(
+              `${REPOSITORY.owner}/${REPOSITORY.name}`.toLowerCase(),
+              base ? (base.allowedProviders ?? null) : "unread",
+              observedAtMs,
+            );
+          },
         }
       : {}),
   });
@@ -329,6 +337,7 @@ export const openIssuesAnswer = (
   labels: Readonly<Record<string, readonly string[]>> = {},
   /** In place of the labels of every issue. */
   allLabels?: object,
+  relationships: Readonly<Record<string, object>> = {},
 ) =>
   success(
     repositoryData({
@@ -338,6 +347,7 @@ export const openIssuesAnswer = (
           updatedAt,
           labels:
             allLabels ?? list((labels[number] ?? []).map((name) => ({ name }))),
+          ...relationships[number],
         })),
         next,
       ),

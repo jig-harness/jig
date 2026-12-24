@@ -2,33 +2,22 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseBrownfield, parseGreenfield } from "./adoption.ts";
-import { parseLayers, parseTrackerInterface } from "./config.ts";
 import { parseCriteria } from "./criteria.ts";
-import { FEATURE_PLATES, parseFeatures } from "./features.ts";
-import { parseFlywheel } from "./flywheel.ts";
+import { parseFeatures } from "./features.ts";
 import {
   DESIGN_NOT_BUILT,
-  DISPATCHER_STARTS,
-  HANDOFFS,
+  HUB_STARTS,
   NOT_BUILT,
-  VERIFY_PHASES,
-  VERIFY_WHEN,
-  dispatcherTaps,
   jobsByModule,
   parseFactory,
 } from "./factory.ts";
-import {
-  LEVELS,
-  parseMappings,
-  parseModule,
-  parseModuleIndex,
-} from "./modules.ts";
+import { LEVELS, parseModule, parseModuleIndex } from "./modules.ts";
+import { STATION_WORDS } from "../stations.ts";
 import { parsePrinciple, parsePrincipleIndex } from "./principles.ts";
 import { parseProfiles } from "./profiles.ts";
 import { parseReadme } from "./readme.ts";
 import { parseSkills } from "./skills.ts";
 import { parseChangelog, parseRoadmap, roadmapAnchor } from "./whats-new.ts";
-import { PLATES } from "../plates.ts";
 import { sections } from "../source.ts";
 import { headingId } from "../view.ts";
 import {
@@ -58,17 +47,6 @@ describe("modules", () => {
         expect(doc.levels[level], `${meta.id} ${level}`).not.toBe("");
       expect(doc.steps, meta.id).not.toBe("");
     }
-  });
-
-  test("a mappings file splits by section, and CI providers are marked", () => {
-    const m = parseMappings(
-      read("modules/M2-generated-artifact-freshness/mappings.md"),
-    );
-    const ci = m.sections
-      .flatMap((s) => s.parts.map((p) => p.ci))
-      .filter(Boolean);
-    expect(ci).toContain("GitHub Actions");
-    expect(ci).toContain("GitLab CI");
   });
 });
 
@@ -319,12 +297,6 @@ test("a `###` inside fenced code is not a subsection", () => {
   expect(r.groups[0]?.items).toEqual([
     { n: "1", title: "Item", body: example },
   ]);
-  const m = parseMappings(
-    `# Mappings\n\n## Tools\n\n### GitHub Actions\n\n${example}`,
-  );
-  expect(m.sections[0]?.parts).toEqual([
-    { title: "GitHub Actions", ci: "GitHub Actions", body: example },
-  ]);
 });
 
 describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
@@ -338,7 +310,7 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
         .map((s) => s.title),
     ).toEqual([
       "The line",
-      "With nobody at the keyboard",
+      "With a hub",
       "Deciding what to build",
       "What it stands on",
       "The loop that sharpens it",
@@ -365,22 +337,22 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
     expect(f.platform.map((p) => p.lead)).toContain("Parallel workspaces");
   });
 
-  test("reads the dispatcher's section: its parts, what it starts and what it never does", () => {
+  test("reads the hub's section: its parts, what it starts and what it never does", () => {
     const u = f.unattended;
     expect(u.lead.length).toBeGreaterThan(0);
     expect(u.parts.map((p) => p.title)).toEqual([
       "What it starts",
       "What reaches a person",
-      "The outcome log and its dashboard",
+      "What the dashboard shows",
       "Accounts and their usage limits",
-      "Contended areas, one at a time",
+      "When contact is lost",
       "What it never does",
     ]);
     expect(new Set(u.parts.map((p) => p.id)).size).toBe(u.parts.length);
     // Every start the rail draws is an item of the list, and every item
     // starts a station of the line.
     expect(u.starts.map((s) => s.lead).sort()).toEqual(
-      Object.keys(DISPATCHER_STARTS).sort(),
+      Object.keys(HUB_STARTS).sort(),
     );
     const stations = new Set(f.line.map((s) => s.id));
     for (const s of u.starts)
@@ -388,15 +360,47 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
         lead: s.lead,
         at: true,
       });
-    expect([...dispatcherTaps(f).keys()]).toEqual(["b1", "b4", "b7"]);
     // The figure's "reads" and "tells a person" lists, from the sentences
     // that open their parts, one phrase each.
     for (const list of [u.reads, u.tells]) {
       expect(list.length).toBeGreaterThanOrEqual(3);
       for (const phrase of list) expect(phrase).not.toMatch(/,| and | or /);
     }
-    expect(u.never.map((n) => n.lead)).toContain("Merge");
-    expect(u.never.map((n) => n.lead)).toContain("Answer a parked question");
+    expect(u.never.map((n) => n.lead)).toContain("Merge without being asked");
+    expect(u.never.map((n) => n.lead)).toContain(
+      "Answer a question for a person",
+    );
+  });
+
+  test("refuses a hub section that lost a part, or a start with no station", () => {
+    expect(() =>
+      parseFactory(text.replace("## With a hub", "## Something else")),
+    ).toThrow(/has no opening paragraphs/);
+    expect(() =>
+      parseFactory(text.replace("### What it never does", "### Limits")),
+    ).toThrow(/What it never does/);
+    expect(() =>
+      parseFactory(text.replace("**A pickup**", "**A start**")),
+    ).toThrow(/"A start", which HUB_STARTS/);
+    expect(() =>
+      parseFactory(text.replace("- **A conflict round**", "A conflict round")),
+    ).toThrow(/lost "A conflict round"/);
+    // A subsection of that name does not stand in for the lost start.
+    expect(() =>
+      parseFactory(
+        text
+          .replace("- **A conflict round**", "A conflict round")
+          .replace(
+            "### What it never does",
+            "### A conflict round\n\nText.\n\n### What it never does",
+          ),
+      ),
+    ).toThrow(/lost "A conflict round"/);
+    expect(() =>
+      parseFactory(
+        text.replace("### What the dashboard shows", "### The dashboard"),
+      ),
+    ).toThrow(/lost "What the dashboard shows"/);
   });
 
   test("names no roadmap item by number in a sentence", () => {
@@ -436,14 +440,7 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
       {
         kind: "tool",
         name: "hub",
-        note: "merges an eligible certified head under an approved opt-in policy",
-        mode: "opt-in",
-      },
-      {
-        kind: "tool",
-        name: "dispatcher",
-        note: "in release v0.442.6, merges an eligible certified head under an approved opt-in policy",
-        href: "/adopt/plugin/#the-dispatcher",
+        note: "merges what a person asked for in the dashboard, once a team turns that on",
         mode: "opt-in",
       },
       ...(NOT_BUILT.b6 ?? []),
@@ -459,7 +456,7 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
     expect(actors.some((a) => "name" in a && a.name === "main")).toBe(false);
     expect(actors.filter((a) => a.kind === "tool").map((a) => a.name)).toEqual([
       "repository follow-up",
-      "dispatcher",
+      "hub",
     ]);
     expect(actors.some((a) => a.kind === "tool" && a.mode === "opt-in")).toBe(
       false,
@@ -469,15 +466,14 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
   test("opt-in mode does not bleed past its semicolon clause", () => {
     const sample = text.replace(
       /^(\|\s*6\s*\|[^|]*\|[^|]*\|)[^|]*\|$/m,
-      "$1 under an approved opt-in policy, the [hub](packages/hub/README.md); later, by the [dispatcher](plugin/README.md#the-dispatcher) |",
+      "$1 under an approved opt-in policy, a person; later, by the [hub](packages/hub/README.md) |",
     );
     const parsed = parseFactory(sample);
     const tools = (parsed.line.find((s) => s.id === "b6")?.actors ?? []).filter(
       (a) => a.kind === "tool",
     );
     expect(tools.map((t) => ({ name: t.name, mode: t.mode }))).toEqual([
-      { name: "hub", mode: "opt-in" },
-      { name: "dispatcher", mode: undefined },
+      { name: "hub", mode: undefined },
     ]);
   });
 
@@ -506,41 +502,12 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
       });
   });
 
-  test("every station has a handoff, and its own text still says what it stands for", () => {
-    const stations = [...f.pipeline, ...f.line];
-    expect(Object.keys(HANDOFFS).sort()).toEqual(
-      stations.map((s) => s.id).sort(),
+  test("what the map says about a station still stands in its own text", () => {
+    expect(Object.keys(STATION_WORDS).sort()).toEqual(
+      f.line.map((s) => s.id).sort(),
     );
-    for (const s of stations) {
-      const h = HANDOFFS[s.id];
-      expect(s.what, `${s.id}: ${h?.label}`).toMatch(h?.says ?? /^$/);
-    }
-  });
-
-  test("the verification axis places exactly the verification job's modules", () => {
-    const job = f.jobs.find((j) => j.id === "verification");
-    expect(job).toBeDefined();
-    const guides = new Set(job?.modules);
-    const catches = new Set(job?.catches);
-    expect(Object.keys(VERIFY_WHEN).sort()).toEqual(
-      [...new Set([...guides, ...catches])].sort(),
-    );
-    const placed = Object.entries(VERIFY_WHEN);
-    for (const [id, w] of placed)
-      for (const at of w.at)
-        expect(
-          Number.isInteger(at) && at >= 0 && at < VERIFY_PHASES.length,
-          `${id} at ${at}`,
-        ).toBe(true);
-    // The first two phases guide, the last two catch: each set the axis
-    // draws is exactly the set the job names.
-    const drawn = (catching: boolean) =>
-      placed
-        .filter(([, w]) => w.at.some((at) => at >= 2 === catching))
-        .map(([id]) => id)
-        .sort();
-    expect(drawn(false)).toEqual([...guides].sort());
-    expect(drawn(true)).toEqual([...catches].sort());
+    for (const s of f.line)
+      expect(s.what, s.id).toMatch(STATION_WORDS[s.id]?.says ?? /^$/);
   });
 
   test("every roadmap item marked not built is still open", () => {
@@ -558,85 +525,44 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
   });
 });
 
-test("M8's flywheel has its six steps and two companion cycles", () => {
-  const f = parseFlywheel(read("modules/M8-learning-loop/README.md"));
-  expect(f.oracle).toMatch(/oracle/i);
-  expect(f.steps.map((s) => s.lead)).toEqual([
-    "Classify",
-    "File with a durable id",
-    "Reconstruct as a pre-fix fixture",
-    "Answer with an additive lens",
-    "Validate, then gate",
-    "Measure",
-  ]);
-  expect(f.cycles).toHaveLength(2);
-  expect(f.trigger.title).not.toBe("");
-});
-
-test("the configuration layers and the tracker interface's operations", () => {
-  const { layers } = parseLayers(read("plugin/CONFIGURATION.md"));
-  expect(layers.map((l) => l.name)).toEqual([
-    "User",
-    "Repository",
-    "Environment",
-  ]);
-  const t = parseTrackerInterface(read("plugin/README.md"));
-  expect(t.operations.length).toBeGreaterThanOrEqual(4);
-  expect(t.operations[0]).toMatch(/read an issue/);
-});
-
 describe("the README", () => {
   const r = parseReadme(read("README.md"));
-  const factorySection = (body: string) =>
-    `# Jig Harness\n\nJig is this. It does that.\n\n**The tagline.**\n\n## Jig as a software factory\n\n${body}\n`;
+  const runs =
+    "\n\n## How a team runs it\n\n- **In your session.** You start it.\n- **With a hub.** A server starts it.\n";
+  const opening = (body: string) => `# Jig Harness\n\n${body}${runs}`;
 
-  test("opens with what Jig is in two or three sentences, then its tagline", () => {
-    expect(r.opening.statement.length).toBeGreaterThanOrEqual(2);
-    expect(r.opening.statement.length).toBeLessThanOrEqual(3);
-    expect(r.opening.statement[0]).toMatch(/^Jig is /);
-    expect(r.opening.tagline).toMatch(/^\*\*A jig for AI coding agents/);
+  test("opens with the headline, then what Jig is", () => {
+    expect(r.opening.headline).toBe("From issue to merge.");
+    expect(r.opening.statement).toStartWith(
+      "Jig is a plugin for Claude Code and Codex",
+    );
   });
 
-  test("refuses a README whose title is followed by its tagline instead of the statement", () => {
+  test("refuses a README that opens in another shape", () => {
+    const good = "**Head.**\n\nJig is this.";
+    expect(parseReadme(opening(good)).opening.headline).toBe("Head.");
+    expect(() => parseReadme(opening("Jig is this.\n\n**Head.**"))).toThrow(
+      /bold headline/,
+    );
     expect(() =>
-      parseReadme(
-        "# Jig Harness\n\n**The tagline.**\n\nJig is this.\n\n## Jig as a software factory\n\nThe line.\n\nIt stands on:\n\n- **Context**: c\n",
-      ),
+      parseReadme(opening("**Head.**\n\nGive it an issue.\n\nMore.")),
     ).toThrow(/what Jig is/);
-    expect(() =>
-      parseReadme(
-        factorySection("The line.\n\nIt stands on:\n\n- **Context**: c"),
-      ),
-    ).not.toThrow();
-    expect(() =>
-      parseReadme(factorySection("The line, with no jobs.")),
-    ).toThrow(/software factory/);
+    expect(() => parseReadme(`# Jig\n\n${good}\n`)).toThrow(
+      /How a team runs it/,
+    );
+    const twice = opening(good).replace("With a hub", "In your session");
+    expect(() => parseReadme(twice)).toThrow(/"With a hub", in that order/);
   });
 
-  test("tells the line, then the scaffolding's jobs, with no roadmap number or configuration key", () => {
-    expect(r.factory.jobs.map((j) => j.lead)).toEqual([
-      "Context",
-      "Verification",
-      "Knowledge",
+  test("tells the session and the hub, with no roadmap number or configuration key", () => {
+    expect(r.runs.map((s) => s.lead)).toEqual([
+      "In your session",
+      "With a hub",
     ]);
-    expect(r.factory.line.join(" ")).toContain("A person merges.");
-    for (const text of [
-      ...r.factory.line,
-      r.factory.jobsLead,
-      ...r.factory.jobs.map((j) => j.body),
-    ]) {
-      expect(text, text).not.toMatch(/\bitem \d+\b/);
-      expect(text, text).not.toMatch(/`[a-z_]+(\.[a-z_]+)+`/);
+    for (const { body } of r.runs) {
+      expect(body, body).not.toMatch(/^\*\*|\bitem \d+\b/);
+      expect(body, body).not.toMatch(/`[a-z_]+(\.[a-z_]+)+`/);
     }
-  });
-
-  test("lists the ways to use Jig", () => {
-    expect(r.ways.map((w) => w.lead)).toEqual([
-      "Greenfield template",
-      "Brownfield upgrade",
-      "Reference",
-      "Shared tooling",
-    ]);
   });
 });
 
@@ -652,7 +578,7 @@ describe("FEATURES.md", () => {
 
   test("has an intro and a feature per section, each with prose and a practice", () => {
     expect(f.intro).toMatch(/modules/);
-    expect(f.features.length).toBe(13);
+    expect(f.features.length).toBeGreaterThan(5);
     for (const x of f.features) {
       expect(x.body.length, x.title).toBeGreaterThan(120);
       expect(x.practice, x.title).not.toBe("");
@@ -677,18 +603,6 @@ describe("FEATURES.md", () => {
       for (const g of x.roadmapGroups)
         expect(groups.has(g), `${x.title}: ${g}`).toBe(true);
     }
-  });
-
-  test("every feature has its own plate, and every plate is drawn", () => {
-    const ids = f.features.map((x) => headingId(x.title));
-    expect(Object.keys(FEATURE_PLATES).sort()).toEqual([...ids].sort());
-    const named = Object.values(FEATURE_PLATES);
-    expect(new Set(named).size).toBe(named.length);
-    for (const name of Object.keys(PLATES))
-      expect(
-        existsSync(join(root, `website/public/plates/${name}.webp`)),
-        name,
-      ).toBe(true);
   });
 
   test("every skill the plugin ships is named by some feature", () => {

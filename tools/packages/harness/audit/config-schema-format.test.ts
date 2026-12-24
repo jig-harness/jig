@@ -3,6 +3,8 @@
  * configuration is checked against it, whatever fields the schema lists.
  */
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import {
   checkConfig,
   loadSchema,
@@ -17,6 +19,27 @@ describe("the schema's own format", () => {
     strict: [],
     refused: {},
     fields: { "a.b": { read_by: ["x"], ...entry } },
+  });
+  test("each declared reader has an entry point", () => {
+    const repoRoot = join(import.meta.dir, "../../../..");
+    const plugin = join(repoRoot, "plugin");
+    const harness = join(repoRoot, "packages/harness/src/main.ts");
+    const readers: Readonly<Record<string, string>> = {
+      gc: harness,
+      dispatch: harness,
+      hub: join(repoRoot, "packages/hub/src/main.ts"),
+      evidence: join(plugin, "shared/evidence.ts"),
+      "jig-gates": join(repoRoot, "scripts/dispatch-gates.ts"),
+    };
+    const readerFile = (skill: string) =>
+      readers[skill] ?? join(plugin, "skills", skill, "SKILL.md");
+    for (const f of schema.fields)
+      for (const skill of f.read_by)
+        expect([f.path, skill, existsSync(readerFile(skill))]).toEqual([
+          f.path,
+          skill,
+          true,
+        ]);
   });
   test("a list nested in a list or map has its entries typed", () => {
     const errors = checkConfig(

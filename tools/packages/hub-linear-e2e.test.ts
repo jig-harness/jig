@@ -112,11 +112,10 @@ describe("Linear publisher settings and credential scoping", () => {
           },
         }),
       );
-      expect(valid.linear?.[ORG_A]?.tokenFile).toBe(files.linearTokenA);
-      expect(valid.linear?.[ORG_A]?.teams[TEAM_A]?.repository).toBe(REPO);
-      expect(valid.linear?.[ORG_B]?.endpoint).toBe(
-        "https://api.linear.app/graphql",
-      );
+      const { linear } = valid;
+      expect(linear?.[ORG_A]?.tokenFile).toBe(files.linearTokenA);
+      expect(linear?.[ORG_A]?.teams[TEAM_A]?.repositories).toEqual([REPO]);
+      expect(linear?.[ORG_B]?.endpoint).toBe("https://api.linear.app/graphql");
 
       // Reusing one token file across two organizations is refused.
       expect(() =>
@@ -663,7 +662,7 @@ describe("Linear end-to-end host lifecycle", () => {
         () => true,
         () => undefined,
       ),
-      stubRunners() as never,
+      stubRunners(),
       new AbortController().signal,
     );
     try {

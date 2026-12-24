@@ -175,6 +175,10 @@
             "questions": {
               "type": "boolean",
               "const": true
+            },
+            "testPostgres": {
+              "type": "boolean",
+              "const": true
             }
           },
           "additionalProperties": false
@@ -238,6 +242,10 @@
               "type": "boolean"
             },
             "questions": {
+              "type": "boolean",
+              "const": true
+            },
+            "testPostgres": {
               "type": "boolean",
               "const": true
             }
@@ -307,6 +315,9 @@
             },
             "execution": {
               "$ref": "#/$defs/executionSpec"
+            },
+            "testPostgres": {
+              "$ref": "common.schema.json#/$defs/testPostgres"
             },
             "publicationMode": {
               "type": "string",
@@ -1495,6 +1506,13 @@
             },
             "resetsAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "toolUnavailable": {
+              "const": true
+            },
+            "installationTool": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
             }
           },
           "additionalProperties": false

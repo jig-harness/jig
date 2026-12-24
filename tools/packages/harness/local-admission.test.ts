@@ -8,12 +8,15 @@ import {
   provenTargets,
   unmanagedProblem,
 } from "../../../packages/harness/src/local/admission.ts";
-import { serializeOrgDefault } from "../../../packages/hub/src/core/source-bindings/mode-record.ts";
-import { START_MS } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import {
   type ConfiguredRegistry,
   parseRegistryConfiguration,
 } from "../../../packages/hub/src/adapters/source-bindings/registry-configuration.ts";
+import {
+  START_MS,
+  unmanagedRecordText,
+} from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
+import { serializeOrgDefault } from "../../../packages/hub/src/core/source-bindings/mode-record.ts";
 import {
   budgetGovernor,
   credentialKey,
@@ -27,13 +30,18 @@ import {
   INSTALLATION,
   OWNER,
   PERSON,
-  records,
   REGISTRY,
+  records,
   UNMANAGED,
 } from "./github-estate.ts";
 
 const TARGET = { host: "github.com", owner: APP.owner, name: APP.name };
 const MANAGED = "it is managed by a hub";
+const withOtherRecord = async () =>
+  (await records(UNMANAGED)).map((tree) => ({
+    ...tree,
+    "repos/1002.json": unmanagedRecordText(),
+  }));
 const DRAINED = {
   ...UNMANAGED,
   authorityGeneration: 2,
@@ -109,7 +117,7 @@ describe("the registry's record decides", () => {
   });
 
   test("a repository named twice is proven once", async () => {
-    estate.registry(await records(UNMANAGED));
+    estate.registry(await withOtherRecord());
     estate.repository("other", 1002);
     const refused = await unmanagedProblem(
       [TARGET, { ...TARGET, name: "other" }, { ...TARGET, name: "APP" }],
@@ -345,7 +353,7 @@ describe("the proof names the registry that made it", () => {
 
 describe("a pull request named by its address", () => {
   test("is proven with the repository of its head, so a head that moved is seen", async () => {
-    estate.registry(await records(UNMANAGED));
+    estate.registry(await withOtherRecord());
     estate.repository("fork", 1002);
     const prove = () =>
       provenTargets([{ ...TARGET, pull: 3 }], () => ({
@@ -359,8 +367,27 @@ describe("a pull request named by its address", () => {
     expect(first.ok && second.ok).toBe(true);
     expect(Bun.deepEquals(first, second)).toBe(false);
     expect(first.ok && first.value[0]?.heads).toEqual([
-      { pull: 3, repository: "github.com/acme/app" },
+      {
+        pull: 3,
+        repository: "github.com/acme/app",
+        commit: expect.stringMatching(/^[0-9a-f]{40}$/),
+      },
     ]);
+  });
+
+  test("is proven with the commit of its head, so a push in the same repository is seen", async () => {
+    estate.registry(await records(UNMANAGED));
+    const prove = () =>
+      provenTargets([{ ...TARGET, pull: 3 }], () => ({
+        ok: true,
+        value: { github: estate.github(), registries: [] },
+      }));
+    const first = await prove();
+    expect(await prove()).toEqual(first);
+    estate.headFiles.set(3, { "pushed.txt": "pushed\n" });
+    const second = await prove();
+    expect(first.ok && second.ok).toBe(true);
+    expect(Bun.deepEquals(first, second)).toBe(false);
   });
 
   const PULL = { ...TARGET, pull: 3 };
@@ -371,7 +398,7 @@ describe("a pull request named by its address", () => {
     }));
 
   test("is proven on both sides", async () => {
-    estate.registry(await records(UNMANAGED));
+    estate.registry(await withOtherRecord());
     estate.heads.set(3, "acme/app");
     expect(await prove()).toBeUndefined();
     estate.repository("fork", 1002);
@@ -427,13 +454,13 @@ describe("the registry's history is verified, not only its head", () => {
     expect(await problem()).toBeDefined();
   });
 
-  test("a repository no history ever held is unmanaged", async () => {
+  test("a recordless GitHub repository needs an explicit record", async () => {
     estate.registry(await records());
-    expect(await problem()).toBeUndefined();
+    expect(await problem()).toContain("transfer-history-unverified");
   });
 });
 
-test("an owner's default is refused, and the refusal names it", async () => {
+test("an owner's default cannot substitute for transfer history", async () => {
   const declaration = serializeOrgDefault({
     schemaVersion: 1,
     mode: "unmanaged",
@@ -442,12 +469,12 @@ test("an owner's default is refused, and the refusal names it", async () => {
     priorDigest: null,
   });
   estate.registry([{ "org-default.json": declaration }]);
-  expect(await problem()).toContain("only its owner's default");
+  expect(await problem()).toContain("transfer-history-unverified");
 });
 
 describe("what the targets are", () => {
   test("a fork is proven together with what it was made from", async () => {
-    estate.registry(await records(UNMANAGED));
+    estate.registry(await withOtherRecord());
     estate.parents.set("acme/app", "acme/upstream");
     expect(await problem()).toStartWith("github.com/acme/upstream: ");
     estate.repository("upstream", 1002);

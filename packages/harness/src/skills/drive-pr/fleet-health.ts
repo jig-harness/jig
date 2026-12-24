@@ -93,7 +93,7 @@ import {
   connectTracker,
   deliveryFactOf,
   type EpicComments,
-  fetchAcceptedEpics,
+  fetchAcceptedEpics as acceptedEpics,
   fetchEpicActivity,
   fetchEpicComments,
   fetchIssuesByIds,
@@ -190,7 +190,7 @@ export interface RunDeps extends BudgetSource {
   fetchIssues(ids: ReadonlyArray<string>): Promise<Map<string, IssueFact>>;
   fetchWindowIssues(win: WindowSpec): Promise<WindowIssues>;
   fetchEpicActivity(signal?: AbortSignal): Promise<EpicActivityFact[]>;
-  fetchAcceptedEpics(win: WindowSpec): Promise<Set<string>>;
+  fetchAcceptedEpics(win: WindowSpec, gaps: string[]): Promise<Set<string>>;
   fetchEpicComments(epic: string): Promise<EpicComments>;
   note(msg: string): void;
   /**
@@ -572,7 +572,7 @@ export async function runFleetHealth(
       await stop();
       windowIssues = await deps.fetchWindowIssues(win);
       await stop();
-      acceptedEpics = await deps.fetchAcceptedEpics(win);
+      acceptedEpics = await deps.fetchAcceptedEpics(win, gaps);
       await stop();
       epicActivity = await deps.fetchEpicActivity(deps.signal);
     } catch (err) {
@@ -919,7 +919,7 @@ async function realDeps(
     fetchWindowIssues: (w) => fetchWindowIssues(need(), w, cfg.labels),
     fetchEpicActivity: (signal) =>
       fetchEpicActivity(need(), cfg.labels.epic, signal),
-    fetchAcceptedEpics: (w) => fetchAcceptedEpics(need(), w, cfg.labels.epic),
+    fetchAcceptedEpics: (w, g) => acceptedEpics(need(), w, cfg.labels.epic, g),
     fetchEpicComments: (e) => fetchEpicComments(need(), e),
     note,
   };

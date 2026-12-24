@@ -67,14 +67,15 @@ any credential posts, since ignoring it would let that credential post and
 then act on what the app holds, beside the app's run or again after it. A
 lapse window, a takeover past the wedged driver it replaces, or a person
 reconciles it. Of the claims weighed on one key and generation, the earliest
-comment wins:
+comment wins. A claim whose forge creation time does not read is refused,
+not ordered:
 
 - **Takeover**: the key is `takeover:<generation>`, the ledger generation the
   claimant read. A driver that finds a claim in force from another clone,
   newer than its own, stops at its next [ledger beat](https://github.com/jig-harness/jig/blob/hub-1.0/GLOSSARY.md#ledger-beat) or round boundary, and
-  leaves its own comment as the record of the claim it lost. A claim made more than the
-  lease window after the winner's claim replaces it, so an abandoned claim
-  never holds the drive for good.
+  leaves its own comment as the record of the claim it lost. A claim whose
+  comment creation time is more than the lease window after the winner's
+  replaces it, so an abandoned claim never holds the drive for good.
 - **Merge-ready**: the key is `merge-ready:<head>`. Of the announcements of
   one head the earliest stands and the others are withdrawn, and an
   announcement of a head the pull request moved past is withdrawn too.

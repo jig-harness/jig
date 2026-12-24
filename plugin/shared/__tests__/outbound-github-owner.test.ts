@@ -561,6 +561,52 @@ describe("discovery is bounded and reused", () => {
     expect((await first).verified).toBe(true);
   });
 
+  it("cancels each caller's own wait and retries a cancelled initiator's discovery for a live follower", async () => {
+    const release = Promise.withResolvers<void>();
+    let lookups = 0;
+    const machine = processOn(
+      databasePath(),
+      async (_env, _deadlineMs, _cwd, wait) => {
+        if (++lookups === 1) {
+          await release.promise;
+          if (wait?.signal?.aborted)
+            return {
+              failure: {
+                code: "unreachable",
+                reason: "cancelled while discovery was running",
+                sent: true,
+              },
+            };
+        }
+        return { user: { id: 7, login: "user7" } };
+      },
+    );
+    const env = { GH_TOKEN: "token-b" };
+    const initiator = new AbortController();
+    const follower = new AbortController();
+    const first = machine.owners.resolve(env, undefined, null, undefined, {
+      signal: initiator.signal,
+    });
+    const second = machine.owners.resolve(env, 100, null, undefined, {
+      signal: follower.signal,
+    });
+    const third = machine.owners.resolve(env);
+    follower.abort();
+    try {
+      expect((await second).discoveryFailure?.reason).toContain(
+        "ended before it finished",
+      );
+      expect(lookups).toBe(1);
+    } finally {
+      initiator.abort();
+      release.resolve();
+      await Promise.all([first, third]);
+    }
+    expect((await first).verified).toBe(false);
+    expect((await third).login).toBe("user7");
+    expect(lookups).toBe(2);
+  });
+
   it("bounds a call's wait for another call's probe by its own deadline", async () => {
     const path = join(scratch(), "unanswered.json");
     try {
@@ -646,7 +692,14 @@ describe("records an earlier release kept", () => {
     );
   });
 
-  it("complete a carry the lock refused at the next resolve, a memoized one included", async () => {
+  /**
+   * The lock refuses the owner's carry with `code` while the first resolve's
+   * 60 ms deadline runs out; the next resolve completes it on the memoized
+   * owner. The deadline runs on a pinned clock that only the carry's wait
+   * moves: real time on a slow runner could spend it before discovery
+   * answers, and the first resolve would name the unverified record.
+   */
+  async function completeRefusedCarry(code: string): Promise<void> {
     const path = databasePath();
     const env = { GH_TOKEN: "token-a" };
     const store = sqliteBudgetStore(path);
@@ -655,54 +708,35 @@ describe("records an earlier release kept", () => {
       ...store,
       update: (key, change, nonblocking) => {
         if (busy && key !== legacyGithubCredential(env))
-          throw Object.assign(new Error("database is locked"), {
-            code: "SQLITE_BUSY",
-          });
+          throw Object.assign(new Error("database is locked"), { code });
         return store.update(key, change, nonblocking);
       },
     };
+    let now = currentMs();
     const owners = githubOwnerResolver({
-      owners: sqliteOwnerStore(path, currentMs),
+      owners: sqliteOwnerStore(path, () => now),
       budget: flaky,
       discover: discovery({ "token-a": 3 }).discover,
+      clock: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
     });
-    const until = currentMs() + 600_000;
+    const until = now + 600_000;
     store.update(legacyGithubCredential(env), () => held(until));
     const found = await owners.resolve(env, 60);
+    expect(found.verified).toBe(true);
     expect(store.read(found.owner)).toBeNull();
     busy = false;
     expect((await owners.resolve(env)).owner).toBe(found.owner);
     expect(store.read(found.owner)?.limitedUntil).toBe(until);
-  });
+  }
 
-  it("complete a carry the lock refused with an extended busy code too", async () => {
-    const path = databasePath();
-    const env = { GH_TOKEN: "token-a" };
-    const store = sqliteBudgetStore(path);
-    let busy = true;
-    const flaky: BudgetStore = {
-      ...store,
-      update: (key, change, nonblocking) => {
-        if (busy && key !== legacyGithubCredential(env))
-          throw Object.assign(new Error("database is locked"), {
-            code: "SQLITE_BUSY_RECOVERY",
-          });
-        return store.update(key, change, nonblocking);
-      },
-    };
-    const owners = githubOwnerResolver({
-      owners: sqliteOwnerStore(path, currentMs),
-      budget: flaky,
-      discover: discovery({ "token-a": 3 }).discover,
-    });
-    const until = currentMs() + 600_000;
-    store.update(legacyGithubCredential(env), () => held(until));
-    const found = await owners.resolve(env, 60);
-    expect(store.read(found.owner)).toBeNull();
-    busy = false;
-    expect((await owners.resolve(env)).owner).toBe(found.owner);
-    expect(store.read(found.owner)?.limitedUntil).toBe(until);
-  });
+  it("complete a carry the lock refused at the next resolve, a memoized one included", () =>
+    completeRefusedCarry("SQLITE_BUSY"));
+
+  it("complete a carry the lock refused with an extended busy code too", () =>
+    completeRefusedCarry("SQLITE_BUSY_RECOVERY"));
 
   it("wait for a carry the lock refused, within the call's deadline, before the owner is used", async () => {
     const path = databasePath();
@@ -760,6 +794,76 @@ describe("records an earlier release kept", () => {
     await short;
     const found = await long;
     expect(store.read(found.owner)?.limitedUntil).toBe(until);
+  });
+
+  it("wait for a refused carry before a known owner is used, asking nothing, until the caller's deadline or cancellation", async () => {
+    const path = databasePath();
+    const env = { GH_TOKEN: "ghs_a", JIG_GITHUB_INSTALLATION_ID: "77" };
+    const store = sqliteBudgetStore(path);
+    let refusals = Number.POSITIVE_INFINITY;
+    const controller = new AbortController();
+    let now = currentMs();
+    let onSleep: (() => void) | undefined;
+    const { discover, asked } = discovery({});
+    const owners = githubOwnerResolver({
+      owners: sqliteOwnerStore(path, () => now),
+      budget: {
+        ...store,
+        update: (key, change, nonblocking) => {
+          if (refusals-- > 0)
+            throw Object.assign(new Error("database is locked"), {
+              code: "SQLITE_BUSY",
+            });
+          return store.update(key, change, nonblocking);
+        },
+      },
+      discover,
+      clock: () => now,
+      sleep: async (ms) => {
+        now += ms;
+        onSleep?.();
+      },
+    });
+    const until = now + 600_000;
+    store.update(legacyGithubCredential(env), () => held(until));
+    const owner = installationOwner("github.com", 77);
+
+    const deadline = now + 100;
+    expect((await owners.knownSettled(env, deadline))?.owner).toBe(owner);
+    expect(now).toBe(deadline);
+    expect(store.read(owner)).toBeNull();
+
+    onSleep = () => controller.abort();
+    const before = now;
+    await owners.knownSettled(env, now + 5_000, controller.signal);
+    expect(now - before).toBeLessThan(100);
+    expect(store.read(owner)).toBeNull();
+
+    onSleep = undefined;
+    refusals = 3;
+    await owners.knownSettled(env, now + 5_000);
+    expect(store.read(owner)?.limitedUntil).toBe(until);
+    expect(asked).toEqual([]);
+    expect(
+      await owners.knownSettled({ GH_TOKEN: "never-asked" }, now + 5_000),
+    ).toBeNull();
+  });
+
+  it("carries a refusal received on the token record after owner discovery", async () => {
+    const path = databasePath();
+    const env = { GH_TOKEN: "token-a" };
+    const budget = sqliteBudgetStore(path);
+    const owners = githubOwnerResolver({
+      owners: sqliteOwnerStore(path, currentMs),
+      budget,
+      discover: discovery({ "token-a": 3 }).discover,
+    });
+    const { owner } = await owners.resolve(env);
+    const until = currentMs() + 600_000;
+    // HTTPS took the token key before discovery, then received its answer.
+    budget.update(legacyGithubCredential(env), () => held(until));
+    await owners.resolve(env);
+    expect(budget.read(owner)?.limitedUntil).toBe(until);
   });
 
   it("give up on a carry the lock keeps refusing once the call's one deadline passes, discovery and settling together", async () => {

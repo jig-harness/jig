@@ -1,4 +1,6 @@
+import { managedReviewerPolicy } from "./github-readiness.ts";
 // Scope: validate the base branch, tip and hold-label policy returned by GitHub.
+import { isTestPostgres, type TestPostgres } from "@jig/protocol/contract";
 import {
   DEFAULT_HOLD_LABELS,
   parseHoldLabels,
@@ -7,13 +9,18 @@ import {
   githubCloseLabelsFrom,
   githubParkingFrom,
 } from "../../../../plugin/shared/tracker/github/parking.ts";
+import { parseTrackerLabels } from "../../../../plugin/shared/tracker-labels.ts";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import {
   type KeepPriorities,
   prioritiesRef,
 } from "./github-priorities-record.ts";
-import type { GithubRepository, ManagedBase } from "./github-reader-types.ts";
+import type {
+  GithubRepository,
+  ManagedBase,
+  PickupMarks,
+} from "./github-reader-types.ts";
 import { priorityPolicyError } from "./github-priority.ts";
 import { BASE_QUERY } from "./github-queries.ts";
 import {
@@ -27,7 +34,26 @@ import {
   type SourceAnswer,
   unread,
 } from "./read.ts";
-import type { Json } from "./values.ts";
+import { type Json, stableId, text } from "./values.ts";
+
+/** The expected repository in an answer. A missing one, another repository
+ * under the same name, or the same repository under another owner (it was
+ * transferred) means the expected one is not visible. */
+export function visibleRepository(
+  answer: SourceAnswer,
+  repository: GithubRepository,
+): Json | undefined {
+  const found = object(object(answer.data)?.repository);
+  return found &&
+    stableId(found.databaseId) === repository.repositoryId &&
+    stableId(object(found.owner)?.databaseId) === repository.ownerId
+    ? found
+    : undefined;
+}
+
+/** The ref configured for pickup, or the default branch reported by GitHub. */
+export const managedBaseOf = (repository: GithubRepository, answer: Json) =>
+  repository.baseBranch ?? text(object(answer.defaultBranchRef)?.name, 255);
 
 /** Git object expression for `.config/jig.yaml` on the repository's base branch. */
 export const issuePolicyRef = ({ baseBranch }: GithubRepository) =>
@@ -35,6 +61,17 @@ export const issuePolicyRef = ({ baseBranch }: GithubRepository) =>
 
 /** Where an issue/base answer holds the `.config/jig.yaml` blob. */
 const ISSUE_POLICY_PATH = ["repository", "priorityPolicy"];
+
+/** Use defaults only for a policy GitHub confirms does not exist. */
+export function issuePolicyBlob(
+  enclosing: Json,
+  errors: ReturnType<typeof answerErrors>,
+) {
+  const failures = errors.filter(priorityPolicyError);
+  if (failures.some((error) => !missing(error, ISSUE_POLICY_PATH)))
+    return undefined;
+  return failures.length ? null : enclosing.priorityPolicy;
+}
 
 const SHA = /^[a-f0-9]{40}$/;
 
@@ -95,6 +132,20 @@ function locatePolicyDocument(
   if (blob?.isTruncated !== false || typeof blob.text !== "string")
     return { ok: false };
   return { ok: true, doc: Bun.YAML.parse(blob.text) };
+}
+
+/** Undefined is no service. Null is a declaration that cannot be honored. */
+function testPostgresFrom(doc: unknown): TestPostgres | undefined | null {
+  const setting = object(object(doc)?.dispatch)?.test_postgres;
+  if (setting === undefined) return undefined;
+  const config = object(setting);
+  if (
+    !config ||
+    Object.keys(config).some((key) => key !== "major" && key !== "url_env")
+  )
+    return null;
+  const requested = { major: config.major, urlEnv: config.url_env };
+  return isTestPostgres(requested) ? requested : null;
 }
 
 export function baseAt(
@@ -174,22 +225,75 @@ function validateBaseAnswer(
   if (!holdLabels)
     return { ok: false, invalidPolicy: true, failure: INVALID_POLICY };
   const policyDoc = locatePolicyDocument(found);
-  const githubParking = policyDoc.ok
-    ? githubParkingFrom(policyDoc.doc)
-    : undefined;
-  const githubCloseLabels = policyDoc.ok
-    ? githubCloseLabelsFrom(policyDoc.doc, holdLabels)
-    : undefined;
+  const testPostgres = testPostgresFrom(
+    policyDoc.ok ? policyDoc.doc : undefined,
+  );
+  if (testPostgres === null)
+    return {
+      ok: false,
+      invalidPolicy: false,
+      failure: unread(
+        "invalid-reply",
+        null,
+        "dispatch.test_postgres must give a PostgreSQL major and distinct database URL variable names in url_env.",
+      ),
+    };
+  const fields = policyFields(policyDoc, holdLabels);
+  if (typeof fields === "string")
+    return {
+      ok: false,
+      invalidPolicy: false,
+      failure: unread("invalid-reply", null, fields),
+    };
   return {
     ok: true,
     base: {
       ...base.value,
       allowedProviders: providerPolicy.providers,
-      ...(githubParking ? { githubParking } : {}),
-      ...(githubCloseLabels ? { githubCloseLabels } : {}),
+      ...(testPostgres ? { testPostgres } : {}),
+      ...fields,
     },
     holdLabels,
   };
+}
+
+/** What the managed branch's policy document grants beside its hold labels,
+ * or why it cannot be honored. */
+function policyFields(
+  policyDoc: ReturnType<typeof locatePolicyDocument>,
+  holdLabels: readonly string[],
+) {
+  if (!policyDoc.ok) return reviewerPolicyField(undefined);
+  const { doc } = policyDoc;
+  const pickupMarks = pickupMarksFrom(doc);
+  if (typeof pickupMarks === "string") return pickupMarks;
+  const githubParking = githubParkingFrom(doc);
+  const githubCloseLabels = githubCloseLabelsFrom(doc, holdLabels);
+  return {
+    ...reviewerPolicyField(doc),
+    ...(githubParking ? { githubParking } : {}),
+    ...(githubCloseLabels ? { githubCloseLabels } : {}),
+    pickupMarks,
+  };
+}
+
+/** The label roles that keep an issue from a pickup, or why they cannot be
+ * read: an unread role could leave an epic or a person's issue offered. */
+function pickupMarksFrom(doc: unknown): PickupMarks | string {
+  try {
+    const { epic, epicTypes, hitl, manualOps } = parseTrackerLabels(
+      object(doc) ?? {},
+    );
+    return { epic, epicTypes, hitl, manualOps };
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    return `The repository's .config/jig.yaml issue_tracker.labels is invalid: ${error.message.slice(0, 200)}`;
+  }
+}
+
+function reviewerPolicyField(doc: unknown) {
+  const reviewerPolicy = managedReviewerPolicy(doc);
+  return reviewerPolicy === undefined ? {} : { reviewerPolicy };
 }
 
 /** Fenced in-memory cache of repository hold labels, keyed by repository ID.
@@ -268,9 +372,10 @@ export async function readBase(
     return checked.failure;
   }
   rememberHoldLabels(checked.holdLabels, pages.startedAtMs);
-  return ok({
+  const base = {
     ...checked.base,
     holdLabels: checked.holdLabels,
     holdLabelsObservedAtMs: pages.startedAtMs,
-  });
+  };
+  return ok(base);
 }

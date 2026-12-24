@@ -47,10 +47,12 @@ import {
   type Writer,
 } from "../../../../../../../plugin/shared/records/writer.ts";
 import {
+  isAppBotLogin,
   isTrustedAuthor,
   type VerifiedAuthor,
 } from "../../../../shared/trusted-authors.ts";
 import { matches } from "../../../../../../../plugin/shared/shapes.ts";
+import { parseMs } from "../../../../../../../plugin/shared/time.ts";
 import { heldFromLedger } from "./ledger-held.ts";
 import { isOptionalTargetedChecks } from "./targeted-checks.ts";
 export { heldFromLedger } from "./ledger-held.ts";
@@ -105,10 +107,12 @@ import {
 import {
   isOptionalChurnAckRound,
   isOptionalLedgerRoundPaths,
+  isOptionalOlderRoundPaths,
   ledgerChurnFields,
   OLDER_ROUND_PATHS_CUT,
   seedChurnFields,
 } from "./ledger-churn.ts";
+import { isOptionalCutEscalationRound } from "./round-paths.ts";
 import {
   cutToFit,
   OLDER_PARKS_CUT,
@@ -227,7 +231,9 @@ export interface Ledger
   /** The resolution receipts of the parks re-arms unparked (`resolution-receipt.ts`); absent in a ledger written before them. */
   resolvedParks?: ResolutionReceipt[];
   roundPaths?: RoundPaths[];
+  olderRoundPaths?: RoundPaths[];
   churnAckRound?: number;
+  cutEscalationRound?: number;
   roundEvidence?: LedgerRoundObservation[];
   driver: LedgerDriver;
   /** The handoff narrative's last lines. */
@@ -511,6 +517,10 @@ function ledgerFault(v: Record<string, unknown>): string {
     summaryAnswers: () => isOptionalSummaryAnswers(v.summaryAnswers),
     resolvedParks: () => isOptionalResolvedParks(v.resolvedParks),
     roundPaths: () => isOptionalLedgerRoundPaths(v.roundPaths, v.round),
+    olderRoundPaths: () =>
+      isOptionalOlderRoundPaths(v.olderRoundPaths, v.roundPaths, v.round),
+    cutEscalationRound: () =>
+      isOptionalCutEscalationRound(v.cutEscalationRound, v.round),
     churnAckRound: () => isOptionalChurnAckRound(v.churnAckRound, v.round),
     roundEvidence: () =>
       isOptionalLedgerRoundEvidence(v.roundEvidence, v.round),
@@ -641,6 +651,7 @@ export interface ForgeComment extends VerifiedAuthor {
   id: number;
   login: string;
   association: string;
+  createdAt?: string;
   updatedAt: string;
   body: string;
 }
@@ -663,6 +674,8 @@ export interface LedgerSnapshot {
   untrusted: ForgeComment[];
   /** Marker comments whose author's repository permission could not be read. */
   unreadable: ForgeComment[];
+  /** Claim comments whose forge creation time could not be read, so they cannot be ordered. */
+  unreadableClaims: ForgeComment[];
   /** Trusted, well-formed takeover claims, ascending by id. */
   claims: ClaimComment[];
   /** The highest generation among the trusted ledgers, `0` for none. */
@@ -686,8 +699,12 @@ function markerKind(
   const isLedger = opensWith(c.body, LEDGER_MARKER);
   const isClaim = opensWith(c.body, CLAIM_MARKER);
   if (!isLedger && !isClaim) return null;
-  if (c.authorRepositoryWriter === null) return "unreadable";
-  if (!isTrusted(c, selfLogin)) return "untrusted";
+  const appBot = isAppBotLogin(c.login);
+  // An app bot's permission can never be read, but its takeover claim is
+  // still weighed, so another credential reads it rather than failing the
+  // whole snapshot. Its ledger comment is not canonical: it is untrusted.
+  if (c.authorRepositoryWriter === null && !appBot) return "unreadable";
+  if (!isTrusted(c, selfLogin) && !(appBot && isClaim)) return "untrusted";
   return isClaim ? "claim" : "ledger";
 }
 
@@ -696,6 +713,7 @@ interface Sorted {
   malformed: ForgeComment[];
   untrusted: ForgeComment[];
   unreadable: ForgeComment[];
+  unreadableClaims: ForgeComment[];
   claims: ClaimComment[];
   maxGeneration: number;
 }
@@ -710,7 +728,14 @@ function sortComment(
   if (kind === "unreadable") into.unreadable.push(c);
   if (kind === "claim") {
     const claim = parseClaim(c.body);
-    if (claim !== null) into.claims.push({ id: c.id, claim });
+    if (claim !== null) {
+      const createdAt = c.createdAt ?? "";
+      if (createdAt === "" || !Number.isFinite(parseMs(createdAt))) {
+        into.unreadableClaims.push(c);
+        return;
+      }
+      into.claims.push({ id: c.id, createdAt, claim });
+    }
   }
   if (kind !== "ledger") return;
   const parsed = parseLedger(c.body);
@@ -732,6 +757,7 @@ export function snapshotFrom(
     malformed: [],
     untrusted: [],
     unreadable: [],
+    unreadableClaims: [],
     claims: [],
     maxGeneration: 0,
   };
@@ -744,6 +770,7 @@ export function snapshotFrom(
     malformed: into.malformed,
     untrusted: into.untrusted,
     unreadable: into.unreadable,
+    unreadableClaims: into.unreadableClaims,
     claims: into.claims,
     maxGeneration: into.maxGeneration,
   };
@@ -841,6 +868,7 @@ export function seedFromLedger(
   const {
     churnAckRound: _churnAck,
     churnEvidenceLost: _churnLost,
+    cutEscalationRound: _cutEscalation,
     roundRecordsLost: _roundsLost,
     summaryAnswers: _summaryAnswers,
     summaryAnswersLost: _summaryAnswersLost,

@@ -621,11 +621,197 @@ describe("OP-EXT-01 read-only Slack notifier", () => {
         },
       },
     });
-    await notifier.notify(sampleNotice());
+    const first = await notifier.notify(sampleNotice());
+    expect(first.ok).toBe(false);
+    if (!first.ok) {
+      expect(first.failure.code).toBe("deadline-passed");
+      expect(first.failure.requests).toBe(1);
+    }
     await clock.advance(3_600_000);
     const replay = await notifier.notify(sampleNotice());
     expect(replay.ok && replay.value.status).toBe("already-delivered");
     expect(posts).toBe(1);
+  });
+
+  test("preserves cancelled failure while still storing receipt when caller aborts after Slack accepts", async () => {
+    using db = new Database(":memory:");
+    migrateHub(db);
+    const { governed } = setupGoverned();
+    const controller = new AbortController();
+    let posts = 0;
+    const notifier = createSlackNotifier({
+      governed,
+      store: createSqliteDeliveryStore(db),
+      transport: {
+        async send() {
+          posts += 1;
+          controller.abort();
+          return {
+            kind: "success",
+            value: { status: 200, host: "hooks.slack.example" },
+          };
+        },
+      },
+    });
+    const first = await notifier.notify(sampleNotice(), {
+      signal: controller.signal,
+    });
+    expect(first.ok).toBe(false);
+    if (!first.ok) {
+      expect(first.failure.code).toBe("cancelled");
+      expect(first.failure.requests).toBe(1);
+    }
+    const replay = await notifier.notify(sampleNotice());
+    expect(replay.ok && replay.value.status).toBe("already-delivered");
+    expect(posts).toBe(1);
+  });
+
+  test("handles oversized link tails, oversized individual links, and oversized keys explicitly", () => {
+    const seg = "/widgets.service";
+    const link1 = `https://github.com/sample${seg.repeat(11)}/pull/one`;
+    const link2 = `https://github.com/sample${seg.repeat(11)}/issues/two`;
+    const link3 = `https://dashboard.example/work${seg.repeat(11)}/item/three`;
+    // Combined link tail > 500 chars: keeps fitting whole links instead of dropping all of them.
+    const multiLink = renderReadOnlySlackNotice(
+      sampleNotice({
+        summary: "s".repeat(5_000),
+        decisions: [],
+        acts: [],
+        links: { pullRequest: link1, issue: link2, dashboard: link3 },
+      }),
+    );
+    expect(multiLink.ok).toBe(true);
+    if (multiLink.ok) {
+      expect(multiLink.value.text.length).toBeLessThanOrEqual(SLACK_MAX_TEXT);
+      expect(multiLink.value.text).toContain(link1);
+      expect(multiLink.value.text).toContain(link2);
+      expect(multiLink.value.text).not.toContain(link3);
+    }
+
+    // Oversized individual link (> 500 chars) is skipped whole without slicing or dropping shorter links.
+    const hugeLink = `https://github.com/sample${seg.repeat(35)}/pull/big`;
+    const shortLink = "https://github.com/sample/widgets/issues/42";
+    const mixedLinks = renderReadOnlySlackNotice(
+      sampleNotice({
+        summary: "s".repeat(5_000),
+        decisions: [],
+        acts: [],
+        links: { pullRequest: hugeLink, issue: shortLink },
+      }),
+    );
+    expect(mixedLinks.ok).toBe(true);
+    if (mixedLinks.ok) {
+      expect(mixedLinks.value.text.length).toBeLessThanOrEqual(SLACK_MAX_TEXT);
+      expect(mixedLinks.value.text).not.toContain(hugeLink.slice(0, 100));
+      expect(mixedLinks.value.text).toContain(shortLink);
+    }
+
+    // Long key (3600 chars) + 400-char link: key line stays intact instead of being sliced.
+    const longKey = `key-${"k".repeat(3_596)}`;
+    const mediumLink = `https://github.com/sample${seg.repeat(23)}/pull/four`;
+    const preservedKey = renderReadOnlySlackNotice(
+      sampleNotice({
+        key: longKey,
+        summary: "s".repeat(500),
+        decisions: [],
+        acts: [],
+        links: { pullRequest: mediumLink },
+      }),
+    );
+    expect(preservedKey.ok).toBe(true);
+    if (preservedKey.ok) {
+      expect(preservedKey.value.text.length).toBeLessThanOrEqual(
+        SLACK_MAX_TEXT,
+      );
+      expect(preservedKey.value.text.startsWith(longKey)).toBe(true);
+    }
+
+    // Oversized key (> SLACK_MAX_TEXT) with surrogate pairs is truncated cleanly while preserving short link.
+    const oversizedKey = `🦊`.repeat(2_200);
+    const hugeKey = renderReadOnlySlackNotice(
+      sampleNotice({
+        key: oversizedKey,
+        summary: "summary",
+        decisions: [],
+        acts: [],
+        links: { pullRequest: shortLink },
+      }),
+    );
+    expect(hugeKey.ok).toBe(true);
+    if (hugeKey.ok) {
+      expect(hugeKey.value.text.length).toBeLessThanOrEqual(SLACK_MAX_TEXT);
+      expect(hugeKey.value.text.isWellFormed()).toBe(true);
+      expect(hugeKey.value.text).toContain(shortLink);
+    }
+  });
+
+  test("marks sent attempt before POST so a crash before recordReceipt never duplicates delivery", async () => {
+    using db = new Database(":memory:");
+    migrateHub(db);
+    const { clock, governed } = setupGoverned();
+    const store = createSqliteDeliveryStore(db);
+    let sends = 0;
+    let crashedBytes: Uint8Array | undefined;
+    // Simulate a process that sends the POST and crashes before recordReceipt runs:
+    // snapshot the database bytes right as Slack accepts the POST.
+    const crashingNotifier = createSlackNotifier({
+      governed,
+      store,
+      transport: {
+        async send() {
+          sends += 1;
+          crashedBytes = db.serialize();
+          return {
+            kind: "success",
+            value: { status: 200, host: "hooks.slack.example" },
+          };
+        },
+      },
+    });
+    const sent = await crashingNotifier.notify(sampleNotice());
+    expect(sent.ok).toBe(true);
+    expect(crashedBytes).toBeDefined();
+    if (crashedBytes === undefined) return;
+
+    // Open the database exactly as it stood on disk when the process crashed right after Slack accepted.
+    using recoveredDb = Database.deserialize(crashedBytes);
+    const recoveredStore = createSqliteDeliveryStore(recoveredDb);
+    const recoveredGov = setupGoverned();
+    const restartedNotifier = createSlackNotifier({
+      governed: recoveredGov.governed,
+      store: recoveredStore,
+      transport: {
+        async send() {
+          sends += 1;
+          return {
+            kind: "success",
+            value: { status: 200, host: "hooks.slack.example" },
+          };
+        },
+      },
+    });
+
+    // While the in-flight lease is active, a concurrent caller defers with rate-limited.
+    const duringLease = await restartedNotifier.notify(sampleNotice());
+    expect(duringLease.ok).toBe(false);
+    if (!duringLease.ok) {
+      expect(duringLease.failure.code).toBe("rate-limited");
+      expect(duringLease.failure.requests).toBe(0);
+    }
+
+    // After the in-flight lease expires, recovery treats the crashed post as uncertain and never re-sends.
+    await recoveredGov.clock.advance(DEFAULT_NOTIFY_DEADLINE_MS + 10_000);
+    const due = await recoveredStore.listDue(recoveredGov.clock.wallMs(), 10);
+    expect(due.ok && due.value.length).toBe(0);
+
+    const afterCrash = await restartedNotifier.notify(sampleNotice());
+    expect(afterCrash.ok).toBe(false);
+    if (!afterCrash.ok) {
+      expect(afterCrash.failure.code).toBe("dependency-unavailable");
+      expect(afterCrash.failure.requests).toBe(0);
+    }
+    expect(sends).toBe(1);
+    expect(clock.wallMs()).toBeGreaterThan(0);
   });
 
   test("never re-sends a post whose outcome is unknown, and paces a zero retry delay", async () => {

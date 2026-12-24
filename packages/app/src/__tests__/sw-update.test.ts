@@ -2,6 +2,7 @@ import { describe, expect, setSystemTime, test } from "bun:test";
 import { Window } from "happy-dom";
 import {
   BUILD_QUERY_MESSAGE,
+  RECOVERY_READY_MESSAGE,
   SERVICE_WORKER_OFF_HEADER,
   SKIP_WAITING_MESSAGE,
 } from "../sw-policy.ts";
@@ -9,6 +10,7 @@ import {
   adoptDashboardReleases,
   registerDashboardServiceWorker,
   syncServiceWorker,
+  type SyncOutcome,
 } from "../sw-register.ts";
 import { installShell } from "../sw-shell.ts";
 import { attachServiceWorker } from "../sw.ts";
@@ -269,6 +271,166 @@ describe("service worker update and recovery races", () => {
     ]);
   });
 
+  test("a cached page ready to recover owns its own reload", async () => {
+    const id = "opening-page";
+    const off = Promise.withResolvers<Response>();
+    const harness = workerHarness(async () => off.promise);
+    let unregistered = false;
+    let navigated = false;
+    attachServiceWorker(
+      {
+        ...harness.worker,
+        registration: {
+          showNotification: async () => undefined,
+          async unregister() {
+            unregistered = true;
+            return true;
+          },
+        },
+        clients: {
+          ...harness.worker.clients,
+          get: async () => ({
+            id,
+            url: `${ORIGIN}/`,
+            focus: async () => undefined,
+            navigate: async () => {
+              navigated = true;
+            },
+          }),
+        },
+      },
+      BUILD_OLD,
+      {},
+      0,
+    );
+    const opening = harness.dispatch("fetch", {
+      request: Object.defineProperty(new Request(`${ORIGIN}/`), "mode", {
+        value: "navigate",
+      }),
+      resultingClientId: id,
+    });
+    await harness.dispatch("message", {
+      data: { type: RECOVERY_READY_MESSAGE },
+      source: { id },
+    });
+    off.resolve(
+      new Response("", { headers: { [SERVICE_WORKER_OFF_HEADER]: "off" } }),
+    );
+    await opening;
+    expect({ navigated, unregistered }).toEqual({
+      navigated: false,
+      unregistered: false,
+    });
+  });
+
+  test("worker-off reopens from the network and retries rejected cache deletion without a registration", async () => {
+    const id = "cached-opening";
+    const url = `${ORIGIN}/`;
+    const front = async () =>
+      new Response("", { headers: { [SERVICE_WORKER_OFF_HEADER]: "off" } });
+    const harness = workerHarness(front, {
+      [BUILD_OLD]: new Map(
+        ["/relay.html", "/relay.js", "/styles.css", "/manrope.ttf"].map(
+          (path) => [
+            `${ORIGIN}/relay-build/${BUILD_OLD}${path}`,
+            new Response(path),
+          ],
+        ),
+      ),
+      "other-app-v1": new Map(),
+    });
+    let storageUsable = false;
+    let rejectedDeletes = 0;
+    const caches = {
+      ...harness.caches.storage,
+      async delete(name: string) {
+        if (storageUsable) return harness.caches.storage.delete(name);
+        rejectedDeletes += 1;
+        throw new Error("Cache Storage unavailable");
+      },
+    };
+    let registered = true;
+    const navigations: string[] = [];
+    attachServiceWorker(
+      {
+        ...harness.worker,
+        caches,
+        registration: {
+          showNotification: async () => undefined,
+          async unregister() {
+            registered = false;
+            return true;
+          },
+        },
+        clients: {
+          ...harness.worker.clients,
+          get: async () => ({
+            id,
+            url,
+            focus: async () => undefined,
+            navigate: async (target: string) => {
+              expect(registered).toBe(false);
+              navigations.push(target);
+            },
+          }),
+        },
+      },
+      BUILD_OLD,
+      {},
+      0,
+    );
+    const opening = await harness.dispatch("fetch", {
+      request: Object.defineProperty(new Request(url), "mode", {
+        value: "navigate",
+      }),
+      resultingClientId: id,
+    });
+    expect(await opening?.text()).toBe("/relay.html");
+    expect(rejectedDeletes).toBe(1);
+    expect(registered).toBe(false);
+    expect(navigations).toEqual([url]);
+    expect(await caches.keys()).toEqual([BUILD_OLD, "other-app-v1"]);
+
+    const win = new Window({ url });
+    const serviceWorker = {
+      controller: null,
+      getRegistration: async () => undefined,
+      getRegistrations: async () => [],
+      register: () => Promise.reject(new Error("worker is off")),
+    };
+    let synced: SyncOutcome | undefined;
+    let reloads = 0;
+    const network = adoptDashboardReleases({
+      page: win.document as unknown as Document,
+      serviceWorker,
+      reload: () => {
+        reloads += 1;
+      },
+      update: async () => undefined,
+      sync: async (options) => {
+        synced = await syncServiceWorker(
+          { fetch: front, serviceWorker, caches },
+          options,
+        );
+        return synced;
+      },
+      storage: win.sessionStorage,
+    });
+    storageUsable = true;
+    network.onFeedState(
+      { phase: "offline" },
+      { phase: "live", relayBuild: "off" },
+    );
+    network.start();
+    const deadline = Date.now() + 1_000;
+    while (synced === undefined && Date.now() < deadline) {
+      await Bun.sleep(5);
+    }
+    expect(await caches.keys()).toEqual(["other-app-v1"]);
+    expect(synced).toBe("off");
+    expect(reloads).toBe(0);
+  });
+
   test("a controller replaced before the page script ran never stops the page from opening", () => {
     const win = new Window({ url: `${ORIGIN}/` });
     const page = win.document as unknown as Document;
@@ -364,7 +526,7 @@ describe("service worker update and recovery races", () => {
           queueMicrotask(() => done.resolve());
         },
       };
-      adoptDashboardReleases({
+      const adopter = adoptDashboardReleases({
         page,
         serviceWorker: {
           controller,
@@ -379,7 +541,12 @@ describe("service worker update and recovery races", () => {
           reloads += 1;
         },
         update: () => Promise.resolve(),
+        storage: win.sessionStorage,
       });
+      adopter.onFeedState(
+        { phase: "connecting" },
+        { phase: "live", relayBuild: BUILD_NEW },
+      );
       return { win, page, queries, done, reloads: () => reloads };
     };
 

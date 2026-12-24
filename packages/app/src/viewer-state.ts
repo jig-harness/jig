@@ -8,9 +8,12 @@ import type {
 } from "@jig/protocol/contract";
 import { isRepoIconDataUrl } from "@jig/protocol/repo-icon";
 import { ViewerError } from "./protocol.ts";
+import type { ReadPosition } from "./view-position.ts";
 
 type SnapshotPage = ViewerSnapshotReply["payload"];
-export type BatchPart = ViewerBatchReply["payload"];
+export type BatchPart = ViewerBatchReply["payload"] & {
+  readPosition?: ReadPosition | undefined;
+};
 
 interface RowChanges {
   readonly from: string;
@@ -20,7 +23,10 @@ interface RowChanges {
 
 export interface CommittedView {
   readonly cursor: string;
+  readonly activeWork?: boolean;
+  readonly currentActiveWork?: true;
   readonly streamSeq: number;
+  readonly readPosition?: ReadPosition | undefined;
   /** Hub clock timestamp (ms) from page 1 of a snapshot or part 1 of a batch. */
   readonly serverTimeMs?: number;
   /** The earliest the Hub can have made that page or part, by this device's
@@ -32,6 +38,9 @@ export interface CommittedView {
   readonly health: ViewerHealthSummary;
   /** Validated base64 `data:` icon URIs keyed by lowercased `owner/name`. */
   readonly repoIcons?: ReadonlyMap<string, string>;
+  /** When the Hub last named each of `repoIcons` it no longer names, by this
+   * device's clock; the others are the Hub's own. */
+  readonly repoIconsAt?: ReadonlyMap<string, number>;
   /** Set when the Hub serves no feed yet and these rows are its plain list of
    * the newest work: how much work that list counts in all. */
   readonly listed?: number;
@@ -62,6 +71,7 @@ export class SnapshotAssembly {
   readonly #inbox = new Map<string, ViewerInboxItem>();
   readonly #seen = new Set<string>();
   #first: SnapshotPage | undefined;
+  #position: ReadPosition | undefined;
   #made: Made | undefined;
 
   /** Rows read so far. */
@@ -86,8 +96,15 @@ export class SnapshotAssembly {
     };
   }
 
-  add(part: SnapshotPage, made?: Made): string | CommittedView {
-    if (this.#first === undefined) this.#made = made;
+  add(
+    part: SnapshotPage,
+    made?: Made,
+    position?: ReadPosition,
+  ): string | CommittedView {
+    if (this.#first === undefined) {
+      this.#made = made;
+      this.#position = position;
+    }
     const first = this.#first ?? part;
     this.#first = first;
     const { hasMore, nextCursor, watermarkRevision } = part.page;
@@ -116,6 +133,7 @@ export class SnapshotAssembly {
       cursor: first.cursor,
       streamSeq: first.streamSeq,
       ...this.#made,
+      ...(this.#position ? { readPosition: this.#position } : {}),
       rows: this.#rows,
       inbox: this.#inbox,
       health: first.health,
@@ -144,7 +162,7 @@ export class BatchAssembly {
       return { batchId: part.batchId, partIndex: this.#parts.length + 1 };
     }
     if (part.cursor === null) throw new ViewerError("feed-sequence");
-    return this.#commit(part.cursor, part.streamSeq);
+    return this.#commit(part.cursor, part.streamSeq, part.readPosition);
   }
 
   #valid(part: BatchPart): boolean {
@@ -197,7 +215,11 @@ export class BatchAssembly {
     return part.streamSeq === first.streamSeq + batchPart - 1;
   }
 
-  #commit(cursor: string, streamSeq: number): CommittedView {
+  #commit(
+    cursor: string,
+    streamSeq: number,
+    position: ReadPosition | undefined,
+  ): CommittedView {
     let inbox: Map<string, ViewerInboxItem> | undefined;
     let health = this.#base.health;
     let repoIcons = this.#base.repoIcons;
@@ -213,6 +235,8 @@ export class BatchAssembly {
     return {
       cursor,
       streamSeq,
+      ...(position ? { readPosition: position } : {}),
+      ...(this.#base.activeWork ? { activeWork: true } : {}),
       ...this.#made,
       ...mergeRows(this.#base, this.#parts),
       inbox: inbox ?? this.#base.inbox,

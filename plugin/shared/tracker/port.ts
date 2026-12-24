@@ -194,6 +194,10 @@ export interface Issue extends FacetValues {
   identifier: string;
   title: string;
   description: string;
+  /** The tracker's answer did not carry a complete, readable description. */
+  descriptionIncomplete?: true;
+  /** The tracker's answer did not carry a complete label list. */
+  labelsIncomplete?: true;
   url: string | null;
   updatedAt?: string;
   /** When the tracker archived this issue, or null when it is still writable. */
@@ -636,13 +640,13 @@ export interface Tracker
   reach(signal?: AbortSignal): Promise<void>;
 
   // ── Issue pickup ──
-  /** One issue with its labels and children; `null` when it does not exist. */
-  getIssue(key: string): Promise<Issue | null>;
-  /** The read-only status needed before posting a follow-up reference comment. */
+  /** One issue with its labels and children; `null` when it does not exist. An aborted `signal` ends the request in flight. */
+  getIssue(key: string, signal?: AbortSignal): Promise<Issue | null>;
+  /** The read-only status needed before posting a follow-up reference comment, and when the issue was last completed. */
   archiveStatus?(
     key: string,
     signal?: AbortSignal,
-  ): Promise<{ archivedAt: string | null } | null>;
+  ): Promise<{ archivedAt: string | null; completedAt: string | null } | null>;
   /** Complete labels, workflow state and verified size for an item linked to a delegated merge. */
   mergeItemEvidence?(
     key: string,

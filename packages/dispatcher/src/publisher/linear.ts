@@ -2,13 +2,13 @@
 // and post-merge settlement (comment with PR link and workflow state transition).
 // Every query checks organization.id and team.id so an issue of another team or
 // organization is always refused. Credentials are never logged.
+import { sourceKindOf } from "@jig/protocol/source-kind";
 import {
   formatPublicationRefusal,
   type PublicationRefusalCode,
 } from "@jig/protocol/publication-preview";
 import { MAX_SNAPSHOT_COMMENTS } from "@jig/protocol/snapshot-comments";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
-import { createHash } from "node:crypto";
 import { clip, CUT, IssueIneligible } from "../host/issue.ts";
 import { ProgramFailed } from "../host/process.ts";
 import type {
@@ -17,13 +17,24 @@ import type {
   LinearTeamSettings,
 } from "./linear-settings.ts";
 import { LinearRateLimited, person, Unanswered } from "./problem.ts";
-import type { Written } from "./tracker.ts";
+import { linearFollowupOperations } from "./linear-followup.ts";
+import { readClaimHistory } from "./linear-claim-history.ts";
+import {
+  type LinearJson as Json,
+  linearEpochMs as epochMs,
+  linearNodes as nodesOf,
+  linearObj as obj,
+  linearRecordId,
+  linearStr as str,
+  sendLinearMutation,
+  verifyLinearTeam,
+} from "./linear-graphql.ts";
+import { descriptionShown, type Written } from "./tracker.ts";
 
 type SnapshotTracker = NonNullable<WorkerSnapshotFile["tracker"]>;
 type SnapshotComment = NonNullable<SnapshotTracker["comments"]>[number];
 type SnapshotLink = NonNullable<SnapshotTracker["links"]>[number];
 type SnapshotAttachment = NonNullable<SnapshotTracker["attachments"]>[number];
-type Json = Readonly<Record<string, unknown>>;
 
 const DEADLINE_MS = 20_000;
 const UNDO_READ_MS = 5_000;
@@ -56,6 +67,7 @@ interface ReadLinearIssue {
   readonly issue: SnapshotTracker;
   readonly issueKey: string;
   readonly fullBody: string;
+  readonly bodyIncomplete: boolean;
   readonly fullLabels: readonly string[];
   readonly labelsIncomplete: boolean;
   readonly stateId: string;
@@ -81,6 +93,8 @@ interface ReadLinearIssue {
 
 /** What a claim may change of an issue. */
 export type ClaimedFields = Pick<ReadLinearIssue, "stateId" | "assigneeId">;
+
+export type LinearClaimWrite = Written & { readonly alreadySet?: true };
 
 /** Why a pickup may not claim the issue as Linear shows it now. The Hub offered
  * what it last read, so a person may have acted on the issue since. */
@@ -114,10 +128,7 @@ export function claimRefusal(
 /** The ID a marked comment is created under. Linear takes the ID from its
  * caller and makes one comment for it, so the comment is found, and never made
  * twice, also when Linear does not keep the hidden mark in the text. */
-function commentIdOf(mark: string): string {
-  const hex = createHash("sha256").update(mark).digest("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
+const commentIdOf = (mark: string): string => linearRecordId(mark);
 
 export interface LinearRoute {
   readonly work: LinearWorkId;
@@ -125,13 +136,13 @@ export interface LinearRoute {
   readonly team: LinearTeamSettings;
 }
 
-/** Parse a non-GitHub `issue:<orgId>:<teamId>:<itemId>` work ID. */
+/** Parse the `issue:<orgId>:<teamId>:<itemId>` work ID of a Linear issue. */
 export function parseLinearWorkId(workId: string): LinearWorkId | undefined {
   const parts = workId.split(":");
   if (parts.length !== 4 || parts[0] !== "issue") return undefined;
   const [, organizationId, teamId, itemId] = parts;
-  if (!organizationId || organizationId === "github.com" || !teamId || !itemId)
-    return undefined;
+  if (!organizationId || !teamId || !itemId) return undefined;
+  if (sourceKindOf(organizationId) !== "linear") return undefined;
   return { organizationId, teamId, itemId };
 }
 
@@ -166,10 +177,10 @@ export function linearRoute(
       "linear-team-unserved",
       `This host does not serve Linear team ${work.teamId}`,
     );
-  if (team.repository !== repo)
+  if (!team.repositories.includes(repo))
     return refuseRoute(
       "linear-team-mismatch",
-      `Linear team ${work.teamId} maps to ${team.repository}, not ${repo}`,
+      `Linear team ${work.teamId} maps to ${team.repositories.join(", ")}, not ${repo}`,
     );
   return { route: { work, org, team } };
 }
@@ -293,23 +304,6 @@ const COMMENT_MUTATION = `mutation JigLinearComment($id: String!, $issueId: Stri
     comment { id updatedAt }
   }
 }`;
-
-const obj = (value: unknown): Json =>
-  typeof value === "object" && value !== null ? (value as Json) : {};
-const nodesOf = (value: unknown): readonly Json[] => {
-  const nodes = obj(value).nodes;
-  return Array.isArray(nodes) ? nodes.map(obj) : [];
-};
-const str = (value: unknown): string =>
-  typeof value === "string" ? value : "";
-
-function epochMs(value: unknown): number {
-  try {
-    return Temporal.Instant.from(str(value)).epochMilliseconds;
-  } catch {
-    throw new Unanswered("Linear did not report a valid timestamp");
-  }
-}
 
 function parseStates(value: unknown): LinearWorkflowState[] {
   return nodesOf(value).flatMap((node) => {
@@ -527,25 +521,18 @@ export function linearClient(
     teamId: string,
     itemId: string,
   ) {
-    if (answer.status !== 200 || answer.hasErrors || !answer.data)
-      throw new ProgramFailed(
-        `Linear refused to read issue ${itemId} (status ${answer.status})`,
-      );
-    if (str(obj(answer.data.organization).id) !== organizationId)
-      throw new ProgramFailed(
-        "The Linear token belongs to another organization",
-      );
-    const team = obj(answer.data.team);
-    if (str(team.id) !== teamId)
-      throw new ProgramFailed(
-        `Linear team ${teamId} is not visible in organization ${organizationId}`,
-      );
+    const { team, viewer } = verifyLinearTeam(
+      answer,
+      organizationId,
+      teamId,
+      `issue ${itemId}`,
+    );
     const node = nodesOf(team.issues)[0];
     if (!node || str(node.id) !== itemId)
       throw new ProgramFailed(
         `Linear issue ${itemId} does not belong to team ${teamId}`,
       );
-    return { team, node, viewer: obj(answer.data.viewer) };
+    return { team, node, viewer };
   }
 
   function buildSnapshotIssue(
@@ -627,6 +614,7 @@ export function linearClient(
       issue,
       issueKey,
       fullBody: str(node.description),
+      bodyIncomplete: !descriptionShown(node.description),
       fullLabels,
       labelsIncomplete:
         !Array.isArray(labelPage.nodes) ||
@@ -706,27 +694,47 @@ export function linearClient(
     nested: "issue" | "comment",
     signal?: AbortSignal,
   ): Promise<Written> {
-    if (signal?.aborted)
-      throw new ProgramFailed("Stopped before the Linear write");
-    // A stop waits for the answer: a write cut off under way may have happened,
-    // and only a person could settle it.
-    const answer = await graphql(query, variables);
-    if (answer.status >= 400 && answer.status < 500 && answer.status !== 408)
-      return { refused: answer.status };
-    if (answer.status !== 200 || answer.hasErrors || !answer.data)
-      throw new Unanswered(
-        `Linear mutation answer was ambiguous (status ${answer.status})`,
-      );
-    const result = obj(answer.data[field]);
-    if (result.success === false) return { refused: 400 };
-    if (result.success !== true)
-      throw new Unanswered("Linear mutation did not confirm success");
-    const record = obj(result[nested]);
+    const sent = await sendLinearMutation(
+      graphql,
+      query,
+      variables,
+      field,
+      signal,
+    );
+    if ("refused" in sent) return sent;
+    const record = obj(sent.result[nested]);
     return { revision: epochMs(record.updatedAt) };
   }
 
+  async function readBeforeWrite(
+    teamId: string,
+    itemId: string,
+    refusal?: (read: ReadLinearIssue) => string | undefined,
+    signal?: AbortSignal,
+  ) {
+    const read = await readIssue(teamId, itemId, {
+      openOnly: false,
+      ...(signal && { signal }),
+    });
+    const reason = refusal?.(read);
+    if (reason) throw new ProgramFailed(reason);
+    return read;
+  }
+
+  const followup = linearFollowupOperations({
+    organizationId,
+    graphql,
+    readIssue,
+  });
+
   return {
     readIssue,
+    filed: followup.filed,
+    incompleteFiling: followup.incompleteFiling,
+    createFollowup: followup.createFollowup,
+    relateFollowup: followup.relateFollowup,
+    claimHistory: (teamId: string, itemId: string) =>
+      readClaimHistory(graphql, organizationId, teamId, itemId),
 
     async canPark(teamId: string, itemId: string, state: string) {
       const read = await readIssue(teamId, itemId, { openOnly: false });
@@ -757,6 +765,7 @@ export function linearClient(
         labels: read.fullLabels,
         body: read.fullBody,
         labelsIncomplete: read.labelsIncomplete,
+        bodyIncomplete: read.bodyIncomplete,
       };
     },
 
@@ -796,15 +805,11 @@ export function linearClient(
       targetState: string,
       refusal?: (read: ReadLinearIssue) => string | undefined,
       signal?: AbortSignal,
-    ): Promise<Written> {
-      const read = await readIssue(teamId, itemId, {
-        openOnly: false,
-        ...(signal && { signal }),
-      });
-      const reason = refusal?.(read);
-      if (reason) throw new ProgramFailed(reason);
+    ): Promise<LinearClaimWrite> {
+      const read = await readBeforeWrite(teamId, itemId, refusal, signal);
       const target = resolveLinearState(read.teamStates, targetState);
-      if (read.stateId === target.id) return { revision: read.updatedAtMs };
+      if (read.stateId === target.id)
+        return { revision: read.updatedAtMs, alreadySet: true };
       return await mutate(
         UPDATE_STATE_MUTATION,
         { id: itemId, stateId: target.id },
@@ -841,18 +846,17 @@ export function linearClient(
     async applyAssign(
       teamId: string,
       itemId: string,
-      configured: string,
+      assignee: string | { readonly id: string },
       refusal?: (read: ReadLinearIssue) => string | undefined,
       signal?: AbortSignal,
-    ): Promise<Written> {
-      const read = await readIssue(teamId, itemId, {
-        openOnly: false,
-        ...(signal && { signal }),
-      });
-      const reason = refusal?.(read);
-      if (reason) throw new ProgramFailed(reason);
-      const target = await resolveAssigneeDetails(read, configured, signal);
-      if (read.assigneeId === target.id) return { revision: read.updatedAtMs };
+    ): Promise<LinearClaimWrite> {
+      const read = await readBeforeWrite(teamId, itemId, refusal, signal);
+      const target =
+        typeof assignee === "string"
+          ? await resolveAssigneeDetails(read, assignee, signal)
+          : assignee;
+      if (read.assigneeId === target.id)
+        return { revision: read.updatedAtMs, alreadySet: true };
       return await mutate(
         ASSIGN_MUTATION,
         { id: itemId, assigneeId: target.id },
@@ -875,16 +879,23 @@ export function linearClient(
       mayWrite: () => boolean | Promise<boolean>,
       mayStillWrite: () => boolean = () => true,
     ): Promise<"undone" | ReadLinearIssue> {
-      const { stateId, assigneeId } = before;
+      const input = {
+        ...(claimed.stateId !== undefined && { stateId: before.stateId }),
+        ...(claimed.assigneeId !== undefined && {
+          assigneeId: before.assigneeId,
+        }),
+      };
       const compare = (read: ReadLinearIssue) => {
-        if (
-          read.stateId === before.stateId &&
-          read.assigneeId === before.assigneeId
-        )
+        const stateAlreadyRestored =
+          input.stateId === undefined || read.stateId === input.stateId;
+        const assigneeAlreadyRestored =
+          input.assigneeId === undefined ||
+          read.assigneeId === input.assigneeId;
+        if (stateAlreadyRestored && assigneeAlreadyRestored)
           return "undone" as const;
         const isOurs =
-          [stateId, claimed.stateId].includes(read.stateId) &&
-          [assigneeId, claimed.assigneeId].includes(read.assigneeId);
+          (stateAlreadyRestored || read.stateId === claimed.stateId) &&
+          (assigneeAlreadyRestored || read.assigneeId === claimed.assigneeId);
         return !isOurs || read.updatedAtMs !== revision ? read : undefined;
       };
       const first = compare(
@@ -921,7 +932,7 @@ export function linearClient(
         throw new ProgramFailed("The attempt no longer holds the issue");
       const written = await mutate(
         UNDO_MUTATION,
-        { id: itemId, input: { stateId, assigneeId } },
+        { id: itemId, input },
         "issueUpdate",
         "issue",
       );

@@ -2,10 +2,11 @@
 // belongs to the harness and not to the dispatcher, because the program that
 // starts the agent is the only one that can check what it starts it in: a
 // dispatcher that forgot a step could not be told from one that did not.
-// The agent sees the system's programs, the attempt's own directories, a home
-// of its own and a git directory of its own, and reaches its model's hosts
-// through the harness alone. Linux with bubblewrap is the one way there is;
-// anywhere else managed work on such a tool is refused.
+// The agent sees the system's programs, the repository's mise-pinned tools that
+// the host has, the attempt's own directories, a home of its own and a git
+// directory of its own, and reaches its model's hosts through the harness
+// alone. Linux with bubblewrap is the one way there is; anywhere else managed
+// work on such a tool is refused.
 import {
   existsSync,
   lstatSync,
@@ -15,8 +16,20 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
+import type { TestPostgres } from "@jig/protocol/contract";
+import {
+  describePinnedTools,
+  type PinnedToolInstall,
+  resolvePinnedTools,
+} from "@jig/protocol/pinned-tools";
 import type { AgentEnd } from "./agent.ts";
-import { AGENT_HOME, type Environment, isolatedEnv } from "./agent-env.ts";
+import { basePinnedTools } from "./base-pinned-tools.ts";
+import {
+  AGENT_HOME,
+  type Environment,
+  isolatedEnv,
+  isolatedPath,
+} from "./agent-env.ts";
 import {
   GATEWAY_CERTIFICATE,
   HOST_PORT,
@@ -209,7 +222,11 @@ const helpersOf = ({ id, program }: InstalledTool): string[] =>
   (isolatedTool(id)?.helpers ?? []).map((name) => join(dirname(program), name));
 
 /** Where everything of the attempt is found inside, each at the path it has outside. */
-type IsolationInputs = Pick<Prepared, "tool" | "workspace" | "outputDir">;
+type IsolationInputs = Pick<Prepared, "tool" | "workspace" | "outputDir"> & {
+  readonly testPostgres?: TestPostgres;
+  /** The commit whose mise files name the pinned tools, when not the checked-out one. */
+  readonly baseCommit?: string;
+};
 
 function shownFor(
   prepared: IsolationInputs,
@@ -217,6 +234,7 @@ function shownFor(
   binding: CheckedOut,
   harness: string,
   scratch: string,
+  pinned: readonly PinnedToolInstall[],
 ): Shown[] {
   const { workspace, outputDir, tool } = prepared;
   const readOnly = (at: string, from = at): Shown => ({
@@ -249,6 +267,7 @@ function shownFor(
     readOnly(OBJECTS, join(binding.commonDir, "objects")),
     readOnly(tool.program),
     ...helpersOf(tool).map((at) => readOnly(at)),
+    ...pinned.map((one) => readOnly(one.at, one.installDir)),
     readOnly(tool.pluginRoot),
     readOnly(snapshotPath),
     { at: workspace, access: "writable", from: workspace },
@@ -376,12 +395,20 @@ function entered(
   env: Environment,
   scratch: string,
   way: Way,
+  pinned: readonly PinnedToolInstall[],
 ): Outcome<Isolation> {
-  const { tool, workspace } = prepared;
+  const { tool, workspace, testPostgres } = prepared;
   const { links, shown: tops } = systemTops();
   const shown = [
     ...tops,
-    ...shownFor(prepared, snapshotPath, binding, record.harness.path, scratch),
+    ...shownFor(
+      prepared,
+      snapshotPath,
+      binding,
+      record.harness.path,
+      scratch,
+      pinned,
+    ),
   ];
   const sources = shown.flatMap(({ from }) => (from ? [from] : []));
   const exposed = exposedPrivate(env, sources);
@@ -389,6 +416,7 @@ function entered(
     return unavailable(
       `${tool.id} was not started: a managed mount exposes ${exposed}`,
     );
+  const path = isolatedPath(pinned.flatMap((one) => one.pathDirs));
   const expected: Expected = {
     tool: tool.id,
     places: [
@@ -405,15 +433,16 @@ function entered(
     ...(way.opencodeConfig === undefined
       ? {}
       : { opencodeConfig: way.opencodeConfig }),
+    path,
   };
   return ok({
-    env: isolatedEnv(env, tool.id, way.opencodeConfig),
+    env: isolatedEnv(env, tool.id, way.opencodeConfig, path),
     enter: (program, args, merge) => ({
       program: BUBBLEWRAP,
       args: [
         ...bubblewrapArgs(links, shown, workspace),
         ...["--", HARNESS, ISOLATED_COMMAND],
-        JSON.stringify({ expected, program, args, merge }),
+        JSON.stringify({ expected, program, args, merge, testPostgres }),
       ],
     }),
     refusal: () => way.refusal?.(),
@@ -618,6 +647,21 @@ export async function isolate<Inputs extends IsolationInputs>(
   const missing = helpersOf(tool).find((path) => !existsSync(path));
   if (missing !== undefined)
     return unavailable(`${tool.id} needs ${missing}, which is not there`);
+  const repositoryTools = basePinnedTools(
+    binding.commonDir,
+    prepared.baseCommit ?? binding.commit,
+  );
+  if (!repositoryTools.ok)
+    return unavailable(
+      `the repository's pinned tools cannot be read: ${repositoryTools.reason}`,
+    );
+  const resolvedTools = resolvePinnedTools(repositoryTools.tools, from);
+  if (resolvedTools.missing.length > 0)
+    return unavailable(
+      `the repository pins ${describePinnedTools(resolvedTools.missing)}, which ${
+        resolvedTools.missing.length === 1 ? "is" : "are"
+      } not installed on this host under mise`,
+    );
   const open = await wayFor(
     prepared,
     snapshotPath,
@@ -653,6 +697,7 @@ export async function isolate<Inputs extends IsolationInputs>(
       from,
       scratch,
       { ...way.value, settingsFile: own.value },
+      resolvedTools.provided,
     );
     if (!isolation.ok) close();
     return isolation;

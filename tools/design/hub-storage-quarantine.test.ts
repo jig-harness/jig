@@ -1,6 +1,6 @@
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { startHub } from "../../packages/hub/src/server.ts";
 import type {
@@ -18,6 +18,7 @@ import {
   type WireReply,
 } from "../packages/hub-server-wire.ts";
 import { result } from "../packages/hub-server-messages.ts";
+import { grant, ownerEnrollment, databaseAt } from "./hub-storage-fixture.ts";
 import {
   burnProof,
   consumeLink,
@@ -78,7 +79,7 @@ async function restore(f: Fixture, scenario: Scenario = {}) {
   if (scenario.ownerLease) {
     expect(
       await hub.acquireOwnerLease({
-        repository: "acme/app",
+        repository: "sample/widgets",
         leaseId: "9".repeat(32),
         hostId: runner.hostId,
         boot: runner.boot,
@@ -90,7 +91,7 @@ async function restore(f: Fixture, scenario: Scenario = {}) {
   }
   if (scenario.backupAfter) backup();
   if (scenario.edit) {
-    using copy = new Database(databasePath);
+    using copy = databaseAt(databasePath);
     scenario.edit(copy);
   }
   clock.nowMs = restoreMs;
@@ -513,11 +514,21 @@ test("a restart after the deadline keeps holding an effect nobody examined", asy
 
 test("a lease renewal during quarantine is answered for each lease and extends nothing", async () => {
   using f = recoveryFixture();
+  ownerEnrollment(
+    f.db,
+    {
+      ...grant,
+      subject: runner.hostId,
+      incarnation: runner.boot,
+      expiresAtMs: LIFETIME,
+    },
+    "sample/widgets",
+  );
   const restored = await restore(f, { effect: false, ownerLease: true });
   const { clock, databasePath } = restored;
   const served = await serve(restored);
   const stored = () => {
-    using reader = new Database(databasePath, { readonly: true });
+    using reader = databaseAt(databasePath, { readonly: true });
     return {
       attempts: reader.query("SELECT * FROM attempt ORDER BY work_id").all(),
       owners: reader.query("SELECT * FROM owner_lease ORDER BY repo").all(),
@@ -540,7 +551,7 @@ test("a lease renewal during quarantine is answered for each lease and extends n
         ownerLeases: [
           {
             ownerLeaseId: "9".repeat(32),
-            repo: "acme/app",
+            repo: "sample/widgets",
             ownerGeneration: 1,
           },
         ],

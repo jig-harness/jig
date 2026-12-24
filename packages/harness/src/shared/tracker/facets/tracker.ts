@@ -29,9 +29,7 @@ import {
   FACETS,
   type Facet,
   type FacetReadOptions,
-  type FacetStores,
   type FacetValues,
-  type FacetStoreReport,
   type IncompleteIssue,
   type IncompletePage,
   type IncompleteQuery,
@@ -67,9 +65,13 @@ import {
 import {
   canonical,
   fold,
-  PRIORITY_NAMES,
+  priorityNumber,
+  type PriorityName,
 } from "../../../../../../plugin/shared/tracker/facets/values.ts";
 import { isEpic } from "../../../../../../plugin/shared/tracker-labels.ts";
+import type { CoreFacetReport } from "./report.ts";
+
+export type { CoreFacetReport } from "./report.ts";
 
 /**
  * An issue as an adapter's core reads it: the facets it keeps, at most, and
@@ -118,14 +120,6 @@ function incompletePage(
   };
 }
 
-/** The adapter's own part of `facetStores`. */
-export interface CoreFacetReport {
-  facets: Partial<
-    Record<Facet, Pick<FacetStoreReport, "health" | "detection" | "moveTo">>
-  >;
-  discovery: FacetStores["discovery"];
-}
-
 /** What an adapter implements; `withFacets` makes it a `Tracker`. */
 export interface CoreTracker
   extends Omit<
@@ -153,7 +147,7 @@ export interface CoreTracker
       options?: FacetReadOptions,
     ): Promise<CorePoolIssue>;
   };
-  getIssue(key: string): Promise<CoreIssue | null>;
+  getIssue(key: string, signal?: AbortSignal): Promise<CoreIssue | null>;
   openIssues(query: PoolQuery): Promise<CorePoolIssue[]>;
   openChildren(key: string): Promise<CorePoolIssue[]>;
   poolIssue(
@@ -336,7 +330,7 @@ export function withFacets(
       const value = codec.read([owned]) as string;
       const given =
         codec.facet === "priority"
-          ? `priority: ${PRIORITY_NAMES.indexOf(value as (typeof PRIORITY_NAMES)[number]) + 1} (${value})`
+          ? `priority: ${priorityNumber(value as PriorityName)} (${value})`
           : `${codec.facet}: ${value}`;
       throw new TrackerRequestError(
         "refused",
@@ -735,8 +729,8 @@ export function withFacets(
       core.configKey === undefined
         ? JSON.stringify(facets)
         : JSON.stringify([core.configKey, facets]),
-    async getIssue(key) {
-      const issue = await rest.getIssue(key);
+    async getIssue(key, signal) {
+      const issue = await rest.getIssue(key, signal);
       return issue === null ? null : withValues(issue);
     },
     async openIssues(query) {

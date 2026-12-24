@@ -21,7 +21,7 @@ const COMMENTS_QUERY = `query JigPullComments($owner: String!, $name: String!, $
     databaseId
     pullRequest(number: $number) {
       number
-      comments(first: 100, after: $cursor) { nodes { body authorAssociation author { __typename } } pageInfo { hasNextPage endCursor } }
+      comments(first: 100, after: $cursor) { nodes { body createdAt authorAssociation author { __typename } } pageInfo { hasNextPage endCursor } }
     }
   }
 }`;
@@ -30,10 +30,11 @@ const commentsOf = (connection: unknown) =>
   wholeList(
     members(
       { ...object(connection), pageInfo: { hasNextPage: false } },
-      ({ body, authorAssociation, author }) =>
-        typeof body === "string"
+      ({ body, createdAt, authorAssociation, author }) =>
+        typeof body === "string" && typeof createdAt === "string"
           ? {
               body,
+              createdAt,
               vouched: isVouched(authorAssociation, object(author)?.__typename),
             }
           : undefined,

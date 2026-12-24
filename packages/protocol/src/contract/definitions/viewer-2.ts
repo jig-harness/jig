@@ -2,8 +2,19 @@
 // 2 of the TypeBox declaration of design/hub-protocol/schemas/viewer.schema.json.
 import { Type } from "typebox";
 import { BoundedCode, OneOf } from "../portable.ts";
+import { endedAttempts } from "./viewer-ended.ts";
 
 export const viewerPart2 = {
+  followupWrites: Type.Array(
+    Type.Object(
+      {
+        what: Type.String({ minLength: 1, maxLength: 128 }),
+        url: Type.String({ minLength: 1, maxLength: 1024 }),
+      },
+      { additionalProperties: false },
+    ),
+    { minItems: 1, maxItems: 8 },
+  ),
   workListSortSpec: Type.Object(
     {
       field: Type.Enum(
@@ -45,6 +56,11 @@ export const viewerPart2 = {
     },
     { additionalProperties: false },
   ),
+  // Outside lists tracker work for a browser that asks for it. Older browsers
+  // use it during search. All groups remain within the viewer's grant.
+  workGroup: Type.Enum(["active", "pulls", "queue", "outside"], {
+    type: "string",
+  }),
   workListReply: Type.Object(
     {
       kind: Type.Literal("work.list"),
@@ -62,6 +78,26 @@ export const viewerPart2 = {
             maxItems: 200,
           }),
           page: Type.Ref("common.schema.json#/$defs/pageInfo"),
+          endedAttempts,
+          // Counts open work in the three choices. A search also counts
+          // matching rows outside those choices for older pages. A page opting
+          // into tracker progress gets its separate count, incl. on a search.
+          groupCounts: Type.Optional(
+            Type.Object(
+              {
+                active: Type.Ref("common.schema.json#/$defs/nonNegSeq"),
+                pulls: Type.Ref("common.schema.json#/$defs/nonNegSeq"),
+                queue: Type.Ref("common.schema.json#/$defs/nonNegSeq"),
+                outsideProgress: Type.Optional(
+                  Type.Ref("common.schema.json#/$defs/nonNegSeq"),
+                ),
+                outside: Type.Optional(
+                  Type.Ref("common.schema.json#/$defs/nonNegSeq"),
+                ),
+              },
+              { additionalProperties: false },
+            ),
+          ),
         },
         { additionalProperties: false },
       ),

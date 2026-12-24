@@ -1,3 +1,4 @@
+import { mergeabilityViews } from "../intake/base-mergeability.ts";
 // Scope: connect the signed intake to the started Hub: the verifier and
 // handlers of the webhooks listener, the governed readers of each source, and
 // the schedule that keeps them current. Everything it writes goes through the
@@ -8,10 +9,10 @@ import { conventionalBindings } from "../adapters/source-bindings/conventional-r
 import { GitHubRefStore } from "../adapters/source-bindings/github-ref-store.ts";
 import {
   createGraphqlTransport,
-  GRAPHQL_URL,
   type SourceName,
 } from "../adapters/sources/graphql-transport.ts";
 import { createDeliveryLog } from "../adapters/sources/delivery-log.ts";
+import type { PullDiffReader } from "../adapters/sources/pull-diff.ts";
 import type { Fetch, HttpOptions } from "../adapters/sources/http.ts";
 import { createRegistryApi } from "../adapters/sources/registry-api.ts";
 import {
@@ -24,19 +25,14 @@ import {
   createWindowBudget,
 } from "../adapters/window-budget.ts";
 import {
-  type BreakerRegistry,
-  createRegistry,
-} from "../core/breaker-registry.ts";
-import {
   createTimeTrust,
-  type Deadline,
   type HubClock,
   startDeadline,
 } from "../core/clock.ts";
 import {
   expireProbeLease,
   type GovernedDependencies,
-  type ProbeSend,
+  type ProbeRequest,
   runProbe,
 } from "../core/governed-call.ts";
 import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
@@ -79,12 +75,13 @@ import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
 import { createLinearIssueLister } from "../intake/linear-listing.ts";
 import { startDeliveryRepair } from "../intake/delivery-repair.ts";
 import { targetNamespace } from "../intake/targets.ts";
-import type { HubAuth, HubHandlers } from "../server/types.ts";
+import type { HubAuth, HubHandlers, WebhookSource } from "../server/types.ts";
 import {
   type RecoveredHubStorage,
   repoPartition,
   type SourceTarget,
 } from "../storage/index.ts";
+import { pullItem } from "../storage/source-facts.ts";
 import { byListedAuthor, verifiedFollowupThreads } from "./adoptions.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
@@ -92,14 +89,17 @@ import {
   createSourceBindingCommands,
   type SourceBindingCommands,
 } from "./source-binding-commands.ts";
+import { breakerRegistry, KEYS, PROBE_LEASE_MS } from "./source-breakers.ts";
 import { sourceHealth } from "./source-health.ts";
 import {
-  byOwner,
+  createGithubReadersByOwner,
   forgeByOwner,
+  managedBaseRecorder,
   ownerKey,
   ownerKeys,
   readsOf,
   registryApis,
+  releaseInventoryFor,
 } from "./source-owners.ts";
 import {
   configuredSubjects,
@@ -108,17 +108,19 @@ import {
   readToken,
   type SourcesConfig,
   type SourceSecrets,
-  targetRepositoryOf,
+  targetRepositoriesOf,
+  teamTargets,
 } from "./sources-config.ts";
 
 import {
   deliveryBudgetKey,
-  GITHUB_READS,
   githubBudgetLimits,
   githubSourceBudget,
   repositoryBudgetKey,
   reserveBudgetKey,
 } from "./github-source-budget.ts";
+
+export { KEYS };
 
 export interface SourceIntakeOptions {
   readonly config: SourcesConfig;
@@ -129,6 +131,8 @@ export interface SourceIntakeOptions {
   readonly fetch: Fetch;
   readonly onDefect: (defect: IntakeDefect) => void;
   readonly onBudgetExhausted?: (wait: BudgetWait) => void;
+  /** Told of a signed delivery of a kind the Hub does not use. */
+  readonly onWebhookIgnored?: (source: WebhookSource, event: string) => void;
 }
 
 export interface SourceIntake {
@@ -136,12 +140,15 @@ export interface SourceIntake {
   readonly handlers: NonNullable<HubHandlers["webhooks"]>;
   /** A connector reported a source: read soon what that left stale. */
   wake(): void;
+  readonly lookAtMerge: (repo: string, pull: number, again: boolean) => void;
   confirmMissing(scan: EnumeratedScan): void;
   /** What a command needs to read one GitHub issue now. */
   readonly issues?: IssueSource;
   /** Reads a repository, when a GitHub source is configured. */
   readonly forge?: ForgeReader;
+  readonly releases?: ((repo: string) => Promise<unknown>) | undefined;
   readonly followupThreads?: GithubReader["followupThreads"] | undefined;
+  readonly workDiff?: PullDiffReader | undefined;
   /** The operator's commands on the bindings this Hub keeps itself. */
   readonly bindings: SourceBindingCommands;
   readonly budgetHealth: ReturnType<typeof githubSourceBudget>["health"];
@@ -154,17 +161,7 @@ export interface SourceIntake {
   start(): AsyncDisposable;
 }
 
-type SafeCheck = (input: { deadline: Deadline }) => Promise<ProbeSend>;
-
-export const KEYS = {
-  registry: "source-registry",
-  github: GITHUB_READS,
-  deliveries: "github-deliveries",
-  linear: "linear-reads",
-  linearBackground: "linear-reads.background",
-  linearDelivery: "linear-reads.delivery",
-  linearPolling: "linear-reads.polling",
-} as const;
+type SafeCheck = ProbeRequest["send"];
 
 function linearShares(linear: SourcesConfig["linear"]) {
   const limit = linear?.callsPerHour ?? 0;
@@ -202,43 +199,7 @@ const reuseFor = (sources: number) =>
     BINDING_REUSE_MS,
     Math.ceil((sources * CALLS_PER_CHECK * HOUR_MS) / REGISTRY_CALLS_PER_HOUR),
   );
-const PROBE_LEASE_MS = 15_000;
-const BACKOFF = { baseMs: 30_000, capMs: 900_000 } as const;
 const TIME_TRUST = { acceptedSkewMs: 5_000, settleMs: 60_000 } as const;
-
-/** The breaker keys of the configured sources, each with the safe check the
- * operator declares. Refused here, a wrong entry stops a start before it fences
- * the running Hub: `readConfig` asks this first. */
-export function breakerRegistry(config: SourcesConfig): BreakerRegistry {
-  const declared = new Map(
-    (config.breakers ?? []).map(({ key, safeCheck }) => [key, safeCheck]),
-  );
-  const entry = (key: string, destination: string) => ({
-    key,
-    scopeId: key,
-    destination,
-    safeCheck: declared.get(key) ?? true,
-    backoff: BACKOFF,
-    probeLeaseMs: PROBE_LEASE_MS,
-  });
-  const perOwner = (base: string, destination: string) =>
-    ownerKeys(config, base).map((key) => entry(key, destination));
-  const registry = createRegistry([
-    ...perOwner(KEYS.registry, "https://api.github.com"),
-    ...perOwner(KEYS.github, GRAPHQL_URL.github),
-    entry(KEYS.deliveries, "https://api.github.com/app/hook/deliveries"),
-    entry(KEYS.linear, GRAPHQL_URL.linear),
-  ]);
-  if (!registry.ok) throw new Refusal("invalid-configuration", registry);
-  for (const key of declared.keys())
-    if (registry.value.get(key) === undefined)
-      throw new Refusal(
-        "invalid-configuration",
-        undefined,
-        "sources.breakers names a key this Hub does not register",
-      );
-  return registry.value;
-}
 
 /** The breaker and the budget of every source. A running Hub keeps both in its
  * storage. The checks before a restore have no storage yet, so theirs end with
@@ -403,11 +364,13 @@ function mappedLinearSource(
 ) {
   if (!github || !linear?.teamRepositories) return undefined;
   const teams = Object.entries(linear.teamRepositories).flatMap(
-    ([teamId, repositoryId]) => {
-      const matched = github.repositories.find(
-        (known) => known.repositoryId === repositoryId,
-      );
-      return matched ? [{ teamId, repository: matched }] : [];
+    ([teamId, mapping]) => {
+      const repositories = teamTargets({ github, linear }, teamId);
+      const [repository] = repositories;
+      if (!repository) return [];
+      return typeof mapping === "string"
+        ? [{ teamId, repository }]
+        : [{ teamId, repository, labelled: { mapping, repositories } }];
     },
   );
   return teams.length > 0
@@ -481,6 +444,35 @@ function optionalRepoIconStore(
     : undefined;
 }
 
+function connectWorkDiff(
+  config: SourcesConfig,
+  http: HttpOptions,
+  governed: GovernedDependencies,
+  githubBudget: ReturnType<typeof githubSourceBudget>,
+): PullDiffReader {
+  const repositories = new Map(
+    config.github?.repositories.map(({ repositoryId, ownerId }) => [
+      repositoryId,
+      ownerId,
+    ]),
+  );
+  return async (pull, signal) => {
+    const { repositoryId } = pull;
+    const ownerId = repositories.get(repositoryId);
+    if (!ownerId) return undefined;
+    const key = ownerKey(config, KEYS.github, ownerId);
+    const { pullDiff } = createRegistryApi({
+      ...http,
+      ...githubBudget.http(ownerId),
+      governed,
+      key,
+      budgetKey: repositoryBudgetKey(key, repositoryId),
+      token: readsOf(config, ownerId),
+    });
+    return pullDiff(pull, { signal, deadlineAt: http.clock.wallMs() + 4_000 });
+  };
+}
+
 export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const isByListedAuthor = byListedAuthor(config.github, storage);
@@ -539,7 +531,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     nowMs,
   );
   const sources = configuredSubjects(config).map((subject) =>
-    configuredSource(subject, targetRepositoryOf(config, subject)),
+    configuredSource(subject, targetRepositoriesOf(config, subject)),
   );
   const storedHere = (subject: SourceSubject) =>
     storage.storedSource(subject, storage.fence.recoveryEpoch);
@@ -625,36 +617,29 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   }
   const githubReader =
     github &&
-    byOwner(
-      new Map(
-        github.owners.map(({ ownerId }) => {
-          const key = ownerKey(config, KEYS.github, ownerId);
-          const delivery = deliveryBudgetKey(key);
-          return [
-            ownerId,
-            createGithubReader({
-              ...source("github", key, readsOf(config, ownerId), ownerId),
-              ...(limits[delivery] ? { deliveryBudgetKey: delivery } : {}),
-              budgetFor: (id, priority) =>
-                priority ? reserveBudgetKey(key) : repositoryBudgetKey(key, id),
-              forgeId: GITHUB_FORGE,
-              repositories: github.repositories.filter(
-                (repository) => repository.ownerId === ownerId,
-              ),
-              comparisonFiles: true,
-              tracksReadiness: (repo, number) =>
-                storage.tracksPullReadiness(repo, number),
-              isTakenOver: (workId) =>
-                storage.isTakenOver(workId) || isByListedAuthor(workId),
-              relabelled: (target) =>
-                (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
-              onHubMark: noteHub,
-            }),
-          ];
-        }),
-      ),
-      github.repositories,
-    );
+    createGithubReadersByOwner(github, (ownerId, readEpicChildFacts) => {
+      const key = ownerKey(config, KEYS.github, ownerId);
+      const delivery = deliveryBudgetKey(key);
+      return createGithubReader({
+        ...source("github", key, readsOf(config, ownerId), ownerId),
+        ...(limits[delivery] ? { deliveryBudgetKey: delivery } : {}),
+        budgetFor: (id, priority) =>
+          priority ? reserveBudgetKey(key) : repositoryBudgetKey(key, id),
+        forgeId: GITHUB_FORGE,
+        repositories: github.repositories.filter(
+          (repository) => repository.ownerId === ownerId,
+        ),
+        comparisonFiles: true,
+        tracksReadiness: (repo, number) =>
+          storage.tracksPullReadiness(repo, number),
+        isTakenOver: (workId) =>
+          storage.isTakenOver(workId) || isByListedAuthor(workId),
+        relabelled: (target) => (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
+        onManagedBase: managedBaseRecorder(github.repositories, storage),
+        onHubMark: noteHub,
+        readEpicChildFacts,
+      });
+    });
   const { reader: linearReader, issues: linearIssues } = linear
     ? buildLinearSource(
         source("linear", KEYS.linear, () => {
@@ -704,8 +689,10 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       reader: linearReader,
       refresher,
       pickupLabel: linear.pickupLabel,
-      repositoryFor: (teamId) => linear.teamRepositories?.[teamId] ?? null,
+      isMapped: (teamId) => linear.teamRepositories?.[teamId] !== undefined,
     });
+
+  const trackerListers = new Map([["linear", linearLister]]);
 
   const pulls =
     github &&
@@ -719,7 +706,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
           (repo) => repo.repositoryId === repositoryId,
         );
         return repository
-          ? storage.pullsToRead(
+          ? storage.capturePullsToRead(
               repoPartition(GITHUB_FORGE, repositoryId),
               `${repository.owner}/${repository.name}`,
               nowMs(),
@@ -807,6 +794,13 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     }
   }
 
+  const mergeViews = mergeabilityViews();
+  const mergeRepositories = new Map(
+    github?.repositories.map((repo) => [
+      `${repo.owner}/${repo.name}`.toLowerCase(),
+      repo.repositoryId,
+    ]),
+  );
   let schedule: SourceSchedule | undefined;
   const intake = createWebhookHandlers({
     ...notice,
@@ -814,6 +808,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     forgeId: GITHUB_FORGE,
     ...(linear ? { linear } : {}),
     onLabel: noteLabel,
+    onIgnored: options.onWebhookIgnored,
   });
   return {
     webhook: createWebhookVerifier({ secrets, nowMs }),
@@ -829,6 +824,12 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       nowMs,
     }),
     repoIcons,
+    workDiff: connectWorkDiff(config, http, governed, githubBudget),
+    releases: releaseInventoryFor(
+      githubReader,
+      github?.repositories,
+      stopping.signal,
+    ),
     followupThreads: verifiedFollowupThreads(
       storage,
       refresher,
@@ -867,6 +868,19 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       },
     },
     wake: () => schedule?.wake(),
+    lookAtMerge(repo, pull, again) {
+      const repositoryId = mergeRepositories.get(repo.toLowerCase());
+      if (!repositoryId) return;
+      mergeViews.note(repositoryId, pull, nowMs(), again);
+      if (again) {
+        const partition = repoPartition(GITHUB_FORGE, repositoryId);
+        void refresher
+          .refresh({ partition, target: pullItem(pull) }, undefined, "repair")
+          .catch((error) =>
+            onDefect({ stage: "refresh", partition, cause: faultKind(error) }),
+          );
+      }
+    },
     bindings: createSourceBindingCommands({
       config,
       storage,
@@ -902,8 +916,19 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         refresher,
         scanner,
         ...(lister ? { lister } : {}),
-        ...(linearLister ? { linearLister } : {}),
+        trackerListers,
         ...(pulls ? { pulls } : {}),
+        ...(githubReader
+          ? {
+              mergeability: {
+                storage,
+                reader: githubReader,
+                clock,
+                onDefect,
+                views: mergeViews,
+              },
+            }
+          : {}),
         icons: repoIcons?.lister,
         recover,
       });

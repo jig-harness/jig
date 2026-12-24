@@ -3,6 +3,7 @@
 // name others, so only a viewer of the whole fleet whose grant covers all of
 // them gets an answer. To anyone else, and without a source of issues, the Hub
 // answers as one that never heard of it.
+import { wholeFleetAccess } from "../core/viewer/access.ts";
 import {
   MAX_PRIORITIES_STATUS_BYTES,
   MAX_PRIORITY_LIST,
@@ -19,6 +20,7 @@ import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { checkAuthority } from "./recovery-authority.ts";
+import { coversAllRepositories } from "./repository-scope.ts";
 
 export interface PrioritiesStatusOptions {
   readonly hub: Pick<RecoveredHubStorage, "ready">;
@@ -112,10 +114,10 @@ export function prioritiesStatusHandler({
       const message = request.message as PrioritiesStatusRequest;
       await checkAuthority(hub, request.signal);
       viewerValue(viewers.verifyAccess(access));
-      const granted = new Set(access.repositories.map((r) => r.toLowerCase()));
+      const fleet = wholeFleetAccess(access);
       const seesAll =
-        access.fleetScope === "all" &&
-        repositories.every(({ repoId }) => granted.has(repoId.toLowerCase()));
+        fleet !== undefined &&
+        coversAllRepositories(repositories, fleet.repositories);
       if (!overview || !seesAll) throw new RequestRefusal("not-found");
       return {
         status: 200,

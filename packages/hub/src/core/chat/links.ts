@@ -9,6 +9,20 @@ import type { Awaitable } from "../viewer/ports.ts";
 const CHAT_ID = /^[A-Za-z0-9._:@/-]{1,128}$/;
 const FORGE_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?$/;
 
+/** Retention classification for durable `chat-link` records in the directory partition. */
+export const CHAT_LINK_RETENTION = {
+  classification: "directory-identity-authority",
+  containsPersonalData: true,
+  fields: [
+    "workspaceId",
+    "enterpriseId",
+    "chatUserId",
+    "forgeLogin",
+    "principalId",
+  ],
+  retentionPolicy: "until-erasure",
+} as const;
+
 export interface ChatLinkKey {
   readonly workspaceId: string;
   readonly enterpriseId: string | null;
@@ -47,6 +61,16 @@ export interface ChatLinkStore {
     input: RevokeChatLinkInput,
     signal: AbortSignal,
   ): Awaitable<Outcome<boolean, ChatLinkErrorCode>>;
+  /** Execute erasure of one chat link across durable storage and recovery state. */
+  eraseLink(
+    key: ChatLinkKey,
+    signal: AbortSignal,
+  ): Awaitable<Outcome<boolean, ChatLinkErrorCode>>;
+  /** Execute erasure of every chat link bound to `principalId`. */
+  erasePrincipal(
+    principalId: string,
+    signal: AbortSignal,
+  ): Awaitable<Outcome<number, ChatLinkErrorCode>>;
 }
 
 function validId(value: unknown): value is string {
@@ -93,6 +117,12 @@ export function validateUpsertChatLink(
     linkedAtMs: input.linkedAtMs,
     revokedAtMs: null,
   });
+}
+
+export function validateChatLinkPrincipal(
+  principalId: string,
+): Outcome<string, "invalid-link"> {
+  return validId(principalId) ? ok(principalId) : failed("invalid-link");
 }
 
 /** Deterministic canonical entity key for a Slack user within a workspace/enterprise. */

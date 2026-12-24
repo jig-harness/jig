@@ -55,6 +55,9 @@ function pullIdOf(row: LinkRow): string | undefined {
  * its number. The same number may exist in several repositories. */
 export type PublicationLinks = ReadonlyMap<string, readonly Link[]>;
 
+/** The takeovers of the requested issues are sought by binding in each
+ * repository. Without statistics SQLite may instead build a temporary index
+ * over all records, reading every one of them, so the index is named. */
 export function* publicationLinks(
   readRows: WorkReadRows,
   workIds: readonly string[],
@@ -64,17 +67,26 @@ export function* publicationLinks(
       SELECT json_extract(value,'$[0]') AS id,json_extract(value,'$[1]') AS kind,
         json_extract(value,'$[2]') AS forge,json_extract(value,'$[3]') AS repo,
         json_extract(value,'$[4]') AS number FROM json_each(${JSON.stringify(requested)})
-    ), taken AS MATERIALIZED (
-      SELECT e.p,e.entity,e.binding,json_extract(e.body,'$.issue') AS issue,
-        json_extract(e.body,'$.repo') AS repo
-      FROM partition_head AS h CROSS JOIN event_record AS e
-      WHERE h.p>='repo:' AND h.p<'repo;' AND e.p=h.p AND e.family='pull-takeover'
-        AND e.revision=(SELECT MAX(n.revision) FROM event_record AS n
-          WHERE n.p=e.p AND n.family=e.family AND n.entity=e.entity)
     ), requested_pulls AS MATERIALIZED (
       SELECT *, 'repo:' || json_array(forge,repo) AS partition_key,
         json_array('pull',CAST(number AS INTEGER)) AS item_key
       FROM requested WHERE kind='pull'
+    ), taken_rows AS (
+      SELECT r.id AS requested_id,e.p,e.entity,e.family,e.revision,e.body
+      FROM requested_pulls AS r CROSS JOIN event_record AS e
+        ON e.p=r.partition_key AND e.family='pull-takeover' AND e.entity=r.item_key
+      UNION ALL
+      SELECT r.id,e.p,e.entity,e.family,e.revision,e.body
+      FROM requested AS r CROSS JOIN partition_head AS h
+        CROSS JOIN event_record AS e INDEXED BY by_binding
+          ON e.p=h.p AND e.family='pull-takeover' AND e.binding=r.id
+      WHERE r.kind='issue' AND h.p>='repo:' AND h.p<'repo;'
+    ), taken AS (
+      SELECT e.requested_id,e.p,e.entity,json_extract(e.body,'$.issue') AS issue,
+        json_extract(e.body,'$.repo') AS repo
+      FROM taken_rows AS e
+      WHERE e.revision=(SELECT MAX(n.revision) FROM event_record AS n
+        WHERE n.p=e.p AND n.family=e.family AND n.entity=e.entity)
     ), proven AS MATERIALIZED (
       SELECT e.rowid AS effect_row,e.work_id,e.p,e.attempt_no,${openedPullNumber} AS number
       FROM effect AS e WHERE ${openedPullEffect}
@@ -82,9 +94,9 @@ export function* publicationLinks(
       SELECT e.work_id AS id,'issue' AS kind,e.effect_row
       FROM proven AS e WHERE e.work_id IN (SELECT id FROM requested WHERE kind='issue')
       UNION ALL
-      SELECT r.id,r.kind,e.effect_row
-      FROM proven AS e JOIN requested_pulls AS r ON r.number=e.number
-      WHERE ${opensPullInRepo(sql`r.forge`, sql`r.repo`)}
+      SELECT pull.id,pull.kind,e.effect_row
+      FROM proven AS e JOIN requested_pulls AS pull ON pull.number=e.number
+      WHERE ${opensPullInRepo(sql`pull.forge`, sql`pull.repo`)}
     ), opened AS (
       SELECT r.id AS requested_id,e.work_id,e.attempt_no,
         CASE WHEN r.kind='pull' THEN r.id END AS pull_id,${openedPullNumber} AS number,
@@ -100,11 +112,8 @@ export function* publicationLinks(
       NULL AS taken_p,NULL AS taken_item,${agentRunFields},0 AS taken_order,opened.attempt_no AS attempt_no
     FROM opened LEFT JOIN effect ON effect.rowid=opened.launch
     UNION ALL
-    SELECT t.binding,t.issue,NULL,NULL,t.repo,NULL,NULL,t.p,t.entity,NULL,NULL,NULL,1,0
-    FROM taken AS t WHERE t.binding IN (SELECT id FROM requested WHERE kind='issue')
-    UNION ALL
-    SELECT r.id,t.issue,NULL,NULL,t.repo,NULL,NULL,t.p,t.entity,NULL,NULL,NULL,1,0
-    FROM taken AS t JOIN requested_pulls AS r ON t.p=r.partition_key AND t.entity=r.item_key
+    SELECT t.requested_id,t.issue,NULL,NULL,t.repo,NULL,NULL,t.p,t.entity,NULL,NULL,NULL,1,0
+    FROM taken AS t
     ORDER BY taken_order,taken_p,taken_item,work_id,attempt_no`);
   const byWork = new Map<string, Link[]>();
   for (const row of rows) {

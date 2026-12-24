@@ -365,6 +365,126 @@ describe.skipIf(
     ).toEqual([]);
   });
 
+  const hubProblems = (text: string) =>
+    artifactProblems(
+      artifact(undefined, text, { ...MANIFEST, name: "@jig/hub" }),
+    ).join("\n");
+  const THREADS = 'import { Worker } from "node:worker_threads";\n';
+
+  test("the program of a worker is checked like the file that holds it", () => {
+    const problems = (source: string, options = "{ eval: true }") =>
+      hubProblems(`${THREADS}new Worker(${source}, ${options});\n`);
+    const text = `${JSON.stringify(`${THREADS}String(1);`)}`;
+    expect(problems(text)).toBe("");
+    expect(problems(`\`${THREADS}String(1);\``)).toBe("");
+    expect(
+      problems(text, "{ eval: true, workerData: 1, transferList: [] }"),
+    ).toBe("");
+    expect(problems("'import \"node:dgram\"'")).toContain(
+      "main.js's worker imports node:dgram",
+    );
+    expect(problems("`Bun.fetch('http://x')`")).toContain("uses Bun.fetch");
+    for (const [source, options] of [
+      ["process.argv[2]", "{ eval: true }"],
+      ["`console.log($" + "{1})`", "{ eval: true }"],
+      ["'./other.js'", "{}"],
+      ["'console.log(1)'", "{ ...{ eval: true } }"],
+      ["'./other.js'", "{ eval: true, eval: false }"],
+      ["'./other.js'", "{ eval: true, ['eval']: false }"],
+      ["'./other.js'", "{ eval: true, ...{ eval: false } }"],
+      ["'./other.js'", "{ [eval]: true }"],
+      ["'1'", "{ eval: true, preload: './other.js' }"],
+      ["'1'", "{ eval: true, execArgv: ['--require', './other.js'] }"],
+    ] as const)
+      expect(problems(source, options)).toContain("starts a worker from");
+  });
+
+  test("a worker is found by its import, whatever its name", () => {
+    const from = 'from "node:worker_threads";\n';
+    expect(
+      hubProblems(
+        `import { Worker as W } ${from}new W(${JSON.stringify(THREADS)}, { eval: true });\n`,
+      ),
+    ).toBe("");
+    expect(
+      hubProblems(`import { MessageChannel } ${from}new MessageChannel();\n`),
+    ).toBe("");
+    for (const text of [
+      `import { Worker as W } ${from}new W("./other.js");`,
+      `import { "Worker" as W } ${from}new W("./other.js");`,
+      `import { Worker } ${from}const W = Worker; new W("./other.js");`,
+      `import { Worker } ${from}class W extends Worker {} new W("./other.js");`,
+      `import { Worker } ${from}Reflect.construct(Worker, ["./other.js"]);`,
+      `import { Worker } ${from}export { Worker };`,
+      `import * as threads ${from}new threads.Worker("./other.js");`,
+      `import * as threads ${from}const { Worker: W } = threads; new W("./o.js");`,
+      `import threads ${from}const { Worker: W } = threads; new W("./o.js");`,
+      `import { default as threads } ${from}const { Worker: W } = threads;`,
+      `export { Worker } ${from}`,
+      `export * ${from}`,
+      'const { Worker: W } = await import("node:worker_threads");',
+      'const { Worker: W } = import.meta.require("worker_threads");',
+      'const W = Worker; new W("./other.js");',
+      'new globalThis.Worker("./other.js");',
+    ])
+      expect({ text, found: hubProblems(text) }).toEqual({
+        text,
+        found: expect.stringContaining("starts a worker from"),
+      });
+  });
+
+  test("a worker's program starts no worker of its own", () => {
+    for (const nested of [
+      `${THREADS}new Worker("./other.js");`,
+      `${THREADS}new Worker("1", { eval: true });`,
+    ])
+      expect(
+        hubProblems(
+          `${THREADS}new Worker(${JSON.stringify(nested)}, { eval: true });\n`,
+        ),
+      ).toContain("main.js's worker starts a worker of its own");
+  });
+
+  test("a worker's program uses only what the check can read", () => {
+    const problems = (program: string) =>
+      hubProblems(
+        `${THREADS}new Worker(${JSON.stringify(program)}, { eval: true });\n`,
+      );
+    const data = 'import { workerData } from "node:worker_threads";\n';
+    expect(
+      problems(
+        `${data}class A { constructor(list) { this.first = list[0]; } }\nnew A(Object.entries(workerData));`,
+      ),
+    ).toBe("");
+    expect(problems("Math.max(1);")).toContain("may not run as a module");
+    for (const program of [
+      "eval('Bun.fetch(\"http://x\")')",
+      "(0, eval)('1')",
+      "const run = eval; run('1')",
+      "new Function('1')()",
+      "globalThis.eval('1')",
+      "(() => {}).constructor('1')()",
+      "(() => {})['constructor']('1')()",
+      "(() => {})[`constructor`]('1')()",
+      "const name = 'constr' + 'uctor'; (() => {})[name]('1')()",
+      "const { constructor: Make } = () => {}; Make('1')()",
+      "const { 'constructor': Make } = () => {}; Make('1')()",
+      "const { ['constr' + 'uctor']: Make } = () => {}; Make('1')()",
+      "Reflect.get(() => {}, 'con' + 'structor')('1')()",
+      "const { get } = Reflect; get(() => {}, 'con' + 'structor')('1')()",
+      "Object.getOwnPropertyDescriptor(Object.getPrototypeOf(() => {}), 'con' + 'structor')",
+      "const O = Object; O.getPrototypeOf(() => {})",
+      "import('data:text/javascript,1')",
+      "import.meta.require('util')",
+      "import { inspect } from 'node:util'; inspect(1)",
+      "setTimeout('1')",
+    ])
+      expect({ program, found: problems(data + program) }).toEqual({
+        program,
+        found: expect.stringContaining("main.js's worker uses more than"),
+      });
+  });
+
   test("a comment or string holding a require-like example passes", () => {
     expect(
       artifactProblems(
@@ -409,6 +529,17 @@ describe.skipIf(
       `import { spawnSync } from "node:child_process";\ntry { spawnSync("true"); } catch {}\nconsole.log(JSON.stringify({ package: "@jig/probe" }));\n`,
     );
     expect(installAndRun(dir, root).problems.join("\n")).toMatch(/spawnSync/);
+  });
+
+  test("the hub can keep an operation name across awaits in its installed bundle", () => {
+    const program =
+      'import { AsyncLocalStorage } from "node:async_hooks";\nconsole.log(typeof AsyncLocalStorage);\n';
+    const problems = (name: string) =>
+      artifactProblems(
+        artifact(undefined, program, { ...MANIFEST, name }),
+      ).join("\n");
+    expect(problems("@jig/hub")).toBe("");
+    expect(problems("@jig/dispatcher")).toContain("imports node:async_hooks");
   });
 
   test("the harness and the dispatcher alone may import what starts a program, and nothing else more", () => {
@@ -605,6 +736,15 @@ describe("a global, a root or a loader taken as a value", () => {
     'require.main.require("node:net");',
     'process.mainModule.require("node:net");',
     'module.parent.require("node:net");',
+    'require.main.children[0].require("node:net");',
+    'require.cache["x"].require("node:net");',
+    'module.parent.children[0].require("node:net");',
+    'module.constructor._load("bun");',
+    'require.main.constructor._load("bun");',
+    'module.constructor.prototype.require("node:net");',
+    'require.main.constructor.prototype.require("node:net");',
+    'module.__proto__.require("node:net");',
+    "const load = module.constructor.prototype.require;",
     'globalThis.process.getBuiltinModule("node:net");',
     'module.require("node:net");',
     "const get = process.getBuiltinModule;",
@@ -613,6 +753,45 @@ describe("a global, a root or a loader taken as a value", () => {
     test(`${load} is rejected`, () => {
       expect(problems(`${load}\n`)).toContain("loads a module");
     });
+
+  test("a loader reached by a computed member is rejected", () => {
+    expect(
+      problems('const k = "main"; require[k].require("bun");\n'),
+    ).toContain("reads Bun by a computed name");
+  });
+
+  test("a module object reached through a collection or constructor is not handed to a parameter", () => {
+    for (const reach of [
+      "require.main.children[0]",
+      'require.cache["x"]',
+      "module.children[0]",
+      "module.parent.children[0]",
+      "module.constructor",
+    ])
+      expect(
+        problems(
+          `function f(module) { const m = module; return m.require("bun"); }\nf(${reach});\n`,
+        ),
+      ).toContain("uses it as a value");
+  });
+
+  test("a collection's length and indices are not module objects", () => {
+    expect(
+      problems(
+        "console.log(module.children.length, [...module.children.keys()]);\n",
+      ),
+    ).toBe("");
+  });
+
+  test("reaching through a module collection as a value is rejected", () => {
+    expect(
+      problems('module.children.find(Boolean).require("bun");\n'),
+    ).toContain("uses it as a value");
+    expect(problems("module.children;\n")).toContain("uses it as a value");
+    expect(problems("Object.values(require.cache);\n")).toContain(
+      "uses it as a value",
+    );
+  });
 
   for (const load of [
     'import p from "node:process"; p.getBuiltinModule("node:vm");',
@@ -674,6 +853,7 @@ describe("a global, a root or a loader taken as a value", () => {
     "new Thing(require.main);",
     "function f(module = require.main) { return module; }",
     "function get() { return require.main; } ((module) => module.require('node:vm'))(get());",
+    "function f(module) { const m = module; return m.require('bun'); } f(require.main);",
     "const all = [module];",
     "const box = { at: process.mainModule };",
     "const either = module || {};",

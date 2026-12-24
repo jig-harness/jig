@@ -81,9 +81,16 @@ export const RELATION_OPERATIONS: Record<string, RelationOperation> = {
       return tracker.migrateRelations({ dryRun: flags.has("--dry-run") });
     },
     exitOf: (out) => {
-      const report = out as { unresolved?: unknown[]; unmarked?: unknown[] };
-      return (report.unresolved?.length ?? 0) > 0 ||
-        (report.unmarked?.length ?? 0) > 0
+      const report = out as {
+        stopped?: unknown;
+        unresolved?: unknown[];
+        unmarked?: unknown[];
+        skipped?: Array<{ reason?: string }>;
+      };
+      return report.stopped !== undefined ||
+        (report.unresolved?.length ?? 0) > 0 ||
+        (report.unmarked?.length ?? 0) > 0 ||
+        (report.skipped?.some((s) => s.reason === "unverified") ?? false)
         ? 1
         : 0;
     },

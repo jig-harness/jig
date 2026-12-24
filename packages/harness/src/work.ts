@@ -20,10 +20,12 @@ import {
   appendAttemptClientVersion,
   resolveToolClientVersion,
 } from "./clients/state.ts";
+import { baseCommitOf } from "./checkout.ts";
 import { confirm } from "./confirm.ts";
 import { GitObjects } from "./git-objects.ts";
 import { type GuardedAttempt, guardedAttempt } from "./guard.ts";
 import { type Isolation, isolate, signInsOf, VERDICT } from "./isolation.ts";
+import { TOOL_START_FAILED } from "./isolated-agent.ts";
 import {
   createOpencodeUsageStream,
   opencodeStdoutRefusal,
@@ -40,6 +42,7 @@ import { newId, type Order, readIncoming, replyBody } from "./protocol.ts";
 import { ASKED_REPLY } from "./question.ts";
 import { keepRefusedHandIn, type RefusedHandIn } from "./refused-handin.ts";
 import { resetText } from "./codex-sign-in.ts";
+import type { ClaudeAccountRefusal } from "./claude-refusal.ts";
 import {
   errorName,
   EXIT,
@@ -48,9 +51,16 @@ import {
   ok,
   type Refusal,
   refuse,
+  unavailableTool,
 } from "./refusal.ts";
 import { now, type Checkpoint, Stopped, yieldInput } from "./time.ts";
-import { isolatedTool, TOOLS, type ToolId, type ModelUsage } from "./tools.ts";
+import {
+  isolatedTool,
+  orderArgs,
+  TOOLS,
+  type ToolId,
+  type ModelUsage,
+} from "./tools.ts";
 import { type VerifiedLaunch, verifyLaunch } from "./verify.ts";
 import {
   type Broken,
@@ -153,16 +163,21 @@ function launch(
       ? brief
       : correctionPrompt(brief, order, correction);
   const remainingSec = Math.max(1, Math.ceil((deadlineAtMs - now()) / 1_000));
-  const args = spec.order({
-    model,
-    effort,
-    workspace,
-    outputDir,
-    pluginRoot: tool.pluginRoot,
-    prompt: spec.promptOnStdin === false ? prompt : undefined,
-    settingsFile: isolation?.settingsFile,
-    timeoutSeconds: remainingSec,
-  });
+  const args = orderArgs(
+    tool.id,
+    {
+      model,
+      effort,
+      workspace,
+      outputDir,
+      pluginRoot: tool.pluginRoot,
+      prompt: spec.promptOnStdin === false ? prompt : undefined,
+      settingsFile: isolation?.settingsFile,
+      timeoutSeconds: remainingSec,
+      clientVersion: resolveToolClientVersion(tool),
+    },
+    process.env,
+  );
   const merge =
     order.kind === "conflict.resolve" && correction === undefined
       ? order.payload.baseSha
@@ -229,6 +244,10 @@ async function sendRefusal(
       code: refusal.code,
       reason: refusal.reason,
       ...(resetsAtMs === undefined ? {} : { resetsAtMs }),
+      ...(refusal.toolUnavailable ? { toolUnavailable: true } : {}),
+      ...(refusal.installationTool
+        ? { installationTool: refusal.installationTool }
+        : {}),
     },
     refusal.limit === undefined ? undefined : limitMeta(resetsAtMs),
   );
@@ -292,22 +311,25 @@ function accountRefusal(
     const reported = opencodeStdoutRefusal(stdout);
     if (reported !== undefined) return reported;
   }
-  switch (TOOLS[tool].refusedWith?.(stdout)) {
-    case 401:
-      return refuse(
-        "unauthorized",
-        `the model's service refused the sign-in of ${tool} while the agent ran`,
-      );
-    case 402:
-    case 429:
-      return limitReached(
-        "budget-exhausted",
-        `the usage limit of ${tool} was reached while the agent ran; ${resetText(undefined)}`,
-        undefined,
-      );
-    default:
-      return undefined;
-  }
+  const account = TOOLS[tool].refusedWith?.(stdout, now());
+  return account === undefined ? undefined : refusalOfAccount(tool, account);
+}
+
+/** The refusal for what the model's account did to a run, in fixed words. */
+function refusalOfAccount(
+  tool: ToolId,
+  account: ClaudeAccountRefusal,
+): Refusal {
+  if (account.kind === "sign-in")
+    return refuse(
+      "unauthorized",
+      `the model's service refused the sign-in of ${tool} while the agent ran`,
+    );
+  return limitReached(
+    "budget-exhausted",
+    `the usage limit of ${tool} was reached while the agent ran; ${resetText(account.resetsAtMs)}`,
+    account.resetsAtMs,
+  );
 }
 
 /** An answer to the order, written and not yet sent. */
@@ -438,11 +460,23 @@ async function runGuarded(
     process.env[USAGE_FILE],
     session.say,
   );
+  const testPostgres =
+    order.kind === "pickup.execute" ? order.payload.testPostgres : undefined;
+  if (testPostgres && isolatedTool(prepared.tool.id) === undefined)
+    return refuse(
+      "dependency-unavailable",
+      "PostgreSQL pickup tests need agent isolation.",
+    );
+  const baseCommit = baseCommitOf(order, prepared.snapshot);
   const isolation =
     isolatedTool(prepared.tool.id) === undefined
       ? ok(undefined)
       : await isolate(
-          prepared,
+          {
+            ...prepared,
+            ...(testPostgres ? { testPostgres } : {}),
+            ...(baseCommit === undefined ? {} : { baseCommit }),
+          },
           join(session.root, order.payload.snapshot.snapshotRef),
           verified.binding,
           session.installed.record,
@@ -497,6 +531,7 @@ async function runVerified(
   const secrets = isolation?.secrets ?? [];
   const allModels: ModelUsage[] = [];
   let usageComplete = true;
+  let launches = 0;
   const run = async (correction?: {
     reason: Refusal;
     original: RefusedHandIn;
@@ -506,8 +541,9 @@ async function runVerified(
     const usageStream =
       id === "opencode" ? createOpencodeUsageStream(model) : undefined;
     const end = await untilSignedIn(
-      () =>
-        runWatchedAgent(
+      () => {
+        launches += 1;
+        return runWatchedAgent(
           order,
           prepared,
           session,
@@ -517,7 +553,8 @@ async function runVerified(
           usage,
           prGuidance,
           correction?.reason,
-        ),
+        );
+      },
       (came) =>
         id === "antigravity" &&
         "stdout" in came &&
@@ -533,6 +570,17 @@ async function runVerified(
       if (refused.length > 0)
         session.say(`the isolation refused ${id} ${refused.join(", ")}`);
     }
+    if (
+      launches === 1 &&
+      isolation !== undefined &&
+      end.code === TOOL_START_FAILED
+    )
+      return unavailableTool(
+        refuse(
+          "dependency-unavailable",
+          `${id} could not be started inside the isolation`,
+        ),
+      );
     const models = usageStream
       ? usageStream.finish()
       : TOOLS[id].usage(end.stdout, model);

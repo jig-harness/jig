@@ -20,6 +20,7 @@ import {
   recordAttempt,
 } from "../../../packages/harness/src/attempts.ts";
 import { directoryDigest } from "../../../packages/harness/src/clients/check-sandbox.ts";
+import { readCheckResults } from "../../../packages/harness/src/clients/results.ts";
 import {
   readAttemptClientVersions,
   readClientState,
@@ -27,6 +28,7 @@ import {
 } from "../../../packages/harness/src/clients/state.ts";
 import { clientsJobSpec } from "../../../packages/harness/src/clients/timer.ts";
 import {
+  checkResultsPath,
   MS_PER_DAY,
   statePath,
   toolVersionsDir,
@@ -51,6 +53,22 @@ import {
 import { skipsIsolation } from "./isolated-host.ts";
 import { Dispatcher, handshake, message, newAttempt } from "./session.ts";
 import { homeEnv, installInto, runProgram } from "./suite.ts";
+
+const waitForPublishedMarker = async (
+  path: string,
+  deadline: number,
+  onEmpty: () => void,
+): Promise<string> => {
+  while (now() < deadline) {
+    if (existsSync(path)) {
+      const published = readFileSync(path, "utf8").trim();
+      if (published !== "") return published;
+      onEmpty();
+    }
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  return "";
+};
 
 describe.skipIf(
   skipsOnWindows("file-system", "host units and client folders are POSIX"),
@@ -90,6 +108,22 @@ describe.skipIf(
     expect(files["jig-clients.service"]).toContain("21");
     expect(files["jig-clients.timer"]).toContain("OnCalendar=*-*-* 03:00:00");
     expect(files["jig-clients.timer"]).toContain("Persistent=true");
+  });
+
+  test("start marker wait ignores an empty marker until its version is published", async () => {
+    const dir = realpathSync.native(
+      mkdtempSync(join(tmpdir(), "jig-published-marker-")),
+    );
+    try {
+      const marker = join(dir, "started.flag");
+      writeFileSync(marker, "");
+      const wait = waitForPublishedMarker(marker, now() + 5_000, () => {
+        writeFileSync(marker, "2.1.100\n");
+      });
+      await expect(wait).resolves.toBe("2.1.100");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -185,6 +219,15 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       );
       expect(agyAfter1?.clientVersion).toBe("1.6.1");
       expect(agyAfter1?.program).toContain("/1.6.1/agy");
+      // The switch went through a passing result bound to the exact artifact.
+      const agyResults = () =>
+        readCheckResults(home).filter((r) => r.tool === "antigravity");
+      expect(agyResults().at(-1)).toMatchObject({
+        version: "1.6.1",
+        outcome: "pass",
+        programDigest: agyAfter1?.programDigest,
+        target: "linux-x64",
+      });
 
       // 2. Failing candidate 1.6.2 (settings refusal): stays on 1.6.1, records refusal, skips retry until newer or --force
       const v161Dir = join(toolVersionsDir(home, "antigravity"), "1.6.1");
@@ -204,6 +247,11 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       expect(upBad.value.results[0]?.status).toBe("refused");
       expect(upBad.value.results[0]?.check).toBe("settings");
       expect(directoryDigest(v161Dir)).toBe(v161Digest);
+      expect(agyResults().at(-1)).toMatchObject({
+        version: "1.6.2",
+        outcome: "fail",
+        failedCheck: "settings",
+      });
 
       const report = readClientReport(home, place);
       expect(report.ok).toBe(true);
@@ -229,8 +277,43 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       if (upSkip.ok)
         expect(upSkip.value.results[0]?.status).toBe("skipped-refused");
 
-      // 3. Newer passing candidate 1.6.3 succeeds and supersedes 1.6.1 (previous = 1.6.1; kept has 1.6.0, 1.6.1, 1.6.3)
+      // 3a. A passing candidate without a recorded result is not adopted:
+      // 1.6.1 stays in use, nothing is refused, and the next run tries again.
       fx.publishAgy("1.6.3", "ok");
+      const resultsLog = checkResultsPath(home);
+      const savedLog = readFileSync(resultsLog);
+      rmSync(resultsLog);
+      mkdirSync(resultsLog);
+      const upHeld = await updateClients({
+        home,
+        place,
+        tools: ["antigravity"],
+        env,
+        allowLoopbackSource: true,
+        sources: { antigravityBaseUrl: fx.publisherUrl },
+        installLockRoot,
+      });
+      expect(upHeld.ok).toBe(true);
+      if (upHeld.ok) {
+        expect(upHeld.value.results[0]?.status).toBe("refused");
+        expect(upHeld.value.results[0]?.check).toBe("result");
+      }
+      const recHeld = readRecord(recPath, place.caller);
+      expect(
+        recHeld.ok &&
+          recHeld.value.tools.find((t) => t.id === "antigravity")
+            ?.clientVersion,
+      ).toBe("1.6.1");
+      const heldReport = readClientReport(home, place);
+      expect(
+        heldReport.ok &&
+          heldReport.value.tools.find((t) => t.tool === "antigravity")?.refused
+            ?.version,
+      ).toBe("1.6.2");
+      rmSync(resultsLog, { recursive: true });
+      writeFileSync(resultsLog, savedLog, { mode: 0o600 });
+
+      // 3. Newer passing candidate 1.6.3 succeeds and supersedes 1.6.1 (previous = 1.6.1; kept has 1.6.0, 1.6.1, 1.6.3)
       const up3 = await updateClients({
         home,
         place,
@@ -591,6 +674,17 @@ done
 ${
   startedGate && releaseGate
     ? `if [ -n "$OUT" ]; then
+  : > "$OUT/${startedGate}"
+  # Publish only after the waiter has read the empty marker.
+  i=0
+  while [ ! -f "$OUT/${startedGate}.observed" ] && [ "$i" -lt 300 ]; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  if [ ! -f "$OUT/${startedGate}.observed" ]; then
+    echo "start marker was not observed" >&2
+    exit 1
+  fi
   echo "${version}" > "$OUT/${startedGate}"
   i=0
   while [ ! -f "$OUT/${releaseGate}" ] && [ "$i" -lt 200 ]; do
@@ -681,10 +775,12 @@ exit 0
       // Wait until Attempt #1's v2.1.100 agent is actively running
       const startedPath = join(attempt1.outputDir, "started.flag");
       const deadline = now() + 15_000;
-      while (!existsSync(startedPath) && now() < deadline)
-        await new Promise((r) => setTimeout(r, 25));
-      expect(existsSync(startedPath)).toBe(true);
-      expect(readFileSync(startedPath, "utf8").trim()).toBe("2.1.100");
+      const startedVersion = await waitForPublishedMarker(
+        startedPath,
+        deadline,
+        () => writeFileSync(`${startedPath}.observed`, ""),
+      );
+      expect(startedVersion).toBe("2.1.100");
 
       // Switch installation.json to v2.1.200 WHILE Attempt #1 is in flight
       const { switchInstallationTool } = await import(

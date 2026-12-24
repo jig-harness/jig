@@ -95,6 +95,10 @@ import {
   titlePatternFindings,
 } from "./lib/trunk-fit.ts";
 import { policyFindings, trustedFit } from "./lib/pr-policy-fit.ts";
+import {
+  testPostgresFindings,
+  workBatchSizesFindings,
+} from "./lib/config-cross-field.ts";
 import { pathFindings } from "./lib/path-fit.ts";
 import { ciPolicyFindings } from "./lib/ci-policy-fit.ts";
 import { reviewerEvidenceRule, reviewerFindings } from "./lib/reviewer-fit.ts";
@@ -508,27 +512,12 @@ function crossFieldRules(config: Config): Finding[] {
     });
   findings.push(...reviewerEvidenceRule(config));
   findings.push(...sizePointsFindings(config));
-  findings.push(...workBatchSizesFindings(config), ...trustedFit(config));
+  findings.push(
+    ...workBatchSizesFindings(config),
+    ...testPostgresFindings(config),
+    ...trustedFit(config),
+  );
   return findings;
-}
-
-/**
- * A `work_batch` section without `sizes`: work-batch then knows only the
- * batchable sizes and `review.taxonomy.sizes`, so a larger size label the
- * repository never lists is not recognised beside a batchable one.
- */
-function workBatchSizesFindings(config: Config): Finding[] {
-  if (at(config, "work_batch") === undefined) return [];
-  // A null `sizes` reads as unset, so it leaves the same gap.
-  if (at(config, "work_batch.sizes") != null) return [];
-  return [
-    {
-      id: "rule:work_batch.sizes",
-      severity: "warning",
-      message:
-        "work_batch is configured without work_batch.sizes: list every size label, batchable or not, or an issue carrying a batchable size beside an unlisted larger one is batched, and no labelling gaps are reported",
-    },
-  ];
 }
 
 /** A newer plugin installed than this session runs: the audit would judge with old criteria. */
@@ -1346,8 +1335,8 @@ export async function configFit(opts: {
   if (report.configured) {
     config = readConfigFile(opts.file) ?? {};
     report.findings.push(...legacyFields(checkConfig(config, schema)));
-    report.findings.push(...skillValidation(config, opts.file, opts.root));
-    report.findings.push(...guidanceFindings(config, opts.root));
+    const validated = skillValidation(config, opts.file, opts.root, schema);
+    report.findings.push(...validated, ...guidanceFindings(config, opts.root));
     report.findings.push(...crossFieldRules(config));
     report.findings.push(...derivations(config, schema, opts.root));
   } else

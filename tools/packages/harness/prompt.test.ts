@@ -161,6 +161,32 @@ describe("how an agent is told to work", () => {
     },
   );
 
+  test("a hosted follow-up settles the issue bound to the pickup even for a Refs or unlinked PR", () => {
+    const prompt = told("followup.execute", "followup");
+    expect(prompt).toContain(
+      "The snapshot's `tracker` is the issue the Hub bound to the pickup",
+    );
+    expect(prompt).toContain(
+      "Even when the pull request only references the issue (for example `Refs <KEY>`) or names no link",
+    );
+    expect(prompt).toContain("A `Refs` link or a checked box alone");
+    expect(prompt).toContain(
+      "settle the tracker arm and request a `state-transition` with state `closed` for the snapshot issue",
+    );
+    expect(prompt).toContain(
+      "the publisher moves it to the repository's configured settlement state",
+    );
+    expect(prompt).toContain(
+      "When a criterion is unmet, the evidence is insufficient, or the pull request says only `Part of` the snapshot issue, request no transition and say why in the summary and comment.",
+    );
+    expect(prompt).toContain(
+      "An unrelated issue the pull request names gets no transition.",
+    );
+    expect(prompt).toContain(
+      "settle the tracker arm and request the state `ops_pending` instead.",
+    );
+  });
+
   test("a pickup's pull request says what was run", () => {
     expect(told("pickup.execute")).toContain(
       "This goes into the pull request's text",

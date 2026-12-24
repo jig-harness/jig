@@ -54,11 +54,8 @@ transcripts apart, its stage, account, harness, model, duration and how it
 ended. A subscription pass's row carries no cost and takes no reservation,
 so a report can price its tokens from a rate card; usage that could not be
 read is kept as unavailable or partial, never as zero.
-The rest is not built yet: the allow list's reach over the measurement's replays,
-redirect refusal for Codex's built-in `openai` WebSocket route and for a
-built-in Claude Code account whose `settings.json` overrides `ANTHROPIC_BASE_URL`
-(see [the routing environment](#the-routing-environment)), and a
-minimum length beyond 8 characters are not enforced; the
+The rest is not built yet: the allow list's reach over the measurement's replays
+and a minimum length beyond 8 characters are not enforced; the
 per-run ceiling is not handed to the harness as its own limit, and a pass
 over it raises no need; Codex's provider refusals inside a drive's pass are
 not read by the drive; the low-quota forecast of a cap is not raised; and
@@ -206,8 +203,10 @@ for neither kind of account, and `process.env_keep` cannot keep one.
 **Provider accounts without a base URL.** Before admitting a Claude Code
 account for Anthropic or a Codex account for OpenAI with no `base_url`, Jig
 reads the harness settings in that account's configuration directory.
-Claude Code's `settings.json` can set `ANTHROPIC_BASE_URL` in its `env`
-block. Selecting a different provider through a cloud switch holds the account.
+For Claude Code, an `env.ANTHROPIC_BASE_URL` entry in `settings.json` holds
+the account, even when the URL names an allowed host. The settings-selected
+route has no cross-host redirect guard. Selecting a different provider
+through a cloud switch also holds the account.
 For Codex, Jig checks the `config.toml` endpoint overrides and the selected
 provider's inference and model catalog URLs. A custom provider needs an
 explicit endpoint and a legacy `profile` selector holds the account. An
@@ -221,6 +220,11 @@ or malformed file or an endpoint that fails the machine file's URL and host
 rules holds the account. The same provider host list and `provider_hosts`
 entries apply as for an explicit `base_url`. The held reason names the
 setting without showing its value.
+
+**Built-in Codex OpenAI with a base URL.** An explicit account `base_url`
+holds this account at admission. The built-in route uses WebSocket upgrades
+and has no cross-host redirect guard. The hold reason names the route and
+setting without showing the URL.
 
 | Harness | Provider | Credential | Emptied | Base URL |
 | --- | --- | --- | --- | --- |
@@ -494,9 +498,18 @@ The contract of the command:
      captured output with more than 256 distinct maskable values as
      `credential-command`, and otherwise scans the stderr tail line by
      line—including when the process ended on a signal (or failed to spawn):
-     any line reporting a recognized rate limit without a negation (such as
-     `"not rate-limited"`) returns `credential-rate-limited`, and every other
-     unsuccessful exit returns `credential-command`.
+     any line containing a recognized rate-limit signal whose immediate
+     pre-match context does not negate it returns `credential-rate-limited`,
+     and every other unsuccessful exit returns `credential-command`. Negation
+     is evaluated against each matched signal rather than the whole line (so a
+     negated clause does not suppress an independent rate-limit signal on the
+     same line), and recognizes a `non-` prefix or a negative cue (`not`, `no`,
+     `never`, `neither`, `nor`, `without`, `cannot`, or an `n't` contraction)
+     separated from the signal by up to three modifiers (`-ly` adverbs other
+     than additive focus adverbs such as `only` or `merely`, closed-class
+     temporal/degree adverbs, copular/aspectual auxiliaries), plus an optional
+     direct causal link (`due to`, `caused by`, `because of`, `from`) and
+     article.
   6. After a clean exit 0, a surviving background process in the command's
      process group (`groupSurvived`), more than 256 distinct maskable values in
      captured output, or an empty or otherwise refused value returns
@@ -520,7 +533,14 @@ The contract of the command:
     reads.
   - `tools/procedures/judge.ts` resolves the judge's provider account
     credential once per judge session before reserving spend, capping
-    `credential_timeout` to the remaining session time, and keeps it in memory
+    `credential_timeout` to the remaining session time. It excludes the
+    study's target and catalog checkouts and any Git working tree around the
+    launch directory. It verifies and excludes registered linked worktrees
+    of the target and catalog repositories, including bare repositories.
+    For a separate Git directory without a verifiable checkout, point the
+    study at the working tree's `.git` file. Credential
+    resolution stops when a checkout boundary cannot be verified. The judge
+    keeps the credential in memory
     for the request's authorization header (so the pre-send check rejects any
     request body carrying it). On resolution failure, nothing is reserved or
     sent and the session ends as `cancelled` or `timeout` if the run/session
@@ -664,6 +684,11 @@ subscription account has neither: its limit is the vendor's.
 - **A unit.** The ledger records a provider account's cost in micro-dollars
   (millionths of a US dollar) and the cap is compared in the same unit, so
   neither a float nor a currency string sits in a row.
+
+- **In the Hub.** A Hub keeps one day's total per account for all of its hosts.
+  Its configuration holds the caps and the prices, and the reservation of a
+  launch is where a run takes its ceiling
+  ([packages/hub/README.md](../packages/hub/README.md#spend-caps-for-metered-accounts)).
 
 ### Usage windows
 

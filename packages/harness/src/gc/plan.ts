@@ -88,6 +88,8 @@ function repositoryKinds(
         declaration.regenerable_paths,
         verifiedFiles,
         machine.verifier_roots,
+        declaration.inactive_worktree_roots,
+        machine.prune_idle_days ?? days,
       );
     });
 }

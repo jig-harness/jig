@@ -13,6 +13,22 @@ import {
 
 const TEAM_SIZE = 3_000;
 const PASS_MS = 300_000;
+// The 3,000-issue cases' wall-clock bound comes from their work. Each does at
+// most one listing interval of one-second fake-clock steps (PASS_MS / 1,000)
+// and a few network settles, the same from 600 to 12,000 seeded issues. That
+// work took 3.4-5.4 s with a whole CPU, 12-15 s with a quarter of one and
+// 37-48 s with a tenth (systemd CPUQuota); a loaded CI runner took 60.5 s,
+// about a twelfth. The bound is the slowest of those runs with a margin of 3.
+// A case that outgrows the pinned work must be measured again before the
+// bound moves.
+const CASE_STEPS = PASS_MS / 1_000;
+const CASE_SETTLES = 10;
+const CASE_WORK_MS = 60_500;
+const CASE_MARGIN = 3;
+const CASE_MS = CASE_WORK_MS * CASE_MARGIN;
+// Bun's own timeout comes after the case's deadline, so a slow run reports
+// how far the listing got instead of only timing out.
+const CASE_TIMEOUT_MS = CASE_MS + 30_000;
 
 type LinearHub = Awaited<ReturnType<typeof openLinearHub>>;
 const issueId = (index: number) => `iss-${10_000 + index}`;
@@ -31,6 +47,7 @@ function seed({ linearServer }: LinearHub, size: number) {
 test.each(["during the first listing", "between listing passes"])(
   "offers a newly marked issue %s in a 3,000-issue team",
   async (timing) => {
+    const untilMs = performance.now() + CASE_MS;
     let duringListing: (() => void) | undefined;
     await using env = await openLinearHub({
       linearPickupLabel: PICKUP_LABEL,
@@ -56,10 +73,13 @@ test.each(["during the first listing", "between listing passes"])(
     if (timing === "during the first listing") duringListing = mark;
 
     await using _running = intake.start();
-    await env.pass(() =>
-      linearServer.requests.some(
-        ({ operation }) => operation === "JigLinearOpenIssues",
-      ),
+    await env.pass(
+      () =>
+        linearServer.requests.some(
+          ({ operation }) => operation === "JigLinearOpenIssues",
+        ),
+      undefined,
+      { untilMs },
     );
     expect(env.defects).toEqual([]);
     if (timing === "between listing passes") mark();
@@ -67,7 +87,10 @@ test.each(["during the first listing", "between listing passes"])(
     await env.pass(
       () => item(env, id)?.labels.includes(PICKUP_LABEL) === true,
       2 * PASS_MS,
+      { untilMs },
     );
+    expect(env.work().steps).toBeLessThanOrEqual(CASE_STEPS);
+    expect(env.work().settles).toBeLessThanOrEqual(CASE_SETTLES);
 
     const source = intake.issues;
     if (!source) throw new Error("Missing issues source");
@@ -85,8 +108,205 @@ test.each(["during the first listing", "between listing passes"])(
       },
     ]);
   },
-  60_000,
+  CASE_TIMEOUT_MS,
 );
+
+/** The listing progress a missed `env.pass` deadline reports. */
+async function missedDeadline(env: LinearHub) {
+  let message = "";
+  try {
+    await env.pass(() => false, 1_000);
+  } catch (error) {
+    message = String(error);
+  }
+  expect(message).toContain("condition not met after 1000ms");
+  const listing = message.slice(message.indexOf("; listing=") + 10);
+  return { message, listing: JSON.parse(listing) };
+}
+
+test("a missed listing deadline reports how far the listing got", async () => {
+  await using env = await openLinearHub({ pageSize: 50 });
+  seed(env, 120);
+  await using _running = env.intake.start();
+  const { listing } = await missedDeadline(env);
+  expect(listing).toMatchObject({
+    requests: { openIssue: 3 },
+    pages: { openIssue: 3 },
+    lastOpenCursor: "page-100",
+  });
+});
+
+test("a passed wall-clock deadline reports how far the listing got", async () => {
+  await using env = await openLinearHub({ pageSize: 50 });
+  seed(env, 120);
+  await using _running = env.intake.start();
+  // Let the listing settle first: the deadline also ends a settle.
+  await env.pass(() => true);
+  let message = "";
+  try {
+    await env.pass(() => false, 60_000, { untilMs: performance.now() });
+  } catch (error) {
+    message = String(error);
+  }
+  expect(message).toContain("wall-clock deadline passed after 0ms");
+  expect(message).toContain('"lastOpenCursor":"page-100"');
+});
+
+test("a passed wall-clock deadline also ends a network settle that never quiets", async () => {
+  const held = Promise.withResolvers<undefined>();
+  await using env = await openLinearHub({
+    pageSize: 50,
+    overrideLinear({ operation, variables }) {
+      // A held page keeps a request in flight: the network never quiets.
+      if (operation === "JigLinearOpenIssues" && variables.cursor === "page-50")
+        return held.promise;
+      return undefined;
+    },
+  });
+  seed(env, 120);
+  await using _running = env.intake.start();
+  let message = "";
+  try {
+    await env.pass(() => false, 60_000, { untilMs: performance.now() });
+  } catch (error) {
+    message = String(error);
+  }
+  held.resolve(undefined);
+  expect(message).toContain("wall-clock deadline passed after 0ms");
+  // Ended on its first tick, not after the settle's 1,500.
+  expect(env.work().ticks).toBeLessThan(100);
+});
+
+test("a missed listing deadline counts a failed page as a request, not a page", async () => {
+  await using env = await openLinearHub({
+    pageSize: 50,
+    overrideLinear({ operation, variables }) {
+      if (operation === "JigLinearOpenIssues" && variables.cursor === "page-50")
+        return Response.json(
+          { errors: [{ message: "busy" }] },
+          { status: 500 },
+        );
+      return undefined;
+    },
+  });
+  seed(env, 120);
+  await using _running = env.intake.start();
+  const { listing } = await missedDeadline(env);
+  expect(listing.pages.openIssue).toBe(1);
+  expect(listing.requests.openIssue).toBeGreaterThan(1);
+  expect(listing.lastOpenCursor).toBeNull();
+});
+
+test("a missed listing deadline counts an incomplete page as a request, not a page", async () => {
+  await using env = await openLinearHub({
+    pageSize: 50,
+    overrideLinear({ operation, variables }) {
+      // Data without the issues connection: the Hub refuses it as a page.
+      if (operation === "JigLinearOpenIssues" && variables.cursor === "page-50")
+        return Response.json({
+          data: { organization: { id: WORKSPACE }, team: { id: TEAM } },
+        });
+      return undefined;
+    },
+  });
+  seed(env, 120);
+  await using _running = env.intake.start();
+  const { listing } = await missedDeadline(env);
+  expect(listing.pages.openIssue).toBe(1);
+  expect(listing.requests.openIssue).toBeGreaterThan(1);
+  expect(listing.lastOpenCursor).toBeNull();
+});
+
+test("a missed listing deadline reports a restarted change listing's window, not completion", async () => {
+  await using env = await openLinearHub({
+    pageSize: 50,
+    overrideLinear({ operation, variables }) {
+      // An incomplete second page makes the Hub restart the change window.
+      if (
+        operation === "JigLinearChangedIssues" &&
+        variables.cursor === "page-50"
+      )
+        return Response.json({
+          data: { organization: { id: WORKSPACE }, team: { id: TEAM } },
+        });
+      return undefined;
+    },
+  });
+  for (let index = 0; index < 120; index += 1) {
+    const id = issueId(index);
+    env.linearServer.issues.set(
+      id,
+      makeIssue(id, { labels: [], updatedAt: updatedAt(env) }),
+    );
+  }
+  await using _running = env.intake.start();
+  const { listing } = await missedDeadline(env);
+  expect(listing.savedChanges).toEqual({
+    cursor: null,
+    sinceMs: expect.any(Number),
+    throughMs: listing.savedChanges.sinceMs,
+  });
+});
+
+test("reports the requested team when the open-issue reply is incomplete", async () => {
+  await using env = await openLinearHub({
+    overrideLinear({ operation }) {
+      if (operation === "JigLinearOpenIssues")
+        return Response.json({
+          data: { organization: { id: WORKSPACE }, team: { id: TEAM } },
+        });
+      return undefined;
+    },
+  });
+  await using _running = env.intake.start();
+  await env.pass(() =>
+    env.linearServer.requests.some(
+      ({ operation }) => operation === "JigLinearOpenIssues",
+    ),
+  );
+  expect(env.defects).toEqual([
+    {
+      stage: "read",
+      partition: LINEAR_PARTITION,
+      target: { kind: "issues", namespace: TEAM },
+      cause: "incomplete-read",
+    },
+  ]);
+});
+
+test("the Linear open listing reconciles relations without an update or a marked issue", async () => {
+  await using env = await openLinearHub({ linearPickupLabel: PICKUP_LABEL });
+  const { hub, intake, linearServer } = env;
+  const id = issueId(0);
+  const parent = { id: issueId(1) };
+  const blocker = makeIssue(issueId(2));
+  const blockers = () =>
+    hub.hub.sourceLinks(LINEAR_PARTITION, issueTarget(TEAM, id));
+  const assign = (relations: Parameters<typeof makeIssue>[1]) =>
+    linearServer.issues.set(id, makeIssue(id, { labels: [], ...relations }));
+  assign({});
+  await using _running = intake.start();
+  await env.pass(() => item(env, id) !== undefined);
+  assign({ parent });
+  await env.pass(() => item(env, id)?.parentId === parent.id, 2 * PASS_MS);
+  expect(blockers()).toEqual([]);
+
+  assign({ parent, blockedBy: [blocker] });
+  await env.pass(() => blockers().length === 1, 2 * PASS_MS);
+  expect(blockers()).toMatchObject([
+    { relation: "blocked-by", peer: { item: issueTarget(TEAM, blocker.id) } },
+  ]);
+
+  assign({});
+  await env.pass(() => item(env, id)?.parentId === null, 2 * PASS_MS);
+  expect(blockers()).toEqual([]);
+  expect(
+    linearServer.requests.some(
+      ({ operation }) => operation === "JigLinearIssue",
+    ),
+  ).toBe(false);
+  expect(env.defects).toEqual([]);
+}, 60_000);
 
 test("polling-only background reads leave room for marked issues and changes", async () => {
   const callsPerHour = 30;

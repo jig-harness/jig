@@ -12,6 +12,11 @@ import {
   verifyCheckpointAuthority,
   verifyCheckpointProgression,
 } from "./checkpoint.ts";
+import {
+  readCheckpointFile,
+  readCheckpointDocument,
+  verifyCheckpointPartsAt,
+} from "./checkpoint-files.ts";
 import { sha256Hex } from "./digest.ts";
 import type { GitRefStore } from "./git-ref-store.ts";
 import {
@@ -46,11 +51,12 @@ import {
 } from "./registry-location.ts";
 import { type CheckpointPublicKey, checkpointKeysProblem } from "./signing.ts";
 import {
+  CHECKPOINT_PATH,
   ORG_DEFAULT_PATH,
+  type RepositorySubject,
   registryPath,
   type SourceSubject,
   subjectProblem,
-  CHECKPOINT_PATH,
 } from "./subjects.ts";
 
 /** The registry one service reads, with its clock, deadline, authority keys and memory of the last verified head. */
@@ -67,7 +73,6 @@ export interface Registry {
 /** A verified checkpoint loaded from the branch head. */
 export interface LoadedCheckpoint {
   checkpoint: Checkpoint;
-  text: string;
   digest: string;
   commitOid: string;
   /** The immediately preceding checkpoint verified by `verifyPriorLink`, or `null` on sequence 1. */
@@ -84,9 +89,10 @@ export interface LoadedHead {
   checkpoint: LoadedCheckpoint | null;
 }
 
-/** A verified subject: its binding, and what a change to its record builds on. */
+/** Verified registry history and the binding it proves, if any. */
 export interface SubjectState {
-  binding: VerifiedBinding;
+  subject: SourceSubject;
+  binding: VerifiedBinding | null;
   path: string;
   head: string;
   chain: readonly string[];
@@ -184,7 +190,12 @@ async function verifyPriorLink(
     refuse(
       `checkpoint-disputed: checkpoint ${checkpoint.sequence} priorCheckpoint digest disagrees with ${CHECKPOINT_PATH} at ${checkpoint.atCommit}`,
     );
-  const priorParsed = parseCheckpoint(prevText);
+  const priorDocument = await readCheckpointDocument(
+    pass,
+    checkpoint.atCommit,
+    prevText,
+  );
+  const priorParsed = parseCheckpoint(priorDocument.text);
   if (!priorParsed.ok)
     refuse(
       `checkpoint-corrupt: prior ${CHECKPOINT_PATH} at ${checkpoint.atCommit} ${priorParsed.problem}`,
@@ -211,18 +222,13 @@ async function verifyPriorLink(
     refuse(
       `checkpoint-disputed: prior checkpoint commit ${priorCommitOid} does not have ${prior.atCommit} as its sole parent`,
     );
-  const textAtPriorCommit = await read(
-    pass,
-    `reading ${CHECKPOINT_PATH} at ${priorCommitOid}`,
-    () => pass.store.readFile(priorCommitOid, CHECKPOINT_PATH),
-    isTextOrNull,
-    "history-unreadable",
-  );
+  const textAtPriorCommit = await readCheckpointFile(pass, priorCommitOid);
   if (textAtPriorCommit !== prevText)
     refuse(
       `checkpoint-disputed: ${CHECKPOINT_PATH} at prior commit ${priorCommitOid} disagrees with ${checkpoint.atCommit}`,
     );
   if (priorCommitOid !== checkpoint.atCommit) {
+    await verifyCheckpointPartsAt(pass, priorCommitOid, priorDocument.parts);
     const descends = await read(
       pass,
       `checking whether ${checkpoint.atCommit} descends from prior checkpoint ${priorCommitOid}`,
@@ -251,13 +257,7 @@ async function verifyNoDeletedCheckpoint(
   chain: readonly string[],
 ): Promise<void> {
   for (const oid of chain.slice(0, -1)) {
-    const earlier = await read(
-      pass,
-      `reading ${CHECKPOINT_PATH} at ${oid}`,
-      () => pass.store.readFile(oid, CHECKPOINT_PATH),
-      isTextOrNull,
-      "history-unreadable",
-    );
+    const earlier = await readCheckpointFile(pass, oid);
     if (earlier !== null)
       refuse(
         `history-disputed: ${CHECKPOINT_PATH} was deleted after commit ${oid}`,
@@ -344,28 +344,17 @@ async function verifyCheckpointAlongWalk(
   pass: Pass,
   checkpoint: Checkpoint,
   checkpointText: string,
+  parts: readonly string[],
   walkCommits: readonly string[],
   head: string,
 ): Promise<string | null> {
-  const prevText = await read(
-    pass,
-    `reading ${CHECKPOINT_PATH} at ${checkpoint.atCommit}`,
-    () => pass.store.readFile(checkpoint.atCommit, CHECKPOINT_PATH),
-    isTextOrNull,
-    "history-unreadable",
-  );
+  const prevText = await readCheckpointFile(pass, checkpoint.atCommit);
   if (prevText === checkpointText)
     refuse(
       `checkpoint-disputed: ${CHECKPOINT_PATH} already matched head at ${checkpoint.atCommit}`,
     );
   for (const oid of walkCommits.slice(0, -1)) {
-    const atOid = await read(
-      pass,
-      `reading ${CHECKPOINT_PATH} at ${oid}`,
-      () => pass.store.readFile(oid, CHECKPOINT_PATH),
-      isTextOrNull,
-      "history-unreadable",
-    );
+    const atOid = await readCheckpointFile(pass, oid);
     if (atOid === null)
       refuse(
         `history-disputed: ${CHECKPOINT_PATH} was deleted or absent at commit ${oid}`,
@@ -374,6 +363,7 @@ async function verifyCheckpointAlongWalk(
       refuse(
         `checkpoint-disputed: ${CHECKPOINT_PATH} at commit ${oid} disagrees with head ${head}`,
       );
+    await verifyCheckpointPartsAt(pass, oid, parts);
   }
   return prevText;
 }
@@ -387,20 +377,15 @@ export async function loadVerifiedHead(
   pass: Pass,
 ): Promise<LoadedHead> {
   const head = await protectedHead(pass);
-  const checkpointText = await read(
-    pass,
-    `reading ${CHECKPOINT_PATH} at ${head}`,
-    () => pass.store.readFile(head, CHECKPOINT_PATH),
-    isTextOrNull,
-    "history-unreadable",
-  );
+  const checkpointText = await readCheckpointFile(pass, head);
   if (checkpointText === null) {
     const chain = await firstParentSegment(pass, head, null);
     await verifyNoDeletedCheckpoint(pass, chain);
     return { head, chain, walkCommits: chain, checkpoint: null };
   }
 
-  const parsed = parseCheckpoint(checkpointText);
+  const document = await readCheckpointDocument(pass, head, checkpointText);
+  const parsed = parseCheckpoint(document.text);
   if (!parsed.ok)
     refuse(
       `checkpoint-corrupt: ${CHECKPOINT_PATH} at ${head} ${parsed.problem}`,
@@ -426,6 +411,7 @@ export async function loadVerifiedHead(
     pass,
     checkpoint,
     checkpointText,
+    document.parts,
     walkCommits,
     head,
   );
@@ -437,7 +423,6 @@ export async function loadVerifiedHead(
     walkCommits,
     checkpoint: {
       checkpoint,
-      text: checkpointText,
       digest: await sha256Hex(checkpointText),
       commitOid: checkpointCommit,
       prior,
@@ -465,17 +450,21 @@ export async function baselineForSubject(
   pass: Pass,
   loaded: LoadedCheckpoint | null,
   path: string,
+  preRead?: string | null,
 ): Promise<ModeBaseline | null> {
   if (loaded === null) return null;
   await verifyPriorSubjectDigest(loaded.prior, path);
   const cp = loaded.checkpoint;
-  const actual = await read(
-    pass,
-    `reading ${path} at ${cp.atCommit}`,
-    () => pass.store.readFile(cp.atCommit, path),
-    isTextOrNull,
-    "history-unreadable",
-  );
+  const actual =
+    preRead === undefined
+      ? await read(
+          pass,
+          `reading ${path} at ${cp.atCommit}`,
+          () => pass.store.readFile(cp.atCommit, path),
+          isTextOrNull,
+          "history-unreadable",
+        )
+      : preRead;
   const entry = Object.hasOwn(cp.subjects, path)
     ? cp.subjects[path]
     : undefined;
@@ -536,14 +525,34 @@ export async function baselineForDeclaration(
   };
 }
 
+/** Whether the forge can rule out a transfer. Evidence of a transfer refuses even enrollment reads. */
+async function canProveNoTransfer(
+  pass: Pass,
+  subject: RepositorySubject,
+): Promise<boolean> {
+  const transferred = await read(
+    pass,
+    `checking whether repository ${subject.repoId} transferred between namespaces`,
+    () => pass.store.repositoryTransferred(subject),
+    (value): value is boolean | null => value === null || isBoolean(value),
+    "history-unreadable",
+  );
+  if (transferred)
+    refuse(
+      `transfer-history-unverified: repository ${subject.repoId} moved between namespaces, so its absence in this registry proves nothing`,
+    );
+  return transferred === false;
+}
+
 /** The binding the subject's records and the namespace declaration prove. */
-function bindingOf(
+async function bindingOf(
+  pass: Pass,
   subject: SourceSubject,
   latest: ModeRecord | null,
   everManaged: boolean,
   declared: boolean,
   facts: { head: string; verifiedAtMs: number },
-): VerifiedBinding {
+): Promise<VerifiedBinding | null> {
   if (declared && subject.kind === "repository" && everManaged)
     refuse(
       `namespace-declaration-contradicted: ${ORG_DEFAULT_PATH} declares the namespace never enrolled, yet this repository was managed`,
@@ -569,16 +578,14 @@ function bindingOf(
     ...facts,
   });
   if (latest !== null) return unmanaged("explicit-record");
+  if (subject.kind === "tracker" || !(await canProveNoTransfer(pass, subject)))
+    return null;
   if (!declared) return unmanaged("verified-absence");
-  if (subject.kind === "repository")
-    return unmanaged("namespace-never-enrolled");
-  return refuse(
-    `tracker-unproven: ${ORG_DEFAULT_PATH} covers repositories only, so a tracker namespace needs its own record`,
-  );
+  return unmanaged("namespace-never-enrolled");
 }
 
 /** Verifies `subject` from the latest signed checkpoint (or root) to head, or throws its refusal. */
-export async function readSubject(
+export async function readSubjectState(
   registry: Registry,
   subject: SourceSubject,
   signal?: AbortSignal,
@@ -634,7 +641,8 @@ export async function readSubject(
     }
   }
 
-  const binding = bindingOf(
+  const binding = await bindingOf(
+    pass,
     subject,
     modeHistory.latest,
     modeHistory.everManaged,
@@ -643,6 +651,7 @@ export async function readSubject(
   );
   await continuity.record(pass, loaded.head, loaded.chain, atCommit);
   return {
+    subject,
     binding,
     path,
     head: loaded.head,
@@ -657,4 +666,17 @@ export async function readSubject(
     declarationDigest: declaration.digest,
     neverEnrolled: declaration.latest !== null,
   };
+}
+
+/** An empty history needs further evidence before it proves a binding. */
+export function requireBinding(state: SubjectState): VerifiedBinding {
+  if (state.binding !== null) return state.binding;
+  const { subject } = state;
+  if (subject.kind === "repository")
+    refuse(
+      `transfer-history-unverified: the forge cannot prove whether repository ${subject.repoId} transferred; an explicit record is required`,
+    );
+  return refuse(
+    `tracker-unproven: tracker namespace ${subject.trackerNamespace} needs an explicit record; another registry's silence cannot prove it unmanaged`,
+  );
 }

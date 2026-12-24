@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeCode } from "../agent-harness/claude-code.ts";
 import { codex } from "../agent-harness/codex.ts";
+import { opencode } from "../agent-harness/opencode.ts";
+import { openCodeUsageCollector } from "../agent-harness/opencode-events.ts";
 import { closeDatabase } from "../records/db.ts";
 import { ledgerReport } from "../outbound/ledger.ts";
 import {
@@ -225,6 +227,22 @@ describe("a pass's cost", () => {
     ).toMatchObject({ ok: true, value: { model: "a" } });
   });
 
+  test("a Claude Code transcript with no requests makes its launch's usage unavailable", () => {
+    const whole = fixture("claude-code-transcript-usage.jsonl");
+    const none = JSON.stringify({ type: "user", message: { content: "Hi" } });
+    expect(claudeCode.usageBySource?.([whole, none])).toMatchObject({
+      ok: false,
+      failure: { code: "not-supplied" },
+    });
+    expect(claudeCode.usageBySource?.([whole, whole])).toMatchObject({
+      ok: true,
+      value: {
+        usage: { inputTokens: 400_000, outputTokens: 40_000 },
+        shares: [440_000, 0],
+      },
+    });
+  });
+
   test("a Codex rollout with no total makes its launch's usage unavailable", () => {
     const whole = fixture("codex-rollout-usage.jsonl");
     const none = JSON.stringify({ type: "session_meta", payload: {} });
@@ -253,6 +271,71 @@ describe("a pass's cost", () => {
           output: 40_000,
         },
       },
+    });
+  });
+
+  test("a Codex rollout continues its counters across a repeated metadata record", () => {
+    const meta = JSON.stringify({ type: "session_meta", payload: {} });
+    const total = (input: number, last?: Record<string, number>) =>
+      JSON.stringify({
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: {
+              input_tokens: input,
+              cached_input_tokens: 0,
+              output_tokens: 0,
+            },
+            ...(last === undefined ? {} : { last_token_usage: last }),
+          },
+        },
+      });
+    const used = (...lines: string[]) => codex.usage(lines.join("\n"));
+    // The metadata record's own request differs from the total: it continues.
+    expect(
+      used(total(50), meta, total(80, { input_tokens: 30, output_tokens: 0 })),
+    ).toMatchObject({
+      ok: true,
+      value: { inputTokens: 80 },
+    });
+    // Its own request is the whole total: the counter started again.
+    expect(
+      used(total(50), meta, total(80, { input_tokens: 80, output_tokens: 0 })),
+    ).toMatchObject({
+      ok: true,
+      value: { inputTokens: 130 },
+    });
+    // With nothing to tell by, 80 is only a floor: it is not priced as the usage.
+    const unclear = used(total(50), meta, total(80));
+    expect(unclear).toMatchObject({
+      ok: false,
+      failure: { code: "not-supplied" },
+    });
+    expect(used(total(50), meta, total(50)).ok).toBe(false);
+    const incomplete: Record<string, number>[] = [
+      {},
+      { input_tokens: 30 },
+      { output_tokens: 0 },
+      { input_tokens: 30, output_tokens: -1 },
+      { input_tokens: 90, output_tokens: 0 },
+    ];
+    for (const last of incomplete) {
+      expect(used(total(50), meta, total(80, last)).ok).toBe(false);
+    }
+    expect(
+      passCost(unclear.ok ? unclear.value : null, "pay-per-token", [
+        { id: "m", price: PRICE },
+      ]),
+    ).toMatchObject({ costMicros: null, source: "unknown" });
+    // A total that went down, or had nothing before it, reads either way.
+    expect(used(total(50), meta, total(30))).toMatchObject({
+      ok: true,
+      value: { inputTokens: 80 },
+    });
+    expect(used(total(0), meta, total(80))).toMatchObject({
+      ok: true,
+      value: { inputTokens: 80 },
     });
   });
 
@@ -443,6 +526,76 @@ describe("a pass's cost", () => {
     });
   });
 
+  test("an incomplete OpenCode stream keeps the reported cost and stays unknown even when a model price is configured", () => {
+    const stream = [
+      JSON.stringify({
+        type: "step_finish",
+        part: {
+          type: "step-finish",
+          tokens: {
+            input: 100,
+            output: 50,
+            reasoning: 0,
+            cache: { read: 0, write: 0 },
+          },
+          cost: 10,
+        },
+      }),
+      JSON.stringify({
+        type: "step_finish",
+        part: { type: "step-finish", tokens: { input: 1 }, cost: null },
+      }),
+    ].join("\n");
+
+    const collector = openCodeUsageCollector();
+    collector.write(`${stream}\n`);
+    const collected = collector.finish();
+    expect(collected).not.toBeNull();
+    const batch = opencode.usage(stream);
+    expect(batch.ok).toBe(true);
+    if (collected === null || !batch.ok) return;
+
+    const pricedModels = [{ id: "m", price: PRICE }];
+    for (const usage of [collected, batch.value]) {
+      expect(
+        passCost({ ...usage, model: "m" }, "pay-per-token", pricedModels),
+      ).toEqual({
+        costMicros: null,
+        source: "unknown",
+        estimated: false,
+        reportedMicros: 10_000_000,
+      });
+      expect(passCost(usage, "pay-per-token", pricedModels)).toEqual({
+        costMicros: null,
+        source: "unknown",
+        estimated: false,
+        reportedMicros: 10_000_000,
+      });
+      expect(passCost(usage, "pay-per-token", [{ id: "m" }])).toEqual({
+        costMicros: null,
+        source: "unknown",
+        estimated: false,
+        reportedMicros: 10_000_000,
+      });
+    }
+
+    expect(
+      passCost(
+        {
+          ...collected,
+          byModel: [{ model: "m", inputTokens: 100, outputTokens: 50 }],
+        },
+        "pay-per-token",
+        pricedModels,
+      ),
+    ).toEqual({
+      costMicros: null,
+      source: "unknown",
+      estimated: false,
+      reportedMicros: 10_000_000,
+    });
+  });
+
   test("every pass has a ledger row under its provider, its account's hash and its stage", () => {
     const path = store();
     const at = parseMs("2026-11-29T10:15:00Z");
@@ -505,11 +658,17 @@ describe("the day's spend", () => {
     expect(next.passes).toBe(0);
   });
 
-  test("a reservation still running after the retention window keeps holding its room", () => {
+  test("a procedure reservation still running after the retention window keeps holding its room", () => {
     const path = store();
     const first = parseMs("2026-11-01T10:00:00Z");
     reservePass(
-      { ...reservation, launch: "old", reservedMicros: 3_000_000, at: first },
+      {
+        ...reservation,
+        stage: "procedure",
+        launch: "old",
+        reservedMicros: 3_000_000,
+        at: first,
+      },
       path,
     );
     const later = parseMs("2026-11-12T10:00:00Z");
@@ -525,6 +684,42 @@ describe("the day's spend", () => {
         path,
       ),
     ).toBe(false);
+  });
+
+  test("a capped admission prunes old dispatcher reservations before checking room", () => {
+    const path = store();
+    const earlier = parseMs("2026-11-01T10:00:00Z");
+    const today = parseMs("2026-11-12T10:00:00Z");
+    for (const [launch, stage, at] of [
+      ["orphan", "Rearm", earlier],
+      ["procedure", "procedure", earlier],
+      ["recent", "Followup", today - 86_400_000],
+    ] as const) {
+      expect(
+        reservePass(
+          { ...reservation, launch, stage, reservedMicros: 2_000_000, at },
+          path,
+        ),
+      ).toBe(true);
+    }
+    expect(
+      reservePass(
+        {
+          ...reservation,
+          launch: "new",
+          stage: "procedure",
+          at: today,
+          reservedMicros: 1_000_000,
+          capMicros: 5_000_000,
+        },
+        path,
+      ),
+    ).toBe(true);
+    expect(launchPass("orphan", path)).toBeNull();
+    expect(daySpend(ACCOUNT, "2026-11-12", path)).toMatchObject({
+      runningMicros: 5_000_000,
+      passes: 0,
+    });
   });
 
   test("a capped reservation is refused when the day's room, read as it is written, does not cover it", () => {
@@ -637,6 +832,89 @@ describe("the day's spend", () => {
     });
     expect(usedMicros(spend)).toBe(12_000_000);
     expect(meanPassCost(ACCOUNT, path)).toBeNull();
+  });
+
+  test("settling a mixed complete and incomplete OpenCode stream counts the reported step cost beside the reservation", () => {
+    const path = store();
+    const at = parseMs("2026-11-29T10:00:00Z");
+    reservePass(
+      { ...reservation, launch: "mixed-oc", reservedMicros: 2_000_000, at },
+      path,
+    );
+    const collector = openCodeUsageCollector();
+    collector.write(
+      `${JSON.stringify({
+        type: "step_finish",
+        part: {
+          type: "step-finish",
+          tokens: {
+            input: 100,
+            output: 50,
+            reasoning: 0,
+            cache: { read: 0, write: 0 },
+          },
+          cost: 10,
+        },
+      })}\n${JSON.stringify({
+        type: "step_finish",
+        part: { type: "step-finish", tokens: { input: 1 }, cost: null },
+      })}\n`,
+    );
+    const usage = collector.finish();
+    const cost = passCost(
+      usage === null ? null : { ...usage, model: "m" },
+      "pay-per-token",
+      [{ id: "m", price: PRICE }],
+    );
+    expect(cost).toEqual({
+      costMicros: null,
+      source: "unknown",
+      estimated: false,
+      reportedMicros: 10_000_000,
+    });
+    settlePass(
+      {
+        launch: "mixed-oc",
+        costMicros: cost.costMicros ?? cost.reportedMicros ?? null,
+        source: cost.source,
+        model: "m",
+        inputTokens: usage?.inputTokens ?? null,
+        outputTokens: usage?.outputTokens ?? null,
+        zone: "UTC",
+        at,
+      },
+      { ...reservation, launch: "mixed-oc", reservedMicros: 0 },
+      path,
+    );
+    const spend = daySpend(ACCOUNT, "2026-11-29", path);
+    expect(spend).toMatchObject({
+      spentMicros: 10_000_000,
+      retainedMicros: 2_000_000,
+      unknown: 1,
+    });
+    expect(usedMicros(spend)).toBe(12_000_000);
+    expect(meanPassCost(ACCOUNT, path)).toBeNull();
+
+    recordPassLedger({
+      provider: "example",
+      identity: ACCOUNT,
+      action: "rearm",
+      repository: "example-org/alpha",
+      cost,
+      durationMs: 1_000,
+      at,
+      caller: "dispatch",
+      path,
+    });
+    const rows = ledgerReport({ path, since: at - 3_600_000, until: at }).rows;
+    expect(rows).toMatchObject([
+      {
+        system: "model-provider:example",
+        cost: 10_000_000,
+        unknownCost: 1,
+        estimated: 0,
+      },
+    ]);
   });
 
   test("a pass counts on the day it ends, and a launch with no reservation still gets its row", () => {

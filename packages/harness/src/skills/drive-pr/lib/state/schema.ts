@@ -404,6 +404,8 @@ export interface DriveState extends CircuitBreakerState {
   roundRecordsLost?: number;
   /** The tree the last attach prepared, `null` before one (`driven-branch.ts`). */
   drivenBranch?: DrivenBranch | null;
+  /** The `jig run` whose drive began at the commit it was admitted at (`lib/admitted-head.ts`); absent for none. */
+  admittedLaunch?: string;
   /** Every `drive.ts --take-over` of this drive, oldest first (`takeover.ts`). */
   takeovers?: TakeoverRecord[];
   /** The drive ledger's generation this state was last written or seeded at (`ledger.ts`). */
@@ -430,6 +432,8 @@ export interface DriveState extends CircuitBreakerState {
   summaryAnswersLost?: boolean; // summaryAnswers evicted or cut: absence proves nothing
   resolvedParks?: import("./resolution-receipt.ts").ResolutionReceipt[];
   resolvedParksLost?: boolean; // receipts evicted or cut: absence proves nothing
+  /** Latest recurrence whose anchors were dropped to fit the ledger. */
+  cutEscalationRound?: number;
   churnEvidenceLost?: boolean; // unacknowledged roundPaths cut: brake fails closed
   [extra: string]: unknown;
 }

@@ -26,6 +26,7 @@
  * field existed reads as no decisions.
  */
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
+import { isGithubRepositorySlug } from "../../../../../../../plugin/shared/forge-logins.ts";
 import {
   AUTONOMY_LEVELS,
   type AutonomyLevel,
@@ -41,7 +42,9 @@ import {
 } from "../../../../../../../plugin/shared/drive/cli.ts";
 import {
   isProvisionalReply,
+  type Outcome,
   PROVISIONAL_OUTCOMES,
+  qualifyingOutcome,
 } from "../../../../shared/drive/outcome.ts";
 import { threadComments } from "../thread-comments.ts";
 import {
@@ -266,13 +269,14 @@ function parseInput(raw: string, usage: string): Record<string, unknown> {
 
 /**
  * A recovery is justified only by the already-published provisional reply it
- * records.  In particular, a caller cannot manufacture the wide exception
- * with a key and a URL that merely look plausible.
+ * records. In particular, a caller cannot manufacture the wide exception
+ * with a key and a URL that merely look plausible, nor record a different
+ * outcome than the posted reply carried.
  */
-async function recoveredReplyAt(
+async function recoveredReply(
   input: Record<string, unknown>,
   pr: string,
-): Promise<string | null> {
+): Promise<{ at: string; outcome: Outcome } | null> {
   if (input.recovered !== true) return null;
   if (input.class !== "provisional-reply")
     fail(
@@ -288,12 +292,13 @@ async function recoveredReplyAt(
     ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"],
     { stderr: "pipe", env: ghRepoEnv() },
   );
-  if (repo.code !== 0 || repo.stdout.trim() === "")
+  const repoName = repo.stdout.trim();
+  if (repo.code !== 0 || !isGithubRepositorySlug(repoName))
     fail(
       3,
       "record-decision: could not establish this repository for recovery evidence.",
     );
-  const read = await threadComments(input.key);
+  const read = await threadComments(input.key, undefined, repoName);
   if (!read.ok)
     fail(
       3,
@@ -303,7 +308,7 @@ async function recoveredReplyAt(
   if (
     thread.pullRequest === undefined ||
     thread.pullRequest.number !== Number(pr) ||
-    thread.pullRequest.repository !== repo.stdout.trim()
+    thread.pullRequest.repository.toLowerCase() !== repoName.toLowerCase()
   )
     fail(
       3,
@@ -320,7 +325,18 @@ async function recoveredReplyAt(
       3,
       "record-decision: recovery record is not an existing provisional reply on its thread.",
     );
-  return reply.at;
+  const verified = qualifyingOutcome(reply.body);
+  if (verified === null || !PROVISIONAL_OUTCOMES.has(verified.outcome))
+    fail(
+      3,
+      "record-decision: recovery record does not carry a valid provisional reply outcome.",
+    );
+  if (input.outcome !== undefined && input.outcome !== verified.outcome)
+    fail(
+      3,
+      `record-decision: the supplied recovery outcome does not match the provisional reply's outcome '${verified.outcome}'.`,
+    );
+  return { at: reply.at, outcome: verified.outcome };
 }
 
 /**
@@ -328,9 +344,12 @@ async function recoveredReplyAt(
  * (`{ "class", "what", "reverse", "record"?, "level"?, "key"?, "outcome"?,
  * "recovered"? }`), at the `level` the caller captured, else the level in
  * force now. A provisional class is refused unless that level is `wide`.
- * Recovery of a decision already recorded on the pull request declares
- * `recovered: true`; it preserves the original wide-level decision when the
- * base policy has become unreadable, but is not a way to take a new one.
+ * Recovery of an existing provisional reply already posted on the pull request
+ * declares `recovered: true`: it verifies the posted reply and its outcome,
+ * preserves the original wide-level decision and publication time when the
+ * base policy has become unreadable, and records the decision idempotently
+ * (reconciling any mismatched stored outcome while preserving reversal state),
+ * without allowing a new one to be taken.
  */
 export async function recordDecision(
   store: StateStore,
@@ -343,8 +362,8 @@ export async function recordDecision(
   );
   // A recovery is only the completion of a provisional reply that the forge
   // already holds. Its original publication time is the reversal boundary.
-  const recoveredAt = await recoveredReplyAt(input, pr);
-  const recovering = recoveredAt !== null;
+  const recovered = await recoveredReply(input, pr);
+  const recovering = recovered !== null;
   // Otherwise the level the action was authorized under, when the caller
   // captured it: the configuration can change between the action and this
   // command.
@@ -363,9 +382,10 @@ export async function recordDecision(
       3,
       `record-decision: a ${String(input.class)} decision is taken only at the wide autonomy level, and this one runs at ${String(level)}; escalate or park it instead.`,
     );
+  const outcome = recovered?.outcome ?? input.outcome;
   await store.update((s) => {
     const entry = {
-      at: recoveredAt ?? currentIso(),
+      at: recovered?.at ?? currentIso(),
       round: s.rounds,
       level,
       class: input.class,
@@ -373,13 +393,31 @@ export async function recordDecision(
       record: input.record ?? "",
       reverse: input.reverse,
       ...(input.key === undefined ? {} : { key: input.key }),
-      ...(input.outcome === undefined ? {} : { outcome: input.outcome }),
+      ...(outcome === undefined ? {} : { outcome }),
     };
     if (!isUnattendedDecision(entry))
       fail(
         2,
         `record-decision: class must be one of ${DECISION_CLASSES.join(", ")}; level, when given, one of ${AUTONOMY_LEVELS.join(", ")}; what and reverse one nonempty line each; record an http(s) url without user information, or absent; a provisional class needs a key, and provisional-reply an outcome of rejected, wont-fix or deferred`,
       );
+    if (recovered !== null) {
+      const existing = s.decisions ?? [];
+      let matched = false;
+      let changed = false;
+      const decisions = existing.map((d) => {
+        if (
+          d.class !== "provisional-reply" ||
+          d.key !== entry.key ||
+          d.record !== entry.record
+        )
+          return d;
+        matched = true;
+        if (d.outcome === recovered.outcome) return d;
+        changed = true;
+        return { ...d, outcome: recovered.outcome };
+      });
+      if (matched) return changed ? { ...s, decisions } : s;
+    }
     return { ...s, decisions: [...(s.decisions ?? []), entry] };
   });
   if (input.record === undefined || input.record === "")

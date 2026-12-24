@@ -1,3 +1,5 @@
+import { epicWorkDelivery } from "./source-epic-work.ts";
+import { addInvalidation } from "./source-fence.ts";
 import {
   type CiObservation,
   type ForgeObservation,
@@ -30,9 +32,11 @@ import {
   trackerPartition,
 } from "./records.ts";
 import { checkReported } from "./measurement/checks.ts";
+import { reviewDigest } from "./approval-receipt.ts";
 import { recordProvenance } from "./source-events.ts";
 import { readsClosed, reportedFamilies } from "./source-facts.ts";
 import type { SourceCoverage, SourceTrust } from "./source-model.ts";
+import { type BaseMove, invalidateBase } from "./base-mergeability.ts";
 import { projectObservation, retireJudgments } from "./source-projection.ts";
 
 interface SourceObservationFields {
@@ -79,6 +83,8 @@ function sourceCoverage(coverage: unknown): SourceCoverage {
 }
 
 /** One observation accepted at a new source revision. */
+export { addInvalidation } from "./source-fence.ts";
+
 export interface RecordedObservation {
   readonly partition: string;
   readonly target: string;
@@ -98,6 +104,8 @@ export interface WebhookDelivery {
   readonly bodyDigest: string;
   readonly providerDeliveryId?: string;
   readonly receivedAtMs: number;
+  readonly baseMove?: BaseMove;
+  readonly baseOnly?: boolean;
 }
 
 function ciEntities(observation: CiObservation) {
@@ -149,27 +157,6 @@ export function sourceKeys(input: SourceObservation): {
       };
     }
   }
-}
-
-export function addInvalidation(
-  tx: Queries,
-  partition: string,
-  target: string,
-  delta: string,
-) {
-  const prior = first<{ latest: bigint }>(
-    tx,
-    sql`SELECT latest FROM source_fence WHERE p=${partition} AND target=${target}`,
-  );
-  const previous = prior
-    ? storedInteger(prior.latest, "source_fence.latest", 1)
-    : 0;
-  const watermark = storedInteger(previous + 1, "next source watermark", 1);
-  tx.run(sql`INSERT INTO source_fence (p,target,latest) VALUES (${partition},${target},${watermark})
-    ON CONFLICT(p,target) DO UPDATE SET latest=excluded.latest`);
-  tx.run(
-    sql`INSERT INTO invalidation (p,target,watermark,delta) VALUES (${partition},${target},${watermark},${delta})`,
-  );
 }
 
 export function checkSourcePartition(partition: string): string {
@@ -225,7 +212,7 @@ function decodeDelivery(body: string) {
   return value;
 }
 
-export function appliedSource(tx: Queries, p: string, target: string) {
+function appliedSource(tx: Queries, p: string, target: string) {
   const work = first<{ applied: bigint; value_body: string }>(
     tx,
     sql`SELECT applied,value_body FROM work_input
@@ -452,6 +439,29 @@ function sameAfterClaim(
   );
 }
 
+/** The latest confirmed source position if it has passed this admission. */
+export function newerTrustedWatermark(tx: Queries, input: SourcePosition) {
+  const { partition, target, watermark } = input;
+  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
+  return current > watermark &&
+    sourceEvidenceMatches(tx, { partition, target, watermark: current })
+    ? current
+    : undefined;
+}
+
+function matchesTrackerEvidence(
+  tx: Queries,
+  input: SourcePosition,
+  compare: (admitted: string, current: number) => boolean,
+): boolean {
+  if (sourceEvidenceMatches(tx, input)) return true;
+  const current = newerTrustedWatermark(tx, input);
+  if (current === undefined) return false;
+  const { partition, target, watermark } = input;
+  const admitted = trackerFacts(tx, partition, target, watermark)?.facts;
+  return admitted !== undefined && compare(admitted, current);
+}
+
 /**
  * Whether work that has started may go on. The source must be as fully read as
  * for an offer, but a newer read of the same tracker item that states the same
@@ -470,27 +480,20 @@ export function startedEvidenceMatches(
     readonly addedLabel?: string | undefined;
   } = {},
 ): boolean {
-  if (sourceEvidenceMatches(tx, input)) return true;
-  const { partition, target, watermark } = input;
-  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
-  if (
-    current <= watermark ||
-    !sourceEvidenceMatches(tx, { partition, target, watermark: current })
-  )
-    return false;
-  const admitted = trackerFacts(tx, partition, target, watermark)?.facts;
-  if (admitted === undefined) return false;
-  // After a claim write, the facts of the admission are a person's undoing of it.
-  const same = (latest: ReturnType<typeof trackerFacts>) =>
-    latest !== undefined &&
-    (claimed === undefined
-      ? admitted === latest.facts
-      : sameAfterClaim(admitted, latest.facts, claimed, latest.revision));
-  return (
-    same(trackerFacts(tx, partition, target, current)) ||
-    (addedLabel !== undefined &&
-      same(trackerFacts(tx, partition, target, current, addedLabel)))
-  );
+  const { partition, target } = input;
+  return matchesTrackerEvidence(tx, input, (admitted, current) => {
+    // After a claim write, the facts of the admission are a person's undoing of it.
+    const same = (latest: ReturnType<typeof trackerFacts>) =>
+      latest !== undefined &&
+      (claimed === undefined
+        ? admitted === latest.facts
+        : sameAfterClaim(admitted, latest.facts, claimed, latest.revision));
+    return (
+      same(trackerFacts(tx, partition, target, current)) ||
+      (addedLabel !== undefined &&
+        same(trackerFacts(tx, partition, target, current, addedLabel)))
+    );
+  });
 }
 
 /** Whether a later read of the issue found it closed. Closing an issue ends
@@ -545,6 +548,7 @@ const EDITABLE = [
   "priority",
   "assignee",
   "assigneeId",
+  "assignees",
   "parentIssueId",
   "epicId",
 ] as const;
@@ -593,7 +597,8 @@ function stillAdmits(
   )
     return false;
   const kept = (raw: string, observation: Observed) => {
-    const copy: Observed = { ...observation };
+    const { parentIssueRef, ...copy } = observation;
+    if (parentIssueRef !== undefined) copy.parentIssueId = true;
     for (const fact of EDITABLE) if (fact in copy) copy[fact] = true;
     if (stateMoved !== undefined) {
       delete copy.state;
@@ -629,28 +634,20 @@ export function editedEvidenceMatches(
     readonly pickupLabels: readonly string[];
   },
 ): boolean {
-  if (sourceEvidenceMatches(tx, input)) return true;
-  const { partition, target, watermark } = input;
-  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
-  if (
-    current <= watermark ||
-    !sourceEvidenceMatches(tx, { partition, target, watermark: current })
-  )
-    return false;
-  const admitted = trackerFacts(tx, partition, target, watermark)?.facts;
-  const latest = trackerFacts(tx, partition, target, current);
-  return (
-    admitted !== undefined &&
-    latest !== undefined &&
-    stillAdmits(
-      admitted,
-      latest.facts,
-      claimed,
-      latest.revision,
-      holdLabels,
-      pickupLabels,
-    )
-  );
+  return matchesTrackerEvidence(tx, input, (admitted, current) => {
+    const latest = trackerFacts(tx, input.partition, input.target, current);
+    return (
+      latest !== undefined &&
+      stillAdmits(
+        admitted,
+        latest.facts,
+        claimed,
+        latest.revision,
+        holdLabels,
+        pickupLabels,
+      )
+    );
+  });
 }
 
 export function sourceEvidenceMatches(
@@ -773,12 +770,14 @@ function commitObservation(
   addInvalidation(tx, partition, target, delta);
 }
 
-/** `commit` settles a recorded observation in the same decision. A trusted
- * read replaces it to commit several answers under one obligation. */
+/** `commit` settles a recorded observation in the same decision, and `count`
+ * its check run. A trusted read replaces both, to commit and count several
+ * answers at once. */
 export function sourceOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
   commit = commitObservation,
+  count = checkReported,
 ) {
   return {
     /** Every repository and tracker this Hub keeps, whoever reports it now. */
@@ -854,7 +853,7 @@ export function sourceOperations<Result>(
             : {
                 requirementsDigest: approval.evidence.requirementsDigest,
               }),
-          events: approval.evidence.events,
+          reviewDigest: reviewDigest(approval.evidence.events),
         });
       const delta = {
         version: 1,
@@ -870,8 +869,7 @@ export function sourceOperations<Result>(
         if (prior !== "none") return unchanged;
         tx.run(sql`INSERT INTO observation (p,source,event_id,revision,binding,observed_ms,coverage,details)
           VALUES (${partition},${input.kind},${key},${sourceRevision},${target},${observedAtMs},${coverage},${body})`);
-        if (input.kind === "ci")
-          checkReported(tx, partition, key, observedAtMs);
+        if (input.kind === "ci") count(tx, partition, key, observedAtMs);
         if (approvalBody)
           tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
             VALUES (${partition},'approval',${key},${sourceRevision},${target},${observedAtMs},${approvalBody})`);
@@ -914,13 +912,18 @@ export function sourceOperations<Result>(
         }
         tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
           VALUES (${partition},'delivery',${identity},1,${target},${input.receivedAtMs},${body})`);
-        const delta = canonicalJson({
-          version: 1,
-          kind: "delivery",
-          entity: identity,
-        });
-        for (const due of [target, ...retireJudgments(tx, partition, target)])
-          addInvalidation(tx, partition, due, delta);
+        if (input.baseMove)
+          invalidateBase(tx, partition, input.baseMove, input.receivedAtMs);
+        if (!input.baseOnly) {
+          const delta = canonicalJson({
+            version: 1,
+            kind: "delivery",
+            entity: identity,
+            ...epicWorkDelivery(tx, { partition, target }),
+          });
+          for (const due of [target, ...retireJudgments(tx, partition, target)])
+            addInvalidation(tx, partition, due, delta);
+        }
         return changed;
       });
     },

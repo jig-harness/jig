@@ -1,11 +1,20 @@
-import type { AllowedProviders } from "@jig/protocol/contract";
+import type { configuredReviewer } from "../core/reviewer-health.ts";
+import type { Json } from "./values.ts";
+import type {
+  InvalidMergeability,
+  MergeabilityRequest,
+} from "./github-base-mergeability.ts";
+import type { MergeabilityAnswer } from "../storage/base-mergeability.ts";
+import type { AllowedProviders, TestPostgres } from "@jig/protocol/contract";
 import type { GitHubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
+import type { TrackerLabels } from "../../../../plugin/shared/tracker-labels.ts";
 import type { ListedIssue } from "../storage/source-listing.ts";
 import type { SourceTarget } from "../storage/source-model.ts";
 import type { FollowupThreads } from "./github-followup-threads.ts";
 import type { PrioritiesFile } from "./github-priorities-record.ts";
 import type { MergedPullPage } from "./github-merged-pulls.ts";
 import type { HubMark } from "./github-hub-mark.ts";
+import type { ReleaseInventory } from "./github-releases.ts";
 import type { RepoIconResult } from "./github-repo-icon.ts";
 import type {
   GovernedSource,
@@ -26,8 +35,16 @@ export interface GithubRepository {
   readonly takeOverAuthors?: readonly string[];
 }
 
+export type GithubEpicChildren = (
+  repositoryId: string,
+  numbers: readonly number[],
+  signal?: AbortSignal,
+  timeoutMs?: number,
+) => Promise<ReadOutcome<readonly Json[]>>;
+
 export interface GithubReaderOptions extends GovernedSource {
   readonly forgeId: string;
+  readonly readEpicChildFacts?: GithubEpicChildren;
   readonly repositories: readonly GithubRepository[];
   readonly comparisonFiles?: boolean;
   readonly budgetFor?: (repositoryId: string, priority: boolean) => string;
@@ -38,7 +55,12 @@ export interface GithubReaderOptions extends GovernedSource {
   readonly isTakenOver?: (workId: string) => boolean;
   /** Whether a delivery said that this target's pickup or hold label changed. */
   readonly relabelled?: (target: SourceTarget) => boolean;
-  /** A pull request that carries the mark of a Hub, this one or another. */
+  /** Observe the managed base policies, or a read that could not confirm them. */
+  readonly onManagedBase?: (
+    repository: GithubRepository,
+    base: ManagedBase | null,
+    observedAtMs: number,
+  ) => Promise<void>;
   readonly onHubMark?: (mark: HubMark) => Promise<void>;
 }
 
@@ -52,12 +74,24 @@ export interface ListedIssues {
   readonly holdLabelsObservedAtMs?: number;
 }
 
+/** The label roles and native types that mark an issue no pickup starts. */
+export type PickupMarks = Pick<
+  TrackerLabels,
+  "epic" | "epicTypes" | "hitl" | "manualOps"
+>;
+
 export interface ManagedBase {
+  readonly reviewerPolicy?: NonNullable<
+    ReturnType<typeof configuredReviewer>
+  > | null;
   readonly allowedProviders?: AllowedProviders | null;
+  readonly testPostgres?: TestPostgres;
   /** The managed branch authorizes changing these workflow labels to park an issue. */
   readonly githubParking?: GitHubParking;
   /** The managed branch authorizes removing these workflow labels when closing an issue. */
   readonly githubCloseLabels?: readonly string[];
+  /** `issue_tracker.labels` on the managed branch, by the roles pickups read. */
+  readonly pickupMarks?: PickupMarks;
   readonly baseBranch: string;
   readonly baseSha: string;
   /** Hold labels parsed from `.config/jig.yaml` on the base branch, or `null` when invalid. */
@@ -67,6 +101,12 @@ export interface ManagedBase {
 }
 
 export interface GithubReader extends SourceReader {
+  readonly readEpicChildFacts: GithubEpicChildren;
+  releaseInventory(
+    repositoryId: string,
+    signal?: AbortSignal,
+  ): Promise<ReadOutcome<ReleaseInventory>>;
+
   mergedPulls(
     repositoryId: string,
     cursor: string | null,
@@ -85,6 +125,11 @@ export interface GithubReader extends SourceReader {
     targets: readonly SourceTarget[],
     signal?: AbortSignal,
   ): Promise<readonly ReadOutcome<TargetAnswer>[]>;
+  readMergeability(
+    requests: readonly MergeabilityRequest[],
+    signal?: AbortSignal,
+    onInvalid?: InvalidMergeability,
+  ): Promise<ReadOutcome<readonly (readonly MergeabilityAnswer[])[]>>;
   openIssues(
     repositoryId: string,
     cursor: string | null,

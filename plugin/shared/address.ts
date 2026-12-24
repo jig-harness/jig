@@ -25,6 +25,7 @@
  * adapter, which this module does not import, so a caller passes the
  * check (`TrackerKeyForm`).
  */
+import { isGithubRepositorySlug } from "./forge-logins.ts";
 import { failed, ok, type Outcome } from "./outcome.ts";
 
 /** What a station's key names: a tracker item, a pull request by its number, or nothing past the repository (`none`). */
@@ -109,7 +110,6 @@ export interface RepositoryChoices {
 /** A tracker's item key form: the key in canonical form, or `null` when it names no item of that tracker. */
 export type TrackerKeyForm = (input: string) => string | null;
 
-const FULL_REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 const SHORT_REPO = /^[A-Za-z0-9._-]+$/;
 /** A key as written, before its station's form is checked: no whitespace, no separator. */
 const RAW_KEY = /^[A-Za-z0-9#_.-]+$/;
@@ -156,7 +156,7 @@ export function parseAddress(
       input,
       "an account address has the form account@host#name",
     );
-  if (repo !== null && !FULL_REPO.test(repo) && !SHORT_REPO.test(repo))
+  if (repo !== null && !isGithubRepositorySlug(repo) && !SHORT_REPO.test(repo))
     return malformed(
       input,
       `${JSON.stringify(repo)} is not a repository (owner/name, or its name)`,
@@ -222,7 +222,7 @@ export function resolveRepository(
           "the address names no repository and this directory is in no checkout of one; write it as station@owner/name#key",
         )
       : ok(choices.checkout);
-  if (FULL_REPO.test(written)) return ok(written);
+  if (isGithubRepositorySlug(written)) return ok(written);
   const named = [
     ...new Set(
       choices.known

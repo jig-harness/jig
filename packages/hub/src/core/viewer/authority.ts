@@ -1,6 +1,8 @@
 import type { ViewerCapability } from "@jig/protocol/contract";
+import { holds, joined, within } from "./access.ts";
 import {
   type BearerViewerAccess,
+  type GrantPart,
   type LiveViewerGrant,
   refuse,
   succeed,
@@ -10,6 +12,7 @@ import {
   type ViewerTokenDirectory,
   type ViewerTokenRecord,
 } from "./ports.ts";
+import { uniqueSorted } from "./sorted.ts";
 
 const TOKEN = /^[A-Za-z0-9_-]{1,4096}$/;
 const encoder = new TextEncoder();
@@ -31,16 +34,20 @@ function tokenCredential(authorization: string | null): string | undefined {
   return raw && TOKEN.test(raw) ? raw : undefined;
 }
 
-export const compareStrings = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
-export const uniqueSorted = <T extends string>(values: readonly T[]): T[] =>
-  [...new Set(values)].sort(compareStrings);
-
 export const intersect = <T extends string>(
   left: readonly T[],
   right: readonly T[],
 ): T[] => uniqueSorted(left.filter((value) => right.includes(value)));
+
+/** Whether the grant is still the one something was asked under at
+ * `askedRevision`: since then at most its end date moved. */
+export const unchangedSince = (
+  {
+    grantRevision,
+    unchangedSince: since = grantRevision,
+  }: Pick<LiveViewerGrant, "grantRevision" | "unchangedSince">,
+  askedRevision: number,
+) => since <= askedRevision && askedRevision <= grantRevision;
 
 export function tokenProblem(
   token: ViewerTokenRecord,
@@ -52,7 +59,7 @@ export function tokenProblem(
     token.expiresAtMs <= now ||
     (token.rotation !== undefined &&
       (token.rotation.graceEndsAtMs <= now ||
-        token.rotation.grantRevision !== grant.grantRevision))
+        !unchangedSince(grant, token.rotation.grantRevision)))
   )
     return refuse(
       "token-revoked",
@@ -78,6 +85,36 @@ const serviceCapability = (capability: ViewerCapability): boolean =>
   capability === "health.read" ||
   capability === "fleet.read";
 
+const readsHosts = (capabilities: readonly ViewerCapability[]) =>
+  capabilities.includes("health.read") || capabilities.includes("fleet.read");
+
+/** Each part cut to the scope asked for. A part's hosts come only with its own
+ * capabilities. */
+function heldParts(
+  parts: readonly GrantPart[],
+  asked: Pick<LiveViewerGrant, "repositories" | "capabilities">,
+) {
+  return parts.flatMap(({ expiresAtMs: _end, ...part }) => {
+    const capabilities = intersect(asked.capabilities, part.capabilities);
+    if (!capabilities.length) return [];
+    const hosts = readsHosts(capabilities) && part.fleetScope !== "none";
+    return [
+      {
+        ...part,
+        capabilities,
+        repositories: intersect(asked.repositories, part.repositories),
+        fleetScope: hosts ? part.fleetScope : ("none" as const),
+        visibleHostIds: hosts ? uniqueSorted(part.visibleHostIds) : [],
+      },
+    ];
+  });
+}
+
+/** When the first part of what a request stands on ends. What is served on it
+ * is asked for again then, under what is left. */
+export const firstEnd = ({ parts, expiresAtMs }: LiveViewerGrant): number =>
+  parts ? Math.min(...parts.map((part) => part.expiresAtMs)) : expiresAtMs;
+
 /** What the viewer may see and do now: the scope asked for, within the grant. */
 export async function effectiveScope(
   grant: LiveViewerGrant,
@@ -92,16 +129,28 @@ export async function effectiveScope(
     | "fleetScope"
     | "teamIds"
     | "visibleHostIds"
+    | "parts"
   >
 > {
+  if (grant.parts) {
+    const parts = heldParts(grant.parts, asked);
+    const scope = {
+      ...joined(parts),
+      teamIds: uniqueSorted(members.teamIds),
+      parts,
+    };
+    // The same access through another session is the same scope.
+    const shown = {
+      ...scope,
+      parts: parts.map(({ sessionHash: _session, ...part }) => part),
+    };
+    return { ...scope, scopeDigest: await sha256(JSON.stringify(shown)) };
+  }
   const repositories = intersect(asked.repositories, grant.repositories);
   const held = intersect(asked.capabilities, grant.capabilities);
   const capabilities =
     grant.principalKind === "service" ? held.filter(serviceCapability) : held;
-  const fleetScope =
-    capabilities.includes("health.read") || capabilities.includes("fleet.read")
-      ? grant.fleetScope
-      : "none";
+  const fleetScope = readsHosts(capabilities) ? grant.fleetScope : "none";
   const teamIds = uniqueSorted(members.teamIds);
   const visibleHostIds =
     fleetScope === "none" ? [] : uniqueSorted(members.visibleHostIds);
@@ -149,12 +198,13 @@ function scopeNarrowed(
   return (
     current.grantRevision > previous.grantRevision &&
     current.scopeDigest !== previous.scopeDigest &&
-    current.capabilities.includes("work.read") &&
+    holds(current, "work.read") &&
     fleetNarrows &&
     subset(current.capabilities, previous.capabilities) &&
     subset(current.repositories, previous.repositories) &&
     subset(current.teamIds, previous.teamIds) &&
-    subset(current.visibleHostIds, previous.visibleHostIds)
+    subset(current.visibleHostIds, previous.visibleHostIds) &&
+    (!(current.parts ?? previous.parts) || within(current, previous))
   );
 }
 
@@ -195,10 +245,13 @@ export function createViewerAuthority(
       ...scope,
       principalId: grant.principalId,
       principalKind: grant.principalKind,
+      ...(grant.forgeLogin ? { forgeLogin: grant.forgeLogin } : {}),
+      ...(grant.forgeLogins ? { forgeLogins: grant.forgeLogins } : {}),
+      ...(grant.workIdentities ? { workIdentities: grant.workIdentities } : {}),
       tokenId: token.tokenId,
       grantRevision: grant.grantRevision,
       grantExpiresAtMs: Math.min(
-        grant.expiresAtMs,
+        firstEnd(grant),
         token.expiresAtMs,
         token.rotation?.graceEndsAtMs ?? Number.POSITIVE_INFINITY,
       ),

@@ -13,9 +13,9 @@
  *   - none of a required category, with the same exemption;
  *   - a category's or flag's `requires` or `requires_one_of` unmet (a facet
  *     without its umbrella, a choice the set carries none of);
- *   - a flag's `requires_category` unmet (a flag without any of its facets).
+ *   - a flag's `requires_category` unmet (a flag without any of its facets);
+ *   - more labels of a category than its `max`.
  * Warnings (the label set may be written):
- *   - more labels of a category than its `max`;
  *   - no label of a `recommended` category;
  *   - a label of a `field_only` category: the taxonomy knows it, but its
  *     value is set on the tracker field after filing, so it is listed in
@@ -228,6 +228,39 @@ export function missingRequired(
   ].map((f) => f.id);
 }
 
+function groupOverfill(group: LabelGroup, found: string[]): string[] {
+  return found.length > 1
+    ? [
+        `more than one label of group '${group.id}': ${found.join(", ")} (pick one)`,
+      ]
+    : [];
+}
+
+function categoryOverfill(category: LabelCategory, found: string[]): string[] {
+  return category.max !== null && found.length > category.max
+    ? [
+        `${found.length} labels of category '${category.id}', more than its max ${category.max}`,
+      ]
+    : [];
+}
+
+/** Overfilled groups and categories exceeding `max` in `labels`. */
+export function labelLimitErrors(
+  labels: string[],
+  taxonomy: Taxonomy,
+): string[] {
+  const unique = [...new Set(labels.filter((l) => l.trim() === l && l))];
+  const parsed = parse(unique, taxonomy, []);
+  return [
+    ...taxonomy.groups.flatMap((group) =>
+      groupOverfill(group, of(parsed.groups, group.id)),
+    ),
+    ...taxonomy.categories.flatMap((category) =>
+      categoryOverfill(category, of(parsed.categories, category.id)),
+    ),
+  ];
+}
+
 /** At most one label of each group, and one of each required group. */
 function groupErrors(
   parsed: ParsedLabels,
@@ -238,10 +271,7 @@ function groupErrors(
   return taxonomy.groups.flatMap((group) => {
     if (skip.includes(group.id)) return [];
     const found = of(parsed.groups, group.id);
-    if (found.length > 1)
-      return [
-        `more than one label of group '${group.id}': ${found.join(", ")} (pick one)`,
-      ];
+    if (found.length > 1) return groupOverfill(group, found);
     if (found.length === 0 && familyRequired(group, present))
       return [
         `no label of required group '${group.id}' (one of: ${group.labels.join(", ")})`,
@@ -349,7 +379,7 @@ function oneOfError(
   ];
 }
 
-/** A category's `requires` and `required` (errors), `max` and `recommended` (warnings). */
+/** A category's `requires`, `required` and `max` (errors), and `recommended` (warnings). */
 function categoryChecks(
   category: LabelCategory,
   found: string[],
@@ -369,10 +399,7 @@ function categoryChecks(
       (error) => `${error} (category '${category.id}')`,
     ),
   );
-  if (category.max !== null && found.length > category.max)
-    warnings.push(
-      `${found.length} labels of category '${category.id}', more than its recommended ${category.max}`,
-    );
+  errors.push(...categoryOverfill(category, found));
   if (found.length === 0) {
     const absent = absentCategory(category, present);
     errors.push(...absent.errors);

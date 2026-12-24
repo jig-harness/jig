@@ -11,6 +11,9 @@ const PARK_MS = 20_000;
 export interface ObservedWrite {
   readonly revision: number;
   readonly url?: string;
+  /** What a Linear follow-up issue says. A merge has one, so the issue found
+   * for a filing can hold other work than the filing asked for. */
+  readonly filed?: { readonly title: string; readonly body: string };
 }
 
 export type Written = ObservedWrite | { readonly refused: number };
@@ -42,6 +45,21 @@ export const labelsOf = ({ labels }: Json): string[] =>
         return typeof name === "string" ? [name] : [];
       })
     : [];
+
+/** Whether a tracker showed an issue's description: text, or null when it is
+ * empty. An omitted field or a value of another shape was not shown. */
+export const descriptionShown = (value: unknown): boolean =>
+  value === null || typeof value === "string";
+
+/** Whether the issue's labels were not all readable: a label list that is
+ * missing or holds a label without a name is not an empty one. */
+const labelsIncomplete = ({ labels }: Json): boolean =>
+  !Array.isArray(labels) ||
+  labels.some(
+    (label) =>
+      typeof (typeof label === "string" ? label : object(label).name) !==
+      "string",
+  );
 
 /** The old state labels that still need to be removed. */
 export function remainingStateLabels(
@@ -158,11 +176,10 @@ export function githubTracker(
       ...observed(shown),
       isClosed,
       labels,
+      ...(labelsIncomplete(shown) ? { labelsIncomplete: true } : {}),
       body: typeof shown.body === "string" ? shown.body : "",
       // GitHub shows an empty description as null.
-      ...(typeof shown.body === "string" || shown.body === null
-        ? {}
-        : { bodyIncomplete: true }),
+      ...(descriptionShown(shown.body) ? {} : { bodyIncomplete: true }),
       ...(targetState === undefined || targetState === CLOSED
         ? {}
         : {

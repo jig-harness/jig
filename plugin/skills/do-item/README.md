@@ -92,7 +92,10 @@ self-contained brief. When the harness has no subagent tool, the session
 performs the scout itself.
 
 Before opening, the pull-request planner warns about merge commits that bring
-in work outside the planned base, listing the foreign commits. When a
+in work outside the planned base, listing the foreign commits. For bug-type
+work it warns, without refusing, when the branch's commits carry no
+`Repair-Origin` statement, naming a change, `none` and `unknown`; `unknown`
+is accepted. When a
 change-area catalog is configured, it adds the directly touched areas' tracker
 labels and flags alongside the fixed `pull_requests.labels`; implied areas
 add none. Labels must already exist in the repository. An unreadable history
@@ -207,25 +210,33 @@ refused anyway (the item already in progress, say) reports that refusal
 instead. The check runs in every session, a dispatched one included.
 When a person
 knowingly decides to start the work anyway, they say so in an interactive
-session, and the claim runs again with `--override-blockers "<reason>"`.
+session, and the claim runs again with `--override-blockers "<reason>"` or
+`--override-blockers-file "<path>"`. A reason file is a regular file of at
+most 8192 bytes.
 That clears the blocker refusal, and a preflight refusal the repository's
 command marks as one for blockers alone, and nothing else. Before it
 writes, the claim prints the open blockers and what starting early risks:
 the work may depend on changes that do not exist yet or may still change,
 may need rework when they land, and may not be safe to merge before them.
-Once the claim lands, a comment on the item records the person, the reason,
-each blocker (keeping only the blocker's key unless the tracker adapter
-proves shared visibility with the claimed item, so cross-visibility titles
-and assignees are redacted) and an attempt marker (`jig:blocker-override`)
-so retries check existing trusted comments before posting and report an
-indeterminate outcome rather than posting duplicates; the label
-`do_item.override_label` names is added where
-the repository sets one; the claim marker carries the same facts; and the
-pull request gets a `## Blocker override` section saying what to merge
-after (advice, not a merge gate). The override is a person's decision
-alone: a dispatched or driven session and a `work-batch` member's claim
-cannot take it, and the agent never offers it
-on its own judgment or passes it without the person's word.
+Once the claim lands, Jig tries to post a comment recording the claim's
+tracker identity, reason and each blocker as literal text. It keeps blocker
+keys and adds titles, states and assignees where the adapter proves shared
+visibility. The final attempt marker (`jig:blocker-override`) lets retries
+check trusted comments before posting. The claim stands if the comment fails,
+and the claim result reports the failure or an indeterminate write. Jig tries
+to add `do_item.override_label` where configured.
+
+With `do_item.claim_marker` enabled, the claim marker records the identity,
+reason and blocker keys. It includes blocker states where the adapter proves
+shared visibility and records `preflight: "blockers"` if the preflight refusal
+was overridden. The pull request's `## Blocker override` section carries
+the reason and any blocker keys as merge advice. On resumption, recover those
+details from the saved claim result, a trusted comment or the claim marker.
+Confirm any missing details with the claimant.
+
+The override is a person's decision alone. A dispatched or driven session and
+a `work-batch` member's claim cannot take it. The agent never offers it on its
+own judgment or passes it without the person's word.
 
 When a call to the tracker fails, the tracker scripts say how: each
 [failure class](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) has its own exit code, from `5` for
@@ -244,8 +255,8 @@ the claim lock and before anything is written, so `do-item`, `work-batch` and
 a dispatched pickup all honour it without any of them remembering to call it.
 The [repository commands chapter](../../protocol/repo-commands.md) gives
 its input, exits, deadline and command-store rules. The command text comes
-from the default branch, but a repository-relative program it names is the
-branch's copy: name an executable trusted independently of the branch when
+from the claim's policy snapshot, described below, but a repository-relative
+program it names is the branch's copy: name an executable trusted independently of the branch when
 the start rule must hold against a branch editing its own scripts.
 Telling the agent to proceed does not clear a refusal: the
 item or the command changes. The exception is a refusal for open blockers
@@ -253,7 +264,18 @@ alone, which the command marks with a second output line, `kind: blockers`:
 a person may start ahead of it as the section above says. A dispatched pickup the command refused shows
 in the dispatcher's queue as held, with the reason, until the item changes.
 
-More settings narrow a claim, read from the default branch like the command, so a branch cannot widen its own allowed states or switch off the marker. `do_item.claim_from` names the states work
+The claim reads its settings from one branch snapshot. It uses the default
+branch or a reviewed base when work is routed there, and refuses when no
+default branch can be read. The working tree's tracker settings for the
+issue's repository or site, states, labels and relations must agree with that
+snapshot, and with the default branch where its base rules route the item. On
+GitHub, a key that names another repository's issue is refused. Jig takes the
+policy remote from the clone's Git configuration, at the address Git fetches
+from. A clone with several remotes
+requires an operator to set the local Git configuration key
+`jig.policyRemote` to the trusted remote's name.
+
+`do_item.claim_from` names the states work
 may start from: an item in any other state, or in a status that maps to no
 canonical state, is refused with nothing written, so a side state a team
 uses as its record of why work stopped is never cleared by a claim.
@@ -276,7 +298,11 @@ attempt's outcome. A recorded release (or an unresolved stand-down) means
 that attempt holds nothing, so the claim keeps the item while its own marker
 still shows; a recorded claim means the other attempt is the worker, so this
 one stands down; no outcome, or its own marker gone, means nobody can tell,
-so it stands down as unresolved and leaves the item for a person. Every
+so it stands down as unresolved and leaves the item for a person. A claim
+whose own writes took longer than those 10 minutes, on a host suspended
+meanwhile for example, stands down in the same way when a later claim's
+marker is on the item and that claim has recorded neither a release nor an
+unresolved stand-down. Every
 claim leaves its outcome comment on the item, and each refused claim a
 release comment, for whoever reads the item later. The settings are in the
 [configuration](../../CONFIGURATION.md#do_item).
@@ -295,8 +321,8 @@ the installed skill's absolute path for `${CLAUDE_SKILL_DIR}` before running a c
 JSON and comment bodies are read from files, so no Git Bash utilities are needed.
 Codex delegates with its subagent tool and the routed agent's instructions,
 falling back to the current session when that tool is unavailable. The drive
-uses Codex's pass command, started in a terminal tab or through its managed
-background command tool; see [how to start it](../drive-pr/README.md#how-to-start-it)
+uses Codex's pass command, started in a terminal tab or its own background
+session. See [how to start it](../drive-pr/README.md#how-to-start-it)
 for session lifetime and model overrides.
 
 Run every TypeScript script through `bun`, from the consumer repository's
@@ -330,8 +356,10 @@ rounds, through drive-pr's `arm-drive.ts`, the same way `/jig:drive-pr`
 does. `do_item.arm_drive` in the
 [configuration](../../CONFIGURATION.md#do_item) says how: `auto`, the
 default, opens a terminal tab of the pull request's workspace where the
-session can (in Orca, below) and uses the session's background execution
-elsewhere; `tab`, `background` and `print` (the command only) choose one.
+session can (in Orca, below) and launches the drive in its own background
+session elsewhere. `tab`, `background` and `print` (the command only) choose
+one. For unmanaged work, the pickup passes `--local` to arm the local loop
+with that same preference and the current session's harness.
 A Claude Code round uses `drive.pass_model`
 ([configuration](../../CONFIGURATION.md#drive)), defaulting to `sonnet`
 (given as `claude-sonnet-5-5` on a compatible subscription client, and as
@@ -401,13 +429,25 @@ The paths an item is expected to touch, its
 recorded as input for planned dispatcher admission, which will compare them
 with the work already in flight before it starts more. These writers record
 one, each through `do-item write-footprint`: a pickup, once it has claimed the
-item and read the code and before it delegates (`pickup`, naming its
-session); the scout form's footprint scout (`scout`); and `file-issue`, when
-it files from a diff or from paths the person named (`filing`). The script
+item and read the code and before it delegates (`pickup`); the scout form's
+footprint scout (`scout`); and `file-issue`, when it files from a diff or
+from paths the person named (`filing`). The script
 takes the paths as a file of lines or as the workspace's diff, adds the
 change-area catalog's areas their files match directly and the commit of the
 base branch the prediction read, and writes nothing when no path was named.
 A failed write is reported and never stops the pickup or the filing.
+
+An interactive claim from a recognized agent harness records its holder on
+the item. With claim markers enabled, the marker carries the holder. With
+them disabled, the claim tries to post a holder comment after it succeeds.
+That comment is best effort: a failed write is reported and the claim still
+succeeds, so a successful claim can leave no holder record. Each pickup
+footprint also records the harness, the session or process id when
+available, and the workspace digest. The record's writer and time identify
+the host that wrote the record by digest and when it was written. A holder
+imported with `--input` is caller-supplied evidence and can describe another
+host or an earlier time. A missing session or process id is recorded as
+`null`.
 
 You can inspect an item's predicted paths with `bun --no-env-file --config="<plugin-root>/runtime/bunfig.toml" "<plugin-root>/runtime/standalone-harness.ts" skill do-item tracker footprint "<KEY>"`
 or append a prediction with `bun --no-env-file --config="<plugin-root>/runtime/bunfig.toml" "<plugin-root>/runtime/standalone-harness.ts" skill do-item tracker footprint "<KEY>" --input "<file>"`.
@@ -415,8 +455,10 @@ Run the script from the consumer repository through Bun, using its path
 under the installed plugin directory (`<plugin-root>` above). The input
 is JSON with `source` (`pickup`, `scout`, `planner` or `filing`), `base`
 (the commit read), `paths` and `areas`; it may include the matching `key`
-and a claiming session as `pickup`. The command generates the record's
-writer and time, and rejects invalid input before writing. The standalone
+and a claiming session as `pickup`. A pickup payload may also carry
+`holder`, with `harness`, `session` and the `workspace` digest. The command
+generates the record's writer and time, and rejects invalid input before
+writing. The standalone
 read chooses the newest trusted prediction; it does not assert that a
 pickup's claim and session are still running. With no prediction, it uses
 the configured change-area catalog's labels, otherwise reports unknown.
@@ -458,16 +500,14 @@ running beside it. The tab closes when the drive ends, unless the drive
 parked or failed and needs you. The tab is a fresh login shell of yours, so `bun`,
 `claude` and the Claude account or profile the drive uses come from it, not
 from the session. If Orca cannot open the tab, or the tab's drive does not
-show up in time, the drive starts in the background as it does elsewhere,
-and the skill says why. On a Windows host the drive always starts in the
-background: Orca's tab there can run `cmd.exe` or PowerShell, and the
-command is written for a POSIX shell.
+show up in time, the skill reports why and falls back to the detached
+launcher. A detached drive keeps running after the pickup exits and
+reports its progress in the driver log and ledger.
 
-A pass `jig dispatch` started has no background to start it in. When the
-drive cannot start in a tab, it records the pull request as its result, says
-in its closing report that the drive is unarmed and gives the command; the
-dispatcher then drives the pull request only where `dispatch.adopt` is
-enabled or you put the `drive` label on it.
+When a pass `jig dispatch` started cannot open a tab for the drive, it records
+the pull request as its result and reports the unstarted command. The
+dispatcher drives the pull request where `dispatch.adopt` is enabled or you
+put the `drive` label on it.
 
 When your pre-push hook runs its tests under the host's shared test lock,
 a push can be refused only because the hook's wait for that lock ran out:

@@ -18,7 +18,10 @@ import { UsageError } from "../../../../../plugin/shared/pickup/cli.ts";
 import { parseTrackerConfig } from "../../../../../plugin/shared/tracker/config.ts";
 import { startSection } from "../tracker/pickup-section.ts";
 import { openTracker } from "../tracker/index.ts";
-import { remoteUrl } from "../../../../../plugin/shared/tracker/github/refs.ts";
+import {
+  homeRepo,
+  slug,
+} from "../../../../../plugin/shared/tracker/github/refs.ts";
 import { issueKeysOf } from "../../../../../plugin/shared/tracker/keys.ts";
 import {
   TrackerRequestError,
@@ -26,10 +29,11 @@ import {
 } from "../../../../../plugin/shared/tracker/port.ts";
 import {
   startDeadlineMs,
-  startWithClaimLock,
   type StartResult,
   type StartTracker,
 } from "../tracker/start-for-line.ts";
+import { startWithClaimLock } from "../tracker/start-with-claim-lock.ts";
+import { trustedPolicyRemote } from "./policy-remote.ts";
 
 function parse(argv: string[]) {
   try {
@@ -161,7 +165,16 @@ export async function readArguments(
  * read, never before it.
  */
 async function startConfig(root: string) {
-  const read = await defaultBranchConfig(root, { fresh: true });
+  const remote = await trustedPolicyRemote(root);
+  if (!remote.ok)
+    throw new TrackerRequestError("refused", remote.failure.reason);
+  const { name, url } = remote.value;
+  if (url === null)
+    throw new TrackerRequestError(
+      "refused",
+      "the default branch cannot be fetched without a policy remote",
+    );
+  const read = await defaultBranchConfig(root, { fresh: true, remote: name });
   if (!read.ok) throw new TrackerRequestError("refused", read.failure.reason);
   const config = read.value.config ?? {};
   if (!isMapping(config))
@@ -173,6 +186,8 @@ async function startConfig(root: string) {
   const section = startSection(config, tracker);
   if (!section.ok)
     throw new TrackerRequestError("refused", section.failure.reason);
+  if (tracker.adapter === "github" && tracker.github.repository === null)
+    tracker.github.repository = slug(homeRepo(null, () => url));
   return { section: section.value, tracker };
 }
 
@@ -218,10 +233,7 @@ export async function runStart(
   const { target, supplied, wait } = await readArguments(argv, stdin);
   const root = consumerRoot();
   const { section, tracker } = await startConfig(root);
-  const keys = normalizeKeys(
-    supplied,
-    issueKeysOf(tracker, () => remoteUrl(root)),
-  );
+  const keys = normalizeKeys(supplied, issueKeysOf(tracker));
   const identity = targetIdentity(target, section.identity, tracker.adapter);
   const open = (signal?: AbortSignal) => openTracker(tracker, root, signal);
   return await startItems(

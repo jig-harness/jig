@@ -1,23 +1,33 @@
+import { once } from "./item-facts.ts";
+import { publisherBasePending } from "./base-mergeability.ts";
 // The evidence and verdict of a governed read belong to the same decision as
 // the pull projection. Both replay through the existing durable tables.
 import { sql } from "drizzle-orm/sql";
 import {
+  FAILED_CHECK_NAMES,
   judgePull,
   MERGE_REASONS,
   type MergeReason,
   type PullJudgment,
   type PullReadinessFacts,
+  UNREAD_FACTS,
 } from "../core/pull-readiness.ts";
-import { first, type Queries, readQuery } from "./connection.ts";
+import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { decidedNow } from "./records.ts";
+import { recordReviewerHealth, reviewerReadFields } from "./reviewer-health.ts";
 import { APPROVAL_FAMILY } from "./source-facts.ts";
 import { readRow } from "./source-row.ts";
+import { type WorkRepository, within } from "./work-repositories.ts";
 import {
   matchesOpeningBase,
   openedPullEffect,
   openedPullNumber,
 } from "./publication.ts";
-import { settlePull, unsettledMerge } from "./pull-settlement.ts";
+import {
+  SETTLEMENT_FAMILY,
+  settlePull,
+  unsettledMerge,
+} from "./pull-settlement.ts";
 import {
   authoredNumbers,
   takenNumbers,
@@ -25,17 +35,24 @@ import {
 } from "./pull-takeover.ts";
 import { appendEvent, decidingRevision, latestEvent } from "./source-events.ts";
 import { pullItem } from "./source-facts.ts";
+import {
+  noteReadinessAttempt,
+  unansweredReadiness,
+} from "./readiness-attempt.ts";
 import type {
+  CapturedTarget,
+  SourceItemRef,
   SourceItemView,
   SourceTarget,
   TrustedReadCommit,
 } from "./source-model.ts";
 
 import { standingObservation } from "./standing-merge.ts";
+import { PULL_READINESS as FAMILY, roundWaitOfRead } from "./round-waits.ts";
 
-const FAMILY = "pull-readiness";
 const FRESH_MS = 120_000;
 const QUIET_POLL_MS = 300_000;
+export const PULL_POLL_LIMIT = 100;
 const ACTIVE: readonly MergeReason[] = [
   "checks",
   "check-failed",
@@ -59,12 +76,25 @@ const isQuiet = ({ reasons, checks }: PullJudgment) =>
 const lifetimeMs = (quiet: boolean) => FRESH_MS + (quiet ? QUIET_POLL_MS : 0);
 
 const generationOf = (db: Queries) =>
-  Number(
-    first<{ generation: bigint }>(
-      db,
-      sql`SELECT generation FROM instance_root WHERE singleton=1`,
-    )?.generation ?? 0,
+  once(db, ["authority-generation"], () =>
+    Number(
+      first<{ generation: bigint }>(
+        db,
+        sql`SELECT generation FROM instance_root WHERE singleton=1`,
+      )?.generation ?? 0,
+    ),
   );
+
+function hasTrustedComparison(row: ReturnType<typeof readRow>): boolean {
+  const history = row?.families[APPROVAL_FAMILY];
+  const comparison = row?.families.comparison;
+  return (
+    history?.coverage === "complete" &&
+    history.trust === "trusted" &&
+    history.revision === comparison?.revision &&
+    comparison.trust === "trusted"
+  );
+}
 
 export function recordPullReadiness(
   db: Queries,
@@ -86,18 +116,20 @@ export function recordPullReadiness(
     pull.approvalEvidence?.baseRef,
   );
   const { observedAtMs, headSha, baseSha } = pull;
-  const row = readRow(db, partition, target);
-  const history = row?.families[APPROVAL_FAMILY];
-  const comparison = row?.families.comparison;
   const complete =
     sameBase &&
     coverage === "complete" &&
     Boolean(headSha && baseSha) &&
-    history?.coverage === "complete" &&
-    history.trust === "trusted" &&
-    history.revision === comparison?.revision &&
-    comparison.trust === "trusted";
+    hasTrustedComparison(readRow(db, partition, target));
   const verdict = judgePull(pull, pullReadiness, complete);
+  noteReadinessAttempt(db, input.captured, {
+    atMs: observedAtMs,
+    askedAtMs:
+      input.readinessRequestAtMs === undefined
+        ? observedAtMs
+        : input.readinessRequestAtMs,
+    failed: !complete || verdict.reasons.includes("evidence"),
+  });
   const standing = standingObservation(db, input.captured, {
     pull,
     verdict,
@@ -106,6 +138,8 @@ export function recordPullReadiness(
   });
   const quiet = isQuiet(verdict);
   const expiresAtMs = observedAtMs + lifetimeMs(quiet);
+  const ref = { partition, item: target };
+  const roundWait = roundWaitOfRead(db, ref, pull, pullReadiness, complete);
   const { nowMs } = decidedNow({ nowMs: observedAtMs }, now);
   // The feed wakes at this deadline for both a ready and a waiting verdict.
   const current =
@@ -126,17 +160,57 @@ export function recordPullReadiness(
       baseRef: pull.approvalEvidence?.baseRef,
       verdict,
       quiet,
+      ...(roundWait ? { roundWait } : {}),
+      ...reviewerReadFields(
+        db,
+        partition,
+        target,
+        pull,
+        pullReadiness,
+        complete,
+      ),
       ...(standing ? { standing } : {}),
     },
   });
   // Keep the changed comparison so a merge wish can end even if the pull
   // is later retargeted back. Only a merge into the recorded base can settle.
-  if (!sameBase) return withholdPullReadiness(db, { partition, target });
+  if (!sameBase) {
+    withholdPullReadiness(db, { partition, target });
+    return recordReviewerHealth(
+      db,
+      partition,
+      pull,
+      pullReadiness,
+      nowMs,
+      false,
+    );
+  }
   db.run(sql`UPDATE source_item SET readiness_expires=${current ? expiresAtMs : null}
     WHERE p=${partition} AND item=${target}`);
-  const ref = { partition, item: target };
+  recordReviewerHealth(db, partition, pull, pullReadiness, nowMs, complete);
   settlePull(db, ref, pull.state, pullReadiness, observedAtMs);
 }
+
+/** The latest governed read of a pull in an alias named i. */
+export const storedReadinessBody = sql`(SELECT body FROM event_record
+  WHERE p=i.p AND entity=i.item AND family=${FAMILY}
+  ORDER BY revision DESC LIMIT 1)`;
+
+/** An admitted review comment can expire before its containing pull read.
+ * Only open pulls with potentially current readiness can change for this. */
+export const expiredReviewPermissions = (
+  fromMs: number,
+  toMs: number,
+  repositoryIds?: readonly WorkRepository[],
+) =>
+  sql`SELECT i.p AS partition,i.item FROM partition_head AS h
+    CROSS JOIN source_item AS i ON i.p=h.p AND i.closed_ms IS NULL
+    CROSS JOIN json_each(${storedReadinessBody},'$.facts.reviewPermissionPoints') AS point
+    WHERE h.p>='repo:' AND h.p<'repo;' AND i.source_kind='pull'
+      AND ${repositoryIds ? within(repositoryIds) : sql`1`}
+      AND i.readiness_expires>${fromMs}
+      AND json_extract(point.value,'$.expiresAtMs')>${fromMs}
+      AND json_extract(point.value,'$.expiresAtMs')<=${toMs}`;
 
 /** The last governed read of a pull, and whether its facts are still what the
  * item says now. */
@@ -154,6 +228,11 @@ function lastRead(db: Queries, item: SourceItemView, nowMs: number) {
     expiresAtMs > nowMs &&
     event.occurredAtMs <= nowMs;
   return { event, isCurrent };
+}
+
+/** When the latest governed read of a pull happened, current or not. */
+export function lastReadAtMs(db: Queries, item: SourceItemView): number {
+  return latestEvent(db, item.partition, FAMILY, item.item)?.occurredAtMs ?? 0;
 }
 
 /** What that read found about checks and reviewers. Work that already runs may
@@ -186,11 +265,18 @@ function recordedVerdict(
     !verdict ||
     typeof verdict !== "object"
   )
-    return { reasons: ["evidence"], checks: null };
+    return {
+      reasons:
+        item.mergeableState === "dirty"
+          ? ["conflict", "evidence"]
+          : ["evidence"],
+      checks: null,
+    };
   const { reasons, checks } = verdict as PullJudgment;
   return {
     checkedAtMs: event.occurredAtMs,
     ...fileFacts(event.body.facts, item),
+    ...blockerFacts(verdict as PullJudgment),
     reasons: Array.isArray(reasons)
       ? MERGE_REASONS.filter((reason) => reasons.includes(reason))
       : ["evidence"],
@@ -198,6 +284,30 @@ function recordedVerdict(
       checks === "failed" || checks === "queued" || checks === "passed"
         ? checks
         : null,
+  };
+}
+
+/** The failed checks and unread facts a stored verdict names, where they are
+ * of the expected form. An older verdict names neither. */
+function blockerFacts({
+  failedChecks,
+  unread,
+}: PullJudgment): Pick<PullJudgment, "failedChecks" | "unread"> {
+  const names =
+    Array.isArray(failedChecks) &&
+    failedChecks.length <= FAILED_CHECK_NAMES &&
+    failedChecks.every(
+      (name) =>
+        typeof name === "string" && name.length > 0 && name.length <= 256,
+    )
+      ? [...new Set(failedChecks)]
+      : [];
+  const facts = Array.isArray(unread)
+    ? UNREAD_FACTS.filter((fact) => unread.includes(fact))
+    : [];
+  return {
+    ...(names.length ? { failedChecks: names } : {}),
+    ...(facts.length ? { unread: facts } : {}),
   };
 }
 
@@ -275,11 +385,57 @@ export function comparisonEnd(
   );
 }
 
-export const pullJudgment = (
+/** Whether a read of the Hub's own after `sinceMs` saw the pull held by a
+ * label, or saw it close or reopen. */
+export function wasSeenStoppedSince(
+  db: Queries,
+  { partition, item }: SourceItemRef,
+  sinceMs: number,
+): boolean {
+  return !!first(
+    db,
+    sql`SELECT 1 FROM event_record WHERE p=${partition} AND entity=${item}
+      AND occurred_ms>${sinceMs} AND (family=${SETTLEMENT_FAMILY} OR (family=${FAMILY}
+        AND EXISTS (SELECT 1 FROM json_each(body,'$.verdict.reasons') WHERE value='hold')))
+      LIMIT 1`,
+  );
+}
+
+export function pullJudgment(
   db: Queries,
   item: SourceItemView,
   nowMs: number,
-) => (item.kind === "pull" ? recordedVerdict(db, item, nowMs) : undefined);
+):
+  | (PullJudgment & {
+      readonly checkedAtMs?: number;
+      readonly unansweredAtMs?: number;
+      readonly unansweredSinceMs?: number;
+    })
+  | undefined {
+  if (
+    item.kind !== "pull" ||
+    item.state === "closed" ||
+    item.state === "merged"
+  )
+    return undefined;
+  const unanswered = unansweredReadiness(
+    db,
+    { partition: item.partition, target: item.item },
+    nowMs,
+  );
+  if (unanswered !== undefined)
+    return {
+      reasons: ["evidence"],
+      checks: null,
+      unansweredSinceMs: unanswered.since,
+      ...(unanswered.asked === null
+        ? {}
+        : { unansweredAtMs: unanswered.asked }),
+    };
+  if (publisherBasePending(db, item.partition, item.approval?.baseRef))
+    return { reasons: ["evidence"], checks: null };
+  return recordedVerdict(db, item, nowMs);
+}
 
 /** The effect's settled proof names the number. The configured repository's
  * trusted reader still checks its stable repository and owner IDs. */
@@ -293,6 +449,59 @@ function openingWork(
     WHERE ${openedPullEffect} AND ${openedPullNumber}=${String(number)}
       AND lower(json_extract(e.target_body,'$.repo'))=${repo.toLowerCase()}`)
     .map(({ work_id }) => work_id);
+}
+
+/** A check or pull delivery clears the expiry, which makes a quiet pull due. */
+function duePulls(
+  db: Queries,
+  partition: string,
+  repo: string,
+  nowMs: number,
+  authors: readonly string[],
+  limit: number,
+): readonly CapturedTarget[] {
+  return db
+    .all<{ number: string; watermark: bigint }>(sql`
+        WITH opened AS (
+          SELECT DISTINCT ${openedPullNumber} AS number FROM effect AS e
+          WHERE ${openedPullEffect} AND lower(json_extract(e.target_body,'$.repo'))=${repo.toLowerCase()}
+          UNION ${takenNumbers(partition)}
+          UNION ${authoredNumbers(partition, authors)}
+        )
+        SELECT o.number,COALESCE(f.latest,0) AS watermark FROM opened AS o
+        LEFT JOIN source_item AS i ON i.p=${partition}
+          AND i.item=json_array('pull',CAST(o.number AS INTEGER))
+        LEFT JOIN event_record AS readiness ON readiness.p=i.p AND readiness.entity=i.item
+          AND readiness.family=${FAMILY} AND readiness.revision=(SELECT MAX(r.revision)
+            FROM event_record AS r WHERE r.p=i.p AND r.entity=i.item AND r.family=${FAMILY})
+        LEFT JOIN source_fence AS f ON f.p=${partition} AND f.target=json_array('pull',CAST(o.number AS INTEGER))
+        LEFT JOIN event_record AS gap ON gap.p=${partition}
+          AND gap.entity=json_array('pull',CAST(o.number AS INTEGER)) AND gap.family='coverage-gap'
+          AND gap.revision=(SELECT MAX(g.revision) FROM event_record AS g
+            WHERE g.p=gap.p AND g.entity=gap.entity AND g.family=gap.family)
+        WHERE (i.source_state IS NULL OR i.source_state='open' OR (${unsettledMerge(partition)}) OR
+          (i.source_state='closed' AND
+            (SELECT MAX(occurred_ms) FROM event_record WHERE p=i.p AND entity=i.item AND family=${FAMILY})
+            <=${nowMs - 3_600_000}))
+          AND (gap.body IS NULL OR json_extract(gap.body,'$.status')<>'open' OR
+            json_extract(gap.body,'$.watermark')<COALESCE(f.latest,0) OR
+            COALESCE(json_extract(gap.body,'$.holdUntilAtMs'),0)<=${nowMs})
+          AND NOT (
+            i.source_state IS 'open' AND i.readiness_expires IS NOT NULL
+            AND COALESCE(readiness.occurred_ms,0)>${nowMs - QUIET_POLL_MS}
+            AND json_extract(readiness.body,'$.quiet') IS 1)
+        ORDER BY i.source_state IS 'closed',COALESCE(readiness.occurred_ms,0),o.number LIMIT ${limit}`)
+    .flatMap(({ number, watermark }) =>
+      /^[1-9]\d{0,14}$/.test(number)
+        ? [
+            {
+              partition,
+              target: pullItem(Number(number)),
+              watermark: storedInteger(watermark, "pull poll watermark"),
+            },
+          ]
+        : [],
+    );
 }
 
 export function pullReadinessOperations(db: Queries) {
@@ -315,50 +524,28 @@ export function pullReadinessOperations(db: Queries) {
             sql`SELECT 1 FROM (${authoredNumbers(partition, authors)}) WHERE number=${String(number)}`,
           ),
       ),
-    // A check or pull delivery clears the expiry, which makes a quiet pull due.
     pullsToRead(
       partition: string,
       repo: string,
       nowMs: number,
       authors: readonly string[] = [],
-    ) {
+    ): readonly SourceTarget[] {
       return readQuery(() =>
-        db
-          .all<{ number: string }>(sql`
-        WITH opened AS (
-          SELECT DISTINCT ${openedPullNumber} AS number FROM effect AS e
-          WHERE ${openedPullEffect} AND lower(json_extract(e.target_body,'$.repo'))=${repo.toLowerCase()}
-          UNION ${takenNumbers(partition)}
-          UNION ${authoredNumbers(partition, authors)}
-        )
-        SELECT o.number FROM opened AS o
-        LEFT JOIN source_item AS i ON i.p=${partition} AND i.pr_number=CAST(o.number AS INTEGER)
-        LEFT JOIN event_record AS readiness ON readiness.p=i.p AND readiness.entity=i.item
-          AND readiness.family=${FAMILY} AND readiness.revision=(SELECT MAX(r.revision)
-            FROM event_record AS r WHERE r.p=i.p AND r.entity=i.item AND r.family=${FAMILY})
-        LEFT JOIN source_fence AS f ON f.p=${partition} AND f.target=json_array('pull',CAST(o.number AS INTEGER))
-        LEFT JOIN event_record AS gap ON gap.p=${partition}
-          AND gap.entity=json_array('pull',CAST(o.number AS INTEGER)) AND gap.family='coverage-gap'
-          AND gap.revision=(SELECT MAX(g.revision) FROM event_record AS g
-            WHERE g.p=gap.p AND g.entity=gap.entity AND g.family=gap.family)
-        WHERE (i.source_state IS NULL OR i.source_state='open' OR (${unsettledMerge(partition)}) OR
-          (i.source_state='closed' AND
-            (SELECT MAX(occurred_ms) FROM event_record WHERE p=i.p AND entity=i.item AND family=${FAMILY})
-            <=${nowMs - 3_600_000}))
-          AND (gap.body IS NULL OR json_extract(gap.body,'$.status')<>'open' OR
-            json_extract(gap.body,'$.watermark')<COALESCE(f.latest,0) OR
-            COALESCE(json_extract(gap.body,'$.holdUntilAtMs'),0)<=${nowMs})
-          AND NOT (
-            i.source_state IS 'open' AND i.readiness_expires IS NOT NULL
-            AND COALESCE(readiness.occurred_ms,0)>${nowMs - QUIET_POLL_MS}
-            AND json_extract(readiness.body,'$.quiet') IS 1)
-        ORDER BY i.source_state IS 'closed',COALESCE(readiness.occurred_ms,0),o.number LIMIT 100`)
-          .flatMap(({ number }) =>
-            /^[1-9]\d{0,14}$/.test(number)
-              ? [{ partition, target: pullItem(Number(number)) }]
-              : [],
-          ),
+        duePulls(db, partition, repo, nowMs, authors, PULL_POLL_LIMIT).map(
+          ({ target }) => ({ partition, target }),
+        ),
       );
+    },
+
+    /** Capture the whole due set for a background poll. It reads a bounded
+     * prefix, but a shared refusal can also hold the remaining pulls. */
+    capturePullsToRead(
+      partition: string,
+      repo: string,
+      nowMs: number,
+      authors: readonly string[] = [],
+    ) {
+      return readQuery(() => duePulls(db, partition, repo, nowMs, authors, -1));
     },
   };
 }

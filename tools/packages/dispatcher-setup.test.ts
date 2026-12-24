@@ -24,9 +24,11 @@ import {
 } from "../../packages/dispatcher/src/host/setup.ts";
 import {
   attemptWorkspace,
+  type PreparationTurns,
   WORKSPACE,
 } from "../../packages/dispatcher/src/host/workspace.ts";
 import { unshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
+import { atMost } from "../../packages/dispatcher/src/turns.ts";
 import { git } from "../plugin/artifact.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
 
@@ -76,6 +78,64 @@ describe("the workspace section", () => {
   });
 });
 
+describe("mise tools of the base commit", () => {
+  let scratch: string;
+  beforeAll(() => {
+    scratch = mkdtempSync(join(tmpdir(), "jig-mise-setup-"));
+  });
+  afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+  test("are read from the base commit, not from the checked-out one", async () => {
+    const clone = join(scratch, "clone");
+    mkdirSync(clone);
+    git(clone, ["init", "-q"]);
+    git(clone, ["config", "user.name", "Jig"]);
+    git(clone, ["config", "user.email", "jig@example"]);
+    writeFileSync(join(clone, "mise.toml"), '[tools]\nbiome = "1"\n');
+    writeFileSync(
+      join(clone, ".mise.toml"),
+      '[tools]\nbiome = ["2.1.3", "2.1.4"]\n',
+    );
+    git(clone, ["add", "."]);
+    git(clone, ["commit", "-q", "-m", "base"]);
+    const base = git(clone, ["rev-parse", "HEAD"]).trim();
+    writeFileSync(join(clone, ".mise.toml"), '[tools]\nbiome = "9.9.9"\n');
+    git(clone, ["commit", "-q", "-am", "head"]);
+    const head = git(clone, ["rev-parse", "HEAD"]).trim();
+    const read = async (sha: string) =>
+      await readSetup(async (args) => git(clone, [...args]), sha, never);
+    expect((await read(base)).tools).toEqual([
+      { name: "biome", version: "2.1.3", source: ".mise.toml" },
+      { name: "biome", version: "2.1.4", source: ".mise.toml" },
+    ]);
+    expect((await read(head)).tools).toEqual([
+      { name: "biome", version: "9.9.9", source: ".mise.toml" },
+    ]);
+  });
+
+  test("refuse an attempt before any command runs when the host lacks a pinned tool", async () => {
+    const root = join(scratch, "missing");
+    mkdirSync(join(root, "workspace"), { recursive: true });
+    mkdirSync(join(root, "mise", "installs"), { recursive: true });
+    await expect(
+      prepareWorkspace(
+        root,
+        join(root, "workspace"),
+        {
+          minutes: 5,
+          lockfiles: [],
+          tools: [{ name: "biome", version: "9.9.9", source: ".mise.toml" }],
+        },
+        never,
+        { env: { MISE_DATA_DIR: join(root, "mise"), HOME: root } },
+      ),
+    ).rejects.toThrow(
+      "The base commit pins biome 9.9.9 (.mise.toml), which is not installed on this host under mise",
+    );
+    expect(readdirSync(join(root, "workspace"))).toEqual([]);
+  });
+});
+
 describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
   let scratch: string;
   let clones = 0;
@@ -105,7 +165,11 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
     return { clone, commit };
   }
 
-  function attempt(clone: string, registries: readonly string[] = []) {
+  function attempt(
+    clone: string,
+    registries: readonly string[] = [],
+    preparing?: PreparationTurns,
+  ) {
     const root = mkdtempSync(join(scratch, "attempt-"));
     const at = join(root, WORKSPACE);
     const workspace = attemptWorkspace(
@@ -113,6 +177,7 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
       clone,
       root,
       registries,
+      preparing,
     );
     return {
       ...workspace,
@@ -152,6 +217,67 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
       });
       expect(failure).toBeUndefined();
       expect(read("order")).toBe(`one\nkept\ntwo ${at}\n`);
+    },
+    SLOW,
+  );
+
+  /** A mise installation of `tool` at `version` under `data`, for the host. */
+  function miseInstall(data: string, tool: string, version: string): string {
+    const bin = join(data, "installs", tool, version, "bin");
+    mkdirSync(bin, { recursive: true });
+    const program = join(bin, tool);
+    writeFileSync(program, `#!/bin/sh\nprintf '%s\\n' '${version}'\n`, {
+      mode: 0o755,
+    });
+    return program;
+  }
+
+  test(
+    "provides the tools the base commit pins in mise configuration, read-only",
+    async () => {
+      const data = join(scratch, "mise-tools");
+      miseInstall(data, "biome", "2.1.3");
+      const previous = process.env.MISE_DATA_DIR;
+      process.env.MISE_DATA_DIR = data;
+      try {
+        const { failure, read } = await prepared({
+          ".mise.toml": '[tools]\nbiome = "2.1.3"\n',
+          ...configured([
+            "biome --version > version",
+            `touch ${JSON.stringify(join(data, "installs", "biome", "2.1.3", "bin", "probe"))} 2> err || true`,
+          ]),
+        });
+        expect(failure).toBeUndefined();
+        expect(read("version")).toBe("2.1.3\n");
+        expect(read("err")).toContain("Read-only file system");
+      } finally {
+        if (previous === undefined) delete process.env.MISE_DATA_DIR;
+        else process.env.MISE_DATA_DIR = previous;
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "refuses a pinned tool the host does not have, naming it before any command runs",
+    async () => {
+      const data = join(scratch, "mise-missing");
+      mkdirSync(join(data, "installs"), { recursive: true });
+      const previous = process.env.MISE_DATA_DIR;
+      process.env.MISE_DATA_DIR = data;
+      try {
+        const { failure, at } = await prepared({
+          ".mise.toml": '[tools]\nbiome = "9.9.9"\n',
+          ...configured(["biome --version > ran"]),
+        });
+        expect(failure).toContain("biome 9.9.9");
+        expect(failure).toContain(".mise.toml");
+        expect(failure).toContain("not installed on this host under mise");
+        expect(existsSync(join(at, "ran"))).toBe(false);
+      } finally {
+        if (previous === undefined) delete process.env.MISE_DATA_DIR;
+        else process.env.MISE_DATA_DIR = previous;
+      }
     },
     SLOW,
   );
@@ -393,8 +519,10 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
     async () => {
       const root = mkdtempSync(join(scratch, "late-"));
       const setup = {
-        commands: ["sleep 0.6", "echo begun; sleep 0.6; touch late"],
-        minutes: 1 / 60,
+        // Each command alone fits the time and only both together exceed it. A
+        // loaded host has seconds to start the second one.
+        commands: ["sleep 3", "echo begun; sleep 3; touch late"],
+        minutes: 5 / 60,
         lockfiles: [],
       };
       await expect(prepareWorkspace(root, root, setup, never)).rejects.toThrow(
@@ -417,6 +545,71 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
       expect(existsSync(join(made.at, "mod/a/b/c"))).toBe(true);
       await made.remove();
       expect(existsSync(made.root)).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
+    "waits for its turn while another one is prepared",
+    async () => {
+      const { clone, commit } = repository();
+      const sha = commit(
+        configured(["date +%s%N > begun; sleep 0.5; date +%s%N > done"]),
+      );
+      const turns = atMost(1);
+      const both = [attempt(clone, [], turns), attempt(clone, [], turns)];
+      await Promise.all(
+        both.map((made) => made.create({ sha, base: sha }, never)),
+      );
+      const [earlier, later] = both
+        .map((made) => ({
+          begun: BigInt(made.read("begun").trim()),
+          done: BigInt(made.read("done").trim()),
+        }))
+        .sort((a, b) => (a.begun < b.begun ? -1 : 1));
+      expect(later?.begun ?? 0n).toBeGreaterThanOrEqual(earlier?.done ?? 1n);
+      // Stopped while it waits, it leaves the line and prepares nothing.
+      const held = await turns(never);
+      const stop = new AbortController();
+      const inLine = Promise.withResolvers<void>();
+      const waiting = attempt(clone, [], (signal) => {
+        inLine.resolve();
+        return turns(signal);
+      });
+      const stopped = waiting.create({ sha, base: sha }, stop.signal);
+      await inLine.promise;
+      stop.abort();
+      await expect(stopped).rejects.toThrow("stopped before its turn");
+      expect(existsSync(waiting.at)).toBe(false);
+      held[Symbol.dispose]();
+    },
+    SLOW,
+  );
+
+  test(
+    "gives its turn back when its preparation fails or is stopped",
+    async () => {
+      const { clone, commit } = repository();
+      const turns = atMost(1);
+      const failing = commit(configured(["exit 3"]));
+      await expect(
+        attempt(clone, [], turns).create(
+          { sha: failing, base: failing },
+          never,
+        ),
+      ).rejects.toThrow("exit code 3");
+      const hanging = commit(configured(["touch begun; sleep 30"]));
+      const stop = new AbortController();
+      const busy = attempt(clone, [], turns);
+      const stopped = busy.create({ sha: hanging, base: hanging }, stop.signal);
+      while (!existsSync(join(busy.at, "begun"))) await Bun.sleep(20);
+      stop.abort();
+      await expect(stopped).rejects.toThrow("was stopped");
+      // Neither keeps the host's turn: the next one is prepared at once.
+      const fine = commit(configured(["touch done"]));
+      const next = attempt(clone, [], turns);
+      await next.create({ sha: fine, base: fine }, AbortSignal.timeout(20_000));
+      expect(next.read("done")).toBe("");
     },
     SLOW,
   );

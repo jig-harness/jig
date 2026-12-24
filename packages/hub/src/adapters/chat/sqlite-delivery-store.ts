@@ -87,38 +87,63 @@ function asNumber(value: number | bigint | null): number | null {
   return Number.isSafeInteger(num) ? num : null;
 }
 
-function parseReceipt(raw: string | null): NotificationReceipt | null {
+type StoredReceiptState =
+  | { readonly kind: "delivered"; readonly receipt: NotificationReceipt }
+  | { readonly kind: "in-flight"; readonly untilMs: number };
+
+function parseInFlightMarker(
+  record: Record<string, unknown>,
+): StoredReceiptState | null {
+  return record.kind === "in-flight" &&
+    typeof record.untilMs === "number" &&
+    Number.isSafeInteger(record.untilMs) &&
+    record.untilMs >= 0
+    ? { kind: "in-flight", untilMs: record.untilMs }
+    : null;
+}
+
+function parseDeliveredReceipt(
+  record: Record<string, unknown>,
+): NotificationReceipt | null {
+  const strings = [
+    record.deliveryId,
+    record.occurrence,
+    record.destination,
+    record.host,
+  ];
+  const ints = [record.deliveredAtMs, record.status];
+  if (
+    !strings.every((s) => typeof s === "string") ||
+    !ints.every((n) => typeof n === "number" && Number.isSafeInteger(n))
+  ) {
+    return null;
+  }
+  return {
+    deliveryId: record.deliveryId as string,
+    occurrence: record.occurrence as string,
+    destination: record.destination as string,
+    deliveredAtMs: record.deliveredAtMs as number,
+    status: record.status as number,
+    host: record.host as string,
+  };
+}
+
+function parseReceiptState(raw: string | null): StoredReceiptState | null {
   if (raw === null) return null;
   const parsed = parseJson(raw);
   if (typeof parsed !== "object" || parsed === null) return null;
   const record = parsed as Record<string, unknown>;
-  if (
-    typeof record.deliveryId === "string" &&
-    typeof record.occurrence === "string" &&
-    typeof record.destination === "string" &&
-    typeof record.deliveredAtMs === "number" &&
-    Number.isSafeInteger(record.deliveredAtMs) &&
-    typeof record.status === "number" &&
-    Number.isSafeInteger(record.status) &&
-    typeof record.host === "string"
-  ) {
-    return {
-      deliveryId: record.deliveryId,
-      occurrence: record.occurrence,
-      destination: record.destination,
-      deliveredAtMs: record.deliveredAtMs,
-      status: record.status,
-      host: record.host,
-    };
-  }
-  return null;
+  const inFlight = parseInFlightMarker(record);
+  if (inFlight !== null) return inFlight;
+  const receipt = parseDeliveredReceipt(record);
+  return receipt === null ? null : { kind: "delivered", receipt };
 }
 
 function toRecord(row: PendingDeliveryRow): PendingDeliveryRecord | null {
   const destination = fromStoredDestination(row.destination);
   if (destination === null) return null;
-  const receipt = parseReceipt(row.receipt);
-  if (row.receipt !== null && receipt === null) return null;
+  const state = parseReceiptState(row.receipt);
+  if (row.receipt !== null && state === null) return null;
   return {
     deliveryId: row.delivery_id,
     occurrence: row.occurrence,
@@ -126,13 +151,67 @@ function toRecord(row: PendingDeliveryRow): PendingDeliveryRecord | null {
     firstSendMs: asNumber(row.first_send),
     dueMs: asNumber(row.due_ms),
     argumentsJson: row.arguments,
-    receipt,
+    receipt: state?.kind === "delivered" ? state.receipt : null,
   };
 }
 
 type BeginTxnResult =
   | { readonly ok: true; readonly value: BeginDeliveryResult }
   | { readonly ok: false; readonly code: "corrupt-receipt" };
+
+function beginExistingRow(
+  database: Database,
+  existing: PendingDeliveryRow,
+  nowMs: number,
+  inFlightUntilMs: number,
+): BeginTxnResult {
+  if (existing.receipt !== null) {
+    const state = parseReceiptState(existing.receipt);
+    if (state === null) return { ok: false, code: "corrupt-receipt" };
+    if (state.kind === "delivered") {
+      return {
+        ok: true,
+        value: { kind: "already-delivered", receipt: state.receipt },
+      };
+    }
+    return {
+      ok: true,
+      value:
+        state.untilMs > nowMs
+          ? {
+              kind: "deferred",
+              deliveryId: existing.delivery_id,
+              dueMs: state.untilMs,
+            }
+          : { kind: "uncertain", deliveryId: existing.delivery_id },
+    };
+  }
+  const dueMs = asNumber(existing.due_ms);
+  if (dueMs === null) {
+    return {
+      ok: true,
+      value: { kind: "uncertain", deliveryId: existing.delivery_id },
+    };
+  }
+  if (dueMs > nowMs) {
+    return {
+      ok: true,
+      value: { kind: "deferred", deliveryId: existing.delivery_id, dueMs },
+    };
+  }
+  database.run(
+    "UPDATE pending_delivery SET due_ms = ? WHERE p = ? AND delivery_id = ? AND receipt IS NULL",
+    [inFlightUntilMs, WORK_PARTITION, existing.delivery_id],
+  );
+  return {
+    ok: true,
+    value: {
+      kind: "send",
+      deliveryId: existing.delivery_id,
+      firstSendMs: asNumber(existing.first_send),
+    },
+  };
+}
 
 export function createSqliteDeliveryStore(
   database: Database,
@@ -150,48 +229,12 @@ export function createSqliteDeliveryStore(
               )
               .get(WORK_PARTITION, storedDestination, input.occurrence);
             if (existing !== null) {
-              if (existing.receipt !== null) {
-                const receipt = parseReceipt(existing.receipt);
-                if (receipt === null) {
-                  return { ok: false, code: "corrupt-receipt" };
-                }
-                return {
-                  ok: true,
-                  value: { kind: "already-delivered", receipt },
-                };
-              }
-              const dueMs = asNumber(existing.due_ms);
-              if (dueMs === null) {
-                return {
-                  ok: true,
-                  value: {
-                    kind: "uncertain",
-                    deliveryId: existing.delivery_id,
-                  },
-                };
-              }
-              if (dueMs > input.nowMs) {
-                return {
-                  ok: true,
-                  value: {
-                    kind: "deferred",
-                    deliveryId: existing.delivery_id,
-                    dueMs,
-                  },
-                };
-              }
-              database.run(
-                "UPDATE pending_delivery SET due_ms = ? WHERE p = ? AND delivery_id = ? AND receipt IS NULL",
-                [input.inFlightUntilMs, WORK_PARTITION, existing.delivery_id],
+              return beginExistingRow(
+                database,
+                existing,
+                input.nowMs,
+                input.inFlightUntilMs,
               );
-              return {
-                ok: true,
-                value: {
-                  kind: "send",
-                  deliveryId: existing.delivery_id,
-                  firstSendMs: asNumber(existing.first_send),
-                },
-              };
             }
             database.run(
               "INSERT INTO pending_delivery (p, delivery_id, occurrence, destination, first_send, due_ms, arguments, receipt) VALUES (?, ?, ?, ?, NULL, ?, ?, NULL)",
@@ -227,9 +270,16 @@ export function createSqliteDeliveryStore(
 
     markSentAttempt(input) {
       try {
+        const marker =
+          input.inFlightUntilMs === undefined
+            ? null
+            : JSON.stringify({
+                kind: "in-flight",
+                untilMs: input.inFlightUntilMs,
+              });
         database.run(
-          "UPDATE pending_delivery SET first_send = COALESCE(first_send, ?) WHERE p = ? AND delivery_id = ?",
-          [input.sentAtMs, WORK_PARTITION, input.deliveryId],
+          "UPDATE pending_delivery SET first_send = COALESCE(first_send, ?), due_ms = NULL, receipt = COALESCE(?, receipt) WHERE p = ? AND delivery_id = ? AND (receipt IS NULL OR json_extract(receipt, '$.kind') = 'in-flight')",
+          [input.sentAtMs, marker, WORK_PARTITION, input.deliveryId],
         );
         return ok(undefined);
       } catch (error) {
@@ -267,7 +317,7 @@ export function createSqliteDeliveryStore(
     scheduleRetry(input) {
       try {
         database.run(
-          "UPDATE pending_delivery SET due_ms = ? WHERE p = ? AND delivery_id = ? AND receipt IS NULL",
+          "UPDATE pending_delivery SET due_ms = ?, receipt = NULL WHERE p = ? AND delivery_id = ? AND (receipt IS NULL OR json_extract(receipt, '$.kind') = 'in-flight')",
           [input.dueMs, WORK_PARTITION, input.deliveryId],
         );
         return ok(undefined);

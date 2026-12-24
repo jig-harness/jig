@@ -84,6 +84,7 @@ import {
   sqliteContention,
 } from "../records/db.ts";
 import { BUDGET_MIGRATIONS } from "./schema.ts";
+import { systemClock } from "../clock.ts";
 import { currentMs, isoFromMs } from "../time.ts";
 
 type Env = Record<string, string | undefined>;
@@ -215,7 +216,8 @@ export interface GithubUser {
 export type DiscoverUser = (
   env: Env,
   deadlineMs: number,
-  cwd?: string,
+  cwd: string | undefined,
+  wait: { deadlineAt: number; signal?: AbortSignal },
 ) => Promise<
   { user: GithubUser } | { failure: OutboundFailure; unsent?: true }
 >;
@@ -242,8 +244,9 @@ export function userOf(body: string): GithubUser | null {
 export type GhRunner = (
   args: string[],
   env: Env,
-  timeoutSec: number,
+  deadlineAt: number,
   cwd?: string,
+  signal?: AbortSignal,
 ) => Promise<GhRun & { stdout?: unknown }>;
 
 let runner: GhRunner | null = null;
@@ -259,19 +262,19 @@ export function setDiscoveryRunner(run: GhRunner): void {
  * it; a plain `gh api user` is governed against the owner already known, or
  * the host's unverified record, never against the owner it is finding.
  */
-const ghUser: DiscoverUser = async (env, deadlineMs, cwd) => {
+const ghUser: DiscoverUser = async (
+  env,
+  _deadlineMs,
+  cwd,
+  { deadlineAt, signal },
+) => {
   if (runner === null)
     return {
       failure: outboundFailure("unauthorized", "no gh runner to ask with"),
       unsent: true,
     };
   const began = currentMs();
-  const result = await runner(
-    ["api", "user"],
-    env,
-    Math.max(1, Math.ceil(deadlineMs / 1000)),
-    cwd,
-  );
+  const result = await runner(["api", "user"], env, deadlineAt, cwd, signal);
   const failure = ghRunFailure(result, currentMs() - began);
   if (failure !== null)
     return result.held !== undefined || result.spawnFailed === true
@@ -314,10 +317,20 @@ export interface GithubOwnerResolver {
     deadlineMs?: number,
     scope?: string | null,
     cwd?: string,
-    options?: { admit?: boolean },
+    options?: { admit?: boolean; signal?: AbortSignal; deadlineAt?: number },
   ): Promise<OwnerResolution>;
   /** The owner the machine already knows, sending nothing; `null` for a credential never asked. */
   known(env: Env, scope?: string | null): OwnerResolution | null;
+  /**
+   * `known`, for a call about to be admitted against the owner: the carries
+   * owed to its record are completed first, waited for as `resolve` waits,
+   * until `until` or the caller's cancellation. Asks GitHub nothing.
+   */
+  knownSettled(
+    env: Env,
+    until: number,
+    signal?: AbortSignal,
+  ): Promise<OwnerResolution | null>;
   /**
    * GitHub refused a run of this credential and scope for the allowance of
    * user `userId`, not the owner it was admitted against: the mapping is
@@ -362,13 +375,12 @@ export function githubOwnerResolver(deps: {
   discover?: DiscoverUser;
   clock?: () => number;
   /** Waits `ms`; give it with a pinned `clock` so contention can be tested without real time. */
-  sleep?: (ms: number) => Promise<void>;
+  sleep?: typeof systemClock.sleep;
   /** Drives reuse the first authenticated-user lookup for each credential and scope. */
   singleLookup?: () => boolean;
 }): GithubOwnerResolver {
   const clock = deps.clock ?? currentMs;
-  const sleep =
-    deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const sleep = deps.sleep ?? systemClock.sleep;
   const discover = deps.discover ?? ghUser;
   const memo = new Map<
     string,
@@ -376,7 +388,7 @@ export function githubOwnerResolver(deps: {
   >();
   const inflight = new Map<string, Promise<OwnerResolution>>();
   const queried = new Map<string, OutboundFailure | null>();
-  const seeded = new Set<string>();
+  const seeded = new Map<string, string | null>();
   /** Discovery windows not yet carried to their owner, by owner, until the lock is free. */
   const unsettled = new Map<string, BudgetRecord>();
 
@@ -434,16 +446,21 @@ export function githubOwnerResolver(deps: {
   const slotOf = (env: Env, credential: string, scope?: string | null) =>
     scopedCredential(credential, githubToken(env) === null ? scope : null);
 
-  /** Carry the credential's earlier record into its owner's, once a process; `false` while the lock refuses it. */
+  /** Carry each version of the credential's record once; `false` while the lock refuses it. */
   const seed = (env: Env, owner: string): boolean => {
     const legacy = legacyGithubCredential(env);
+    if (legacy === owner) return true;
     const pair = `${legacy}>${owner}`;
-    if (legacy === owner || seeded.has(pair)) return true;
+    const storedLogin = githubToken(env) === null;
+    if (storedLogin && seeded.has(pair)) return true;
     const earlier = deps.budget.read(legacy);
     if (earlier === null) {
-      seeded.add(pair);
+      seeded.set(pair, null);
       return true;
     }
+    // HTTPS may still be recording a request admitted before discovery.
+    const revision = JSON.stringify(earlier);
+    if (seeded.get(pair) === revision) return true;
     const now = clock();
     if (
       !whenFree(() =>
@@ -451,7 +468,7 @@ export function githubOwnerResolver(deps: {
       )
     )
       return false;
-    seeded.add(pair);
+    seeded.set(pair, revision);
     return true;
   };
 
@@ -484,9 +501,14 @@ export function githubOwnerResolver(deps: {
     env: Env,
     owner: string,
     until: number,
+    signal?: AbortSignal,
   ): Promise<void> => {
-    while (!settleOnce(env, owner) && clock() < until)
-      await sleep(SETTLE_POLL_MS);
+    while (
+      signal?.aborted !== true &&
+      clock() < until &&
+      !settleOnce(env, owner)
+    )
+      await sleep(Math.min(SETTLE_POLL_MS, until - clock()), signal);
   };
 
   /** A busy or held store sends nothing. */
@@ -515,24 +537,31 @@ export function githubOwnerResolver(deps: {
     return { ...found, discoveryFailure: failure };
   };
 
+  const stoppedLookup = outboundFailure(
+    "unreachable",
+    "the GitHub identity lookup ended before it finished",
+  );
+  const stopped = (env: Env): OwnerResolution =>
+    withDiscoveryFailure(unverified(env, githubCredential(env)), stoppedLookup);
+
   const discoverOnce = async (
     asked: Question,
-    slot: string,
     owner: string,
-    deadlineMs: number,
+    deadlineAt: number,
     admit: boolean,
+    signal?: AbortSignal,
   ): ReturnType<DiscoverUser> => {
     if (admit) {
       const admission = admitDiscovery(owner);
       if (admission !== null) return { failure: admission, unsent: true };
     }
-    const answer = await discover(asked.env, deadlineMs, asked.cwd);
-    // A drive needs one successful identity per slot, but a sent failure is
-    // recoverable after the persisted backoff. Keeping it here would turn a
-    // transient forge outage into a process-lifetime failure.
-    if (deps.singleLookup?.() === true && "user" in answer)
-      queried.set(slot, null);
-    return answer;
+    const left = deadlineAt - clock();
+    if (left <= 0 || signal?.aborted)
+      return { failure: stoppedLookup, unsent: true };
+    return discover(asked.env, left, asked.cwd, {
+      deadlineAt,
+      ...(signal === undefined ? {} : { signal }),
+    });
   };
 
   const ask = async (
@@ -542,12 +571,10 @@ export function githubOwnerResolver(deps: {
     entry: OwnerEntry | null,
     until: number,
     admit: boolean,
+    signal?: AbortSignal,
   ): Promise<OwnerResolution> => {
     const now = clock();
-    const deadlineMs = Math.min(
-      DISCOVERY_DEADLINE_MS,
-      Math.max(0, until - now),
-    );
+    const deadlineAt = Math.min(until, now + DISCOVERY_DEADLINE_MS);
     const fallback = unverified(env, credential);
     const slot = `${asked.slot}@${githubHost(env)}`;
     const current =
@@ -557,20 +584,17 @@ export function githubOwnerResolver(deps: {
     const began = currentMs();
     const answer = await discoverOnce(
       asked,
-      slot,
       fallback.owner,
-      deadlineMs,
+      deadlineAt,
       admit,
+      signal,
     );
+    if (signal?.aborted) return stopped(env);
     if ("unsent" in answer)
       return withDiscoveryFailure(current, answer.failure);
     const user = "user" in answer ? answer.user : null;
     const owner =
-      user !== null
-        ? userOwner(githubHost(env), user.id)
-        : entry?.verified === true
-          ? entry.owner
-          : fallback.owner;
+      user === null ? current.owner : userOwner(githubHost(env), user.id);
     // The answer's own quota headers were observed against the unverified
     // record, the owner not being known then: apply them to the owner it
     // named, when that record was read during this discovery.
@@ -579,7 +603,7 @@ export function githubOwnerResolver(deps: {
       if (seen !== null && seen.observedAt >= began) {
         // Carried at the owner's next resolve when the lock is held.
         unsettled.set(owner, seen);
-        await settle(env, owner, until);
+        await settle(env, owner, until, signal);
       }
     }
     // The default discovery is a run of `gh` the wrapper records itself; a
@@ -588,6 +612,9 @@ export function githubOwnerResolver(deps: {
       ledgerLookup(credential, owner, answer, currentMs() - began);
     const next = nextEntry(user, owner, entry, now, githubToken(env) !== null);
     deps.owners.write(asked.slot, githubHost(env), next);
+    // Only a published identity satisfies the drive's single lookup.
+    if (user !== null && deps.singleLookup?.() === true)
+      queried.set(slot, null);
     return withDiscoveryFailure(
       fromEntry(env, credential, next),
       "failure" in answer ? answer.failure : null,
@@ -602,6 +629,16 @@ export function githubOwnerResolver(deps: {
       githubHost(env),
     );
     return entry === null ? null : fromEntry(env, credential, entry);
+  };
+
+  const knownSettled = async (
+    env: Env,
+    until: number,
+    signal?: AbortSignal,
+  ): Promise<OwnerResolution | null> => {
+    const found = known(env);
+    if (found !== null) await settle(env, found.owner, until, signal);
+    return found;
   };
 
   const misattributed = (
@@ -635,15 +672,23 @@ export function githubOwnerResolver(deps: {
     deadlineMs: number = DISCOVERY_DEADLINE_MS,
     scope: string | null = null,
     cwd?: string,
-    options: { admit?: boolean } = {},
+    {
+      admit = true,
+      signal,
+      deadlineAt,
+    }: { admit?: boolean; signal?: AbortSignal; deadlineAt?: number } = {},
   ): Promise<OwnerResolution> => {
     const credential = githubCredential(env);
     // One deadline for the whole resolution, however many settlements and
     // discoveries it spends it on.
-    const until = clock() + Math.max(0, deadlineMs);
+    const until = Math.min(
+      deadlineAt ?? Infinity,
+      clock() + Math.max(0, deadlineMs),
+    );
+    if (signal?.aborted || clock() >= until) return stopped(env);
     if (installationToken(env)) {
       const found = installation(env, credential);
-      await settle(env, found.owner, until);
+      await settle(env, found.owner, until, signal);
       return found;
     }
     const now = clock();
@@ -652,16 +697,31 @@ export function githubOwnerResolver(deps: {
     const slot = `${key}@${host}`;
     const held = memo.get(slot);
     if (held !== undefined && held.until > now) {
-      await settle(env, held.resolution.owner, until);
+      await settle(env, held.resolution.owner, until, signal);
       return held.resolution;
     }
     const pending = inflight.get(slot);
-    if (pending !== undefined) return within(pending, env, deadlineMs, until);
+    if (pending !== undefined) {
+      const found = await within(pending, env, until, signal);
+      // The initiator may have cancelled before discovery reached the forge.
+      // An active follower can start a fresh lookup with its own remaining time.
+      if (
+        found.discoveryFailure === stoppedLookup &&
+        !signal?.aborted &&
+        clock() < until
+      )
+        return resolve(env, deadlineMs, scope, cwd, {
+          admit,
+          deadlineAt: until,
+          ...(signal === undefined ? {} : { signal }),
+        });
+      return found;
+    }
     const entry = deps.owners.read(key, host);
     if (entry !== null && entry.retryAt > now) {
       const found = fromEntry(env, credential, entry);
       memo.set(slot, { resolution: found, until: entry.retryAt });
-      await settle(env, found.owner, until);
+      await settle(env, found.owner, until, signal);
       return found;
     }
     const asked = ask(
@@ -670,9 +730,11 @@ export function githubOwnerResolver(deps: {
       question(env, key, scope, cwd),
       entry,
       until,
-      options.admit !== false,
+      admit,
+      signal,
     )
       .then(async (found) => {
+        if (signal?.aborted || clock() >= until) return stopped(env);
         // A refused admission stores nothing: the process waits out the
         // backoff before it asks again.
         const retryAt = deps.owners.read(key, host)?.retryAt ?? 0;
@@ -680,7 +742,7 @@ export function githubOwnerResolver(deps: {
           resolution: found,
           until: retryAt > clock() ? retryAt : clock() + DISCOVERY_BACKOFF_MS,
         });
-        await settle(env, found.owner, until);
+        await settle(env, found.owner, until, signal);
         return found;
       })
       .finally(() => inflight.delete(slot));
@@ -697,12 +759,19 @@ export function githubOwnerResolver(deps: {
   const within = async (
     pending: Promise<OwnerResolution>,
     env: Env,
-    deadlineMs: number,
     until: number,
+    signal?: AbortSignal,
   ): Promise<OwnerResolution> => {
-    const bound = Math.min(DISCOVERY_DEADLINE_MS, deadlineMs);
+    const bound = Math.min(DISCOVERY_DEADLINE_MS, until - clock());
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
     const expired = new Promise<OwnerResolution>((resolve) => {
+      onAbort = () => resolve(stopped(env));
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
       timer = setTimeout(
         () =>
           resolve(
@@ -717,14 +786,15 @@ export function githubOwnerResolver(deps: {
         Math.max(0, bound),
       );
     });
-    const found = await Promise.race([pending, expired]).finally(() =>
-      clearTimeout(timer),
-    );
-    await settle(env, found.owner, until);
+    const found = await Promise.race([pending, expired]).finally(() => {
+      clearTimeout(timer);
+      if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
+    });
+    await settle(env, found.owner, until, signal);
     return found;
   };
 
-  return { resolve, known, misattributed };
+  return { resolve, known, knownSettled, misattributed };
 }
 
 /** Where a discovery's answer is kept, and how the question is asked. */

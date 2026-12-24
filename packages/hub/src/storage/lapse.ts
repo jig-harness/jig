@@ -20,7 +20,8 @@ import type { RecoveryMutation } from "./recovered.ts";
  * renews well before the end, so this is time for one that was slow. */
 export const LAPSE_GRACE_MS = 60_000;
 /** How an attempt ended that its host never gave back. */
-const LAPSED = "released:lease-lapsed";
+export const LAPSED = "released:lease-lapsed";
+export const SHUTDOWN_TRY_RETURNED = "shutdown-try-returned";
 const UNSETTLED =
   "status IN ('possibly-started','running','possibly-sent','escalated')";
 /** An `effect` that keeps its work from going on: one that may still act, or
@@ -39,7 +40,7 @@ export interface LapsedAttempt {
   readonly workId: string;
   readonly attempt: number;
   readonly hostId: string;
-  /** The work's spent try was given back: its first lapse only. */
+  /** Whether this lapse returned the work's one automatic retry. */
   readonly givenBack: boolean;
   /** Whether its targets are free. A write still under way holds them. */
   readonly targetsFreed: boolean;
@@ -48,27 +49,40 @@ export interface LapsedAttempt {
 /** A write of the attempt that may still act. Its isolated agent can reach no
  * forge, and a closed attempt can reserve nothing, so a launch alone holds
  * nothing back: its host settles it when it returns. */
-const writeUnderWay = (tx: Queries, workId: string, attempt: number) =>
+export const writeUnderWay = (tx: Queries, workId: string, attempt: number) =>
   first(
     tx,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
       AND effect_kind<>'launch' AND ${sql.raw(UNSETTLED)} LIMIT 1`,
   ) !== undefined;
 
-/** A pull request's rounds and follow-up are offered by their own rules. Other
- * work gets its try back once, so a second lapse waits for a person. */
-function giveBack(tx: Queries, workId: string, attempt: number): boolean {
+/** Return one try across lapses and host shutdowns. Earlier lapse records
+ * already account for their retry. Record a shutdown only if it returns one. */
+export function giveBackInterruptedTry(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  shutdownAtMs?: number,
+): boolean {
   if (workId.startsWith("pull:")) return false;
   const before = first(
     tx,
     sql`SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId}
-      AND attempt_no<>${attempt} AND terminal=${LAPSED} LIMIT 1`,
+      AND attempt_no<>${attempt} AND terminal=${LAPSED}
+      UNION ALL SELECT 1 FROM event_record
+        WHERE p='work' AND family=${SHUTDOWN_TRY_RETURNED} AND entity=${workId}
+      LIMIT 1`,
   );
   if (before) return false;
-  tx.run(
-    sql`UPDATE work_order SET remaining=1 WHERE p='work' AND work_id=${workId} AND remaining=0`,
+  const returned = first(
+    tx,
+    sql`UPDATE work_order SET remaining=1,next_due=coalesce(${shutdownAtMs ?? null},next_due)
+      WHERE p='work' AND work_id=${workId} AND remaining=0 RETURNING remaining`,
   );
-  return true;
+  if (returned && shutdownAtMs !== undefined)
+    tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+      VALUES ('work',${SHUTDOWN_TRY_RETURNED},${workId},${attempt},${workId},${shutdownAtMs},'{}')`);
+  return returned !== undefined;
 }
 
 interface Due {
@@ -110,7 +124,8 @@ function lapse(
     workId,
     attempt,
     hostId: storedIdentifier(row.host_id),
-    givenBack: terminal === LAPSED && giveBack(tx, workId, attempt),
+    givenBack:
+      terminal === LAPSED && giveBackInterruptedTry(tx, workId, attempt),
     targetsFreed,
   };
 }

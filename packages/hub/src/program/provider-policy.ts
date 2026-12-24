@@ -1,3 +1,4 @@
+import type { TestPostgres } from "@jig/protocol/contract";
 import type { GithubRepository } from "../intake/index.ts";
 import type { OfferedWork } from "../storage/index.ts";
 import { UNREAD_PROVIDER_POLICY } from "../intake/github-provider-policy.ts";
@@ -13,12 +14,26 @@ export async function readProviderPolicy(
     AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
   );
   return base.ok
-    ? { providers: base.value.allowedProviders }
+    ? {
+        providers: base.value.allowedProviders,
+        testPostgres: base.value.testPostgres,
+      }
     : { reason: base.failure.cause ?? UNREAD_PROVIDER_POLICY };
 }
 
-/** At claim and launch, the current base policy must permit every provider
- * the dispatcher could select from the offer. */
+export function sameTestPostgres(
+  a: TestPostgres | undefined,
+  b: TestPostgres | undefined,
+): boolean {
+  return a === undefined || b === undefined
+    ? a === b
+    : a.major === b.major &&
+        a.urlEnv.length === b.urlEnv.length &&
+        a.urlEnv.every((name) => b.urlEnv.includes(name));
+}
+
+/** At claim and launch, check that the base still permits every offered
+ * provider and asks for the same test database. */
 export function providerRefusalFor(source: IssueSource | undefined) {
   return async (offer: OfferedWork, signal: AbortSignal) => {
     const repository = source?.repositories.find(
@@ -27,7 +42,12 @@ export function providerRefusalFor(source: IssueSource | undefined) {
     if (!source || !repository) return UNREAD_PROVIDER_POLICY;
     const policy = await readProviderPolicy(source, repository, signal);
     if (policy.reason) return policy.reason;
-    const { providers } = policy;
+    const { providers, testPostgres } = policy;
+    if (
+      offer.target.targetKind === "pickup" &&
+      !sameTestPostgres(testPostgres, offer.target.testPostgres)
+    )
+      return "The base branch's dispatch.test_postgres changed. This pickup needs a fresh offer.";
     if (
       providers &&
       (!offer.allowedProviders ||

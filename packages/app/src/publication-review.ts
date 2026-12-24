@@ -119,6 +119,7 @@ export class PublicationReview {
   #message: string | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #sending = false;
+  #early = false;
   #retry: Intent | undefined;
   #showRevision = false;
   /** The Inbox item on whose card this stands, if it is one. */
@@ -138,10 +139,12 @@ export class PublicationReview {
     inboxOccurrence?: string,
   ): void {
     const { authority } = state;
+    const earlyChanged = this.#early !== (state.phase === "catching-up");
+    this.#early = state.phase === "catching-up";
     const available =
       (route.section === "work" || route.section === "inbox") &&
       workId &&
-      state.phase === "live" &&
+      (state.phase === "live" || this.#viewer.openWork.confirmed(workId)) &&
       !state.kept &&
       authority?.principalKind === "human" &&
       authority.capabilities.includes("work.operate") &&
@@ -149,7 +152,11 @@ export class PublicationReview {
     const key = available
       ? JSON.stringify([state.scopeEpoch, workId, inboxOccurrence])
       : "";
-    if (key === this.#key) return;
+    if (key === this.#key) {
+      if (earlyChanged && this.#status && workId && this.#session)
+        this.#render(workId, this.#session.signal);
+      return;
+    }
     this.dispose();
     this.#key = key;
     this.#showRevision = route.section === "inbox";
@@ -230,16 +237,20 @@ export class PublicationReview {
       : [];
   }
 
+  #matches(intent: Intent): boolean {
+    const status = this.#status;
+    return (
+      !!status?.canApprove &&
+      status.occurrenceId === intent.expectedOccurrenceId &&
+      status.attempt === intent.attempt &&
+      status.preview?.digest === intent.digest &&
+      (!this.#early ||
+        this.#viewer.openWork.allows("work.publication.decide", intent))
+    );
+  }
+
   async #submit(intent: Intent, signal: AbortSignal): Promise<void> {
-    if (
-      this.#sending ||
-      signal.aborted ||
-      !this.#status?.canApprove ||
-      this.#status.occurrenceId !== intent.expectedOccurrenceId ||
-      this.#status.attempt !== intent.attempt ||
-      this.#status.preview?.digest !== intent.digest
-    )
-      return;
+    if (this.#sending || signal.aborted || !this.#matches(intent)) return;
     this.#sending = true;
     clearTimeout(this.#timer);
     this.#message = undefined;
@@ -376,7 +387,10 @@ export class PublicationReview {
       "button primary",
     );
     publish.addEventListener("click", () => void this.#submit(intent, signal));
-    publish.disabled = this.#sending;
+    publish.disabled =
+      this.#sending ||
+      (this.#early &&
+        !this.#viewer.openWork.allows("work.publication.decide", intent));
     group.append(publish);
     return group;
   }

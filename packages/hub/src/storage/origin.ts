@@ -9,6 +9,7 @@ import {
   statSync,
   writeSync,
 } from "node:fs";
+import { observeLoopPass } from "../adapters/loop-stalls.ts";
 import type { RecordedRun } from "../recovery-log/port.ts";
 import { readAlone, unreadable } from "./alone.ts";
 import { HubStorageError } from "./connection.ts";
@@ -126,18 +127,19 @@ function readRun(databasePath: string): Progress | undefined {
     : undefined;
 }
 
-/** Whether this database is the one the last run wrote, and not a copy of it.
- * A stopped run has a final count in the independent log. After a crash the
- * file beside the database has the count, or lacks the last commit. A run
- * that made only its first commit died before it served. Anything else, also
- * a missing file, is unclear. */
-export function sameDatabase(
+/** Whether a database at `progress` is the one the last run wrote, and not a
+ * copy of it. A stopped run has a final count in the independent log. After a
+ * crash the file beside the database has the count, or lacks the last commit.
+ * A run that made only its first commit died before it served. Anything else,
+ * also a missing file, is unclear. */
+export function isLastRun(
   databasePath: string,
   recorded: RecordedRun | undefined,
+  inspect: () => Progress | undefined,
 ): boolean {
   const before = readRun(databasePath);
-  const { progress, main, foreignLog } = inspectDatabase(databasePath);
-  if (!main || foreignLog) return false;
+  const progress = inspect();
+  if (!progress) return false;
   const { fence, commits } = progress;
   const last = recorded?.coordinatorFenceToken ?? 0;
   if (fence > last) return commits === 0;
@@ -154,6 +156,15 @@ export function sameDatabase(
     commits <= after.commits + 1
   );
 }
+
+export const sameDatabase = (
+  databasePath: string,
+  recorded: RecordedRun | undefined,
+) =>
+  isLastRun(databasePath, recorded, () => {
+    const { progress, main, foreignLog } = inspectDatabase(databasePath);
+    return main && !foreignLog ? progress : undefined;
+  });
 
 /** Make the main file of a copy a database of its own. The caller holds a new
  * recovery epoch, so a stop after this still leaves a copy to restore. A
@@ -182,7 +193,7 @@ export function writeApplicationId(databasePath: string, id: number) {
   }
 }
 
-function writeRun(databasePath: string, { fence, commits }: Progress) {
+export function writeRun(databasePath: string, { fence, commits }: Progress) {
   // A new run replaces whatever an earlier one, or another program, left.
   if (commits === 0)
     rmSync(runFile(databasePath), { recursive: true, force: true });
@@ -223,8 +234,10 @@ export function runCommits(
   /** Move the log into the main file. A reader, such as a running backup, can
    * prevent that for a while. The log then keeps growing. */
   function fold(progress: Progress) {
-    const [busy] =
-      sqlite.query("PRAGMA wal_checkpoint(TRUNCATE)").values()[0] ?? [];
+    const [busy] = observeLoopPass(
+      "storage.wal-checkpoint",
+      () => sqlite.query("PRAGMA wal_checkpoint(TRUNCATE)").values()[0] ?? [],
+    );
     if (Number(busy) === 0) folded = progress;
   }
   fold(readOrigin(sqlite).progress);
@@ -252,33 +265,38 @@ export function runCommits(
       }
     },
     /** Commit the open transaction and return its number in this run. */
-    commit(): number {
-      // The copy can arrive while a decision waits for the independent log.
-      if (!unchanged())
-        throw new HubStorageError(
-          "invalid-database",
-          "The Hub database file was replaced",
+    commit() {
+      return observeLoopPass("storage.local-commit", () => {
+        // The copy can arrive while a decision waits for the independent log.
+        if (!unchanged())
+          throw new HubStorageError(
+            "invalid-database",
+            "The Hub database file was replaced",
+          );
+        const next = { fence, commits: commits + 1 };
+        sqlite.run(
+          `INSERT INTO database_origin VALUES (1,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET
+            fence=excluded.fence,commits=excluded.commits,
+            folded_fence=excluded.folded_fence,folded_commits=excluded.folded_commits`,
+          [next.fence, next.commits, folded.fence, folded.commits],
         );
-      const next = { fence, commits: commits + 1 };
-      sqlite.run(
-        `INSERT INTO database_origin VALUES (1,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET
-          fence=excluded.fence,commits=excluded.commits,
-          folded_fence=excluded.folded_fence,folded_commits=excluded.folded_commits`,
-        [next.fence, next.commits, folded.fence, folded.commits],
-      );
-      sqlite.run("COMMIT");
-      commits = next.commits;
-      try {
-        writeRun(databasePath, next);
-        if (commits === 0 || isLogFull()) fold(next);
-      } catch (error) {
-        // A run may not serve without its file. Later the commit stands, and
-        // at worst the start after a crash asks for a restore.
-        if (commits === 0) throw error;
-      } finally {
-        known = stamp(databasePath);
-      }
-      return commits;
+        observeLoopPass("storage.local-flush", () => sqlite.run("COMMIT"));
+        commits = next.commits;
+        try {
+          // The run file's fsync is a second flush, apart from the COMMIT.
+          observeLoopPass("storage.run-file-flush", () =>
+            writeRun(databasePath, next),
+          );
+          if (commits === 0 || isLogFull()) fold(next);
+        } catch (error) {
+          // A run may not serve without its file. Later the commit stands, and
+          // at worst the start after a crash asks for a restore.
+          if (commits === 0) throw error;
+        } finally {
+          known = stamp(databasePath);
+        }
+        return commits;
+      });
     },
   };
 }

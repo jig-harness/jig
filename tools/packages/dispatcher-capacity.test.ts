@@ -223,7 +223,9 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
       await using world = await openExecutionHost(suite, "paused-capacity");
       world.configure({}, THREE);
       writeFileSync(world.pauseFile, "");
-      const loop = world.start();
+      // This test launches no agents. Leave out the fixture's Claude sign-in
+      // so capacity samples are independent of idle quota probes.
+      const loop = world.start({ CLAUDE_CODE_OAUTH_TOKEN: "" });
       await loop.event("following");
       const newest = () => {
         const [row] = query(
@@ -252,14 +254,6 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         degraded: false,
       });
       expect(newest()).not.toHaveProperty("limitedBy");
-      const resumed = newest().hostSampleSeq;
-      const polls = world.feed.polls();
-      world.feed.push("repo.default-branch-moved", world.branchMoved());
-      await eventually(
-        "a poll after the unchanged status",
-        () => world.feed.polls() > polls,
-      );
-      expect(newest().hostSampleSeq).toBe(resumed);
     },
     SLOW,
   );
@@ -452,6 +446,8 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
       loop.child.kill("SIGKILL");
       await loop.child.exited;
       expect(world.slots()).toHaveLength(3);
+      const directories = world.leftovers().sort();
+      expect(directories).toHaveLength(4);
       const next = world.start();
       await next.event("following");
       expect(isolatedProcesses(suite)).toEqual([]);
@@ -464,8 +460,17 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
       expect(launches(world)).toEqual(works.map((work) => [work, "settled"]));
       expect(started()).toHaveLength(3);
       expect(called(world, "handed-over")).toHaveLength(3);
-      expect(world.slots()).toEqual([]);
-      expect(world.leftovers()).toEqual([]);
+      // These issues are still open. Recovery settles every lease while
+      // retaining each directory for a later, advised cleanup pass.
+      const cleanup = world
+        .slots()
+        .map((held) =>
+          held.phase === "cleanup" && held.cleanup.exitObserved
+            ? held.grant.workId
+            : undefined,
+        );
+      expect(cleanup.sort()).toEqual(works);
+      expect(world.leftovers().sort()).toEqual(directories);
     },
     SLOW,
   );

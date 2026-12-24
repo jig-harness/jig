@@ -37,6 +37,11 @@ interface HostInput {
   readonly draftBody?: string;
   readonly snapshotOut?: string;
   readonly followupComment?: string;
+  readonly followupSummary?: string;
+  readonly followupStatus?: "settled" | "skipped";
+  readonly followupTransition?: boolean;
+  readonly followupExtraUpdates?: readonly Record<string, unknown>[];
+  readonly maxSleepMs?: number;
 }
 
 const clock: HostClock = {
@@ -244,14 +249,15 @@ async function runFollowup(
     throw new HubFixtureError("Missing tracker evidence for followup");
 
   slot.write({ phase: "launched", offer, grant });
+  const arms = [
+    { armId: "tracker", status: input.followupStatus ?? "settled" },
+    { armId: "deferrals", status: "settled" },
+  ] as const;
   const verdictBytes = Buffer.from(
     JSON.stringify({
       mergeSha: offer.target.mergeSha,
-      settledArms: [
-        { armId: "tracker", status: "settled" },
-        { armId: "deferrals", status: "settled" },
-      ],
-      summary: "Merged cleanly.",
+      settledArms: arms,
+      summary: input.followupSummary ?? "Merged cleanly.",
     }),
   );
   const updateBytes = Buffer.from(
@@ -263,12 +269,17 @@ async function runFollowup(
           action: "comment",
           comment: input.followupComment ?? "Delivered on main.",
         },
-        {
-          sourceInstanceId: tracker.sourceInstanceId,
-          itemId: tracker.itemId,
-          action: "state-transition",
-          state: "closed",
-        },
+        ...(input.followupTransition === false
+          ? []
+          : [
+              {
+                sourceInstanceId: tracker.sourceInstanceId,
+                itemId: tracker.itemId,
+                action: "state-transition",
+                state: "closed",
+              },
+            ]),
+        ...(input.followupExtraUpdates ?? []),
         {
           sourceInstanceId: tracker.sourceInstanceId,
           itemId: tracker.itemId,
@@ -290,8 +301,10 @@ async function runFollowup(
         workId: grant.workId,
         attempt: grant.attempt,
         evidenceRevision: grant.evidenceRevision,
-        settledArms: ["tracker", "deferrals"],
-        summary: "Merged cleanly.",
+        settledArms: arms
+          .filter((arm) => arm.status === "settled")
+          .map((arm) => arm.armId),
+        summary: input.followupSummary ?? "Merged cleanly.",
         artifacts: [
           {
             artifactId: "verdict",
@@ -332,7 +345,23 @@ async function run() {
     join(config.state, `${config.instance}.attempt.json`),
   );
   const slot = slots.held()[0] ?? slots.open();
-  const effects = hostEffects(config, state.current().hostId, hub, clock, log);
+  const publisherSleep =
+    input.maxSleepMs === undefined
+      ? undefined
+      : (ms: number, waitSignal?: AbortSignal) =>
+          sleep(
+            Math.min(ms, input.maxSleepMs ?? ms),
+            undefined,
+            waitSignal ? { signal: waitSignal } : undefined,
+          );
+  const effects = hostEffects(
+    config,
+    state.current().hostId,
+    hub,
+    clock,
+    log,
+    publisherSleep,
+  );
   const { signal } = new AbortController();
 
   if (input.mode === "recover") {

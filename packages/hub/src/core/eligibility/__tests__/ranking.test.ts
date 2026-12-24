@@ -192,6 +192,18 @@ describe("priority lane ranking", () => {
     ]);
   });
 
+  test("an unallocated hold does not keep dispatched work waiting", () => {
+    const result = rankItems(
+      [
+        candidate("1", { lane: "unallocated", dispatched: true }),
+        candidate("2", { lane: "unallocated" }),
+      ],
+      policy({ unallocatedPolicy: "hold" }),
+    );
+    expect(result.ordered.map((r) => r.workId)).toEqual(["acme/app#1"]);
+    expect(result.withheld.map((w) => w.workId)).toEqual(["acme/app#2"]);
+  });
+
   test("weightedWalk accounts for multi-member batch charges", () => {
     const queues = new Map<
       WeightedLane,

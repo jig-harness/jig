@@ -690,6 +690,7 @@ areas:
       - "tools/orca/**"
       - "tools/outcome-check/**"
       - "tools/plugin/**"
+      - "tools/post-merge-outcomes/**"
       - "tools/pre-pr-simplification/**"
       - "tools/quality/**"
       - "tools/recurring-rework/**"
@@ -705,8 +706,9 @@ areas:
       ownTests: >-
         bun run test ./tools/blind-reading/ ./tools/factory-atoms/
         ./tools/herdr/ ./tools/orca/
-        ./tools/outcome-check/ ./tools/plugin/ ./tools/pre-pr-simplification/
-        ./tools/quality/ ./tools/recurring-rework/ ./tools/review-capacity/
+        ./tools/outcome-check/ ./tools/plugin/ ./tools/post-merge-outcomes/
+        ./tools/pre-pr-simplification/ ./tools/quality/ ./tools/recurring-rework/
+        ./tools/review-capacity/
         ./tools/review-finding-cost/
 
   tools-procedures:
@@ -735,7 +737,7 @@ areas:
   tools-packages:
     title: "Workspace package boundary and build checks"
     category: tooling
-    paths: ["tools/packages/**"]
+    paths: ["tools/packages/**", "tools/hub-install/**"]
     workspace: []
     impliedBy: [shared-lib, toolchain]
     deployTier: none
@@ -873,6 +875,9 @@ areas:
       profile: area
       ownTests: "bun run test ./tools/packages/"
 
+  # A change that may retire a test, or that changes the rules and build the
+  # proof reviewer and the compiled check follow. The test globs match every
+  # form the test runner discovers (scripts/test-reach.ts, TEST_FILE).
   proof-obligations:
     title: "Compiled proof obligations and test retirement evidence"
     category: tooling
@@ -881,9 +886,12 @@ areas:
       - ".github/workflows/gates.yml"
       - ".claude/skills/proof-review/SKILL.md"
       - "formal/lean-toolchain*"
+      - "formal/AGENTS.md"
+      - "formal/README.md"
+      - "formal/lakefile.toml"
+      - "design/hub-verification.md"
       - "plugin/shared/liveness.ts"
-      - "**/*.test.ts"
-      - "**/*.test.tsx"
+      - "**/*{.test,.spec,_test,_spec}.{js,cjs,mjs,ts,cts,mts,jsx,tsx}"
       - "formal/**/*.lean"
       - "tools/formal/CheckObligations.lean"
       - "tools/formal/check-formal.ts"
@@ -1012,10 +1020,12 @@ areas:
   # import; the documents the Hub model checker compares the index against;
   # the drive lease code its vectors are replayed against; the test runner
   # with its preloads; the dependencies, runtime pins and formatter
-  # configuration the vectors are written with; and the job itself. No area
-  # implies it: a change that reaches the formal area alone runs that area's
-  # own tests in the gate set (scripts/gates-formal-proofs.test.ts holds the
-  # list to the files the job's entry points import).
+  # configuration the vectors are written with; and the job itself. Only the
+  # proof-obligations area implies it, so a change that may retire a test runs
+  # the compiled check with Lean installed; a change that reaches the formal
+  # area alone runs that area's own tests in the gate set
+  # (scripts/gates-formal-proofs.test.ts holds the list to the files the job's
+  # entry points import).
   formal-proofs:
     title: "What the formal proofs job reads"
     category: tooling
@@ -1043,7 +1053,7 @@ areas:
       - "biome.json"
       - ".github/workflows/gates.yml"
     workspace: []
-    impliedBy: []
+    impliedBy: [proof-obligations]
     deployTier: none
     validation:
       profile: area
@@ -1089,6 +1099,7 @@ areas:
           - "plugin/protocol/schemas/tracker-claim-outcome.json"
           - "plugin/protocol/schemas/tracker-attachment.json"
           - "plugin/protocol/schemas/tracker-footprint.json"
+          - "plugin/protocol/schemas/tracker-pickup-holder.json"
           - "plugin/protocol/schemas/reflection-record.json"
           - "plugin/protocol/schemas/epic-acceptance-meta.json"
           - "plugin/protocol/schemas/epic-accept-claim.json"
@@ -1120,6 +1131,7 @@ areas:
           - "plugin/protocol/needs-and-answers.md"
           - "plugin/protocol/data/needs-and-answers.json"
           - "plugin/protocol/schemas/parked-decision.json"
+          - "plugin/protocol/schemas/plan-epic-move-record.json"
         source:
           - "tools/protocol/**"
           - "biome.json"
@@ -1174,6 +1186,7 @@ areas:
           - "plugin/shared/records/forge-claim-shapes.ts"
           - "plugin/shared/records/forge-claim-values.ts"
           - "plugin/shared/records/marker-shapes.ts"
+          - "plugin/shared/records/pickup-holder-shape.ts"
           - "plugin/shared/footprint.ts"
           - "plugin/shared/outbound/failure.ts"
           - "plugin/shared/records/not-records.ts"
@@ -1360,8 +1373,9 @@ areas:
     paths: ["website/**"]
     workspace: []
     # The site reads the files `site-sources` lists, imports the shared
-    # library, and builds with the toolchain.
-    impliedBy: [site-sources, plugin-manifests, shared-lib, plugin-shared, toolchain]
+    # library, builds with the toolchain, and serves the hub's dashboard on
+    # sample data, which it builds from the app and the protocol.
+    impliedBy: [site-sources, plugin-manifests, shared-lib, plugin-shared, toolchain, package-app, package-protocol]
     deployTier: none
     validation:
       profile: area
@@ -1377,6 +1391,28 @@ areas:
           The website steps in gates.yml and the deploy in website.yml install
           with --frozen-lockfile in website/, with the same limit as the root
           lockfile's entry.
+      - outputs:
+          - "website/public/dashboard/desktop-dark.webp"
+          - "website/public/dashboard/desktop-light.webp"
+          - "website/public/dashboard/phone-dark.webp"
+          - "website/public/dashboard/phone-light.webp"
+          - "website/public/dashboard/stills.json"
+        source:
+          # Bun probes this local path before resolving Astro's package preset.
+          - "website/{tsconfig.json,astro/tsconfigs/strict}"
+          - "website/public/dashboard/*"
+          - "website/scripts/dashboard-stills.ts"
+          - "website/scripts/stills.ts"
+          - "website/src/demo/team.ts"
+        command: "bun website/scripts/dashboard-stills.ts"
+        check: "bun website/scripts/stills.ts"
+        parallel: true
+        notes: >-
+          The pictures that stand where the live dashboard of /dashboard/
+          loads, taken from that demo. The check holds the pictures to their
+          record and to the sample team. Take them again on a machine with
+          Chromium and cwebp when the sample team or the dashboard's look
+          changes.
 
   site-sources:
     title: "What the website reads from the rest of the repository"
@@ -1385,7 +1421,8 @@ areas:
     # website/src/lib/data/index.ts), the audit criteria and profiles the build
     # renders the module pages with, and the code-stats skill's script with
     # the configuration it reads, which the build runs for the code
-    # statistics page. A document's
+    # statistics page, and the package builder the live demo of the hub's
+    # dashboard is built with. A document's
     # link to any other file is checked by the gate set's link check, not by
     # the site's build. website/scripts/site-inputs.test.ts fails when the site's
     # build imports, or its content collection or a read takes in, a
@@ -1414,6 +1451,8 @@ areas:
       - "plugin/skills/audit/criteria/*.yaml"
       - "plugin/skills/audit/profiles.yaml"
       - "packages/harness/src/skills/code-stats/**"
+      # What builds the hub's dashboard for the live demo.
+      - "tools/packages/{boundaries,build-package,evidence,inputs}.ts"
       - ".config/jig.yaml"
       - "plugin/agents/*.md"
       - "tools/*/README.md"

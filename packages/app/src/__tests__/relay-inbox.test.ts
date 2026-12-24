@@ -76,6 +76,7 @@ function mockViewer(initial: LiveState) {
       listeners.clear();
     },
     forgetDevice: async () => undefined,
+    openWork: { confirmed: () => false, set: () => undefined },
     show: async () => ({
       row: {
         ...exhaustedRow,
@@ -153,6 +154,10 @@ test("Relay hides Inbox tab count and card actions for kept unconfirmed items, t
     // Once the Hub confirms the view, tab shows 2 and direct Publish control mounts inside Inbox.
     set({ kept: false, current: true, phase: "live", dataVersion: 2 });
     expect(inboxTab()?.textContent).toContain("3");
+    // What waits on a person stays counted while a later feed catches up.
+    set({ phase: "catching-up", parallelWork: true, current: false });
+    expect(inboxTab()?.textContent).toContain("3");
+    set({ phase: "live", current: true });
     expect(root.querySelector(".work-detail .inbox-stage")?.textContent).toBe(
       "Waiting",
     );
@@ -260,6 +265,7 @@ async function openPage(view = pageView([shared], 1)) {
   const unmount = mountRelay(root, viewer);
   return {
     set,
+    root,
     text: (selector: string) => root.querySelector(selector)?.textContent ?? "",
     [Symbol.dispose]() {
       unmount();
@@ -300,4 +306,62 @@ test("a page that went offline in the middle of a load reads no list", async () 
   expect(text(".connection-detail")).toContain("Reading the newest list");
   set({ phase: "offline", problem: "Hub connection interrupted." });
   expect(text(".connection-detail")).not.toContain("Reading");
+});
+
+test("the connection notice shows the retained failure detail to an operator", async () => {
+  using page = await openPage();
+  const { set, root, text } = page;
+  set({
+    phase: "offline",
+    problem: "Can’t reach Jig. (invalid-reply)",
+    diagnostic: "invalid-reply: viewer.hello: the message is not JSON",
+  });
+  await until(
+    () =>
+      text(".connection-detail").includes("Can’t reach Jig. (invalid-reply)"),
+    3_000,
+  );
+  const detail = root.querySelector<HTMLElement>(".connection-diagnostic");
+  expect(detail?.hidden).toBe(false);
+  expect(detail?.textContent).toBe(
+    "invalid-reply: viewer.hello: the message is not JSON",
+  );
+  set({
+    phase: "connecting",
+    problem: undefined,
+    diagnostic: undefined,
+    dataVersion: 2,
+  });
+  expect(detail?.hidden).toBe(true);
+  expect(text(".connection-detail")).not.toContain("viewer.hello");
+});
+
+test("a page that reconnects covers its content and keeps what was typed", async () => {
+  using page = await openPage();
+  const { set, root } = page;
+  const known = {
+    view: pageView([shared], 1),
+    withheld: false,
+    phase: "catching-up",
+  } as const;
+  set(known);
+  const grid = root.querySelector(".view-grid");
+  const search = () =>
+    root.querySelector<HTMLInputElement>(".view-grid .query-find input");
+  const typed = search();
+  if (!typed) throw new Error("Work has no search field");
+  typed.value = "billing";
+  typed.focus();
+  expect(grid?.hasAttribute("data-covered")).toBe(false);
+
+  set({ view: undefined, withheld: true, phase: "connecting" });
+  expect(grid?.hasAttribute("data-covered")).toBe(true);
+  // A browser takes the focus out of what it no longer shows.
+  typed.blur();
+
+  set(known);
+  expect(grid?.hasAttribute("data-covered")).toBe(false);
+  expect(search()).toBe(typed);
+  expect(typed.value).toBe("billing");
+  expect(document.activeElement).toBe(typed);
 });

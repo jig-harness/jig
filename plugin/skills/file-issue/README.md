@@ -130,7 +130,7 @@ A taxonomy is a closed vocabulary in families:
   (`area:billing`, `area:search`). A category can be open (any slug
   matching a pattern, for a vocabulary that grows, such as the class of a
   recurring bug; the pattern must match the whole slug, so `[a-z]+`
-  accepts `flaky` and refuses `Foo bar`), can warn above a number of labels or when none is
+  accepts `flaky` and refuses `Foo bar`), can reject above a number of labels or warn when none is
   present, and can require an umbrella label beside its own: a facet never
   appears without the label it refines. Categories and flags can also set
   `requires_one_of: [bug, chore]` to allow either prerequisite. If both keys
@@ -195,8 +195,8 @@ it requires. Given the issue's own tracker type (`--native-type`, or the
 `nativeType` of the issue JSON it reads), an issue of a type
 `issue_tracker.labels.epic_types` lists is checked as if it carried the epic
 label, which can satisfy either prerequisite rule; a prerequisite naming
-the issue's type or size is met by that facet. It warns, without
-failing, above a category's `max` and when
+the issue's type or size is met by that facet. It rejects above a
+category's `max` and warns, without failing, when
 a recommended category is absent. A label of a field-only category is
 known, not rejected: it warns that the value is set on the tracker field
 after filing, and is left out of the labels to write. Once local validation
@@ -233,13 +233,19 @@ against each flag's written conditions and each category's and label's
 `notes` in the taxonomy.
 
 In both cases, a label of a category the taxonomy does not mark
-`recommended` is added when the issue is the work its notes name and left
-off unrelated issues: `recommended: false` only stops `validate-labels.ts`
-warning when it is absent, and a label such as a delivery program's may
-choose the pull request's base branch. A `field_only: true` category,
-which is never recommended, is selected the same way when its notes name
-the work: its value is never filed as a label, is left out of the labels
-to write, and is a step a person owes on the tracker field after filing
+`recommended` is added when evidence identifies that particular label—from
+its own `notes`, or from the slug matching an open category's `notes`—and
+left off unrelated issues. A category's `notes` alone establish only that
+the family applies, never which member to pick; when the particular label
+is ambiguous (such as which delivery program receives the change), ask the
+user or leave it off. `recommended: false` only stops `validate-labels.ts`
+warning when the category is absent, and a label such as a delivery
+program's may choose the pull request's base branch.
+A `field_only: true` category, which is never recommended, is selected
+the same way when evidence identifies that particular value from its
+label's `notes` (or an open category's slug): its value is never filed as
+a label, is left out of the labels to write, and is a step a person owes
+on the tracker field after filing
 ([the label validator](#the-label-validator)).
 
 An issue filed from a diff, or from paths the person filing named, also

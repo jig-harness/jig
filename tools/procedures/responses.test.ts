@@ -457,12 +457,57 @@ describe("a malformed check response", () => {
       ["$.findings[0].claim", { claim: "The check missed this." }],
       ["$.findings[0].claim", { claim: "I found the default is off." }],
       [
+        "$.findings[0].claim",
+        { claim: "The model identified this missing test." },
+      ],
+      ["$.findings[0].claim", { claim: "The automated checker missed this." }],
+      [
+        "$.findings[0].claim",
+        { claim: "The LLM noticed a missing test owner." },
+      ],
+      [
+        "$.findings[0].claim",
+        { claim: "Baseline report omitted this coverage gap." },
+      ],
+      [
         "$.findings[0].recommendation",
         { recommendation: "Document what the assisted report says." },
       ],
       [
         "$.findings[0].recommendation",
         { recommendation: "Fix the finding in the judge's report." },
+      ],
+      [
+        "$.findings[0].recommendation",
+        { recommendation: "Follow the model's recommendation." },
+      ],
+      [
+        "$.findings[0].claim",
+        { claim: 'The issue was "the model identified this".' },
+      ],
+      [
+        "$.findings[0].claim",
+        { claim: "The issue was `the model identified this`." },
+      ],
+      [
+        "$.findings[0].claim",
+        { claim: 'The note says "I found the default is off".' },
+      ],
+      [
+        "$.findings[0].claim",
+        { claim: 'The note says "baseline report omitted this".' },
+      ],
+      [
+        "$.findings[0].recommendation",
+        { recommendation: 'Follow "model\'s" recommendation.' },
+      ],
+      [
+        "$.findings[0].recommendation",
+        { recommendation: 'Follow "model\'s." recommendation.' },
+      ],
+      [
+        "$.findings[0].recommendation",
+        { recommendation: "Follow `judge's` advice." },
       ],
     ] as const)
       expect(
@@ -482,6 +527,55 @@ describe("a malformed check response", () => {
     expect(
       parseJudgeResponse(judgeText(), caseD, frozen(checkText()), policy),
     ).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    'Follow "model’s" recommendations.',
+    "Follow `checker’s` advice.",
+    "Baseline report: missing test owner.",
+  ])("refuses the authorship clue in %s", (claim) => {
+    expect(
+      parseCheckResponse(
+        checkText({ findings: [finding({ claim })] }),
+        caseD,
+        policy,
+      ),
+    ).toMatchObject({ ok: false, failure: { code: "unblinded-output" } });
+  });
+
+  it("allows ordinary repository paths, areas, settings and quoted values in claims and recommendations", () => {
+    for (const over of [
+      {
+        claim: "No change area holds services/us/config.ts.",
+        recommendation:
+          "Give services/us/config.ts an area that names its tests.",
+      },
+      {
+        claim:
+          "No area of packages/baseline/index.ts (baseline) names its own tests.",
+        recommendation:
+          "Give packages/baseline/index.ts an area that names its tests.",
+      },
+      {
+        claim:
+          'CONFIGURATION.md gives "baseline" as the default of config.baseline.',
+        recommendation:
+          'Does leaving config.baseline out amount to "baseline"?',
+      },
+      {
+        claim:
+          'CONFIGURATION.md says that baseline has "no default". Limit is US$20 in us-east-1 (i.e. I/O bound).',
+        recommendation:
+          'Set `assisted` and `us` in `src/my/config.ts` instead of "I".',
+      },
+    ])
+      expect(
+        parseCheckResponse(
+          checkText({ findings: [finding(over)] }),
+          caseD,
+          policy,
+        ),
+      ).toMatchObject({ ok: true });
   });
 
   it("refuses a judge addition that names the check, its report or an author", () => {

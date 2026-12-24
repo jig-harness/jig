@@ -1,36 +1,28 @@
 // Scope: `jig models [<model>] [--json]`: the model profiles as a person reads
 // them, each value with the layer it came from, its source and its age. It
 // reads two files, asks nothing of the network and changes nothing.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { errnoCode } from "../../../../plugin/shared/errors.ts";
 import {
   type ModelFamily,
   familyOf,
 } from "../../../../plugin/shared/model-families.ts";
 import { attempt } from "../../../../plugin/shared/outcome.ts";
 import { currentIso } from "../../../../plugin/shared/time.ts";
-import { errorName, EXIT, exitCodeOf, guidance, refuse } from "../refusal.ts";
+import { EXIT, exitCodeOf, guidance, refuse } from "../refusal.ts";
 import {
   type Fact,
   findProfile,
   type Measurement,
   type Price,
   type Profile,
-  type ProfileFile,
   type Profiles,
-  readProfiles,
   type Score,
   type Source,
   tierOf,
 } from "./catalog.ts";
-import shipped from "./catalog.yaml" with { type: "text" };
+import { installedProfiles } from "./profiles.ts";
 
 const USAGE = "usage: jig models [<model>] [--json]";
-const SHIPPED_PATH = "the shipped profiles";
-/** The installation's own file, in its Jig home. */
-const OWN_FILE = "models.yaml";
 /** A fact older than this is marked: a vendor ships a model about monthly. */
 const OLD_AFTER_DAYS = 30;
 /** Fewer runs than this say little about a model. */
@@ -200,33 +192,6 @@ export function overview(profiles: Profiles, today: string): string {
     .join("\n");
 }
 
-/** The installation's file, or undefined where it has none. */
-function ownFile(home: string): ProfileFile | undefined {
-  const path = join(home, OWN_FILE);
-  try {
-    return { text: readFileSync(path, "utf8"), path };
-  } catch (error) {
-    if (errnoCode(error) === "ENOENT") return undefined;
-    throw error;
-  }
-}
-
-/** The profiles this installation has, or why they are refused. */
-function installed(home: string): ReturnType<typeof readProfiles> {
-  const base = { text: shipped as unknown as string, path: SHIPPED_PATH };
-  try {
-    return readProfiles(base, ownFile(home));
-  } catch (error) {
-    return {
-      ok: false,
-      failure: {
-        code: "invalid-profiles",
-        reason: `${join(home, OWN_FILE)} cannot be read (${errorName(error)})`,
-      },
-    };
-  }
-}
-
 function refused(reason: string): number {
   const refusal = refuse("invalid-request", reason);
   process.stderr.write(guidance(refusal));
@@ -251,7 +216,7 @@ export function runModels(args: readonly string[], home: string): number {
     return EXIT.done;
   }
   if (positionals.length > 1) return refused(USAGE);
-  const read = installed(home);
+  const read = installedProfiles(home);
   if (!read.ok) return refused(read.failure.reason);
   const [name] = positionals;
   const found = name === undefined ? undefined : findProfile(read.value, name);

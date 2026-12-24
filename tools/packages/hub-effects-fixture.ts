@@ -37,7 +37,10 @@ import {
 } from "../../packages/protocol/src/hub-client.ts";
 import type { Enrollment } from "../../packages/protocol/src/enrollment-file.ts";
 import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
-import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
+import {
+  trackerPartition,
+  type WorkOffer,
+} from "../../packages/hub/src/storage/index.ts";
 import {
   assignment,
   branch,
@@ -255,6 +258,7 @@ export async function claimed(
     readonly sourceInstanceId: string;
     readonly repositoryId: string;
   } = branch,
+  ownerDuty?: WorkOffer["ownerDuty"],
 ): Promise<AttemptLease> {
   const store = hub.hub;
   const ok = (result: { readonly ok: boolean }) =>
@@ -279,6 +283,12 @@ export async function claimed(
   ok(await store.applySourceInvalidation(input));
   ok(await store.confirmSourceInvalidation(input, nowMs));
   const leaseId = randomBytes(16).toString("hex");
+  const proof = ownerDuty
+    ? {
+        ownerLeaseId: ownerDuty.ownerLeaseId,
+        ownerGeneration: ownerDuty.ownerGeneration,
+      }
+    : {};
   ok(
     await store.recordWorkOffer({
       ...host,
@@ -299,6 +309,7 @@ export async function claimed(
         { ...assignment, itemId: workId },
       ],
       inputs: [input],
+      ...(ownerDuty ? { ownerDuty } : {}),
     }),
   );
   const claim = await store.claimWork({
@@ -311,6 +322,7 @@ export async function claimed(
     id: `claim-${workId}`,
     leaseId,
     expiresAtMs: nowMs + 600_000,
+    ...proof,
   });
   assert(claim.ok);
   return {
@@ -319,6 +331,7 @@ export async function claimed(
     leaseId,
     grantRevision: enrollment.grantRevision,
     evidenceRevision: 1,
+    ...proof,
   };
 }
 

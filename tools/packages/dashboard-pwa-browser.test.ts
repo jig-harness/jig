@@ -2,20 +2,31 @@
 // safe-area layout at 390 px portrait and landscape, cache-safe service
 // worker, offline fallback and server kill switch through Hub and front.
 import { expect, test } from "bun:test";
-import { strict as assert } from "node:assert";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
-import { createServer, request as httpRequest } from "node:http";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserWindow, HTMLElement } from "happy-dom";
 import { chromium, type Page } from "playwright-core";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
-import { createFront } from "../../packages/front/src/front.ts";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import { buildPackage } from "./build-package.ts";
-import { enrollmentScratch, FRONT_SECRET } from "./hub-enrollment-fixture.ts";
+import {
+  browserLaunchOptions,
+  type BrowserNavigator,
+  changedRelay,
+  openRelayStack,
+  openServeProxy,
+} from "./dashboard-pwa-fixture.ts";
+import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
-import { openWork } from "./hub-work-fixture.ts";
+import { terms } from "./hub-viewer-requests.ts";
+import {
+  FORGE,
+  HIDDEN,
+  ISSUE,
+  keepIssue,
+  SECRETS,
+  storeRunningAttempts,
+} from "./hub-work-fixture.ts";
 
 // Callbacks passed to `page.evaluate` run in Chromium, not Bun.
 declare const document: BrowserWindow["document"];
@@ -46,35 +57,8 @@ declare const caches: {
     match(url: string): Promise<{ text(): Promise<string> } | undefined>;
   }>;
 };
-interface BrowserServiceWorker {
-  readonly scriptURL: string;
-  readonly state: string;
-  addEventListener(type: "statechange", listener: () => void): void;
-  removeEventListener(type: "statechange", listener: () => void): void;
-}
-interface BrowserNavigator {
-  readonly serviceWorker: {
-    readonly ready: Promise<{
-      readonly active: BrowserServiceWorker | null;
-    }>;
-    getRegistrations(): Promise<readonly unknown[]>;
-  };
-}
 
 const ROOT = join(import.meta.dirname, "../..");
-
-function browserLaunchOptions() {
-  const configured =
-    process.env.JIG_TEST_CHROMIUM ??
-    process.env.JIG_CHROMIUM ??
-    Bun.which("google-chrome") ??
-    Bun.which("chromium");
-  if (configured && existsSync(configured))
-    return { executablePath: configured };
-  return existsSync("/opt/google/chrome/chrome")
-    ? { channel: "chrome" as const }
-    : { executablePath: chromium.executablePath() };
-}
 
 function storedViewExists(): Promise<boolean> {
   return new Promise((resolve) => {
@@ -92,6 +76,45 @@ function storedViewExists(): Promise<boolean> {
   });
 }
 
+function storedWorkChoices(): Promise<boolean> {
+  return new Promise((resolve) => {
+    const open = indexedDB.open("jig-relay-view");
+    open.onupgradeneeded = () => open.transaction?.abort();
+    open.onerror = () => resolve(false);
+    open.onsuccess = () => {
+      const db = open.result;
+      const read = db.transaction("head").objectStore("head").get("view");
+      read.onsuccess = () => {
+        db.close();
+        const head = read.result as
+          | {
+              work?: { pages: { group: string; scope: string }[] };
+            }
+          | undefined;
+        const pages = head?.work?.pages ?? [];
+        resolve(
+          ["mine", "everyone"].every((scope) =>
+            pages.some(
+              (page) => page.group === "active" && page.scope === scope,
+            ),
+          ),
+        );
+      };
+    };
+  });
+}
+
+/** `waitForFunction` takes the promise of such a read for a yes, so ask here.
+ * The page writes what it keeps at most every 10 seconds. */
+async function untilStored(
+  page: Page,
+  stored: () => Promise<boolean>,
+): Promise<void> {
+  const by = Date.now() + 15_000;
+  while (Date.now() < by && !(await page.evaluate(stored))) await Bun.sleep(50);
+  expect(await page.evaluate(stored)).toBe(true);
+}
+
 async function phonePictures(page: Page) {
   const dir = process.env.JIG_PWA_SCREENSHOTS;
   if (!dir) return;
@@ -100,133 +123,6 @@ async function phonePictures(page: Page) {
     await page.emulateMedia({ colorScheme });
     await page.screenshot({ path: join(dir, `saved-${colorScheme}.png`) });
   }
-}
-
-async function openServeProxy(
-  assetsSocket: () => string,
-  feedSocket: () => string,
-  mayUpdateWorker: () => boolean,
-) {
-  const server = createServer((incoming, reply) => {
-    if (incoming.headers["service-worker"] === "script" && !mayUpdateWorker()) {
-      reply.writeHead(503);
-      reply.end();
-      return;
-    }
-    const headers: Record<string, string> = {};
-    for (let i = 0; i < incoming.rawHeaders.length; i += 2) {
-      const k = incoming.rawHeaders[i]?.toLowerCase() ?? "";
-      const v = incoming.rawHeaders[i + 1] ?? "";
-      if (k && k !== "host" && k !== "connection") headers[k] = v;
-    }
-    headers["x-forwarded-host"] = incoming.headers.host ?? "";
-    headers["tailscale-user-login"] = "alice@example.com";
-    const path = incoming.url ?? "/";
-    const out = httpRequest(
-      {
-        socketPath: path.startsWith("/feed/") ? feedSocket() : assetsSocket(),
-        path,
-        method: incoming.method ?? "GET",
-        headers,
-      },
-      (res) => {
-        reply.writeHead(res.statusCode ?? 502, res.headers);
-        res.pipe(reply);
-      },
-    );
-    out.on("error", () => {
-      if (!reply.headersSent) {
-        reply.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
-        reply.end("The Hub does not answer.\n");
-      }
-    });
-    incoming.pipe(out);
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const addr = server.address();
-  assert(addr && typeof addr !== "string");
-  return {
-    origin: `http://127.0.0.1:${addr.port}`,
-    close() {
-      server.closeAllConnections();
-      server.close();
-    },
-  };
-}
-
-async function openFrontSocket(
-  socketPath: string,
-  hubUrl: string,
-  origin: string,
-) {
-  const server = createFront({
-    hubUrl,
-    dashboardOrigin: origin,
-    secret: FRONT_SECRET,
-  });
-  await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-  return {
-    socketPath,
-    close() {
-      server.closeAllConnections();
-      server.close();
-    },
-  };
-}
-
-function changedRelay(
-  relay: ReturnType<typeof loadRelay>,
-  script: string,
-): ReturnType<typeof loadRelay> {
-  const file = (path: string) => Buffer.from(relay.get(path) ?? []).toString();
-  const integrity = (text: string) =>
-    `sha256-${createHash("sha256").update(text).digest("base64")}`;
-  const oldApp = file("/relay.js");
-  const oldPage = file("/relay.html");
-  const app = `${oldApp}\n${script}\n`;
-  const page = oldPage.replace(integrity(oldApp), integrity(app));
-  const digest = createHash("sha256").update(app).digest("hex").slice(0, 24);
-  const worker = file("/sw.js")
-    .replaceAll(integrity(oldApp), integrity(app))
-    .replaceAll(integrity(oldPage), integrity(page))
-    .replace(/jig-relay-[a-f0-9]{24}/, `jig-relay-${digest}`);
-  return new Map(relay)
-    .set("/relay.js", Buffer.from(app))
-    .set("/relay.html", Buffer.from(page))
-    .set("/sw.js", Buffer.from(worker));
-}
-
-async function openRelayStack(
-  scratch: Parameters<typeof openWork>[0],
-  origin: string,
-  relay: ReturnType<typeof loadRelay>,
-  serviceWorker = true,
-) {
-  const hub = await openWork(scratch, {
-    relay,
-    dashboardOrigin: origin,
-    serviceWorker,
-  });
-  assert(hub.listeners.auth);
-  const assets = await openFrontSocket(
-    join(scratch.directory, "assets.sock"),
-    hub.listeners.auth.origin,
-    origin,
-  );
-  const feed = await openFrontSocket(
-    join(scratch.directory, "feed.sock"),
-    hub.listeners.feed.origin,
-    origin,
-  );
-  return {
-    assets,
-    feed,
-    stopHub: () => hub[Symbol.asyncDispose](),
-    close() {
-      assets.close();
-      feed.close();
-    },
-  };
 }
 
 test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
@@ -245,10 +141,25 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
     let assetsSocket = "";
     let feedSocket = "";
     let mayUpdateWorker = true;
+    let delayInstall = false;
+    const slowShellFiles = new Set<string>();
     const proxy = await openServeProxy(
       () => assetsSocket,
       () => feedSocket,
       () => mayUpdateWorker,
+      undefined,
+      {
+        responseDelay(path, headers) {
+          if (
+            !delayInstall ||
+            headers["x-jig-relay-shell"] !== "1" ||
+            (path !== "/relay.html" && path !== "/relay.js")
+          )
+            return 0;
+          slowShellFiles.add(path);
+          return 6_400;
+        },
+      },
     );
     const serve = async (
       target: typeof scratch,
@@ -261,6 +172,22 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       return stack;
     };
     let stack = await serve(scratch, relay);
+    await stack.hub.admin.allowViewer({
+      ...terms,
+      workIdentities: [{ source: FORGE, id: "person-1" }],
+    });
+    const now = scratch.clock.now();
+    await keepIssue(stack.hub, ISSUE, now, {
+      title: "Fix the widget",
+      assignee: "person-1",
+      workflowState: "in-progress",
+    });
+    await keepIssue(stack.hub, `issue:${FORGE}:1001:99`, now + 1, {
+      title: "Teammate newest task",
+      assignee: "other",
+      workflowState: "in-progress",
+    });
+    storeRunningAttempts(stack.hub, [ISSUE, `issue:${FORGE}:1001:99`], now);
     const replace = async (target: typeof scratch, build: typeof relay) => {
       await stack.stopHub();
       stack.close();
@@ -443,16 +370,23 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       }
 
       // Reopen the last confirmed view with no network at all.
-      const savedBy = Date.now() + 15_000;
-      while (Date.now() < savedBy && !(await page.evaluate(storedViewExists))) {
-        await Bun.sleep(50);
-      }
-      expect(await page.evaluate(storedViewExists)).toBe(true);
+      await untilStored(page, storedViewExists);
       await page.goto(`${proxy.origin}/#work`);
       await page.getByText("Fix the widget", { exact: true }).waitFor();
+      const whose = page.getByRole("combobox", { name: "Whose work" });
+      await whose.selectOption("Everyone");
+      await page.getByText("Teammate newest task", { exact: true }).waitFor();
+      await whose.selectOption("Mine");
+      await page.getByRole("radio", { name: "Being worked on 1" }).waitFor();
+      expect(
+        await page.getByText("Teammate newest task", { exact: true }).count(),
+      ).toBe(0);
+      await untilStored(page, storedWorkChoices);
       await page.goto("about:blank");
       await page.setViewportSize({ width: 390, height: 844 });
       await context.setOffline(true);
+      // Chromium may still call itself online here, as it does on an interface
+      // that is up with nothing behind it. The page has to find out by asking.
       const connectionWakes = Bun.sleep(4_000);
       const saved = await page.goto(`${proxy.origin}/`, {
         waitUntil: "domcontentloaded",
@@ -461,6 +395,21 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       await page
         .getByText("Fix the widget", { exact: true })
         .waitFor({ timeout: 5_000 });
+      expect(
+        await page.getByText("Teammate newest task", { exact: true }).count(),
+      ).toBe(0);
+      await page.getByText(/Work saved .+ ago/).waitFor();
+      await whose.selectOption("Everyone");
+      await page.getByText("Teammate newest task", { exact: true }).waitFor();
+      await whose.selectOption("Mine");
+      await page.getByRole("radio", { name: /^Queue/ }).focus();
+      await page.keyboard.press("Space");
+      await page
+        .getByText("This Work choice can’t be shown offline.")
+        .waitFor();
+      await page.getByRole("radio", { name: /^Being worked on/ }).focus();
+      await page.keyboard.press("Space");
+      await page.getByText("Fix the widget", { exact: true }).waitFor();
       await page.getByText(/as of \d\d:\d\d/).waitFor();
       await page.getByText(/Can’t reach Jig/).waitFor();
       expect(
@@ -516,16 +465,24 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       await context.setOffline(false);
 
       await page.goto("about:blank");
+      delayInstall = true;
       await replace(
         upgrade,
         changedRelay(relay, 'document.body.dataset.relayVersion = "updated";'),
       );
+      const openedAt = Date.now();
       await page.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
+      expect(
+        await page.locator("body").getAttribute("data-relay-version"),
+      ).toBeNull();
       await page.waitForFunction(
         () => document.body.getAttribute("data-relay-version") === "updated",
         undefined,
-        { timeout: 10_000 },
+        { timeout: 28_000 },
       );
+      expect(Date.now() - openedAt).toBeGreaterThanOrEqual(12_800);
+      delayInstall = false;
+      expect([...slowShellFiles].sort()).toEqual(["/relay.html", "/relay.js"]);
       const scriptSrc = await page.locator("script[src]").getAttribute("src");
       const styleHref = await page
         .locator('link[rel="stylesheet"]')
@@ -631,5 +588,143 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       proxy.close();
     }
   },
-  60_000,
+  90_000,
+);
+
+test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
+  "Chromium waits for the gateway viewer before showing saved Work",
+  async () => {
+    await prepareProtocol();
+    using scratch = enrollmentScratch({ realTime: true });
+    const dir = join(scratch.directory, "relay");
+    const { digest } = await buildPackage(ROOT, "packages/app", dir);
+    let assetsSocket = "";
+    let feedSocket = "";
+    let gatewayViewer = "alice@example.com";
+    const proxy = await openServeProxy(
+      () => assetsSocket,
+      () => feedSocket,
+      () => true,
+      undefined,
+      {
+        gatewayViewer: () => gatewayViewer,
+        responseDelay: (path, headers) =>
+          path === "/feed/hello" &&
+          headers["tailscale-user-login"] === "bob@example.com"
+            ? 4_000
+            : 0,
+      },
+    );
+    try {
+      const stack = await openRelayStack(
+        scratch,
+        proxy.origin,
+        loadRelay(dir, digest),
+        false,
+      );
+      try {
+        assetsSocket = stack.assets.socketPath;
+        feedSocket = stack.feed.socketPath;
+        await stack.hub.admin.allowViewer({
+          ...terms,
+          workIdentities: [{ source: FORGE, id: "person-1" }],
+        });
+        await stack.hub.admin.allowViewer({
+          ...terms,
+          viewer: "front:bob@example.com",
+          repositories: [SECRETS.repoId],
+        });
+        const now = scratch.clock.now();
+        await keepIssue(stack.hub, ISSUE, now, {
+          title: "Fix the widget",
+          assignee: "person-1",
+          workflowState: "in-progress",
+        });
+        await keepIssue(stack.hub, `issue:${FORGE}:1001:99`, now + 1, {
+          title: "Teammate newest task",
+          assignee: "other",
+          workflowState: "in-progress",
+        });
+        await keepIssue(stack.hub, HIDDEN, now + 2, {
+          title: "Bob’s work",
+          assignee: "person-2",
+          workflowState: "in-progress",
+        });
+        storeRunningAttempts(
+          stack.hub,
+          [ISSUE, `issue:${FORGE}:1001:99`, HIDDEN],
+          now,
+        );
+
+        await using browser = await chromium.launch(browserLaunchOptions());
+        const context = await browser.newContext({
+          viewport: { width: 390, height: 844 },
+          serviceWorkers: "block",
+        });
+        const page = await context.newPage();
+        const address = `${proxy.origin}/#work`;
+        const priorTitles = ["Fix the widget", "Teammate newest task"];
+        const priorRows = page.getByText(/Fix the widget|Teammate newest task/);
+
+        await page.goto(address);
+        await page.getByText("Fix the widget", { exact: true }).waitFor();
+        const whose = page.getByRole("combobox", { name: "Whose work" });
+        await whose.selectOption("Everyone");
+        await page.getByText("Teammate newest task", { exact: true }).waitFor();
+        await whose.selectOption("Mine");
+        await untilStored(page, storedViewExists);
+        await untilStored(page, storedWorkChoices);
+        await page.goto("about:blank");
+
+        gatewayViewer = "bob@example.com";
+        await page.addInitScript((titles) => {
+          // The records also hold what came and went before this callback.
+          new window.MutationObserver((records) => {
+            const texts = records.flatMap((record) => [
+              record.oldValue,
+              record.target.nodeValue,
+              ...[...record.addedNodes, ...record.removedNodes].map(
+                (node) => node.textContent,
+              ),
+            ]);
+            if (titles.some((title) => texts.some((t) => t?.includes(title))))
+              document.documentElement.dataset.priorWorkShown = "yes";
+          }).observe(document, {
+            subtree: true,
+            childList: true,
+            characterData: true,
+            characterDataOldValue: true,
+          });
+        }, priorTitles);
+        const priorShown = () =>
+          page.locator("html").getAttribute("data-prior-work-shown");
+        const isHello = (request: { url(): string }) =>
+          new URL(request.url()).pathname === "/feed/hello";
+        let bobAnswered = false;
+        page.on("response", (response) => {
+          bobAnswered ||= isHello(response);
+        });
+        const hello = page.waitForRequest(isHello);
+        await page.goto(address, { waitUntil: "domcontentloaded" });
+        await hello;
+        await page.getByText(/^Connecting(?: · as of .+)?$/).waitFor();
+        expect(await priorRows.count()).toBe(0);
+        await page.getByText("Waiting for Jig.", { exact: true }).waitFor();
+        // Alice's list is still there to be shown, and never was.
+        expect(await page.evaluate(storedWorkChoices)).toBe(true);
+        expect(await priorShown()).toBeNull();
+        expect(bobAnswered).toBe(false);
+        await page.getByText("Live", { exact: true }).waitFor();
+        await page.getByText("Bob’s work", { exact: true }).first().waitFor();
+        expect(await priorRows.count()).toBe(0);
+        expect(await priorShown()).toBeNull();
+      } finally {
+        stack.close();
+        await stack.stopHub();
+      }
+    } finally {
+      proxy.close();
+    }
+  },
+  90_000,
 );

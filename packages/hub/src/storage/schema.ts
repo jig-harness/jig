@@ -22,6 +22,19 @@ import mergeWishes from "./migrations/0007_merge_wishes.sql" with {
 };
 
 import rollouts from "./migrations/0008_rollouts.sql" with { type: "text" };
+import workGroups from "./migrations/0009_work_groups.sql" with {
+  type: "text",
+};
+import trimmedLineage from "./migrations/0010_trimmed_lineage.sql" with {
+  type: "text",
+};
+import pushSeed from "./migrations/0011_push_seed.sql" with { type: "text" };
+import hostStatusIndex from "./migrations/0012_host_status_index.sql" with {
+  type: "text",
+};
+import headChanges from "./migrations/0013_head_changes.sql" with {
+  type: "text",
+};
 
 import {
   BACKUP_APPLICATION_ID,
@@ -30,8 +43,9 @@ import {
 } from "./version.ts";
 
 // Preserved versioned steps: an upgrade adds a new file and never edits an
-// earlier one, so each predecessor keeps the baseline it was released with.
-const migrations = [
+// earlier one, so each predecessor keeps the baseline it was released with. The
+// PostgreSQL schema is made from the same steps.
+export const migrations: readonly string[] = [
   authority,
   inventory,
   recovery,
@@ -40,6 +54,11 @@ const migrations = [
   revokedEffects,
   mergeWishes,
   rollouts,
+  workGroups,
+  trimmedLineage,
+  pushSeed,
+  hostStatusIndex,
+  headChanges,
 ];
 
 const ROLLOUT_TABLES = [
@@ -53,6 +72,43 @@ const ROLLOUT_TABLES = [
   "rollout_state",
 ] as const;
 
+const TRIMMED_LINEAGE_INDEXES = [
+  "trimmed_run",
+  "trimmed_parent",
+  "trimmed_event",
+  "trimmed_unlinked",
+] as const;
+
+/** The version whose release can open a database that `withoutHeadChanges`
+ * left. */
+export const BEFORE_HEAD_CHANGES = 12;
+
+function dropHeadChanges(db: Database) {
+  for (const trigger of [
+    "head_change_read",
+    "head_change_gone",
+    "forge_read_stable",
+  ])
+    db.exec(`DROP TRIGGER IF EXISTS ${trigger}`);
+  db.exec("DROP VIEW IF EXISTS forge_head");
+  db.exec("DROP TABLE IF EXISTS head_change");
+  db.exec("DROP INDEX IF EXISTS forge_read");
+}
+
+/** Check that the database has the schema of this version now, and say so. */
+function stampReturned(db: Database, version: number) {
+  assert(schema(db) === expectedSchemas()[version - 1], "Hub schema mismatch");
+  db.exec(`PRAGMA main.user_version = ${version}`);
+}
+
+/** Take the kept changes of each head away again, so that the release before
+ * them opens this database. The stored reads make them, and the recovery log
+ * never held one, so this loses nothing. */
+export function withoutHeadChanges(db: Database): undefined {
+  dropHeadChanges(db);
+  stampReturned(db, BEFORE_HEAD_CHANGES);
+}
+
 /** The version whose release can open a database that `withoutRollouts` left. */
 export const BEFORE_ROLLOUTS = 7;
 
@@ -64,12 +120,28 @@ export function withoutRollouts(db: Database): string | undefined {
     db.query(`SELECT 1 FROM ${table} LIMIT 1`).get(),
   );
   if (used) return used;
+  const version = Number(db.query("PRAGMA user_version").values()[0]?.[0]);
+  if (
+    version >= 11 &&
+    db.query("SELECT 1 FROM push_seed_boundary LIMIT 1").get()
+  )
+    return "push_seed_boundary";
+  dropHeadChanges(db);
+  db.exec("DROP INDEX IF EXISTS host_status_observed");
+  db.exec("DROP INDEX IF EXISTS open_work_groups");
+  db.exec("DROP INDEX IF EXISTS work_tracker_assignee");
+  db.exec("DROP INDEX IF EXISTS work_forge_assignee");
+  db.exec("DROP INDEX IF EXISTS work_pickup_labels");
+  db.exec("DROP INDEX IF EXISTS work_legacy_assignee");
+  for (const index of TRIMMED_LINEAGE_INDEXES)
+    db.exec(`DROP INDEX IF EXISTS ${index}`);
+  if (version >= 10)
+    db.exec("ALTER TABLE trimmed_evidence DROP COLUMN lineage");
+  if (version >= 9) db.exec("ALTER TABLE source_item DROP COLUMN assignee_id");
   for (const table of ROLLOUT_TABLES) db.exec(`DROP TABLE ${table}`);
-  assert(
-    schema(db) === expectedSchemas()[BEFORE_ROLLOUTS - 1],
-    "Hub schema mismatch",
-  );
-  db.exec(`PRAGMA main.user_version = ${BEFORE_ROLLOUTS}`);
+  db.exec("DROP TABLE IF EXISTS push_seed_capture");
+  db.exec("DROP TABLE IF EXISTS push_seed_boundary");
+  stampReturned(db, BEFORE_ROLLOUTS);
   return undefined;
 }
 

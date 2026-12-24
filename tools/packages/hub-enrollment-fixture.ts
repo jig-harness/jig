@@ -1,6 +1,7 @@
 // Scope: whole Hubs for the enrollment tests, each with its own database,
 // recovery log, key and listeners, plus the real host client that talks to
 // them. Both sides share one clock, so a test can move three months.
+import type { SpendCaps } from "../../packages/hub/src/storage/launch-spend.ts";
 import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import {
@@ -27,7 +28,10 @@ import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/st
 import type { Enrollment } from "../../packages/protocol/src/enrollment-file.ts";
 import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
 import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
-import type { HubIdentityOptions } from "../../packages/hub/src/identity/context.ts";
+import type {
+  HubIdentityOptions,
+  OidcAccess,
+} from "../../packages/hub/src/identity/context.ts";
 import { createHubIdentity } from "../../packages/hub/src/identity/index.ts";
 import type { IntakeDefect } from "../../packages/hub/src/intake/index.ts";
 import {
@@ -63,11 +67,17 @@ import { deliveredUsageHandler } from "../../packages/hub/src/viewer/delivered-u
 import { healthTotalsHandler } from "../../packages/hub/src/viewer/health-totals.ts";
 import { healthUseHandler } from "../../packages/hub/src/viewer/health-use.ts";
 import type { PrioritiesOverview } from "../../packages/hub/src/program/priorities-overview.ts";
+import { inboxPostHandlers } from "../../packages/hub/src/viewer/inbox-post.ts";
 import { prioritiesStatusHandler } from "../../packages/hub/src/viewer/priorities-status.ts";
+import { workDiffHandler } from "../../packages/hub/src/viewer/work-diff.ts";
+import type { PullDiffReader } from "../../packages/hub/src/adapters/sources/pull-diff.ts";
 import { workRoundsHandler } from "../../packages/hub/src/viewer/work-rounds.ts";
 import type { SourcesConfig } from "../../packages/hub/src/program/sources-config.ts";
 import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
-import type { PushDeliveryHandle } from "../../packages/hub/src/push/delivery.ts";
+import {
+  type PushDeliveryHandle,
+  pushTransitionKeysFor,
+} from "../../packages/hub/src/push/delivery.ts";
 import {
   openOptionalPushStore,
   optionalPushHandlers,
@@ -79,6 +89,7 @@ import {
   workReadHandlers,
   type WorkReadOptions,
 } from "../../packages/hub/src/viewer/work-reads.ts";
+import { viewPositions } from "../../packages/hub/src/viewer/view-positions.ts";
 import {
   keyFingerprint,
   type SignedComponents,
@@ -170,6 +181,33 @@ function githubPolicy({
   };
 }
 
+function fixturePushTransitions(
+  options: {
+    readonly push?: PushRuntimeConfig;
+    readonly pushTransitionKeys?: HubRecoveryOptions["pushTransitionKeys"];
+  },
+  repositories: Parameters<typeof pushTransitionKeysFor>[0],
+) {
+  return (
+    options.pushTransitionKeys ??
+    (options.push ? pushTransitionKeysFor(repositories) : undefined)
+  );
+}
+
+/** The provider's settings of this start, with their mapping adopted as the
+ * program does. */
+async function adoptedProvider(
+  hub: Pick<RecoveredHubStorage, "adoptGroupGrants">,
+  settings: (() => Omit<OidcAccess, "served"> | undefined) | undefined,
+  repositories: readonly { readonly repoId: string }[],
+): Promise<OidcAccess | undefined> {
+  const oidc = settings?.();
+  assert((await hub.adoptGroupGrants(oidc?.groupGrants ?? [], oidc)).ok);
+  return (
+    oidc && { ...oidc, served: () => repositories.map(({ repoId }) => repoId) }
+  );
+}
+
 export async function openHub(
   scratch: Scratch,
   instanceId: string,
@@ -187,6 +225,7 @@ export async function openHub(
     readonly feed?: HubHandler;
     readonly withoutDeclines?: boolean;
     readonly status?: (handle: HubHandler) => HubHandler;
+    readonly release?: (handle: HubHandler) => HubHandler;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
     /** What the configuration says about connectors, and the Hub's readers. */
     readonly connectors?: Partial<
@@ -195,6 +234,8 @@ export async function openHub(
     /** The repositories bound to this Hub. */
     readonly repositories?: WorkReadOptions["repositories"];
     /** What the Hub reads of GitHub when an owner decides an effect. */
+    readonly workDiff?: PullDiffReader;
+    readonly pushTransitionKeys?: HubRecoveryOptions["pushTransitionKeys"];
     readonly forge?: HubIdentityOptions["forge"];
     readonly githubParking?: HubIdentityOptions["githubParking"];
     readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
@@ -213,6 +254,10 @@ export async function openHub(
     readonly githubPickupLabel?: string;
     /** The pickup labels that the storage knows from the configuration. */
     readonly pickupLabels?: readonly string[];
+    /** Whether the stored claim keys name the source instance. */
+    readonly sourceInstanceClaimKeys?: boolean;
+    /** The spend caps of metered accounts. */
+    readonly spendCaps?: SpendCaps;
     /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
     /** Without it this Hub serves no declared priorities. */
     readonly prioritiesOverview?: () => PrioritiesOverview;
@@ -226,6 +271,8 @@ export async function openHub(
     readonly rollout?: () => Rollout;
     /** Leave the Hub's initial recovery quarantine active. */
     readonly quarantine?: boolean;
+    /** The company's identity provider, read again at each start. */
+    readonly oidc?: () => Omit<OidcAccess, "served"> | undefined;
     /** Optional Web Push configuration (enabled when VAPID key is provided). */
     readonly push?: PushRuntimeConfig;
     /** Optional configured sources for token renewal alarms in Web Push. */
@@ -239,6 +286,9 @@ export async function openHub(
     databasePath: join(scratch.directory, `${instanceId}.sqlite`),
     instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
     pickupLabels: options.pickupLabels ?? [],
+    repositories: options.repositories ?? [],
+    sourceInstanceClaimKeys: options.sourceInstanceClaimKeys ?? false,
+    ...(options.spendCaps ? { spendCaps: options.spendCaps } : {}),
   };
   provision(config);
   if (!options.quarantine) endFirstStartHold(config.databasePath);
@@ -252,10 +302,14 @@ export async function openHub(
 
   function hostOverrides(handlers: Readonly<Record<string, HubHandler>> = {}) {
     const status = handlers["host.status"];
+    const release = handlers["lease.release"];
     return {
       ...(options.feed ? { "host.feed": options.feed } : {}),
       ...(status && options.status
         ? { "host.status": options.status(status) }
+        : {}),
+      ...(release && options.release
+        ? { "lease.release": options.release(release) }
         : {}),
     };
   }
@@ -274,6 +328,8 @@ export async function openHub(
     const fence = await coordinator.readCoordinator(instanceId);
     assert(fence.ok);
     const log = options.recovery?.log ?? anchor;
+    const repositories = options.repositories ?? [];
+
     const recovered = await recoverHubStorage(config, {
       log: options.wrapLog?.(log) ?? log,
       coordinator,
@@ -281,12 +337,14 @@ export async function openHub(
       reason,
       now: scratch.clock.now,
       ...starting.recovery,
+      pushTransitionKeys: fixturePushTransitions(options, repositories),
     });
     assert(recovered.ok, JSON.stringify(recovered));
     const hub = recovered.value;
     await starting.settle(hub);
+    const oidc = await adoptedProvider(hub, options.oidc, repositories);
     assert((await hub.resumeGrants()).ok);
-    const repositories = options.repositories ?? [];
+    assert((await hub.repairTrackerAssignees()).ok);
     const { repositoryOf } = createRecoveredWorkProjection({
       storage: hub,
       repositories,
@@ -306,6 +364,7 @@ export async function openHub(
       dashboardOrigin,
       now: scratch.clock.now,
       frontSecret: FRONT_SECRET,
+      oidc,
       ...(options.forge ? { forge: options.forge } : {}),
       ...githubPolicy(options),
       random,
@@ -340,9 +399,15 @@ export async function openHub(
       viewers: identity.viewers,
       repositories,
       now: scratch.clock.now,
+      positions: viewPositions({
+        hub,
+        repositories,
+        now: scratch.clock.now,
+      }),
     };
     const feed = feedReads({
       ...views,
+      pickupLabels: config.pickupLabels,
       sourceHealth: options.sourceHealth?.(hub),
       ...(options.repoIcons ? { repoIcons: options.repoIcons } : {}),
     });
@@ -353,6 +418,8 @@ export async function openHub(
       ...deliveredUsageHandler(views),
       ...healthUseHandler(views),
       ...workRoundsHandler(views),
+      ...inboxPostHandlers(views),
+      ...workDiffHandler({ ...views, workDiff: options.workDiff }),
       ...prioritiesStatusHandler({
         ...views,
         overview: options.prioritiesOverview,
@@ -450,6 +517,7 @@ export async function openHub(
       storage: hub,
       repositories,
       sources: options.sources,
+      groups: identity.viewers.groups,
       clock: pushClock,
       config: options.push,
       defaultCoalesceMs: 20,
@@ -493,6 +561,7 @@ export async function openHub(
         ? {
             store,
             flush: () => delivery.flush(),
+            stop: (budgetMs?: number) => delivery.stop(budgetMs),
           }
         : undefined;
     },
@@ -507,6 +576,9 @@ export async function openHub(
     },
     get viewers() {
       return running.identity.viewers;
+    },
+    get signIn() {
+      return running.identity.signIn;
     },
     get listeners() {
       return running.server.listeners;
@@ -559,6 +631,7 @@ export function signedBy(
   path: string,
   message: object,
   changed: Partial<SignedComponents> = {},
+  sending: Pick<RequestInit, "keepalive" | "signal"> = {},
 ) {
   const body = JSON.stringify(message);
   const createdSec = Math.floor(clock.now() / 1_000);
@@ -589,6 +662,7 @@ export function signedBy(
   );
   return async () => {
     const response = await fetch(`${hub.hubUrl}${path}`, {
+      ...sending,
       method: "POST",
       body,
       headers: {

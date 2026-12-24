@@ -2,6 +2,11 @@
 // the person, this program proves itself to the Hub, and the browser can do
 // neither for itself. Only what is listed here passes in either direction.
 import {
+  FOLLOWUP_WRITES_HEADER,
+  PAUSED_LANE_HEADER,
+  WORK_PARENT_REF_HEADER,
+} from "@jig/protocol/contract";
+import {
   createServer,
   type IncomingMessage,
   request,
@@ -9,6 +14,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { encoder, encodingFor } from "./compress.ts";
+import { verifyHubSocket } from "./files.ts";
 import {
   isSignInPath,
   OFFER_PATH,
@@ -20,6 +26,8 @@ import {
 export interface FrontOptions extends SignInOptions {
   /** The Hub's `feed` listener. */
   readonly hubUrl: string;
+  /** The Hub's private Unix `feed` socket, when it has one. */
+  readonly hubSocketPath?: string;
   /** The address people open, which is also the Hub's `dashboardOrigin`. */
   readonly dashboardOrigin: string;
   readonly secret: string;
@@ -62,19 +70,34 @@ const PASSED = [
   "traceparent",
   "x-jig-account-reasons",
   "x-jig-account-details",
+  "x-jig-account-window-duration",
+  "x-jig-active-work",
   "x-jig-csrf",
   "x-jig-host-capacity-reason",
   "x-jig-hub-questions",
   "x-jig-inbox-replaced",
   "x-jig-instance-id",
   "x-jig-token-renewals",
+  "x-jig-webhook-refusals",
+  "x-jig-reviewer-health",
   "x-jig-merge-wait-reason",
+  "x-jig-merge-blockers",
+  "x-jig-merge-ask-again",
   "x-jig-shown-occurrence",
   "x-jig-round-reads",
   "x-jig-relay-shell",
   "x-jig-work-attempt-contact",
+  "x-jig-attempt-decline",
+  FOLLOWUP_WRITES_HEADER,
+  PAUSED_LANE_HEADER,
   "x-jig-work-ran-on",
+  "x-jig-work-change-areas",
   "x-jig-work-rounds",
+  "x-jig-work-identity",
+  WORK_PARENT_REF_HEADER,
+  "x-jig-work-outside",
+  "x-jig-review-open-comments",
+  "x-jig-partial-machine-metrics",
   "x-jig-work-run-facts",
 ];
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
@@ -178,6 +201,14 @@ function passOn(
   person: string,
 ): void {
   const pageStatus = watchPage(reply, path, headers[FETCH_MODE]);
+  if (options.hubSocketPath !== undefined) {
+    try {
+      verifyHubSocket(options.hubSocketPath, true);
+    } catch {
+      answer(reply, pageStatus(502), "Can’t reach Jig. Try again in a moment.");
+      return;
+    }
+  }
   const passed = DEVICE_PATHS.some((prefix) => path.startsWith(prefix))
     ? [...PASSED, ...DEVICE_HEADERS]
     : PASSED;
@@ -186,6 +217,9 @@ function passOn(
     {
       path,
       method: incoming.method ?? "GET",
+      ...(options.hubSocketPath === undefined
+        ? {}
+        : { socketPath: options.hubSocketPath }),
       headers: {
         ...Object.fromEntries(
           passed.flatMap((name) =>

@@ -3,8 +3,14 @@
 // its result and how it ended are details of the host that ran it, for a viewer
 // who may see that host.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import type { WeightedLane } from "../../core/eligibility/index.ts";
 import type { WorkItem } from "../../storage/index.ts";
-import { MAX_ROUNDS, type RoundDecision } from "../../drives/round.ts";
+import {
+  MAX_ROUNDS,
+  type RepairPlace,
+  type RepairReadWait,
+  type RoundDecision,
+} from "../../drives/round.ts";
 import { isLiveAttempt, readinessOf, sourceEnd } from "./merge-facts.ts";
 
 /** How an attempt ended is shown only while it is a short code. */
@@ -44,6 +50,7 @@ const FOLLOWUPS: Record<
   working: "Its follow-up is under way.",
   unsettled:
     "Its follow-up waits until it is known how an earlier write ended.",
+  waiting: "Its follow-up waits for the tracker's request limit.",
   held: "Its follow-up waits until the hold or stop is released.",
   person: "Its follow-up failed too often, so a person takes over or retries.",
   done: "Its follow-up is done.",
@@ -52,29 +59,34 @@ const FOLLOWUPS: Record<
 /** How the pull request of this work ended, and where its follow-up stands. */
 export function settledText({ settled }: WorkItem): string[] {
   if (!settled) return [];
-  const { prNumber, settlement, followup } = settled;
+  const { prNumber, settlement, followup, followupUntilMs } = settled;
   if (settlement.outcome !== "merged")
     return [`Pull request #${prNumber} was closed without a merge.`];
   return [
     `Pull request #${prNumber} was merged as ${settlement.mergeSha.slice(0, 12)}.`,
     ...(followup ? [FOLLOWUPS[followup]] : []),
+    ...(followupUntilMs === undefined
+      ? []
+      : [`No machine starts it before ${time(followupUntilMs)}.`]),
   ];
 }
 
 const ROUND_WAITS: Record<
-  Extract<RoundDecision, { reason: string }>["reason"],
+  Exclude<Extract<RoundDecision, { reason: string }>["reason"], "wait-expired">,
   string | undefined
 > = {
   // The attempt itself says how far it is, and the merge sentences say that
   // the facts are being read again.
   working: undefined,
-  evidence: undefined,
+  evidence: "The next repair round waits for evidence about this commit.",
   unsettled:
     "The next repair round waits until it is known how an earlier change ended.",
   checks:
     "The next repair round waits until the checks of this commit have finished.",
   reviewer:
     "The next repair round waits until the reviewer of this commit has finished.",
+  "reviewer-silent":
+    "The next repair round waits for the repository’s reviewer to report again.",
   "round-limit": `Jig used its ${MAX_ROUNDS} rounds for this, so a person takes over.`,
   "comparison-refused":
     "This comparison was refused. The next repair waits until the head or base changes.",
@@ -86,6 +98,29 @@ const ROUND_WAITS: Record<
     "Jig waits, because an earlier Jig release may still work on this pull request.",
   "no-progress":
     "Two repair rounds in a row left the commit as it was, so a person takes over.",
+  "refused-at-source":
+    "Machines keep finding this pull request held or closed on GitHub, but Jig does not, so a person takes over. To go on, push a commit, or set a hold label until Jig shows it and take it off.",
+};
+
+/** Why a taken-over pull request holds one of the bounded repair places. */
+const PLACE_TEXT: Record<RepairPlace, string> = {
+  attempt: "Its running attempt holds one of the repair places.",
+  checks:
+    "The checks of its head hold one of the repair places while they run.",
+  round: "Its due repair round holds one of the repair places.",
+  read: "Its recent wait for the next round holds one of the repair places.",
+};
+
+/** Why a taken-over pull request holds one of the bounded repair places. A
+ * row keeps it however long its other sentences are. */
+export function placeText({ repair }: WorkItem): string[] {
+  return repair?.place ? [PLACE_TEXT[repair.place]] : [];
+}
+
+export const ROUND_WAIT_EXPIRED: Record<RepairReadWait, string> = {
+  checks: "The checks did not finish in time",
+  reviewer: "The reviewer did not report in time",
+  evidence: "Jig did not get enough evidence in time",
 };
 
 /** Why a pull request gets no repair round now, although something asks for
@@ -93,7 +128,11 @@ const ROUND_WAITS: Record<
 export function repairText({ repair }: WorkItem): string[] {
   const decision = repair?.decision;
   const text =
-    decision && "reason" in decision ? ROUND_WAITS[decision.reason] : undefined;
+    decision && "reason" in decision
+      ? decision.reason === "wait-expired"
+        ? `${ROUND_WAIT_EXPIRED[decision.waitingFor]}, so a person takes over.`
+        : ROUND_WAITS[decision.reason]
+      : undefined;
   return [
     ...(text ? [text] : []),
     ...(repair?.reviewPermissionSkipped
@@ -201,6 +240,31 @@ function idleState(
   return order?.remaining === 0 || order?.baseRefusal ? "blocked" : "waiting";
 }
 
+const LANE_NAMES: Record<WeightedLane, string> = {
+  core: "Core",
+  tactical: "Tactical",
+  peripheral: "Peripheral",
+  "bug-other": "Other bugs",
+};
+
+/** The weighted priority lane whose pause holds the pickup, for any viewer. */
+export function pausedLaneOf(work: WorkItem) {
+  if (
+    !work.open ||
+    work.offeredUntilMs !== undefined ||
+    work.attempt?.terminal === null
+  )
+    return {};
+  const pausedLane = work.order?.pausedLane;
+  return pausedLane ? { pausedLane } : {};
+}
+
+/** Why a pickup is held, while its weighted priority lane is paused. */
+export function pausedLaneText(work: WorkItem): string[] {
+  const { pausedLane: lane } = pausedLaneOf(work);
+  return lane ? [`Held: the ${LANE_NAMES[lane]} priority lane is paused.`] : [];
+}
+
 export function controlText(
   work: WorkItem,
   nowMs: number,
@@ -257,12 +321,53 @@ function resultText(work: WorkItem): string[] {
   ];
 }
 
+/** A decline belongs to viewers who may see the machine that reported it. */
+export function attemptDeclineOf(work: WorkItem, hostVisible: boolean) {
+  const attemptDecline = hostVisible && work.attempt?.attemptDecline;
+  return attemptDecline ? { attemptDecline } : {};
+}
+
+/** What a follow-up wrote, for viewers who may see the machine that wrote it.
+ * A completed one keeps them too: its result can leave out what an earlier try
+ * wrote, and `reason` can be too short for the rest. */
+export function followupWritesOf(work: WorkItem, hostVisible: boolean) {
+  const { attempt } = work;
+  return hostVisible && attempt?.followupWrites
+    ? { followupWrites: [...attempt.followupWrites] }
+    : {};
+}
+
 function refusalOf(work: WorkItem, hostVisible: boolean): string | undefined {
   return (
     (hostVisible ? work.attempt?.refusal : undefined) ??
     work.attempt?.publicationRefusal ??
     work.refusalHold?.reason
   );
+}
+
+/** Why a host gave an attempt back before its agent started, by the code of
+ * its release. */
+const NOT_STARTED: Readonly<Record<string, string>> = {
+  "released:runner-budget-exhausted": "its agent's account had no budget left",
+  "released:runner-tool-unavailable": "the tool its agent needs was missing",
+  "released:refused-before-launch": "its machine refused to start it",
+  "released:tracker-rate-limited": "the tracker's request limit was reached",
+  "released:source-ineligible":
+    "its machine found it held or closed at its source",
+  "released:host-shutdown": "its machine shut down",
+  "released:lease-lapsed": "its lease ended",
+  "released:stopped": "it was stopped",
+};
+
+/** An attempt given back before its agent started did no work, so it is
+ * told apart from one that ended. Why is a detail of its host. */
+function notStartedText(
+  work: WorkItem,
+  terminal: string,
+  hostVisible: boolean,
+): string {
+  const why = hostVisible ? NOT_STARTED[terminal] : undefined;
+  return `${capital(nameOf(work))} did not start${why ? `: ${why}` : ""}.`;
 }
 
 const askedText = (work: WorkItem) =>
@@ -279,6 +384,8 @@ function endText(
   if (terminal === "failed" && isFollowup(work))
     return [`${capital(nameOf(work))} failed.`, ...(refusal ? [refusal] : [])];
   if (refusal) return [refusal];
+  if (work.attempt?.releasedBeforeStart)
+    return [notStartedText(work, terminal, hostVisible)];
   if (hostVisible && isPublished(work)) return resultText(work);
   if (hostVisible && terminal === "asked") return [askedText(work)];
   return [

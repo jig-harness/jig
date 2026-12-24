@@ -88,12 +88,28 @@ export const BLOB = registryQuery(
   `object(oid: $oid) { __typename ... on Blob { ${TEXT} } }`,
 );
 
+/** Reads a page of subject blobs by the IDs in their validated tree listing. */
+export function subjectBlobsDocument(count: number): string {
+  const aliases = Array.from({ length: count }, (_, i) => `b${i}`);
+  return registryQuery(
+    "JigRegistrySubjectBlobs",
+    aliases.map((alias) => `, $${alias}: GitObjectID!`).join(""),
+    aliases
+      .map(
+        (alias) =>
+          `${alias}: object(oid: $${alias}) { __typename ... on Blob { oid ${TEXT} } }`,
+      )
+      .join("\n"),
+  );
+}
+
 /** Commits `c0`…, each with the entries of its root and, as `d0_0`…, of each of the `directories`. */
 export function listingsDocument(
   commits: number,
   directories: readonly string[],
 ): string {
   const entries = "entries { name type mode }";
+  const directoryEntries = "entries { name type mode oid }";
   const each = Array.from({ length: commits }, (_, i) => i);
   return registryQuery(
     "JigRegistryListings",
@@ -108,7 +124,7 @@ export function listingsDocument(
         `c${i}: object(oid: $c${i}) { ... on Commit { oid tree { ${entries} } } }`,
         ...directories.map(
           (_, at) =>
-            `d${i}_${at}: object(expression: $d${i}_${at}) { ... on Tree { ${entries} } }`,
+            `d${i}_${at}: object(expression: $d${i}_${at}) { ... on Tree { ${directoryEntries} } }`,
         ),
       ])
       .join("\n    "),

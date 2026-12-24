@@ -12,20 +12,26 @@ import {
   isNonNegativeInteger,
   isOrigin,
 } from "../server/startup.ts";
-import type { HubListener } from "../server/types.ts";
+import type { HubAddress, HubListener } from "../server/types.ts";
+import { readSpendCaps } from "./spend-caps.ts";
+import { sourceInstanceClaimKeysOption } from "./claim-keys.ts";
 import { ConfigurationError, exact, path } from "./fields.ts";
 import { readConnectors } from "./connectors-config.ts";
+import { clientSecret, readOidc } from "./oidc-config.ts";
 import { readSecretFile } from "./secret-file.ts";
 import { loadOptionalVapidKey, type VapidKeyPair } from "../push/vapid.ts";
 import type { RolloutTrust } from "../storage/rollout-files.ts";
 import {
+  configuredSubjects,
+  mergeRepositories,
   readRepositories,
   readSources,
+  typedSources,
   readSourceSecrets,
   type SourceSecrets,
   registrySources,
 } from "./sources-config.ts";
-import { breakerRegistry } from "./sources.ts";
+import { breakerRegistry } from "./source-breakers.ts";
 
 function digest(value: unknown): string {
   if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value))
@@ -38,9 +44,28 @@ function digests(value: unknown): readonly string[] {
     throw new ConfigurationError("Invalid package digests");
   return value.map(digest);
 }
-function address(value: unknown, listener: HubListener) {
+function address(value: unknown, listener: HubListener): HubAddress {
+  if (
+    listener === "feed" &&
+    typeof value === "object" &&
+    value !== null &&
+    "path" in value
+  ) {
+    exact(value, ["path"]);
+    const { path: socketPath } = value as { path: unknown };
+    if (
+      typeof socketPath !== "string" ||
+      !socketPath.startsWith("/") ||
+      socketPath.length > 4096
+    )
+      throw new ConfigurationError("Invalid listener address");
+    return bindAddress({ path: socketPath }, listener);
+  }
   exact(value, ["hostname", "port"]);
-  const { hostname, port } = value;
+  const { hostname, port } = value as {
+    hostname?: unknown;
+    port?: unknown;
+  };
   if (typeof hostname !== "string" || typeof port !== "number")
     throw new ConfigurationError("Invalid listener address");
   return bindAddress({ hostname, port }, listener);
@@ -62,7 +87,7 @@ export function readConfig(
 ): ProvisionConfig | Config {
   const input: unknown = JSON.parse(readFileSync(file, "utf8"));
   const config = readBase(input);
-  // Provisioning only touches the Hub's own files, so it reads no secret.
+  // Provisioning needs none of the secrets that a Hub serves with.
   if (command === "provision") return config;
   return readSecrets(input as Record<string, unknown>, config);
 }
@@ -134,6 +159,9 @@ function splitFields(value: unknown) {
     serviceWorker,
     pushFrontTermDays,
     rollout,
+    sourceInstanceClaimKeys,
+    spendCaps,
+    oidc,
     ...input
   } = value as Record<string, unknown>;
   const sources =
@@ -141,23 +169,68 @@ function splitFields(value: unknown) {
   if (sources) breakerRegistry(sources);
   // Only a Hub that trusts a front needs the secret that proves it.
   const trustsFront = "authMode" in input && input.authMode !== "hub";
+  // The database is one file, or in PostgreSQL. The Hub then still keeps some
+  // files of its own.
+  const databaseFields =
+    "databaseUrlFile" in input
+      ? ["databaseUrlFile", "statePath"]
+      : ["databasePath"];
   // The log is one file, or a PostgreSQL database that two roles connect to.
   const recoveryFields =
     "recoveryLogPath" in input
-      ? ["recoveryLogPath"]
+      ? [
+          "recoveryLogPath",
+          ...("recoveryCopyPath" in input ? ["recoveryCopyPath"] : []),
+        ]
       : ["recoveryUrlFile", "recoveryOperatorUrlFile"];
   return {
     sources,
     connectors: readConnectors(connectors, readRepositories(sources)),
     input,
+    databaseFields,
     recoveryFields,
     dashboardApprovalHosts: dashboardHosts(dashboardApprovalHosts),
     agentQuestions: agentQuestionsOption(agentQuestions),
     serviceWorker: serviceWorkerOption(serviceWorker),
     pushFrontTermDays: pushTerm(pushFrontTermDays, trustsFront),
     rollout: readRollout(rollout),
+    sourceInstanceClaimKeys: sourceInstanceClaimKeysOption(
+      sourceInstanceClaimKeys,
+      sources ? configuredSubjects(sources) : [],
+    ),
+    spendCaps: readSpendCaps(spendCaps),
+    oidc: readOidc(oidc, input),
     trustsFront,
   };
+}
+
+function readRecoveryPaths(input: Record<string, unknown>) {
+  const recoveryLogPath =
+    input.recoveryLogPath === undefined
+      ? undefined
+      : path(input.recoveryLogPath);
+  const recoveryCopyPath =
+    input.recoveryCopyPath === undefined
+      ? undefined
+      : path(input.recoveryCopyPath);
+  if (recoveryLogPath !== undefined && recoveryCopyPath === recoveryLogPath)
+    throw new ConfigurationError(
+      "recoveryCopyPath must differ from recoveryLogPath",
+    );
+  return { recoveryLogPath, recoveryCopyPath };
+}
+
+/** Provisioning makes the database too, so it reads this connection as well. */
+function readDatabase({
+  databasePath,
+  databaseUrlFile,
+  statePath,
+}: Record<string, unknown>) {
+  if (databaseUrlFile === undefined)
+    return { databasePath: path(databasePath) };
+  const url = readSecretFile(path(databaseUrlFile)).trim();
+  parseRecoveryConnection(url);
+  return { databasePath: path(statePath), postgres: { url } };
 }
 
 function readBase(value: unknown) {
@@ -165,6 +238,7 @@ function readBase(value: unknown) {
     sources,
     connectors,
     input,
+    databaseFields,
     recoveryFields,
     trustsFront,
     dashboardApprovalHosts,
@@ -172,12 +246,15 @@ function readBase(value: unknown) {
     serviceWorker,
     pushFrontTermDays,
     rollout,
+    sourceInstanceClaimKeys,
+    spendCaps,
+    oidc,
   } = splitFields(value);
   exact(input, [
     ...(trustsFront ? ["frontSecretFile"] : []),
     "instanceId",
     "generation",
-    "databasePath",
+    ...databaseFields,
     "signingKeyFile",
     ...recoveryFields,
     "authMode",
@@ -218,25 +295,26 @@ function readBase(value: unknown) {
   );
   const expectedManifestDigest = digest(input.expectedManifestDigest);
   const signingKeyFile = path(input.signingKeyFile);
+  const { recoveryLogPath, recoveryCopyPath } = readRecoveryPaths(input);
   const config = {
     signingKeyFile,
     storage: {
-      databasePath: path(input.databasePath),
+      ...readDatabase(input),
       instance: {
         instanceId,
         generation,
         manifestDigest: expectedManifestDigest,
       },
       registrySources: registrySources(sources),
-      pickupLabels: [
-        sources?.github?.pickupLabel,
-        sources?.linear?.pickupLabel,
-      ].filter((label) => label !== undefined),
+      pickupLabels: typedSources(sources ?? {}).flatMap(
+        ({ pickupLabel = [] }) => pickupLabel,
+      ),
+      repositories: mergeRepositories(sources),
+      sourceInstanceClaimKeys,
+      spendCaps,
     },
-    recoveryLogPath:
-      input.recoveryLogPath === undefined
-        ? undefined
-        : path(input.recoveryLogPath),
+    recoveryLogPath,
+    recoveryCopyPath,
     expectedManifestDigest,
     expectedPackageDigest: digest(input.expectedPackageDigest),
     compatiblePackageDigests: digests(input.compatiblePackageDigests),
@@ -248,6 +326,7 @@ function readBase(value: unknown) {
     agentQuestions,
     pushFrontTermDays,
     rollout,
+    oidc,
     connectors,
     server: {
       instanceId,
@@ -299,9 +378,14 @@ function readSecrets(
   if (signingKey.asymmetricKeyType !== "ed25519")
     throw new ConfigurationError("Invalid signing key");
   const vapidKey = loadOptionalVapidKey(config.signingKeyFile);
-  const { recoveryLogPath } = config;
+  const { recoveryLogPath, recoveryCopyPath } = config;
   const recovery = recoveryLogPath
-    ? { logPath: recoveryLogPath }
+    ? {
+        logPath: recoveryLogPath,
+        ...(recoveryCopyPath === undefined
+          ? {}
+          : { copyPath: recoveryCopyPath }),
+      }
     : readConnections(input);
   const { authMode } = config.server;
   return {
@@ -312,6 +396,13 @@ function readSecrets(
     ...(authMode === "hub"
       ? {}
       : { frontSecret: readFrontSecret(path(input.frontSecretFile)) }),
+    ...(config.oidc
+      ? {
+          oidcClientSecret: clientSecret(
+            readSecretFile(config.oidc.clientSecretFile, 0o600),
+          ),
+        }
+      : {}),
     sourceSecrets:
       config.sources === undefined
         ? undefined
@@ -321,7 +412,7 @@ function readSecrets(
 
 /** Where the Hub finds its recovery log. */
 export type RecoverySource =
-  | { readonly logPath: string }
+  | { readonly logPath: string; readonly copyPath?: string }
   | { readonly url: string; readonly readOperatorUrl: () => string };
 
 export type ProvisionConfig = ReturnType<typeof readBase>;
@@ -329,6 +420,7 @@ export interface Config extends ProvisionConfig {
   readonly signingKey: KeyObject;
   readonly vapidKey?: VapidKeyPair;
   readonly frontSecret?: string;
+  readonly oidcClientSecret?: string;
   readonly recovery: RecoverySource;
   readonly sourceSecrets: SourceSecrets | undefined;
 }

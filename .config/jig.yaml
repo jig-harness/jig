@@ -23,7 +23,7 @@ gc:
 dispatch:
   # The factory identity: issues assigned to this login are pickups, and handing an issue to the factory assigns it here.
   identity: liqweed
-  allowed_providers: [anthropic, openai, melious, opencode-go, openscale]
+  allowed_providers: [anthropic, openai, melious, opencode-go, openscale, google]
   # `openscale` is the machine file's profile name (one protocol per name) and is
   # permitted only for accounts with zero data retention enabled in OpenScale's
   # dashboard; list each further profile name the host registers.

@@ -1,4 +1,4 @@
-import { rowChangesSince } from "./viewer-state.ts";
+import { type CommittedView, rowChangesSince } from "./viewer-state.ts";
 import type {
   FeedReceiptGetReply,
   FeedThreadGetReply,
@@ -17,14 +17,16 @@ import {
 import { epicOfRow } from "./epic-progress.ts";
 import { MergeActions } from "./merge-actions.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import { onDemandReadDue } from "./viewer-rules.ts";
 import {
   currentApproval,
   type MergeStatus,
   mergeStatus,
+  unansweredMerge,
 } from "./merge-evidence.ts";
 import { mergeIdentity, mergeImpact, mergeProof } from "./merge-detail.ts";
 import { othersReady } from "./merge-order.ts";
-import { prose } from "./prose.ts";
+import { prose, revealProse } from "./prose.ts";
 import { PublicationReview } from "./publication-review.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 import { displayHost, hasFleetAccess, visibleHosts } from "./query.ts";
@@ -42,11 +44,23 @@ import {
 } from "./record-presentation.ts";
 import { repoName } from "./repo.ts";
 import { hostHref, relayHref, type Route } from "./routes.ts";
+import { endedAtAddress, endedHref } from "./ended-filter.ts";
+import { outsideWorkHref, workGroupAtAddress } from "./work-groups.ts";
 import type { WorkActions } from "./work-actions.ts";
 import { type TimeFact, tick, timeFacts } from "./work-time.ts";
+import { WorkDiffSection } from "./work-diff.ts";
 import { WorkRoundsSection } from "./work-rounds-section.ts";
 
-type Detail = WorkShowReply["payload"];
+import {
+  completeFeed,
+  feedAfter,
+  markWorkConfirmed,
+  type Positioned,
+  viewRow,
+  workReadReady,
+} from "./open-view.ts";
+
+type Detail = Positioned<WorkShowReply["payload"]>;
 type Extra = FeedReceiptGetReply["payload"] | FeedThreadGetReply["payload"];
 
 function extraSummary(item: Extra | undefined): string | undefined {
@@ -129,6 +143,23 @@ function elsewhere(
   return links;
 }
 
+/** What a follow-up wrote to the tracker, also when it then failed. */
+const trackerWrites = (
+  writes: NonNullable<ViewerRowUpdate["followupWrites"]>,
+) =>
+  h(
+    "div",
+    "followup-writes",
+    h("p", "muted reason", "The follow-up wrote to the tracker:"),
+    h(
+      "ul",
+      "",
+      ...writes.map(({ what, url }) =>
+        h("li", "", `${revealProse(what)} `, sourceLink(url, url)),
+      ),
+    ),
+  );
+
 function recordIntroduction(
   row: ViewerRowUpdate,
   route: Route,
@@ -158,6 +189,9 @@ function recordIntroduction(
     statusBadges(row, state.now, state.view?.listed !== undefined),
     progress(row),
     row.reason && reasonText(row.reason),
+    row.attemptDecline &&
+      h("p", "muted reason attempt-decline", revealProse(row.attemptDecline)),
+    row.followupWrites && trackerWrites(row.followupWrites),
     h(
       "p",
       "muted",
@@ -209,7 +243,13 @@ function sizeOf({ additions, deletions }: ViewerRowUpdate) {
         "p",
         "detail-lines",
         "Changed lines ",
-        h("code", "", `+${additions ?? "?"} −${deletions ?? "?"}`),
+        h(
+          "code",
+          "",
+          h("span", "good", `+${additions ?? "?"}`),
+          " ",
+          h("span", "bad", `−${deletions ?? "?"}`),
+        ),
       );
 }
 
@@ -227,12 +267,15 @@ const passing = new Set(["hub-busy", "rate-limited", "recovery-paused"]);
 /** How long to wait before a failed read may be asked again, or undefined
  * where the Hub's answer would stay the same or enough was asked. */
 export function passingMs(error: unknown, retries: number): number | undefined {
+  if (retries >= RETRIES_MAX) return undefined;
+  if (error instanceof ViewerError && error.code === "superseded")
+    return Math.min(STEADY_MS * 2 ** retries, RETRY_MS);
   const isPassing =
     error instanceof ViewerError
       ? passing.has(error.code)
       : error instanceof TypeError ||
         (error instanceof DOMException && error.name === "TimeoutError");
-  if (!isPassing || retries >= RETRIES_MAX) return undefined;
+  if (!isPassing) return undefined;
   return Math.max(
     Math.min(RETRY_MS * 2 ** retries, RETRY_MAX_MS),
     hubWaitMs(error),
@@ -248,6 +291,7 @@ function sameVersion(row: ViewerRowUpdate, other: ViewerRowUpdate): boolean {
     row.repoId === other.repoId &&
     row.evidenceRevision === other.evidenceRevision &&
     row.state === other.state &&
+    row.attempt === other.attempt &&
     row.updatedAtMs === other.updatedAtMs &&
     row.closedAtMs === other.closedAtMs
   );
@@ -266,13 +310,34 @@ function detailsChanged(
   );
 }
 
+/** What a feed answer says of the open item. A replacement snapshot cannot say
+ * why it leaves the item out, so that needs another read too. */
+function feedMove(
+  id: string,
+  before: CommittedView | undefined,
+  feed: CommittedView,
+  show: Detail | undefined,
+) {
+  const row = feed.rows.get(id);
+  const previous = before?.rows.get(id);
+  const change = rowChangesSince(before, feed);
+  const withdrew = change?.removed.has(id) === true || (!!previous && !row);
+  const unexplained =
+    !change && !row && show?.readPosition?.serial !== feed.readPosition?.serial;
+  const reread = withdrew || previous !== row || unexplained;
+  return { row, previous, withdrew, reread };
+}
+
 export class WorkDetail {
   readonly root = h("aside", "work-detail");
   readonly #body = h("div", "detail-body");
+  /** What stands below the review rounds: approval history and the rest. */
+  readonly #later = h("div", "detail-body detail-later");
   readonly #viewer: LiveViewer;
   readonly #actions: WorkActions;
   readonly #merge: MergeActions;
   readonly #rounds: WorkRoundsSection;
+  readonly #diff: WorkDiffSection;
   readonly #publication: PublicationReview;
   #show: Detail | undefined;
   #extra: { key: string; item?: Extra; message?: string } | undefined;
@@ -289,8 +354,11 @@ export class WorkDetail {
   #pick = "";
   #id: string | undefined;
   #leftFeed = false;
+  #withdrawn = false;
+  #confirmed = false;
   /** When the last details were asked for. */
   #asked = Number.NEGATIVE_INFINITY;
+  #askedAt = 0;
   #key = "";
 
   constructor(viewer: LiveViewer, actions: WorkActions) {
@@ -298,12 +366,15 @@ export class WorkDetail {
     this.#actions = actions;
     this.#merge = new MergeActions(viewer);
     this.#rounds = new WorkRoundsSection(viewer);
+    this.#diff = new WorkDiffSection(viewer);
     this.#publication = new PublicationReview(viewer);
     this.#body.tabIndex = -1;
     this.root.append(
       this.#body,
-      this.#rounds.root,
+      this.#diff.root,
       this.#publication.root,
+      this.#rounds.root,
+      this.#later,
       actions.root,
       this.#merge.dialog,
     );
@@ -322,43 +393,44 @@ export class WorkDetail {
   ): void {
     const id = route.workId ?? defaultId;
     const changed = this.#forget(state, id, route.section === "merge");
-    const connected = state.phase === "live" && this.#state.phase !== "live";
+    const connected = workReadReady(state) && !workReadReady(this.#state);
     this.#state = state;
     this.#route = route;
     this.#pick = pick;
     this.#id = id;
-    this.#updateReads(id, changed, connected);
+    this.#updateReads(id, changed, connected || this.#outsideReadDue(id));
     this.#render();
     const committed = id ? state.view?.rows.get(id) : undefined;
-    this.#actions.update(
+    this.#publication.update(
       state,
-      route.section !== "merge" ? committed : undefined,
+      route,
+      this.#openConfirmed(id) ? id : committed?.workId,
     );
-    this.#publication.update(state, route, committed?.workId);
+  }
+
+  #outsideReadDue(id: string | undefined): boolean {
+    return (
+      id !== undefined &&
+      !this.#showSignal &&
+      !this.#state.view?.rows.has(id) &&
+      onDemandReadDue(this.#state, this.#askedAt)
+    );
   }
 
   /** Drops what a change makes stale, and says whether anything changed. */
   #forget(state: LiveState, id: string | undefined, follow: boolean): boolean {
     const moved =
       id !== this.#id || state.scopeEpoch !== this.#state.scopeEpoch;
-    const changed = moved || state.dataVersion !== this.#state.dataVersion;
-    const row = id ? state.view?.rows.get(id) : undefined;
-    const previous = id ? this.#state.view?.rows.get(id) : undefined;
-    const withdrawn = rowChangesSince(
-      this.#state.view,
-      state.view,
-    )?.removed.has(id ?? "");
-    // Keep an item opened by a direct link readable. Once its feed row
-    // disappears, wait for that row to return before asking again.
-    // Merge follows its pull request after a merge takes it out of the feed.
-    this.#leftFeed =
-      !follow &&
-      !moved &&
-      !row &&
-      (this.#leftFeed || previous !== undefined || withdrawn === true);
-    const shown = this.#show?.row;
-    if (moved || this.#leftFeed || detailsChanged(row, previous, shown))
-      this.#show = undefined;
+    const legacyChanged =
+      !state.parallelWork && state.dataVersion !== this.#state.dataVersion;
+    if (moved || legacyChanged) this.#cancelReads();
+    if (moved) {
+      this.#withdrawn = false;
+      this.#leftFeed = false;
+      this.#dropDetails();
+    }
+    const changed =
+      moved || this.#reconcileFeed(state, id, follow) || legacyChanged;
     if (changed) {
       this.#extra = undefined;
       this.#message = undefined;
@@ -366,24 +438,66 @@ export class WorkDetail {
     return changed;
   }
 
+  #dropDetails(): void {
+    this.#show = undefined;
+    this.#confirmed = false;
+  }
+
+  #reconcileFeed(
+    state: LiveState,
+    id: string | undefined,
+    follow: boolean,
+  ): boolean {
+    const feed = completeFeed(state);
+    const before = completeFeed(this.#state);
+    if (
+      !id ||
+      !feed ||
+      feed === before ||
+      !feedAfter(this.#show?.readPosition, feed)
+    )
+      return false;
+    const { row, previous, withdrew, reread } = feedMove(
+      id,
+      before,
+      feed,
+      this.#show,
+    );
+    this.#withdrawn = withdrew || (this.#withdrawn && !row);
+    // A finished item leaves the active roster and can still be read.
+    this.#leftFeed = this.#withdrawn && !follow && !feed.activeWork;
+    if (withdrew || detailsChanged(row, previous, this.#show?.row))
+      this.#dropDetails();
+    return reread;
+  }
+
   #updateReads(id: string | undefined, changed: boolean, connected: boolean) {
-    if (changed) this.#cancelReads();
-    if (this.#state.phase === "live") {
-      if (id && !this.#leftFeed && (changed || connected)) {
+    if (workReadReady(this.#state)) {
+      if (
+        id &&
+        !this.#leftFeed &&
+        !this.#showSignal &&
+        (changed || connected)
+      ) {
         this.#retries = 0;
         this.#request(id);
       }
       return;
     }
+    this.#confirmed = false;
     this.#cancelReads();
     if (this.#extra && !this.#extra.item) this.#extra = undefined;
   }
 
   dispose(): void {
+    this.#clearOpenConfirmation();
     this.#cancelReads();
+    this.#id = undefined;
+    this.#dropDetails();
     this.#actions.dispose();
     this.#merge.dispose();
     this.#rounds.dispose();
+    this.#diff.dispose();
     this.#publication.dispose();
   }
 
@@ -396,9 +510,12 @@ export class WorkDetail {
   }
 
   #request(id: string): void {
+    clearTimeout(this.#again);
+    this.#askedAt = this.#state.now;
     const controller = new AbortController();
     this.#showSignal = controller;
     const asked = performance.now();
+    const askedAgainst = completeFeed(this.#state);
     // The Hub's own wait holds for every read, also one a feed change starts.
     const waitMs = Math.max(
       asked - this.#asked < STEADY_MS ? STEADY_MS : 0,
@@ -414,18 +531,42 @@ export class WorkDetail {
         if (controller.signal.aborted) return;
         this.#showSignal = undefined;
         this.#message = undefined;
-        this.#retries = 0;
-        const row = this.#state.view?.rows.get(id);
-        if (!row || sameVersion(row, show.row)) this.#show = show;
+        const feed = completeFeed(this.#state);
+        const row = feed?.rows.get(id);
+        const withdrawn =
+          this.#withdrawn ||
+          (askedAgainst?.rows.has(id) === true && !row && feed !== undefined);
+        const shown = viewRow(
+          show.row,
+          row,
+          show.readPosition,
+          feed,
+          withdrawn,
+        );
+        if (shown === show.row || (shown && sameVersion(shown, show.row))) {
+          this.#show = show;
+          this.#confirmed = true;
+          this.#withdrawn = false;
+          this.#retries = 0;
+        } else if (shown || feed?.activeWork)
+          this.#askLater(id, new ViewerError("superseded"));
         this.#render();
+        if (this.#openConfirmed(id))
+          this.#publication.update(this.#state, this.#route, id);
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         this.#showSignal = undefined;
-        if (error instanceof ViewerError && error.code === "not-found")
+        if (error instanceof ViewerError && error.code === "not-found") {
           this.#show = undefined;
+          this.#confirmed = false;
+          this.#withdrawn = true;
+        }
         this.#message = diagnostic(error, "Work details unavailable.");
-        this.#askLater(id, error);
+        // The feed lists it still, or again: one of the two answers is older.
+        const listed =
+          this.#withdrawn && completeFeed(this.#state)?.rows.has(id);
+        this.#askLater(id, listed ? new ViewerError("superseded") : error);
         this.#render();
       });
   }
@@ -531,14 +672,22 @@ export class WorkDetail {
   #heading(): HTMLElement {
     const { section, workId, epicId } = this.#route;
     // These have an item open beside their list, and nothing to close.
-    const back =
-      section === "work" || section === "merge"
-        ? link(
-            section === "work" ? "← All work" : "← All pull requests",
-            relayHref(section),
-            "detail-back",
-          )
-        : link("Close", relayHref(section, undefined, epicId), "button subtle");
+    const ended = section === "work" ? endedAtAddress() : undefined;
+    const back = ended
+      ? link("← These items", endedHref(ended), "detail-back")
+      : section === "work" && workGroupAtAddress() === "outside"
+        ? link("← In progress outside Jig", outsideWorkHref(), "detail-back")
+        : section === "work" || section === "merge"
+          ? link(
+              section === "work" ? "← All work" : "← All pull requests",
+              relayHref(section),
+              "detail-back",
+            )
+          : link(
+              "Close",
+              relayHref(section, undefined, epicId),
+              "button subtle",
+            );
     back.dataset.focus = "close-detail";
     return h("div", "detail-top", workId && back);
   }
@@ -611,6 +760,7 @@ export class WorkDetail {
     const heading = this.#heading();
     if (this.#route.section === "merge") {
       this.#renderPull(row, status, committed);
+      this.#later.replaceChildren();
       return;
     }
     const detail = this.#show;
@@ -622,11 +772,13 @@ export class WorkDetail {
       ...timeFacts(row, this.#state.now).map((fact) => this.#fold(fact)),
       linkedRecords(row, this.#state.view?.repoIcons),
     ];
+    const later: HTMLElement[] = [];
     if (detail?.approvalHistory)
-      content.push(approvalTimeline(row, detail.approvalHistory));
-    if (detail) content.push(this.#more(row.workId, detail));
-    if (this.#message) content.push(notice(this.#message));
+      later.push(approvalTimeline(row, detail.approvalHistory));
+    if (detail) later.push(this.#more(row.workId, detail));
+    if (this.#message) later.push(notice(this.#message));
     replaceWithFocus(this.#body, ...content);
+    replaceWithFocus(this.#later, ...later);
   }
 
   /** What merging this would touch, which changes as others' evidence ages. */
@@ -647,27 +799,89 @@ export class WorkDetail {
             repoId: row.repoId,
             prNumber: row.prNumber,
             url: row.url ?? null,
+            unanswered: unansweredMerge(row),
           }
         : undefined,
     );
+    this.#diff.update(state, this.#route.section === "work" ? row : undefined);
     this.#rounds.update(
       state,
       row?.prNumber !== undefined ? row.workId : undefined,
+      row?.reviewRounds,
     );
+  }
+
+  #paintActions(visible: ViewerRowUpdate | undefined): void {
+    const { view, current } = this.#state;
+    const fromFeed = this.#id ? view?.rows.get(this.#id) : undefined;
+    const onDemand = current && view?.activeWork ? this.#show?.row : undefined;
+    const shown =
+      this.#route.section !== "merge" &&
+      (fromFeed || onDemand || this.#openConfirmed(this.#id))
+        ? visible
+        : undefined;
+    this.#actions.update(this.#state, shown);
+  }
+
+  #openConfirmed(id: string | undefined): boolean {
+    return (
+      this.#state.parallelWork === true && this.#viewer.openWork.confirmed(id)
+    );
+  }
+
+  #clearOpenConfirmation(): void {
+    if (this.#state.parallelWork)
+      this.#viewer.openWork.set(undefined, this.#state.scopeEpoch);
+  }
+
+  #displayedRow(
+    fromFeed: ViewerRowUpdate | undefined,
+  ): ViewerRowUpdate | undefined {
+    const local = this.#show;
+    return local
+      ? viewRow(
+          local.row,
+          fromFeed,
+          local.readPosition,
+          completeFeed(this.#state),
+          this.#withdrawn,
+        )
+      : this.#withdrawn
+        ? undefined
+        : fromFeed;
+  }
+
+  #markConfirmed(row: ViewerRowUpdate | undefined): void {
+    const position =
+      this.#confirmed && this.#show?.row === row
+        ? this.#show?.readPosition
+        : undefined;
+    if (this.#state.parallelWork)
+      this.#viewer.openWork.set(
+        position ? row : undefined,
+        this.#state.scopeEpoch,
+      );
+    markWorkConfirmed(this.root, position, this.#state);
   }
 
   #render(): void {
     const id = this.#id;
     this.root.hidden = !id;
     if (!id) {
+      this.#clearOpenConfirmation();
+      this.#paintActions(undefined);
+      markWorkConfirmed(this.root, undefined, this.#state);
       this.#syncPanels(this.#state, undefined);
       this.#body.replaceChildren();
+      this.#later.replaceChildren();
       this.#key = "";
       return;
     }
     const state = this.#state;
     const fromFeed = state.view?.rows.get(id);
-    const row = fromFeed ?? (state.view ? this.#show?.row : undefined);
+    const row = this.#displayedRow(fromFeed);
+    this.#markConfirmed(row);
+    this.#paintActions(row);
     const status = row ? mergeStatus(row, state.now) : undefined;
     this.#syncPanels(state, row);
     const approval = row && currentApproval(row);
@@ -690,6 +904,7 @@ export class WorkDetail {
     ]);
     if (key === this.#key) {
       tick(this.#body, state.now);
+      tick(this.#later, state.now);
       return;
     }
     this.#key = key;
@@ -701,6 +916,7 @@ export class WorkDetail {
           ? "Loading work details…"
           : "Work details unavailable.");
       replaceWithFocus(this.#body, this.#heading(), notice(message));
+      this.#later.replaceChildren();
     }
   }
 }

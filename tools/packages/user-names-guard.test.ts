@@ -87,6 +87,12 @@ const ALLOW_LIST: readonly AllowRule[] = [
   },
   {
     pattern:
+      /^released:(?:runner-budget-exhausted|runner-tool-unavailable|host-shutdown)$/,
+    reason:
+      "Stored release codes of an attempt (lease.release reasons), matched but never shown.",
+  },
+  {
+    pattern:
       /^(?:One (?:label|owner\/repo|name) per line|Use one line without control characters\.|Command line|Let the jig command line or a private tool read Jig as you\.|Changed lines ?|Lines changed | lines before |line|lines|Compare issue priority first, then total additions and deletions\. Unknown values sort last in each comparison\. Jig does not report waiting pickups, high-risk lines or the time a pull request has been ready yet, so they do not count\.)$/,
     reason:
       "Ordinary English line of text, diff lines, or command line (not factory line).",
@@ -97,7 +103,7 @@ const ALLOW_LIST: readonly AllowRule[] = [
   },
   {
     pattern:
-      /^(?:Jig does not say which holds or stops are in force, so none can be released from here\. Ask whoever runs the hub to update it first\.|Not covered yet\. Jig has sent no agent’s question to this page\. Whoever runs the hub has to turn on agent questions first\.|Wait for its machine to reconnect and verify it, or ask whoever runs the hub to revoke the machine and resolve it with resolve-effect\.|Check the destination on GitHub or your tracker before resolving it on the hub with resolve-effect\.|GitHub gave no expiring token\. Ask whoever runs the hub to turn on expiring user tokens for the GitHub App\.|Jig could not confirm the Linear pickup label\. Check the configured label and the Linear key permissions on the hub\.|Jig takes no answers for now: one of its machines is not verified to keep agents away from this dashboard\. The question still waits\. Whoever runs the hub can add that machine to dashboardApprovalHosts\.|None since the hub started|The hub|Replace the hub with the package of |Move the next machine or the hub, up to )$/,
+      /^(?:Jig does not say which holds or stops are in force, so none can be released from here\. Ask whoever runs the hub to update it first\.|Not covered yet\. Jig has sent no agent’s question to this page\. Whoever runs the hub has to turn on agent questions first\.|Wait for its machine to reconnect and verify it, or ask whoever runs the hub to revoke the machine and resolve it with resolve-effect\.|Check the destination on GitHub or your tracker before resolving it on the hub with resolve-effect\.|GitHub gave no expiring token\. Ask whoever runs the hub to turn on expiring user tokens for the GitHub App\.|Jig could not confirm the Linear pickup label\. Check the configured label and the Linear key permissions on the hub\.|Jig takes no answers for now: one of its machines is not verified to keep agents away from this dashboard\. The question still waits\. Whoever runs the hub can add that machine to dashboardApprovalHosts\.|(?:A stop or hold is active on this issue|A hold or stop blocks this retry)\. In Work, use Release a hold or stop, or release a related or wider control at its source \(or ask whoever runs the hub\)\. If a label holds the issue, remove it in the tracker, or ask the repository administrator to fix an invalid hold-label policy\. Only a person can release a stop\. Then choose (?:Dispatch again|Evaluate again or retry from Inbox)\.|None since the hub started|The hub|Replace the hub with the package of |Move the next machine or the hub, up to )$/,
     reason: "Operator-facing text using lower-case 'the hub' (ADR-0037).",
   },
   {

@@ -11,6 +11,7 @@ import {
 import { returnSchema } from "./program/schema-return.ts";
 import { signRelease } from "./program/rollout-cli.ts";
 import { renewTokens } from "./program/token-renewal.ts";
+import { runTransfer } from "./program/transfer.ts";
 // Import the installed bundle to start the Hub with a verified configuration,
 // export its composable viewer feed, and replay its protocol bindings for
 // package checks.
@@ -40,7 +41,10 @@ export type {
   ViewerTokenDirectory,
   ViewerTokenTransaction,
 } from "./core/viewer/ports.ts";
-export { createWorkRequests } from "./core/viewer/work-requests.ts";
+export {
+  createWorkRequests,
+  type WorkRequestAttribution,
+} from "./core/viewer/work-requests.ts";
 export {
   createPrivateViewerFeed,
   type PrivateViewerFeedOptions,
@@ -79,8 +83,10 @@ export {
   type SlackWebhookTransport,
 } from "./core/chat/notify-types.ts";
 export {
+  CHAT_LINK_RETENTION,
   chatLinkEntity,
   validateChatLinkKey,
+  validateChatLinkPrincipal,
   validateUpsertChatLink,
   type ChatIdentityLink,
   type ChatLinkErrorCode,
@@ -95,26 +101,33 @@ export {
   type SlackActionBridge,
   type SlackActionBridgeOptions,
 } from "./core/chat/bridge.ts";
-export type {
-  AdmitInteractionResult,
-  AdmittedInteraction,
-  BridgeActionOutcome,
-  BridgeDecisionPort,
-  BridgeFailureCode,
-  BridgeFailureEvidence,
-  ChatActionAttribution,
-  ChatActionReceipt,
-  ChatActorDirectory,
-  ChatInteractionJournal,
-  DecisionAnswerReceipt,
-  SlackActionPayload,
-  SlackActor,
-  SlackBridgeConfig,
-  SlackDecisionAction,
-  SlackInteractionEnvelope,
-  SlackInteractionResponder,
-  SlackUserMembershipVerifier,
-  SlackWorkAction,
+export {
+  BRIDGE_FAILURE_CODES,
+  CHAT_INTERACTION_RETENTION,
+  type AdmitInteractionResult,
+  type AdmittedInteraction,
+  type BridgeActionOutcome,
+  type BridgeDecisionPort,
+  type BridgeFailureCode,
+  type BridgeFailureEvidence,
+  type ChatActionAttribution,
+  type ChatActionReceipt,
+  type ChatActorDirectory,
+  type ChatInteractionJournal,
+  type DecisionAnswerReceipt,
+  type InteractionAckState,
+  type InteractionSubject,
+  type PendingInteractionCursor,
+  type PersistedInteractionInput,
+  type RecoveredInteractionResult,
+  type SlackActionPayload,
+  type SlackActor,
+  type SlackBridgeConfig,
+  type SlackDecisionAction,
+  type SlackInteractionEnvelope,
+  type SlackInteractionResponder,
+  type SlackUserMembershipVerifier,
+  type SlackWorkAction,
 } from "./core/chat/bridge-types.ts";
 export { createMemoryDeliveryStore } from "./adapters/chat/memory-delivery-store.ts";
 export {
@@ -139,9 +152,12 @@ export {
   parseSlashCommandAction,
   parseSocketModeEnvelope,
   startSlackSocketModeClient,
+  type SlackSocketModeClosed,
   type SlackSocketModeErrorCode,
   type SlackSocketModeHandle,
   type SlackSocketModeOptions,
+  type SlackSocketModeStatus,
+  type SlackSocketModeTerminalReason,
 } from "./adapters/chat/slack-socket-mode.ts";
 
 // Every binding the hub answers on its listeners. Given the path of a file of
@@ -161,6 +177,7 @@ if (import.meta.main) {
   else if (steps === "provision") await run("provision", process.argv.slice(3));
   else if (isRecoveryCommand(steps))
     await runRecoveryCommand(steps, process.argv.slice(3));
+  else if (steps === "transfer") await runTransfer(process.argv.slice(3));
   else if (steps === "sign-release") signRelease(process.argv.slice(3));
   else if (steps === "renew-tokens") await renewTokens(process.argv.slice(3));
   else if (steps === "push-init") runPushInit(process.argv.slice(3));

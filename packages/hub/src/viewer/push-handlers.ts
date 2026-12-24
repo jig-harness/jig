@@ -2,6 +2,7 @@
 // `push.unsubscribe`) mounted on `feed` and `auth`. All three require an active
 // human browser viewer, exact Origin, and X-Jig-Csrf. When the Hub has no VAPID
 // key, `push.config` reports `enabled: false` and `push.subscribe` refuses.
+import { repositoriesWith } from "../core/viewer/access.ts";
 import {
   MAX_PUSH_DEVICES_PER_VIEWER,
   type PushConfigRequest,
@@ -123,7 +124,7 @@ export function pushHandlers({
           "Web Push notifications are not enabled on this Hub",
         );
       }
-      if (access.repositories.length === 0) {
+      if (repositoriesWith(access, "work.read").length === 0) {
         throw new RequestRefusal("outside-scope");
       }
       const { endpoint, keys, eventKinds } = message.payload;
@@ -154,6 +155,20 @@ export function pushHandlers({
       // Re-verify cancellation, recovery authority, and grant after async DNS lookup.
       await checkAuthority(hub, request.signal);
       viewerValue(viewers.verifyAccess(access));
+      // Before the first durable boundary, a newly ready pull could still
+      // become backlog when capture starts or retries. Admit subscriptions
+      // once the seed is sealed or the delivery cursor is initialized.
+      if (
+        push.store.lastSerial() === undefined &&
+        push.store.seed.boundary() === undefined
+      ) {
+        throw new RequestRefusal(
+          "hub-busy",
+          1_000,
+          undefined,
+          "The Hub is still preparing Web Push notifications",
+        );
+      }
       const nowMs = now();
       const stored = push.store.upsertSubscription({
         viewer: access.principalId,

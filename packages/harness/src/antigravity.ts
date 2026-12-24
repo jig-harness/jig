@@ -27,6 +27,7 @@ import {
   type Outcome,
   type Refusal,
   refuse,
+  unavailableTool,
 } from "./refusal.ts";
 import { type Fields, fields, type Parsed, parseJson, whole } from "./shape.ts";
 import { type Checkpoint, now } from "./time.ts";
@@ -510,38 +511,53 @@ function probeDetail(run: ProbeOutcome): string {
   return parts.join("; ") || "unknown failure";
 }
 
-function classifyVersionProbe(run: ProbeOutcome): Refusal | Ending | undefined {
+function probeStartProblem(
+  run: ProbeOutcome,
+  command: "--version" | "login --status",
+  deadlineAtMs: number,
+): Refusal | Ending | undefined {
   if (run.ending !== undefined) return run.ending;
-  if (run.timedOut)
-    return refuse(
+  if (run.timedOut) {
+    const refusal = refuse(
       "deadline-passed",
-      `antigravity --version probe timed out (${probeDetail(run)})`,
+      `antigravity ${command} probe timed out (${probeDetail(run)})`,
     );
+    return command === "--version" && now() < deadlineAtMs
+      ? unavailableTool(refusal)
+      : refusal;
+  }
   if (run.error !== undefined || run.signal !== null)
-    return refuse(
-      "dependency-unavailable",
-      `antigravity version probe failed to run (${probeDetail(run)})`,
+    return unavailableTool(
+      refuse(
+        "dependency-unavailable",
+        `antigravity ${command} probe failed to run (${probeDetail(run)})`,
+      ),
     );
-  if (run.status !== 0)
-    return incompatible(
-      `antigravity version probe failed (${probeDetail(run)})`,
-    );
-  const verProblem = antigravityVersionProblem(run.stdout);
-  return verProblem === undefined ? undefined : incompatible(verProblem);
+  return undefined;
 }
 
-function classifyLoginProbe(run: ProbeOutcome): Refusal | Ending | undefined {
-  if (run.ending !== undefined) return run.ending;
-  if (run.timedOut)
-    return refuse(
-      "deadline-passed",
-      `antigravity login --status probe timed out (${probeDetail(run)})`,
+function classifyVersionProbe(
+  run: ProbeOutcome,
+  deadlineAtMs: number,
+): Refusal | Ending | undefined {
+  const start = probeStartProblem(run, "--version", deadlineAtMs);
+  if (start !== undefined) return start;
+  if (run.status !== 0)
+    return unavailableTool(
+      incompatible(`antigravity version probe failed (${probeDetail(run)})`),
     );
-  if (run.error !== undefined || run.signal !== null)
-    return refuse(
-      "dependency-unavailable",
-      `antigravity login probe failed to run (${probeDetail(run)})`,
-    );
+  const verProblem = antigravityVersionProblem(run.stdout);
+  return verProblem === undefined
+    ? undefined
+    : unavailableTool(incompatible(verProblem));
+}
+
+function classifyLoginProbe(
+  run: ProbeOutcome,
+  deadlineAtMs: number,
+): Refusal | Ending | undefined {
+  const start = probeStartProblem(run, "login --status", deadlineAtMs);
+  if (start !== undefined) return start;
   if (run.status !== 0)
     return refuse(
       "credential-revoked",
@@ -566,7 +582,7 @@ export async function probeAntigravityCli(args: {
     args.checkpoint,
     args.inbox,
   );
-  const verFailure = classifyVersionProbe(versionRun);
+  const verFailure = classifyVersionProbe(versionRun, args.deadlineAtMs);
   if (verFailure !== undefined) return verFailure;
   const loginRun = await runProbeAsync(
     args.program,
@@ -576,7 +592,7 @@ export async function probeAntigravityCli(args: {
     args.checkpoint,
     args.inbox,
   );
-  return classifyLoginProbe(loginRun);
+  return classifyLoginProbe(loginRun, args.deadlineAtMs);
 }
 
 /**
@@ -665,6 +681,25 @@ export function createAntigravitySettingsFile(
   }
 }
 
+/** Check the expected sign-in file's metadata without opening it. */
+export function antigravitySignInProblem(file: string): Refusal | undefined {
+  const expected = `${ANTIGRAVITY_PROFILE_ENV}/${ANTIGRAVITY_SIGN_IN}`;
+  try {
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0)
+      return refuse(
+        "credential-revoked",
+        `the sign-in at ${expected} must be a private file of its own`,
+      );
+  } catch (error) {
+    return refuse(
+      "credential-revoked",
+      `could not read the sign-in file at ${expected} (${errorName(error)}); run \`agy login\` with the profile directory as the home`,
+    );
+  }
+  return undefined;
+}
+
 /**
  * Makes `home`, which must not exist yet, the home of one isolated run: the
  * runner's sign-in file moved in whole, so that the native client finds and
@@ -678,19 +713,8 @@ export function antigravityHome(
   profileDir: string,
 ): Outcome<string> {
   const from = join(profileDir, ANTIGRAVITY_SIGN_IN);
-  try {
-    const stat = lstatSync(from);
-    if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0)
-      return refuse(
-        "credential-revoked",
-        `the sign-in in ${ANTIGRAVITY_PROFILE_ENV} must be a private file of its own`,
-      );
-  } catch (error) {
-    return refuse(
-      "credential-revoked",
-      `${ANTIGRAVITY_PROFILE_ENV} holds no sign-in (${errorName(error)}); sign in with \`agy login\` with that directory as the home`,
-    );
-  }
+  const problem = antigravitySignInProblem(from);
+  if (problem !== undefined) return problem;
   try {
     const into = join(home, ANTIGRAVITY_SIGN_IN);
     mkdirSync(dirname(into), { recursive: true, mode: 0o700 });

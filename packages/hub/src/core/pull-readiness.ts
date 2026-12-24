@@ -2,6 +2,7 @@
 // read with it. Authority to send a merge is a separate decision.
 import type { ForgeObservation } from "@jig/protocol/contract";
 import type { EarlierLine } from "@jig/protocol/earlier-line";
+import type { ChangeAreaFacts } from "./change-areas.ts";
 
 type Pull = Omit<ForgeObservation, "sourceRevision">;
 type Review = NonNullable<Pull["approvalEvidence"]>["events"][number];
@@ -24,6 +25,22 @@ export const MERGE_REASONS = [
 ] as const;
 export type MergeReason = (typeof MERGE_REASONS)[number];
 
+/** What a read could not see. Each leaves the merge waiting for `evidence`. */
+export const UNREAD_FACTS = [
+  "comparison",
+  "pull",
+  "checks",
+  "policy",
+  "threads",
+  "reviews",
+  "mergeability",
+  "branch-rules",
+] as const;
+export type UnreadFact = (typeof UNREAD_FACTS)[number];
+
+/** How many failed checks a judgment names. */
+export const FAILED_CHECK_NAMES = 20;
+
 export interface MergeFileEvidence {
   /** Complete for this comparison, including the old side of renames. */
   readonly paths: readonly string[];
@@ -41,6 +58,8 @@ export interface MergePolicy {
   readonly requiredChecks: readonly string[];
   readonly reviewerApp: string | null;
   readonly reviewerPattern: string | null;
+  readonly reviewerSilentPulls?: number;
+  readonly reviewerReviewsDrafts?: boolean;
   readonly reviewWitness: {
     readonly mode: "sticky" | "review_object";
     readonly logins: readonly string[];
@@ -62,6 +81,7 @@ export interface PullCheck {
   readonly required: boolean;
   readonly status: "pending" | "passed" | "failed";
   readonly startedAtMs: number | null;
+  readonly completedAtMs?: number;
   readonly reviewSkipped: boolean;
 }
 
@@ -104,6 +124,8 @@ export interface PullReadinessFacts {
       readonly additions: number;
       readonly deletions: number;
     }[];
+    /** The change areas of these files, as the base commit declares them. */
+    readonly areas?: ChangeAreaFacts;
   } | null;
   /** Null when the read could not see all of them. */
   readonly points: readonly ReviewPoint[] | null;
@@ -120,6 +142,11 @@ export interface PullReadinessFacts {
   readonly mergeState: string | null;
   readonly threadsComplete: boolean;
   readonly reviewedHead: boolean;
+  /** Most recent review witness seen, including a report on a previous head. */
+  readonly reviewerReportedAtMs?: number;
+  readonly reviewerWitnessComplete?: boolean;
+  /** The managed base, as named by the repository's configured or default ref. */
+  readonly managedBase?: string;
   /** What the earlier dispatcher line recorded in the comments. Null when they
    * are too many to read, and absent for a pull request of the Hub's own. */
   readonly earlierLine?: PullFollowupRecords | null;
@@ -141,6 +168,10 @@ export interface PullJudgment {
   readonly files?: MergeFileEvidence;
   readonly reasons: readonly MergeReason[];
   readonly checks: "queued" | "failed" | "passed" | null;
+  /** The failed checks the merge waits for, the first ones by name. */
+  readonly failedChecks?: readonly string[];
+  /** What the read could not see, where it leaves the merge state unknown. */
+  readonly unread?: readonly UnreadFact[];
 }
 
 export function activeReviews(events: readonly Review[]) {
@@ -247,12 +278,64 @@ function checkResult(facts: PullReadinessFacts): PullJudgment["checks"] {
   return "passed";
 }
 
-function forgeReasons(pull: Pull, facts: PullReadinessFacts): MergeReason[] {
+/** The names of the failed checks a merge waits for, each once. */
+function failedCheckNames(facts: PullReadinessFacts): readonly string[] {
+  const head = headChecks(facts);
+  const failed = [...(head?.required ?? []), ...(head?.reviewers ?? [])]
+    .filter(({ status }) => status === "failed")
+    .map(({ name }) => name);
+  return [...new Set(failed)].slice(0, FAILED_CHECK_NAMES);
+}
+
+function forgeReasons(
+  pull: Pull,
+  facts: PullReadinessFacts,
+  unread: Set<UnreadFact>,
+): MergeReason[] {
   const reasons = reviewsAtHead(pull);
+  if (reasons.includes("evidence")) unread.add("reviews");
   if (facts.mergeable === "CONFLICTING") reasons.push("conflict");
-  else if (facts.mergeable !== "MERGEABLE") reasons.push("evidence");
+  else if (facts.mergeable !== "MERGEABLE") {
+    reasons.push("evidence");
+    unread.add("mergeability");
+  }
   if (facts.mergeState === "BEHIND") reasons.push("behind-base");
   return reasons;
+}
+
+/** What this read leaves out of the pull request and its base. */
+function addUnread(
+  pull: Pull,
+  facts: PullReadinessFacts,
+  complete: boolean,
+  unread: Set<UnreadFact>,
+) {
+  const missing: [UnreadFact, boolean][] = [
+    ["comparison", !complete],
+    [
+      "pull",
+      pull.state !== "open" || pull.isDraft === undefined || !pull.pullLabels,
+    ],
+    ["checks", !facts.checks],
+    ["policy", !facts.policy],
+    [
+      "threads",
+      !facts.threadsComplete || pull.unresolvedThreadCount === undefined,
+    ],
+  ];
+  for (const [fact, isMissing] of missing) if (isMissing) unread.add(fact);
+}
+
+function blockers(
+  failedChecks: readonly string[],
+  unread: ReadonlySet<UnreadFact>,
+): Pick<PullJudgment, "failedChecks" | "unread"> {
+  return {
+    ...(failedChecks.length ? { failedChecks } : {}),
+    ...(unread.size
+      ? { unread: UNREAD_FACTS.filter((fact) => unread.has(fact)) }
+      : {}),
+  };
 }
 
 /** Merge states under which the forge lets it merge now. `UNSTABLE` is a check
@@ -266,18 +349,11 @@ export function judgePull(
 ): PullJudgment {
   if (pull.state === "merged" || pull.state === "closed")
     return { reasons: [], checks: null };
-  const reasons = new Set(forgeReasons(pull, facts));
+  const unread = new Set<UnreadFact>();
+  const reasons = new Set(forgeReasons(pull, facts, unread));
   const checks = checkResult(facts);
-  if (
-    !complete ||
-    !facts.threadsComplete ||
-    pull.state !== "open" ||
-    pull.isDraft === undefined ||
-    pull.unresolvedThreadCount === undefined ||
-    !pull.pullLabels ||
-    !checks
-  )
-    reasons.add("evidence");
+  addUnread(pull, facts, complete, unread);
+  if (unread.size) reasons.add("evidence");
   if (pull.isDraft) reasons.add("draft");
   if (pull.unresolvedThreadCount) reasons.add("threads");
   if (checks === "queued") reasons.add("checks");
@@ -289,11 +365,14 @@ export function judgePull(
     reasons.add("hold");
   // The merge state also covers forge rules whose required check hasn't
   // appeared in the rollup yet and rules this read cannot enumerate.
-  if (!reasons.size && !MERGES_NOW.has(facts.mergeState))
+  if (!reasons.size && !MERGES_NOW.has(facts.mergeState)) {
     reasons.add("evidence");
+    unread.add("branch-rules");
+  }
   return {
     reasons: MERGE_REASONS.filter((reason) => reasons.has(reason)),
     checks,
+    ...blockers(checks === "failed" ? failedCheckNames(facts) : [], unread),
   };
 }
 

@@ -63,6 +63,14 @@ export interface DriveRoundContext {
   ciInfra: InfraRecovery;
   dryRun: boolean;
   agent: string[];
+  /**
+   * The pass command printed by re-arm and takeover messages: decided pass
+   * arguments without a synthesized default model, so re-arming preserves
+   * whether the caller pinned a model.
+   */
+  rearmAgent?: string[];
+  /** Explicit `--pass-model` value, carried before `--` in printed re-arms. */
+  passModel?: string | undefined;
   routingStage: Stage | undefined;
   passModelOverride: boolean;
   /**
@@ -81,10 +89,13 @@ export interface DriveRoundContext {
    * The mailbox directives, at a checkpoint. `beforePass` is the last await
    * before a pass (review or repair) is spawned: a clear mailbox is then
    * followed by the ledger's claim check, so no pass replies beside a
-   * successor however long the waits before it were.
+   * successor however long the waits before it were. `gate` picks which
+   * resumable directive the wait honors: `pause` by default, or `hold-push`
+   * after a pass's push was refused with `PUSH_HELD`.
    */
   mailboxCheckpoint: (opts?: {
     beforePass?: boolean;
+    gate?: "pause" | "hold-push";
   }) => Promise<number | "resumed" | "clear">;
   /** Remote takeover check on the round boundary's own cadence. */
   roundBoundaryTakeoverCheck: () => Promise<number | null>;

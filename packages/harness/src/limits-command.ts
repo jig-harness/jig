@@ -7,6 +7,7 @@ import { lookAtCodex } from "./codex-sign-in.ts";
 import { type Installed, toolSetDrift } from "./installed.ts";
 import { lookAtOpencode } from "./opencode.ts";
 import { errorName } from "./refusal.ts";
+import { now } from "./time.ts";
 
 const SCHEMA = "jig-runner-limits/v1";
 
@@ -15,6 +16,7 @@ export interface LimitsWindow {
   readonly group?: "gemini" | "claude-gpt";
   readonly usedPercent: number;
   readonly resetsAtMs: number;
+  readonly durationMs?: number;
 }
 
 export interface Limits {
@@ -22,6 +24,9 @@ export interface Limits {
   readonly resetsAtMs?: number | undefined;
   readonly reason: string;
   readonly windows?: readonly LimitsWindow[] | undefined;
+  readonly idleWindows?: readonly Pick<LimitsWindow, "name" | "usedPercent">[];
+  /** When the provider read started, if the harness can reuse readings. */
+  readonly readAtMs?: number;
   /** Set when the provider refuses to show this sign-in its usage. */
   readonly cause?: "not-permitted" | undefined;
 }
@@ -68,11 +73,14 @@ export async function limitsLine(
   env: Readonly<Record<string, string | undefined>>,
   fetchImpl?: typeof fetch,
 ): Promise<string> {
+  const startedAtMs = now();
   const {
     state,
     resetsAtMs = null,
     reason,
     windows = [],
+    idleWindows,
+    readAtMs,
     cause,
   } = await limitsOf(id, installed, env, fetchImpl);
   return JSON.stringify({
@@ -81,6 +89,8 @@ export async function limitsLine(
     resetsAtMs,
     reason,
     windows,
+    ...(idleWindows === undefined ? {} : { idleWindows }),
+    readAtMs: readAtMs ?? startedAtMs,
     ...(cause ? { cause } : {}),
   });
 }

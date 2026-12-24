@@ -10,12 +10,14 @@ import {
 } from "@jig/protocol/hold-labels";
 import { FOLLOWUP_COMMENTS } from "@jig/protocol/snapshot-comments";
 import type { HostHub } from "./hub.ts";
-import { parseLinearWorkId } from "../publisher/linear.ts";
+import { linearWorkOf } from "./linear-claim.ts";
 import { marksOf } from "../publisher/marks.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
+import { type GhArgs, ghCall, type GhCallValues } from "../gh-calls.ts";
 import type { HostConfig } from "./config.ts";
 import { clip, CUT, type Issue, IssueIneligible, readIssue } from "./issue.ts";
-import { ProgramFailed, runTool } from "./process.ts";
+import { ProgramFailed } from "./process.ts";
+import { readGitHub, untilLimited } from "./request-limit.ts";
 import type { Offer } from "./slot.ts";
 import type { Evidence } from "./workspace.ts";
 
@@ -86,23 +88,27 @@ async function read(
     options: { readonly openOnly: boolean },
   ) => Promise<Issue>,
   holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
+  now: () => number = Date.now,
 ): Promise<Evidence> {
-  const ask = async (path: string): Promise<unknown> =>
-    JSON.parse(
-      await runTool(
-        gh,
-        ["api", "--method", "GET", `repos/${repo}/${path}`],
-        limits,
-      ),
-    );
+  const print = (args: GhArgs) => readGitHub(gh, args, limits, now);
+  const ask = async (
+    name:
+      | "followupPullRead"
+      | "followupIssueRead"
+      | "followupCommentsRead"
+      | "followupFiledIssuesRead",
+    values: GhCallValues,
+  ): Promise<unknown> => JSON.parse(await print(ghCall(name, values)));
   // A hold label on a merged pull request is left alone: some repositories set
   // `jig:hold` after merge to keep an older dispatcher from repeating work, so
   // only holds on the issue (or Hub controls) keep a follow-up from launching.
-  const pull = object(await ask(`pulls/${prNumber}`));
+  const pull = object(
+    await ask("followupPullRead", { repo, pr: String(prNumber) }),
+  );
   const { head, base, merged, merge_commit_sha: merge, title, body } = pull;
   const { ref, sha: headSha } = object(head);
   const branch = text(ref);
-  const linear = issueWorkId ? parseLinearWorkId(issueWorkId) : undefined;
+  const linear = linearWorkOf(issueWorkId);
   if (linear) {
     if (
       merged !== true ||
@@ -145,7 +151,10 @@ async function read(
     issue,
     labels,
     comments: counted,
-  } = await readIssue(gh, repo, itemId, limits, itself);
+  } = await readIssue(gh, repo, itemId, limits, itself, {
+    includeHeaders: true,
+    run: print,
+  });
   requireUnheld(labels, holdLabels, itself);
   const mergedAt = Temporal.Instant.from(text(pull.merged_at));
   // The last page may hold only a few of them, so the one before it counts too.
@@ -154,18 +163,22 @@ async function read(
   for (const page of last > 1 ? [last - 1, last] : [last])
     written.push(
       ...list(
-        await ask(
-          `issues/${itemId}/comments?per_page=${FOLLOWUP_COMMENTS}&page=${page}`,
-        ),
+        await ask("followupCommentsRead", {
+          repo,
+          item: itemId,
+          perPage: String(FOLLOWUP_COMMENTS),
+          page: String(page),
+        }),
       ),
     );
   const comments = written.slice(-FOLLOWUP_COMMENTS).map(commentOf);
   const directory = publisherDirectory(state);
   const { key } = marksOf(directory, repo, prNumber, mergeSha);
   const filed = list(
-    await ask(
-      `issues?state=all&sort=created&direction=desc&per_page=100&since=${mergedAt}`,
-    ),
+    await ask("followupFiledIssuesRead", {
+      repo,
+      since: String(mergedAt),
+    }),
   )
     .filter((one) => text(one.body).includes(key))
     .map((one) => `- #${Number(one.number)} ${text(one.title)}`);
@@ -207,7 +220,7 @@ async function read(
 async function readMergeWithThreads(
   world: () => ReturnType<HostHub["world"]>,
   evidenceRevision: number,
-  ...[config, repo, target, limits, readLinear, holdLabels]: Parameters<
+  ...[config, repo, target, limits, readLinear, holdLabels, now]: Parameters<
     typeof readMerge
   >
 ): Promise<Evidence> {
@@ -218,6 +231,7 @@ async function readMergeWithThreads(
     limits,
     readLinear,
     holdLabels,
+    now,
   );
   const review = await world().catch((error: unknown) => {
     // Older Hubs can still serve the tracker arm.
@@ -254,27 +268,32 @@ export function readFollowupEvidence(
     ) => Promise<T>,
     isRunning?: boolean,
   ) => Promise<T>,
+  now: () => number,
 ) {
-  return (signal: AbortSignal, timeoutMs: number, isRunning: boolean) =>
-    withHolds(
-      repo,
-      target.mergeSha,
-      { signal, timeoutMs },
-      (holdLabels, remaining) =>
-        readMergeWithThreads(
-          () =>
-            hub.world(workId, true, {
-              signal: remaining.signal,
-              deadlineMs: remaining.timeoutMs,
-            }),
-          evidenceRevision,
-          config,
-          repo,
-          target,
-          remaining,
-          readLinear,
-          holdLabels,
-        ),
-      isRunning,
-    );
+  return (signal: AbortSignal, timeoutMs: number, isRunning: boolean) => {
+    const readNow = () =>
+      withHolds(
+        repo,
+        target.mergeSha,
+        { signal, timeoutMs },
+        (holdLabels, remaining) =>
+          readMergeWithThreads(
+            () =>
+              hub.world(workId, true, {
+                signal: remaining.signal,
+                deadlineMs: remaining.timeoutMs,
+              }),
+            evidenceRevision,
+            config,
+            repo,
+            target,
+            remaining,
+            readLinear,
+            holdLabels,
+            now,
+          ),
+        isRunning,
+      );
+    return isRunning ? readNow() : untilLimited(readNow);
+  };
 }

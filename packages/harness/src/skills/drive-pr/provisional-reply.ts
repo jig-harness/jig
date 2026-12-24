@@ -201,7 +201,12 @@ async function post(thread: string, body: string): Promise<string> {
 }
 
 interface StateView {
-  decisions?: Array<{ key?: string }>;
+  decisions?: Array<{
+    class?: string;
+    key?: string;
+    record?: string;
+    outcome?: string;
+  }>;
   rulings?: Array<{
     key: string;
     verdict: string;
@@ -271,7 +276,16 @@ async function recordOnce(
   a: Args,
   reply: { url: string; outcome: string; posted: boolean },
 ): Promise<void> {
-  if ((state.decisions ?? []).some((d) => d.key === a.thread)) return;
+  const existing = (state.decisions ?? []).filter((d) => d.key === a.thread);
+  const needsOutcomeReconcile =
+    reply.posted &&
+    existing.some(
+      (d) =>
+        d.class === "provisional-reply" &&
+        d.record === reply.url &&
+        d.outcome !== reply.outcome,
+    );
+  if (existing.length > 0 && !needsOutcomeReconcile) return;
   const record = await runDriveState(["record-decision", pr], {
     timeoutSec: helperTimeoutSeconds(),
     stdin: JSON.stringify({

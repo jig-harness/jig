@@ -1,13 +1,18 @@
 // Scope: classify current Linear issues with the pickup evaluator and report possible
-// dispatcher claim refusals. The preview has no running Hub state.
+// dispatcher claim refusals. Uses stored Hub state when provisioned, without a running Hub.
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import type { WaitReason } from "../core/eligibility/index.ts";
 import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
-import type { GithubRepository } from "../intake/github-reader.ts";
 import { LINEAR_WORKFLOW } from "../intake/linear-facts.ts";
 import { issueTarget } from "../intake/targets.ts";
-import { OPEN_PICKUP_WORKFLOWS } from "../storage/pickups.ts";
+import { routeRefusalText } from "../intake/team-repositories.ts";
+import {
+  OPEN_PICKUP_WORKFLOWS,
+  type PickupWorkState,
+  type PickupWorkStates,
+} from "../storage/pickups.ts";
 import { canonicalJson } from "../storage/records.ts";
+import type { RepoHoldLabels } from "../storage/repo-hold-labels.ts";
 import type { SourceItemView } from "../storage/source-model.ts";
 import type {
   LinearCheckIssue,
@@ -18,6 +23,7 @@ import type {
   ResolvedClaimAssignee,
   VerifiedLinearSetup,
 } from "./bind-source-check.ts";
+import { type LinearTeamTarget, teamRepositories } from "./issue-offers.ts";
 import {
   type Answers,
   linearIssueNames,
@@ -64,7 +70,6 @@ function intakeExclusionReasons(
   issue: LinearCheckIssue,
   rules: {
     readonly checkedTeamIds: ReadonlySet<string>;
-    readonly teamRepositories: Readonly<Record<string, string>> | undefined;
     readonly pickupLabel: string | undefined;
   },
 ): IssueExclusionReason[] {
@@ -73,11 +78,6 @@ function intakeExclusionReasons(
     reasons.push({
       kind: "team",
       detail: `team ${issue.team.key} (${issue.team.id}) is outside the checked team(s)`,
-    });
-  } else if (!rules.teamRepositories?.[issue.team.id]) {
-    reasons.push({
-      kind: "team",
-      detail: `team ${issue.team.key} (${issue.team.id}) has no mapping in sources.linear.teamRepositories`,
     });
   }
   if (rules.pickupLabel === undefined) {
@@ -190,6 +190,8 @@ function buildSourceItemView(
     readinessExpiresAtMs: null,
     approval: null,
     labels: issue.labels,
+    assigneeId: null,
+    assignees: [],
     requestedReviewers: [],
   };
 }
@@ -237,15 +239,16 @@ function translateWaitReason(
   reason: WaitReason,
   issue: LinearCheckIssue,
   blockerByWorkId: ReadonlyMap<string, string>,
+  holdLabels?: RepoHoldLabels,
 ): IssueExclusionReason[] {
   if (reason.code === "held") {
-    const held = matchedHoldLabel(issue.labels);
-    return [
-      {
-        kind: "label",
-        detail: held ? `carries "${held}"` : "issue is held",
-      },
-    ];
+    const held =
+      holdLabels === null
+        ? undefined
+        : matchedHoldLabel(issue.labels, holdLabels);
+    if (held !== undefined)
+      return [{ kind: "label", detail: `carries "${held}"` }];
+    return [{ kind: "state", detail: "held" }];
   }
   if (reason.code === "blocked-by")
     return reason.blockerIds.map((id) => ({
@@ -289,6 +292,29 @@ const summaryOf = (
   assignee: issue.assignee?.displayName ?? null,
 });
 
+function withStoredHubState(
+  candidate: PickupCandidate,
+  stored: PickupWorkState,
+): PickupCandidate {
+  return {
+    ...candidate,
+    issue: {
+      ...candidate.issue,
+      watermark:
+        stored.watermark > 0 ? stored.watermark : candidate.issue.watermark,
+      stopped: stored.stopped,
+      evaluation: stored.evaluation,
+      record: stored.record,
+      ...(stored.remaining === undefined
+        ? {}
+        : { remaining: stored.remaining }),
+      ...(stored.hold === undefined ? {} : { hold: stored.hold }),
+      ...(stored.offer === undefined ? {} : { offer: stored.offer }),
+      ...(stored.attempt === undefined ? {} : { attempt: stored.attempt }),
+    },
+  };
+}
+
 function dedupeIssues(
   issues: readonly LinearCheckIssue[],
 ): readonly LinearCheckIssue[] {
@@ -297,6 +323,19 @@ function dedupeIssues(
     if (!seen.has(issue.id)) seen.set(issue.id, issue);
   }
   return [...seen.values()];
+}
+
+/** Issue IDs that pass the live intake filter and need stored Hub state. */
+export function liveCandidateIssueIds(
+  issues: readonly LinearCheckIssue[],
+  rules: {
+    readonly checkedTeamIds: ReadonlySet<string>;
+    readonly pickupLabel: string | undefined;
+  },
+): readonly string[] {
+  return dedupeIssues(issues)
+    .filter((issue) => intakeExclusionReasons(issue, rules).length === 0)
+    .map((issue) => issue.id);
 }
 
 function registerBlockers(
@@ -312,66 +351,95 @@ function registerBlockers(
 
 export function classifyCheckIssues(options: {
   readonly organizationId: string;
-  readonly repository: GithubRepository;
+  readonly team: LinearTeamTarget;
+  /** The IDs of the repositories confirmed for the team. */
+  readonly confirmed: ReadonlySet<string>;
   readonly issues: readonly LinearCheckIssue[];
-  readonly checkedTeamIds: ReadonlySet<string>;
-  readonly teamRepositories: Readonly<Record<string, string>> | undefined;
   readonly pickupLabel: string | undefined;
   readonly claimState: LinearStateInfo | undefined;
   readonly claimAssignee: ResolvedClaimAssignee | undefined;
   readonly nowMs: number;
+  readonly hubWork?:
+    | (Pick<PickupWorkStates, "quarantine" | "states"> & {
+        readonly holdLabels?: ReadonlyMap<string, RepoHoldLabels>;
+      })
+    | undefined;
 }): {
   readonly linearMatches: readonly LinearMatch[];
   readonly linearExclusions: readonly SkippedIssueSummary[];
 } {
   const names = linearIssueNames(GITHUB_FORGE, {
     organizationId: options.organizationId,
-    teams: [...options.checkedTeamIds].map((teamId) => ({
-      teamId,
-      repository: options.repository,
-    })),
+    teams: [options.team],
   });
+  const repositories = teamRepositories(options.team);
+  const rules = {
+    checkedTeamIds: new Set([options.team.teamId]),
+    pickupLabel: options.pickupLabel,
+  };
   const candidates: PickupCandidate[] = [];
   const byWorkId = new Map<string, LinearCheckIssue>();
+  const storedByWorkId = new Map(
+    (options.hubWork?.states ?? []).map((state) => [state.workId, state]),
+  );
   const blockerByWorkId = new Map<string, string>();
   const linearExclusions: SkippedIssueSummary[] = [];
 
   for (const issue of dedupeIssues(options.issues)) {
-    const intakeReasons = intakeExclusionReasons(issue, options);
+    const intakeReasons = intakeExclusionReasons(issue, rules);
     if (intakeReasons.length > 0) {
       linearExclusions.push({ ...summaryOf(issue), reasons: intakeReasons });
       continue;
     }
     const candidate = toPickupCandidate(
       names,
-      options.repository.repositoryId,
+      options.team.repository.repositoryId,
       issue,
       options.nowMs,
     );
-    candidates.push(candidate);
+    const stored = storedByWorkId.get(candidate.issue.workId);
+    if (stored?.coveredByTakeover) {
+      linearExclusions.push({
+        ...summaryOf(issue),
+        reasons: [{ kind: "state", detail: "covered-by-takeover" }],
+      });
+      continue;
+    }
+    candidates.push(
+      stored === undefined ? candidate : withStoredHubState(candidate, stored),
+    );
     byWorkId.set(candidate.issue.workId, issue);
     registerBlockers(names, issue, blockerByWorkId);
   }
 
   const answers: Answers = {
-    served: new Set([options.repository]),
-    servedTeams: options.checkedTeamIds,
-    granted: new Set([options.repository]),
-    bases: new Map([
-      [
-        options.repository,
+    served: new Set(repositories),
+    servedTeams: new Map([[options.team.teamId, options.confirmed]]),
+    granted: new Set(repositories),
+    bases: new Map(
+      repositories.map((repository) => [
+        repository,
         {
           baseSha: PREVIEW_BASE_SHA,
-          baseBranch: options.repository.baseBranch ?? "main",
+          baseBranch: repository.baseBranch ?? "main",
         },
-      ],
-    ]),
+      ]),
+    ),
+    holdLabels: new Map(
+      repositories.flatMap((repository) => {
+        const held = options.hubWork?.holdLabels?.get(repository.repositoryId);
+        return held === undefined ? [] : [[repository, held] as const];
+      }),
+    ),
   };
   const decision = decidePickups(
     candidates,
     {
       nowMs: options.nowMs,
-      quarantine: { active: false, endsAtMs: null },
+      quarantine: options.hubWork?.quarantine ?? {
+        active: false,
+        endsAtMs: null,
+      },
       hostReady: true,
     },
     answers,
@@ -394,13 +462,37 @@ export function classifyCheckIssues(options: {
         : [];
     },
   );
+  const byId = new Map(
+    candidates.map((candidate) => [candidate.issue.workId, candidate]),
+  );
+  const refusals = new Map(
+    decision.unbound.map(({ candidate, refusal }) => [
+      candidate.issue.workId,
+      refusal,
+    ]),
+  );
   for (const wait of decision.waiting) {
     const issue = byWorkId.get(wait.workId);
-    if (!issue) continue;
+    const candidate = byId.get(wait.workId);
+    if (!issue || !candidate) continue;
+    const refusal = refusals.get(wait.workId);
+    if (refusal) {
+      linearExclusions.push({
+        ...summaryOf(issue),
+        reasons: [{ kind: "label", detail: routeRefusalText(refusal) }],
+      });
+      continue;
+    }
+    const { repository } = names.resolve(candidate.issue.item);
     linearExclusions.push({
       ...summaryOf(issue),
       reasons: wait.reasons.flatMap((r) =>
-        translateWaitReason(r, issue, blockerByWorkId),
+        translateWaitReason(
+          r,
+          issue,
+          blockerByWorkId,
+          options.hubWork?.holdLabels?.get(repository.repositoryId),
+        ),
       ),
     });
   }
@@ -408,15 +500,15 @@ export function classifyCheckIssues(options: {
 }
 
 export const bindingSummary = (
-  binding: VerifiedBinding,
+  binding: VerifiedBinding | null,
   instanceId: string,
 ) => ({
-  mode: binding.mode,
+  mode: binding?.mode ?? ("unrecorded" as const),
   pinnedInstanceId:
-    binding.mode === "managed" ? binding.pinnedInstanceId : null,
-  authorityGeneration: binding.authorityGeneration,
+    binding?.mode === "managed" ? binding.pinnedInstanceId : null,
+  authorityGeneration: binding?.authorityGeneration ?? 0,
   boundToThisHub:
-    binding.mode === "managed" && binding.pinnedInstanceId === instanceId,
+    binding?.mode === "managed" && binding.pinnedInstanceId === instanceId,
 });
 
 export function formatStates(setup: VerifiedLinearSetup) {
@@ -449,17 +541,21 @@ export function formatStates(setup: VerifiedLinearSetup) {
 
 export function printBindPlan(result: {
   readonly dryRun: boolean;
-  readonly action: "activate" | "unchanged";
+  readonly action: "activate" | "confirm" | "unchanged";
   readonly setup: VerifiedLinearSetup;
-  readonly before: VerifiedBinding;
+  readonly before: VerifiedBinding | null;
   readonly repoBinding: VerifiedBinding;
   readonly instanceId: string;
 }) {
   const { dryRun, action, setup, before, repoBinding, instanceId } = result;
+  const { mode, authorityGeneration: generation } = bindingSummary(
+    before,
+    instanceId,
+  );
   const repo = `${setup.repository.owner}/${setup.repository.name}`;
   const header =
     action === "unchanged"
-      ? `Linear team ${setup.team.key} (${setup.team.id}) is already bound to ${instanceId} at generation ${before.authorityGeneration} (no change).`
+      ? `Linear team ${setup.team.key} (${setup.team.id}) is already bound to ${instanceId} at generation ${generation} (no change).`
       : dryRun
         ? `[dry-run] Would bind Linear team ${setup.team.key} (${setup.team.id}) -> ${repo}`
         : `Plan: bind Linear team ${setup.team.key} (${setup.team.id}) -> ${repo} to ${instanceId}`;
@@ -491,19 +587,19 @@ export function printBindPlan(result: {
       "  publisher:    not checked (pass --publisher <publisher.json> to verify claim/settle states and repository)",
     );
   console.log(
-    `  binding:      ${before.mode}@${before.authorityGeneration} -> ${
-      action === "activate"
-        ? `managed(${instanceId})@${before.authorityGeneration + 1}`
-        : `managed(${instanceId})@${before.authorityGeneration}`
+    `  binding:      ${mode}@${generation} -> ${
+      action !== "unchanged"
+        ? `managed(${instanceId})@${generation + 1}`
+        : `managed(${instanceId})@${generation}`
     }`,
   );
 }
 
 export function emitJsonPlan(
-  action: "activate" | "remove",
+  action: "activate" | "confirm" | "remove",
   instanceId: string,
   team: LinearTeamInfo,
-  before: VerifiedBinding,
+  before: VerifiedBinding | null,
   repository?: string,
 ) {
   console.error(
@@ -514,7 +610,7 @@ export function emitJsonPlan(
       team,
       ...(repository === undefined ? {} : { repository }),
       before: bindingSummary(before, instanceId),
-      plannedGeneration: before.authorityGeneration + 1,
+      plannedGeneration: (before?.authorityGeneration ?? 0) + 1,
     }),
   );
 }
@@ -542,6 +638,12 @@ export function printCheckReport(
   report: {
     readonly team: LinearTeamInfo;
     readonly repository: { readonly name: string };
+    /** Set when the issue's labels choose among several repositories. */
+    readonly repositories?: readonly {
+      readonly name: string;
+      readonly confirmed: boolean;
+      readonly binding: string;
+    }[];
     readonly publisherChecked: boolean;
     readonly binding: {
       readonly team: ReturnType<typeof bindingSummary>;
@@ -575,6 +677,10 @@ export function printCheckReport(
   console.log(
     `  binding: team=${report.binding.team.mode}@${report.binding.team.authorityGeneration}, repository=${report.binding.repository.mode}@${report.binding.repository.authorityGeneration}`,
   );
+  for (const { name, confirmed, binding } of report.repositories ?? [])
+    console.log(
+      `  mapped: ${name} (${confirmed ? "confirmed for the team" : "not confirmed for the team"}, repository ${binding})`,
+    );
   if (!report.binding.team.boundToThisHub)
     console.log(
       `  note: team ${report.team.key} is not yet bound to ${instanceId}; a binding is required for Hub offers.`,

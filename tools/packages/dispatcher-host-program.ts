@@ -72,6 +72,7 @@ await follow(config, (hub, { now }) => {
     observe,
   });
   const ledger: LaunchLedger = {
+    launchEnded: effects.launchEnded,
     async perform(lease, effect, handOver, beforeHandOver, beforeReserve) {
       note("perform", { lease, effect });
       const { workId, attempt, leaseId } = lease;
@@ -84,6 +85,16 @@ await follow(config, (hub, { now }) => {
         async () => {
           note("handed-over", { workId, attempt });
           const handed = await handOver();
+          const target = effect.target as unknown as {
+            route?: { runner?: string };
+          };
+          const runner = target.route?.runner;
+          const hold = runner && join(dirname(file), `hold-${runner}`);
+          if (hold && existsSync(hold)) {
+            note("held", { workId, attempt, runner });
+            while (existsSync(hold)) await Bun.sleep(20);
+            note("hold-released", { workId, attempt, runner });
+          }
           // A process beside the harness, in the attempt's control group.
           if (existsSync(join(dirname(file), "unit-leftover"))) {
             const [, unit] = readFileSync("/proc/self/cgroup", "utf8")

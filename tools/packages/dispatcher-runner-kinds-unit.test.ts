@@ -81,6 +81,43 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
   };
   const claude: Runner = { ...RUNNER, name: "claude", kind: "claude" };
 
+  test("a tool hold is local to one runner, is logged once, and expires for a retry", () => {
+    let atMs = nowMs;
+    const events: string[] = [];
+    const peer = { ...codex, name: "peer" };
+    const runners = openRunners({
+      config: {
+        harness: harness("exit 2"),
+        runners: [codex, peer],
+      },
+      unitSignIn: {},
+      clock: { ...clock, now: () => atMs },
+      log: (event) => events.push(event),
+      changed: () => undefined,
+    });
+    const refusal = {
+      kind: "refused" as const,
+      code: "dependency-unavailable",
+      reason: "The installed program could not be started",
+      toolUnavailable: true as const,
+    };
+    runners.learnSaved(runners.savedRefusal(codex)(refusal));
+    runners.learn(codex, refusal);
+    expect(runners.isUsable(codex)).toBe(false);
+    expect(runners.isUsable(peer)).toBe(true);
+    expect(runners.toolHolds()).toEqual([
+      { scope: "selected", name: codex.name, retryAtMs: nowMs + 300_000 },
+    ]);
+    expect(events.filter((event) => event === "runner-skipped")).toHaveLength(
+      1,
+    );
+    atMs += 300_000;
+    runners.lookAgain();
+    expect(runners.isUsable(codex)).toBe(true);
+    expect(runners.toolHolds()).toEqual([]);
+    expect(events).toContain("runner-tool-recheck");
+  });
+
   test.each([
     [
       "echo 'jig: version-incompatible: the installation record is inside the current working directory' >&2; exit 4",
@@ -210,6 +247,7 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
         },
         unitSignIn: { [CLAUDE_SIGN_IN]: token },
         clock: { ...clock, now: () => atMs },
+        elapsed: () => atMs - nowMs,
         log: () => undefined,
         changed: (now) => {
           skipped = now;
@@ -249,7 +287,7 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
       expect(late.runners.canLaunch(provider)).toBe(true);
     });
 
-    test("says nothing of a sign-in that replaced the refused one", () => {
+    test("a renewed credential at the same sign-in retains its saved wait", () => {
       const untilMs = nowMs + 2 * HOUR_MS;
       const ofFile = refuse(provider, "budget-exhausted", untilMs);
       const ofUnit = refuse(unit, "budget-exhausted", untilMs);
@@ -259,8 +297,11 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
       const replaced = open("second");
       replaced.runners.learnSaved(ofFile);
       replaced.runners.learnSaved(ofUnit);
-      expect(replaced.skipped()).toEqual([]);
-      expect(replaced.runners.canLaunch(provider)).toBe(true);
+      expect(replaced.skipped()).toEqual([
+        { runner: "provider", why: "limit", untilMs },
+        { runner: "unit", why: "limit", untilMs },
+      ]);
+      expect(replaced.runners.canLaunch(provider)).toBe(false);
       const kept = open("first");
       kept.runners.learnSaved(ofUnit);
       expect(kept.skipped()).toEqual([
@@ -331,7 +372,7 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     });
     expect(revoked.isUsable(antigravity)).toBe(false);
     utimesSync(tokenFile, 3, 3);
-    expect(revoked.isUsable(antigravity)).toBe(true);
+    expect(revoked.isUsable(antigravity)).toBe(false);
   });
 
   test("isolates OpenCode key file and baseUrl, skips on limit or revoked key, and recovers when key changes", async () => {
@@ -510,7 +551,7 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     });
     expect(runners.isUsable(custom)).toBe(false);
     utimesSync(keyFile, 3, 3);
-    expect(runners.isUsable(custom)).toBe(true);
+    expect(runners.isUsable(custom)).toBe(false);
   });
 });
 

@@ -10,11 +10,13 @@ import {
   workIdOf,
 } from "../../packages/hub/src/storage/index.ts";
 import type { Queries } from "../../packages/hub/src/storage/connection.ts";
+import { settlePull } from "../../packages/hub/src/storage/pull-settlement.ts";
 import { workItemOperations } from "../../packages/hub/src/storage/work-items.ts";
 import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
 import type { ViewerReadContext } from "../../packages/hub/src/core/viewer/ports.ts";
 import type { HubRequest } from "../../packages/hub/src/server/types.ts";
 import { workReadHandlers } from "../../packages/hub/src/viewer/work-reads.ts";
+import { viewPositions } from "../../packages/hub/src/viewer/view-positions.ts";
 import {
   enrollmentScratch,
   FRONT_SECRET,
@@ -32,6 +34,7 @@ import {
   terms,
 } from "./hub-viewer-requests.ts";
 import {
+  bothReads,
   cliToken,
   client,
   FORGE,
@@ -71,14 +74,6 @@ async function shownHistory(hub: TestHub) {
   const { coverage, events } = approvalHistory;
   return { coverage, ids: events.map(({ eventId }) => eventId) };
 }
-
-/** One item as it is read alone, and as the list has it. */
-const bothReads = (hub: TestHub, workId: string) => [
-  hub.hub.workItem(workId, [WIDGETS.repositoryId]),
-  hub.hub
-    .openWorkItems([WIDGETS.repositoryId], 100, 0)
-    .items.find((item) => item.workId === workId),
-];
 
 const show = (
   hub: TestHub,
@@ -473,7 +468,7 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
   // However much there is to say, the history's coverage is never cut off.
   storeWork(hub, (db) => {
     db.run(`UPDATE attempt SET attempt_no=${Number.MAX_SAFE_INTEGER},
-      terminal='released:${"a".repeat(55)}'`);
+      terminal='finished:${"a".repeat(55)}'`);
     db.run("UPDATE control_request SET disposition=NULL");
     db.run(
       "INSERT INTO control_request VALUES ('work','hold-2',?,'hold','hub',1,'{}',NULL)",
@@ -490,6 +485,105 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
   expect(reason).toEndWith(`. ${history}`);
   expect(reason).not.toContain("No attempts remain");
 });
+
+test("shared opening reads compare the bases of every matching opening effect", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  storeWork(hub, (db) => {
+    db.run(
+      `INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,'opening',1,NULL,NULL,'published',1)`,
+      [ISSUE, HOST],
+    );
+    const opening = db.query(
+      `INSERT INTO effect VALUES ('work',?,?,?,?,'forge.write',?,'digest',1,
+        'confirmed-applied',?,1)`,
+    );
+    for (const [id, attempt, repo, baseBranch, forgeRecordId] of [
+      ["valid", 1, "sample/widgets", "main", "7"],
+      ["no-repo", 1, null, "other", "7"],
+      ["no-attempt", 2, "sample/widgets", "other", "7"],
+      ["other-pull", 1, "sample/widgets", "other", "8"],
+      ["numeric-id", 1, "sample/widgets", "other", 7],
+    ] as const) {
+      opening.run(
+        id,
+        ISSUE,
+        attempt,
+        id.padStart(32, "0"),
+        JSON.stringify({ action: "pr-open", repo, baseBranch }),
+        JSON.stringify({ appliedProof: { forgeRecordId } }),
+      );
+    }
+  });
+  const readBoth = (baseChanged: true | undefined) => {
+    const shared = hub.hub.openedPullsIn(FORGE, WIDGETS.repositoryId).get(PULL);
+    assert(shared);
+    const ordinary = hub.hub.workItem(PULL, [WIDGETS.repositoryId]);
+    expect(ordinary?.baseChanged).toBe(baseChanged);
+    expect(hub.hub.workItem(PULL, [WIDGETS.repositoryId], shared)).toEqual(
+      ordinary,
+    );
+  };
+
+  readBoth(true);
+  for (const id of ["no-repo", "no-attempt"]) {
+    storeWork(hub, (db) =>
+      db.run("DELETE FROM effect WHERE reservation=?", [id]),
+    );
+    readBoth(id === "no-repo" ? true : undefined);
+  }
+});
+
+test.each([
+  { terminal: null, followup: "working" },
+  { terminal: "completed", followup: "done" },
+])(
+  "shared opening reads keep a $followup follow-up visible",
+  async ({ terminal, followup }) => {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    const ref = sourceItemOf(PULL);
+    assert(ref);
+    storeWork(hub, (db) => {
+      db.run(
+        `INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,'opening',1,NULL,NULL,'published',1)`,
+        [ISSUE, HOST],
+      );
+      db.run(
+        `INSERT INTO effect VALUES ('work','opening',?,1,?,'forge.write',
+        '{"action":"pr-open","repo":"sample/widgets","baseBranch":"main"}','digest',1,'confirmed-applied',
+        '{"appliedProof":{"forgeRecordId":"7"}}',1)`,
+        [ISSUE, "1".repeat(32)],
+      );
+      db.run(
+        `INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,'followup',1,NULL,NULL,?,1)`,
+        [PULL, HOST, terminal],
+      );
+      db.run(
+        `INSERT INTO offer VALUES ('work','followup',?,'boot',?,1,1,'pending',1,'{"followup":{}}')`,
+        [HOST, PULL],
+      );
+      db.run("INSERT INTO attempt_recovery VALUES ('work',?,1,'followup',1)", [
+        PULL,
+      ]);
+      settlePull(
+        drizzle({ client: db }),
+        ref,
+        "merged",
+        { mergeSha: "a".repeat(40) },
+        scratch.clock.now(),
+      );
+    });
+    const shared = hub.hub.openedPullsIn(FORGE, WIDGETS.repositoryId).get(PULL);
+    assert(shared);
+    const ordinary = hub.hub.workItem(PULL, [WIDGETS.repositoryId]);
+    expect(ordinary?.settled?.followup).toBe(followup);
+    expect(hub.hub.workItem(PULL, [WIDGETS.repositoryId], shared)).toEqual(
+      ordinary,
+    );
+    expect(hub.hub.followupsToOffer(FORGE, WIDGETS.repositoryId)).toEqual([]);
+  },
+);
 
 test("the list spends its reads on items the Hub has a record of", async () => {
   using scratch = enrollmentScratch();
@@ -632,6 +726,11 @@ test("a read that a new grant overtook on its way is refused", async () => {
     viewers: hub.viewers,
     repositories: [WIDGETS],
     now: scratch.clock.now,
+    positions: viewPositions({
+      hub: hub.hub,
+      repositories: [WIDGETS],
+      now: scratch.clock.now,
+    }),
   });
   const read = async () =>
     await handlers["work.show"]({
@@ -719,3 +818,83 @@ test("a pull request whose last read failed names that read and when the next on
   await keepPull(hub, scratch.clock.now());
   expect(await reason()).not.toContain("read of the pull request");
 });
+
+test("the selected pull's diff is read under its grant and drops a reply overtaken by revocation", async () => {
+  using scratch = enrollmentScratch();
+  let calls = 0;
+  let beforeReply: (() => Promise<void>) | undefined;
+  await using hub = await openWork(scratch, {
+    workDiff: async ({ repositoryId, prNumber }) => {
+      expect(repositoryId).toBe(WIDGETS.repositoryId);
+      expect(prNumber).toBe(7);
+      calls += 1;
+      await beforeReply?.();
+      return {
+        truncated: false,
+        files: [{ path: "secret.ts", binary: false, hunk: "+secret" }],
+      };
+    },
+  });
+  const read = (workId: string) =>
+    ask(
+      hub,
+      "feed",
+      "/feed/work/diff",
+      asAlice,
+      frame("work.diff", { workId }),
+    );
+  const shown = await read(PULL);
+  expect(shown.status).toBe(200);
+  expect(shown.payload).toMatchObject({
+    files: [{ path: "secret.ts", hunk: "+secret" }],
+    truncated: false,
+  });
+  expect(calls).toBe(1);
+
+  const hide = async () => {
+    await hub.admin.allowViewer({ ...terms, repositories: ["sample/secrets"] });
+  };
+  beforeReply = hide;
+  const revoked = await read(PULL);
+  expect(revoked).toEqual(refused(403, "grant-changed"));
+  expect(JSON.stringify(revoked)).not.toContain("secret.ts");
+
+  const outside = await read(PULL);
+  expect(outside.status).toBe(404);
+  expect(JSON.stringify(outside)).not.toContain("secret.ts");
+  expect(calls).toBe(2);
+});
+
+test.each([
+  { term: "grant", ttl: MINUTE, status: 403, code: "grant-changed" },
+  { term: "session", ttl: 12 * 60 * MINUTE, status: 401, code: "unauthorized" },
+])(
+  "the selected pull's diff reply cannot outlive the viewer $term",
+  async ({ term, ttl, status, code }) => {
+    using scratch = enrollmentScratch();
+    let asked = false;
+    await using hub = await openWork(scratch, {
+      workDiff: async () => {
+        asked = true;
+        scratch.advance(ttl);
+        return {
+          files: [{ path: "expired.ts", binary: false, hunk: "+content" }],
+          truncated: false,
+        };
+      },
+    });
+    if (term === "grant")
+      await hub.admin.allowViewer({ ...terms, lifetimeMs: ttl });
+    const credentials = term === "grant" ? asAlice : (await signIn(hub)).write;
+    const reply = await ask(
+      hub,
+      term === "grant" ? "feed" : "auth",
+      "/feed/work/diff",
+      credentials,
+      frame("work.diff", { workId: PULL }),
+    );
+    expect(asked).toBe(true);
+    expect(reply).toEqual(refused(status, code));
+    expect(JSON.stringify(reply)).not.toContain("expired.ts");
+  },
+);

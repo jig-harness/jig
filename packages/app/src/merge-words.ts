@@ -22,6 +22,140 @@ export const waits = {
   "changes-requested": "requested changes",
 } satisfies Record<MergeControl["waitsFor"][number], string>;
 
+/** What the Hub's last read could not see, as the object of "could not read". */
+const unreadWords = {
+  comparison: "a complete, trusted comparison with the base branch",
+  pull: "the pull request’s state",
+  checks: "the checks",
+  policy: "the merge settings on the base branch",
+  threads: "the review threads",
+  reviews: "the reviews of this commit",
+  mergeability: "whether GitHub can merge it",
+  "branch-rules": "which branch rule on GitHub holds it back",
+} satisfies Record<NonNullable<MergeControl["unread"]>[number], string>;
+
+function list(parts: readonly string[]): string {
+  return parts.length > 1
+    ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`
+    : (parts[0] ?? "");
+}
+
+/** The sentences that name what a wait is about, where the Hub says. */
+export function waitDetails({
+  waitsFor,
+  failedChecks,
+  unread,
+}: Pick<MergeControl, "waitsFor" | "failedChecks" | "unread">): string[] {
+  const known = (unread ?? []).filter((fact) =>
+    Object.hasOwn(unreadWords, fact),
+  );
+  return [
+    ...(waitsFor.includes("check-failed") && failedChecks?.length
+      ? [`Failed checks: ${failedChecks.join(", ")}.`]
+      : []),
+    ...(waitsFor.includes("evidence") && known.length
+      ? [`Jig could not read ${list(known.map((fact) => unreadWords[fact]))}.`]
+      : []),
+  ];
+}
+
+/** The act that settles a wait only a person can settle. */
+const personActs = {
+  draft: "mark it ready",
+  hold: "lift the hold",
+  stop: "lift the stop",
+  approval: "approve it",
+  "human-gate": "make the decision",
+  "behind-base": "update the branch",
+  "changes-requested": "answer the requested changes",
+  threads: "answer the review threads",
+  "check-failed": "re-run the failed check or re-arm the drive",
+  conflict: "fix the conflict",
+} satisfies Partial<Record<MergeControl["waitsFor"][number], string>>;
+
+/** Waits the agent settles itself while it works on the pull request. */
+const agentFixes: ReadonlySet<string> = new Set([
+  "changes-requested",
+  "threads",
+  "check-failed",
+  "conflict",
+]);
+
+/** Waits that settle without anybody: Jig, its agents, GitHub or a host. */
+const settlesAlone: ReadonlySet<string> = new Set([
+  "evidence",
+  "checks",
+  "review",
+  "jig-working",
+  "earlier-merge",
+  "host",
+  "host-silent",
+]);
+
+type Facts = {
+  readonly waitsFor: MergeControl["waitsFor"];
+  readonly unread: MergeControl["unread"] | undefined;
+  readonly asked: boolean;
+};
+
+/** Who settles one wait: a person's act, `null` where it settles by itself,
+ * or `undefined` where the page cannot say (another pull request). A branch
+ * rule the read cannot list is opened on GitHub. An agent's check settles
+ * by itself once a request is in line; before that the pane offers no
+ * control that starts it, so it names nobody. */
+function actOf(
+  reason: MergeControl["waitsFor"][number],
+  { waitsFor, unread, asked }: Facts,
+): string | null | undefined {
+  if (waitsFor.includes("jig-working") && agentFixes.has(reason)) return null;
+  if (reason === "evidence")
+    return unread?.includes("branch-rules")
+      ? "open the pull request on GitHub"
+      : null;
+  if (reason === "merge-check") return asked ? null : undefined;
+  if (Object.hasOwn(personActs, reason))
+    return personActs[reason as keyof typeof personActs];
+  return settlesAlone.has(reason) ? null : undefined;
+}
+
+/** Who acts next on a waiting pull request: a person, with each act that
+ * settles it once, in the order of the waits, or nobody, because every wait
+ * settles by itself. A wait on another pull request with no person's act,
+ * or any wait this page does not know, names nobody. */
+export function nextActor({
+  wish,
+  button,
+  unavailable: cannot,
+  waitsFor,
+  unread,
+}: Pick<
+  MergeControl,
+  "wish" | "button" | "unavailable" | "waitsFor" | "unread"
+>): string | undefined {
+  if (button === "merge" || cannot || !waitsFor.length) return undefined;
+  if (wish && wish.stage !== "waiting") return undefined;
+  if (!waitsFor.every((reason) => Object.hasOwn(waits, reason)))
+    return undefined;
+  const facts = { waitsFor, unread, asked: !!wish };
+  const settled = waitsFor.map((reason) => actOf(reason, facts));
+  const acts = [...new Set(settled.filter((act) => typeof act === "string"))];
+  if (acts.length) return `A person acts next: ${list(acts)}.`;
+  return settled.every((act) => act === null)
+    ? "Nobody needs to act: this settles by itself."
+    : undefined;
+}
+
+/** The failed checks of the current read, beside a merge that a failed check
+ * ended earlier: they may differ from those that ended it. */
+export function failingNow({
+  waitsFor,
+  failedChecks,
+}: Pick<MergeControl, "waitsFor" | "failedChecks">): string[] {
+  return waitsFor.includes("check-failed") && failedChecks?.length
+    ? [`Failing now: ${failedChecks.join(", ")}.`]
+    : [];
+}
+
 export const unavailable = {
   "not-permitted": "Merging needs permission. Ask the owner for access.",
   "no-merge-identity": "Jig is not set up to merge here. Merge on GitHub.",

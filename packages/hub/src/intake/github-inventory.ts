@@ -1,7 +1,8 @@
-// The complete pull and issue inventory and the open-item repair listings.
+// Scope: paginated inventory of GitHub issues and pull requests.
 import { ok } from "../core/outcome.ts";
-import { object } from "../server/wire.ts";
 import type { InventoryScope } from "../storage/source-model.ts";
+import { object } from "../server/wire.ts";
+import { visibleRepository } from "./github-base.ts";
 import type { GithubRepository } from "./github-reader-types.ts";
 import {
   ISSUES_QUERY,
@@ -14,10 +15,9 @@ import {
   type InventoryAnswer,
   type PageReader,
   type ReadOutcome,
-  type SourceAnswer,
   unread,
 } from "./read.ts";
-import { itemNumber, type Json } from "./values.ts";
+import { itemNumber } from "./values.ts";
 
 const LISTS = {
   pulls: { operation: "JigPulls", query: PULLS_QUERY, field: "pullRequests" },
@@ -41,18 +41,13 @@ export async function listItems(
   { pages, repository }: { pages: PageReader; repository: GithubRepository },
   kind: InventoryScope["kind"],
   cursor: string | null,
-  openOnly: boolean | undefined,
-  visible: (
-    answer: SourceAnswer,
-    repository: GithubRepository,
-  ) => Json | undefined,
+  openOnly = false,
 ): Promise<ReadOutcome<InventoryAnswer>> {
   const { operation, query, field } = (openOnly ? OPEN_LISTS : LISTS)[kind];
-  const { owner, name } = repository;
-  const variables = { owner, name, cursor };
+  const variables = { owner: repository.owner, name: repository.name, cursor };
   const answer = await pages.page({ operation, query, variables });
   if (!answer.ok) return answer;
-  const enclosing = visible(answer.value, repository);
+  const enclosing = visibleRepository(answer.value, repository);
   if (!enclosing) return unread("not-visible");
   const list = enclosing[field];
   const next = nextCursor(list);

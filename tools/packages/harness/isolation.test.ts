@@ -4,17 +4,26 @@
 // the property's name before the agent starts; and git works in it without
 // touching the repository.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { strict as assert } from "node:assert";
 import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
-import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import type { TestPostgres } from "../../../packages/protocol/src/contract/entry.ts";
+import {
+  expectSpawnExit,
+  expectSpawnExited,
+  expectSpawnKilled,
+} from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { availableTestPostgres } from "../../../packages/dispatcher/src/host/test-postgres.ts";
+import { eventually } from "../dispatcher-host-fixture.ts";
 import { gitDirs } from "../../../packages/harness/src/checkout.ts";
 import {
   type Isolation,
@@ -204,11 +213,12 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     },
   );
 
-  test("reports a fixed sign-in diagnostic when the agent left no result", async () => {
+  test("takes a plain-text request to sign in as the account's sign-in, without its words", async () => {
     planAgent(suite, {
       stdout: JSON.stringify({
         type: "result",
         subtype: "success",
+        is_error: true,
         num_turns: 1,
         result: `Invalid sign-in ${SIGN_IN}. Please run /login`,
       }),
@@ -216,9 +226,9 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     const { answer, ran } = await order("no-result");
     expect(answer).toMatchObject({
       kind: "worker.refused",
-      payload: { code: "proposal-mismatch" },
+      payload: { code: "unauthorized" },
     });
-    expectSpawnExit(ran, 1, "an agent that left no result");
+    expectSpawnExit(ran, 1, "an agent whose sign-in was refused");
     expect(ran.stderr).toContain(
       "jig: claude-code ended with exit code 0 (success, 1 turns); 0 output entries; sign-in required",
     );
@@ -360,6 +370,18 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     expectSpawnExit(ran, 1, "a limit reached");
   });
 
+  test("takes a plain-text limit notice as the account's limit, with its reset", async () => {
+    const resetsAtMs = Math.ceil((Date.now() + 3_600_000) / 1_000) * 1_000;
+    const stdout = `${JSON.stringify({ type: "result", is_error: true, result: `Claude AI usage limit reached|${resetsAtMs / 1_000}` })}\n`;
+    planAgent(suite, { stdout, exitCode: 1 });
+    const { answer, ran } = await order("limit-in-text");
+    expect(answer).toMatchObject({
+      kind: "worker.refused",
+      payload: { code: "budget-exhausted", resetsAtMs },
+    });
+    expectSpawnExit(ran, 1, "a limit named in text");
+  });
+
   test("claude with a custom baseUrl runs a non-Claude model and reaches only that base host", async () => {
     const customEnv = {
       CLAUDE_CODE_OAUTH_TOKEN: "",
@@ -431,6 +453,7 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     workspace: string,
     env: Record<string, string> = {},
     id: ToolId = "claude-code",
+    testPostgres?: TestPostgres,
   ): Promise<{ isolation: Isolation; env: Record<string, string> }> {
     const dirs = gitDirs(workspace);
     if (!dirs.ok) throw new Error(dirs.reason);
@@ -448,6 +471,7 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
         tool,
         targets: { threads: [], findings: [] },
         snapshot: {} as never,
+        ...(testPostgres ? { testPostgres } : {}),
       },
       snapshot,
       {
@@ -491,6 +515,170 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     // The way to the model is served by this process, so it may not block.
     return runProgram("/usr/bin/env", args, { cwd: "/", env: {} });
   };
+
+  const postgresRoot = "/usr/lib/postgresql";
+  const wantedMajor = process.env.JIG_TEST_POSTGRES_MAJOR;
+  const discovered = existsSync(postgresRoot)
+    ? readdirSync(postgresRoot)
+        .filter((entry) => /^[1-9][0-9]$/.test(entry))
+        .map(Number)
+    : [];
+  const usable = availableTestPostgres({
+    testPostgresMajors: discovered,
+  }).filter((version) =>
+    existsSync(join(postgresRoot, String(version), "bin/psql")),
+  );
+  // An explicitly selected major is required: a job that provisions it must
+  // fail here, not skip, when the host cannot supply it.
+  const major = wantedMajor === undefined ? usable[0] : Number(wantedMajor);
+  const requirementMet = major !== undefined && usable.includes(major);
+  const postgresTest = (
+    name: string,
+    fn: () => Promise<void>,
+    timeout: number,
+  ) => {
+    if (requirementMet) test(name, fn, timeout);
+    else if (wantedMajor !== undefined)
+      test(
+        name,
+        () => {
+          throw new Error(
+            `PostgreSQL ${wantedMajor} was selected but is not usable here; install it on a Linux host running as a non-root user`,
+          );
+        },
+        timeout,
+      );
+    else test.skip(name, fn, timeout);
+  };
+
+  /** Find the server started with this precise, randomly named data directory. */
+  function serverRuns(data: string): boolean {
+    return readdirSync("/proc").some((entry) => {
+      if (!/^[0-9]+$/.test(entry)) return false;
+      try {
+        const [program, option, argument] = readFileSync(
+          join("/proc", entry, "cmdline"),
+          "utf8",
+        ).split("\0");
+        return (
+          program?.endsWith("/bin/postgres") === true &&
+          option === "-D" &&
+          argument === data
+        );
+      } catch {
+        // The process may have exited or may belong to another user.
+        return false;
+      }
+    });
+  }
+
+  for (const ending of ["normal exit", "kill"]) {
+    postgresTest(
+      `PostgreSQL is private to the attempt and disappears after ${ending}`,
+      async () => {
+        assert(major !== undefined, "PostgreSQL binaries are absent");
+        const postgres = { major, urlEnv: ["TEST_DATABASE_URL"] };
+        const psql = join(postgresRoot, String(major), "bin/psql");
+        const { linked } = repository(`postgres-first-${ending}`);
+        const first = await built(linked, {}, "claude-code", postgres);
+        // It writes a marker in the database, then waits for stdin to close.
+        const command = first.isolation.enter("/bin/sh", [
+          "-euc",
+          '"$1" -XqAt "$TEST_DATABASE_URL" -c "create table private_marker (id int)" -c "show data_directory" > postgres-dir.tmp; mv postgres-dir.tmp postgres-dir; cat >/dev/null',
+          "postgres-test",
+          psql,
+        ]);
+        const child = Bun.spawn(
+          [
+            "/usr/bin/env",
+            "-i",
+            ...Object.entries(first.env).map(
+              ([name, value]) => `${name}=${value}`,
+            ),
+            command.program,
+            ...command.args,
+          ],
+          { cwd: "/", stdin: "pipe", stdout: "pipe", stderr: "pipe" },
+        );
+        const errors = new Response(child.stderr).text();
+        try {
+          const marker = join(linked, "postgres-dir");
+          const data = await eventually(
+            "the first attempt's database query",
+            async () => {
+              if (existsSync(marker))
+                return readFileSync(marker, "utf8").trim();
+              if (child.exitCode !== null) {
+                expectSpawnExit(
+                  {
+                    exitCode: child.exitCode,
+                    stdout: "",
+                    stderr: await errors,
+                  },
+                  0,
+                  "the first attempt",
+                );
+                assert.fail(
+                  "The first attempt exited before reporting its data directory",
+                );
+              }
+              return undefined;
+            },
+            70_000,
+          );
+          expect(data).toStartWith("/tmp/jig-postgres-");
+          expect(serverRuns(data)).toBe(true);
+          expect(existsSync(data)).toBe(false);
+
+          const second = await built(
+            repository(`postgres-second-${ending}`).linked,
+            {},
+            "claude-code",
+            postgres,
+          );
+          try {
+            const running = await run(
+              second.isolation.enter("/bin/sh", [
+                "-euc",
+                `test ! -e "$2"; "$1" -XqAt "$TEST_DATABASE_URL" -c "select to_regclass('private_marker') is null"`,
+                "postgres-test",
+                psql,
+                data,
+              ]),
+              second.env,
+            );
+            expectSpawnExit(running, 0, "the second attempt's query");
+            expect(running.stdout.trim()).toBe("t");
+          } finally {
+            second.isolation.end();
+          }
+
+          if (ending === "kill") {
+            child.kill("SIGKILL");
+            await child.exited;
+            expectSpawnKilled({
+              exitCode: child.exitCode,
+              stdout: data,
+              stderr: await errors,
+            });
+          } else {
+            child.stdin.end();
+            await expectSpawnExited(child, 0, "the first attempt");
+          }
+          await eventually(
+            "the first PostgreSQL process to disappear",
+            () => !serverRuns(data),
+          );
+          expect(existsSync(data)).toBe(false);
+        } finally {
+          child.kill("SIGKILL");
+          await child.exited;
+          first.isolation.end();
+        }
+      },
+      150_000,
+    );
+  }
 
   describe.each(["claude-code", "codex"] as const)(
     "%s is refused, by the property's name, in an environment where",
@@ -722,6 +910,29 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
       );
     },
   );
+
+  test("the isolated launcher distinguishes a failed exec from an agent exit", async () => {
+    const { linked } = repository("exec-failure");
+    const { isolation, env } = await built(linked);
+    try {
+      const missing = await run(isolation.enter("/bin/no-jig-agent", []), env);
+      expectSpawnExit(missing, 12, "an agent whose executable is missing");
+      expect(missing.stderr).toContain(
+        "the agent could not be started (ENOENT)",
+      );
+      const exited = await run(
+        isolation.enter("/bin/sh", ["-c", "exit 12"]),
+        env,
+      );
+      expectSpawnExit(
+        exited,
+        11,
+        "an agent that returned the launcher's reserved exit code",
+      );
+    } finally {
+      isolation.end();
+    }
+  });
 
   test("starts the merge that a conflict order asks for, in its own copy only", async () => {
     const { main, linked } = repository("merge");

@@ -1,3 +1,5 @@
+import { isOptionalCutEscalationRound } from "./round-paths.ts";
+import { isLaunchId } from "../../../../shared/launch-id.ts";
 import { isOptionalDrivenBranch } from "./driven-branch.ts";
 import { isOptionalTakeovers } from "./takeover.ts";
 import { isOptionalDecisions } from "./decisions.ts";
@@ -20,6 +22,7 @@ import { isOptionalSummaryAnswers } from "./summary-answer-model.ts";
 export function hasUsableOptionalFields(s: Record<string, unknown>): boolean {
   return [
     isOptionalDrivenBranch(s.drivenBranch),
+    s.admittedLaunch === undefined || isLaunchId(s.admittedLaunch),
     isOptionalTakeovers(s.takeovers),
     isOptionalRetryCount(s.deadlineRetries),
     isOptionalRetryCount(s.transportRetries),
@@ -34,6 +37,7 @@ export function hasUsableOptionalFields(s: Record<string, unknown>): boolean {
     isOptionalSummaryAnswers(s.summaryAnswers),
     isOptionalResolvedParks(s.resolvedParks),
     isOptionalLedgerRoundEvidence(s.roundEvidence, s.rounds),
+    isOptionalCutEscalationRound(s.cutEscalationRound, s.rounds),
     s.summaryAnswersLost === undefined ||
       typeof s.summaryAnswersLost === "boolean",
     s.resolvedParksLost === undefined ||

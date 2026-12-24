@@ -1,0 +1,92 @@
+# Build and install hub programs from a clone
+
+Run this from a trusted Jig checkout on Linux as the person who owns the
+checkout. It needs the repository's Bun version at a root-owned path, Git, `cp --reflink=auto`, `flock`, and
+`sudo`. Install the dependencies for the checked-out commit first.
+
+```sh
+bun install --frozen-lockfile
+mkdir -p -m 700 "$HOME/.jig-hub-install"
+bun --no-env-file tools/hub-install/main.ts --key "$HOME/.jig-hub-install/release.key"
+```
+
+The installer builds from a fresh copy of the checkout's committed source.
+The signing key lives in a dedicated private directory outside the clone.
+The installer creates the Ed25519 key on first use and reuses it on later
+runs. Keep it private and retain it with the machine's installation state.
+
+The final copy uses `sudo` and places the programs in the root-owned
+`/opt/jig/<commit>` directory by renaming a complete staging directory. This
+directory holds the hub, front, dispatcher, dashboard app, plugin package,
+and signed standalone `jig` release. Use `harness/release.pub` from that
+directory as the `--trust-key` for `jig install` and `harness/` as
+`--release`. The plugin root is `plugin-package/plugin`.
+
+Run the same command after an interruption. It clears unfinished staging
+directories, keeps a completed installation of the same commit, and
+refuses to replace an installation from a different commit. This step
+leaves service setup and hub provisioning to the caller.
+
+## Owner's chores on an installed single-machine host
+
+A fresh install joins without `--owner-eligible`. The owner role, which the
+owner's chores need (pull-request state labels, notices and board updates),
+stays off until the installing person enables it with the repeatable
+`owner-chores` command.
+
+The Hub does not hand out the chores themselves yet: it offers no owner duty,
+so no label, notice or board update is written under this lease. Enabling
+prepares the host: it checks the credentials and lets the host hold the owner
+lease of each opted-in repository.
+
+Run the command from the trusted checkout as root:
+
+```sh
+sudo env HOME=/var/lib/jig-agents "$(bun -p process.execPath)" --no-env-file \
+  tools/hub-install/owner-chores.ts enable \
+  --installed /opt/jig/<commit> \
+  --host-config /var/lib/jig-agents/host.json
+```
+
+Root is needed because the host's settings, the Hub's administration socket and
+`/etc/jig` are private to other accounts. The command runs the Hub's program as
+the Hub's account and Git as the owner of each clone. `HOME` names the agents'
+account, whose `.jig/dispatcher` directory is the default for the host's
+enrollment and `publisher.json`. Bun must be at a root-owned path that both
+accounts can run, as for the installer.
+
+`enable` fetches each clone's default branch and reads `.config/jig.yaml` there,
+whatever the clone has checked out. A repository that cannot be read stops the
+command. It then checks the credentials that the opted-in chores need and grants
+`--owner-eligible`. The choice is recorded in `/etc/jig/owner-chores.json` (the
+`etcDir` of the install layout) before the grant changes and confirmed after it.
+If the command is cut short, `status` says so and `renew` completes the change.
+
+A later renewal must repeat `--owner-eligible`: run the command with `renew` in
+place of `enable`, with the same options, during the 90-day grant renewal. It
+refuses when the record is about another host, or when the Hub has the owner
+role on and there is no record. `disable` removes `--owner-eligible` and records
+the opt-out; `status` shows the grant beside the recorded choice. `--publisher`
+names another `publisher.json`; `--host` names the host when the Hub has several.
+
+For the forge token, `enable` reads the token's `.permissions` record (written
+beside a token renewed by the GitHub App). Without one it asks the forge for the
+OAuth scopes of a classic token. The token is sent to `https://api.github.com`
+only; for a GitHub Enterprise Server, name its API with
+`--forge-api https://<host>/api/v3`. Rights that are missing or cannot be read
+refuse the enable before the grant changes:
+
+| Chore | `.config/jig.yaml` opt-in | Credential it needs |
+| --- | --- | --- |
+| Pull-request state labels | `dispatch.labels.enabled: true` | Forge token with Issues: write, Pull requests: write |
+| Notices | `dispatch.notices_branch: <branch>` | Forge token with Issues: write, Pull requests: write, Contents: write |
+| Board updates, GitHub labels | `issue_tracker.states` | Forge token with Issues: write |
+| Board updates, GitHub Projects | `issue_tracker.github.states_from: project` and `issue_tracker.github.project` | Forge token with Projects: write (`project` scope) |
+| Board updates, Linear | `issue_tracker.adapter: linear` and `issue_tracker.states` | An unexpired token in `publisher.json`'s `linear` section, for an organization with a team of this repository |
+| Board updates, Jira | `issue_tracker.adapter: jira` and `issue_tracker.states` | None: the publisher holds no Jira credential, so `enable` refuses |
+
+The host takes the owner lease of each repository that opts into a chore, renews
+it every minute, and tries again with growing pauses when the Hub refuses or
+does not answer. Ordinary work goes on meanwhile. After `enable`, a running host
+asks again within five minutes. It looks at a repository that opts into nothing
+every 30 minutes, and such a repository gets no owner lease.

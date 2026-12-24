@@ -9,12 +9,14 @@
 #
 # Field entries, keyed by the dotted path of the field:
 #   type      string | command | path | regex | boolean | integer | number
-#             | enum | list | map | any
+#             | enum | list | map | any (absent when one_of lists alternatives)
 #               command: a shell command line; its program must resolve
 #               path:    relative to the repository root unless absolute
 #   values    enum: the allowed values, also in a nested type spec of an
 #             enum (a list's `items`); integer: words allowed besides a number
-#   one_of    nested type spec: alternatives, one of which must accept the value
+#   one_of    type spec: alternatives, one of which must accept the value; on a
+#             field it replaces type (no command, path or list alternatives, no
+#             per-alternative nullable, and no outer type-specific options)
 #   min       integer, number: the least allowed number
 #   max       integer, number: the greatest allowed number
 #   excluded  integer: whole numbers inside min..max that are refused
@@ -242,6 +244,7 @@ null_refused:
   - pull_requests
   - pull_requests.publish
   - pull_requests.publish.protected_paths
+  - plan_epic.scope.follow_up_type
 
 # Sections a skill refuses outright, with what to do instead.
 refused:
@@ -269,6 +272,14 @@ fields:
     read_by: [audit, gc, drive-pr]
     repository_only: true
     since: 0.83.0
+  gc.inactive_worktree_roots:
+    type: list
+    items: path
+    exists: machine
+    distinct: true
+    read_by: [audit, gc, drive-pr]
+    repository_only: true
+    since: next
   gc.scratch_prefixes:
     type: list
     items: path
@@ -548,6 +559,29 @@ fields:
     read_by: [dispatch]
     repository_only: true
     since: 0.326.0
+  dispatch.review_size:
+    type: map
+    nullable: true
+    keys: [max_lines, max_files]
+    values_type: { type: integer, min: 1 }
+    read_by: [dispatch]
+    repository_only: true
+    since: next
+  dispatch.test_postgres.major:
+    type: integer
+    min: 10
+    max: 99
+    read_by: [dispatch]
+    repository_only: true
+    since: next
+  dispatch.test_postgres.url_env:
+    type: list
+    nonempty: true
+    distinct: true
+    items: { type: string, pattern: "^(?=.{1,64}$)(?:[A-Z][A-Z0-9_]*_)?(?:DATABASE_URL|DB_URL)$" }
+    read_by: [dispatch]
+    repository_only: true
+    since: next
   dispatch.labels.enabled:
     type: boolean
     default: false
@@ -751,6 +785,13 @@ fields:
   review.reviewer_check_pattern:
     type: regex
     read_by: [drive-pr, dispatch]
+  review.reviewer_silent_pulls:
+    type: integer
+    min: 2
+    max: 100
+    default: 3
+    read_by: [hub]
+    since: next
   review.reviewer_poll_max_seconds:
     type: integer
     min: 1
@@ -1054,6 +1095,26 @@ fields:
     min: 0.1
     since: 0.312.0
     read_by: [drive-pr]
+  drive.growth_rounds:
+    type: integer
+    min: 1
+    max: 12
+    default: 2
+    since: next
+    read_by: [drive-pr]
+  drive.growth_ratio:
+    type: number
+    min: 0
+    max: 1
+    default: 0.5
+    since: next
+    read_by: [drive-pr]
+  drive.growth_floor_lines:
+    type: integer
+    min: 0
+    default: 100
+    since: next
+    read_by: [drive-pr]
   drive.churn_rounds:
     type: integer
     min: 0
@@ -1205,7 +1266,7 @@ fields:
     read_by: [do-item, drive-pr, work-batch, dispatch]
   issue_tracker.github.repository:
     type: string
-    pattern: "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$"
+    pattern: "^(?=[A-Za-z0-9_-]{1,39}(?![A-Za-z0-9_-]))[A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9]{3,8})?/[A-Za-z0-9._-]+$"
     read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
     repository_only: true
     since: 0.82.0
@@ -1217,7 +1278,7 @@ fields:
     since: 0.82.0
   issue_tracker.github.project:
     type: string
-    pattern: "^https://github\\.com/(orgs|users)/[A-Za-z0-9-]+/projects/[1-9][0-9]*/?$"
+    pattern: "^https://github\\.com/(?:orgs/[A-Za-z0-9-]+|users/(?=[A-Za-z0-9_-]{1,39}(?![A-Za-z0-9_-]))[A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9]{3,8})?)/projects/[1-9][0-9]*/?$"
     read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
     repository_only: true
     since: 0.82.0
@@ -1557,6 +1618,13 @@ fields:
     values_type: { type: map, values_type: string }
     read_by: [do-item]
     since: 0.92.0
+  routing.pickup_tiers_by_size:
+    type: map
+    nullable: true
+    keys: [xs, s, m, l, xl]
+    values_type: { type: enum, values: [simple, standard, complex, execution, strategic] }
+    read_by: [do-item, dispatch]
+    since: next
   routing.raise.flags:
     type: any
     read_by: [do-item]
@@ -1838,7 +1906,11 @@ fields:
     read_by: [plan-epic]
     since: 0.396.0
   plan_epic.scope.follow_up_type:
-    type: any
+    one_of:
+      - type: enum
+        values: [chosen]
+      - type: map
+        values_type: string
     default: chosen
     read_by: [plan-epic]
     since: 0.396.0
@@ -1866,7 +1938,7 @@ fields:
     since: 0.30.0
   reflection.github.repository:
     type: string
-    pattern: "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$"
+    pattern: "^(?=[A-Za-z0-9_-]{1,39}(?![A-Za-z0-9_-]))[A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9]{3,8})?/[A-Za-z0-9._-]+$"
     read_by: [reflect, review-reflections, dispatch]
     since: 0.82.0
   reflection.journal:

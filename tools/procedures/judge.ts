@@ -33,7 +33,10 @@
 import { isRecord } from "../../lib/record.ts";
 import { credentialEnvOf } from "../../packages/harness/src/shared/machine-file/credential-env.ts";
 import { resolveCredential } from "../../packages/harness/src/shared/machine-file/provider-credential.ts";
-import type { OutboundFailure } from "../../plugin/shared/outbound/failure.ts";
+import {
+  type OutboundFailure,
+  outboundFailure,
+} from "../../plugin/shared/outbound/failure.ts";
 import {
   answerFailure,
   readHttp,
@@ -43,10 +46,10 @@ import {
   attempt,
   type Failure,
   failed,
-  JigError,
   ok,
   type Outcome,
 } from "../../plugin/shared/outcome.ts";
+import { judgeCheckouts } from "./checkouts.ts";
 import type { CaseSnapshot, IncompleteReason, StagedFile } from "./contract.ts";
 import type { Authority, JudgeRoute, Limits } from "./grants.ts";
 import {
@@ -93,6 +96,8 @@ export interface JudgeDeps {
   signal: AbortSignal;
   /** When the run's time is up, by `performance.now()`. */
   deadline: number;
+  /** Checkout directories excluded when resolving the credential command. */
+  checkouts?: readonly string[];
 }
 
 /** The version of the protocol the request and the answer are read in. */
@@ -124,13 +129,17 @@ function tooLate(until: number, deps: JudgeDeps): Refusal | null {
 /**
  * The account's credential, from the reference the machine file names, by
  * `until`, whose remaining time bounds the command exactly, and an abort of
- * the session stops it.
+ * the session stops it. The command is not looked up in the run's checkouts
+ * or any Git working tree around the launch directory.
  */
 async function credentialOf(
   authority: Authority,
   until: number,
-  signal: AbortSignal,
+  deps: Pick<JudgeDeps, "signal" | "checkouts">,
 ): Promise<Step<string>> {
+  const checkouts = judgeCheckouts(deps.checkouts);
+  if (!checkouts.ok)
+    return failed("provider-failure", checkouts.failure.reason);
   const { machine, reference } = authority.credential;
   const settings = machine.credentials && {
     ...machine.credentials,
@@ -143,8 +152,8 @@ async function credentialOf(
     settings,
     reference,
     credentialEnvOf(machine),
-    undefined,
-    signal,
+    checkouts.value,
+    deps.signal,
   );
   return resolved.ok
     ? resolved
@@ -186,7 +195,7 @@ async function makeReady(
   // The work above takes time, and a command once started runs to its bound.
   const overdue = tooLate(until, deps);
   if (overdue !== null) return overdue;
-  const credential = await credentialOf(authority.value, until, deps.signal);
+  const credential = await credentialOf(authority.value, until, deps);
   if (!credential.ok) return tooLate(until, deps) ?? credential;
   return ok({
     body: body.value,
@@ -271,31 +280,11 @@ function sendRefusal({ until }: Ready, deps: JudgeDeps): Refusal | null {
   return authority.ok ? tooLate(until, deps) : authority;
 }
 
-/** The platform's `fetch`, refused once the request may not leave. `onLeave` is called as it leaves, `onRefused` when it does not. */
-function guardedFetch(
-  ready: Ready,
-  deps: JudgeDeps,
-  onLeave: () => void,
-  onRefused: (refusal: Refusal) => void,
-): typeof fetch {
-  const timely = async (...asked: Parameters<typeof fetch>) => {
-    const refusal = sendRefusal(ready, deps);
-    if (refusal !== null) {
-      onRefused(refusal);
-      throw new JigError(refusal.failure.code, refusal.failure.reason);
-    }
-    onLeave();
-    return fetch(...asked);
-  };
-  return Object.assign(timely, { preconnect: fetch.preconnect });
-}
-
 /** Post the request, once. */
 async function send(ready: Ready, deps: JudgeDeps): Promise<Received> {
   const { route, body, until } = ready;
   const destination = `the judge's provider ${route.provider}`;
   let message: unknown;
-  let left = false;
   let refused: Refusal | null = null;
   const result = await readHttp<boolean>(
     {
@@ -308,16 +297,12 @@ async function send(ready: Ready, deps: JudgeDeps): Promise<Received> {
       body,
       timeoutMs: Math.max(1, Math.floor(until - performance.now())),
       signal: deps.signal,
-      fetchImpl: guardedFetch(
-        ready,
-        deps,
-        () => {
-          left = true;
-        },
-        (refusal) => {
-          refused = refusal;
-        },
-      ),
+      beforeSend: () => {
+        refused = sendRefusal(ready, deps);
+        return refused === null
+          ? null
+          : outboundFailure("unreachable", refused.failure.reason);
+      },
     },
     route.identity,
     async (response, tookMs) => {
@@ -331,10 +316,11 @@ async function send(ready: Ready, deps: JudgeDeps): Promise<Received> {
     const { failure } = result;
     // Assigned in a callback, which narrowing does not see.
     const stopped = refused as Refusal | null;
-    const late = left ? null : (stopped ?? tooLate(until, deps));
+    const isUnsent = result.unsent === true;
+    const late = isUnsent ? (stopped ?? tooLate(until, deps)) : null;
     return {
       message,
-      unsent: !left,
+      unsent: isUnsent,
       failure: late?.failure ?? {
         code: exchangeReason(failure, until, deps),
         reason: failure.reason,

@@ -44,6 +44,7 @@ export const effectsPart1 = {
             account: Type.Optional(
               Type.Ref("common.schema.json#/$defs/accountBudgetName"),
             ),
+            metered: Type.Optional(Type.Literal(true)),
             effort: Type.Optional(
               Type.Enum(["low", "medium", "high", "max"], { type: "string" }),
             ),
@@ -52,6 +53,9 @@ export const effectsPart1 = {
             ),
             supplier: Type.Optional(
               Type.String({ pattern: "^[a-z][a-z0-9-]{0,63}$" }),
+            ),
+            briefProfile: Type.Optional(
+              Type.Ref("common.schema.json#/$defs/sha256Digest"),
             ),
           },
           { additionalProperties: false },
