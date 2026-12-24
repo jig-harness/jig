@@ -3,7 +3,6 @@
  * level-two sections, its paragraphs, a table's rows, a list's top-level
  * items. The parts stay Markdown; a page renders each with `md()`.
  */
-import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 
 export interface Section {
@@ -210,9 +209,14 @@ export function anchorsOf(markdown: string): Set<string> {
   return anchors;
 }
 
+interface MarkdownNode {
+  type: string;
+  value?: string;
+  children?: MarkdownNode[];
+}
+
 /** The HTML a document carries, comments and code aside. */
-function htmlIn(node: Nodes): string[] {
-  if (node.type === "html")
-    return node.value.startsWith("<!--") ? [] : [node.value];
-  return "children" in node ? node.children.flatMap(htmlIn) : [];
+function htmlIn({ type, value = "", children = [] }: MarkdownNode): string[] {
+  if (type === "html") return value.startsWith("<!--") ? [] : [value];
+  return children.flatMap(htmlIn);
 }
