@@ -28,32 +28,39 @@ export function standbyProblem(
     replication === undefined ? undefined : fields(replication, STANDBY);
   const slot = slots === undefined ? undefined : fields(slots, STANDBY);
   const streaming = stream?.[1] === "streaming" && stream[2] === "sync";
-  const kept =
-    slot?.[1] === "active" &&
-    (slot[2] === "reserved" || slot[2] === "extended");
-  if (streaming && kept) return undefined;
-  const state =
-    replication === undefined
-      ? "the primary gave no answer about its standby"
-      : stream
-        ? `${stream[1]}, ${stream[2]}`
-        : "not connected to the primary";
+  if (streaming && keepsWal(slot)) return undefined;
+  const state = streamState(replication, stream);
   const lead = streaming
     ? `the synchronous standby ${STANDBY} streams (${state}), but`
     : `the synchronous standby ${STANDBY} is not streaming (${state});`;
-  const keeping =
-    slots === undefined
-      ? "the primary gave no answer about its slot"
-      : slot
-        ? `its slot ${STANDBY} is ${slot[1]}, WAL ${slot[2]}`
-        : "it has no replication slot";
-  const cause =
-    slot?.[2] === "lost"
-      ? ": the primary removed WAL the standby still needs, so it cannot catch up"
-      : slot?.[2] === "unreserved"
-        ? ": the next checkpoint may remove WAL the standby still needs"
-        : "";
-  return `${lead} ${keeping}${cause}`;
+  return `${lead} ${slotState(slots, slot)}`;
+}
+
+const keepsWal = (slot: string[] | undefined) =>
+  slot?.[1] === "active" && (slot[2] === "reserved" || slot[2] === "extended");
+
+function streamState(
+  replication: string | undefined,
+  stream: string[] | undefined,
+): string {
+  if (replication === undefined)
+    return "the primary gave no answer about its standby";
+  return stream ? `${stream[1]}, ${stream[2]}` : "not connected to the primary";
+}
+
+const WAL_AT_RISK: Record<string, string> = {
+  lost: ": the primary removed WAL the standby still needs, so it cannot catch up",
+  unreserved: ": the next checkpoint may remove WAL the standby still needs",
+};
+
+function slotState(
+  slots: string | undefined,
+  slot: string[] | undefined,
+): string {
+  if (slots === undefined) return "the primary gave no answer about its slot";
+  if (!slot) return "it has no replication slot";
+  const [, active = "", wal = ""] = slot;
+  return `its slot ${STANDBY} is ${active}, WAL ${wal}${WAL_AT_RISK[wal] ?? ""}`;
 }
 
 /** A server's log from the first loss of the standby's connection on (its
