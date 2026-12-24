@@ -1,6 +1,7 @@
 // Scope: what a person's dispatch or retry does about the pull requests that
 // keep an issue from starting. One whose state may be out of date is read
 // again first, and a refusal names each that is still in the way.
+import { randomInt } from "node:crypto";
 import type { SourceRefresher } from "../intake/index.ts";
 import { type IssueSource, repoName } from "../program/issue-offers.ts";
 import type {
@@ -21,6 +22,9 @@ export interface PullReader {
 
 /** At most this many pull requests are read again for one request. */
 const MAX_READS = 4;
+/** A refusal's reason stays below the protocol's 512 characters, with room
+ * for the capital and full stop of `asSentence`. */
+const MAX_REASON = 500;
 
 export const pullReaderOf = (
   source: Pick<IssueSource, "refresher" | "repositories"> | undefined,
@@ -50,17 +54,21 @@ const samePull = (one: LinkedPull, other: LinkedPull) =>
   one.partition === other.partition && one.target === other.target;
 
 /** Read again each pull request in the way whose state may be out of date,
- * then tell which are still in the way. */
+ * then tell which are still in the way. When more than `MAX_READS` are, the
+ * reads start at a random one, so those that cannot be read do not keep the
+ * others from ever being read. */
 export async function pullsAfterReading(
   hub: Hub,
   { refresher }: PullReader,
   workId: string,
   signal: AbortSignal,
 ): Promise<PullsInTheWay> {
-  const stale = hub
-    .linkedPullsInTheWay(workId)
-    .filter(({ current }) => !current)
-    .slice(0, refresher ? MAX_READS : 0);
+  const all = hub.linkedPullsInTheWay(workId).filter(({ current }) => !current);
+  const start = all.length > MAX_READS ? randomInt(all.length) : 0;
+  const stale = [...all.slice(start), ...all.slice(0, start)].slice(
+    0,
+    refresher ? MAX_READS : 0,
+  );
   const unread: LinkedPull[] = [];
   for (const pull of stale) {
     const { partition, target } = pull;
@@ -72,7 +80,8 @@ export async function pullsAfterReading(
   return { pulls: hub.linkedPullsInTheWay(workId), unread };
 }
 
-/** Why the issue cannot start: each pull request in the way, by name. */
+/** Why the issue cannot start: the pull requests in the way, by name, as
+ * many as fit in a reason; the rest are counted. */
 export function pullOpenReason(
   { pulls, unread }: PullsInTheWay,
   { nameOf }: Pick<PullReader, "nameOf">,
@@ -88,9 +97,17 @@ export function pullOpenReason(
         ? `${name} changed and could not be read again`
         : `${name} changed since the Hub read it`;
   });
-  return each.length === 0
-    ? "a pull request that says it closes this issue may still land; try again"
-    : `a pull request that says it closes this issue may still land: ${each.join("; ")}`;
+  if (each.length === 0)
+    return "a pull request that says it closes this issue may still land; try again";
+  const lead = "a pull request that says it closes this issue may still land: ";
+  const fitting = (shown: number) => {
+    const rest = each.length - shown;
+    const more = rest === 0 ? "" : `; and ${rest} more`;
+    return `${lead}${each.slice(0, shown).join("; ")}${more}`;
+  };
+  let shown = each.length;
+  while (shown > 1 && fitting(shown).length > MAX_REASON) shown -= 1;
+  return fitting(shown);
 }
 
 /** A reason as a person reads it on its own. */
