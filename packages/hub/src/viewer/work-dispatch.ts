@@ -442,6 +442,9 @@ export function workDispatchActions(
         requireVisible(repoName(known.repository));
         if (hub.quarantine().active)
           throw new RequestRefusal("quarantine-active");
+        // Before the open offer or attempt is refused: the page did not show it.
+        if (hub.attemptUnseen(known.issue.work.workId, message.payload.attempt))
+          throw new RequestRefusal("stale-revision");
         const signal = AbortSignal.any([
           request.signal,
           AbortSignal.timeout(READ_MS),
