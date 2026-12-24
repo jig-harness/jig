@@ -117,6 +117,30 @@ const digestOfRow = (cells: readonly Cell[]) =>
     )
     .digest();
 
+const DIGEST_BYTES = 32;
+
+/** One digest over all of them, sorted. They stay packed, at 36 bytes a row, so
+ * a table of millions of rows fits. */
+function digestOfAll(pages: readonly Buffer[]) {
+  const packed = Buffer.concat(pages);
+  const order = Uint32Array.from(
+    { length: packed.length / DIGEST_BYTES },
+    (_, at) => at,
+  ).sort((a, b) =>
+    packed.compare(
+      packed,
+      b * DIGEST_BYTES,
+      (b + 1) * DIGEST_BYTES,
+      a * DIGEST_BYTES,
+      (a + 1) * DIGEST_BYTES,
+    ),
+  );
+  const all = createHash("sha256");
+  for (const at of order)
+    all.update(packed.subarray(at * DIGEST_BYTES, (at + 1) * DIGEST_BYTES));
+  return all.digest("hex");
+}
+
 /** What the table holds: how many rows, and a digest over the sorted digests of
  * each. The engines sort a few texts otherwise, digests all the same. */
 function proofOf(
@@ -125,20 +149,16 @@ function proofOf(
   onPage: (rows: readonly (readonly Cell[])[]) => void = () => undefined,
 ): TableProof {
   const digests: Buffer[] = [];
+  let count = 0;
   for (const page of pagesOf(db, table)) {
     onPage(page);
-    digests.push(...page.map(digestOfRow));
+    digests.push(Buffer.concat(page.map(digestOfRow)));
+    count += page.length;
   }
   // A key with a null in it is not greater or less than another.
-  if (digests.length !== countOf(db, table))
+  if (count !== countOf(db, table))
     refuse(`${table.name} has rows without a whole key`);
-  const all = createHash("sha256");
-  for (const digest of digests.sort(Buffer.compare)) all.update(digest);
-  return {
-    table: table.name,
-    rows: digests.length,
-    digest: all.digest("hex"),
-  };
+  return { table: table.name, rows: count, digest: digestOfAll(digests) };
 }
 
 export const databaseProof = (db: Queries): readonly TableProof[] =>

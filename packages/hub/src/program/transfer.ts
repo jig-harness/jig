@@ -14,8 +14,14 @@ const logger = {
 
 const place = ({ storage }: Config) =>
   storage.postgres?.url ?? storage.databasePath;
+/** With its synchronous copy, which a start from either place must go on
+ * writing. */
 const logOf = ({ recovery }: Config) =>
-  "logPath" in recovery ? recovery.logPath : recovery.url;
+  JSON.stringify(
+    "logPath" in recovery
+      ? [recovery.logPath, recovery.copyPath ?? null]
+      : [recovery.url],
+  );
 
 const notStopped = (cause?: unknown) =>
   new Refusal(
@@ -38,7 +44,7 @@ function requireOneHub(from: Config, to: Config) {
     throw new Refusal(
       "invalid-configuration",
       undefined,
-      "the two configurations must name the same Hub and the same recovery log, and two databases",
+      "the two configurations must name the same Hub, the same recovery log with the same copy, and two databases",
     );
 }
 

@@ -67,11 +67,17 @@ const sqliteDatabase = (config: ListenerStorageConfig): HubDatabase => {
     fill(write) {
       const { sqlite } = connect(config);
       try {
+        // Refused before the first row while anyone else reads the file, and
+        // nobody can begin to. A reader could keep the log from moving into
+        // the main file below, and it would then look like another database's.
+        sqlite.run("PRAGMA locking_mode=EXCLUSIVE");
         sqlite.transaction(() => write(drizzle(sqlite), sql``)).immediate();
-        // The main file must hold it too, or the log beside it looks like
-        // another database's.
         sqlite.run("PRAGMA wal_checkpoint(TRUNCATE)");
       } finally {
+        // The lock goes with the next read, and only then: a closed connection
+        // keeps it while one of its statements is still in memory.
+        sqlite.run("PRAGMA locking_mode=NORMAL");
+        sqlite.query("SELECT 1 FROM sqlite_schema").get();
         sqlite.close();
       }
     },

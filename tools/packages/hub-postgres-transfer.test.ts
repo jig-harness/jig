@@ -198,6 +198,15 @@ test.skipIf(!address)(
     expect(next.number).toBe(9_998);
     await database.owner`DELETE FROM event_record WHERE family='next'`;
 
+    {
+      using reader = new Database(other.config.databasePath);
+      reader.run("PRAGMA journal_mode=WAL");
+      reader.run("BEGIN");
+      reader.query("SELECT count(*) FROM event_record").get();
+      await expect(transferDatabase(server, back)).rejects.toThrow("locked");
+      reader.run("ROLLBACK");
+      expect(reader.query("SELECT 1 FROM event_record").get()).toBeNull();
+    }
     expect(await transferDatabase(server, back)).toEqual(before);
     expect(inspectDatabase(other.config.databasePath)).toMatchObject({
       progress: { fence: 2, commits: 2 },
@@ -273,6 +282,12 @@ test.skipIf(!address)(
       await serve(answers, { overrides: inFile });
       run("transfer", inFile, "invalid-configuration");
       run("transfer", onServer, "two databases", [server]);
+      run("transfer", inFile, "the same copy", [
+        target("copied.json", {
+          ...onServer,
+          recoveryCopyPath: join(directory, "log", "copy.sqlite"),
+        }),
+      ]);
       const moved = run("transfer", inFile, undefined, [server]);
       const line = moved
         .split("\n")
