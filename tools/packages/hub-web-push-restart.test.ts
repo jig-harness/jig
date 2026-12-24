@@ -1,5 +1,9 @@
 // Scope: Web Push receipt and retry persistence across Hub shutdown.
 import { expect, test } from "bun:test";
+import {
+  DeliveryAbandoned,
+  gatedStores,
+} from "../../packages/hub/src/push/delivery-state.ts";
 import type { RawPushResponse } from "../../packages/hub/src/push/transport.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { asAlice, ask, browser, frame } from "./hub-viewer-requests.ts";
@@ -285,6 +289,8 @@ test("a shutdown budget stops waiting for a drain blocked on storage readiness",
   });
   const flushed = pushOf(hub).flush();
   await entered.promise;
+  // The budget also binds a stop that began without one.
+  const unbounded = pushOf(hub).stop();
   const stopped = pushOf(hub).stop(20);
   let outcome: string | symbol;
   try {
@@ -292,13 +298,14 @@ test("a shutdown budget stops waiting for a drain blocked on storage readiness",
     expect(outcome).toBe("stopped");
   } finally {
     afterStop = true;
+    gate.resolve(true);
+    await flushed;
     Object.assign(raw, {
       ready: originalReady,
       feedPosition: originalFeedPosition,
     });
-    gate.resolve(true);
-    await flushed;
   }
+  await unbounded;
   expect(late).toEqual([]);
   expect(tags).toHaveLength(0);
 });
@@ -358,4 +365,51 @@ test("a shutdown budget fences a delivery waiting for storage before it touches 
     await flushed;
   }
   expect(late).toEqual([]);
+});
+
+test("a store left to abandoned work refuses every call, nested ones too", () => {
+  let closed = false;
+  const calls: string[] = [];
+  const store = gatedStores(
+    {
+      read: () => calls.push("read"),
+      seed: { apply: () => calls.push("apply") },
+    },
+    () => closed,
+  );
+  const { seed } = store;
+  store.read();
+  seed.apply();
+  closed = true;
+  expect(() => store.read()).toThrow(DeliveryAbandoned);
+  expect(() => seed.apply()).toThrow(DeliveryAbandoned);
+  expect(calls).toEqual(["read", "apply"]);
+});
+
+test("seed work queued behind the writer does nothing once it is cancelled", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const holding = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const first = hub.hub.withPushSeedBoundary(async (_reads, at) => {
+    holding.resolve();
+    await release.promise;
+    return { at, entries: [] };
+  });
+  await holding.promise;
+  const stopping = new AbortController();
+  let captures = 0;
+  const second = hub.hub.withPushSeedBoundary(async () => {
+    captures += 1;
+    return undefined;
+  }, stopping.signal);
+  const cleared = hub.hub.clearPushSeedBoundary(stopping.signal);
+  // The second capture has passed its fence check and waits for the writer.
+  await hub.hub.ready();
+  await Bun.sleep(20);
+  stopping.abort();
+  release.resolve();
+  await Promise.all([first, second, cleared]);
+  expect(captures).toBe(0);
+  expect(hub.hub.pushSeedBoundary()).toBeDefined();
 });

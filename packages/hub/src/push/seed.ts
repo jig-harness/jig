@@ -163,7 +163,7 @@ function capturePushSeed(
     }
     if (signal?.aborted) return undefined;
     return { at, entries };
-  });
+  }, signal);
 }
 
 /** Capture a missing or expired baseline before startup can decide new work.
@@ -238,7 +238,7 @@ export function createPushSeed(env: SeedEnvironment) {
         measureLoopWork(() => seed.applyBatch(captured, SEED_WRITES_PER_TURN))
       ) {
         if (signal.aborted) return undefined;
-        await env.storage.clearPushSeedBoundary();
+        await env.storage.clearPushSeedBoundary(signal);
         return captured.atMs;
       }
     }

@@ -508,7 +508,6 @@ export function startPushDelivery(
   let dirty = false;
   let lastSweepAtMs = clock.wallMs();
   let pendingScan: DeltaScan | undefined;
-  let stoppingPromise: Promise<void> | undefined;
 
   let refreshReady = true;
 
@@ -825,7 +824,7 @@ export function startPushDelivery(
           await seed();
           return;
         }
-        await storage.clearPushSeedBoundary();
+        await storage.clearPushSeedBoundary(stopping.signal);
       }
       if (!(await readyFor())) return;
       const nowMs = clock.wallMs();
@@ -904,42 +903,46 @@ export function startPushDelivery(
   }, RETRY_SWEEP_MS);
   retryTimer.unref?.();
 
-  function stop(budgetMs?: number): Promise<void> {
-    stoppingPromise ??= (() => {
-      stopping.abort();
-      unsubscribeDecision();
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-      if (retryTimer !== undefined) {
-        clearInterval(retryTimer);
-        retryTimer = undefined;
-      }
-      const work = running;
-      if (work === undefined) return Promise.resolve();
-      if (budgetMs === undefined) return work;
-      return drainWithin(work, budgetMs, () => {
-        const nowMs = clock.wallMs();
-        activeSends.settleDispatched((sending) => {
-          try {
-            settleOutcome({
-              // Only the receipt is written; no retry is scheduled.
-              outcome: { kind: "uncertain", retryAtMs: nowMs },
-              sub: sending.sub,
-              events: sending.events,
-              store,
-              nowMs,
-            });
-          } catch {
-            options.onDefect?.("push");
-          }
+  function beginStop(): void {
+    if (stopping.signal.aborted) return;
+    stopping.abort();
+    unsubscribeDecision();
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    if (retryTimer !== undefined) {
+      clearInterval(retryTimer);
+      retryTimer = undefined;
+    }
+  }
+
+  function abandon(): void {
+    const nowMs = clock.wallMs();
+    activeSends.settleDispatched((sending) => {
+      try {
+        settleOutcome({
+          // Only the receipt is written; no retry is scheduled.
+          outcome: { kind: "uncertain", retryAtMs: nowMs },
+          sub: sending.sub,
+          events: sending.events,
+          store,
+          nowMs,
         });
-        abandoned = true;
-        inFlight.abortAll();
-      }).then(() => undefined);
-    })();
-    return stoppingPromise;
+      } catch {
+        options.onDefect?.("push");
+      }
+    });
+    abandoned = true;
+    inFlight.abortAll();
+  }
+
+  // A bounded call imposes its budget also on a stop that began without one.
+  async function stop(budgetMs?: number): Promise<void> {
+    beginStop();
+    if (running === undefined || abandoned) return;
+    if (budgetMs === undefined) return running;
+    await drainWithin(running, budgetMs, abandon);
   }
 
   return {
