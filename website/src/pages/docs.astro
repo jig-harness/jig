@@ -1,0 +1,192 @@
+---
+// The front of the documentation: where to start, how to run and configure
+// Jig, and the reference. The tree beside it and the module, skill and
+// protocol pages are listed from the repository, so a new one appears with
+// its page.
+import DocLinks from "../components/DocLinks.astro";
+import FormerAnchors from "../components/FormerAnchors.astro";
+import SkillCommand from "../components/SkillCommand.astro";
+import Reading from "../layouts/Reading.astro";
+import { modules, skills } from "../lib/data/index.ts";
+import { currentRelease, hasPage, shownMenu } from "../lib/site.ts";
+
+const { version } = currentRelease();
+/** How Jig works, page by page: the menu's pages, then those only this index lists. */
+const works = [
+  ...(shownMenu().find((n) => n.href === "/factory/")?.pages ?? []),
+  { label: "How it works, in full", href: "/docs/how-it-works/" },
+  { label: "Tests and proofs", href: "/docs/evidence/" },
+].filter((p) => hasPage(p.href.split("#")[0] ?? ""));
+---
+
+<Reading
+  title="Docs"
+  description="Every guide and reference page of Jig: installing, adopting and configuring it, its modules, skills, principles, terms and protocol, and the copies made for agents."
+  heading="Working with Jig"
+  lead="<p>Set Jig up in a repository, look up a setting, or read what a module or a skill does.</p>"
+  sections={[
+    { label: "Get started", href: "#tasks" },
+    { label: "Run and configure", href: "#run" },
+    { label: "Reference", href: "#reference" },
+    { label: "All modules and skills", href: "#all" },
+    { label: "How it works", href: "#works" },
+    { label: "Updates", href: "#updates" },
+    { label: "For an agent", href: "#agents" },
+  ]}
+>
+  <section class="part first" id="tasks">
+    <div class="launch">
+      <h2>Audit your repository</h2>
+      <p>With the plugin installed, ask your coding agent to run the audit. It compares the repository with Jig's modules and suggests where to start.</p>
+      <SkillCommand name="audit" />
+      <div class="actions">
+        <a class="btn" href="/adopt/">Install Jig</a>
+        <a class="go" href="/skills/audit/">Read what the audit does</a>
+      </div>
+    </div>
+    <DocLinks
+      items={[
+        { icon: "repository", href: "/adopt/existing/", title: "Existing repository", note: "Choose a profile, then add one module at a time." },
+        { icon: "plus", href: "/adopt/greenfield/", title: "New project", note: "Go through the kickoff and set the conventions before the first change." },
+      ]}
+    />
+  </section>
+
+  <section class="part" id="run">
+    <h2>Run and configure</h2>
+    <DocLinks
+      items={[
+        { icon: "terminal", href: "/adopt/plugin/", title: "Plugin guide", note: "Requirements, updating, Codex notes and troubleshooting." },
+        { icon: "sliders", href: "/adopt/configuration/", title: "Configuration", note: "Every setting, its values and where it is read from." },
+        { icon: "plug", href: "/adopt/extending/", title: "Extending Jig", note: "Connect your own tracker, commands and reviewers." },
+        { icon: "script", href: "/adopt/mechanisms/", title: "Scripts and models", note: "Which parts are plain scripts and where a model decides." },
+      ]}
+    />
+  </section>
+
+  <section class="part" id="reference">
+    <h2>Reference</h2>
+    <DocLinks
+      items={[
+        { icon: "box", href: "/features/", title: "What Jig includes", note: "What you can run, install or copy today, and what is still to come." },
+        { icon: "folder", href: "/modules/", title: "Modules", note: "The practices, each at three levels, and their mappings to your tools." },
+        { icon: "list", href: "/skills/", title: "Skills", note: "The procedures your coding agent runs, and when to use each." },
+        { icon: "compass", href: "/principles/", title: "Principles", note: "The ideas every module and skill follows." },
+        { icon: "book", href: "/protocol/", title: "Protocol", note: "The records and messages other tools can depend on." },
+        { icon: "letters", href: "/glossary/", title: "Glossary", note: "What each term means. Point at a dotted term on any page to read it there." },
+      ]}
+    />
+  </section>
+
+  <section class="part" id="all">
+    <h2>All modules and skills</h2>
+    <h3 id="ref-modules">Modules</h3>
+    <ul class="many">
+      {modules().map((m) => <li><a href={`/modules/${m.id}/`}><span class="id">{m.id}</span> {m.title}</a></li>)}
+    </ul>
+    <h3 id="ref-skills">Skills</h3>
+    <ul class="many names">
+      {skills().map((s) => <li><a href={`/skills/${s.name}/`}>{s.name}</a></li>)}
+    </ul>
+  </section>
+
+  <section class="part" id="works">
+    <FormerAnchors ids={["ref-works"]} />
+    <h2>How it works</h2>
+    <p class="row">{works.map((p) => <a class="go" href={p.href}>{p.label}</a>)}</p>
+  </section>
+
+  <section class="part" id="updates">
+    <FormerAnchors ids={["ref-more"]} />
+    <h2>Updates</h2>
+    <p class="note">The current release is v{version}.</p>
+    <p class="row">
+      <a class="go" href="/whats-new/">What's new</a>
+      <a class="go" href="/whats-new/#roadmap">Roadmap</a>
+      <a class="go" href="/adopt/plugin/#update-pin-or-remove">Update, pin or remove</a>
+      <a class="go" href="/stats/">Code statistics</a>
+    </p>
+  </section>
+
+  <section class="part" id="agents">
+    <h2>For an agent</h2>
+    <p class="agents">
+      Each page has a Markdown copy at its address with <code>index.md</code> added. The index for agents is
+      at <a href="/llms.txt">llms.txt</a>, the search index at <a href="/search.json">search.json</a> and the glossary at <a
+        href="/glossary.json">glossary.json</a
+      >.
+    </p>
+  </section>
+</Reading>
+
+<style>
+  .part.first {
+    padding-top: 26px;
+  }
+  .launch {
+    margin-bottom: 14px;
+    padding: clamp(22px, 2.6vw, 36px);
+    border: 1px solid var(--line-strong);
+    border-radius: 16px;
+    background:
+      radial-gradient(ellipse at 100% 0, color-mix(in srgb, var(--accent) 19%, transparent), transparent 62%),
+      var(--card);
+  }
+  .launch h2 {
+    margin: 0 0 10px;
+    font-size: clamp(25px, 2.2vw, 32px);
+    font-weight: 650;
+    letter-spacing: -0.045em;
+  }
+  .launch > p {
+    max-width: 58ch;
+    margin: 0 0 18px;
+    color: var(--muted);
+  }
+  .launch .actions {
+    margin-top: 20px;
+  }
+  h3 {
+    margin: 22px 0 10px;
+    font-size: 19px;
+    letter-spacing: -0.02em;
+  }
+  .many {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 155px), 1fr));
+    gap: 0 24px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .many a {
+    display: flex;
+    gap: 10px;
+    padding: 7px 0;
+    font-size: 15px;
+    line-height: 1.4;
+    text-decoration: none;
+  }
+  .many a:hover {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  .names a {
+    font: 500 14px/1.5 var(--mono);
+  }
+  .id {
+    flex: 0 0 32px;
+    color: var(--accent);
+    font: 500 13.5px/1.6 var(--mono);
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 28px;
+    margin: 0;
+  }
+  .agents {
+    max-width: 66ch;
+    margin: 0;
+  }
+</style>

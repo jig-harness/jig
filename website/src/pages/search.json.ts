@@ -1,6 +1,7 @@
 // The search index: pages, modules and their levels, the factory's stations
 // and scaffolding jobs, skills and terms. Built at build time; the browser
-// filters it (scripts/site.ts).
+// filters it (scripts/header.ts).
+import { REFERENCE, stationHref } from "../lib/factory-anchors.ts";
 import {
   factory,
   features,
@@ -17,6 +18,7 @@ import {
 } from "../lib/data/factory.ts";
 import { LEVEL_NAME, LEVELS } from "../lib/data/modules.ts";
 import { protocolChapters } from "../lib/protocol-source.ts";
+import type { SearchEntry } from "../lib/search.ts";
 import { headingId } from "../lib/view.ts";
 
 const plain = (md: string) =>
@@ -38,19 +40,34 @@ const JOB_LABEL: Record<string, string> = {
 
 const PAGES: [string, string, string][] = [
   [
-    "What you get",
+    "From issue to merge",
+    "/",
+    "home jig overview start issue build check repair review merge in your session with a hub steps",
+  ],
+  [
+    "Docs",
+    "/docs/",
+    "docs documentation reference index all pages guides llms.txt markdown agent",
+  ],
+  [
+    "What Jig includes",
     "/features/",
-    "features what you get tooling skills gates audit learning loop reflection change notes changelog tracker configuration launcher",
+    "features what jig includes tooling skills gates audit learning loop reflection change notes changelog tracker configuration",
   ],
   [
-    "Get started with Jig",
+    "Dashboard",
+    "/dashboard/",
+    "dashboard hub live demo sample data try work merge pull requests inbox answer question queue hold stop retry health machines accounts capacity",
+  ],
+  [
+    "Install Jig",
     "/adopt/",
-    "get started getting started install claude code codex agent prompt setup jig.yaml configure requirements bun first audit",
+    "get started getting started template upgrade reference shared tooling install claude code codex agent prompt setup jig.yaml configure requirements bun first audit",
   ],
   [
-    "The jig plugin",
+    "Plugin guide",
     "/adopt/plugin/",
-    "plugin drive loop issue pickup codex notes update pin remove where it works troubleshooting release",
+    "plugin install requirements configure use a skill drive loop issue pickup codex notes update pin remove where it works troubleshooting release",
   ],
   [
     "Configuration",
@@ -58,29 +75,34 @@ const PAGES: [string, string, string][] = [
     "configuration layers jig.yaml user repository environment overlay tracker adapter linear",
   ],
   [
-    "Extending and adapting Jig",
+    "Extending Jig",
     "/adopt/extending/",
-    "extend adapt interface adapter tracker linear jira store reflection notion command hook forge github gitlab ci github actions windows macos linux operating system wsl launcher provider requirements",
+    "extend adapt interface adapter tracker linear jira store reflection notion command hook forge github gitlab ci github actions windows macos linux operating system wsl provider requirements",
   ],
   [
-    "Where the model is in the loop",
+    "Scripts and models",
     "/adopt/mechanisms/",
-    "mechanisms deterministic reasoned model script boundary ledger marker receipt outcome log dispatcher tick drive pass implementer arbiter audit probe judgement failure",
+    "mechanisms deterministic reasoned model script boundary ledger marker receipt outcome log drive pass implementer arbiter audit probe judgement failure",
   ],
   [
-    "Adoption guide · existing repository",
+    "Adopt Jig in an existing repository",
     "/adopt/existing/",
     "brownfield audit ladder profile order grandfathering coverage gate",
   ],
   [
-    "Greenfield guide · new project",
+    "Adopt Jig in a new project",
     "/adopt/greenfield/",
     "kickoff phases new project",
   ],
   [
-    "Jig as a software factory",
+    "How it works: many changes at once",
     "/factory/",
-    "software factory line dispatcher scaffolding context verification guides catches knowledge stations design planning pipeline pr loop learning loop flywheel platform person merge",
+    "software factory overview lanes changes agents parallel share instructions checks knowledge before after merge learning loop",
+  ],
+  [
+    "Architecture: what runs where, and who decides",
+    "/factory/architecture/",
+    "architecture hub server session machine worker publisher viewer administrator lease claim credentials records merge request offline outage",
   ],
   [
     "The line",
@@ -88,32 +110,32 @@ const PAGES: [string, string, string][] = [
     "line execution work item pull request loop pick up build open drive repair merge follow up stations rails",
   ],
   [
-    "With nobody at the keyboard: the dispatcher",
+    "With a hub: work that starts by itself",
     "/factory/unattended/",
-    "dispatcher unattended nobody at the keyboard tick timer pickup re-arm re-drive follow-up notification phone morning outcome log dashboard account slot wall usage limit nudge serialized area held labels drift",
+    "hub server machine unattended nobody at the keyboard pickup review round repair follow-up inbox queue merge health notification phone dashboard account usage limit reserve lease isolated agent publisher webhook",
   ],
   [
-    "Deciding what to build: the feature pipeline",
-    "/factory/design/",
-    "design planning feature pipeline research requirements prd architecture prototype plan epic stages",
+    "How it works, in full: the exact rules",
+    REFERENCE,
+    "factory stations rules design planning feature pipeline research requirements prd architecture prototype plan epic scaffolding context verification guides catches knowledge jobs modules learning loop flywheel miss lens reflection platform person",
   ],
   [
-    "What it stands on: the scaffolding",
-    "/factory/scaffolding/",
-    "scaffolding context verification guides catches knowledge jobs modules configuration layers tracker interface adapters",
+    "Tests and proofs behind the architecture",
+    "/docs/evidence/",
+    "evidence tests proofs formal lease hub architecture",
   ],
   [
-    "The loop that sharpens it",
-    "/factory/learning-loop/",
-    "learning loop flywheel miss lens fixture validate measure reflection memory promotion",
-  ],
-  [
-    "What's new and what's next",
+    "What's new",
     "/whats-new/",
-    "changelog roadmap release version",
+    "changelog roadmap release version latest next planned",
   ],
   [
-    "Code statistics: what Jig is made of",
+    "Earlier releases",
+    "/whats-new/earlier/",
+    "changelog history old versions release notes archive",
+  ],
+  [
+    "Code statistics",
     "/stats/",
     "code stats statistics lines of code loc size languages modules tests ratio areas kinds",
   ],
@@ -122,15 +144,7 @@ const PAGES: [string, string, string][] = [
   ["Glossary", "/glossary/", "glossary terms"],
 ];
 
-interface Entry {
-  kind: string;
-  label: string;
-  sub: string;
-  href: string;
-  key: string;
-}
-
-const pageEntries = (): Entry[] =>
+const pageEntries = (): SearchEntry[] =>
   PAGES.map(([label, href, words]) => ({
     kind: "Page",
     label,
@@ -139,7 +153,7 @@ const pageEntries = (): Entry[] =>
     key: `${label} ${words}`.toLowerCase(),
   }));
 
-function moduleEntries(): Entry[] {
+function moduleEntries(): SearchEntry[] {
   const jobs = jobsByModule(factory());
   return modules().flatMap((m) => {
     const jl = (jobs.get(m.id) ?? []).map((j) => JOB_LABEL[j]).join(", ");
@@ -178,7 +192,7 @@ const actorText = (a: Actor) =>
         ? `${a.name} (opt-in)`
         : a.name;
 
-function stationEntries(): Entry[] {
+function stationEntries(): SearchEntry[] {
   const f = factory();
   return [...f.pipeline, ...f.line].map((s) => {
     const who = s.actors.map(actorText).join(" · ");
@@ -186,25 +200,25 @@ function stationEntries(): Entry[] {
       kind: "Station",
       label: stationLabel(s),
       sub: who,
-      href: `/factory/#station-${s.id}`,
+      href: stationHref(s.id),
       key: `${partOf(s)} ${s.name} station ${who}`.toLowerCase(),
     };
   });
 }
 
-const jobEntries = (): Entry[] =>
+const jobEntries = (): SearchEntry[] =>
   factory().jobs.map((j) => {
     const ver = j.id === "verification";
     return {
       kind: "Scaffolding",
       label: j.name + (ver ? " · guides and catches" : ""),
       sub: clip(plain(j.means)),
-      href: `/factory/scaffolding/#job-${j.id}`,
+      href: `${REFERENCE}#what-it-stands-on`,
       key: `scaffolding ${j.name} ${plain(j.means)}${ver ? " guide guides catch catches" : ""}`.toLowerCase(),
     };
   });
 
-const featureEntries = (): Entry[] =>
+const featureEntries = (): SearchEntry[] =>
   features().features.map((x) => ({
     kind: "Feature",
     label: x.title,
@@ -213,7 +227,7 @@ const featureEntries = (): Entry[] =>
     key: `${x.title} ${plain(x.body)} ${x.skills.join(" ")} ${x.modules.join(" ")}`.toLowerCase(),
   }));
 
-const skillEntries = (): Entry[] =>
+const skillEntries = (): SearchEntry[] =>
   skills().map((s) => ({
     kind: s.agent ? "Agent" : "Skill",
     label: s.command,
@@ -222,7 +236,7 @@ const skillEntries = (): Entry[] =>
     key: `${s.name} ${s.command} ${plain(s.purpose)}`.toLowerCase(),
   }));
 
-const termEntries = (): Entry[] =>
+const termEntries = (): SearchEntry[] =>
   glossary().map((e) => ({
     kind: "Term",
     label: e.term,
