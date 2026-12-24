@@ -45,7 +45,7 @@ import { type Issue, IssueIneligible } from "./issue.ts";
 import {
   type ClaimRecord,
   freeEnd,
-  isLinear,
+  trackerKind,
   retryLinearClaim,
 } from "./linear-claim.ts";
 import {
@@ -356,7 +356,8 @@ export function hostAttempts(
     slot: Slot,
   ): Assignment {
     const { itemId, baseSha, testPostgres } = target;
-    const linear = isLinear(grant.workId) ? ports.linear : undefined;
+    const linear =
+      trackerKind(grant.workId) === "linear" ? ports.linear : undefined;
     const record: ClaimRecord = {};
     const save = () => {
       const current = slot.read();
