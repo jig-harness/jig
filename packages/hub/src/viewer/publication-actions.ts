@@ -1,3 +1,4 @@
+import { operatesOn } from "../core/viewer/access.ts";
 import type {
   PublicationDecideRequest,
   PublicationShowRequest,
@@ -54,7 +55,7 @@ export function publicationActions({
         payload: { workId },
       } = request.message as PublicationShowRequest;
       const repo = repositoryOf(workId);
-      if (!repo || !access.repositories.includes(repo))
+      if (!repo || !operatesOn(access, repo))
         throw new RequestRefusal("not-found");
       const status = hub.publicationStatus(workId, generation, verifiedHosts);
       return {
@@ -78,7 +79,7 @@ export function publicationActions({
       await checkAuthority(hub, request.signal);
       const { id, payload } = request.message as PublicationDecideRequest;
       const repo = repositoryOf(payload.workId);
-      if (!repo || !access.repositories.includes(repo))
+      if (!repo || !operatesOn(access, repo))
         throw new RequestRefusal("not-found");
       const result = await hub.decidePublication({
         id,

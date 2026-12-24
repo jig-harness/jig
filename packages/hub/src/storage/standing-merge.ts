@@ -16,7 +16,7 @@ import {
 import { latestEvent } from "./source-events.ts";
 import { readsClosed } from "./source-facts.ts";
 import type { SourceTarget } from "./source-model.ts";
-import { readViewer } from "./viewers.ts";
+import { readViewer, unchangedSince } from "./viewers.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
 type End = NonNullable<MergeWish["endReason"]>;
@@ -219,7 +219,7 @@ function standingAccess(db: Queries, stored: StoredMergeWish, nowMs: number) {
   const grant = readViewer(db, stored.principalId);
   return (
     grant?.status === "active" &&
-    grant.grantRevision === stored.grantRevision &&
+    unchangedSince(grant, stored.grantRevision) &&
     grant.expiresAtMs > nowMs &&
     grant.capabilities.includes("work.merge") &&
     grant.repositories.includes(stored.repoId) &&

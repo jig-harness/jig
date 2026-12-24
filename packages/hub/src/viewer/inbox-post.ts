@@ -5,6 +5,7 @@
 // repository's work reads its messages. A message stores context only: it
 // never answers a parked decision, retries work, authorizes a write or changes
 // what is eligible.
+import { repositoriesWith } from "../core/viewer/access.ts";
 import {
   INBOX_MESSAGE_LIFETIME_MS,
   type InboxListRequest,
@@ -64,7 +65,7 @@ export function inboxPostHandlers({
       viewerValue(viewers.verifyAccess(access));
       const { id, payload } = request.message as InboxPostRequest;
       const { idempotencyKey, kind, text } = payload;
-      const repoId = access.repositories.find(
+      const repoId = repositoriesWith(access, "work.operate").find(
         (repo) => repo.toLowerCase() === payload.repoId.toLowerCase(),
       );
       if (!repoId) throw new RequestRefusal("outside-scope");
@@ -115,7 +116,7 @@ export function inboxPostHandlers({
       // Room for the envelope and the counts.
       let room = MAX_INBOX_LIST_BYTES - 1_024;
       const read = await hub.inboxMessages(
-        access.repositories,
+        repositoriesWith(access, "work.read"),
         serverTimeMs - INBOX_MESSAGE_LIFETIME_MS,
         payload.limit ?? MAX_INBOX_LIST,
       );

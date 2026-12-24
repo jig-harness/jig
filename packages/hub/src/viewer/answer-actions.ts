@@ -1,6 +1,7 @@
 // Scope: a person's answer to a question that an agent asked through the Hub
 // (OP-VIEW-22, POST /feed/work/answer). Whoever may operate the repository's
 // work in a signed-in browser may answer, and nobody else.
+import { operatesOn } from "../core/viewer/access.ts";
 import type { WorkAnswerRequest } from "@jig/protocol/contract";
 import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
@@ -66,7 +67,7 @@ export function answerActions({
       viewerValue(viewers.verifyAccess(access));
       const { id, payload } = request.message as WorkAnswerRequest;
       const repo = repositoryOf(payload.workId);
-      if (!repo || !access.repositories.includes(repo))
+      if (!repo || !operatesOn(access, repo))
         throw new RequestRefusal("not-found");
       const result = await hub.answerQuestion({
         id,

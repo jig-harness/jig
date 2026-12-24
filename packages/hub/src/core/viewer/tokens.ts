@@ -7,6 +7,7 @@ import type {
   ViewerTokenRevokeRequest,
   ViewerTokenRevokedReply,
 } from "@jig/protocol/contract";
+import { holdsOn } from "./access.ts";
 import {
   hex,
   intersect,
@@ -18,6 +19,7 @@ import {
   refuse,
   succeed,
   type BearerViewerAccess,
+  type LiveViewerGrant,
   type ViewerProof,
   type ViewerResult,
   type ViewerTokenDirectory,
@@ -105,6 +107,27 @@ function proofOf(actor: TokenActor): ViewerProof | undefined {
   return "session" in actor ? actor.session : actor.bearer;
 }
 
+/** Which of these repositories the grant gives with every asked capability.
+ * Without a choice, a token gets those and no other. */
+function repositoriesFor(
+  grant: LiveViewerGrant,
+  asked: readonly string[] | undefined,
+  capabilities: LiveViewerGrant["capabilities"],
+): string[] | undefined {
+  if (!capabilities.every((one) => grant.capabilities.includes(one)))
+    return undefined;
+  if (!grant.parts) {
+    const repos = uniqueSorted(asked ?? grant.repositories);
+    return repos.every((repo) => grant.repositories.includes(repo))
+      ? repos
+      : undefined;
+  }
+  const given = (repo: string) =>
+    capabilities.every((capability) => holdsOn(grant, capability, repo));
+  const repos = uniqueSorted(asked ?? grant.repositories.filter(given));
+  return repos.length && repos.every(given) ? repos : undefined;
+}
+
 function ownerOf(actor: TokenActor): string {
   if ("administratorFor" in actor) return actor.administratorFor;
   return "session" in actor
@@ -175,17 +198,18 @@ export function createViewerTokens(
         const actor = writeActor(issuer, transaction, now, signal);
         if (!actor.ok) return actor;
         const { grant } = transaction;
-        const repos = uniqueSorted(payload.repositories ?? grant.repositories);
         const capabilities = uniqueSorted(payload.capabilities);
+        const repos = repositoriesFor(
+          grant,
+          payload.repositories,
+          capabilities,
+        );
         if (
           (payload.tokenClass === "service-read") !==
             (grant.principalKind === "service") ||
           capabilities.length === 0 ||
           capabilities.includes("work.merge") ||
-          repos.some((repo) => !grant.repositories.includes(repo)) ||
-          capabilities.some(
-            (capability) => !grant.capabilities.includes(capability),
-          )
+          repos === undefined
         )
           return refuse(
             "outside-scope",
@@ -223,6 +247,9 @@ export function createViewerTokens(
             renewedUntilMs,
           ),
           grantRevision: grant.grantRevision,
+          ...("session" in issuer && issuer.session.sessionHash
+            ? { sessionHash: issuer.session.sessionHash }
+            : {}),
           ...(payload.clientCorrelationId === undefined
             ? {}
             : { clientCorrelationId: payload.clientCorrelationId }),
@@ -239,7 +266,7 @@ export function createViewerTokens(
           proofOf(issuer),
         );
         return commit.ok ? succeed(issued(secret, record, now)) : commit;
-      });
+      }, proofOf(issuer));
     },
 
     refresh(
@@ -279,11 +306,14 @@ export function createViewerTokens(
               "rate-limited",
               "This viewer already holds the maximum number of active tokens.",
             );
+          // The new token stands on the session that made the first one, so
+          // another session's groups never carry it on.
+          const held = transaction.grantOf(prior);
           const capabilities = intersect(
             prior.capabilities,
-            grant.capabilities,
+            held?.capabilities ?? [],
           );
-          if (!capabilities.length)
+          if (!held || !capabilities.length)
             return refuse(
               "outside-scope",
               "The viewer grant leaves this token no capability.",
@@ -294,7 +324,7 @@ export function createViewerTokens(
           );
           const expiresAtMs = Math.min(
             now + DAY,
-            grant.expiresAtMs,
+            held.expiresAtMs,
             renewedUntilMs,
           );
           if (expiresAtMs <= now)
@@ -307,12 +337,13 @@ export function createViewerTokens(
             label: prior.label,
             principalId: session.principalId,
             predecessorId: prior.tokenId,
-            repositories: intersect(prior.repositories, grant.repositories),
+            repositories: intersect(prior.repositories, held.repositories),
             capabilities,
             createdAtMs: now,
             expiresAtMs,
             renewedUntilMs,
             grantRevision: grant.grantRevision,
+            ...(prior.sessionHash ? { sessionHash: prior.sessionHash } : {}),
             ...(payload.clientCorrelationId === undefined
               ? {}
               : { clientCorrelationId: payload.clientCorrelationId }),
@@ -347,6 +378,7 @@ export function createViewerTokens(
           );
           return commit.ok ? succeed(issued(secret, record, now)) : commit;
         },
+        session,
       );
     },
 
@@ -392,6 +424,7 @@ export function createViewerTokens(
               })
             : commit;
         },
+        proofOf(actor),
       );
     },
 
@@ -454,7 +487,7 @@ export function createViewerTokens(
             totalEstimate: null,
           },
         });
-      });
+      }, proofOf(actor));
     },
   };
 }

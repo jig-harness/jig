@@ -1,3 +1,4 @@
+import { holdsOn } from "../core/viewer/access.ts";
 import type {
   MergeControl,
   MergeStatusReply,
@@ -129,7 +130,8 @@ function recordWish(
   if (!baseSha || !headSha || !baseRef || movedOn(target.pull, payload))
     return refuse("stale-revision");
   const askedBy = forgeLoginFor(caller.access, target.repoId);
-  if (!askedBy) return refuse("outside-scope");
+  if (!askedBy || !holdsOn(caller.access, "work.merge", target.repoId))
+    return refuse("outside-scope");
   const { nowMs, epoch } = scope;
   if (
     item.repositoryId &&
@@ -179,6 +181,11 @@ function recordWish(
   return { ...changed, repoId: wish.repoId, requestId: wish.wish.requestId };
 }
 
+/** Whoever may merge or operate a repository's work may take back a wish. */
+const withdraws = (access: MergeDecisionScope["access"], repoId: string) =>
+  holdsOn(access, "work.merge", repoId) ||
+  holdsOn(access, "work.operate", repoId);
+
 function withdrawWish(
   db: Queries,
   payload: MergeWithdrawRequest["payload"],
@@ -188,7 +195,7 @@ function withdrawWish(
   if (
     !stored ||
     (stored.workId !== payload.workId && stored.pullId !== payload.workId) ||
-    !scope.access.repositories.includes(stored.repoId)
+    !withdraws(scope.access, stored.repoId)
   )
     return refuse("not-found");
   const target = mergePulls(db, stored.pullId, scope).next().value;
@@ -283,7 +290,10 @@ export function mergeWishOperations(
           if (prior.kind === "conflict") return refuse("key-reused");
           if (prior.kind === "prior") {
             const { repoId, receipt } = readReceipt(prior.outcome);
-            return caller.access.repositories.includes(repoId)
+            const visible = wish
+              ? holdsOn(caller.access, "work.merge", repoId)
+              : withdraws(caller.access, repoId);
+            return visible
               ? { ...unchanged, receipt }
               : refuse("not-found");
           }

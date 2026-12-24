@@ -99,6 +99,10 @@ function linkedPull(
   };
 }
 
+/** Whether the reader of a row may know that this host worked in this
+ * repository. */
+export type SeesHost = (repoId: string, hostId: string) => boolean;
+
 /** One link to each peer, however many relations or producers state it. Who may
  * see the host learns that an attempt opened the pull request, also when the
  * source states the link too. A host may name only the repository that the peer
@@ -106,7 +110,7 @@ function linkedPull(
 function peersOf(
   { links, published }: LinkedItems,
   kind: SourceItemView["kind"],
-  hostIds: readonly string[],
+  seesHost: SeesHost,
   nameOf: NameOf,
 ) {
   const peers = new Map<string, Peer>();
@@ -119,7 +123,7 @@ function peersOf(
       add({ peer: link.peer, linkSource: sourceOf(link) });
   for (const { peer, hostId, repoId } of published)
     if (hostId === undefined) add({ peer, linkSource: "manual" });
-    else if (hostIds.includes(hostId) && nameOf(peer) === repoId)
+    else if (seesHost(repoId, hostId) && nameOf(peer) === repoId)
       add({ peer, linkSource: "dispatcher" });
   return [...peers.values()];
 }
@@ -153,13 +157,13 @@ export function linkFacts(
   item: SourceItemView,
   linked: LinkedItems,
   nameOf: NameOf,
-  hostIds: readonly string[],
+  seesHost: SeesHost,
 ): Partial<ViewerRowUpdate> {
-  const issues = peersOf(linked, "issue", hostIds, nameOf)
+  const issues = peersOf(linked, "issue", seesHost, nameOf)
     .map((link) => linkedIssue(link, nameOf))
     .filter((link) => link !== undefined)
     .slice(0, MAX_LINKS);
-  const pulls = peersOf(linked, "pull", hostIds, nameOf)
+  const pulls = peersOf(linked, "pull", seesHost, nameOf)
     .map((link) => linkedPull(link, nameOf))
     .filter((link) => link !== undefined)
     .sort((a, b) => Number(ended(a)) - Number(ended(b)))

@@ -4,6 +4,7 @@
 // dispatch reads the base branch and its provider policy from GitHub. When that
 // read fails, for example with the Hub's GitHub read budget exhausted, the Hub
 // makes no offer, keeps the reason for Work and answers 503.
+import { operatesOn } from "../core/viewer/access.ts";
 import type { WorkDispatchRequest } from "@jig/protocol/contract";
 import type { HubClock } from "../core/clock.ts";
 import { viewerValue } from "../identity/refusals.ts";
@@ -396,7 +397,7 @@ export function workDispatchActions(
         source && dispatchTarget(message.payload.workId, source, hub);
       if (!source || !known) throw new RequestRefusal("not-found");
       const requireVisible = (repo: string) => {
-        if (!access.repositories.includes(repo))
+        if (!operatesOn(access, repo))
           throw new RequestRefusal("not-found");
       };
       // A repeated request for a routed issue is judged by the repository of its

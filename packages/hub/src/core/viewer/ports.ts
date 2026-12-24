@@ -96,7 +96,26 @@ export function workAccountsOf({
   return accounts;
 }
 
+/** What one source of access gives: the per-person grant, or one mapped group. */
+export interface AccessPart {
+  readonly repositories: readonly string[];
+  readonly capabilities: readonly ViewerCapability[];
+  readonly fleetScope: FleetScope;
+  readonly visibleHostIds: readonly string[];
+  /** The session a group part was verified for. The person's terms have none. */
+  readonly sessionHash?: string;
+}
+
+/** A part of a grant, with when it ends: the person's own terms at their end
+ * date, a group with the session that verified it. */
+export interface GrantPart extends AccessPart {
+  readonly expiresAtMs: number;
+}
+
 export interface LiveViewerGrant extends ForgeLogins {
+  /** Set when a mapped group gives something. The lists beside it are then the
+   * union of the parts, and `expiresAtMs` the end of the last of them. */
+  parts?: readonly GrantPart[];
   workIdentities?: WorkIdentities;
   principalId: string;
   principalKind: "human" | "service";
@@ -120,6 +139,9 @@ export interface ViewerTokenRecord {
   expiresAtMs: number;
   renewedUntilMs: number;
   grantRevision: number;
+  /** The browser session that made the token, or the first one it replaces.
+   * The token has that session's group part for as long as it is open. */
+  sessionHash?: string;
   revokedAtMs: number | null;
   clientCorrelationId?: string;
   predecessorId?: string;
@@ -142,8 +164,14 @@ export interface ViewerProof {
   readonly tokenHash?: string;
 }
 
+/** Whose group part a directory transaction reads: that of the session itself,
+ * or of the one that made the token. */
+export type ViewerStanding = Pick<ViewerProof, "sessionHash" | "tokenHash">;
+
 export interface ViewerTokenTransaction {
   grant: LiveViewerGrant;
+  /** The grant a token stands on, with the group part of its own session. */
+  grantOf(token: ViewerTokenRecord): LiveViewerGrant | undefined;
   token(tokenId: string): ViewerTokenRecord | undefined;
   activeCount(nowMs: number): number;
   listAfter(after: string, limit: number): readonly ViewerTokenRecord[];
@@ -189,6 +217,7 @@ export interface ViewerTokenDirectory {
     principalId: string,
     signal: AbortSignal,
     read: (transaction: ViewerTokenTransaction) => Awaitable<ViewerResult<T>>,
+    standing?: ViewerStanding,
   ): Promise<ViewerResult<T>>;
   /** Subscribe before rechecking authorization so a held poll cannot miss a withdrawal. */
   subscribe(
@@ -200,6 +229,7 @@ export interface ViewerTokenDirectory {
     principalId: string,
     signal: AbortSignal,
     decide: (transaction: ViewerTokenTransaction) => Awaitable<ViewerResult<T>>,
+    standing?: ViewerStanding,
   ): Promise<ViewerResult<T>>;
 }
 
@@ -219,6 +249,9 @@ export interface ViewerAccess extends ForgeLogins {
   fleetScope: FleetScope;
   teamIds: readonly string[];
   visibleHostIds: readonly string[];
+  /** Set when a mapped group gives something: what each source of access gives.
+   * The lists above are then only their union. Ask `access.ts` for a pair. */
+  parts?: readonly (AccessPart & Pick<GrantPart, "sessionHash">)[];
   /** The stored browser session that vouches for this access, if one does. */
   sessionHash?: string;
 }

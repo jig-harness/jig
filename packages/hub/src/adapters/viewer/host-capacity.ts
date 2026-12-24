@@ -1,4 +1,6 @@
 // Scope: host rows as seen by one viewer, shared by Health and host.capacity.
+import { measurementReader } from "./measurement-reader.ts";
+import { fleetAccess } from "../../core/viewer/access.ts";
 import type {
   HostCapacityEntry,
   HostCapacityRequest,
@@ -6,7 +8,6 @@ import type {
 import { refuse, succeed, type ViewerAccess } from "../../core/viewer/ports.ts";
 import { cleanHostName, isAddressHostName } from "../../storage/host-names.ts";
 import type { RecoveredHubStorage } from "../../storage/index.ts";
-import { viewerSubject } from "../../storage/viewers.ts";
 import {
   ownerOf,
   sameGrant,
@@ -48,9 +49,6 @@ interface PageCursor {
   readonly after: string;
   readonly watermark: number;
 }
-
-export const readsFleet = ({ capabilities }: ViewerAccess) =>
-  capabilities.includes("health.read") || capabilities.includes("fleet.read");
 
 function displayName(hostId: string, label: string) {
   const name = cleanHostName(label);
@@ -125,16 +123,22 @@ function lastDay({
 }: Pick<FleetOptions, "storage" | "repositories" | "now">) {
   const kept = new Map<string, { atMs: number; metrics: Metrics | null }>();
   return (
-    { principalId, grantRevision }: ViewerAccess,
+    access: ViewerAccess,
     hostId: string,
   ): Metrics | null => {
-    const key = JSON.stringify([principalId, grantRevision, hostId]);
+    const { principalId, grantRevision, scopeDigest } = access;
+    const key = JSON.stringify([
+      principalId,
+      grantRevision,
+      scopeDigest,
+      hostId,
+    ]);
     const nowMs = now();
     const prior = kept.get(key);
     if (prior && nowMs >= prior.atMs && nowMs - prior.atMs < METRICS_MS)
       return prior.metrics;
     const read = storage.hostMetrics24h(
-      { subject: viewerSubject(principalId), grantRevision, repositories },
+      measurementReader(access, repositories),
       hostId,
     );
     const metrics = read.ok ? read.metrics : null;
@@ -177,9 +181,11 @@ export function createHostCapacity({
   const startedAtMs = now();
   const metricsOf = lastDay({ storage, repositories, now });
 
-  function hosts(access: ViewerAccess, after = "", limit = MAX_HOSTS) {
-    if (!readsFleet(access) || access.fleetScope === "none")
+  function hosts(viewer: ViewerAccess, after = "", limit = MAX_HOSTS) {
+    const fleet = fleetAccess(viewer);
+    if (!fleet)
       return { items: [], total: 0, rest: [] };
+    const access: ViewerAccess = fleet;
     const nowMs = now();
     const allowed = new Set(access.visibleHostIds);
     const visible = storage

@@ -16,15 +16,25 @@ import {
   measureLoopWork,
   observeLoopPass,
 } from "../adapters/loop-stalls.ts";
-import { visibleHosts } from "../adapters/viewer/recovered-directory.ts";
+import {
+  type GrantReader,
+  grantReader,
+  visibleHosts,
+} from "../adapters/viewer/recovered-directory.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { HubClock } from "../core/clock.ts";
+import {
+  holdsOn,
+  readsFleet,
+  repositoriesWith,
+} from "../core/viewer/access.ts";
+import type { GroupAccess } from "../core/viewer/group-access.ts";
+import type { LiveViewerGrant } from "../core/viewer/ports.ts";
 import type { SourcesConfig } from "../program/sources-config.ts";
 import { FEED_DECISIONS } from "../storage/feed-changes.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import type { SharedPullOpenings } from "../storage/publication.ts";
 import type { PushTransitionKeys } from "../storage/push-seed.ts";
-import type { StoredViewer } from "../storage/viewers.ts";
 import { encryptWebPush, validatePushKeys } from "./crypto.ts";
 import {
   type DeltaScan,
@@ -104,6 +114,8 @@ export interface PushDeliveryOptions {
   readonly transport: PushTransport;
   readonly repositories: readonly BoundRepository[];
   readonly sources?: SourcesConfig;
+  /** What the running mapping gives the provider's groups. */
+  readonly groups?: GroupAccess | undefined;
   readonly clock: HubClock;
   readonly coalesceMs?: number;
   /** How long a device subscribed through a trusted front may stay unseen. */
@@ -124,26 +136,35 @@ export interface PushDeliveryHandle extends AsyncDisposable {
 }
 
 type ViewerEligibility =
-  | { readonly kind: "ok"; readonly viewer: StoredViewer }
+  | { readonly kind: "ok"; readonly viewer: LiveViewerGrant }
   | { readonly kind: "defer" }
   | { readonly kind: "invalid" };
 
+/** Whom this device's notices are for, while they may read any work: with the
+ * group part of the session that subscribed the device. */
+function pushViewerOf(
+  grantOf: GrantReader,
+  { viewer, sessionHash }: StoredPushSubscription,
+  nowMs: number,
+): LiveViewerGrant | undefined {
+  const grant = grantOf(viewer, sessionHash ?? undefined);
+  return grant &&
+    grant.expiresAtMs > nowMs &&
+    grant.capabilities.includes("work.read") &&
+    repositoriesWith(grant, "work.read").length > 0
+    ? grant
+    : undefined;
+}
+
 function checkViewerEligibility(
-  storage: PushDeliveryStorage,
+  { storage, grantOf }: Pick<InspectionEnv, "storage" | "grantOf">,
   sub: StoredPushSubscription,
   frontTermMs: number,
   nowMs: number,
 ): ViewerEligibility {
   if (subscriptionLapsed(sub, frontTermMs, nowMs)) return { kind: "invalid" };
-  const viewer = storage.findViewer(sub.viewer);
-  if (
-    viewer?.status !== "active" ||
-    viewer.expiresAtMs <= nowMs ||
-    viewer.repositories.length === 0 ||
-    !viewer.capabilities.includes("work.read")
-  ) {
-    return { kind: "invalid" };
-  }
+  const viewer = pushViewerOf(grantOf, sub, nowMs);
+  if (!viewer) return { kind: "invalid" };
   if (sub.sessionHash !== null && !storage.findSession(sub.sessionHash)) {
     return { kind: "invalid" };
   }
@@ -157,12 +178,21 @@ function checkViewerEligibility(
 
 function canSeeEvent(
   storage: PushDeliveryStorage,
-  viewer: StoredViewer,
+  viewer: LiveViewerGrant,
   event: Pick<PushCandidateEvent, "repoId" | "requiresHostId">,
 ): boolean {
-  if (!viewer.repositories.includes(event.repoId)) return false;
-  if (event.requiresHostId === undefined) return true;
-  return visibleHosts(storage, viewer).includes(event.requiresHostId);
+  const { repoId, requiresHostId } = event;
+  if (!holdsOn(viewer, "work.read", repoId)) return false;
+  if (requiresHostId === undefined) return true;
+  // A part shows its hosts only beside its own repositories.
+  return viewer.parts
+    ? viewer.parts.some(
+        (part) =>
+          readsFleet(part) &&
+          part.repositories.includes(repoId) &&
+          part.visibleHostIds.includes(requiresHostId),
+      )
+    : visibleHosts(storage, viewer).includes(requiresHostId);
 }
 
 async function runBounded<T>(
@@ -191,6 +221,7 @@ async function runBounded<T>(
 
 interface InspectionEnv extends PushWorkScope {
   readonly storage: PushDeliveryStorage;
+  readonly grantOf: GrantReader;
   readonly store: PushStore;
   /** Names of the Hub's own repositories by stable ID, for alarms about a
    * repository rather than a work item. */
@@ -239,7 +270,7 @@ function inspectDeltaWork(
 function revalidatePendingItem(
   env: InspectionEnv,
   sub: StoredPushSubscription,
-  viewer: StoredViewer,
+  viewer: LiveViewerGrant,
   item: StoredPendingPush,
   liveByWork: Map<string, readonly PushCandidateEvent[]>,
   nowMs: number,
@@ -291,7 +322,7 @@ function revalidatePendingItem(
 function revalidatePending(
   env: InspectionEnv,
   sub: StoredPushSubscription,
-  viewer: StoredViewer,
+  viewer: LiveViewerGrant,
   pending: readonly StoredPendingPush[],
   nowMs: number,
   openingsReader?: OpeningsReader,
@@ -338,7 +369,7 @@ function revalidatePending(
 
 function authorizeEvent(
   env: InspectionEnv,
-  viewer: StoredViewer,
+  viewer: LiveViewerGrant,
   event: PushCandidateEvent,
   sharedOpenings?: SharedPullOpenings,
 ): boolean {
@@ -413,7 +444,7 @@ function buildEncryptedPush(input: {
   readonly vapid: VapidKeyPair;
   readonly store: PushStore;
   readonly sub: StoredPushSubscription;
-  readonly viewer: StoredViewer;
+  readonly viewer: LiveViewerGrant;
   readonly events: readonly PushCandidateEvent[];
   readonly nowMs: number;
 }):
@@ -438,7 +469,10 @@ function buildEncryptedPush(input: {
     ? new URL(sub.endpoint)
     : undefined;
   if (!keys || !endpointUrl) return undefined;
-  const readyCount = store.countReadyPulls(viewer.repositories, nowMs);
+  const readyCount = store.countReadyPulls(
+    repositoriesWith(viewer, "work.read"),
+    nowMs,
+  );
   const payload = buildPushPayload(instanceId, events, readyCount);
   if (!payload) return undefined;
   return {
@@ -458,11 +492,11 @@ function buildEncryptedPush(input: {
 
 function visibleEventsForViewer(
   storage: PushDeliveryStorage,
-  viewer: StoredViewer,
+  viewer: LiveViewerGrant,
   byRepo: ReadonlyMap<string, readonly PushCandidateEvent[]>,
 ): PushCandidateEvent[] {
   const result: PushCandidateEvent[] = [];
-  for (const repoId of viewer.repositories) {
+  for (const repoId of repositoriesWith(viewer, "work.read")) {
     const repoEvents = byRepo.get(repoId);
     if (!repoEvents) continue;
     for (const event of repoEvents) {
@@ -503,20 +537,6 @@ function pendingRowsForViewer(
   return rows;
 }
 
-function activePushViewer(
-  storage: PushDeliveryStorage,
-  viewerId: string,
-  nowMs: number,
-): StoredViewer | undefined {
-  const viewer = storage.findViewer(viewerId);
-  const valid =
-    viewer?.status === "active" &&
-    viewer.expiresAtMs > nowMs &&
-    viewer.repositories.length > 0 &&
-    viewer.capabilities.includes("work.read");
-  return valid ? viewer : undefined;
-}
-
 /** The transition keys of the events one work item shows at `nowMs`. */
 function pushTransitionKeys(scope: PushWorkScope): PushTransitionKeys {
   return (reads, workId, nowMs) =>
@@ -548,8 +568,13 @@ export function startPushDelivery(
     frontTermMs,
   } = options;
   const coalesceMs = options.coalesceMs ?? DEFAULT_COALESCE_MS;
+  const grantOf = grantReader(storage, {
+    groups: options.groups,
+    now: clock.wallMs,
+  });
   const env: InspectionEnv = {
     storage,
+    grantOf,
     store,
     ...pushWorkScope(repositories),
     repoNames: new Map(
@@ -580,15 +605,19 @@ export function startPushDelivery(
   ): Promise<StoredPendingPush[] | undefined> {
     if (events.length === 0 || subs.length === 0) return [];
     const byRepo = groupByKey(events, (event) => event.repoId);
-    const byViewer = groupByKey(subs, (sub) => sub.viewer);
+    // Two sessions of one person can have the parts of different groups.
+    const byViewer = groupByKey(subs, ({ viewer, sessionHash }) =>
+      JSON.stringify([viewer, sessionHash]),
+    );
     const entries: StoredPendingPush[] = [];
     let processed = 0;
-    for (const [viewerId, viewerSubs] of byViewer) {
+    for (const viewerSubs of byViewer.values()) {
       processed += 1;
       if (processed % YIELD_EVERY_ITEMS === 0) await yieldTurn();
       // A partial batch must not advance the cursor past the viewers it skipped.
       if (stopping.signal.aborted) return undefined;
-      const viewer = activePushViewer(storage, viewerId, nowMs);
+      const [first] = viewerSubs;
+      const viewer = first && pushViewerOf(grantOf, first, nowMs);
       if (!viewer) continue;
       const viewerEvents = visibleEventsForViewer(storage, viewer, byRepo);
       if (viewerEvents.length === 0) continue;
@@ -725,7 +754,7 @@ export function startPushDelivery(
 
   async function sendBatch(
     sub: StoredPushSubscription,
-    viewer: StoredViewer,
+    viewer: LiveViewerGrant,
     batch: readonly PushCandidateEvent[],
     openings: OpeningsReader,
   ): Promise<boolean> {
@@ -758,7 +787,7 @@ export function startPushDelivery(
           const freshSub = store.findById(sub.subscriptionId);
           if (!freshSub || freshSub.version !== sub.version) return false;
           const freshCheck = checkViewerEligibility(
-            storage,
+            env,
             freshSub,
             frontTermMs,
             clock.wallMs(),
@@ -801,7 +830,7 @@ export function startPushDelivery(
 
     const nowMs = clock.wallMs();
     const eligibility = checkViewerEligibility(
-      storage,
+      env,
       sub,
       frontTermMs,
       nowMs,
@@ -848,7 +877,7 @@ export function startPushDelivery(
       const sub = store.findById(subscriptionId);
       if (!sub) continue;
       const eligibility = checkViewerEligibility(
-        storage,
+        env,
         sub,
         frontTermMs,
         nowMs,
@@ -904,14 +933,14 @@ export function startPushDelivery(
           sources: options.sources,
           commit: (...args) => store.commitTokenAlarms(...args),
           subs,
-          viewerOf: (id) => activePushViewer(storage, id, nowMs),
+          viewerOf: (sub) => pushViewerOf(grantOf, sub, nowMs),
           ownerRepos: env.ownerRepos,
           nowMs,
         });
         ingestReviewerAlarms(
           env,
           subs,
-          (id) => activePushViewer(storage, id, nowMs),
+          (sub) => pushViewerOf(grantOf, sub, nowMs),
           nowMs,
         );
         store.pruneExpired(nowMs);

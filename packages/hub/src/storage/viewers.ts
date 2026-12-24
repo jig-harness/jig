@@ -14,6 +14,7 @@ import {
   WORK_ACCOUNTS_MAX,
   workAccountsOf,
 } from "../core/viewer/ports.ts";
+import { type GroupGrant, narrows } from "../core/viewer/group-access.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import {
   changed,
@@ -37,22 +38,65 @@ import {
 import { canonicalJson, parseStoredJson, quarantined } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 
-/** A viewer's grant, as its latest `viewer` event holds it. */
-export interface StoredViewer extends Omit<LiveViewerGrant, "scopeDigest"> {
+/** A viewer's record, as its latest `viewer` event holds it: the person's own
+ * terms with their end date, and whether the person is revoked. The record of a
+ * person whom only a group admits has no capabilities. */
+export interface StoredViewer
+  extends Omit<LiveViewerGrant, "scopeDigest" | "parts"> {
   readonly version: 1;
   readonly status: "active" | "revoked";
+  /** The end of the newest session that a group admitted. The record lasts at
+   * least until then, and the person's own terms no longer than they say. */
+  readonly signInEndsAtMs?: number;
+  /** The revision since which only the end date has moved. */
+  readonly unchangedSince?: number;
 }
 
 export type ViewerTerms = Omit<
   StoredViewer,
-  "version" | "status" | "grantRevision"
+  "version" | "status" | "grantRevision" | "signInEndsAtMs" | "unchangedSince"
 >;
+
+/** Whether the record holds terms of its own, given by `allow`. */
+export const hasTerms = ({ capabilities }: Pick<StoredViewer, "capabilities">) =>
+  capabilities.length > 0;
+
+/** When the record itself ends, apart from the person's own terms. */
+const recordEnd = ({
+  expiresAtMs,
+  signInEndsAtMs = 0,
+}: Pick<StoredViewer, "expiresAtMs" | "signInEndsAtMs">) =>
+  Math.max(expiresAtMs, signInEndsAtMs);
+
+/** Whether the grant is still the one something was asked under at
+ * `askedRevision`: since then at most its end date moved. */
+export const unchangedSince = (
+  { grantRevision, unchangedSince: since = grantRevision }: StoredViewer,
+  askedRevision: number,
+) => since <= askedRevision && askedRevision <= grantRevision;
+
+/** What the provider said of a person at the last sign-in. It is shown beside
+ * the name and decides nothing. */
+export interface ViewerProfile {
+  readonly email?: string;
+  readonly displayName?: string;
+}
+type StoredProfile = ViewerProfile & { readonly version: 1 };
+
+/** What one sign-in verified, for the decision that admits its session. */
+export interface VerifiedSignIn {
+  /** Whether the running mapping gives the session's groups anything. */
+  readonly groupAccess: boolean;
+  readonly profile: ViewerProfile;
+}
 
 export interface StoredSession {
   readonly sessionHash: string;
   readonly principalId: string;
   readonly signedInAtMs: number;
   readonly expiresAtMs: number;
+  /** The groups the provider verified at this sign-in. */
+  readonly groups?: readonly string[];
 }
 
 type TokenBody = Pick<
@@ -64,6 +108,7 @@ type TokenBody = Pick<
   | "createdAtMs"
   | "renewedUntilMs"
   | "grantRevision"
+  | "sessionHash"
   | "rotation"
 > & { readonly requestKey: string };
 
@@ -91,9 +136,45 @@ export const readViewer = (tx: Queries, principalId: string) =>
 export const readViewerGrants = (db: Queries) =>
   latestEvents<StoredViewer>(db, "viewer");
 
+export const readViewerProfile = (db: Queries, principalId: string) =>
+  latestEvent<StoredProfile>(db, "viewer-profile", principalId)?.record;
+
+function writeProfile(
+  tx: Queries,
+  principalId: string,
+  profile: ViewerProfile,
+  nowMs: number,
+) {
+  const body: StoredProfile = { version: 1, ...profile };
+  const prior = latestEvent<StoredProfile>(tx, "viewer-profile", principalId);
+  if (prior && canonicalJson(prior.record) === canonicalJson(body)) return;
+  insertEvent(
+    tx,
+    "viewer-profile",
+    principalId,
+    (prior?.revision ?? 0) + 1,
+    principalId,
+    nowMs,
+    body,
+  );
+}
+
+/** The end of the newest open session that carries groups. */
+function lastGroupSessionEnd(tx: Queries, principalId: string, nowMs: number) {
+  const row = first<{ ends: bigint | null }>(
+    tx,
+    sql`SELECT max(expires_ms) AS ends FROM credential WHERE p='directory' AND subject=${principalId}
+      AND kind='viewer-session' AND revoked_ms IS NULL AND expires_ms>${nowMs}
+      AND json_extract(scope_body,'$.groups') IS NOT NULL`,
+  );
+  return row?.ends == null
+    ? {}
+    : { signInEndsAtMs: storedInteger(row.ends, "credential.expires_ms") };
+}
+
 function writeViewer(
   tx: Queries,
-  terms: ViewerTerms & Pick<StoredViewer, "status">,
+  terms: Omit<StoredViewer, "version" | "grantRevision">,
   actor: string,
   nowMs: number,
 ): StoredViewer {
@@ -106,7 +187,7 @@ function writeViewer(
     revision: grantRevision,
     incarnation: null,
     enabled: record.status === "active",
-    expiresAtMs: record.expiresAtMs,
+    expiresAtMs: recordEnd(record),
     scopeDigest: viewerScopeDigest(record),
     scope: [
       ...repositories.map((repository) => `repository:${repository}`),
@@ -181,6 +262,7 @@ function insertToken(
     createdAtMs: record.createdAtMs,
     renewedUntilMs: record.renewedUntilMs,
     grantRevision: record.grantRevision,
+    ...(record.sessionHash ? { sessionHash: record.sessionHash } : {}),
     requestKey,
   };
   tx.run(sql`INSERT INTO credential(p,credential_id,subject,secret_hash,kind,predecessor,correlation,scope_body,expires_ms)
@@ -226,7 +308,7 @@ function holdsGrant(
   return (
     viewer?.status === "active" &&
     viewer.grantRevision === grantRevision &&
-    viewer.expiresAtMs > nowMs
+    recordEnd(viewer) > nowMs
   );
 }
 
@@ -249,17 +331,27 @@ function openSession(
       AND secret_hash=${sessionHash} AND revoked_ms IS NULL AND expires_ms>${nowMs}`,
   );
   if (!row) return undefined;
-  const { signedInAtMs } = parseStoredJson(row.scope_body) as Pick<
+  const { signedInAtMs, groups } = parseStoredJson(row.scope_body) as Pick<
     StoredSession,
-    "signedInAtMs"
+    "signedInAtMs" | "groups"
   >;
   return {
     sessionHash,
     principalId: row.subject,
     signedInAtMs,
     expiresAtMs: storedInteger(row.expires_ms, "credential.expires_ms"),
+    ...(groups ? { groups } : {}),
   };
 }
+
+/** Whether this session of the person is still open. */
+export const sessionOpen = (
+  tx: Queries,
+  principalId: string,
+  sessionHash: string,
+  nowMs: number,
+): boolean =>
+  openSession(tx, sessionHash, nowMs)?.principalId === principalId;
 
 /** Why a request that was admitted on this proof no longer counts. */
 function endedProof(
@@ -315,35 +407,155 @@ function validViewerTerms(terms: ViewerTerms) {
   );
 }
 
+/** A record without terms, for a person the provider names. */
+const withoutTerms = (principalId: string, expiresAtMs: number) => ({
+  principalId,
+  principalKind: "human" as const,
+  repositories: [],
+  capabilities: [],
+  fleetScope: "none" as const,
+  expiresAtMs,
+});
+
+const strangerRecord = (
+  principalId: string,
+  nowMs: number,
+): StoredViewer | undefined =>
+  principalId.startsWith("oidc:")
+    ? {
+        ...withoutTerms(principalId, nowMs),
+        version: 1,
+        status: "active",
+        grantRevision: 0,
+      }
+    : undefined;
+
+/** The same grant under a new revision, with another end of its record. */
+function moveRecord(
+  tx: Queries,
+  viewer: StoredViewer,
+  moved: Pick<StoredViewer, "signInEndsAtMs" | "unchangedSince">,
+  actor: string,
+  nowMs: number,
+) {
+  const {
+    version: _version,
+    grantRevision: _revision,
+    unchangedSince: _since,
+    ...terms
+  } = viewer;
+  const end = moved.signInEndsAtMs;
+  return writeViewer(
+    tx,
+    {
+      ...terms,
+      ...moved,
+      ...(end !== undefined && !hasTerms(viewer) ? { expiresAtMs: end } : {}),
+    },
+    actor,
+    nowMs,
+  );
+}
+
+/** Let a group's session begin: make the person's record on the first one, and
+ * else move its end when the session outlasts it. */
+function admitGroupSession(
+  tx: Queries,
+  viewer: StoredViewer | undefined,
+  { principalId, expiresAtMs }: StoredSession,
+  nowMs: number,
+) {
+  if (!viewer) {
+    writeViewer(
+      tx,
+      {
+        ...withoutTerms(principalId, expiresAtMs),
+        signInEndsAtMs: expiresAtMs,
+        status: "active",
+      },
+      SIGN_IN,
+      nowMs,
+    );
+    return;
+  }
+  if (recordEnd(viewer) >= expiresAtMs) return;
+  const { unchangedSince: since = viewer.grantRevision } = viewer;
+  moveRecord(
+    tx,
+    viewer,
+    { signInEndsAtMs: expiresAtMs, unchangedSince: since },
+    SIGN_IN,
+    nowMs,
+  );
+}
+
+const SIGN_IN = "sign-in";
+const SETTINGS = "settings";
+
+interface StoredMapping {
+  readonly version: 1;
+  readonly digest: string;
+  readonly grants: readonly GroupGrant[];
+}
+
+/** The people with an open session whose groups give less now. */
+function narrowedPeople(
+  tx: Queries,
+  before: readonly GroupGrant[],
+  after: readonly GroupGrant[],
+  nowMs: number,
+): ReadonlySet<string> {
+  const open = tx.all<{ subject: string; scope_body: string }>(
+    sql`SELECT subject,scope_body FROM credential WHERE p='directory' AND kind='viewer-session'
+      AND revoked_ms IS NULL AND expires_ms>${nowMs}
+      AND json_extract(scope_body,'$.groups') IS NOT NULL ORDER BY subject`,
+  );
+  return new Set(
+    open.flatMap(({ subject, scope_body }) => {
+      const { groups = [] } = parseStoredJson(scope_body) as StoredSession;
+      return narrows(before, after, groups) ? [subject] : [];
+    }),
+  );
+}
+
 function grantOperations(mutate: RecoveryMutation, clock: () => number) {
   return {
-    /** Grant a viewer exactly these terms. The prior revision ends with it. */
+    /** Grant a viewer exactly these terms. The prior revision ends with it, and
+     * so does a revocation. Terms without a capability only lift one. The record
+     * lasts as long as the sessions that a group admitted. */
     grantViewer(terms: ViewerTerms, actor: string) {
       return mutate("directory", [], (tx) => {
         if (!validViewerTerms(terms)) return refuse("outside-scope");
+        const nowMs = clock();
+        const session = lastGroupSessionEnd(tx, terms.principalId, nowMs);
         return {
           ...changed,
           viewer: writeViewer(
             tx,
-            { ...terms, status: "active" },
+            { ...terms, ...session, status: "active" },
             actor,
-            clock(),
+            nowMs,
           ),
         };
       });
     },
 
     /** End a viewer's grant with its tokens and sessions. The caller may report
-     * it only after every partition applied the new revision. */
+     * it only after every partition applied the new revision. A person whom the
+     * provider names is marked revoked before any record of them exists, so the
+     * first sign-in is refused too. */
     revokeViewer(principalId: string, actor: string) {
       return mutate("directory", [], (tx) => {
-        const viewer = readViewer(tx, principalId);
+        const nowMs = clock();
+        const viewer =
+          readViewer(tx, principalId) ?? strangerRecord(principalId, nowMs);
         if (!viewer) return refuse("not-found");
         if (viewer.status === "revoked") return { ...unchanged, viewer };
-        const nowMs = clock();
         const {
           version: _version,
           grantRevision: _revision,
+          signInEndsAtMs: _signIn,
+          unchangedSince: _since,
           ...terms
         } = viewer;
         endCredentials(tx, principalId, nowMs);
@@ -360,6 +572,45 @@ function grantOperations(mutate: RecoveryMutation, clock: () => number) {
     },
   };
 }
+
+function mappingDecisions(mutate: RecoveryMutation, clock: () => number) {
+  return {
+    /** Keep the group mapping this Hub starts with. A change of it raises the
+     * revision of every person it narrows, so nothing prepared under the wider
+     * one is admitted. The caller carries the revisions before it serves. */
+    adoptGroupGrants(grants: readonly GroupGrant[]) {
+      const sorted = [...grants].sort((a, b) => (a.group < b.group ? -1 : 1));
+      const digest = digestBytes(
+        new TextEncoder().encode(canonicalJson(sorted)),
+      );
+      return mutate("directory", [], (tx) => {
+        const prior = latestEvent<StoredMapping>(tx, "group-grants", MAPPING);
+        if (prior ? prior.record.digest === digest : !sorted.length)
+          return unchanged;
+        const nowMs = clock();
+        const revision = (prior?.revision ?? 0) + 1;
+        const body: StoredMapping = { version: 1, digest, grants: sorted };
+        insertEvent(
+          tx,
+          "group-grants",
+          MAPPING,
+          revision,
+          MAPPING,
+          nowMs,
+          body,
+        );
+        const before = prior?.record.grants ?? [];
+        for (const person of narrowedPeople(tx, before, sorted, nowMs)) {
+          const viewer = readViewer(tx, person);
+          if (viewer?.status === "active")
+            moveRecord(tx, viewer, {}, SETTINGS, nowMs);
+        }
+        return changed;
+      });
+    },
+  };
+}
+const MAPPING = "oidc";
 
 function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {
   return {
@@ -415,19 +666,32 @@ function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {
 
 function sessionDecisions(mutate: RecoveryMutation, clock: () => number) {
   return {
-    /** Store the session of a person whose sign-in was verified. */
-    admitSession(session: StoredSession, sessionId: string) {
+    /** Store the session of a person whose sign-in was verified. A revoked
+     * person gets none, whatever their groups give; anyone else needs terms of
+     * their own or a mapped group. */
+    admitSession(
+      session: StoredSession,
+      sessionId: string,
+      signIn?: VerifiedSignIn,
+    ) {
       return mutate("directory", [], (tx) => {
         const nowMs = clock();
         if (quarantined(tx, nowMs)) return refuse("quarantine-active");
         const { principalId } = session;
         const viewer = readViewer(tx, principalId);
         if (
-          viewer?.principalKind !== "human" ||
-          !holdsGrant(tx, principalId, viewer.grantRevision, nowMs)
+          viewer?.status === "revoked" ||
+          (viewer && viewer.principalKind !== "human")
         )
           return refuse("grant-unavailable");
-        const body = canonicalJson({ signedInAtMs: session.signedInAtMs });
+        if (signIn?.groupAccess) admitGroupSession(tx, viewer, session, nowMs);
+        else if (!viewer || !hasTerms(viewer) || viewer.expiresAtMs <= nowMs)
+          return refuse("grant-unavailable");
+        if (signIn) writeProfile(tx, principalId, signIn.profile, nowMs);
+        const body = canonicalJson({
+          signedInAtMs: session.signedInAtMs,
+          ...(session.groups?.length ? { groups: session.groups } : {}),
+        });
         tx.run(sql`INSERT INTO credential(p,credential_id,subject,secret_hash,kind,scope_body,expires_ms)
           VALUES ('directory',${sessionId},${principalId},${session.sessionHash},'viewer-session',${body},${session.expiresAtMs})`);
         return changed;
@@ -462,6 +726,12 @@ function viewerReads(read: Queries, clock: () => number) {
     findViewer: (principalId: string) =>
       readQuery(() => readViewer(read, principalId)),
     viewers: () => readQuery(() => readViewerGrants(read)),
+    viewerProfile: (principalId: string): ViewerProfile | undefined => {
+      const { version: _version, ...profile } = readQuery(
+        () => readViewerProfile(read, principalId) ?? { version: 1 as const },
+      );
+      return profile;
+    },
 
     /** True when the work partition, where a viewer's request acts, and the
      * directory both hold exactly this revision. */
@@ -501,7 +771,10 @@ export function viewerOperations(
   const clock = () => safeInteger(now(), "Hub clock");
   return Object.assign(
     grantOperations(mutate, clock),
-    tokenDecisions(mutate, clock),
+    Object.assign(
+      mappingDecisions(mutate, clock),
+      tokenDecisions(mutate, clock),
+    ),
     Object.assign(sessionDecisions(mutate, clock), viewerReads(read, clock)),
   );
 }
