@@ -187,15 +187,18 @@ its settings and the secret file at startup, so a changed mapping or a
 rotated secret takes effect when the Hub starts with it.
 
 With Okta, the first delivery uses the organization's own authorization
-server: the issuer is the Okta domain itself, which puts a `groups` claim in
-the ID token when the app asks for it. The keys of `groupGrants` are the
-values the provider sends. Okta's organization server sends group names,
-which are not unique everywhere and may come from another directory; the
-app's groups claim filter narrows the claim to the groups meant for the Hub,
-and `doctor` and the live step check that it is set. On a provider where
-people can create groups, the mapping names group IDs. A missing claim, a claim that is not a
-list of strings, and a provider's "too many groups" marker all count as no
-groups, and the refusal page and `doctor` say so.
+server: the issuer is the Okta domain itself. It puts a `groups` claim in the
+ID token of this flow only when the app has a groups claim filter in Okta and
+the sign-in asks for the `groups` scope; the scope alone is not enough. The
+keys of `groupGrants` are the values the provider sends. Okta's organization
+server sends group names, which are not unique everywhere and may come from
+another directory; the app's groups claim filter narrows the claim to the
+groups meant for the Hub, and `doctor` and the live step check that it is
+set. Okta fails the request when more than 100 of a person's groups match the
+filter. On a provider where people can create groups, the mapping names group
+IDs. A missing claim, a claim that is not a list of strings, and a provider's
+"too many groups" marker all count as no groups, and the refusal page and
+`doctor` say so.
 
 **The person's name.** A signed-in person is
 `oidc:` followed by the lowercase hex SHA-256 of the issuer, a zero byte and
@@ -214,10 +217,10 @@ they can see at the provider, never only to what a person sent them.
 
 - **The person's viewer record** carries the grant revision and whether the
   person is revoked. A group member's first sign-in creates it with no
-  per-person terms and no end date of its own, in the same step as
-  `admitSession`, never over an existing record (so a revocation made by
-  subject before a first sign-in holds), and it reaches every partition that
-  checks the revision before the browser returns to the page.
+  per-person terms and the end of that session as its end date, in the same
+  step as `admitSession`, never over an existing record (so a revocation made
+  by subject before a first sign-in holds), and it reaches every partition
+  that checks the revision before the browser returns to the page.
 - **The per-person grant**, from `allow`, stored as today. Signing in never
   writes it.
 - **The groups verified at sign-in**, kept with that session and ending
@@ -237,20 +240,29 @@ The viewer record's liveness (not revoked, its own end date) is checked apart
 from the per-person grant's end date: a record made by sign-in stores the end
 of the person's newest session as its end date and moves it at each sign-in,
 and an expired per-person grant gives nothing but does not stop the group
-part. The places that read access outside a request, or from the stored
+part. An end date only stops access; it never lifts a revocation, whose mark
+has no end. The places that read access outside a request, or from the stored
 grant alone, read the group part from the session they belong to: the
 measurement and health reads, and Web Push delivery (a push subscription
 already names its session). Without that, group access would silently fail
 there; writing groups into the stored grant is not the fix.
 
-A sign-in that changes nothing raises no revision, so the person's other
-sessions and tokens go on; the email and display name of the last sign-in
+A sign-in that changes nothing raises no revision. Moving the end date is a
+change: the directory refuses another end date under the same revision
+(`storage/directory.ts`), so it raises the revision and is propagated like the
+first. The person's other sessions and tokens go on in both cases, because
+each request reads the current grant and only a token from a later revision
+than the grant is refused. A merge the person left waiting is bound to the
+revision it was asked under (`storage/standing-merge.ts`), so O4 keeps it
+through a change of the end date alone. The email and display name of the last sign-in
 are kept beside the viewer record, not in it, so writing them raises no
 revision. The Hub keeps a digest of the mapping it last ran with; a changed
 mapping, which takes effect when the Hub starts with it, raises the revision
 of every person it narrows. A token's record names the session that made it,
 and a refreshed token keeps that name: the token carries the session's group
-part only until the session ends, and ends with `logout-all`.
+part only until the session ends, and ends with `logout-all`. Its per-person
+part lasts until the token's own end, at most 24 hours after it was issued
+(`core/viewer/tokens.ts`), and refreshing it needs an open session.
 
 **A revoked person stays refused.** `revoke viewer` marks the person revoked
 and ends their sessions and tokens, also when the person has no per-person
@@ -325,7 +337,7 @@ routes on the `auth` listener served without a session.
 | **Key rotation** | A token with an unknown `kid` causes at most one fresh fetch of the key set per minute; a newly published key is then accepted, and a `kid` still unknown is refused. Keys come only from the discovered `jwks_uri`, and the cache has a bounded lifetime, so a key the provider removed stops being trusted. | O2 |
 | **Unknown person** (a valid sign-in, no access) | No session is opened. No viewer record or grant is created. The refusal page shows the person's `oidc:` name with the email and display name the provider verified. The administrator grants by the subject seen at the provider (`allow` by subject), never by a name a person sent. `viewers` shows the email and display name of each OIDC person's last sign-in; besides the groups kept with each session, that is all the Hub keeps from the provider. | O3, O4 |
 | **A revoked person** signing in again | `revoke viewer` ends every session and token at once and marks the person revoked, also a person with group access only. `admitSession` refuses a revoked person in the same step, whatever their groups; only `allow` lifts it. | O4, O6 |
-| **A removed group**, or a person deactivated at the provider | The group part comes from the groups verified at sign-in and ends with the session, at most 12 hours later, for its tokens too; the next sign-in finds the group gone. A narrowed mapping applies at the first request after the Hub starts with it. For an immediate end, `revoke viewer`. | O4, O6 |
+| **A removed group**, or a person deactivated at the provider | The group part comes from the groups verified at sign-in and ends with the session, at most 12 hours later, for its tokens too; the next sign-in finds the group gone. A per-person grant does not follow the provider: a person deactivated there cannot sign in again, but a token already issued keeps its per-person part until its own end, at most 24 hours. A narrowed mapping applies at the first request after the Hub starts with it. For an immediate end, `revoke viewer`. | O4, O6 |
 | **Two names for one person** | In `both`, a front grant is meant for the owner. `doctor` warns about any other front grant, and taking a person's access away means revoking every name they hold. | O6 |
 | **Sign-out** | `POST /auth/logout` ends this session and `POST /auth/logout-all` every session of the person (live), and from O3 also every token made from the person's sessions (each token names its session); each is behind the CSRF check and clears the cookie. The provider's own session is not ended, so the next sign-in may ask for no password; the page says so. | live, O3, O5 |
 | **Denial of sign-in** | The front limits sign-in requests per person of the private network. The Hub caps open flows in total and per flow cookie. Provider calls have their own breaker key and budget share, and refused codes never open the breaker. | O3, O5 |
