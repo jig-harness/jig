@@ -12,6 +12,9 @@ import { migrateHub } from "./schema.ts";
 const PAGE = 200;
 /** What provisioning writes. A database that nobody used has nothing else. */
 const PROVISIONED = ["partition_head", "instance_root"];
+/** What the schema's own triggers make from the rows that went before. It is
+ * compared like every table, and nobody else may write it. */
+const DERIVED = ["head_change"];
 
 type Cell = string | bigint | null;
 type Row = Readonly<Record<string, Cell>>;
@@ -183,9 +186,10 @@ function copyRows(
     const into = sql`INSERT INTO ${sql.raw(`"${name}"`)}(${named(columns)}) ${
       columns.includes("rowid") ? numbers : sql``
     } VALUES `;
-    const given = proofOf(from, table, (rows) =>
-      to.run(sql`${into}${sql.join(rows.map(listed), sql`,`)}`),
-    );
+    const given = proofOf(from, table, (rows) => {
+      if (!DERIVED.includes(name))
+        to.run(sql`${into}${sql.join(rows.map(listed), sql`,`)}`);
+    });
     const stored = proofOf(to, table);
     if (stored.rows !== given.rows || stored.digest !== given.digest)
       refuse(`${name} did not arrive as it was`);

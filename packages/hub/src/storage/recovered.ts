@@ -56,7 +56,7 @@ import {
   feedChangeOf,
   recordFeedChange,
 } from "./feed-changes.ts";
-import { type FeedPosition, feedOperations } from "./feed.ts";
+import type { FeedPosition } from "./feed.ts";
 import { accountBudgetOperations } from "./account-budgets.ts";
 import { recoveredReaders } from "./account-use-reader.ts";
 import { hostOperations } from "./host.ts";
@@ -125,6 +125,7 @@ import { ownerPrioritiesOperations } from "./owner-priorities.ts";
 import { pickupOperations } from "./pickups.ts";
 import { priorityFactOperations } from "./priority-facts.ts";
 import { repoHoldLabelOperations } from "./repo-hold-labels.ts";
+import { repoProviderPolicyOperations } from "./repo-provider-policy.ts";
 import { operatorOperations } from "./operator-resolution.ts";
 import { questionOperations } from "./questions.ts";
 import { publicationDecisionOperations } from "./publication-decisions.ts";
@@ -716,10 +717,10 @@ export async function recoverStorage(
     const cycles = cycleUpkeep();
     const writer = coordinatorWriter(connection, options, now, cycles);
     activeWriter = writer;
-    const readers = recoveredReaders(store.openReader, read, writer);
+    const load = hostLoadOperations(read, now);
+    const readers = recoveredReaders(store.openReader, read, writer, load);
     activeReaders = readers;
-    const { readViewer } = readers;
-    const feed = feedOperations(read, writer.keepDerived);
+    const { feed, readViewer, serves: served } = readers;
     const held = heldSources(fence.recoveryEpoch, config.registrySources);
     const mutate: Mutate<Promise<Decision>> = writer.mutate;
     // A recovered Hub claims by request key, so the unkeyed claim is left out.
@@ -787,7 +788,7 @@ export async function recoverStorage(
           roundOfferOperations(writer.mutate, read, now, held),
           Object.assign(
             followupOfferOperations(writer.mutate, read, now, held, config),
-            takeOverOperations(writer.mutate, read, now, held),
+            takeOverOperations(writer.mutate, read, now, held, served),
             ownerPrioritiesOperations(writer.mutate, read, now),
             priorityFactOperations(read, now),
           ),
@@ -802,7 +803,6 @@ export async function recoverStorage(
         diagnose(options.onFailure, failure, appliedEntry(read, "work")),
       ),
     );
-    const load = hostLoadOperations(read, now);
     const { feedAskedAt } = load;
     const rollouts = Object.assign(
       rolloutFileOperations(writer.mutate, now),
@@ -819,7 +819,7 @@ export async function recoverStorage(
         viewerOperations(writer.mutate, read, now),
       ),
       Object.assign(
-        workItemOperations(read, now),
+        workItemOperations(read, now, undefined, served),
         Object.assign(feed, pushReadOperations(read)),
         Object.assign(
           load,
@@ -922,7 +922,10 @@ export async function recoverStorage(
         ),
         Object.assign(
           hosts,
-          repoHoldLabelOperations(writer.mutate, read),
+          Object.assign(
+            repoHoldLabelOperations(writer.mutate, read),
+            repoProviderPolicyOperations(writer.mutate),
+          ),
           Object.assign(
             Object.assign(
               publicationDecisionOperations(writer.mutate, read, now),

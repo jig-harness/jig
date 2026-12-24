@@ -30,7 +30,11 @@ export class ProgramFailed extends Error {}
 /** A tool gave no answer. It may the next time. */
 export class ToolFailed extends ProgramFailed {
   readonly exit:
-    | { code: number | string | null | undefined; stderr: string }
+    | {
+        code: number | string | null | undefined;
+        stderr: string;
+        stdout?: string;
+      }
     | undefined;
   constructor(message: string, exit?: ToolFailed["exit"]) {
     super(message);
@@ -381,7 +385,7 @@ export function runTool(
       reject(
         new ToolFailed(
           `${program.split("/").at(-1)} failed: ${note || error.message}`,
-          { code: error.code, stderr: note },
+          { code: error.code, stderr: note, stdout },
         ),
       );
     },

@@ -79,7 +79,7 @@ function referredCells(db: Database, table: string) {
 function fillEvery(db: Database): readonly string[] {
   const tables = db
     .query<{ name: string; sql: string }, []>(
-      "SELECT name,sql FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite%' ORDER BY rowid",
+      "SELECT name,sql FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite%' AND name<>'head_change' ORDER BY rowid",
     )
     .all();
   let seed = 7;
@@ -154,6 +154,17 @@ test.skipIf(!address)(
       // A Hub that ran has moved its log into the main file before.
       db.run(
         "UPDATE database_origin SET fence=2,commits=2,folded_fence=2,folded_commits=1",
+      );
+      // The schema makes the row of `head_change` from this read.
+      db.run(
+        `INSERT INTO observation(p,source,event_id,revision,binding,observed_ms,coverage,details)
+          VALUES ('work','forge','read',1,'pull',1,'complete',?)`,
+        [
+          JSON.stringify({
+            trust: "trusted",
+            observation: { headSha: "a".repeat(40), state: "open" },
+          }),
+        ],
       );
       // More rows than one page, and numbers with a gap that came in an order
       // which no key has.

@@ -352,20 +352,50 @@ export function nextRound(facts: RoundFacts): RoundDecision {
   return roundWithChecks(facts, points, failed);
 }
 
-/** Whether more work on the pull request may still come by itself: an attempt
- * runs, a round is due or waits, or the checks of its head are not all over. */
-export function inRepair(facts: RoundFacts, decision: RoundDecision): boolean {
-  if (facts.working || decision.kind === "round" || decision.kind === "wait")
-    return true;
-  if (!facts.isOpen || facts.held || decision.kind === "person") return false;
+/** How long a taken-over pull request keeps its place while a read lapsed or a
+ * wait has stood, since the next read may show a round that a connected host
+ * can claim. */
+export const REPAIR_READ_BOUND_MS = 3_600_000;
+
+/** Why a taken-over pull request holds one of the bounded repair places. */
+export type RepairPlace = "attempt" | "checks" | "round" | "read";
+
+/** Why more work on the pull request may still come by itself: an attempt
+ * runs, a check of its head is running, a round is due and a connected
+ * host's grant lets one be claimed, or it waits and the wait is young enough
+ * that the next read may show a round. A required check that has not appeared
+ * is such a wait, since nothing shows that it will ever start. Without
+ * `served`, a due round and a wait hold nothing, since no host can claim a
+ * round there.
+ * `waitSinceMs` is when the current round wait started, or 0 when no wait
+ * can hold a place. */
+export function repairPlace(
+  facts: RoundFacts,
+  decision: RoundDecision,
+  waitSinceMs: number,
+  nowMs: number,
+  served: boolean,
+): RepairPlace | undefined {
+  if (facts.working) return "attempt";
+  if (!facts.isOpen || facts.held || decision.kind === "person")
+    return undefined;
   const head = facts.readiness && headChecks(facts.readiness);
-  return (
-    !!head &&
-    (head.missing.length > 0 ||
-      [...head.required, ...head.reviewers].some(
-        ({ status }) => status === "pending",
-      ))
-  );
+  if (
+    head &&
+    [...head.required, ...head.reviewers].some(
+      ({ status }) => status === "pending",
+    )
+  )
+    return "checks";
+  if (decision.kind === "round") return served ? "round" : undefined;
+  if (
+    served &&
+    decision.kind === "wait" &&
+    waitSinceMs > 0 &&
+    nowMs - waitSinceMs < REPAIR_READ_BOUND_MS
+  )
+    return "read";
+  return undefined;
 }
 
 /** Whether a round has nothing left to repair: the forge can merge the same two

@@ -219,6 +219,7 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly reviewOpenComments?: boolean;
   readonly partialHostMetrics?: boolean;
   readonly workRounds?: boolean;
+  readonly workChangeAreas?: boolean;
   readonly workIdentity?: boolean;
   readonly workParentRef?: boolean;
   readonly workOutside?: boolean;
@@ -237,6 +238,8 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly webhookRefusals?: boolean;
   readonly reviewerHealth?: boolean;
   readonly mergeWaitReason?: boolean;
+  /** Asks for the failed checks and unread facts a merge control names. */
+  readonly mergeBlockers?: boolean;
   readonly askMergeAgain?: boolean;
   /** Asks for the names that a press brings back, so that it acts on what was
    * shown. */

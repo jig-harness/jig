@@ -237,8 +237,20 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     phases: [
       {
         kind: "checkpoint",
-        files: ["tools/packages/hub-postgres-schema.test.ts"],
+        files: [
+          "tools/packages/hub-postgres-schema.test.ts",
+          "tools/packages/hub-head-changes.test.ts",
+        ],
         requiredCases: {
+          "tools/packages/hub-head-changes.test.ts": [
+            "the kept changes of a head are those that its reads tell of",
+            "an upgraded Hub has the changes that its stored reads tell of",
+            "the release before gets the schema it knows with every read, and an upgrade makes the changes again",
+            "a stored read cannot be rewritten, and what is no part of it can",
+            "replaying the log makes the changes again, and the log leaves them out",
+            "PostgreSQL keeps the same changes",
+            "two PostgreSQL transactions at once keep the changes of both",
+          ],
           "tools/packages/hub-postgres-schema.test.ts": [
             "every SQLite schema step has a PostgreSQL side",
             "a PostgreSQL database holds the same tables, keys and indexes as SQLite at every version",

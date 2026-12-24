@@ -184,6 +184,7 @@ table leaves out.
 | `readiness-attempt` | Pull, in its repository partition | The pull | The `watermark`, the `headSha`, the start `since` of unsuccessful full readiness reads and the last time the forge was `asked` for one | `OP-SRC-03` | The hub and the viewer |
 | `publisher-base-move` | Repository | Repository | The `ref` retired in the work partition, and the repository's `through` cursor after it applies the event | `OP-EFF-10`, `OP-SRC-03` | `OP-SRC-03` |
 | `pull-readiness` | Pull, in its repository partition | The pull | The comparison’s check and policy `facts`, its `verdict`, and the `evidenceRevision` and `expiresAtMs` that bind it. `roundWait` keeps the start and evidence of a wait on this head | `OP-SRC-03` | The Hub in Work and Merge reads |
+| `repair-place-wait` | Taken-over pull, in its repository partition | The pull | The current wait `reason` and its first observation time. The Hub removes this record when the wait ends | The Hub when it checks repair places | The Hub for automatic takeovers and Work |
 | `reviewer-health` | Managed base, in its repository partition | The managed base | `health` holds reviewer activity, waiting heads and the recovery or start of an incident. `policyObservedAtMs` records when the latest policy read began | `OP-SRC-03` | The Hub when offering, claiming and reporting Health |
 | `pull-settlement` | Pull that an attempt opened or an owner handed over, in its repository partition, with one revision for each change of its end | The pull | The `outcome` (`merged`, `closed` or `reopened`) and, for a merge, the `mergeSha` GitHub names. A merge is final | `OP-SRC-03` | The Hub, to offer the one follow-up of a merge, and Work and Merge reads |
 | `pull-takeover` | Pull that an attempt did not open and an owner handed over, in its repository partition, with one revision for each change of the issue behind it | The work ID of the issue behind it | Its `repo`, `branch` and `baseBranch`, the work ID of the `issue` behind it (its own number when there is none), and the `actor`, `configured-author` when nobody named it | The hub, through the operator's `take-over` command, or by itself for an author that the configuration lists | The hub, wherever it asks whether it looks after the pull: repair rounds, the follow-up, merges, and Work and Merge reads |
@@ -860,7 +861,8 @@ does this between SQLite and PostgreSQL, in both directions:
   whose order statements ask for. The digest of a table covers the sorted
   digests of its rows, with a null, a number and a text each in a form of its
   own, so it doesn't depend on how an engine sorts. The rows are read back
-  from the destination inside the transaction.
+  from the destination inside the transaction. `head_change` isn't written:
+  the destination's own triggers make it, and it is compared all the same.
 - **The fence decides who goes on.** Both databases then match the log's last
   run. The first start from either moves the fence, which shuts the other out.
   Streams and cursors are then what they are after any restart.
@@ -900,6 +902,24 @@ and VAPID keys stay outside the Hub database.
 Schema 12 indexes host status observations by host and observation time so
 Health can page through a host's history in order. Other observation sources
 stay outside this partial index.
+
+### Changes of a pull request's head
+
+A pull request has hundreds of stored reads and a few heads. Schema 13 keeps
+the reads that name another head than the one before, or that saw the pull
+closed, in `head_change`, so a page of Work rows doesn't read all of them.
+
+The table is derived. Triggers on `observation` keep it, on both engines, when a
+read arrives, also late, and when upkeep or an erasure removes one. No decision
+writes it, and the recovery log leaves it out: replaying the reads makes it
+again, also from entries older than schema 13. The recording of a decision
+counts these rows separately and still refuses a write that it did not record.
+What a stored read says is immutable, so the triggers need no rule for a
+rewritten one.
+
+A release with schema 12 therefore repeats every log entry of this one, and
+`provision <configuration> --schema 12` gives it the database: it drops the
+table with what keeps it, and leaves every other row as it was.
 
 ### A recovery log in a file
 
