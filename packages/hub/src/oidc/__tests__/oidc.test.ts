@@ -55,6 +55,12 @@ describe("an ID token that verifies", () => {
     expect((await verify({}, key, { alg: "ES256" })).ok).toBe(true);
   });
 
+  test("a key published for verifying verifies", async () => {
+    const { verify, state, key } = await fakeProvider();
+    state.keys = [{ ...key.published, key_ops: ["verify"] }];
+    expect((await verify()).ok).toBe(true);
+  });
+
   test("an audience list with only the client, and an authorized party equal to it, verify", async () => {
     const { verify } = await fakeProvider();
     expect((await verify({ aud: [CLIENT_ID], azp: CLIENT_ID })).ok).toBe(true);
@@ -171,6 +177,15 @@ describe("a token that is refused", () => {
       expect(await verify()).toEqual(failed("key-unknown"));
     }
   });
+
+  test.each([[["sign"]], [[]], ["verify"], [null]])(
+    "a key whose operations are %j, so not verifying",
+    async (operations) => {
+      const { verify, state, key } = await fakeProvider();
+      state.keys = [{ ...key.published, key_ops: operations }];
+      expect(await verify()).toEqual(failed("key-unknown"));
+    },
+  );
 });
 
 describe("the key set", () => {
@@ -202,6 +217,31 @@ describe("the key set", () => {
     expect(await verify({}, unknown)).toEqual(failed("key-unknown"));
     expect(paths()).toHaveLength(4);
   });
+
+  test.each([
+    ["no set was read yet", false],
+    ["the cached set has ended", true],
+  ])(
+    "a kid unknown to a set read when %s asks again only after a minute",
+    async (_when, readBefore) => {
+      const { verify, clock, paths } = await fakeProvider();
+      if (readBefore) {
+        await verify();
+        await clock.advance(600_000);
+      }
+      const unknown = await rsaKey("unpublished");
+      expect(await verify({}, unknown)).toEqual(failed("key-unknown"));
+      const read = paths().length;
+      expect(await verify({}, unknown)).toEqual(failed("key-unknown"));
+      await clock.advance(59_000);
+      expect(await verify({}, unknown)).toEqual(failed("key-unknown"));
+      expect(paths()).toHaveLength(read);
+      expect((await verify()).ok).toBe(true);
+      await clock.advance(1_000);
+      expect(await verify({}, unknown)).toEqual(failed("key-unknown"));
+      expect(paths().slice(read)).toEqual([KEYS]);
+    },
+  );
 
   test("a removed key is refused once the cached set has ended", async () => {
     const { verify, state, clock } = await fakeProvider();
@@ -257,6 +297,42 @@ describe("the discovery document", () => {
     state.discovery.userinfo_endpoint = "http://elsewhere.example/";
     expect((await provider.endpoints()).ok).toBe(true);
   });
+
+  test("the issuer and a named host may use another port", async () => {
+    const issuer = `${ISSUER}:8443`;
+    const { provider, verify, state } = await fakeProvider({
+      issuer,
+      endpointHosts: ["keys.example"],
+    });
+    Object.assign(state.discovery, {
+      issuer,
+      authorization_endpoint: `${issuer}/oauth2/v1/authorize`,
+      token_endpoint: `${issuer}${TOKEN}`,
+      jwks_uri: `https://keys.example:9443${KEYS}`,
+    });
+    expect((await verify({ iss: issuer })).ok).toBe(true);
+    expect((await provider.exchangeCode(CODE)).ok).toBe(true);
+    expect(
+      state.sent.map(({ pinned }) => [pinned.hostname, pinned.port]),
+    ).toEqual([
+      ["acme.okta.example", 8443],
+      ["keys.example", 9443],
+      ["acme.okta.example", 8443],
+    ]);
+  });
+
+  test("another port admits no other host and no private address", async () => {
+    const issuer = `${ISSUER}:8443`;
+    const { provider, state } = await fakeProvider({ issuer });
+    state.discovery.issuer = issuer;
+    state.discovery.jwks_uri = "https://elsewhere.example:8443/x";
+    expect(await provider.endpoints()).toEqual(
+      failed("discovery-endpoint-refused"),
+    );
+    state.address = "10.0.0.5";
+    expect(await provider.endpoints()).toEqual(failed("address-refused"));
+    expect(state.sent).toHaveLength(1);
+  });
 });
 
 describe("calls to the provider", () => {
@@ -311,6 +387,36 @@ describe("calls to the provider", () => {
     expect(paths()).toEqual([DISCOVERY, DISCOVERY, DISCOVERY]);
   });
 
+  test.each([
+    ["an error page", 404, "{}"],
+    ["no JSON", 200, "<html>"],
+    ["a redirect", 302, "{}"],
+    [
+      "another issuer",
+      200,
+      JSON.stringify({ issuer: "https://other.example" }),
+    ],
+    ["no endpoints", 200, JSON.stringify({ issuer: ISSUER })],
+  ])(
+    "a held provider whose recovery check gets %s stays held",
+    async (_what, status, body) => {
+      const { provider, state, clock, answer } = await fakeProvider();
+      state.override = async () => answer(500, {});
+      await provider.endpoints();
+      state.override = async () => ({ status, retryAfterHeader: null, body });
+      await clock.advance(60_000);
+      for (let ask = 0; ask < 2; ask += 1)
+        expect(await provider.endpoints()).toEqual(
+          failed("provider-unavailable"),
+        );
+      // The failed call and the one check: the hold let nothing else out.
+      expect(state.sent).toHaveLength(2);
+      state.override = undefined;
+      await clock.advance(60_000);
+      expect((await provider.endpoints()).ok).toBe(true);
+    },
+  );
+
   test("a provider that never answers is given up on and held", async () => {
     const { provider, state, clock } = await fakeProvider();
     const asked = Promise.withResolvers<void>();
@@ -349,20 +455,36 @@ describe("the exchange of a code", () => {
 
   test("refused codes never open the breaker, whatever status carries them", async () => {
     const { provider, state, answer, paths } = await fakeProvider();
-    for (const status of [400, 400, 400, 400, 500]) {
+    for (const status of [400, 400, 400, 400, 500, 200]) {
       state.token = answer(status, { error: "invalid_grant" });
       expect(await provider.exchangeCode(CODE)).toEqual(failed("code-refused"));
     }
     state.token = answer(200, { id_token: "a.b.c" });
     expect((await provider.exchangeCode(CODE)).ok).toBe(true);
-    expect(paths().filter((path) => path === TOKEN)).toHaveLength(6);
+    expect(paths().filter((path) => path === TOKEN)).toHaveLength(7);
     expect(state.clientRefusals).toBe(0);
   });
 
-  test("a refused client is reported to the operator", async () => {
+  test.each([401, 200])(
+    "a refused client answered with %d is reported to the operator",
+    async (status) => {
+      const { provider, state, answer } = await fakeProvider();
+      state.token = answer(status, { error: "invalid_client" });
+      expect(await provider.exchangeCode(CODE)).toEqual(
+        failed("client-refused"),
+      );
+      expect(state.clientRefusals).toBe(1);
+    },
+  );
+
+  test("an answer that names an error yields no ID token", async () => {
     const { provider, state, answer } = await fakeProvider();
-    state.token = answer(401, { error: "invalid_client" });
-    expect(await provider.exchangeCode(CODE)).toEqual(failed("client-refused"));
-    expect(state.clientRefusals).toBe(1);
+    for (const [error, failure] of [
+      ["invalid_grant", "code-refused"],
+      ["access_denied", "request-refused"],
+    ] as const) {
+      state.token = answer(200, { error, id_token: "a.b.c" });
+      expect(await provider.exchangeCode(CODE)).toEqual(failed(failure));
+    }
   });
 });

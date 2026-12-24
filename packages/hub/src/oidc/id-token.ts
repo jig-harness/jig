@@ -107,6 +107,14 @@ export function parseIdToken(
   });
 }
 
+/** Whether a published key's `key_ops`, when it has any, allow verifying. */
+function mayVerify(operations: unknown): boolean {
+  return (
+    operations === undefined ||
+    (Array.isArray(operations) && operations.includes("verify"))
+  );
+}
+
 /** The published key a token names, if it fits the token's algorithm. */
 export function keyFor(
   { algorithm, keyId }: UnverifiedIdToken,
@@ -117,7 +125,8 @@ export function keyFor(
       key.kid === keyId &&
       ALGORITHMS[algorithm].fits(key) &&
       (key.alg === undefined || key.alg === algorithm) &&
-      (key.use === undefined || key.use === "sig"),
+      (key.use === undefined || key.use === "sig") &&
+      mayVerify(key.key_ops),
   );
 }
 

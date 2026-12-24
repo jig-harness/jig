@@ -40,7 +40,7 @@ export interface OidcEndpoints {
 }
 
 export interface OidcProviderOptions
-  extends Omit<OidcTransportOptions, "hosts" | "probeUrl"> {
+  extends Omit<OidcTransportOptions, "hosts" | "probeUrl" | "probeAccepts"> {
   readonly issuer: string;
   readonly clientId: string;
   readonly clientSecret: string;
@@ -113,21 +113,22 @@ export function createOidcProvider(options: OidcProviderOptions): OidcProvider {
     ...options,
     hosts,
     probeUrl: discoveryUrl,
+    probeAccepts: (document) => endpointsOf(document).ok,
   });
 
-  /** An endpoint the Hub may use: HTTPS, on a host that was named. */
+  /** An endpoint the Hub may use: HTTPS, on a host that was named, any port. */
   function endpoint(value: unknown): string | undefined {
     if (typeof value !== "string") return undefined;
-    const parsed = parsePushEndpoint(value, false, [...hosts]);
+    const parsed = parsePushEndpoint(value, false, [...hosts], true);
     return parsed && hosts.has(parsed.hostname) && parsed.url.hash === ""
       ? parsed.url.href
       : undefined;
   }
 
-  const discovery = createCache(clock, async (): Read<OidcEndpoints> => {
-    const answer = await transport.request({ url: discoveryUrl });
-    if (!answer.ok) return answer;
-    const document = answer.value;
+  /** What a discovery document names, if it is this issuer's and usable. */
+  function endpointsOf(
+    document: JsonObject,
+  ): Outcome<OidcEndpoints, OidcFailure> {
     if (document.issuer !== issuer) return failed("discovery-issuer-mismatch");
     const authorization = endpoint(document.authorization_endpoint);
     const token = endpoint(document.token_endpoint);
@@ -135,6 +136,11 @@ export function createOidcProvider(options: OidcProviderOptions): OidcProvider {
     return authorization && token && keys
       ? ok({ authorization, token, keys })
       : failed("discovery-endpoint-refused");
+  }
+
+  const discovery = createCache(clock, async (): Read<OidcEndpoints> => {
+    const answer = await transport.request({ url: discoveryUrl });
+    return answer.ok ? endpointsOf(answer.value) : answer;
   });
 
   async function endpoints(): Read<OidcEndpoints> {
@@ -152,6 +158,7 @@ export function createOidcProvider(options: OidcProviderOptions): OidcProvider {
       ? ok(keys.filter(isJsonObject))
       : failed("answer-invalid");
   });
+  /** When the keys were last read for a token whose key was not known. */
   let refetchedAtMs = Number.NEGATIVE_INFINITY;
 
   /** The key set again, for a key the cached one lacks: at most once a minute,
@@ -171,10 +178,14 @@ export function createOidcProvider(options: OidcProviderOptions): OidcProvider {
     const cached = keySet.current();
     const known = cached && keyFor(token, cached);
     if (known) return ok(known);
+    const askedAtMs = clock.monotonicMs();
     const read = await (cached ? refetchKeys() : keySet.refresh());
     if (read && !read.ok) return read;
     const published = read && keyFor(token, read.value);
-    return published ? ok(published) : failed("key-unknown");
+    if (published) return ok(published);
+    // A first read, or one after the cache ended, was this key's read too.
+    if (!cached) refetchedAtMs = askedAtMs;
+    return failed("key-unknown");
   }
 
   return {

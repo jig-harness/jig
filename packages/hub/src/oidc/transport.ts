@@ -95,6 +95,8 @@ export interface OidcTransportOptions {
   readonly hosts: ReadonlySet<string>;
   /** What a recovery check reads: it changes nothing at the provider. */
   readonly probeUrl: string;
+  /** Whether what a recovery check read shows a provider that can be used. */
+  readonly probeAccepts: (answer: JsonObject) => boolean;
   readonly lookup?: DnsLookup;
   readonly sendRaw?: RawOidcSender;
   readonly stopping?: AbortSignal;
@@ -195,17 +197,20 @@ function classify(
   nowMs: number,
 ): SendResult<Reply> {
   const answer = body === null ? undefined : parseJsonObject(body);
-  if (status >= 200 && status < 300)
+  if (status >= 300 && status < 400)
+    return { kind: "success", value: failed("redirect-refused") };
+  const error = posted ? answer?.error : undefined;
+  const refusal = refusalOf(error);
+  const succeeded = status >= 200 && status < 300;
+  // A named refusal is an answer, whatever its status: it opens no breaker. A
+  // success that names any error is none.
+  if (refusal !== "request-refused" || (succeeded && error !== undefined))
+    return { kind: "success", value: failed(refusal) };
+  if (succeeded)
     return {
       kind: "success",
       value: answer ? ok(answer) : failed("answer-invalid"),
     };
-  if (status >= 300 && status < 400)
-    return { kind: "success", value: failed("redirect-refused") };
-  const refusal = refusalOf(posted ? answer?.error : undefined);
-  // A named refusal is an answer, whatever its status: it opens no breaker.
-  if (refusal !== "request-refused")
-    return { kind: "success", value: failed(refusal) };
   if (status === 429)
     return {
       kind: "refused",
@@ -221,7 +226,7 @@ function classify(
 export function createOidcTransport(
   options: OidcTransportOptions,
 ): OidcTransport {
-  const { clock, hosts, probeUrl, stopping } = options;
+  const { clock, hosts, probeUrl, probeAccepts, stopping } = options;
   const sendRaw = options.sendRaw ?? createRawOidcSender();
   const registration: KeyRegistration = {
     key: KEY,
@@ -258,6 +263,7 @@ export function createOidcTransport(
     const pinned = await resolveAndPinPushEndpoint(request.url, {
       ...(options.lookup ? { lookup: options.lookup } : {}),
       allowedHosts: [host],
+      anyPort: true,
       signal,
     });
     if (pinned.ok) return sendRaw({ ...request, pinned, signal });
@@ -312,7 +318,12 @@ export function createOidcTransport(
         const sent = await send({ url: destination }, deadline);
         if (sent.kind === "remote-failure")
           return { kind: "remote-failure", cause: sent.cause };
-        return { kind: sent.kind === "success" ? "success" : "cancelled" };
+        if (sent.kind === "refused") return { kind: "cancelled" };
+        // An answer nobody can use is no recovery. It counts as the provider's
+        // fault, so a later check asks again without an operator.
+        return sent.value.ok && probeAccepts(sent.value.value)
+          ? { kind: "success" }
+          : { kind: "remote-failure", cause: "server-fault" };
       },
     });
     return probed.ok && probed.value.state === "closed";
