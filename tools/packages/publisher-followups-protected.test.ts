@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { openPublications } from "../../packages/dispatcher/src/publisher/publications.ts";
 import { githubTracker } from "../../packages/dispatcher/src/publisher/tracker.ts";
 import { shownWrite } from "../../packages/dispatcher/src/publisher/followup.ts";
+import { owedStep } from "../../plugin/shared/operator-steps.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { BRANCH, Killed, publisherScratch, REPO } from "./publisher-fixture.ts";
 import {
@@ -321,6 +322,38 @@ test("a step that comes to be owed before handover gets a newly approved parking
   expect(host.forge.issueComments[1]?.body).toContain("- [ ] Rotate the key");
 });
 
+test("a step that comes to be owed before handover asks the ops check", async () => {
+  await using host = publisherScratch();
+  const { request } = followupRequest(host, {
+    policy: `${PARKING}plan_epic: { ops_check_command: [bun, current.ts] }\n`,
+  });
+  host.effects.beforeHandOver = () => {
+    if (host.effects.slots.length !== 2) return;
+    host.effects.beforeHandOver = undefined;
+    Object.assign(host.forge.issues[0] ?? {}, {
+      labels: [{ name: "manual-ops" }],
+    });
+  };
+  const asked: object[] = [];
+  host.onWait(() => {
+    const { id } = JSON.parse(host.cli("proposals").stdout);
+    expectSpawnExit(host.cli("approve", id), 0);
+  });
+  const publisher = host.start({
+    settings: { followupApproval: true },
+    askOpsCheck: async (question: object) => {
+      asked.push(question);
+      return { status: "incomplete", evidence: "no entries" };
+    },
+  });
+  expect(await publisher.publish(request)).toMatchObject(published);
+  expect(asked).not.toEqual([]);
+  expect(host.forge.issues[0]).toMatchObject({ state: "open" });
+  expect(host.forge.issueComments.at(-1)?.body).toContain(
+    "a step is not complete",
+  );
+});
+
 test("a command-backed close checks the managed policy again after approval", async () => {
   await using host = publisherScratch();
   const { request, mergeSha } = followupRequest(host, {
@@ -396,6 +429,21 @@ test("an approved v1 close with no recorded guard is checked after restart", asy
     state: "open",
     labels: [{ name: "manual-ops" }, { name: "state:ops-pending" }],
   });
+});
+
+test("a GitHub issue whose labels are not all readable counts as owing a step", async () => {
+  await using host = publisherScratch();
+  followupRequest(host, { policy: PARKING });
+  const [issue] = host.forge.issues;
+  const tracker = githubTracker(host.forge.origin, REPO, () => "token");
+  Object.assign(issue ?? {}, { labels: [{ name: "area:tracker" }] });
+  expect(await tracker.issue("7")).not.toHaveProperty("labelsIncomplete");
+  for (const labels of [[{ name: "area:tracker" }, {}], null]) {
+    Object.assign(issue ?? {}, { labels });
+    const shown = await tracker.issue("7");
+    expect(shown).toMatchObject({ labelsIncomplete: true });
+    expect(owedStep(shown, "manual-ops")?.why).toContain("all its labels");
+  }
 });
 
 test("an interrupted parking move is observed only when the old state label is gone", async () => {

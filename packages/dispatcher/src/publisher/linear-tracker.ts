@@ -100,6 +100,7 @@ function linearFollowupTracker(
         labels: state.labels,
         labelsIncomplete: state.labelsIncomplete,
         body: state.body,
+        bodyIncomplete: state.bodyIncomplete,
         ...(state.url ? { url: state.url } : {}),
       };
     },
@@ -279,6 +280,7 @@ export type FollowupTracker = Omit<
     readonly labels: readonly string[];
     readonly labelsIncomplete?: boolean;
     readonly body: string;
+    readonly bodyIncomplete?: boolean;
   }>;
   readonly close: (
     number: string,

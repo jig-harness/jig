@@ -1,7 +1,10 @@
 // Scope: making the writes of a follow-up in order, and checking the live
 // base and issue right before claiming or sending each move.
 import { publicationRefusalCode } from "@jig/protocol/publication-preview";
-import { closingAnswer } from "../../../../plugin/shared/operator-steps.ts";
+import {
+  closingAnswer,
+  owedStep,
+} from "../../../../plugin/shared/operator-steps.ts";
 import type { AppliedProof, TrackerTarget } from "./effects.ts";
 import {
   closeDigest,
@@ -112,7 +115,8 @@ function sameStateLabels(
 
 /** Run a command before reserving the write so checkout, setup and execution
  * do not spend the admission deadline. After admission, check that the answer
- * is still for the managed tip and the same issue. The label/checklist path
+ * is still for the managed tip and the same issue, and that an issue the
+ * command was not asked about still owes no step. The label/checklist path
  * reads the issue at handover instead. */
 function closeCheck(
   tracker: FollowupTracker,
@@ -121,7 +125,9 @@ function closeCheck(
   signal: AbortSignal,
   write: TrackerWrite & { action: "state-transition" },
 ) {
-  let checked: { baseSha: string; key: string } | undefined;
+  let checked:
+    | { baseSha: string; key: string; readonly asked: boolean }
+    | undefined;
   const rules = () => currentRules(readRules);
   return {
     async beforeReserve() {
@@ -134,7 +140,7 @@ function closeCheck(
       const answer = await closingAnswer(shown, manualOpsLabel, () => ask(key));
       if (!answer.closes)
         throw new FollowupChanged(`The issue stays open: ${answer.why}`);
-      checked = { baseSha, key };
+      checked = { baseSha, key, asked: answer.checked === true };
     },
     async beforeHandOver() {
       const current = await rules();
@@ -148,6 +154,12 @@ function closeCheck(
         )
           throw new FollowupChanged(
             "The managed policy or issue changed before the close",
+          );
+        // The command was asked only where the issue owed a step: one that
+        // comes to owe a step since needs its answer.
+        if (!checked.asked && owedStep(shown, current.manualOpsLabel))
+          throw new FollowupChanged(
+            "The issue came to owe an operator step before the close",
           );
         return;
       }

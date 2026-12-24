@@ -66,6 +66,7 @@ interface ReadLinearIssue {
   readonly issue: SnapshotTracker;
   readonly issueKey: string;
   readonly fullBody: string;
+  readonly bodyIncomplete: boolean;
   readonly fullLabels: readonly string[];
   readonly labelsIncomplete: boolean;
   readonly stateId: string;
@@ -612,6 +613,8 @@ export function linearClient(
       issue,
       issueKey,
       fullBody: str(node.description),
+      bodyIncomplete:
+        node.description !== null && typeof node.description !== "string",
       fullLabels,
       labelsIncomplete:
         !Array.isArray(labelPage.nodes) ||
@@ -762,6 +765,7 @@ export function linearClient(
         labels: read.fullLabels,
         body: read.fullBody,
         labelsIncomplete: read.labelsIncomplete,
+        bodyIncomplete: read.bodyIncomplete,
       };
     },
 

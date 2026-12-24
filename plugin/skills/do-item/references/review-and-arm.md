@@ -634,7 +634,10 @@ orchestrator must:
    human-owed work) and comment "PR merged → Ops Pending — awaiting manual
    ops: [list the steps]." Do not advance to `done` until every step is
    recorded as complete. If the tracker has no `ops_pending` state, hold in
-   `in_review` instead.
+   `in_review` instead. The one exception is the guarded post-merge move
+   above: where `plan_epic.ops_check_command` is set and answers complete
+   with evidence, that answer records every step as complete, and the move
+   to `done` succeeds; this step and the next do not apply then.
 4. If the body has no checklist, comment: "This issue carries `manual-ops` but
    has no operator checklist. Please add the steps to the issue body before
    this can close." Never silently advance to `done`.
