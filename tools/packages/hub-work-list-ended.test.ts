@@ -176,15 +176,19 @@ function countRows() {
 async function checkDayReadBudget(
   _name: string,
   order: typeof sort | undefined,
+  narrowed: boolean,
 ) {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   seedWorkList(hub);
-  // Give the machine nearly every candidate, so the comparison also measures
-  // a day whose work barely narrows the list.
-  storeWork(hub, (db) => {
-    db.run("DELETE FROM source_item WHERE evidence_rev BETWEEN 4100 AND 5096");
-  });
+  // About 5,000 items, or only the 4,000 of the machine's day, so the
+  // comparison also measures a day whose work barely narrows the list.
+  if (narrowed)
+    storeWork(hub, (db) => {
+      db.run(
+        "DELETE FROM source_item WHERE evidence_rev BETWEEN 4100 AND 5096",
+      );
+    });
   // One machine ended every attempt of the day: three on each of 4,000 issues.
   endAttempts(hub, MACHINE, scratch.clock.now(), 100, 4099, 3);
   await hub.admin.allowViewer(fleet);
@@ -197,6 +201,7 @@ async function checkDayReadBudget(
       rows: counted.rows,
       runs: counted.runs,
       bytes: counted.bytes,
+      replyBytes: Buffer.byteLength(JSON.stringify(reply)),
       page: reply.payload as unknown as Page,
     };
   };
@@ -246,14 +251,18 @@ async function checkDayReadBudget(
   // The filtered page reads and returns no more than the unfiltered one.
   expect(figure.rows).toBeLessThanOrEqual(whole.rows);
   expect(figure.bytes).toBeLessThanOrEqual(whole.bytes);
+  // Its reply carries the day's counts beside a page of the same size.
+  expect(figure.replyBytes).toBeLessThanOrEqual(whole.replyBytes * 1.05);
   // The day, within the page, adds a few statements and one row of items.
   expect(figure.runs).toBeLessThanOrEqual(whole.runs + 5);
   expect(dayRows.rows).toBeLessThanOrEqual(8);
 }
 
 test.each([
-  ["default", undefined],
-  ["priority", sort],
+  ["default", undefined, false],
+  ["priority", sort, false],
+  ["default, only the day's items", undefined, true],
+  ["priority, only the day's items", sort, true],
 ] as const)(
   "at 12,000 ended attempts (%s order) a figure's page reads no more rows or bytes than the whole list",
   checkDayReadBudget,
