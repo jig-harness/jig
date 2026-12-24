@@ -137,24 +137,4 @@ export const DIFFERENCES: readonly StatementDifference[] = [
     sqlite: "AS page ORDER BY page.item",
     postgres: "AS page ON TRUE ORDER BY page.item",
   },
-  {
-    sqlite: "head NOT GLOB '*[^0-9a-f]*'",
-    postgres: "NOT regexp_like(CAST(head AS TEXT),'[^0-9a-f]')",
-  },
-  // Read each document once. PostgreSQL would do so for each of its parts.
-  {
-    sqlite: `json_extract(o.details,'$.observation.headSha') AS head,
-            json_extract(o.details,'$.observation.state') AS state,
-            json_extract(o.details,'$.observation.closedAtMs') AS closed_ms`,
-    postgres: `hub_text(o.body,'$.observation.headSha') AS head,
-            hub_text(o.body,'$.observation.state') AS state,
-            json_extract(o.body,'$.observation.closedAtMs') AS closed_ms`,
-  },
-  {
-    sqlite: `CROSS JOIN observation AS o ON o.p=k.p AND o.binding=k.item
-          WHERE +o.source='forge' AND json_extract(o.details,'$.trust')='trusted')`,
-    postgres: `CROSS JOIN LATERAL (SELECT p,binding,observed_ms,revision,event_id,hub_document(details) AS body
-            FROM observation WHERE p=k.p AND binding=k.item AND source='forge' OFFSET 0) AS o
-          WHERE json_extract(o.body,'$.trust')='trusted' OFFSET 0)`,
-  },
 ];

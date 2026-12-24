@@ -107,6 +107,14 @@ export async function bumpAttemptCommand(
   return 0;
 }
 
+export async function refundAttemptCommand(store: StateStore): Promise<number> {
+  await store.update((s) =>
+    s.attempts > 0 ? { ...s, attempts: s.attempts - 1 } : s,
+  );
+  writeCliStdout(`${store.read().state.attempts}\n`);
+  return 0;
+}
+
 export async function setCiHoldCommand(
   store: StateStore,
   a: Args,

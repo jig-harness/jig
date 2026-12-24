@@ -9,7 +9,6 @@ import {
 } from "../../../../../../../plugin/shared/drive/cli.ts";
 
 import { DRIVE_EXIT, driverOnlyExitCode } from "../status/terminal-states.ts";
-import { PUSH_HELD_EXIT } from "../state/mailbox.ts";
 
 import {
   maxRoundsSetting,
@@ -214,19 +213,22 @@ export function advanceStallStreak(
  * What a completed pass's exit code means to the DRIVE — the only place that
  * mapping is written down.
  *
- * `5` and `17` alone propagate. The pre-pass liveness check cannot cover the
+ * `5` alone propagates. The pre-pass liveness check cannot cover the
  * minutes a round spends triaging and running gates, so `guarded-push.ts`
  * re-checks at the instant of the push and exits 5 on a PR that merged in
  * between; flattening that to a generic pass failure tells the caller its pass
  * is broken about a PR that is simply finished, and 5 is a documented TERMINAL
- * state. Its exit 17 is a `hold-push` mailbox directive refusing the push: the
- * drive waits for the hold to clear and re-runs the round instead of stopping.
+ * state.
  *
- * And ONLY those two. The pass is an arbitrary command whose exit space is its
- * own, so blanket propagation would let an agent exiting 3 for its own reasons
- * report SHA-verified convergence — every other non-zero code flattens to 1. That
- * `only` is the half a probe has to enumerate to check, which is why this is a
- * total function of the code rather than two conditionals inline: the old probe
+ * And ONLY 5. The pass is an arbitrary command whose exit space is its own, so
+ * blanket propagation would let an agent exiting 3 for its own reasons report
+ * SHA-verified convergence, and an arbitrary command exiting 17 is not
+ * evidence that `guarded-push.ts` refused its push — every other non-zero code
+ * flattens to 1. A genuine push hold is read instead from the pass's
+ * launch-bound finish record (`PUSH_HELD`), which only `finish-round.ts`
+ * writes after `guarded-push.ts` returned that refusal. That `only` is the
+ * half a probe has to enumerate to check, which is why this is a total
+ * function of the code rather than two conditionals inline: the old probe
  * spawned a whole `drive.ts` per code it wanted to try, so the enumeration was
  * bounded by what the suite could afford (three codes, ~10.8s
  * <!-- measured -->) rather than by what the claim covers. Here it is free, so
@@ -234,12 +236,10 @@ export function advanceStallStreak(
  * including the drive-status codes an agent could plausibly leak.
  */
 export function passExitDisposition(code: number): {
-  kind: "ok" | "not-open" | "push-held" | "failed";
+  kind: "ok" | "not-open" | "failed";
   exit: number;
 } {
   if (code === 5) return { kind: "not-open", exit: 5 };
-  if (code === PUSH_HELD_EXIT)
-    return { kind: "push-held", exit: PUSH_HELD_EXIT };
   if (code !== 0) return { kind: "failed", exit: 1 };
   return { kind: "ok", exit: 0 };
 }
@@ -350,6 +350,8 @@ export type RepairDispatch =
       timedOut: boolean;
       /** The deadline kill could not be witnessed: the driver's locks were dropped, a descendant may still run. */
       unwitnessed?: boolean;
+      /** This pass's launch- and round-bound finish record reports `PUSH_HELD`: `guarded-push.ts` refused its push. */
+      pushHeld?: boolean;
       providerWall?: import("../quota/types.ts").QuotaBlock | null;
       providerTransportReset?:
         | import("../../../../shared/outbound/provider-transport.ts").ProviderTransportReset

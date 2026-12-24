@@ -7,11 +7,16 @@ import type {
   GithubReader,
   GithubRepository,
 } from "../intake/github-reader.ts";
-import type { GithubEpicChildren } from "../intake/github-reader-types.ts";
+import type {
+  GithubEpicChildren,
+  GithubReaderOptions,
+} from "../intake/github-reader-types.ts";
+import type { RecoveredHubStorage } from "../storage/index.ts";
 import { RefusedCommand } from "./administration-input.ts";
 import { unread } from "../intake/read.ts";
 import { scopeNamespace, targetNamespace } from "../intake/targets.ts";
 import {
+  GITHUB_FORGE,
   ownerTokenFile,
   readToken,
   registryTokenFile,
@@ -64,6 +69,39 @@ export function readsOf(
 ): () => string | undefined {
   const file = ownerTokenFile(config.github?.owners ?? [], ownerId);
   return () => readToken(file);
+}
+
+/** Record policies for the managed branch. Reads of a different default
+ * branch can identify that branch without replacing the managed policies. */
+export function managedBaseRecorder(
+  repositories: readonly GithubRepository[],
+  storage: Pick<
+    RecoveredHubStorage,
+    "recordRepoProviderPolicy" | "recordReviewerBase"
+  >,
+): NonNullable<GithubReaderOptions["onManagedBase"]> {
+  return async (requested, base, observedAtMs) => {
+    const repository = repositories.find(
+      ({ repositoryId }) => repositoryId === requested.repositoryId,
+    );
+    if (!repository) return;
+    const branch = base?.baseBranch ?? requested.baseBranch;
+    if (repository.baseBranch !== undefined && repository.baseBranch !== branch)
+      return;
+    await storage.recordRepoProviderPolicy(
+      `${repository.owner}/${repository.name}`,
+      base ? (base.allowedProviders ?? null) : "unread",
+      observedAtMs,
+    );
+    if (base && base.reviewerPolicy !== undefined)
+      await storage.recordReviewerBase(
+        GITHUB_FORGE,
+        repository.repositoryId,
+        base.baseBranch,
+        base.reviewerPolicy,
+        observedAtMs,
+      );
+  };
 }
 
 /** Let one owner's issue read ask the reader that owns a child repository. */

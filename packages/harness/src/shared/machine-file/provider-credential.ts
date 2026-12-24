@@ -336,8 +336,9 @@ function validateCredentialValue(
 /**
  * Resolve `reference` through the host's credential command; the value, or
  * why not. `env` is the environment the command runs with
- * (`credentialEnvOf`). An abort of `signal` stops the command; its time is
- * `credentialTimeoutMs` exactly, never rounded up.
+ * (`credentialEnvOf`). Repository callers supply their absolute checkout
+ * paths in `untrustedDirectories`. An abort of `signal` stops the command;
+ * its time is `credentialTimeoutMs` exactly, never rounded up.
  */
 export async function resolveCredential(
   settings: CredentialSettings | undefined,
@@ -365,6 +366,7 @@ export async function resolveCredential(
     timeoutSec,
     ...(signal === undefined ? {} : { signal }),
     cwd: launch.value.cwd,
+    argv0: launch.value.argv0,
     env: launch.value.env,
     // Error output never appears in the outcome reason.
     stderr: "pipe",

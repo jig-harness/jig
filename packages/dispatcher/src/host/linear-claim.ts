@@ -32,6 +32,7 @@ import { IssueIneligible } from "./issue.ts";
 import { pause, untilRead } from "./lease.ts";
 import { isPausedBy } from "./pause.ts";
 import { ProgramFailed } from "./process.ts";
+import { RequestLimited } from "./request-limit.ts";
 import type { Offer } from "./slot.ts";
 
 const RETRY_MS = 2_000;
@@ -254,10 +255,11 @@ async function performClaimWrite(
 
 export class LinearClaimDeferred extends ProgramFailed {}
 
-/** How a pickup ends that costs no attempt, because its source kept it from
+/** How an attempt ends that costs no attempt, because its source kept it from
  * starting an agent. */
 export function freeEnd(error: ProgramFailed) {
-  if (error instanceof LinearClaimDeferred) return "tracker-rate-limited";
+  if (error instanceof LinearClaimDeferred || error instanceof RequestLimited)
+    return "tracker-rate-limited";
   return error instanceof IssueIneligible ? "source-ineligible" : undefined;
 }
 

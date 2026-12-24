@@ -415,6 +415,21 @@ work once the quarantine ends; no dispatcher restart is needed. The restore
 does not write to a registry, so the generation in a source's own record stays
 as its owner left it.
 
+### Go back to a release with schema 12
+
+A release that keeps the changes of each pull request's head moves the database
+to schema 13, which no earlier release opens. To go back, stop the Hub and run
+this with the newer release:
+
+```sh
+bun --no-env-file --no-install main.js provision hub.json --schema 12
+```
+
+It removes only rows that the Hub can make again from its stored reads, and
+refuses while a Hub serves the database. Then start the older release on the
+same database and recovery log. No decision is lost and no restore is needed.
+`provision` of the newer release brings the database forward again.
+
 ### Go back to the release before schema 8
 
 The first `provision` of a release with rolling upgrades moves the database to
@@ -1322,12 +1337,17 @@ Set this up on the host, once for the repositories it serves:
 
 - **Every program that the commands start, in `/usr/local/bin` or `/usr/bin`**:
   Bun for the derived install, or Node and `pnpm`, `uv`, Go, a compiler. Each is
-  a file and not a link into your home. The commands and the agent see the
-  system's programs and nothing of a runtime manager in your home. For Bun:
+  a file and not a link into your home. For Bun:
   `sudo install -m 755 "$(bun -p process.execPath)" /usr/local/bin/bun`. A
   program that needs files beside it, as Node's `npm` does, belongs below `/usr`
   as a whole. Use the versions the repository asks for: the dispatcher installs
-  no programs.
+  no programs. A tool that a repository pins in its `mise.toml` or `.mise.toml`
+  is different: when the host has that version installed under mise, it is
+  mounted read-only into the commands' isolation and the agent's, first on
+  their `PATH`. The installed version may carry a leading `v`, and a partial
+  pin such as `22` takes the newest installed release it covers. A pinned tool the host cannot provide is named and refuses the
+  attempt before its agent starts. Nothing is installed from inside either
+  sandbox.
 - **`--dependencies <name>` for each directory that the commands leave**, when
   you install the harness, such as `--dependencies node_modules --dependencies
   generated`. The harness refuses a worktree that holds anything else than its
@@ -1344,8 +1364,9 @@ Set this up on the host, once for the repositories it serves:
   add one itself. There is no sign-in, so a registry that asks for one does not
   work.
 
-The commands run in an isolation that holds the worktree, the system's programs
-and an empty home directory. They have none of your files, variables, sockets or
+The commands run in an isolation that holds the worktree, the system's programs,
+the matched mise installations that the repository pins, and an empty home
+directory. They have none of your files, variables, sockets or
 sign-ins, and reach nothing of your network but the registries. Everything else,
 such as a package from Git or from a web address, is refused. They can read the
 system's list of accounts (`/etc/passwd`, `/etc/group`), as the agent can.
@@ -1365,9 +1386,11 @@ configuration (at most 200).
 When a command fails, the agent is not started and the attempt is spent. The
 journal says `not-started` with the command, its exit code and the last lines it
 printed. The usual causes are a program that this host lacks (`pnpm: not found
-on this host`), a lockfile that does not fit its manifest, a registry that is not
-allowed (`403`), and the time limit. When the harness refuses the prepared
-worktree, its reason names the file that may not be there.
+on this host`), a pinned mise tool that the host does not have (`biome 2.1.3
+(.mise.toml) is not installed on this host under mise`), a lockfile that does
+not fit its manifest, a registry that is not allowed (`403`), and the time
+limit. When the harness refuses the prepared worktree, its reason names the file
+that may not be there.
 
 ## Publish what an attempt made
 
@@ -1906,20 +1929,35 @@ the login.
 The Hub reads the pull request once more before it takes it over, and the checks
 are those of the command. The log says `hub.pull-taken-over`, or
 `hub.pull-not-taken-over` with the reason as `code` when that changes. The codes are
-those of the table above, `held` when the issue behind it is held or stopped, and
+those of the table above, `held` when the issue behind it is held or stopped,
 `no-work` or `other-author` when the last read shows that it needs nothing or
-that somebody else opened it. The Hub tries a refused one again after ten
+that somebody else opened it, and `repair-full` when three taken-over pull
+requests hold the repair places. The Hub tries a refused one again after ten
 minutes. For `several-issues`, run the command with `--issue`. The Hub leaves a
 held pull request alone.
 
-At most three are repaired at once, the oldest first. While three pull requests
-that were taken over, in all repositories together, are under repair, the Hub
-adds none of these authors. One is under repair from its first round until the
-checks of its head are over and nothing asks for another round. It keeps its
-place while a round waits for your approval, and while the Hub has no recent
-read of it. A held one gives up its place once its attempt has ended, and so
-does one that used up its rounds. Those you name with the command are taken over
-at any time.
+At most three are repaired at once, the oldest first. While three taken-over
+pull requests across all repositories hold a
+[repair place](../../GLOSSARY.md#repair-place), the Hub pauses automatic
+takeovers. An open repair attempt or pending checks on the head hold a place
+until they end or the Hub hands the wait to a person.
+
+A due round holds a place when a host with a current grant for the repository
+has asked for its feed in the last two minutes and supports taken-over pull
+requests. If the repository limits its providers, that host also needs a runner
+for the round that the policy allows. While the Hub cannot read the policy, no
+due round or wait there holds a place. With such a host, a wait also holds a place while both the wait
+itself and the last read are less than an hour old. When a required check
+has yet to appear and is keeping a repair round from starting, the wait rule
+applies. A pull request remains taken over when its
+place frees and can take a place again when a host returns or a fresh read
+shows a due round. A hold or the round limit frees the place after the active
+attempt ends.
+
+When the limit blocks a due pull request from a listed author, Work shows why
+each holder has its place. The log records `hub.pull-not-taken-over` with
+`repair-full` and the holders once per change. You can still take over a pull
+request with the command.
 
 A Hub of a release that does not know `takeOverAuthors` refuses to start with
 it. Remove the field before you go back.
@@ -2163,6 +2201,14 @@ A hold or a stop on the pull request or on its issue, or the issue's label
 `jig:hold`, keeps the follow-up from starting or writing. When an attempt fails or its host ends, the Hub offers
 another one, three in all. Then a person takes over, or asks for one more with
 `jig hub work retry pull:<forge>:<repository ID>:<number> --expected-revision <revision> --key <key>`.
+
+When a request limit of Linear or GitHub keeps the agent from starting, the
+host gives the attempt back at once and names the time when the limit ends. The
+Hub keeps that time, for at least a minute and at most a day, and offers the
+follow-up to no host before it, also after a restart or a lapsed lease. Such an
+attempt costs no try, and Work says until when the follow-up waits. Update the
+Hub before its hosts: an older one gets the lease back without the time.
+
 Every comment and filed issue carries a hidden mark of its merge, so another
 attempt does not write it again. The marks need `publisher/mark-secret` in the
 dispatcher's directory. Keep that file when you move the host. The publication

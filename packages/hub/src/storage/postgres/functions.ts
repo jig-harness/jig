@@ -113,8 +113,10 @@ RETURN (SELECT coalesce(array_agg(coalesce(m[1],m[2],replace(m[3],'#','')) ORDER
 CREATE FUNCTION hub_json(body text) RETURNS bpchar IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
 RETURN regexp_replace(body::json::text,'("(?:[^"\\]|\\.)*")|\s+','\1','g')::bpchar;
 CREATE FUNCTION hub_json(body jsonb) RETURNS bpchar IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN hub_json(as_text(body));
+-- Without the rows that the schema's own triggers keep: no decision writes them.
 CREATE FUNCTION total_changes() RETURNS bigint VOLATILE LANGUAGE sql
-RETURN (SELECT coalesce(sum(n_tup_ins+n_tup_upd+n_tup_del),0)::bigint FROM pg_stat_xact_user_tables);
+RETURN (SELECT coalesce(sum(n_tup_ins+n_tup_upd+n_tup_del),0)::bigint FROM pg_stat_xact_user_tables
+  WHERE relname<>'head_change');
 -- In plpgsql, because the server parses the document again for each use of a parameter.
 CREATE FUNCTION hub_value(part json) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE plpgsql AS $$
 DECLARE kind text := json_typeof(part);

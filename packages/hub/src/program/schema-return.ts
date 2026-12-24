@@ -1,17 +1,34 @@
-// Scope: the way back from this release to the one before it, for a database that
-// never recorded a rollout: `provision <configuration> --schema 7`.
+// Scope: the way back from this release to an earlier one, by the schema that it
+// knows: `provision <configuration> --schema 12`, or 7 for a database that never
+// recorded a rollout.
 import { Database } from "bun:sqlite";
 import { verifyStored } from "../storage/connection.ts";
-import { BEFORE_ROLLOUTS, withoutRollouts } from "../storage/schema.ts";
+import {
+  BEFORE_HEAD_CHANGES,
+  BEFORE_ROLLOUTS,
+  withoutHeadChanges,
+  withoutRollouts,
+} from "../storage/schema.ts";
 import { readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 
-function returnTo(databasePath: string) {
+/** What takes each version's later parts away, or names what forbids it. */
+const ways: ReadonlyMap<string, (db: Database) => string | undefined> = new Map(
+  [
+    [String(BEFORE_HEAD_CHANGES), withoutHeadChanges],
+    [String(BEFORE_ROLLOUTS), withoutRollouts],
+  ],
+);
+
+function returnTo(
+  databasePath: string,
+  takeAway: (db: Database) => string | undefined,
+) {
   using db = new Database(databasePath, { readwrite: true, strict: true });
   // A Hub that has the database open keeps this lock from being taken.
   db.run("PRAGMA locking_mode=EXCLUSIVE");
   db.run("BEGIN EXCLUSIVE");
-  const used = withoutRollouts(db);
+  const used = takeAway(db);
   if (used) {
     db.run("ROLLBACK");
     throw new Refusal(
@@ -28,16 +45,12 @@ function returnTo(databasePath: string) {
 export function returnSchema(args: readonly string[]) {
   try {
     const [file, flag, version] = args;
-    if (
-      !file ||
-      flag !== "--schema" ||
-      version !== String(BEFORE_ROLLOUTS) ||
-      args.length !== 3
-    )
+    const takeAway = ways.get(version ?? "");
+    if (!file || flag !== "--schema" || !takeAway || args.length !== 3)
       throw new Refusal(
         "invalid-configuration",
         undefined,
-        `expected provision <configuration> --schema ${BEFORE_ROLLOUTS}`,
+        `expected provision <configuration> --schema ${[...ways.keys()].join(" or ")}`,
       );
     const { storage } = checked("invalid-configuration", () =>
       readConfig(file, "provision"),
@@ -50,9 +63,9 @@ export function returnSchema(args: readonly string[]) {
       );
     checked("storage-unavailable", () => {
       verifyStored(storage);
-      returnTo(storage.databasePath);
+      returnTo(storage.databasePath, takeAway);
     });
-    console.log(JSON.stringify({ schema: BEFORE_ROLLOUTS }));
+    console.log(JSON.stringify({ schema: Number(version) }));
   } catch (error) {
     console.error(diagnostic(error));
     process.exitCode = 1;

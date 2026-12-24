@@ -11,17 +11,22 @@ import type {
 } from "../core/pull-readiness.ts";
 import {
   type DriveRound,
-  inRepair,
   nextRound,
+  REPAIR_READ_BOUND_MS,
   repairedItself,
+  type RepairPlace,
+  repairPlace,
   reviewEvidenceAt,
   type RoundDecision,
   type RoundFacts,
+  type RoundWait,
   roundsLike,
 } from "../drives/round.ts";
 import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
+import { stageOfRound } from "./host-stages.ts";
+import type { RepairServing } from "./host-load.ts";
 import { holdsWork } from "./lapse.ts";
 import {
   type Opening,
@@ -34,6 +39,7 @@ import {
   opensPullInRepo,
 } from "./publication.ts";
 import {
+  lastReadAtMs,
   pullJudgment,
   readinessFacts,
   wasSeenStoppedSince,
@@ -43,6 +49,7 @@ import {
   earlierLineHold,
   takenNumbers,
   type Takeover,
+  takeoverOf,
   takeoverOfWork,
 } from "./pull-takeover.ts";
 import { canonicalJson, parseStoredJson, repoPartition } from "./records.ts";
@@ -55,8 +62,12 @@ import {
 import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { RELEASED_BEFORE_START } from "./unstarted.ts";
-import { sourceItemOf } from "./work-id.ts";
-import { roundWaitHandoff } from "./round-waits.ts";
+import { sourceItemOf, workIdOf } from "./work-id.ts";
+import {
+  observedPlaceWait,
+  recordPlaceWait,
+  roundWaitHandoff,
+} from "./round-waits.ts";
 
 /** An effect that may still act, or whose end only a person can say. */
 const UNSETTLED = sql.raw(
@@ -382,19 +393,14 @@ function knownOfAny(
     : undefined;
 }
 
-/** Where the rounds of a pull request stand, or undefined when it is not one
- * that this Hub looks after. With `assumed`, as if it had been taken over. */
-export function roundState(
+function roundFactsOf(
   db: Queries,
   workId: string,
+  ref: SourceItemRef,
+  managed: NonNullable<ReturnType<typeof managedComparison>>,
+  counted: readonly EarlierRound[],
   nowMs: number,
-  assumed?: Takeover,
-  found?: readonly Opening[],
 ) {
-  const ref = sourceItemOf(workId);
-  if (!ref || !workId.startsWith("pull:")) return undefined;
-  const managed = managedComparison(db, workId, ref, assumed, found);
-  if (!managed) return undefined;
   const { item, pull, origin } = managed;
   const { headSha } = pull;
   const works = [workId, origin];
@@ -410,8 +416,6 @@ export function roundState(
     !changedSince(db, workId, readAtMs, headSha, nowMs);
   const read = isWhole && readinessFacts(db, item, nowMs);
   const readiness = read ? reviewEvidenceAt(read, nowMs) : undefined;
-  const rounds = earlierRounds(db, workId);
-  const counted = countedRounds(rounds);
   const bound = counted.map(({ round, unrelatedChecks }) => ({
     ...round,
     ...(unrelatedChecks.length ? { unrelatedChecks } : {}),
@@ -447,23 +451,110 @@ export function roundState(
     answered: answeredPoints(db, workId),
     rounds: bound,
   };
-  const decision = roundWaitHandoff(
+  return { facts, read, bound };
+}
+
+function placeOfRound(
+  db: Queries,
+  ref: SourceItemRef,
+  facts: RoundFacts,
+  { decision, since }: ReturnType<typeof roundWaitHandoff>,
+  lastReadMs: number,
+  nowMs: number,
+  served: RepairServing,
+) {
+  const active = repairPlace(facts, decision, 0, nowMs, false);
+  if (active) return active;
+  if (decision.kind !== "round" && decision.kind !== "wait") return undefined;
+  const stage =
+    decision.kind === "round" ? stageOfRound(decision.round.task) : undefined;
+  if (!served(db, facts.pull.repo, stage, nowMs)) return undefined;
+  if (decision.kind === "round") return "round";
+  if (lastReadMs <= nowMs - REPAIR_READ_BOUND_MS) return undefined;
+  const prior = since === undefined ? observedPlaceWait(db, ref) : undefined;
+  const waitSince =
+    prior?.body.reason === decision.reason ? prior.occurredAtMs : nowMs;
+  return repairPlace(facts, decision, since ?? waitSince, nowMs, true);
+}
+
+interface RoundStateOptions {
+  readonly assumed?: Takeover;
+  readonly openings?: readonly Opening[] | undefined;
+  readonly served?: RepairServing | undefined;
+}
+
+/** Where the rounds of a pull request stand, or undefined when it is not one
+ * that this Hub looks after. With `assumed`, as if it had been taken over. */
+export function roundState(
+  db: Queries,
+  workId: string,
+  nowMs: number,
+  { assumed, openings, served }: RoundStateOptions = {},
+) {
+  const ref = sourceItemOf(workId);
+  if (!ref || !workId.startsWith("pull:")) return undefined;
+  const managed = managedComparison(db, workId, ref, assumed, openings);
+  if (!managed) return undefined;
+  const rounds = earlierRounds(db, workId);
+  const counted = countedRounds(rounds);
+  const { facts, read, bound } = roundFactsOf(
+    db,
+    workId,
+    ref,
+    managed,
+    counted,
+    nowMs,
+  );
+  const waiting = roundWaitHandoff(
     db,
     ref,
-    headSha,
+    managed.pull.headSha,
     decideRound(db, ref, facts, rounds, counted),
     nowMs,
   );
+  const { decision, since } = waiting;
   const task = counted.at(-1)?.round.task;
   const newest = task && { task, number: roundsLike(task, bound) };
+  const place =
+    served && takeoverOfWork(db, workId)
+      ? placeOfRound(
+          db,
+          ref,
+          facts,
+          waiting,
+          lastReadAtMs(db, managed.item),
+          nowMs,
+          served,
+        )
+      : undefined;
+  const waitToRecord: RoundWait | null =
+    since === undefined &&
+    decision.kind === "wait" &&
+    decision.reason !== "working"
+      ? decision.reason
+      : null;
   return {
     ref,
     rounds: rounds.length,
-    ...reviewPermissionFields(read, readiness, nowMs),
+    ...reviewPermissionFields(read, facts.readiness, nowMs),
     decision,
-    inRepair: inRepair(facts, decision),
+    waitToRecord,
+    ...(place ? { place } : {}),
     ...(newest ? { newest } : {}),
   };
+}
+
+/** Record the decision on a whole pull read, including a wait that ended
+ * between adoption looks. The repository transaction already owns this item. */
+export function observePlaceAfterRead(
+  db: Queries,
+  ref: SourceItemRef,
+  nowMs: number,
+): void {
+  const workId = workIdOf(ref);
+  if (!workId || !takeoverOf(db, ref)) return;
+  const state = roundState(db, workId, nowMs);
+  recordPlaceWait(db, ref, state?.waitToRecord ?? null, nowMs);
 }
 
 export interface RoundView {
@@ -472,11 +563,38 @@ export interface RoundView {
   readonly decision: RoundDecision;
   readonly reviewPermissionSkipped?: true;
   readonly reviewExpiresAtMs?: number;
+  /** Why a taken-over pull request holds one of the bounded repair places. */
+  readonly place?: RepairPlace;
   /** What the newest of them does, and its number among those of its kind. */
   readonly newest?: {
     readonly task: DriveRound["task"];
     readonly number: number;
   };
+}
+
+/** What Work says of the rounds of a pull request. The takeover still owns its
+ * open attempt when the comparison changes. */
+export function roundView(
+  db: Queries,
+  workId: string,
+  nowMs: number,
+  options: RoundStateOptions,
+  newest:
+    | { readonly attempt: { number: number; terminal: unknown } }
+    | undefined,
+): RoundView | undefined {
+  const state = roundState(db, workId, nowMs, options);
+  if (state) {
+    const { ref: _ref, waitToRecord: _waitToRecord, ...view } = state;
+    return view;
+  }
+  return newest?.attempt.terminal === null && takeoverOfWork(db, workId)
+    ? {
+        rounds: newest.attempt.number,
+        decision: { kind: "wait", reason: "working" },
+        place: "attempt",
+      }
+    : undefined;
 }
 
 /** Whether the earlier line keeps the Hub from a pull request that was taken
