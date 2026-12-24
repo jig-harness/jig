@@ -288,6 +288,37 @@ test("blankCode masks every code span of a 999-byte label that has no room for m
   ]);
 });
 
+test("blankCode does not take a raw HTML backtick pair for a label's unmarked code span", () => {
+  const span = "`7 guides total`";
+  const label = `${span}${".".repeat(999 - span.length)}`;
+  const blank = `${" ".repeat(span.length)}${".".repeat(999 - span.length)}`;
+  const html = `<div>\n${span}\n</div>\n\n`;
+  expectBlanked([
+    [
+      `${html}[${label}]\n\n[${label}]: /test\n`,
+      `${html}[${blank}]\n\n[${blank}]: /test\n`,
+    ],
+    [
+      `${html}[${label}][]\n\n[${label}]: /test\n`,
+      `${html}[${blank}][]\n\n[${blank}]: /test\n`,
+    ],
+  ]);
+});
+
+test("blankCode masks a span whose opener looks like a fence with a backtick in its info", () => {
+  expectBlanked([
+    ["    code\n```a `` b\n|  ``` c\n", "        \n         \n       c\n"],
+    ["* ```a`b``` c\n\n~~~\nx\n~~~\n", "*           c\n\n   \n \n   \n"],
+  ]);
+});
+
+test("blankCode keeps a fence-shaped prose line above an indented code block", () => {
+  expectBlanked([
+    ["- ```b`c\n>     code\n", "- ```b`c\n>         \n"],
+    ["- > a\n      ``` b\n>     code\n", "- > a\n      ``` b\n>         \n"],
+  ]);
+});
+
 // Random documents compared with Bun's own parse: every token Bun renders
 // inside code must be blanked, every token it renders as prose must stay, and
 // the code spans of a definition's label must be blanked once Bun consumed it.

@@ -492,18 +492,22 @@ function spanContent(
  * The code spans the marked render holds without a marker (in a label too
  * long for markers, or past the bounded number of renders), each matched by
  * its text to a backtick pair no other range covers, so a pair Bun did not
- * read as code stays in the scanned text.
+ * read as code stays in the scanned text. A run whose marker reached the
+ * render opens no unmarked span (an opener would have carried it), so its
+ * pair, such as one in raw HTML, is never taken. Span site `i` is run `i`.
  */
 function unmarkedSpanRanges(
   content: string,
   runs: BacktickRun[],
   rendered: CodeRender,
+  sites: MarkSite[],
   codec: MarkerCodec,
   taken: [number, number][],
 ): [number, number][] {
-  const left = unmarkedSpanTexts(rendered, codec);
+  const left = unmarkedSpanTexts(rendered, sites, codec);
   const ranges: [number, number][] = [];
   for (let i = 0; i < runs.length && left.size > 0; i++) {
+    if (rendered.seenIds.has(i)) continue;
     const range = freeSpanRange(content, runs, i, [...taken, ...ranges]);
     if (range === undefined) continue;
     const text = spanContent(content, range, runs[i] as BacktickRun);
@@ -515,11 +519,12 @@ function unmarkedSpanRanges(
 /** How often each text stands in a code span the render holds without a marker. */
 function unmarkedSpanTexts(
   rendered: CodeRender,
+  sites: MarkSite[],
   codec: MarkerCodec,
 ): Map<string, number> {
   const texts = new Map<string, number>();
   for (const span of rendered.spans) {
-    if (codec.readStart(span) !== undefined) continue;
+    if (openerSite(span, sites, codec)?.kind === "span") continue;
     const text = codec.strip(span).trim();
     texts.set(text, (texts.get(text) ?? 0) + 1);
   }
@@ -650,6 +655,24 @@ function collectCodeSites(
   return sites;
 }
 
+/**
+ * The span site a rendered code span's opener marker names. A fence-shaped
+ * opener that is no fence (its info holds a backtick, or it is indented past
+ * a fence) also carries a fence-info marker at the same offset, before it.
+ */
+function openerSite(
+  span: string,
+  sites: MarkSite[],
+  codec: MarkerCodec,
+): MarkSite | undefined {
+  const firstId = codec.readStart(span);
+  const first = firstId === undefined ? undefined : sites[firstId];
+  if (first?.kind !== "fence-info" || firstId === undefined) return first;
+  const nextId = codec.readStart(span.slice(codec.write(firstId).length));
+  const next = nextId === undefined ? undefined : sites[nextId];
+  return next?.kind === "span" && next.at === first.at ? next : first;
+}
+
 function hasUnmarkedSpan(
   plain: CodeRender,
   rendered: CodeRender | undefined,
@@ -658,10 +681,9 @@ function hasUnmarkedSpan(
 ): boolean {
   if (plain.spans.length === 0) return false;
   if (rendered === undefined) return true;
-  return rendered.spans.some((span) => {
-    const id = codec.readStart(span);
-    return id === undefined || sites[id]?.kind !== "span";
-  });
+  return rendered.spans.some(
+    (span) => openerSite(span, sites, codec)?.kind !== "span",
+  );
 }
 
 function insideAny(at: number, ranges: [number, number][]): boolean {
@@ -692,7 +714,7 @@ function renderWithMarks(
   let kept: number[] = [];
   const tryIds = (ids: number[]): CodeRender | undefined => {
     const doc = applyMarksWithRefs(content, sites, ids, codec.write, refs);
-    const rendered = renderProbe(doc, plain, structure, codec);
+    const rendered = renderProbe(doc, plain, structure, codec, codec.readIds);
     if (rendered === undefined) return undefined;
     best = rendered;
     kept = ids;
@@ -749,8 +771,7 @@ function collectSpanRanges(
 ): [number, number][] {
   const ranges: [number, number][] = [];
   for (const span of spans) {
-    const id = codec.readStart(span);
-    const site = id === undefined ? undefined : sites[id];
+    const site = openerSite(span, sites, codec);
     if (site?.kind !== "span") continue;
     const range = spanRange(content, runs, site.index);
     if (range !== undefined) ranges.push(range);
@@ -790,8 +811,13 @@ function openFenceLineOf(
     closedFenceLines.has(firstBodyLine - 1)
   )
     return undefined;
-  const above = lines[firstBodyLine - 1];
-  return above && FENCE_LINE.test(above.text) ? firstBodyLine - 1 : undefined;
+  // A fence's language is its info string's first word, so a fence-shaped
+  // line whose first word differs (an indented block below prose) opens none.
+  const fence = FENCE_LINE.exec(lines[firstBodyLine - 1]?.text ?? "");
+  const word = (fence?.[2] ?? "").trim().split(/[ \t]/)[0];
+  return fence && word === codec.strip(language)
+    ? firstBodyLine - 1
+    : undefined;
 }
 
 function markBodyLines(
@@ -1014,7 +1040,7 @@ export function blankCode(content: string): string {
           ...collectBlockRanges(lines, sites, codec, rendered.codes),
         );
         ranges.push(
-          ...unmarkedSpanRanges(content, runs, rendered, codec, ranges),
+          ...unmarkedSpanRanges(content, runs, rendered, sites, codec, ranges),
         );
       }
     }
