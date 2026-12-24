@@ -96,9 +96,8 @@ function printCheck(
     );
   for (const item of result.missing)
     console.log(`Missing current evidence for ${modelLabel(item)}`);
-  if (!reused)
-    for (const change of result.changes)
-      console.log(`${change.kind} ${modelLabel(change)} at ${change.source}`);
+  for (const change of result.changes)
+    console.log(`${change.kind} ${modelLabel(change)} at ${change.source}`);
 }
 
 export async function modelUpkeepCommand(

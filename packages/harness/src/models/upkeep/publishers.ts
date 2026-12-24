@@ -51,7 +51,10 @@ function noticeRows(
   dateHeader: string,
   idsHeader: string,
 ): string[][] | null {
-  const lines = section.trimEnd().split("\n");
+  const lines = section
+    .trimEnd()
+    .split("\n")
+    .map((line) => line.trim());
   const heading = lines.findIndex((line) => {
     const [row] = markdownRows(line);
     return row?.[0] === dateHeader && row[1] === idsHeader;
@@ -64,21 +67,35 @@ function noticeRows(
     return null;
   let end = heading + 2;
   while (lines[end]?.startsWith("|")) end++;
-  if (end === heading + 2 && end < lines.length) return null;
+  const tail = lines.slice(end);
+  if (tail.some((line) => line.includes("|"))) return null;
+  if (end === heading + 2 && tail.some(Boolean)) return null;
   return markdownRows(lines.slice(heading + 2, end).join("\n"));
 }
 
-function htmlRows(body: string): string[][] {
-  const rows: string[][] = [];
+function htmlTables(body: string): string[][][] {
+  const tables: string[][][] = [];
+  let activeTable: string[][] | undefined;
   let activeRow: string[] | undefined;
   let activeCell: string[] | undefined;
   new HTMLRewriter()
+    .on("table", {
+      element(element) {
+        const previous = activeTable;
+        const table: string[][] = [];
+        activeTable = table;
+        tables.push(table);
+        element.onEndTag(() => {
+          activeTable = previous;
+        });
+      },
+    })
     .on("table tr", {
       element(element) {
         const previous = activeRow;
         const row: string[] = [];
         activeRow = row;
-        rows.push(row);
+        activeTable?.push(row);
         element.onEndTag(() => {
           activeRow = previous;
         });
@@ -100,7 +117,7 @@ function htmlRows(body: string): string[][] {
       },
     })
     .transform(body);
-  return rows;
+  return tables;
 }
 
 function models(ids: readonly string[]): ModelEvidence[] {
@@ -153,32 +170,43 @@ function openaiLifecycle(body: string): ModelEvidence[] | null {
   return entries;
 }
 
-function geminiLifecycle(body: string): ModelEvidence[] | null {
+function geminiTable(
+  rows: readonly string[][],
+  shutdownColumn: number,
+  provisional: boolean,
+): ModelEvidence[] | null {
   const result: ModelEvidence[] = [];
-  const provisional =
-    /\bshutdown dates\b[^.!?]{0,150}\bearliest possible\b/i.test(
-      body.replace(/^> ?/gm, "").replaceAll("*", "").replace(/\s+/g, " "),
-    );
-  let recognized = false;
-  let shutdownColumn = -1;
-  for (const cells of htmlRows(body)) {
-    if (cells[0] === "Model") {
-      shutdownColumn = cells.indexOf("Shutdown date");
-      recognized ||= shutdownColumn > 0;
-    }
+  for (const cells of rows) {
     const model = cells[0] ?? "";
-    if (!model.startsWith("`") || shutdownColumn < 1) continue;
-    const stated = cells[shutdownColumn] ?? "";
+    const ids = MODEL_ID.test(model) ? [model] : idsInCode(model);
+    const stated = cells[shutdownColumn];
+    if (ids.length === 0 || !stated) return null;
     const confirmed = /^(?:confirmed|scheduled(?: for)?)[: ]+(.+)$/i.exec(
       stated,
     )?.[1];
-    // The page says bare dates are earliest possible. Explicitly confirmed
-    // dates in individual rows can still provide an announced cutoff.
-    result.push(
-      ...dated(idsInCode(model), confirmed ?? (provisional ? "" : stated)),
-    );
+    // The publisher's policy treats bare dates as earliest possible.
+    result.push(...dated(ids, confirmed ?? (provisional ? "" : stated)));
   }
-  return recognized && result.length > 0 ? result : null;
+  return result;
+}
+
+function geminiLifecycle(body: string): ModelEvidence[] | null {
+  const clean = body
+    .replace(/^> ?/gm, "")
+    .replaceAll("*", "")
+    .replace(/\s+/g, " ");
+  const provisional =
+    /\bshutdown dates\b[^.!?]{0,150}\bearliest possible\b/i.test(clean);
+  const result: ModelEvidence[] = [];
+  for (const [heading, ...rows] of htmlTables(body)) {
+    if (heading?.[0] !== "Model") continue;
+    const shutdownColumn = heading.indexOf("Shutdown date");
+    if (shutdownColumn < 1) continue;
+    const notices = geminiTable(rows, shutdownColumn, provisional);
+    if (notices === null) return null;
+    result.push(...notices);
+  }
+  return result.length > 0 ? result : null;
 }
 
 const makerNames: Readonly<Record<string, string>> = {
@@ -216,7 +244,8 @@ function goModels(body: string): ModelEvidence[] {
 function antigravityList(body: string): ModelEvidence[] {
   if (!body.includes("CLI / API Identifier")) return [];
   return models(
-    htmlRows(body)
+    htmlTables(body)
+      .flat()
       .map(([, id]) => id ?? "")
       .filter((id) => id.startsWith("gemini-")),
   );
@@ -242,7 +271,7 @@ function deepseekLifecycle(body: string): ModelEvidence[] | null {
   const entries: ModelEvidence[] = [];
   for (const paragraph of paragraphs) {
     if (
-      !/\bmodel\b/i.test(paragraph) ||
+      !/\bmodels?\b/i.test(paragraph) ||
       !/\b(?:will|scheduled|planned)\b[^.]{0,80}(?:retir|deprecat|discontinu|shut down)/i.test(
         paragraph,
       )
@@ -398,6 +427,7 @@ export const PUBLISHERS: readonly Publisher[] = [
     "https://aistudio.google.com/docs/deprecations.md",
     "lifecycle",
     geminiLifecycle,
+    { partial: true },
   ),
   publisher(
     "Google",
@@ -420,7 +450,11 @@ export const PUBLISHERS: readonly Publisher[] = [
     "model-list",
     (body) =>
       models(
-        (htmlRows(body).find(([label]) => label === "MODEL") ?? []).slice(1),
+        (
+          htmlTables(body)
+            .flat()
+            .find(([label]) => label === "MODEL") ?? []
+        ).slice(1),
       ),
   ),
   publisher(
@@ -438,7 +472,8 @@ export const PUBLISHERS: readonly Publisher[] = [
     "model-list",
     (body) =>
       models(
-        htmlRows(body)
+        htmlTables(body)
+          .flat()
           .map(([id]) => id ?? "")
           .filter((id) => id.startsWith("MiniMax-")),
       ),

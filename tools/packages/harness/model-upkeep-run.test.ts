@@ -31,6 +31,14 @@ const publisher: Publisher = {
       : [],
 };
 
+const listing: Publisher = {
+  source: "https://example.com/model-list",
+  maker: "Anthropic",
+  supplier: "anthropic",
+  coverage: "model-list",
+  parse: () => [{ model: "claude-fixture-added" }],
+};
+
 test("a daily check records its evidence and result without changing inputs", async () => {
   const home = mkdtempSync(join(tmpdir(), "jig-model-check-"));
   try {
@@ -63,7 +71,7 @@ test("a daily check records its evidence and result without changing inputs", as
     const input = {
       home,
       day: "2030-01-24",
-      publishers: [{ ...publisher, onlyModel: "claude-fixture-1" }],
+      publishers: [{ ...publisher, onlyModel: "claude-fixture-1" }, listing],
       fetchImpl,
     };
     const ledger = join(home, "outbound.sqlite");
@@ -137,20 +145,23 @@ test("a daily check records its evidence and result without changing inputs", as
     expectSpawnExit(display, 0);
     expect(display.stdout.toString()).toContain("Retirement warning on record");
     expect(display.stdout.toString()).not.toContain("WARNING ");
-    expect(requests).toBe(1);
+    expect(display.stdout.toString()).toContain(
+      "added Anthropic claude-fixture-added",
+    );
+    expect(requests).toBe(2);
     const dir = modelUpkeepDir(home);
-    expect(keptObservations(dir)).toMatchObject({
-      schema: "jig-model-observations/v1",
-      reads: [
-        {
-          observation: {
-            source: publisher.source,
-            status: "fresh",
-            observedOn: input.day,
-          },
-        },
-      ],
-    });
+    const stored = keptObservations(dir);
+    expect(stored?.schema).toBe("jig-model-observations/v1");
+    expect(
+      stored?.reads.map(({ observation }) => ({
+        source: observation.source,
+        status: observation.status,
+        observedOn: observation.observedOn,
+      })),
+    ).toEqual([
+      { source: publisher.source, status: "fresh", observedOn: input.day },
+      { source: listing.source, status: "fresh", observedOn: input.day },
+    ]);
     expect(keptResult(dir)).toMatchObject({
       schema: "jig-model-check-result/v1",
       day: input.day,

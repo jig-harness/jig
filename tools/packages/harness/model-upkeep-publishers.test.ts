@@ -251,3 +251,49 @@ test("Alibaba retains a regional date without treating it as a supplier-wide shu
     },
   ]);
 });
+
+test("an interrupted lifecycle table cannot hide another notice", () => {
+  const nextRow =
+    "| Jan 25, 2027 | `example-next` | Deprecated | `example-new` | Oct 1, 2026 |";
+  expect(openai.parse(`${content}\n\n${nextRow}`)).toBeNull();
+  expect(openai.parse(`${content}\n  ${nextRow}`)).toMatchObject([
+    { model: "example-old", retiresOn: "2027-01-23" },
+    { model: "example-next", retiresOn: "2027-01-25" },
+  ]);
+});
+
+test("Gemini handles plain IDs and detects an unrecognized companion row", () => {
+  const gemini = source("gemini-api", "lifecycle");
+  const start =
+    "<table><tr><th>Model</th><th>Shutdown date</th></tr>" +
+    "<tr><td>`gemini-fixture-1`</td><td>January 10, 2027</td></tr>";
+  expect(
+    gemini.parse(
+      start +
+        "<tr><td>gemini-fixture-2</td><td>January 11, 2027</td></tr></table>",
+    ),
+  ).toMatchObject([
+    { model: "gemini-fixture-1", retiresOn: "2027-01-10" },
+    { model: "gemini-fixture-2", retiresOn: "2027-01-11" },
+  ]);
+  expect(
+    gemini.parse(
+      start +
+        "<tr><td>Gemini Unrecognized Name</td><td>January 11, 2027</td></tr></table>",
+    ),
+  ).toBeNull();
+});
+
+test("an unrecognized DeepSeek announcement about multiple models fails the reading", () => {
+  const deepseek = source("deepseek", "lifecycle");
+  const old =
+    "<p>The two legacy API model names, <code>example-old</code> and " +
+    "<code>example-older</code>, will be discontinued in three months (2027-01-23).</p>";
+  expect(deepseek.parse(old)).toHaveLength(2);
+  expect(
+    deepseek.parse(
+      old +
+        "<p>The models <code>example-a</code> and <code>example-b</code> will shut down in January.</p>",
+    ),
+  ).toBeNull();
+});
