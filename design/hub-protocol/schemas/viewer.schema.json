@@ -3823,6 +3823,7 @@
         "checks",
         "check-failed",
         "threads",
+        "findings",
         "approval",
         "review",
         "conflict",
@@ -4110,6 +4111,17 @@
           "maxItems": 20,
           "uniqueItems": true
         },
+        "openFindings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true
+        },
         "unread": {
           "type": "array",
           "items": {
@@ -4120,13 +4132,14 @@
               "checks",
               "policy",
               "threads",
+              "findings",
               "reviews",
               "mergeability",
               "branch-rules"
             ]
           },
           "minItems": 1,
-          "maxItems": 8,
+          "maxItems": 9,
           "uniqueItems": true
         },
         "comparison": {
