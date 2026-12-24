@@ -6,7 +6,7 @@ import { controlInForce } from "./controls-in-force.ts";
 import { waitingDispatch } from "./offers.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { managedPullRoster } from "./followup.ts";
-import { openedByWork, openedPullEffect } from "./publication.ts";
+import { openedByIndex } from "./publication.ts";
 import { storedSettlementBody } from "./pull-settlement.ts";
 import { newestTaken } from "./pull-takeover.ts";
 import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
@@ -118,15 +118,15 @@ function labelSubjects(db: Queries, repositoryIds: readonly WorkRepository[]) {
 
 /** The open issues whose newest pull request was merged, whether an attempt
  * opened it or it was handed over. A person decides on the rest, so they stay
- * after the follow-up is done. The number of reads is fixed. */
+ * after the follow-up is done. The number of reads is fixed, and none walks the
+ * effects. */
 function restSubjects(db: Queries, repositoryIds: readonly WorkRepository[]) {
   const taken = newestTaken(db);
-  const publishing = db.all<{ issue: string }>(
-    sql`SELECT DISTINCT e.work_id AS issue FROM effect AS e
-      WHERE ${openedPullEffect} AND e.work_id LIKE 'issue:%'`,
+  const ordered = db.all<{ issue: string }>(
+    sql`SELECT work_id AS issue FROM work_order WHERE p='work' AND work_id LIKE 'issue:%'`,
   );
   const issues = new Set([
-    ...publishing.map(({ issue }) => issue),
+    ...ordered.map(({ issue }) => issue),
     ...taken.keys(),
   ]);
   const open = db
@@ -140,7 +140,7 @@ function restSubjects(db: Queries, repositoryIds: readonly WorkRepository[]) {
     .flatMap((ref) => workIdOf(ref) ?? []);
   if (open.length === 0) return [];
   const opened = new Map(
-    openedByWork(db, open).map(({ workId, pullId }) => [workId, pullId]),
+    openedByIndex(db, open).map(({ workId, pullId }) => [workId, pullId]),
   );
   const newest = open.flatMap((issue) => {
     const pullId = taken.get(issue) ?? opened.get(issue);
