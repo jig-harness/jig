@@ -543,7 +543,9 @@ export class WorkRoundsSection {
     }
     this.#inflight = undefined;
     const { state } = this.#viewer;
-    this.#readFrom = state.now + nextMs;
+    // A first read the feed's drop cut short answered nothing: it stays the
+    // first read, so the retry once live again still holds the rounds' room.
+    if (nextMs > 0 || this.#readFrom > 0) this.#readFrom = state.now + nextMs;
     this.#render(state);
   }
 
