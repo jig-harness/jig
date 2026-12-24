@@ -17,15 +17,16 @@ import type { Browser, Page } from "playwright-core";
 import { cli } from "../../lib/cli.ts";
 import { dist, launch, serve } from "./built-site.ts";
 
-/** The visitor pages with such a figure. */
-const PAGES = [
-  "/",
-  "/factory/",
-  "/factory/line/",
-  "/factory/unattended/",
-  "/factory/architecture/",
-  "/adopt/",
-];
+/** The visitor pages with such figures, and how many each has: a figure that
+ * loses its marker would otherwise go unpressed and unnoticed. */
+const PAGES: Readonly<Record<string, number>> = {
+  "/": 1,
+  "/factory/": 2,
+  "/factory/line/": 1,
+  "/factory/unattended/": 2,
+  "/factory/architecture/": 3,
+  "/adopt/": 3,
+};
 const WINDOWS = [
   { name: "laptop", width: 1440, height: 790 },
   { name: "small laptop", width: 1280, height: 720 },
@@ -51,7 +52,7 @@ const look = (page: Page, figure: number, control: number) =>
       const said = root?.matches("[data-next]")
         ? root.querySelector("ol")
         : root?.querySelector(".stack > .now");
-      if (!root || !pressed || !said) throw new Error("no figure to press");
+      if (!root || !pressed || !said) return undefined;
       const part = (e: Element) => {
         const { top, bottom, left, right } = e.getBoundingClientRect();
         return { top, bottom, left, right };
@@ -75,7 +76,7 @@ const look = (page: Page, figure: number, control: number) =>
     },
     [FIGURES, CONTROLS, figure, control] as const,
   );
-type Look = Awaited<ReturnType<typeof look>>;
+type Look = NonNullable<Awaited<ReturnType<typeof look>>>;
 
 const px = Math.round;
 const topOf = ({ control, said }: Look) => Math.min(control.top, said.top);
@@ -132,32 +133,35 @@ async function pressOne(page: Page, figure: number, c: number, window: Window) {
         e.scrollIntoView({ block: "center", behavior: "instant" }),
       );
   const before = await look(page, figure, c);
+  if (!before) return ["a control has no explanation"];
   const { left, right, top, bottom } = before.control;
   await page.mouse.click((left + right) / 2, (top + bottom) / 2);
   presses += 1;
   // The answer fades in for a quarter of a second, in its place.
   await page.waitForTimeout(40);
   const after = await look(page, figure, c);
+  if (!after) return [`"${before.name}" shows no explanation`];
   const missed = UNSEEN[window.name](after, first);
   return [...(missed ? [missed] : []), ...moved(before, after)].map(
     (what) => `after "${after.name}", ${what}`,
   );
 }
 
-/** Presses every control of the page's figures and says how many it found. */
 async function pressAll(page: Page, path: string, window: Window) {
-  let found = 0;
   const figures = page.locator(FIGURES);
-  for (let f = 0; f < (await figures.count()); f += 1) {
+  const found = await figures.count();
+  if (found !== PAGES[path])
+    problems.push(
+      `${path} at ${window.width}: ${found} figures, not ${PAGES[path]}`,
+    );
+  for (let f = 0; f < found; f += 1) {
     const controls = await figures.nth(f).locator(CONTROLS).count();
     const where = `${path} at ${window.width}x${window.height}, figure ${f + 1}`;
     if (!controls) problems.push(`${where}: no control to press`);
-    found += controls;
     for (let c = 0; c < controls; c += 1)
       for (const what of await pressOne(page, f, c, window))
         problems.push(`${where}: ${what}`);
   }
-  return found;
 }
 
 async function visit(
@@ -171,8 +175,7 @@ async function visit(
   const page = await context.newPage();
   await page.goto(origin + path);
   await page.evaluate(() => document.fonts.ready);
-  if (!(await pressAll(page, path, window)))
-    problems.push(`${path} at ${width}: no figure to press`);
+  await pressAll(page, path, window);
   await context.close();
 }
 
@@ -182,7 +185,7 @@ cli(async () => {
     return 2;
   }
   const only = process.argv.slice(2);
-  const visits = (only.length ? only : PAGES).flatMap((path) =>
+  const visits = (only.length ? only : Object.keys(PAGES)).flatMap((path) =>
     WINDOWS.map((window) => ({ path, window })),
   );
   const server = serve();
@@ -198,7 +201,7 @@ cli(async () => {
     await browser.close();
     await server.stop(true);
   }
-  for (const problem of problems.sort())
+  for (const problem of problems.sort((a, b) => a.localeCompare(b)))
     console.error(`check-figures: ${problem}`);
   console.log(`check-figures: ${presses} presses, ${problems.length} problems`);
   return problems.length ? 1 : 0;
