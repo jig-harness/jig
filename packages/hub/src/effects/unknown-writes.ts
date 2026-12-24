@@ -23,9 +23,10 @@ import {
 /** Who decided when the Hub found the write itself. No person can have it. */
 export const FOUND_BY_HUB = "jig:hub";
 
-/** No request that was handed over this long ago can still arrive: a host cuts
- * off a push after five minutes, and any other write after twenty seconds.
- * Before it writes again it looks for the first write once more. */
+/** A host waits five minutes for a push and twenty seconds for any other write.
+ * Git can go on with a push after the host gave up, but it moves the branch only
+ * from where it was, so it is never made twice. Before the host writes again it
+ * looks for the first write once more. */
 export const ARRIVES_WITHIN_MS = 600_000;
 
 type Storage = Pick<
@@ -80,7 +81,7 @@ const absenceOf = ({ hostRevoked, invocationId }: Described) => ({
   destinationExclusionProof:
     invocationId === null
       ? "The Hub never let the machine begin this write."
-      : `It was handed over more than ${ARRIVES_WITHIN_MS / 60_000} minutes before the answer, longer than a host lets any request run, and GitHub did not show it then.`,
+      : `It was handed over more than ${ARRIVES_WITHIN_MS / 60_000} minutes before the answer, longer than a host waits for any request, and GitHub did not show it then.`,
 });
 
 export function unknownWrites({ hub, forge, now }: UnknownWritesOptions) {

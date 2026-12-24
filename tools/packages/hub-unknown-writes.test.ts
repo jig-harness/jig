@@ -44,22 +44,25 @@ const BOUNDS = { withinMs: 1_000, signal: new AbortController().signal };
 /** A GitHub that gives these answers by path, and none until one is set. */
 function github() {
   const shown: Record<string, unknown> = {};
+  /** What happens elsewhere while GitHub is read. */
+  const meanwhile = { happens: async (): Promise<unknown> => undefined };
   const forge: ForgeReader = {
     rest: async ({ method = "GET", path }) => {
       assert.equal(method, "GET");
+      await meanwhile.happens();
       if (path in shown)
         return { ok: true, value: { body: JSON.stringify(shown[path]) } };
       const code = REFS in shown ? "not-found" : "unreachable";
       return { ok: false, failure: { code, reason: "none" } };
     },
   };
-  return { shown, forge };
+  return { shown, forge, meanwhile };
 }
 
 /** A Hub whose host lost the answer to its push, and Alice who may settle it. */
 async function lostPush(before?: unknown) {
   const scratch = enrollmentScratch();
-  const { shown, forge } = github();
+  const { shown, forge, meanwhile } = github();
   if (before) shown[REFS] = before;
   const hub = await openWork(scratch, { forge });
   const allow = (more: object = {}) =>
@@ -103,6 +106,7 @@ async function lostPush(before?: unknown) {
     scratch,
     hub,
     shown,
+    meanwhile,
     allow,
     enrolled,
     reservationId,
@@ -271,6 +275,33 @@ test("only a person who operates the repository and sees the machine may look or
   });
   expect(on.effect()).toMatchObject({ state: "escalated" });
   expect(on.held()).toBe(true);
+});
+
+test("a right that ends while GitHub is read shows and settles nothing", async () => {
+  await using on = await lostPush(branchAt(OTHER));
+  on.scratch.advance(ARRIVES_WITHIN_MS);
+  const { evidence } = await on.evidence();
+  const attempts = [
+    (headers: Record<string, string>) => on.look(headers),
+    (headers: Record<string, string>) =>
+      on.settle("did-not-arrive", evidence, headers),
+  ];
+  for (const attempt of attempts) {
+    await on.allow();
+    const headers = await browser(on.hub);
+    let reads = 0;
+    on.meanwhile.happens = async () => {
+      reads += 1;
+      if (reads === 1) await on.allow({ repositories: [SECRETS.repoId] });
+    };
+    const answer = await attempt(headers);
+    on.meanwhile.happens = async () => undefined;
+    expect(reads).toBeGreaterThan(0);
+    expect(answer.status).toBe(403);
+    expect(JSON.stringify(answer.payload)).not.toContain(BRANCH);
+    expect(on.effect()).toMatchObject({ state: "escalated" });
+    expect(on.held()).toBe(true);
+  }
 });
 
 test("a revocation is told, and changes the evidence", async () => {

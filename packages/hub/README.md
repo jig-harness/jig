@@ -4319,9 +4319,11 @@ answers:
 - **It arrived** is possible only while GitHub shows something that can be the
   write.
 - **It did not arrive** is possible from ten minutes after the write was handed
-  over, which is longer than a host lets any request run, or at once if the Hub
-  never let the host begin it. The same attempt may
-  then make the write again.
+  over, which is longer than a host waits for any request, or at once if the
+  Hub never let the host begin it. The same attempt may then make the write
+  again, after it has looked for the first one. Git can go on with a push after
+  the host gave up. It moves the branch only from where it was before, so a push
+  that lands late is not made twice.
 
 Only a person whose grant has `work.operate` for the repository, and who may
 see the host, can look and answer, and the Hub records who did. It reads GitHub
