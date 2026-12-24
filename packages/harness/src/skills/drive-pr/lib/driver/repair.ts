@@ -44,6 +44,10 @@ import {
 
 import { span } from "../../../../../../../plugin/shared/trace.ts";
 
+import { launchOf } from "../../../../../../../plugin/shared/launched-session.ts";
+import { clearPassFinish, readPassFinish } from "../state/pass-finish.ts";
+import { resolveStateDir } from "../state/store.ts";
+
 import { finishDriverPassRegistrations, touchLock } from "./lifecycle.ts";
 
 import type { FailingStatus } from "../../../../shared/ci-status.ts";
@@ -256,6 +260,10 @@ export async function runRepairPass(
   // Read the pass's round before checking dispatch authorization.
   const pr = process.env.DRIVE_PR_TARGET ?? "";
   const round = await repairRound(pr);
+  // A finish record from an earlier pass at the same round must not answer
+  // for this one, exactly as a review pass retires its predecessor's record.
+  const stateDir = await resolveStateDir();
+  clearPassFinish(stateDir, pr);
   const env = withPassRound(passEnv({ task, detail, ...ci }), round);
   // Route documented repair passes through drive-pr: it gates the dispatched
   // task before loading any task-specific repair guidance.
@@ -333,6 +341,7 @@ export async function runRepairPass(
       dispatched: true,
       code: 1,
       timedOut: false,
+      pushHeld: false,
       // Cleanup could not be confirmed and the locks were dropped.
       unwitnessed: true,
       postPassMailboxExit: null,
@@ -367,10 +376,17 @@ export async function runRepairPass(
   // null: the pass already ran, so the caller reports its real result either
   // way, once it has committed the budget this confirmed dispatch earned.
   const mailboxAfterRepairPass = await mailboxCheckpoint();
+  const finish = readPassFinish(
+    stateDir,
+    pr,
+    launchOf(process.env) ?? "",
+    round,
+  );
   return {
     dispatched: true,
     code: res.code,
     timedOut: res.timedOut,
+    pushHeld: !res.timedOut && finish?.state === "PUSH_HELD",
     providerWall: res.providerWall,
     providerTransportReset: res.providerTransportReset,
     providerIdentity: identity,
@@ -426,6 +442,7 @@ async function unwitnessedRepairTimeout(
     dispatched: true,
     code: res.code,
     timedOut: true,
+    pushHeld: false,
     unwitnessed: true,
     postPassMailboxExit: null,
   };

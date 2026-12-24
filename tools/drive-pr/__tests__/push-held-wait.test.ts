@@ -18,6 +18,7 @@ import {
   expectSpawnExitNot,
 } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
+  DORMANT_ARM,
   SCRIPTS,
   binDir,
   gitCleanEnv,
@@ -33,6 +34,12 @@ useDrivePrSuite();
 const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
   rawFixture(f, scratchClean.dir);
 
+const HELD_FINISH_WRITER = join(
+  import.meta.dir,
+  "drive-pr-push-held-finish-fixtures.ts",
+);
+const writeHeldFinish = `'${process.execPath}' '${HELD_FINISH_WRITER}' || exit 70`;
+
 describe("a push held by a mailbox hold-push directive", () => {
   it("waits, resumes, and re-runs the round to finish", async () => {
     const { dir, stateDir } = writeFixture({
@@ -43,8 +50,10 @@ describe("a push held by a mailbox hold-push directive", () => {
     const mailboxDir = join(dir, "mailbox");
     await appendDirective(mailboxDir, "999", "test", "hold-push");
     const passScript = [
+      ": pass for 999",
       'if [ ! -e "$DRIVE_PR_FIXTURES/pass-runs" ]; then',
       '  echo run > "$DRIVE_PR_FIXTURES/pass-runs"',
+      `  ${writeHeldFinish}`,
       '  echo "pass for 999: RAN_TH""E_PASS" >&2',
       "  exit 17",
       "fi",
@@ -118,6 +127,7 @@ describe("a push held by a mailbox hold-push directive", () => {
       '  echo run > "$F/pass-runs"',
       `  setsid sh -c 'echo $$ > "$0"; exec sleep 60' "$F/bg-pid" </dev/null >/dev/null 2>&1 &`,
       '  i=0; while [ ! -s "$F/bg-pid" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done',
+      `  ${writeHeldFinish}`,
       '  echo "pass for 999: RAN_TH""E_PASS" >&2',
       "  exit 17",
       "fi",
@@ -155,7 +165,7 @@ describe("a push held by a mailbox hold-push directive", () => {
         "--",
         "sh",
         "-c",
-        'echo "pass for 999: RAN_TH""E_PASS" >&2; exit 17',
+        `echo "pass for 999: RAN_TH""E_PASS" >&2; ${writeHeldFinish}; exit 17`,
       ],
       undefined,
       {
@@ -172,4 +182,173 @@ describe("a push held by a mailbox hold-push directive", () => {
     expect(r.stderr).toContain("push remained held");
     expect(lockRow(stateDir, "pr-drive-999")).toBeNull();
   });
+});
+
+describe("a pass exit 17 without a push-refusal finish record", () => {
+  it("is a failed review pass, not a hold already cleared", async () => {
+    const { dir, stateDir } = writeFixture({
+      threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
+    });
+    const r = await runDriveIn(
+      dir,
+      stateDir,
+      [
+        "--no-head-sync",
+        "--",
+        "sh",
+        "-c",
+        'echo "pass for 999: BARE_17" >&2; exit 17',
+      ],
+      undefined,
+      { env: { DRIVE_PR_MAILBOX_DIR: join(dir, "mailbox") } },
+    );
+    expectSpawnExit({ ...r, stdout: null }, 1);
+    expect(r.stderr).toContain("pass failed on round 1 (exit 17)");
+    expect(r.stderr).not.toContain(
+      "hold already cleared — re-running the round",
+    );
+    expect(r.stderr).not.toContain("waiting for resume --target hold-push");
+  }, 30_000);
+
+  it("is a failed conflict-resolution pass, not a retried hold", async () => {
+    const { dir, stateDir } = writeFixture({
+      threads: [],
+      checkRuns: [DORMANT_ARM],
+      mergeable: "CONFLICTING",
+      mergeStateStatus: "DIRTY",
+    });
+    const r = await runDriveIn(
+      dir,
+      stateDir,
+      ["--no-head-sync", "--", "sh", "-c", ": pass for 999; exit 17"],
+      undefined,
+      {
+        env: {
+          DRIVE_PR_MAILBOX_DIR: join(dir, "mailbox"),
+          DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "1",
+        },
+      },
+    );
+    expectSpawnExit({ ...r, stdout: null }, 9);
+    expect(r.stderr).toContain(
+      "the conflict-resolution pass failed; stopping with the manual fix below.",
+    );
+    expect(r.stderr).not.toContain(
+      "hold already cleared — re-running the round",
+    );
+  }, 30_000);
+});
+
+describe("a held round on the last allowed attempt", () => {
+  it("re-runs the round once and still bounds the head's attempts", async () => {
+    const { dir, stateDir } = writeFixture({
+      threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
+      head: scratchClean.head,
+      reviewedSha: scratchClean.head,
+    });
+    const passScript = [
+      ": pass for 999",
+      'if [ ! -e "$DRIVE_PR_FIXTURES/pass-runs" ]; then',
+      '  echo run > "$DRIVE_PR_FIXTURES/pass-runs"',
+      `  ${writeHeldFinish}`,
+      "  exit 17",
+      "fi",
+      'echo run >> "$DRIVE_PR_FIXTURES/pass-runs"',
+      "exit 0",
+    ].join("\n");
+    const r = await runDriveIn(
+      dir,
+      stateDir,
+      ["--no-head-sync", "--max-rounds", "1", "--", "sh", "-c", passScript],
+      undefined,
+      {
+        env: {
+          DRIVE_PR_MAILBOX_DIR: join(dir, "mailbox"),
+          DRIVE_PR_STALL_ROUNDS: "0",
+        },
+      },
+    );
+    expect(r.stderr).toContain("hold already cleared — re-running the round");
+    expect(r.stderr).toContain("hit --max-rounds (1)");
+    expect(
+      readFileSync(join(dir, "pass-runs"), "utf8").trim().split("\n"),
+    ).toEqual(["run", "run"]);
+  }, 30_000);
+});
+
+describe("a conflict-resolution pass whose push a hold-push refused", () => {
+  it("waits for the hold to clear and re-runs without spending the repair budget", async () => {
+    const { dir, stateDir } = writeFixture({
+      threads: [],
+      checkRuns: [DORMANT_ARM],
+      mergeable: "CONFLICTING",
+      mergeStateStatus: "DIRTY",
+    });
+    const passScript = [
+      ": pass for 999",
+      'if [ ! -e "$DRIVE_PR_FIXTURES/conflict-runs" ]; then',
+      '  echo run > "$DRIVE_PR_FIXTURES/conflict-runs"',
+      `  ${writeHeldFinish}`,
+      "  exit 17",
+      "fi",
+      'echo run >> "$DRIVE_PR_FIXTURES/conflict-runs"',
+      "exit 0",
+    ].join("\n");
+    const r = await runDriveIn(
+      dir,
+      stateDir,
+      ["--no-head-sync", "--", "sh", "-c", passScript],
+      undefined,
+      {
+        env: {
+          DRIVE_PR_MAILBOX_DIR: join(dir, "mailbox"),
+          DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "1",
+        },
+      },
+    );
+    expectSpawnExit({ ...r, stdout: null }, 9);
+    expect(r.stderr).toContain("hold already cleared — re-running the round");
+    expect(r.stderr).not.toContain(
+      "the conflict-resolution pass failed; stopping with the manual fix below.",
+    );
+    expect(
+      r.stderr.match(/Running conflict-resolution pass 1\/1/g)?.length,
+    ).toBe(2);
+    expect(
+      readFileSync(join(dir, "conflict-runs"), "utf8").trim().split("\n"),
+    ).toEqual(["run", "run"]);
+  }, 30_000);
+
+  it("ends the wait with PUSH_HOLD_TIMEOUT while the hold stays active", async () => {
+    const { dir, stateDir } = writeFixture({
+      threads: [],
+      checkRuns: [DORMANT_ARM],
+      mergeable: "CONFLICTING",
+      mergeStateStatus: "DIRTY",
+    });
+    const mailboxDir = join(dir, "mailbox");
+    await appendDirective(mailboxDir, "999", "test", "hold-push");
+    const r = await runDriveIn(
+      dir,
+      stateDir,
+      [
+        "--no-head-sync",
+        "--",
+        "sh",
+        "-c",
+        `: pass for 999; ${writeHeldFinish}; exit 17`,
+      ],
+      undefined,
+      {
+        env: {
+          DRIVE_PR_MAILBOX_DIR: mailboxDir,
+          DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "1",
+          DRIVE_PR_PAUSE_MAX_SEC: "1",
+        },
+      },
+    );
+    expectSpawnExit({ ...r, stdout: null }, PUSH_HOLD_TIMEOUT_EXIT);
+    expect(r.stderr).toContain("push remained held");
+    expect(lockRow(stateDir, "pr-drive-999")).toBeNull();
+  }, 30_000);
 });

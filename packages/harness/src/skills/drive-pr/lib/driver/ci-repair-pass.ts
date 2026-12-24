@@ -30,6 +30,7 @@ import { rearmPass } from "./rearm.ts";
 import { handleRepairProviderWall } from "./review-quota.ts";
 import { stopFinalCi } from "./failure-stop.ts";
 import { namedThreads, readStandDown } from "./stand-down-read.ts";
+import { waitOutPushHold } from "./push-hold.ts";
 
 /**
  * What a CI-repair pass is told beside its detail: the failed runs, the
@@ -252,6 +253,25 @@ export async function runChargedRepair(
   // for a re-arm, so it spends no repair charge and the next drive continues
   // the same head instead of falling through to diagnosis.
   if (repair.postPassStop !== undefined) return repair.postPassStop;
+  // A push refused by a mailbox `hold-push` directive is an interruption too,
+  // not a failed repair: spend no charge, wait out the hold within its bound,
+  // and let the loop re-run the CI repair on the same head.
+  if (repair.pushHeld === true) {
+    if (driverRuntime.compromised !== "") return await afterTakeover(context);
+    if (repair.postPassMailboxExit !== null) return repair.postPassMailboxExit;
+    if (repair.code === 5) return stoppedBeingOpen(context);
+    if (repair.providerWall != null)
+      return await handleRepairProviderWall(
+        repair.providerWall,
+        context,
+        repair.providerIdentity,
+      );
+    return await waitOutPushHold(
+      context,
+      driverRuntime.passRound ?? 0,
+      "CI-repair pass's push",
+    );
+  }
   if (await stoodDownForReview(context, head, repair)) return "continue";
   // A CI-repair pass that failed solely on a confirmed transient provider
   // transport reset is retried within its own durable budget, without

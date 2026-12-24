@@ -16,6 +16,7 @@ import { runRepairPass } from "./repair.ts";
 import { announcePolicyBase } from "./policy-base.ts";
 
 import { beforeConflictPass, mergeOpen } from "./conflict-merge.ts";
+import { waitOutPushHold } from "./push-hold.ts";
 import { launchOf } from "../../../../../../../plugin/shared/launched-session.ts";
 import {
   CONCLUDED_MAX,
@@ -173,8 +174,8 @@ async function attemptConflictRepair(
   }
   const settlement = await settleMerge();
   if (
-    settlement !== null ||
-    (resolveCode !== 0 && resolve.providerWall == null)
+    resolve.pushHeld !== true &&
+    (settlement !== null || (resolveCode !== 0 && resolve.providerWall == null))
   )
     recordConflictSettlement(context.pr, resolveCode, settlement);
   return await conflictPassOutcome(context, resolve);
@@ -209,6 +210,17 @@ async function conflictPassOutcome(
         ? undefined
         : "no conflict-resolution pass remains to use the reopened window",
     );
+  if (resolve.pushHeld === true) {
+    // A push refused by a mailbox `hold-push` directive is an interruption,
+    // not a spent conflict repair: give the allowance back, wait out the hold
+    // within its bound, and let the loop re-run the conflict round.
+    context.conflictRepairs = Math.max(0, context.conflictRepairs - 1);
+    return await waitOutPushHold(
+      context,
+      driverRuntime.passRound ?? 0,
+      "conflict-resolution pass's push",
+    );
+  }
   if (resolve.code === 0) return "continue";
   console.error(
     "the conflict-resolution pass failed; stopping with the manual fix below.",
