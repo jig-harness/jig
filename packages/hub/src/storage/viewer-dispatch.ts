@@ -1,7 +1,8 @@
 // Scope: direct dashboard dispatch (`OP-VIEW-21`): replay lookup, known base
 // lookup, and the single atomic decision that checks viewer authority,
-// obstacles, revision, labels, blockers and quarantine, records one offer and
-// its host-feed event, and saves the keyed replay receipt.
+// obstacles, revision, the newest attempt shown, labels, blockers and
+// quarantine, records one offer and its host-feed event, and saves the keyed
+// replay receipt.
 import { operatesOn } from "../core/viewer/access.ts";
 import type {
   RequestRecordedReply,
@@ -206,6 +207,25 @@ export function checkIssueReady(
   );
 }
 
+/** Whether the page showed another attempt than the newest one: `null` says it
+ * showed none. A request that names nothing is decided as before. */
+function attemptUnseen(
+  tx: Queries,
+  workId: string,
+  shown: number | null | undefined,
+): boolean {
+  if (shown === undefined) return false;
+  const row = first<{ newest: bigint | null }>(
+    tx,
+    sql`SELECT max(attempt_no) AS newest FROM attempt WHERE p='work' AND work_id=${workId}`,
+  );
+  const newest =
+    row && row.newest !== null
+      ? storedInteger(row.newest, "attempt.attempt_no", 1)
+      : null;
+  return newest !== shown;
+}
+
 function knownBaseFromOffers(
   db: Queries,
   forgeId: string,
@@ -332,6 +352,8 @@ export function viewerDispatchOperations(
             return refuse("recovery-paused");
           const free = helpers.obstacle(tx, { ...terms, targets }, nowMs);
           if (!free.ok) return free;
+          if (attemptUnseen(tx, terms.workId, message.payload.attempt))
+            return refuse("stale-revision");
           const issueProblem = checkIssueReady(
             tx,
             terms,
