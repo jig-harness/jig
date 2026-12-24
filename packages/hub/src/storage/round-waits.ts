@@ -15,6 +15,7 @@ import type { Queries } from "./connection.ts";
 import { answeredPoints } from "./publication.ts";
 import {
   failedReadinessSince,
+  openPullsWithLatest,
   readinessDeadlinesAfter,
 } from "./readiness-attempt.ts";
 import { canonicalJson } from "./records.ts";
@@ -159,13 +160,10 @@ export function repairWaitDeadlinesAfter(fromMs: number) {
   const since = sql`json_extract(e.body,'$.roundWait.since')`;
   return sql`
     SELECT i.p AS partition,i.item,${since}+${WAIT_MS} AS at
-    FROM partition_head AS h
-    CROSS JOIN source_item AS i ON i.p=h.p AND i.source_state='open' AND i.source_kind='pull'
-    JOIN event_record AS e ON e.p=i.p AND e.family=${PULL_READINESS} AND e.entity=i.item
-    WHERE h.p>='repo:' AND h.p<'repo;' AND ${since}>${fromMs - WAIT_MS}
+    FROM ${openPullsWithLatest(PULL_READINESS)}
+    WHERE h.p>='repo:' AND h.p<'repo;' AND i.source_state='open'
+      AND ${since}>${fromMs - WAIT_MS}
       AND i.head_sha=json_extract(e.body,'$.headSha')
-      AND e.revision=(SELECT max(r.revision) FROM event_record AS r
-        WHERE r.p=e.p AND r.family=e.family AND r.entity=e.entity)
     UNION ALL ${readinessDeadlinesAfter(fromMs, WAIT_MS)}
   `;
 }

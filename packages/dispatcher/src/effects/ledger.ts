@@ -803,6 +803,23 @@ export function effectLedger(options: LedgerOptions) {
     /** Every effect this host tried in an attempt, oldest first. */
     history: (workId: string, attempt: number) =>
       journal.tries(workId, attempt),
+
+    /** A released lease or vanished harness alone says nothing about a worker. */
+    launchEnded(workId: string, attempt: number): boolean {
+      const tries = journal.tries(workId, attempt, "launch");
+      return (
+        tries.length > 0 &&
+        tries.every(
+          ({ step, proof }) =>
+            step === "not-started" ||
+            (step === "applied" &&
+              proof?.kind === "launch-exited" &&
+              proof.zeroLiveProcesses) ||
+            (step === "absent" && proof?.kind === "runtime-fence") ||
+            (step === "refused" && proof?.kind === "launch-spawn-failed"),
+        )
+      );
+    },
   };
 }
 

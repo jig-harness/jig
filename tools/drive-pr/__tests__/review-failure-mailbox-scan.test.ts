@@ -58,6 +58,7 @@ async function failedPass(
   const snapshot: QuotaSnapshot = {
     files: new Set(),
     truncatedByVendor: new Map([["claude", true]]),
+    transcripts: new Map(),
   };
   return await handleFailedReviewPass(
     {
