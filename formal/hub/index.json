@@ -1990,7 +1990,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "979d529ee2e196fd8b1df44781fcc13a511cb3638ded8168e72e1611a996933d",
+      "specSha256": "a705266362e722f35e6549a4f79fb3936d55d9a174684331628de136a1acacf1",
       "disposition": "modeled",
       "rules": ["publication"],
       "unchangedReason": "The release returns a pickup try after a known startup refusal, and can name when a follow-up may be offered again. The publication model only tracks the close of the lease and settlement of effects."
