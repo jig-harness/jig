@@ -526,6 +526,14 @@ h3.display {
 .prose td code {
   overflow-wrap: anywhere;
 }
+/* A table with five or more columns scrolls sideways before a column of code
+   or of sentences becomes a few letters wide. */
+.prose tr:has(> :nth-child(5)) > td:has(code) {
+  min-width: 12ch;
+}
+.prose tr:has(> :nth-child(5)) > td:last-child {
+  min-width: 28ch;
+}
 
 /* A fenced code block: its language, a Copy button, the code. */
 .code {

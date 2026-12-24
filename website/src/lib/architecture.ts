@@ -124,7 +124,7 @@ export const HUB_PARTS: readonly Part[] = [
       {
         name: "Holds",
         value:
-          "Access to read. When a person starts a Linear issue from the hub, it can add the label",
+          "Access to read, and to add the label when a person starts a Linear issue from the hub",
       },
       { name: "Limit", value: "Runs no agent and writes no code" },
     ],
