@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { Window } from "happy-dom";
+import { issuePlace } from "../direct-dispatch.ts";
 import { hubDispatchIssue, PersonalWrites } from "../personal-write.ts";
 import { ViewerRefusal } from "../protocol.ts";
 import { WorkActions } from "../work-actions.ts";
@@ -702,6 +703,16 @@ test("a Linear issue without a UUID, and one of an unknown source, is not dispat
         issueRef: { ...thirdRow.issueRef, trackerInstanceId },
       }),
     ).toBe(false);
+  // Nor does its number pass for that of a GitHub issue.
+  const like = { namespace: REPO, issueId: "I_5", issueKey: "5" };
+  for (const [trackerInstanceId, found] of [
+    ["github.com", true],
+    ["linear.app", false],
+    ["fake.site", false],
+  ] as const)
+    expect(issuePlace({ ...like, trackerInstanceId }) !== undefined).toBe(
+      found,
+    );
   // The row's work must be the issue it names.
   expect(
     hubDispatchIssue({ ...thirdRow, workId: "issue:fake.site:10000:7" }),

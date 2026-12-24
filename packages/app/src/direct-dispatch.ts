@@ -142,7 +142,9 @@ export const hubDispatchIssue = (
 
 export function issuePlace(ref: IssueDependencyRef): Place | undefined {
   const number = issueNumber(ref);
+  // The number of another kind of tracker's issue names none on GitHub.
   return number === undefined ||
+    !["github", "linear"].includes(sourceKindOf(ref.trackerInstanceId)) ||
     !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(ref.namespace)
     ? undefined
     : { repo: ref.namespace, number, id: ref.issueId, pull: false };

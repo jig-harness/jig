@@ -62,7 +62,11 @@ import {
   workAdmissionRefusal,
 } from "./replay.ts";
 import { spentEffectReceipt } from "./spent-effect-receipt.ts";
-import { type ExclusiveTarget, targetKey } from "./exclusive-target.ts";
+import {
+  claimedKey,
+  type ExclusiveTarget,
+  targetKey,
+} from "./exclusive-target.ts";
 import { ownerDutyOfAttempt } from "./work.ts";
 
 import {
@@ -675,7 +679,8 @@ export function effectOperations(
             !withinFollowup(tx, workId, attempt, target, authorizedPolicy)
           )
             return conflict("effect-forbidden");
-          const targets = asked ?? claimed;
+          const targets =
+            asked?.map((one) => claimedKey(one, claimed)) ?? claimed;
           if (
             !targets.length ||
             first(

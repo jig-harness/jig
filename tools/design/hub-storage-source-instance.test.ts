@@ -6,6 +6,7 @@ import {
   type HubStorage,
   openHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
+import { canonicalDigest } from "../../packages/protocol/src/effect-journal.ts";
 import {
   accepted,
   assignment,
@@ -16,6 +17,12 @@ import {
   propagate,
   sourcePosition,
 } from "./hub-storage-fixture.ts";
+import {
+  open,
+  otherEffect,
+  recoveryFixture,
+  reserveLaunch,
+} from "./hub-storage-recovery-fixture.ts";
 
 const EARLIER = JSON.stringify([assignment.workspaceId, assignment.itemId]);
 const NAMED = JSON.stringify([
@@ -69,4 +76,36 @@ test("a lease stored under the earlier key blocks a second claim until it ends",
   f.db.run("DELETE FROM exclusive_target");
   expect(store.claimWork(claimInput("b"))).toEqual(accepted);
   expect(leases(f.db)).toEqual([[NAMED, "b"]]);
+});
+
+test("an attempt that claimed under the earlier key still reserves its assignment", async () => {
+  using f = recoveryFixture();
+  using hub = await open(f);
+  const consume = await reserveLaunch(hub);
+  f.db.run(
+    "UPDATE exclusive_target SET resource_id=? WHERE resource_kind='tracker-assignment'",
+    [EARLIER],
+  );
+  const { workId, attempt } = consume;
+  const effect = { ...otherEffect, workId, attempt } as const;
+  const reservationId = "c".repeat(32);
+  expect(
+    await hub.reserveEffect({
+      ...consume,
+      ...effect,
+      id: "reserve-second",
+      idempotencyKey: "reserve-second",
+      reservationId,
+      effectDigest: canonicalDigest(effect),
+      exclusiveTargets: [assignment],
+      evidenceDeadlineAtMs: 890,
+    }),
+  ).toMatchObject(accepted);
+  expect(
+    f.db
+      .query(
+        "SELECT resource_id,reservation FROM exclusive_target WHERE resource_kind='tracker-assignment'",
+      )
+      .values(),
+  ).toEqual([[EARLIER, reservationId]]);
 });

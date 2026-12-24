@@ -83,6 +83,20 @@ export function heldByEarlierKey(tx: Queries, target: TargetKey): boolean {
   );
 }
 
+/** The key under which an attempt holds this target, which is the earlier one
+ * when it claimed before the source instance joined the key. */
+export function claimedKey(
+  target: TargetKey,
+  claimed: readonly { readonly kind: string; readonly id: string }[],
+): TargetKey {
+  const { kind } = target;
+  const id = earlierKey(target);
+  return id !== undefined &&
+    claimed.some((held) => held.kind === kind && held.id === id)
+    ? { kind, id }
+    : target;
+}
+
 /** Whether an attempt holds this target, under either form of its key. */
 export function targetHeld(tx: Queries, target: TargetKey): boolean {
   const { kind, id } = target;
