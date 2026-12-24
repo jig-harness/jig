@@ -11,8 +11,9 @@
  *   type-only ones included, are followed, and so is
  *   `new Worker(new URL("./file.ts", import.meta.url), { … })` with no option
  *   but `workerData` and `transferList`. A file that starts one may name `URL`
- *   only to construct it or as a type. `node:worker_threads` may be imported
- *   for that, by the names in `THREAD_NAMES` and under no other name;
+ *   only to construct it or as a type, and `import.meta` only as the
+ *   `import.meta.url` handed to a constructor. `node:worker_threads` may be
+ *   imported for that, by the names in `THREAD_NAMES` and under no other name;
  * - a path is relative, a built-in, an installed package, or a workspace
  *   package's entry that its `exports` maps to one plain file. Subpath
  *   imports (`#name`), path aliases, conditional or wildcard exports, URLs and
@@ -253,6 +254,14 @@ const isImportMetaUrl = (node: AstNode | undefined): boolean =>
   node.computed !== true &&
   isNamed(node.property, "url");
 
+/** Whether `node` is `import.meta` where it could get another `url`: anywhere but as the `import.meta.url` that a `new` takes. */
+const isLooseMeta = (node: AstNode, parent: AstNode | undefined): boolean =>
+  isImportMetaUrl(node)
+    ? parent?.type !== "NewExpression"
+    : node.type === "MetaProperty" &&
+      isNamed(node.property, "meta") &&
+      !isImportMetaUrl(parent);
+
 const isPlainOption = ({ type, key, computed }: AstNode): boolean =>
   type === "Property" &&
   computed !== true &&
@@ -346,13 +355,14 @@ function sourceOf(tree: Tree, from: string, program: AstNode): Source {
     else loads.push(to);
   };
   let startsWorker = false;
-  let rebindsUrl = false;
+  let movesBase = false;
   const visit = (node: AstNode, parent?: AstNode): void => {
     if (node.type === "NewExpression" && isNamed(node.callee, "Worker")) {
       startsWorker = true;
       start(node);
     }
-    rebindsUrl ||=
+    movesBase ||=
+      isLooseMeta(node, parent) ||
       (isNamed(node, "URL") && !isPlainUrl(node, parent)) ||
       literalText(node) === "URL";
     if (SOURCED.has(node.type)) load(node);
@@ -363,7 +373,7 @@ function sourceOf(tree: Tree, from: string, program: AstNode): Source {
     for (const child of childNodes(node)) visit(child, node);
   };
   visit(program);
-  if (startsWorker && rebindsUrl) problem ??= STARTS_WORKER;
+  if (startsWorker && movesBase) problem ??= STARTS_WORKER;
   return { loads, ...(problem === undefined ? {} : { problem }) };
 }
 

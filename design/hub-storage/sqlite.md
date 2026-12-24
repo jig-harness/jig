@@ -27,7 +27,8 @@ definitions. Refuse mismatches without attempting repair or downgrade.
 | 8 | All of the above | Add the [work group](work-groups.sql) indexes and the assignee column of `source_item` |
 | 9 | All of the above | Add the [lineage](trimmed-lineage.sql) of trimmed evidence, which is null in the rows from before |
 | 10 | All of the above | Add the [Push seed boundary](push-seed.sql) to the Hub database, which records the serial and baseline entries that a Push seed captured before its companion store sealed them |
-| 11 | All of the above | Validate and reopen |
+| 11 | All of the above | Add the [host status index](host-status-index.sql) to page reports by host and observation time |
+| 12 | All of the above | Validate and reopen |
 
 Apply all missing steps and stamp the current version in one transaction.
 On interruption roll back the definitions, identity and version together.
@@ -38,8 +39,9 @@ predecessor keeps its baseline. The current schema inputs
 [recovery state](recovery.sql), [origin](origin.sql),
 [measurement](measurement.sql), [merge wishes](merge-wishes.sql),
 [rollouts](rollouts.sql), [work groups](work-groups.sql),
-[trimmed lineage](trimmed-lineage.sql) and
-[Push seed boundary](push-seed.sql)) match the freshly migrated schema.
+[trimmed lineage](trimmed-lineage.sql),
+[Push seed boundary](push-seed.sql) and
+[host status index](host-status-index.sql)) match the freshly migrated schema.
 
 ### The PostgreSQL side of a step
 

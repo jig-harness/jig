@@ -126,8 +126,21 @@ function undo(session: KeptSession) {
 function postgresConnection(server: PostgresServer) {
   const session = keptSession(server);
   const inside = queriesOf(session.send);
+  let isDeciding = false;
 
   function transaction<Result>(decide: (tx: Queries) => Result): Result {
+    // The inner `COMMIT` would store the first half of the outer decision.
+    if (isDeciding)
+      throw new HubStorageError("storage-error", "a decision inside another");
+    isDeciding = true;
+    try {
+      return decideOnce(decide);
+    } finally {
+      isDeciding = false;
+    }
+  }
+
+  function decideOnce<Result>(decide: (tx: Queries) => Result): Result {
     let result: Result;
     let id: unknown;
     try {
@@ -162,7 +175,9 @@ function postgresConnection(server: PostgresServer) {
       try {
         return session.send(text, params);
       } catch (error) {
-        if (session.lost && !(error instanceof PostgresPaused))
+        // An open decision keeps its lost session until it is undone. On a new
+        // one, the rest of it would be stored alone.
+        if (session.lost && !isDeciding && !(error instanceof PostgresPaused))
           session.replace();
         throw error;
       }
