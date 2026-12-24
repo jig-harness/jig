@@ -44,6 +44,16 @@ export const intersect = <T extends string>(
   right: readonly T[],
 ): T[] => uniqueSorted(left.filter((value) => right.includes(value)));
 
+/** Whether the grant is still the one something was asked under at
+ * `askedRevision`: since then at most its end date moved. */
+export const unchangedSince = (
+  {
+    grantRevision,
+    unchangedSince: since = grantRevision,
+  }: Pick<LiveViewerGrant, "grantRevision" | "unchangedSince">,
+  askedRevision: number,
+) => since <= askedRevision && askedRevision <= grantRevision;
+
 export function tokenProblem(
   token: ViewerTokenRecord,
   grant: LiveViewerGrant,
@@ -54,7 +64,7 @@ export function tokenProblem(
     token.expiresAtMs <= now ||
     (token.rotation !== undefined &&
       (token.rotation.graceEndsAtMs <= now ||
-        token.rotation.grantRevision !== grant.grantRevision))
+        !unchangedSince(grant, token.rotation.grantRevision)))
   )
     return refuse(
       "token-revoked",

@@ -48,8 +48,6 @@ export interface StoredViewer
   /** The end of the newest session that a group admitted. The record lasts at
    * least until then, and the person's own terms no longer than they say. */
   readonly signInEndsAtMs?: number;
-  /** The revision since which only the end date has moved. */
-  readonly unchangedSince?: number;
 }
 
 export type ViewerTerms = Omit<
@@ -68,13 +66,6 @@ const recordEnd = ({
   signInEndsAtMs = 0,
 }: Pick<StoredViewer, "expiresAtMs" | "signInEndsAtMs">) =>
   Math.max(expiresAtMs, signInEndsAtMs);
-
-/** Whether the grant is still the one something was asked under at
- * `askedRevision`: since then at most its end date moved. */
-export const unchangedSince = (
-  { grantRevision, unchangedSince: since = grantRevision }: StoredViewer,
-  askedRevision: number,
-) => since <= askedRevision && askedRevision <= grantRevision;
 
 /** What the provider said of a person at the last sign-in. It is shown beside
  * the name and decides nothing. */
@@ -706,7 +697,7 @@ function sessionDecisions(mutate: RecoveryMutation, clock: () => number) {
         const open =
           tx.all(sql`UPDATE credential SET revoked_ms=${clock()} WHERE p='directory'
           AND subject=${principalId} AND kind='viewer-session' AND revoked_ms IS NULL
-          AND (${all} OR secret_hash=${sessionHash}) RETURNING credential_id`);
+          AND (${all ? 1 : 0}=1 OR secret_hash=${sessionHash}) RETURNING credential_id`);
         return open.length ? changed : unchanged;
       });
     },

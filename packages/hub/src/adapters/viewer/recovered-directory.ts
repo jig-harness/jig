@@ -51,7 +51,6 @@ export function ownGrant(viewer: StoredViewer): LiveViewerGrant {
     version: _version,
     status: _status,
     signInEndsAtMs: _signIn,
-    unchangedSince: _since,
     ...grant
   } = viewer;
   return { ...grant, scopeDigest: viewerScopeDigest(viewer) };

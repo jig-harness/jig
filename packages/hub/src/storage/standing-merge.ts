@@ -16,7 +16,8 @@ import {
 import { latestEvent } from "./source-events.ts";
 import { readsClosed } from "./source-facts.ts";
 import type { SourceTarget } from "./source-model.ts";
-import { readViewer, unchangedSince } from "./viewers.ts";
+import { unchangedSince } from "../core/viewer/authority.ts";
+import { readViewer } from "./viewers.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
 type End = NonNullable<MergeWish["endReason"]>;

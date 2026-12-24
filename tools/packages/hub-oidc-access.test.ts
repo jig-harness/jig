@@ -323,6 +323,34 @@ test("a sign-in's record ends with the newest session, and moving it leaves othe
   expect(await second.me()).toEqual(refused(401, "unauthorized"));
 });
 
+test("a replaced token keeps its grace when only the record's end moves, and loses it when the access changes", async () => {
+  using scratch = enrollmentScratch();
+  const { oidc } = oidcSettings(READERS);
+  await using hub = await openWork(scratch, { oidc });
+  const first = await signedIn(hub, "member", ["readers"]);
+  const { payload } = await first.read(
+    "/feed/tokens/issue",
+    "viewer.token.issue",
+    issue("one").payload,
+  );
+  const cli = bearer(payload.token);
+  const refreshed = await first.read(
+    "/feed/tokens/refresh",
+    "viewer.token.refresh",
+    refreshOf(payload.tokenId, "two").payload,
+  );
+  expect(refreshed.status).toBe(200);
+  expect(revisionOf(hub, "member")).toBe(1);
+  scratch.advance(1000);
+  await signedIn(hub, "member", ["readers"]);
+  expect(revisionOf(hub, "member")).toBe(2);
+  expect(await hello(hub, cli, "cli")).toMatchObject({ status: 200 });
+  await hub.admin.allowViewer(
+    personal("member", { repositories: [SECRETS.repoId] }),
+  );
+  expect((await hello(hub, cli, "cli")).status).toBeGreaterThanOrEqual(401);
+});
+
 test("own terms given to a signed-in person last as long as they say", async () => {
   using scratch = enrollmentScratch();
   const { oidc } = oidcSettings(READERS);

@@ -120,6 +120,8 @@ export interface LiveViewerGrant extends ForgeLogins {
   principalId: string;
   principalKind: "human" | "service";
   grantRevision: number;
+  /** The revision since which only the end date has moved. */
+  unchangedSince?: number;
   expiresAtMs: number;
   scopeDigest: string;
   repositories: readonly string[];

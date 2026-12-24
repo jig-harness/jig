@@ -128,10 +128,10 @@ The maintainers decided both on 2026-12-24.
 | Part | Where | State |
 | --- | --- | --- |
 | Browser sessions: the `__Host-jig_session` cookie, `/auth/me`, `/auth/logout`, `/auth/logout-all` | `packages/hub/src/server/routes.ts`, `packages/hub/src/identity/viewer-handlers.ts` | Live. Nothing opens a session yet. |
-| Opening a session for a person whose sign-in was verified | `openSession` in `packages/hub/src/identity/viewer-sessions.ts` | Live, no caller. A session lasts 12 hours. |
+| Opening a session for a person whose sign-in was verified | `openSession` in `packages/hub/src/identity/viewer-sessions.ts` | Live, called by `companySignIn` only. A session lasts 12 hours. |
 | Storing a session: only its hash, as a credential of the directory, through the recovery log | `admitSession` in `packages/hub/src/storage/viewers.ts` | Live. Refuses a person who is revoked, or has neither a current grant nor a mapped group. |
-| Access by provider group: the mapping `oidc.groupGrants`, applied to the groups kept with the session, beside the per-person grant | `packages/hub/src/core/viewer/access.ts`, `packages/hub/src/core/viewer/group-access.ts`, `packages/hub/src/program/oidc-config.ts` | Live, no caller. |
-| From checked claims to a session or the refusal page | `companySignIn` in `packages/hub/src/identity/company-sign-in.ts` | Live, no caller. |
+| Access by provider group: the mapping `oidc.groupGrants`, applied to the groups kept with the session, beside the per-person grant | `packages/hub/src/core/viewer/access.ts`, `packages/hub/src/core/viewer/group-access.ts`, `packages/hub/src/program/oidc-config.ts` | Live. `openSession` applies it when a session opens, and every request of that session again. The sign-in routes are not built yet, so no person comes with groups. |
+| From checked claims to a session or the refusal page | `companySignIn` in `packages/hub/src/identity/company-sign-in.ts` | Live. No route calls it yet: the sign-in routes are not built. |
 | A separate `auth` listener that reads only the session cookie | `authenticateViewer` in `packages/hub/src/server/auth.ts`; `authMode` (`front`, `hub`, `both`) in `packages/hub/src/program/config.ts` | Live. The installer writes `front` (`tools/hub-install/config.ts`). |
 | CSRF check on every state-changing request: exact `Origin` and a per-session token | `verifyCsrf` in `packages/hub/src/server/auth.ts` | Live. |
 | Viewer names in separate namespaces: `front:`, `github:`, `oidc:`, `service:` | `packages/hub/src/identity/viewer-names.ts` | Live. An `oidc:` name is made from a checked sign-in or, with `oidc-subject:`, from the subject at the provider. |
