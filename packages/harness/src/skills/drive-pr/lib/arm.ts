@@ -43,7 +43,7 @@
  * (`dispatchedFromEnv`), so the drive's passes know they were dispatched.
  */
 import { isAbsolute } from "node:path";
-import { scriptArgv } from "./scripts.ts";
+import { driveScript, scriptArgv } from "./scripts.ts";
 import { shellQuote } from "../../../../../../plugin/shared/cli.ts";
 import { sessionOverrides } from "../../../shared/session-overrides.ts";
 
@@ -107,6 +107,8 @@ export interface ArmRequest {
    * there.
    */
   forward: string[];
+  /** Use the level-1 loop instead of the full driver. */
+  local?: boolean;
 }
 
 /**
@@ -171,6 +173,7 @@ export function driveArgv(
   codexBypass = false,
 ): string[] {
   const { pr, tree, forward } = request;
+  if (request.local === true) return localDriveArgv(request, model, vendor);
   return scriptArgv(
     driveTs,
     [
@@ -182,6 +185,21 @@ export function driveArgv(
     ],
     tree,
   );
+}
+
+function localDriveArgv(
+  request: ArmRequest,
+  model: string | null,
+  vendor: HarnessName,
+): string[] {
+  const args = [request.pr, "--harness", vendor];
+  if (model !== null) args.push("--model", model);
+  for (const flag of ["--max-rounds", "--pass-args"]) {
+    const value = request.forward.indexOf(flag);
+    const word = value < 0 ? undefined : request.forward[value + 1];
+    if (word !== undefined) args.push(flag, word);
+  }
+  return scriptArgv(driveScript("drive-local"), args, request.tree);
 }
 
 /** The commands a person uses on the drive: list the clone's drives, stop this one. */
@@ -658,7 +676,7 @@ function liveTargetedChecks(
  * a Codex pass's bypass only when `codexBypass` says the host opted in.
  */
 export function failedReport(
-  request: { pr: string; tree: string | null; forward: string[] },
+  request: Omit<ArmRequest, "tree"> & { tree: string | null },
   setting: ArmReport["armDrive"],
   pass: {
     model: ArmModel;
@@ -767,7 +785,12 @@ export async function arm(
     ]),
     deps,
   );
-  return tabReport(chosen, outcome, setting.value === "auto");
+  return tabReport(
+    chosen,
+    outcome,
+    setting.value === "auto" &&
+      !(request.local === true && outcome.status === "unconfirmed"),
+  );
 }
 
 /**

@@ -45,6 +45,10 @@
  * decides).
  */
 import { basename } from "node:path";
+import {
+  harnessFor,
+  type HarnessName,
+} from "../../../../../../plugin/shared/agent-harness/index.ts";
 import { passVendor } from "./identity.ts";
 import { CODEX_BYPASS } from "../../../../../../plugin/shared/agent-harness/codex.ts";
 import {
@@ -88,7 +92,7 @@ function configuredPassArgs(): PassArgs {
 }
 
 /** The words a Codex pass's configuration asks for: `drive.codex_pass_args`, else none. */
-export function configuredCodexPassArgs(): PassArgs {
+function configuredCodexPassArgs(): PassArgs {
   const words = codexPassArgsSetting();
   return words === undefined
     ? {
@@ -99,13 +103,38 @@ export function configuredCodexPassArgs(): PassArgs {
 }
 
 /** The words an arm writes into its command: `--pass-args`, else `drive.pass_args`. */
-export function chosenPassArgs(
+function chosenPassArgs(
   flag: string | undefined,
   configured: () => PassArgs = configuredPassArgs,
 ): PassArgs {
   return flag === undefined
     ? configured()
     : { words: parsePassArgsFlag(flag), source: "--pass-args" };
+}
+
+/**
+ * The pass's extra arguments: Claude Code's from `--pass-args` or
+ * `drive.pass_args`; a Codex pass's from `drive.codex_pass_args`, with
+ * `--pass-args`'s words refused and its empty value taken as none.
+ */
+export function harnessPassArgs(
+  flag: string | undefined,
+  vendor: HarnessName,
+): PassArgs {
+  if (vendor === "claude") return chosenPassArgs(flag);
+  if (harnessFor(vendor).capabilities.hostArgsAt === "never") {
+    if (flag !== undefined && parsePassArgsFlag(flag).length > 0)
+      throw new PassArgsUsageError(
+        `--pass-args applies to a Claude Code pass command; a ${harnessFor(vendor).label} pass takes no extra words`,
+      );
+    return { words: [], source: "none: the harness takes no extra pass words" };
+  }
+  if (flag === undefined) return configuredCodexPassArgs();
+  if (parsePassArgsFlag(flag).length > 0)
+    throw new PassArgsUsageError(
+      "--pass-args applies to a Claude Code pass command; a Codex pass takes the host's drive.codex_pass_args",
+    );
+  return { words: [], source: "--pass-args" };
 }
 
 /** The words that start a Claude Code pass's prompt. */

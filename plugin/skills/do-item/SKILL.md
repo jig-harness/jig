@@ -364,7 +364,8 @@ pre-flight.
      `## Out-of-tree follow-ups` section (explicit `_None — merging this PR
      completes the issue._` if none; see
      [references/review-and-arm.md § Out-of-tree follow-ups and epic carve-outs](references/review-and-arm.md#out-of-tree-follow-ups-and-epic-carve-outs)
-     for planned GitHub epic carve-outs and `manual-ops` checklists).
+     for planned GitHub epic carve-outs, `manual-ops` checklists, and the warning
+     never to put a closing keyword before another issue's reference in prose).
    - Update Orca's board (`bun "${CLAUDE_SKILL_DIR}/../../shared/orca-board.ts" in-review --pr <PR>`).
      If `do-item tracker`'s `states` maps `pr_open`, post the tracker comment opening
      with `<!-- do-item-pr: <PR URL> -->` and transition the item to
@@ -372,26 +373,10 @@ pre-flight.
      release it with `do-item release-implementer-worktree`.
 
 6. **exact** — **Capture intent chain and arm the drive**:
-   Capture Step 3.5's `pickupId` with `capture-intent-chain.ts`, then run
-   **one** launcher in the foreground, never both. A level-1 pickup (no
-   dispatcher or hub manages the work) with no uncleared `hitl` checkpoint
-   runs only the `drive-local <PR> --detach` launch in the reference below.
-   Every other pickup runs drive-pr's arm script (add `--mode print` if an
-   uncleared `hitl` checkpoint remains):
-
-   ```bash
-   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr arm-drive <PR> --detach
-   ```
-
-   After the arm script, always emit `command`, model, permission mode, and verified observability
-   handles (`handles.list`, `handles.stop`, verified driver log path) in the
-   status message and tracker comment. Report the arm status and follow the
-   dispatch handoff where it applies. A background driver runs in its own
-   session.
-   - Exit `11` on the **per-PR** lock → report the existing driver.
-   - Exit `11` on the **worktree** lock → report the holder and which PR it drives.
-   - Exit `0` → the drive already reached a terminal state if the arm reports
-     `finished`. Report the outcome.
+   Capture Step 3.5's `pickupId` with `capture-intent-chain.ts`. Run the
+   shared arm procedure below in the foreground and report the command, model,
+   permission mode, status and verified observability handles in the status
+   message and tracker comment. Follow the dispatch handoff where it applies.
 
    Full arm procedure, status handling, observability handles, post-merge
    status rule (`--post-merge`, `do_item.post_merge_state`), and `manual-ops`

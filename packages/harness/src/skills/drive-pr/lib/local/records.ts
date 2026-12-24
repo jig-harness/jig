@@ -34,7 +34,11 @@ import {
   ledgerFromState,
 } from "../state/ledger.ts";
 import { freshState } from "../state/schema.ts";
-import { admitLocalLoop, publishLocalLoop } from "../state/local-loops.ts";
+import {
+  admitLocalLoop,
+  publishLocalLoop,
+  retireLocalLoop,
+} from "../state/local-loops.ts";
 import { currentIso } from "../../../../../../../plugin/shared/time.ts";
 
 const LOCAL_COMMAND = "drive-local.ts";
@@ -181,6 +185,7 @@ export function localRecords(ctx: RecordsContext): LocalRecords {
           if (!owns(admitted)) return;
           removeLease(ref(admitted.lease));
           removeTreeLease(treeRef(admitted.treeLease));
+          retireLocalLoop(ctx.stateDir, pr, records.generation);
         });
       held = null;
     },

@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.18"
-last_updated: 2026-12-22
+version: "1.19"
+last_updated: 2026-12-23
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -456,6 +456,24 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-23 · A Jira site's service account carries the dispatcher's write credential (v1.19)
+
+Touches [The rules it keeps](#the-rules-it-keeps) and replaces the Jira
+queues entry of v1.6. When the hub serves a Jira Cloud site, the site's
+administrator provisions one [service account](../../GLOSSARY.md#service-account),
+an account that belongs to no person, with a role on the served projects
+only. It carries two credentials. The hub holds the one that reads, and reads
+the served projects with it. Only the dispatcher holds the one that reads and
+writes, and writes the tracker claim, status changes, comments and follow-ups
+with it. The hub still writes nothing on the tracker, and the tracker claim
+stays the dispatcher's fence. Jira has no conditional write, so the hub's
+lease decides who may claim, and the dispatcher proves its claim from the
+issue's history. A Jira project the hub serves must be served by nothing
+else; the hub cannot enforce that, so the operator confirms it at setup. Jira
+Cloud's webhooks can be verified, so the hub may take them once it does, with
+polling kept as the sweep; that needs no change to this record.
+[design/hub-jira.md](../../design/hub-jira.md) has how it works.
 
 ### 2026-12-22 · Direct host install on one machine under proven isolation (v1.18)
 

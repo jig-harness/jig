@@ -1,15 +1,30 @@
 // Scope: feed scanning, shared opening reads and in-flight send tracking
 // for the non-blocking Web Push delivery worker.
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import type { SharedPullOpenings } from "../storage/publication.ts";
+import type { PushStore } from "./store.ts";
 
+const TRANSITIONS_PER_TURN = 64;
 const DELTA_BATCH_LIMIT = 500;
 const MAX_DELTA_BATCHES_PER_DRAIN = 20;
 
 export interface DeltaScan {
   cursor: number;
   readonly work: Map<string, number>;
+  /** The part of `work` that a passed time changed, not a decision. */
+  readonly lapsed: Set<string>;
 }
+
+export const newScan = (cursor: number): DeltaScan => ({
+  cursor,
+  work: new Map(),
+  lapsed: new Set(),
+});
+
+/** The changed work whose present state no decision recorded. */
+export const lapsedWork = ({ work, lapsed }: DeltaScan) =>
+  new Map([...work].filter(([workId]) => lapsed.has(workId)));
 
 export function scanChangedWork(
   storage: Pick<RecoveredHubStorage, "changedWorkSince">,
@@ -28,11 +43,43 @@ export function scanChangedWork(
     for (const [workId, serial] of batch.work) {
       scan.work.set(workId, Math.max(scan.work.get(workId) ?? 0, serial));
     }
+    for (const workId of batch.lapsed ?? []) scan.lapsed.add(workId);
     scan.cursor = batch.serial;
     if (!batch.truncated) return "caught-up";
   }
   return "truncated";
 }
+
+export function yieldTurn(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** Take over the keys that decisions kept, a bounded number per turn. The
+ * cursor moves only after the last of them, and a key keeps its first serial,
+ * so a pass that ends in between is repeated without harm. */
+export async function keepTransitionsAfter(
+  env: {
+    readonly storage: Pick<RecoveredHubStorage, "pushTransitionsAfter">;
+    readonly store: Pick<PushStore, "recordTransitionSerials">;
+  },
+  lastSerial: number,
+  nowMs: number,
+  signal: AbortSignal,
+): Promise<void> {
+  const kept = env.storage.pushTransitionsAfter(lastSerial);
+  for (let from = 0; from < kept.length; from += TRANSITIONS_PER_TURN) {
+    if (from > 0) await yieldTurn();
+    if (signal.aborted) return;
+    measureLoopWork(() =>
+      env.store.recordTransitionSerials(
+        kept.slice(from, from + TRANSITIONS_PER_TURN),
+        nowMs,
+      ),
+    );
+  }
+}
+
+const NO_OPENINGS: SharedPullOpenings = { pulls: [], bases: [], rounds: [] };
 
 export type OpeningsFor = (
   workIds: Iterable<string>,
@@ -80,8 +127,7 @@ export function openingsReader(storage: OpeningStore): OpeningsReader {
           openings = storage.openedPullsIn(forge, repository);
           byRepo.set(key, openings);
         }
-        for (const id of ids)
-          found.set(id, openings.get(id) ?? { pulls: [], bases: [] });
+        for (const id of ids) found.set(id, openings.get(id) ?? NO_OPENINGS);
       }
       return found;
     },

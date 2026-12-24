@@ -947,7 +947,7 @@ export async function forceStopDriver(
   return 0;
 }
 
-export async function main(argv: string[]): Promise<number> {
+export async function runDrives(argv: string[]): Promise<number> {
   let json = false;
   let hereMode = false;
   let stopPr = "";
@@ -1077,4 +1077,5 @@ async function doctorRows(
 
 // Gated, so a helper such as `gatherWorktreeLeftovers` can be imported
 // without running this CLI against the importer's `process.argv`.
-if (import.meta.main) runMain("drives.ts", () => main(process.argv.slice(2)));
+if (import.meta.main)
+  runMain("drives.ts", () => runDrives(process.argv.slice(2)));

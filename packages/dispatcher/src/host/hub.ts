@@ -3,11 +3,13 @@
 // answers (OP-HOST-08). Lease times come back
 // on this machine's clock, so a hub whose clock differs changes nothing.
 import {
+  type GcCandidatesReply,
   type HostBatchReply,
   type HostStatusRequest,
   isHostBatchReply,
   isHostStatusReply,
   isHostStatusRequest,
+  isGcCandidatesReply,
   isLeaseReleaseReply,
   isLeaseRenewReply,
   isOwnerLeaseAcquireReply,
@@ -117,10 +119,10 @@ export const isDisowned = (error: unknown): boolean =>
   error instanceof HubRefusal && ENDED.includes(error.code);
 
 /** The forms of a status to try in turn, each with whether it reports room:
- * as sampled, then for a Hub before room by stage without it, then for a Hub
- * before the account reasons without those too. */
+ * as sampled, then with the account windows and capacity older Hubs know. */
 function statusForms(
   sample: HostStatusRequest["payload"],
+  withoutDuration: HostStatusRequest["payload"],
   plain: HostStatusRequest["payload"],
 ) {
   const total = ({
@@ -129,8 +131,9 @@ function statusForms(
   }: HostStatusRequest["payload"]) => payload;
   const byStage = sample.stageSlots !== undefined;
   const forms = [sample];
-  if (byStage) forms.push(total(sample));
-  if (plain !== sample) forms.push(byStage ? total(plain) : plain);
+  if (withoutDuration !== sample) forms.push(withoutDuration);
+  if (byStage) forms.push(total(withoutDuration));
+  if (plain !== withoutDuration) forms.push(byStage ? total(plain) : plain);
   return forms.map((payload) => ({
     payload,
     capacity:
@@ -138,6 +141,25 @@ function statusForms(
       payload.limitedBy !== undefined ||
       payload.stageSlots !== undefined,
   }));
+}
+
+function withoutDurations(
+  sample: HostStatusRequest["payload"],
+): HostStatusRequest["payload"] {
+  const { accountBudgets } = sample;
+  if (
+    !accountBudgets?.some(({ windows }) =>
+      windows.some(({ durationMs }) => durationMs !== undefined),
+    )
+  )
+    return sample;
+  return {
+    ...sample,
+    accountBudgets: accountBudgets.map(({ windows, ...account }) => ({
+      ...account,
+      windows: windows.map(({ durationMs: _duration, ...window }) => window),
+    })),
+  };
 }
 
 /** The sample as a Hub knows it that cannot say why a reading is missing. */
@@ -353,6 +375,7 @@ export function hostHub(
   return {
     client,
     self,
+    hostId: () => state.current().hostId,
     grantRevision: () => state.current().grantRevision,
     enablePublicationEvents() {
       publicationEvents = true;
@@ -407,7 +430,8 @@ export function hostHub(
       const { testPostgresMajors, ...withSettings } = withPostgres;
       const { runnerSettingsRevision, ...withRoutes } = withSettings;
       const { runnerProviderRoutes, ...known } = withRoutes;
-      const plain = withoutReasons(known);
+      const withoutDuration = withoutDurations(known);
+      const plain = withoutReasons(withoutDuration);
       const { usableSlots, limitedBy, stageSlots, ...prior } = plain;
       const { accountBudgets, quotaWaits, quotaBlockedUntilMs, ...legacy } =
         prior;
@@ -438,6 +462,12 @@ export function hostHub(
         }
       }
 
+      async function sendExtended(payload: HostStatusRequest["payload"]) {
+        if (await send(payload, true)) return true;
+        const compatible = withoutDurations(payload);
+        return compatible !== payload && (await send(compatible, true));
+      }
+
       const extended = [
         { feature: runnerToolHolds, payload: sample },
         { feature: testPostgresMajors, payload: withPostgres },
@@ -445,11 +475,11 @@ export function hostHub(
         { feature: runnerProviderRoutes, payload: withRoutes },
       ];
       for (const { feature, payload } of extended)
-        if (feature !== undefined && (await send(payload, true))) {
+        if (feature !== undefined && (await sendExtended(payload))) {
           capacityReports = hadCapacity;
           return;
         }
-      for (const form of statusForms(known, plain))
+      for (const form of statusForms(known, withoutDuration, plain))
         if (await send(form.payload, hadCapacity || hadBudgets)) {
           capacityReports = form.capacity;
           return;
@@ -589,6 +619,26 @@ export function hostHub(
       return payload;
     },
 
+    async gcCandidates(
+      repo: string,
+      sinceAtMs: number,
+      signal: AbortSignal,
+    ): Promise<GcCandidatesReply["payload"]> {
+      const { payload } = await ask(
+        "/v1/gc/candidates",
+        "gc.candidates",
+        { repo, sinceAtMs, maxItems: 200 },
+        isGcCandidatesReply,
+        { deadlineMs: 2_000, signal },
+      );
+      if (payload.repo !== repo)
+        throw new EnrollmentFailure(
+          "unverified-reply",
+          "The Hub returned cleanup candidates of another repository",
+        );
+      return payload;
+    },
+
     async renew(grant: Grant): Promise<Renewal> {
       const { leaseId, workId, attempt } = grant;
       const askedAtMs = clock.now();
@@ -611,9 +661,13 @@ export function hostHub(
       };
     },
 
-    async release(grant: Grant, reason: ReleaseReason): Promise<void> {
+    async release(
+      grant: Grant,
+      reason: ReleaseReason,
+      signal?: AbortSignal,
+    ): Promise<number> {
       const { leaseId, workId, attempt } = grant;
-      await ask(
+      const { payload } = await ask(
         "/v1/lease/release",
         "lease.release",
         {
@@ -625,7 +679,14 @@ export function hostHub(
           reason,
         },
         isLeaseReleaseReply,
+        signal ? { deadlineMs: 2_000, signal } : undefined,
       );
+      if (!("leaseId" in payload) || payload.leaseId !== leaseId)
+        throw new EnrollmentFailure(
+          "unverified-reply",
+          "The Hub released another lease",
+        );
+      return payload.releasedAtMs;
     },
   };
 }

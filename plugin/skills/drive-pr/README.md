@@ -18,7 +18,7 @@ failure can be diagnosed independently of a validation failure.
 
 A few behaviours worth knowing before you arm one:
 
-- **Drafts.** It works [draft PRs](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) from the start and marks them Ready for review after its first completed round (or the round, or the convergence, `pull_requests.mark_ready` names), so reviewers that skip drafts (often billed per review) see an already-cleaned head. Where `review.draft_skipping_reviewers` names them, a converged drive on a Ready PR waits for each to report on the head, works what they post like any other round's findings, and only then reports convergence.
+- **Drafts.** It works [draft PRs](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) from the start and marks them Ready for review after its first completed round (or the round, or the convergence, `pull_requests.mark_ready` names), so reviewers that skip drafts (often billed per review) see an already-cleaned head. Where `review.draft_skipping_reviewers` names them, a converged drive on a Ready PR waits for each to report on the head, works what they post like any other round's findings, and only then reports convergence. It also checks GitHub's closing references against the issues the pull request delivers. If the merge would close an unrelated issue, the drive names it and stops the Ready step until the closing reference is removed.
 - **CI.** Before reporting success it waits for the repository's [required checks](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) in continuous integration (CI) to pass on the exact final commit. A repository whose CI is expensive can opt into a [CI hold](#ci-hold), which skips the heavy jobs between review rounds and runs them in full once at the end.
 - **Repairs.** When that final CI comes back red, or the PR conflicts with its base and no findings are left, it runs a bounded **repair round** (a CI repair, or a base merge with conflict resolution) and checks again, stopping only once that budget is spent. A CI repair first synchronizes any advanced base before reproducing the failure, so local validation includes the gates and configuration CI uses. A spent CI-repair budget starts one diagnosing session on that head to compare earlier attempts with the CI failure, track the recurring cause, and repair and push. If the diagnosis names an open parked decision and reports no replacement commit, the drive stops for the person's answer. A [standalone park](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), one that names no review thread or finding, also stops the ordinary review loop once the remaining work awaits a person. If the diagnosis instead names a tracker issue, the drive includes it in the handoff. A repair pass is told the failed workflow runs and, for a CI service that reports as commit statuses, each failing status with the page it links to. A cancelled check is not red, nor is a commit status in state `error` whose description says the build was aborted: the drive waits for a replacement and spends no repair pass on it. With no active replacement after a 30-second grace period, it requests one re-run per head, recorded durably across re-arms. Runs that a label write started, the drive's own state labels included, and that the workflow's concurrency cancelled, are re-run once per run attempt outside that budget, as is a run, such as a person's re-run, that they cancelled. For the head's budgeted re-run, or one a person's answer grants, the drive then judges the runs it re-ran, not the cancelled runs it finds again, and waits up to ten minutes for each to show a new attempt or result (a label-caused re-run keeps its own one-minute window); a refused request, or a re-run that never shows one, parks with the runs and recovery for a person; once the person answers the park ("Re-run safely", or an approval), the re-arm grants that head one more re-run, after the same head and CI-hold checks, and waits for its replacement. A failure that only cancelled runs carry, such as an always-run aggregator failing because a job it needs was cancelled, takes the same recovery first, provided no commit status fails and a cancelled job in those runs is unreplaced; a failed job in a cancelled run with no cancelled job is repaired. It never replays a run created under the CI hold, and never counts cancellation as passing. A job the runner stopped at its time limit (`timeout-minutes`) also reads as cancelled, but its check run's annotation says it exceeded the maximum execution time: that is a [timed-out job](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), repaired as a failure rather than re-run, and the repair pass is told the job, its limit and how long it ran. An aborted build has no run for it to request: it waits for a new status for as long as the final-CI witness wait allows (`DRIVE_PR_FINAL_CI_WITNESS_POLLS`), then stops with [`NOT_SETTLED`](../../protocol/drive-exits.md).
 - **Stops.** It stops on a state it names precisely — convergence verified against the exact commit, a merged or closed PR, a conflict it could not resolve, findings that need a human decision ([HITL](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)) — or on one of the operational stops in [the exit table](#the-exit-states--what-you-do-now).
@@ -574,7 +574,7 @@ legitimate step keeps hitting it, rather than removing it.
 | `DRIVE_PR_PASS_TIMEOUT` | One round's agent pass, in seconds; also `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive --pass-timeout` (`0`: off) | `5400` (90 minutes) |
 | `DRIVE_PR_ARM_CONFIRM_SEC` | How long `arm-drive.ts` waits for a drive it started to be listed, and a detached local loop has to be admitted | `45` |
 | `DRIVE_PR_QUOTA_MAX_SLEEP_SEC` | The longest usage-limit reset the drive sleeps through rather than stopping with [`QUOTA_PARKED`](../../protocol/drive-exits.md) | `21600` (6 hours) |
-| `DRIVE_PR_PAUSE_MAX_SEC` | How long a mailbox `pause` may last before [`MAILBOX_PAUSE_TIMEOUT`](../../protocol/drive-exits.md) | `1800` (30 minutes) |
+| `DRIVE_PR_PAUSE_MAX_SEC` | How long a mailbox `pause` may last before [`MAILBOX_PAUSE_TIMEOUT`](../../protocol/drive-exits.md), and how long the driver waits for a `hold-push` to clear after a refused push before [`PUSH_HOLD_TIMEOUT`](../../protocol/drive-exits.md) | `1800` (30 minutes) |
 | `DRIVE_PR_PUSH_TIMEOUT` | One `git push`, pre-push hooks included, in seconds | `3600` |
 | `DRIVE_PR_HELPER_TIMEOUT` | One helper script the drive spawns, in seconds | `120` |
 | `GH_CALL_TIMEOUT` | One `gh` call, in seconds; one page of a head's check-runs listing, whose whole read may take four times this before the drive stops with [`CHECK_RUNS_UNREADABLE`](../../protocol/drive-exits.md); with `JIG_FORGE_BUDGET=off`, a fresh listing or a fallback whole read is paged by `gh` itself, under that same whole-read bound and with no page bound; a listing read through the cache still goes a page at a time | `30` |
@@ -695,18 +695,36 @@ On a pull request no dispatcher or hub manages, you can run the small local loop
 bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-local <PR>
 ```
 
-`--max-rounds N` caps the rounds, `--model M` names the model each round task runs on, `--pass-args "W"` gives each round's `claude` run extra arguments (default `drive.pass_args`, else none), and `--dry-run` prints the next round task and changes nothing. Each round it reads the pull request and runs the one round task it needs, conflict repair first, then CI repair, then review comments, through `/jig:resolve-conflicts`, `/jig:fix-ci` or `/jig:resolve-review-comments` in a headless `claude -p` run. The task only commits and drafts replies; the loop then pushes (only while the branch is still at the head the round started from) and posts the replies with your own `gh` and `git` credentials. It keeps the same records as the driver: the drive ledger comment, the session lease (taken as a driver session takes it), and the mailbox, so a stop from `drives.ts` (its `--stop`) or a mailbox `stop` ends it at the next round boundary, a `pause` holds it there, and a `hold-push` refuses its push. A review round that leaves threads to a person parks it. It ends with the driver's exit codes (`0` converged, `5` merged or closed, `6` round budget spent, `8` parked, `11` or `13` held by another session or tree, `18` stopped). Its `0` is a read, not the driver's certified convergence: no conflict, no failed or pending check and no unresolved thread on the head it last read. A dispatcher runs the same round tasks through `harness:skills/drive-pr/round-task.ts`, one work-order frame on stdin and its proposal on stdout.
+`--max-rounds N` caps the rounds and `--model M` names the model for each task.
+The loop uses the current Claude Code, Codex or OpenCode harness. Use `--harness`
+to select one explicitly. Outside a harness it defaults to Claude Code.
+`--pass-args` overrides Claude Code's `drive.pass_args` and Codex uses the host's
+`drive.codex_pass_args`. `--dry-run` prints the next task.
 
-`drive-local --detach` starts the local loop in its own session, where it can
-continue after the pickup exits. It waits (`DRIVE_PR_ARM_CONFIRM_SEC`) until
-the loop holds the pull request and was admitted on its ledger, then prints
-its `status`, process ID and log path as JSON. A loop that ended first is
-reported as `failed` with its last output, and its exit code is the
-launcher's. `drives --stop <PR>` ends the loop at its next round boundary. It
-waits 45 seconds for that, and exits `1` with the stop still recorded when a
-round runs longer.
+Each round reads the pull request and runs the task it needs: conflict repair,
+then CI repair, then review comments. The task commits and drafts replies. The
+loop checks ledger ownership before the task and before each push, reply and
+thread resolution. It publishes only while the branch still has the expected
+head. An unreadable ledger or a refused write ends the loop with exit 1.
 
-The local loop checks forge ledger ownership before running a round task and before each push, reply and thread resolution. An unreadable ledger or a refused ledger write stops it with exit `1`.
+`drive-local --detach` runs the loop in its own session. The launcher waits up
+to `DRIVE_PR_ARM_CONFIRM_SEC` for both the lease and ledger admission, then
+prints its status, process ID and log path as JSON. If the loop exits first,
+the launcher returns its code and reports `finished` for exit 0 or `failed` with
+its last output. `drives --stop <PR>` directs the loop to stop at the next round
+boundary. It reports when the process exits, and returns 1 if it cannot confirm
+exit within 45 seconds or the terminal ledger write is still owed.
+
+The loop records its acquisition before writing a running ledger. A re-arm
+can settle that acquisition once its process and observed round are gone.
+An un`finished` or unreadable observation, or a more recent takeover claim,
+keeps the old ledger from being overwritten.
+
+The loop also honours mailbox pause and `hold-push`. It parks when a review task
+leaves threads for a person. Its exit codes include 0 converged, 5 merged or
+closed, 6 budget spent, 8 parked, 11 or 13 a held lease, and 18 stopped.
+Convergence means the last read showed no conflicts, `failed` or pending checks,
+or unresolved threads. A dispatcher runs the same tasks through `round-task.ts`.
 
 ### Arming from a session
 
@@ -716,7 +734,8 @@ The local loop checks forge ledger ownership before running a round task and bef
 bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill --cwd "<tree>" drive-pr arm-drive <PR>
 ```
 
-Pickups add `--detach` and run the arm command in the foreground. With
+Pickups add `--detach` and run the arm command in the foreground.
+For work without a dispatcher or Hub, add `--local` to arm the local loop. With
 `--detach`, the arm starts any background drive in its own session and waits
 for its claim. It reports `unconfirmed` if the drive has yet to appear or
 `finished` if it exited successfully during confirmation. The driver writes

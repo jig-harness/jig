@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readFileSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -28,8 +29,14 @@ import {
 } from "../../../packages/harness/src/skills/drive-pr/lib/state/lease.ts";
 import { immediateStop } from "../../../packages/harness/src/skills/drive-pr/lib/state/mailbox-stop.ts";
 import { errnoCode } from "../../../plugin/shared/errors.ts";
-import { captureIdentity, isAlive } from "../../../plugin/shared/liveness.ts";
+import {
+  captureIdentity,
+  isAlive,
+  type ProcessIdentity,
+} from "../../../plugin/shared/liveness.ts";
 import { shellQuote } from "../../../plugin/shared/cli.ts";
+import { parseLedger } from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger.ts";
+import { observationPath } from "../../../packages/harness/src/skills/drive-pr/lib/driver-observation.ts";
 import { OUTPUT_MAX_BYTES } from "../../../packages/harness/src/skills/drive-pr/lib/detached-output.ts";
 import type { LocalLaunch } from "../../../packages/harness/src/skills/drive-pr/lib/local/detach.ts";
 import type { ArmReport } from "../../../packages/harness/src/skills/drive-pr/lib/arm.ts";
@@ -219,7 +226,12 @@ ${
 function localLaunch(
   name: string,
   gh: (real: string, head: string) => string,
-  options: { agent?: (dir: string) => string; stopGrace?: string } = {},
+  options: {
+    agent?: (dir: string) => string;
+    agentProgram?: "claude" | "codex" | "opencode";
+    stopGrace?: string;
+    env?: NodeJS.ProcessEnv;
+  } = {},
 ) {
   const { dir: tree, head } = makeScratchRepo(name);
   const { dir, stateDir } = writeFixture({ head }, tree);
@@ -229,7 +241,21 @@ function localLaunch(
   assert(real !== null);
   writeFakeProgram(join(bin, "gh"), `#!/usr/bin/env bun\n${gh(real, head)}`);
   if (options.agent !== undefined)
-    writeFakeProgram(join(bin, "claude"), options.agent(dir));
+    writeFakeProgram(
+      join(bin, options.agentProgram ?? "claude"),
+      options.agent(dir),
+    );
+  if (options.agentProgram !== undefined && options.agentProgram !== "claude")
+    writeFakeProgram(
+      join(bin, "claude"),
+      '#!/bin/sh\nprintf "wrong agent\\n" > ' +
+        shellQuote(join(dir, "agent-argv")) +
+        "\n" +
+        blockedPassScript(
+          join(dir, "agent-started"),
+          join(dir, "release-agent"),
+        ),
+    );
   const env = {
     ...gitCleanEnv(),
     ...DRIVE_PACING_ENV,
@@ -243,6 +269,7 @@ function localLaunch(
     DRIVE_PR_FIXTURES: dir,
     DRIVE_PR_STATE_DIR: stateDir,
     DRIVE_PR_MAILBOX_DIR: join(dir, "mailbox"),
+    ...options.env,
   };
   const start = (script: string, ...args: string[]) =>
     startWith(env, script, args);
@@ -269,10 +296,15 @@ function localLaunch(
 function localForge(
   real: string,
   head: string,
-  mode: "waiting" | "refuse-ledger" | "round" = "waiting",
+  mode:
+    | "waiting"
+    | "refuse-ledger"
+    | "round"
+    | "refuse-stop"
+    | "crash-round" = "waiting",
 ): string {
   return `
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const args = process.argv.slice(2);
 const has = (part) => args.some((a) => a.includes(part));
@@ -285,16 +317,42 @@ if (${mode === "refuse-ledger"} && args.includes("--input") && has("issues/")) {
   console.error("fixture ledger ownership refused");
   process.exit(1);
 }
+if (${mode === "refuse-stop" || mode === "crash-round"} && args.includes("--input")) {
+  const dir = process.env.DRIVE_PR_FIXTURES;
+  if (existsSync(join(dir, "refuse-stop"))) {
+    console.error("fixture terminal ledger write refused");
+    process.exit(1);
+  }
+  if (!args.includes("PATCH")) {
+    const input = await Bun.stdin.text();
+    const response = Bun.spawnSync([${JSON.stringify(real)}, ...args], {
+      stdin: new TextEncoder().encode(input), stdout: "pipe", stderr: "inherit",
+    });
+    if (response.exitCode === 0) {
+      const file = join(dir, "issue-comments.json");
+      const comments = JSON.parse(readFileSync(file, "utf8"));
+      comments.push({
+        ...JSON.parse(response.stdout.toString()),
+        body: JSON.parse(input).body,
+        user: { login: "drive-user" },
+        author_association: "OWNER",
+      });
+      writeFileSync(file, JSON.stringify(comments));
+    }
+    process.stdout.write(response.stdout);
+    process.exit(response.exitCode ?? 1);
+  }
+}
 if (args[0] === "repo") console.log("example-org/example-repo");
 else if (has("statusCheckRollup,title"))
   console.log(JSON.stringify({
     state: "OPEN", headRefOid: "${head}", baseRefOid: "${"b".repeat(40)}",
     baseRefName: "main", headRefName: "feature", mergeable: "MERGEABLE",
-    statusCheckRollup: [${
-      mode === "round"
-        ? '{ __typename: "CheckRun", name: "unit", status: "COMPLETED", conclusion: "FAILURE" }'
-        : '{ __typename: "CheckRun", name: "unit", status: "QUEUED", conclusion: "" }'
-    }],
+    statusCheckRollup: [
+      ${mode === "round" || mode === "crash-round"} && !existsSync(join(process.env.DRIVE_PR_FIXTURES, "release-pass")) ?
+        { __typename: "CheckRun", name: "unit", status: "COMPLETED", conclusion: "FAILURE" } :
+        { __typename: "CheckRun", name: "unit", status: "QUEUED", conclusion: "" }
+    ],
     title: "fixture",
   }));
 else if (has("reviewThreads(first:100)"))
@@ -527,3 +585,256 @@ ${blockedPassScript(join(dir, "pass-started"), join(dir, "release-pass"))}
   },
   120_000,
 );
+
+it.each([
+  ["print", 0, "print"],
+  ["tab", 1, "failed"],
+] as const)(
+  "a local pickup respects the configured %s preference outside Orca",
+  async (mode, code, status) => {
+    const { stateDir, start } = localLaunch(
+      "local-pickup-mode-" + mode,
+      localForge,
+      {
+        env: {
+          CLAUDECODE: "1",
+          JIG__DO_ITEM__ARM_DRIVE: mode,
+          ORCA_CLI_COMMAND: "",
+          JIG_LAUNCH: "",
+          JIG_DISPATCHED_FROM: "",
+        },
+      },
+    );
+    const launcher = start("arm-drive.ts", "999", "--local", "--detach");
+    await expectSpawnExited(launcher, code);
+    const report = (await new Response(launcher.stdout).json()) as ArmReport;
+    expect(report).toMatchObject({
+      status,
+      armDrive: { value: mode, source: "do_item.arm_drive" },
+    });
+    expect(report.argv.join(" ")).toContain("drive-local");
+    expect(leaseRefsFor(stateDir, "999")).toEqual([]);
+  },
+  60_000,
+);
+
+it.each(["codex", "opencode"] as const)(
+  "the detached local loop runs the %s round command",
+  async (program) => {
+    const { dir, stateDir, start } = localLaunch(
+      "local-pickup-harness-" + program,
+      (real, head) => localForge(real, head, "round"),
+      {
+        env: {
+          ...Object.fromEntries(
+            Object.keys(gitCleanEnv())
+              .filter((name) => name.startsWith("CODEX_"))
+              .map((name) => [name, undefined]),
+          ),
+          CLAUDECODE: undefined,
+          CODEX_HOME: program === "codex" ? "/fixture/codex" : undefined,
+          OPENCODE: program === "opencode" ? "1" : "",
+          JIG__DO_ITEM__ARM_DRIVE: "background",
+          JIG_LAUNCH: "",
+          JIG_DISPATCHED_FROM: "",
+        },
+        agentProgram: program,
+        agent: (dir) =>
+          '#!/bin/sh\nprintf "%s\\n" "$@" > ' +
+          shellQuote(join(dir, "agent-argv")) +
+          "\n" +
+          blockedPassScript(
+            join(dir, "agent-started"),
+            join(dir, "release-agent"),
+          ) +
+          "\nexit 3\n",
+      },
+    );
+    let pid: number | undefined;
+    try {
+      const launcher = start("arm-drive.ts", "999", "--local", "--detach");
+      await expectSpawnExited(launcher, 0);
+      const report = (await new Response(launcher.stdout).json()) as ArmReport;
+      pid = report.drive?.pid ?? undefined;
+      expect(report.status).toBe("armed");
+      expect(await awaitFixtureMarker(join(dir, "agent-argv"))).toBe(true);
+      const argv = readFileSync(join(dir, "agent-argv"), "utf8");
+      expect(argv.split("\n")[0]).toBe(program === "codex" ? "exec" : "run");
+      expect(argv).toContain(
+        program === "codex" ? "/jig:fix-ci 999" : "/fix-ci 999",
+      );
+      expect(argv).toContain("Commit your changes on the current branch.");
+      writeFileSync(join(dir, "release-agent"), "");
+      expect(
+        await pollUntil(() => leaseRefsFor(stateDir, "999").length === 0, 320),
+      ).toBe(true);
+    } finally {
+      writeFileSync(join(dir, "release-agent"), "");
+      if (pid !== undefined && leaseRefsFor(stateDir, "999").length > 0) {
+        signalIfAlive(pid, "SIGTERM");
+        await pollUntil(() => leaseRefsFor(stateDir, "999").length === 0, 320);
+      }
+    }
+  },
+  120_000,
+);
+
+it("uses the same launch selection for individual and batch pickups", () => {
+  const skill = (name: string) =>
+    readFileSync(
+      new URL("../../../plugin/skills/" + name, import.meta.url),
+      "utf8",
+    );
+  const shared = skill("do-item/references/review-and-arm.md");
+  for (const [file, section] of [
+    ["do-item/SKILL.md", "Capture intent chain and arm the drive"],
+    ["work-batch/SKILL.md", "Drive it once"],
+  ] as const) {
+    const text = skill(file).split(section)[1]?.split("\n## ")[0];
+    expect(text).toContain("review-and-arm.md#arm-the-drive");
+    expect(text).not.toContain("skill drive-pr arm-drive <PR> --detach");
+    expect(text).not.toContain("skill drive-pr drive-local");
+  }
+  expect(shared).toContain("arm-drive <PR> --detach --local");
+  expect(shared).toContain("--mode print");
+});
+
+it
+  .skipIf(
+    skipsOnWindows(
+      "process-lifecycle",
+      "re-arms after interruption of a local drive",
+    ),
+  )
+  .each(["crash", "refused stop"] as const)(
+  "re-arms a local loop after a %s left its ledger running",
+  async (ending) => {
+    const { dir, stateDir, start, launch } = localLaunch(
+      "local-recovery-" + ending.replace(" ", "-"),
+      (real, head) =>
+        localForge(
+          real,
+          head,
+          ending === "crash" ? "crash-round" : "refuse-stop",
+        ),
+      {
+        env: { CLAUDECODE: "1" },
+        agent: (dir) =>
+          '#!/bin/sh\nprintf "%s\\n" "$$" > ' +
+          shellQuote(join(dir, "agent-pid")) +
+          "\n" +
+          blockedPassScript(
+            join(dir, "agent-started"),
+            join(dir, "release-pass"),
+          ),
+      },
+    );
+    const refuse = join(dir, "refuse-stop");
+    const release = join(dir, "release-pass");
+    const first = launch();
+    await expectSpawnExited(first, 0);
+    const { lease } = localLease(stateDir);
+    let nextPid: number | undefined;
+    let agentPid: number | null = null;
+    try {
+      if (ending === "crash") {
+        agentPid = await awaitFixturePid(join(dir, "agent-pid"));
+        assert(agentPid !== null);
+        const agent = await captureIdentity(agentPid);
+        assert(agent.ok);
+        const begun = lastLedger(dir).driver.started;
+        assert(begun !== undefined);
+        const path = observationPath(stateDir, "999", begun);
+        expect(
+          await pollUntil(() => {
+            const observation = JSON.parse(readFileSync(path, "utf8")) as {
+              pending: boolean;
+              targets: { pid: number }[];
+            };
+            return (
+              !observation.pending &&
+              observation.targets.some((p) => p.pid === agentPid)
+            );
+          }, 320),
+        ).toBe(true);
+        const identity = await captureIdentity(lease.pid);
+        assert(identity.ok);
+        process.kill(lease.pid, "SIGKILL");
+        await expectProcessGone(identity.value);
+
+        const early = launch();
+        await expectSpawnExited(early, 1);
+        const refused = (await new Response(
+          early.stdout,
+        ).json()) as LocalLaunch;
+        expect(refused.tail.join("\n")).toContain(
+          "has not been witnessed gone",
+        );
+        expect(lastLedger(dir).driver).toMatchObject({
+          state: "running",
+          started: begun,
+        });
+        writeFileSync(release, "");
+        await expectProcessGone(agent.value);
+      } else {
+        writeFileSync(refuse, "");
+        const stop = start("drives.ts", "--stop", "999");
+        await expectSpawnExited(stop, 1);
+        expect(await new Response(stop.stdout).text()).toContain(
+          "terminal ledger write is still owed",
+        );
+        expect(leaseRefsFor(stateDir, "999")).toEqual([]);
+        unlinkSync(refuse);
+      }
+      const previous = lastLedger(dir);
+      expect(previous.driver.state).toBe("running");
+
+      const second = launch();
+      await expectSpawnExited(second, 0);
+      const report = (await new Response(second.stdout).json()) as LocalLaunch;
+      nextPid = report.pid ?? undefined;
+      expect(report.status).toBe("armed");
+      const next = lastLedger(dir);
+      expect(next.driver.started).not.toBe(previous.driver.started);
+      expect(next.driver.state).toBe("running");
+      const writes = readFileSync(join(dir, "posted.jsonl"), "utf8")
+        .split(/(?=\{"body":)/)
+        .filter((post) => post.includes("drive-pr-ledger-data"))
+        .map((post) =>
+          parseLedger((JSON.parse(post) as { body: string }).body),
+        );
+      expect(writes.at(-2)).toMatchObject({
+        kind: "ledger",
+        ledger: {
+          driver: {
+            started: previous.driver.started,
+            state: "stopped",
+            ...(ending === "refused stop" ? { exit: 18 } : {}),
+          },
+        },
+      });
+    } finally {
+      if (existsSync(refuse)) unlinkSync(refuse);
+      writeFileSync(release, "");
+      if (nextPid !== undefined) signalIfAlive(nextPid, "SIGTERM");
+      if (agentPid !== null) signalIfAlive(agentPid, "SIGTERM");
+      for (const ref of leaseRefsFor(stateDir, "999")) {
+        const held = readLease(ref);
+        if (held !== null) signalIfAlive(held.pid, "SIGTERM");
+      }
+      await pollUntil(() => leaseRefsFor(stateDir, "999").length === 0, 320);
+    }
+  },
+  120_000,
+);
+
+async function expectProcessGone(identity: ProcessIdentity): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    const state = await isAlive(identity);
+    if (state.ok && state.value.state === "dead") return;
+    if (Date.now() > deadline)
+      throw new Error("local drive process did not exit");
+    await Bun.sleep(50);
+  }
+}

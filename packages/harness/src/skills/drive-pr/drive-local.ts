@@ -8,17 +8,18 @@
  * drive ledger and the session lease (`lib/local/loop.ts`).
  *
  * Usage:
- *   drive-local.ts <PR> [--max-rounds N] [--model M] [--round-timeout-min N]
+ *   drive-local.ts <PR> [--harness NAME] [--max-rounds N] [--model M] [--round-timeout-min N]
  *                  [--wait-min N] [--pass-args "W"] [--dry-run | --detach]
  *
+ *   --harness NAME       the round agent (the current harness, else Claude Code)
  *   --max-rounds N        the round budget (default `drive.max_rounds`, else 10)
  *   --model M             the model each round's agent runs on (default: the
  *                         agent's own default)
  *   --round-timeout-min N how long one round task may run (default 60)
  *   --wait-min N          how long to wait for pending checks or a mailbox
  *                         pause (default 30)
- *   --pass-args "W"       extra arguments for each round's `claude` run, for
- *                         this run (default `drive.pass_args`, else none)
+ *   --pass-args "W"       extra Claude Code arguments for this run, overriding
+ *                         drive.pass_args. Codex uses drive.codex_pass_args.
  *   --dry-run             read the pull request once, print the next round
  *                         task, and change nothing
  *   --detach              start the local loop in its own session, wait up to
@@ -56,15 +57,24 @@ import {
   testPacing,
 } from "../../../../../plugin/shared/drive/cli.ts";
 import { decide } from "./lib/local/decide.ts";
+import { runLocalRoundAgent } from "./lib/local/ledger-recovery.ts";
 import { ghForge } from "./lib/local/gh-forge.ts";
 import { runLocalLoop } from "./lib/local/loop.ts";
 import { localRecords } from "./lib/local/records.ts";
 import {
+  codexBypassSetting,
   DEFAULT_MAX_ROUNDS,
   maxRoundsSetting,
 } from "../../../../../plugin/shared/drive/overlay.ts";
-import { chosenPassArgs, PassArgsUsageError } from "./lib/pass-args.ts";
-import { claudeCommand, commandAgent } from "./lib/round-tasks/agent.ts";
+import { harnessPassArgs, PassArgsUsageError } from "./lib/pass-args.ts";
+import { commandAgent } from "./lib/round-tasks/agent.ts";
+import { sessionVendor } from "./lib/arm.ts";
+import {
+  defaultHarness,
+  harnessFor,
+  isHarnessName,
+  type HarnessName,
+} from "../../../../../plugin/shared/agent-harness/index.ts";
 import { resolveActor, worktreeRoot } from "./lib/state/actor.ts";
 import { driverMailboxDir } from "./lib/state/mailbox-stop.ts";
 import { resolveStateDir } from "./lib/state/store.ts";
@@ -75,11 +85,12 @@ import { formatJson } from "../../../../../plugin/shared/json-out.ts";
 import { driveScript, scriptArgv } from "./lib/scripts.ts";
 
 const USAGE = [
-  'usage: drive-local.ts <PR> [--max-rounds N] [--model M] [--round-timeout-min N] [--wait-min N] [--pass-args "W"] [--dry-run | --detach]',
+  'usage: drive-local.ts <PR> [--harness NAME] [--max-rounds N] [--model M] [--round-timeout-min N] [--wait-min N] [--pass-args "W"] [--dry-run | --detach]',
 ];
 
 interface Args {
   pr: number;
+  harness: HarnessName;
   maxRounds: number | undefined;
   model: string;
   roundTimeoutMin: number;
@@ -101,6 +112,7 @@ const INTEGER_FLAGS = new Map<
 function parseArgs(argv: string[]): Args {
   const args: Args = {
     pr: 0,
+    harness: sessionVendor(process.env) ?? defaultHarness().name,
     maxRounds: undefined,
     model: "default",
     roundTimeoutMin: 60,
@@ -118,6 +130,7 @@ function parseArgs(argv: string[]): Args {
       args[integer[0]] = positiveIntArg(a, argv[++i], integer[1], USAGE);
     else if (a === "--pass-args") args.passArgs = flagValue(a, argv[++i], true);
     else if (a === "--model") args.model = flagValue(a, argv[++i], false);
+    else if (a === "--harness") args.harness = harnessName(argv[++i]);
     else if (/^\d+$/.test(a) && args.pr === 0)
       args.pr = positiveIntArg("<PR>", a, 99_999_999, USAGE);
     else fail(2, `unknown argument: ${a}`, ...USAGE);
@@ -137,10 +150,21 @@ function flagValue(
   return v;
 }
 
-/** The `claude` command each round runs, with the chosen pass args. */
-function agentCommand(flag: string | undefined): string[] {
+function harnessName(value: string | undefined): HarnessName {
+  if (!isHarnessName(value))
+    fail(2, "--harness requires a registered harness", ...USAGE);
+  return value;
+}
+
+function roundAgentOptions(args: Args) {
   try {
-    return claudeCommand(chosenPassArgs(flag).words);
+    return {
+      vendor: args.harness,
+      passArgs: harnessPassArgs(args.passArgs, args.harness).words,
+      bypass:
+        harnessFor(args.harness).capabilities.bypassOptIn &&
+        codexBypassSetting(),
+    };
   } catch (error) {
     if (error instanceof PassArgsUsageError) fail(2, error.message, ...USAGE);
     throw error;
@@ -164,7 +188,7 @@ async function detachLocal(pr: number, argv: string[]): Promise<number> {
 export async function executeDriveLocal(): Promise<number> {
   const argv = process.argv.slice(2);
   const args = parseArgs(argv);
-  const command = agentCommand(args.passArgs);
+  const agent = roundAgentOptions(args);
   if (args.detachAt.length > 0) {
     if (args.dryRun)
       fail(2, "--detach and --dry-run cannot be combined", ...USAGE);
@@ -184,16 +208,16 @@ export async function executeDriveLocal(): Promise<number> {
     console.log(JSON.stringify(decide(read.view)));
     return 0;
   }
-  return driveInSession(args, forge, command);
+  return driveInSession(args, forge, agent);
 }
 
 async function driveInSession(
   args: Args,
   forge: Awaited<ReturnType<typeof ghForge>>,
-  command: string[],
+  agent: ReturnType<typeof roundAgentOptions>,
 ): Promise<number> {
   const cancellation = new AbortController();
-  const result = driveLoop(args, forge, command, cancellation.signal);
+  const result = driveLoop(args, forge, agent, cancellation.signal);
   using _signals = registerSignalHandler(async (signal) => {
     cancellation.abort(signal);
     await result;
@@ -204,7 +228,7 @@ async function driveInSession(
 async function driveLoop(
   args: Args,
   forge: Awaited<ReturnType<typeof ghForge>>,
-  command: string[],
+  agent: ReturnType<typeof roundAgentOptions>,
   signal: AbortSignal,
 ): Promise<number> {
   // This process is the drive's session, admitted as a driver's is: its pid
@@ -238,7 +262,11 @@ async function driveLoop(
       forge,
       records,
       task: {
-        agent: commandAgent(currentMs, command, signal),
+        agent: commandAgent(currentMs, {
+          ...agent,
+          signal,
+          runner: runLocalRoundAgent,
+        }),
         nowMs: currentMs,
       },
       signal,

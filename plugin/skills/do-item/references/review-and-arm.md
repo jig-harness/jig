@@ -304,6 +304,17 @@ that must happen outside this PR for the change to fully land, for example:
 - communications: an announcement, a customer email, a status-page update;
 - a follow-up issue to file for a deliberate scope cut.
 
+**Never put a closing keyword before another issue's reference in prose.** GitHub
+closes every issue named after a closing keyword (`close`/`closes`/`closed`,
+`fix`/`fixes`/`fixed`, `resolve`/`resolves`/`resolved`) anywhere in a pull
+request's description when it merges — including a step in `## Out-of-tree
+follow-ups`. Only an issue the pull request delivers (or a member of its work
+batch) may follow one. To mention another issue, write plain wording that puts
+the reference before the verb — `#123 can then be closed`, not `close #123
+afterwards`, which still matches GitHub's closing keyword — or use `Refs #123`.
+`mark-ready.ts` checks the forge's own closing references before marking Ready
+and refuses, naming each extra issue, until the closing reference is removed.
+
 **Scope carve-out from a planned GitHub epic (exact):** Do this before the
 pull-request opening step, so the PR opens with the placement in its body; for
 a carve-out found after the PR is open, file it the same way and edit the
@@ -397,39 +408,27 @@ The review loop does not start itself. An unarmed PR waits on human memory,
 and most of the loop's calendar time is lost in exactly that seam. Arming is
 part of opening the PR.
 
-If the issue carries an uncleared `hitl` checkpoint, use the print-only
-path in step 1 and stop after printing.
-
-Each pickup runs exactly one of the two launchers below. Choose before
-running either.
-
-With clearance or without a checkpoint, a level-1 pickup (a person runs
-`do-item` on work no dispatcher or hub manages) hands its PR to drive-pr's
-local loop. Run this launcher in the foreground, and never `arm-drive` as
-well:
+Choose the drive before arming. For a level-1 pickup (a person runs it on
+work with no dispatcher or Hub), use `--local`. This is the same arm script
+used for managed work and honours `do_item.arm_drive`. Add `--mode print`
+if an uncleared `hitl` checkpoint remains, then stop after reporting the printed
+command.
 
 ```bash
-bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-local <PR> --detach
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr arm-drive <PR> --detach --local
 ```
 
-It waits until the loop holds the pull request and was admitted on its ledger,
-or ended first, and prints JSON. Report its `status`, `pid`, its `log` once
-verified, and the stop command (`drives --stop <PR>`, which ends the loop at
-its next round boundary):
+The arm selects this session's harness and passes it to the level-1 loop.
+With `tab`, the arm requires an Orca tab. A background launch starts the
+loop in its own session. The arm reports `status` and the available
+observability handles. For an unconfirmed or failed launch, include `reason`
+and `tail`. For a detached launch, verify the console path in `launchOutput`.
+Stop a local loop at its next round boundary with `drives --stop <PR>`.
 
-- `armed` or `already-live` → a local loop holds the pull request.
-- `finished` → the loop already ended with exit `0`. Report the outcome.
-- `unconfirmed` → the loop started and was not admitted within the wait.
-  Report `reason` and `tail`, and leave it running.
-- `failed` → no loop is running. Report `reason` and the diagnostic in `tail`.
-  The launcher exits with the loop's own exit code: `11` or `13` means another
-  session or working tree holds the pull request. Do not retry those.
-
-The loop runs the same round tasks a
-dispatcher would and keeps the same mailbox, ledger and lease
-([drive-pr's SKILL.md § The level-1 loop](../../drive-pr/SKILL.md#the-level-1-loop)).
-After reporting, post the tracker comment with this outcome and skip the
-numbered steps. For every other pickup:
+The loop runs the same round tasks a dispatcher would and keeps the mailbox,
+ledger and lease ([drive-pr's level-1 loop](../../drive-pr/SKILL.md#the-level-1-loop)).
+Post the outcome on the issue and continue with the post-merge procedure
+when the pull request merges. For managed work, use the numbered steps below.
 
 1. **exact** — **Decide how the drive starts** with drive-pr's arm script, run
    in this tree, on **one line** with the real PR number substituted (a `\`

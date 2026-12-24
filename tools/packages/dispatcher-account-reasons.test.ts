@@ -176,3 +176,65 @@ test("a Hub that knows no reasons still gets the slots and the accounts", async 
   expect(tried[1]).toContain("Gateway");
   expect(client.acceptsExecutionPlace()).toBe(true);
 });
+
+test("a Hub that knows no window duration keeps the rest of the account report", async () => {
+  using scratch = enrollmentScratch();
+  const tried: string[] = [];
+  await using hub = await openHub(scratch, "old-duration", {
+    status: (handle) => (input) => {
+      tried.push(JSON.stringify(input.message));
+      if (tried.at(-1)?.includes("durationMs"))
+        throw new RequestRefusal("invalid-request");
+      return handle(input);
+    },
+  });
+  const host = openHost(scratch, hub);
+  await host.join();
+  const client = hostHub(host.state, scratch.clock);
+  await client.status({
+    hostSampleSeq: 1,
+    sampledAtMs: scratch.clock.now(),
+    availableSlots: 1,
+    activeAttempts: 0,
+    degraded: false,
+    usableSlots: 1,
+    stageSlots: { pickup: 1, repair: 0, review: 0, followup: 0 },
+    runnerSettingsRevision: 2,
+    runnerProviderRoutes: [
+      {
+        repo: "sample/widgets",
+        pickup: ["google"],
+        repair: [],
+        review: [],
+        followup: [],
+      },
+    ],
+    accountBudgets: [
+      {
+        name: "Studio",
+        provider: "google",
+        shared: false,
+        readAtMs: scratch.clock.now(),
+        limitUntilMs: null,
+        windows: [
+          {
+            name: "short",
+            group: "gemini",
+            durationMs: 18_000_000,
+            usedPercent: 50,
+            reservePercent: 10,
+            resetsAtMs: scratch.clock.now() + 3_600_000,
+          },
+        ],
+      },
+    ],
+  });
+  expect(tried).toHaveLength(2);
+  expect(tried[1]).toContain('"group":"gemini"');
+  expect(tried[1]).toContain('"runnerProviderRoutes"');
+  expect(tried[1]).toContain('"runnerSettingsRevision":2');
+  expect(tried[1]).toContain('"stageSlots"');
+  expect(tried[1]).toContain('"reservePercent":10');
+  expect(tried[1]).not.toContain("durationMs");
+  expect(client.acceptsExecutionPlace()).toBe(true);
+});

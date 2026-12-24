@@ -127,8 +127,8 @@ export interface DetectOpts {
   now: Temporal.Instant;
   /**
    * Every session file that ALREADY EXISTED when the pass was spawned —
-   * `snapshotQuotaSessions`, called immediately before the spawn. Evidence
-   * read from one of these is by construction NOT this pass's, because both
+   * `snapshotQuotaSessions`, called before the final dispatch checkpoint.
+   * Evidence read from one of these is by construction NOT this pass's, because both
    * vendors create a session's file when the session starts and append to it
    * for its lifetime.
    *
@@ -152,6 +152,8 @@ export interface DetectOpts {
    * falls back to `cwd` + `since` exactly as before.
    */
   preexistingSessions?: ReadonlySet<string>;
+  /** File identity and size before spawn, for Claude's resumed transcripts. */
+  preexistingTranscripts?: ReadonlyMap<string, TranscriptSnapshot>;
   /**
    * Whether the walk that produced `preexistingSessions` was cut short by
    * either circuit breaker (`MAX_CANDIDATE_FILES_SCANNED` or
@@ -170,7 +172,7 @@ export interface DetectOpts {
    * count-based cap enumerates the SAME set on every call given a stable
    * directory order, but the wall-clock cap does not — it stops wherever real
    * elapsed time happened to land, which can differ between the snapshot call
-   * (immediately before spawn) and a later `detect()` call over the identical
+   * (before the spawn) and a later `detect()` call over the identical
    * tree, EVEN BELOW the entry-count cap. Below both caps the two calls agree
    * exactly, which is why this is reported only when a cap actually fired.
    *
@@ -235,6 +237,8 @@ export interface SpawnCorrelation {
    * value character that merely happens to match one.
    */
   sessionId: string | null;
+  /** An explicit Claude resume can reuse a transcript that the walk never saw. */
+  resumed?: true;
 }
 
 /**
@@ -256,16 +260,19 @@ export interface PreparedSpawn {
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 /**
- * Match whole-second transcript timestamps and filesystem mtimes without
- * rejecting a record written in the pass's first millisecond-precise second.
+ * Keep the exact spawn time for pre-existing evidence and a whole-second
+ * floor for coarse timestamps and filesystem mtimes.
  * The upper bound permits only the shared, bounded amount of clock skew.
  */
 export function detectionTimeBounds(opts: Pick<DetectOpts, "since" | "now">): {
+  sinceMs: number;
   sinceFloorMs: number;
   untilMs: number;
 } {
+  const sinceMs = opts.since.epochMilliseconds;
   return {
-    sinceFloorMs: Math.floor(opts.since.epochMilliseconds / 1000) * 1000,
+    sinceMs,
+    sinceFloorMs: Math.floor(sinceMs / 1000) * 1000,
     untilMs: opts.now.epochMilliseconds + MAX_CLOCK_SKEW_MS,
   };
 }
@@ -517,6 +524,14 @@ export function forEachDirEntry(
 export interface CandidateScan {
   files: string[];
   truncated: boolean;
+  transcripts?: ReadonlyMap<string, TranscriptSnapshot>;
+}
+
+/** Identity and append position sampled before the pass. */
+export interface TranscriptSnapshot {
+  dev: number;
+  ino: number;
+  size: number;
 }
 
 /**
@@ -569,15 +584,13 @@ export function readFullySync(
   return filled;
 }
 
-/** A bounded tail read: its text, and whether the read reached the file's first byte. */
+/** A bounded tail read and whether it reached the start of this pass's evidence. */
 export interface BoundedTailRead {
   text: string;
   /**
-   * Whether `text` starts at the file's beginning. A tail that begins
-   * mid-file has dropped the prefix the cap left out, so nothing the
-   * beginning held is visible in `text` — a caller reading "was there no
-   * earlier work" from the tail cannot answer it from a `fromStart: false`
-   * read.
+   * Whether the read reached the file's beginning or the captured append
+   * position. If the read hit the cap first, it may have omitted this pass's
+   * earlier work.
    */
   fromStart: boolean;
 }
@@ -593,27 +606,31 @@ export function readBoundedTail(
 export function readBoundedTailInfo(
   path: string,
   maxBytes: number = MAX_TRANSCRIPT_READ_BYTES,
+  snapshot?: TranscriptSnapshot,
 ): BoundedTailRead {
   const fd = openSync(path, "r");
   try {
-    const size = fstatSync(fd).size;
-    const start = Math.max(0, size - maxBytes);
-    if (start === 0) {
-      const buf = Buffer.alloc(size);
-      const filled = readFullySync(fd, buf, 0);
-      return {
-        text: buf.subarray(0, filled).toString("utf8"),
-        fromStart: true,
-      };
-    }
-    const length = size - start;
-    const buf = Buffer.alloc(length);
-    const filled = readFullySync(fd, buf, start);
-    const text = buf.subarray(0, filled).toString("utf8");
-    const firstNewline = text.indexOf("\n");
+    const { dev, ino, size } = fstatSync(fd);
+    const fromSnapshot =
+      snapshot !== undefined &&
+      snapshot.dev === dev &&
+      snapshot.ino === ino &&
+      snapshot.size <= size;
+    const evidenceStart = fromSnapshot ? snapshot.size : 0;
+    const start = Math.max(evidenceStart, size - maxBytes);
+    const fromStart = start === evidenceStart;
+    // At the append position, read the preceding byte to tell a whole
+    // first record from the continuation of an older, partial line.
+    const readStart = fromStart && start > 0 ? start - 1 : start;
+    const buf = Buffer.alloc(size - readStart);
+    const filled = readFullySync(fd, buf, readStart);
+    const slice = buf.subarray(0, filled);
+    const firstNewline = start === 0 ? -1 : slice.indexOf(10);
+    const offset = firstNewline + 1;
     return {
-      text: firstNewline === -1 ? "" : text.slice(firstNewline + 1),
-      fromStart: false,
+      text:
+        start > 0 && firstNewline === -1 ? "" : slice.toString("utf8", offset),
+      fromStart,
     };
   } finally {
     closeSync(fd);

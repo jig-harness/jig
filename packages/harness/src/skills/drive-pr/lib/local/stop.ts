@@ -11,6 +11,7 @@ import {
 import { currentMs } from "../../../../../../../plugin/shared/time.ts";
 import { isAlive } from "../../../../../../../plugin/shared/liveness.ts";
 import type { Lease } from "../state/lease.ts";
+import { localLedgerPending } from "./ledger-recovery.ts";
 import { localLoop } from "../state/local-loops.ts";
 import { appendDirective } from "../state/mailbox.ts";
 
@@ -46,6 +47,12 @@ export async function stopLocalLoop(
   for (;;) {
     if (await exited(lease)) {
       console.log(`stopped: local loop pid ${lease.pid} exited.`);
+      if (localLedgerPending(stateDir, pr, generation)) {
+        console.log(
+          "The local loop exited and its terminal ledger write is still owed.",
+        );
+        return 1;
+      }
       return 0;
     }
     if (currentMs() >= deadline) break;

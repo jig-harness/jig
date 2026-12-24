@@ -27,9 +27,14 @@ export function publishLocalLoop(
 ): void {
   const drive = driveDb(stateDir);
   drive.db.run(
-    `INSERT OR REPLACE INTO local_loops
+    `INSERT INTO local_loops
        (clone, pr, lease_generation, driver_generation, mailbox, admitted)
-     VALUES (?, ?, ?, ?, ?, 0)`,
+     VALUES (?, ?, ?, ?, ?, 0)
+     ON CONFLICT (clone, pr) DO UPDATE SET
+       lease_generation = excluded.lease_generation,
+       driver_generation = excluded.driver_generation,
+       mailbox = excluded.mailbox,
+       admitted = 0`,
     [
       drive.clone,
       canonicalPr(pr),
@@ -89,4 +94,17 @@ export function liveLocalLoop(
 ): LiveLocalLoop | null {
   const loop = localLoop(stateDir, pr);
   return loop !== null && leaseAlive(loop.lease) ? loop : null;
+}
+
+/** Retire a finished loop once no ledger recovery is still owed. */
+export function retireLocalLoop(
+  stateDir: string,
+  pr: string,
+  generation: number,
+): void {
+  const { db, clone } = driveDb(stateDir);
+  db.run(
+    "DELETE FROM local_loops WHERE clone = ? AND pr = ? AND driver_generation = ? AND recovery IS NULL",
+    [clone, canonicalPr(pr), generation],
+  );
 }
