@@ -125,7 +125,7 @@ const place = (p: Part) => {
     left: var(--x);
     top: var(--y);
   }
-  @media (width > 1080px) {
+  @media (width > 1080px) and (scripting: enabled) {
     .parts {
       grid-template-rows: auto auto 1fr;
     }

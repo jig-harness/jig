@@ -136,7 +136,7 @@ const { id, label, steps, beside = false } = Astro.props;
     color: var(--muted);
     text-wrap: pretty;
   }
-  @media (width > 1080px) {
+  @media (width > 1080px) and (scripting: enabled) {
     .beside .tell {
       grid-template-columns: minmax(0, 1fr);
       align-content: start;

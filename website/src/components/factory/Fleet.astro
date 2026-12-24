@@ -261,7 +261,7 @@ const spans = (says: readonly string[]) =>
     }
   }
   /* Beside its text the drawing is narrower, so names take a second line. */
-  @media (width > 1080px) {
+  @media (width > 1080px) and (scripting: enabled) {
     .fleet i,
     .card {
       height: 74px;

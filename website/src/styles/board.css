@@ -90,11 +90,12 @@
 
 /* On a window wide enough, the chosen part is explained beside the drawing,
    so a press and its answer are in view together (scripts/check-figures.ts
-   measures it). The last child is the explanation. */
+   measures it). The last child is the explanation. Without JavaScript every
+   text shows, so they stand under the drawing. */
 .board .stack {
   container-type: inline-size;
 }
-@media (width > 1080px) {
+@media (width > 1080px) and (scripting: enabled) {
   .board.beside {
     display: grid;
     grid-template-columns: minmax(0, 1fr) clamp(336px, 31%, 384px);
