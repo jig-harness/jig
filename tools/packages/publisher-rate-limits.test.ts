@@ -175,6 +175,18 @@ test.each<readonly [string, number]>([
   },
 );
 
+/** The pauses the publisher makes, in the scratch host's clock, which starts
+ * here and moves only while it waits. */
+function pauses(host: ReturnType<typeof publisherScratch>) {
+  const waits: number[] = [];
+  let sinceMs = 1_800_000_000_000;
+  host.onWait((_count, nowMs) => {
+    waits.push(nowMs - sinceMs);
+    sinceMs = nowMs;
+  });
+  return waits;
+}
+
 test("a pull request that GitHub's limit refused for two minutes is asked again only after them", async () => {
   await using host = publisherScratch();
   host.forge.throttled.push({
@@ -183,13 +195,7 @@ test("a pull request that GitHub's limit refused for two minutes is asked again 
     status: 429,
     headers: { "retry-after": "120" },
   });
-  const waits: number[] = [];
-  // The scratch host's clock starts here and moves only while it waits.
-  let sinceMs = 1_800_000_000_000;
-  host.onWait((_count, nowMs) => {
-    waits.push(nowMs - sinceMs);
-    sinceMs = nowMs;
-  });
+  const waits = pauses(host);
   expect(
     await host
       .start({ settings: { approval: false } })
@@ -200,6 +206,28 @@ test("a pull request that GitHub's limit refused for two minutes is asked again 
   );
   expect(tries).toHaveLength(2);
   // The pause between the refused try and the next is the asked wait.
+  expect(waits).toEqual([expect.any(Number)]);
+  expect(waits[0]).toBeGreaterThanOrEqual(120_000);
+});
+
+test("a review reply GitHub's GraphQL limit refused for two minutes is given only after them", async () => {
+  await using host = publisherScratch();
+  const pull = openPull(host, protecting("README.md"));
+  host.forge.throttled.push({
+    method: "POST",
+    path: /^\/graphql$/,
+    query: "mutation JigReply",
+    status: 200,
+    graphqlType: "RATE_LIMITED",
+    headers: { "retry-after": "120" },
+  });
+  const waits = pauses(host);
+  expect(
+    await host
+      .start({ settings: { dashboardApproval: true, resolveThreads: [REPO] } })
+      .publish(roundRequest(host, { ...pull, reply: true })),
+  ).toEqual(published);
+  expect(host.forge.threadReplies).toHaveLength(1);
   expect(waits).toEqual([expect.any(Number)]);
   expect(waits[0]).toBeGreaterThanOrEqual(120_000);
 });

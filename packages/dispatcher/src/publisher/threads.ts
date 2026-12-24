@@ -4,6 +4,7 @@
 import {
   GitHubRateLimited,
   gitHubRateLimit,
+  gitHubWaitMs,
   person,
   Unanswered,
 } from "./problem.ts";
@@ -53,6 +54,7 @@ export function githubThreads(api: string, repo: string, token: () => string) {
       new Unanswered("GitHub did not answer about the review");
     const bearer = `Bearer ${token()}`;
     let answer: Json;
+    let headers = new Headers();
     try {
       const response = await fetch(url, {
         method: "POST",
@@ -65,6 +67,7 @@ export function githubThreads(api: string, repo: string, token: () => string) {
         redirect: "manual",
         signal: AbortSignal.timeout(DEADLINE_MS),
       });
+      headers = response.headers;
       const text = await response.text();
       const limited = gitHubRateLimit(
         response.status,
@@ -84,7 +87,7 @@ export function githubThreads(api: string, repo: string, token: () => string) {
     if (!errors.length) return { data: object(answer.data) };
     // GitHub refuses a query for its rate limit with an error of this type.
     if (errors.some(({ type }) => type === "RATE_LIMITED"))
-      throw new GitHubRateLimited(undefined);
+      throw new GitHubRateLimited(undefined, gitHubWaitMs(headers, currentMs));
     const refused = errors.find(({ type }) => REFUSALS.includes(String(type)));
     if (!refused) throw unanswered();
     return { refused: String(refused.type) };
