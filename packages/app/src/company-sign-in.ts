@@ -15,14 +15,21 @@ interface Offer {
 }
 
 const NONE: Offer = { signIn: false, session: false };
+const ANSWER_MS = 8_000;
+const AGAIN_MS = 5_000;
 
-async function offered(): Promise<Offer> {
+/** What the front offers, or undefined when it cannot say now. */
+async function offered(): Promise<Offer | undefined> {
   const response = await fetch("/company/sign-in", {
     credentials: "same-origin",
     cache: "no-store",
     redirect: "error",
+    signal: AbortSignal.timeout(ANSWER_MS),
   });
-  const body = Object(response.ok ? await response.json() : undefined);
+  // A front from before this sign-in does not know the address.
+  if (response.status === 404) return NONE;
+  if (!response.ok) return undefined;
+  const body = Object(await response.json());
   return { signIn: body.signIn === true, session: body.session === true };
 }
 
@@ -41,11 +48,21 @@ export class CompanySignIn {
   readonly #said = h("p", "");
   readonly #leave: () => Promise<boolean>;
   readonly #reload: () => void;
+  readonly #againMs: number;
   #offer = NONE;
   #lost = false;
-  #wanted = false;
+  /** Why the page wants an offer. Another reason asks anew, since another tab
+   * may have signed in meanwhile. */
+  #wanted: "nobody" | "account" | undefined;
+  #question = 0;
+  #timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(leave = endSession, reload = () => location.reload()) {
+  constructor(
+    leave = endSession,
+    reload = () => location.reload(),
+    againMs = AGAIN_MS,
+  ) {
+    this.#againMs = againMs;
     this.#leave = leave;
     this.#reload = reload;
     const other = h("button", "button", "Use the access gateway instead");
@@ -68,14 +85,32 @@ export class CompanySignIn {
     const gateway =
       authority !== undefined &&
       identity(authority.principalId).via === GATEWAY;
-    const wanted = this.#lost || (account && gateway);
-    if (wanted && !this.#wanted) void this.#ask();
+    const atAccount = account && gateway ? "account" : undefined;
+    const wanted = this.#lost ? "nobody" : atAccount;
+    if (wanted !== this.#wanted) {
+      this.#stop();
+      if (wanted) void this.#ask();
+    }
     this.#wanted = wanted;
     this.#show();
   }
 
+  dispose(): void {
+    this.#stop();
+  }
+
+  /** The answer under way no longer counts, and nothing asks again. */
+  #stop(): void {
+    this.#question += 1;
+    clearTimeout(this.#timer);
+  }
+
   async #ask(): Promise<void> {
-    this.#offer = await offered().catch(() => NONE);
+    const question = this.#question;
+    const offer = await offered().catch(() => undefined);
+    if (question !== this.#question) return;
+    if (offer) this.#offer = offer;
+    else this.#timer = setTimeout(() => void this.#ask(), this.#againMs);
     this.#show();
   }
 

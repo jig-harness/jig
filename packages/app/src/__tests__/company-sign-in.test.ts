@@ -105,6 +105,89 @@ test("a page that shows nobody offers it until somebody is there", async () => {
   expect(view.root.hidden).toBe(true);
 });
 
+test("losing the gateway's viewer asks again, for a session of another tab", async () => {
+  answer(offer(true));
+  const view = new CompanySignIn();
+  view.update(stateOf(front), true);
+  await until(() => !view.root.hidden);
+  answer(offer(true, true));
+  view.update(stateOf(lost), true);
+  await until(() => ended(view)?.hidden === false);
+  view.update(stateOf(lost), true);
+  expect(asked).toHaveLength(1);
+});
+
+test("an answer that was overtaken changes nothing", async () => {
+  const slow = Promise.withResolvers<Response>();
+  answer(offer(true, true));
+  spyOn(globalThis, "fetch").mockImplementationOnce(
+    (() => slow.promise) as unknown as typeof fetch,
+  );
+  const view = new CompanySignIn();
+  view.update(stateOf(front), true);
+  view.update(stateOf(lost), true);
+  await until(() => ended(view)?.hidden === false);
+  slow.resolve(Response.json({ signIn: false, session: false }));
+  await Bun.sleep(5);
+  expect(view.root.hidden).toBe(false);
+});
+
+test("a question that failed is asked again, with a pause", async () => {
+  const busy = { "/company/sign-in": new Response("", { status: 503 }) };
+  for (const failed of [{}, busy]) {
+    answer(failed);
+    const view = new CompanySignIn(undefined, undefined, 20);
+    view.update(stateOf(lost), false);
+    view.update(stateOf(lost), false);
+    await Bun.sleep(0);
+    expect(asked).toHaveLength(1);
+    answer(offer(true, true));
+    // No paint of the page is needed.
+    await until(() => !view.root.hidden);
+    expect(ended(view)?.hidden).toBe(false);
+  }
+});
+
+test("a page that is gone, or found somebody, asks no more", async () => {
+  for (const leave of [
+    (view: CompanySignIn) => view.dispose(),
+    (view: CompanySignIn) => view.update(stateOf(front), false),
+  ]) {
+    answer({});
+    const view = new CompanySignIn(undefined, undefined, 10);
+    view.update(stateOf(lost), false);
+    // Once while the question is under way, once while it waits to ask again.
+    leave(view);
+    await Bun.sleep(30);
+    expect(asked).toHaveLength(1);
+    view.update(stateOf(lost), true);
+    await Bun.sleep(0);
+    leave(view);
+    const { length } = asked;
+    await Bun.sleep(30);
+    expect(asked).toHaveLength(length);
+  }
+});
+
+test("a question that gets no answer ends", async () => {
+  const deadline = new AbortController();
+  const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(
+    deadline.signal,
+  );
+  spyOn(globalThis, "fetch").mockImplementation(
+    ((_: string, { signal }: RequestInit) =>
+      new Promise((_, reject) =>
+        signal?.addEventListener("abort", () => reject(signal.reason)),
+      )) as unknown as typeof fetch,
+  );
+  const view = new CompanySignIn(undefined, undefined, 20);
+  view.update(stateOf(lost), false);
+  expect(timeout).toHaveBeenCalledWith(8_000);
+  deadline.abort();
+  answer(offer(true));
+  await until(() => !view.root.hidden);
+});
+
 test("a session ends with its own token, and one the Hub forgot is over", async () => {
   const out = { path: "/auth/logout", method: "POST" };
   answer({

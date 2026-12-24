@@ -783,6 +783,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     unsubscribeAnswers();
     vault.close();
     badge.dispose();
+    company.dispose();
     word.dispose();
     visits.dispose();
     content?.dispose();
