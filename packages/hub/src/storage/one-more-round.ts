@@ -1,10 +1,13 @@
 // Scope: the one more repair round that a person asked for after the rounds of
 // a pull request stopped. The request is a stored retry that names the commit
 // and the newest attempt the person was shown, so another commit, the round
-// itself or a later stop ends it. Where the rounds stopped because a wait
-// expired, it starts that wait again.
+// itself or a later stop ends it. The round waits for a read that began after
+// the request. Where the rounds stopped because a wait expired, the request
+// starts that wait again.
 import { sql } from "drizzle-orm/sql";
-import type { Queries } from "./connection.ts";
+import { first, type Queries } from "./connection.ts";
+import { blockingControls } from "./controls-in-force.ts";
+import type { SourceItemRef } from "./source-model.ts";
 import { inboxSubjectId } from "./work-id.ts";
 
 const PREFIX = "one-more-round";
@@ -19,34 +22,51 @@ export const oneMoreRoundId = (
 export const asksOneMoreRound = (named: unknown): named is string =>
   typeof named === "string" && named.startsWith(`${PREFIX}:`);
 
-/** When a person last asked for exactly this round, unless somebody stopped the
- * work since. The release of such a stop alone starts nothing. */
+const named = sql`json_extract(r.arguments,'$.args.expectedInboxId')`;
+/** A request for one more round that no stop has ended. */
+const standing = sql`r.p='work' AND r.action='retry' AND r.disposition IS NULL
+  AND r.target LIKE 'pull:%' AND ${named} LIKE ${`${PREFIX}:%`}`;
+
+/** When a person last asked for exactly this round. Another head that the Hub
+ * saw since then ends the request for good, and so does the end of the pull
+ * request, also when the same commit or the pull request comes back. */
 export function askedOneMoreRoundAt(
   db: Queries,
+  { partition, item }: SourceItemRef,
   workId: string,
+  headSha: string,
   roundId: string,
 ): number | undefined {
-  const requests = db.all<{
-    action: string;
-    named: string | null;
-    placed: number | null;
-  }>(
-    sql`SELECT action,json_extract(arguments,'$.args.expectedInboxId') AS named,
-        CAST(json_extract(arguments,'$.recordedAtMs') AS REAL) AS placed
-      FROM control_request WHERE p='work' AND target=${workId}
-        AND action IN ('retry','stop')`,
+  const askedAtMs = first<{ placed: number | null }>(
+    db,
+    sql`SELECT CAST(max(json_extract(r.arguments,'$.recordedAtMs')) AS REAL) AS placed
+      FROM control_request AS r
+      WHERE ${standing} AND r.target=${workId} AND ${named}=${roundId}`,
+  )?.placed;
+  if (askedAtMs === null || askedAtMs === undefined) return undefined;
+  const ended = first(
+    db,
+    sql`SELECT 1 FROM head_change AS c
+      WHERE c.p=${partition} AND c.binding=${item} AND c.observed_ms>=${askedAtMs}
+        AND (c.head<>${headSha} OR c.state IN ('closed','merged')) LIMIT 1`,
   );
-  const latest = (matches: (request: (typeof requests)[number]) => boolean) =>
-    Math.max(
-      -1,
-      ...requests.filter(matches).map(({ placed }) => Number(placed ?? 0)),
-    );
-  const askedAtMs = latest(
-    ({ action, named }) => action === "retry" && named === roundId,
+  return ended ? undefined : askedAtMs;
+}
+
+/** End each request that a stop now in force reaches, whoever placed it and
+ * whatever it is aimed at. The release of that stop brings none back. */
+export function endStoppedRounds(tx: Queries): void {
+  const asked = tx.all<{ id: string; work: string; aim: string }>(
+    sql`SELECT r.request_id AS id,r.target AS work,o.target AS aim
+      FROM control_request AS r JOIN work_order AS o ON o.p=r.p AND o.work_id=r.target
+      WHERE ${standing} AND NOT EXISTS (SELECT 1 FROM attempt AS a
+        WHERE a.p='work' AND a.work_id=r.target
+          AND a.attempt_no>json_extract(r.arguments,'$.attempt'))`,
   );
-  return askedAtMs > latest(({ action }) => action === "stop")
-    ? askedAtMs
-    : undefined;
+  for (const { id, work, aim } of asked)
+    if (blockingControls(tx, work, aim).includes("stop"))
+      tx.run(sql`UPDATE control_request SET disposition='superseded',revision=revision+1
+        WHERE p='work' AND request_id=${id}`);
 }
 
 /** When the waits that a person started again end, so Work and Inbox wake for
@@ -57,7 +77,5 @@ export function askedRoundDeadlinesAfter(fromMs: number, waitMs: number) {
     SELECT json_extract(o.target,'$[0]') AS partition,json_extract(o.target,'$[1]') AS item,
       ${askedAt}+${waitMs} AS at
     FROM control_request AS r JOIN work_order AS o ON o.p=r.p AND o.work_id=r.target
-    WHERE r.p='work' AND r.action='retry' AND r.target LIKE 'pull:%'
-      AND json_extract(r.arguments,'$.args.expectedInboxId') LIKE ${`${PREFIX}:%`}
-      AND ${askedAt}>${fromMs - waitMs}`;
+    WHERE ${standing} AND ${askedAt}>${fromMs - waitMs}`;
 }

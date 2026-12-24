@@ -21,6 +21,7 @@ import {
 import {
   askedOneMoreRoundAt,
   askedRoundDeadlinesAfter,
+  endStoppedRounds,
   oneMoreRoundId,
 } from "../../packages/hub/src/storage/one-more-round.ts";
 import { newestAttempt } from "../../packages/hub/src/storage/work-attempt.ts";
@@ -671,40 +672,81 @@ test.skipIf(!address)(
 test.skipIf(!address)(
   "PostgreSQL reads a request for one more round as SQLite does",
   async () => {
-    const work = 'pull:["forge:github.com/1","7"]';
-    const round = oneMoreRoundId(work, "a".repeat(40), 5);
+    const ref = { partition: "repo:github.com:1001", item: "pull:7" };
+    const work = "pull:github.com:1001:7";
+    const head = "a".repeat(40);
+    const round = oneMoreRoundId(work, head, 5);
     const askedAtMs = 1_800_000_000_000;
     const HOUR = 3_600_000;
-    const seed = (tx: Queries) => {
+    const control = (
+      tx: Queries,
+      id: string,
+      action: string,
+      target: string,
+      body: object,
+    ) =>
+      tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments,disposition)
+        VALUES ('work',${id},${target},${action},'person',1,${JSON.stringify(body)},NULL)`);
+    const change = (tx: Queries, atMs: number, seen: string, state = "open") =>
+      tx.run(sql`INSERT INTO head_change(p,binding,observed_ms,revision,event_id,head,state)
+        VALUES (${ref.partition},${ref.item},${atMs},1,'read',${seen},${state})`);
+    const asked = (tx: Queries) =>
+      askedOneMoreRoundAt(tx, ref, work, head, round);
+    /** Every step of a request's life, as this engine reads it. */
+    const life = (tx: Queries) => {
+      const target = JSON.stringify([ref.partition, ref.item]);
       tx.run(sql`INSERT INTO work_order (p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
-        VALUES ('work',${work},'["forge:github.com/1","pull:7"]',1,1,1,'{}')`);
-      for (const [id, action, named, atMs] of [
-        ["r1", "stop", null, askedAtMs - 1],
-        ["r2", "retry", round, askedAtMs],
-        ["r3", "retry", "retry:other", askedAtMs + 1],
+        VALUES ('work',${work},${target},1,1,1,'{}')`);
+      change(tx, askedAtMs - 1, "b".repeat(40));
+      const seen: unknown[] = [asked(tx)];
+      for (const [id, named, atMs] of [
+        ["r1", round, askedAtMs],
+        ["r2", "retry:other", askedAtMs + 1],
       ] as const)
-        tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments,disposition)
-          VALUES ('work',${id},${work},${action},'person',1,${JSON.stringify({ args: named ? { expectedInboxId: named } : {}, recordedAtMs: atMs })},NULL)`);
+        control(tx, id, "retry", work, {
+          args: { expectedInboxId: named },
+          attempt: 5,
+          recordedAtMs: atMs,
+        });
+      seen.push(
+        asked(tx),
+        tx.all(askedRoundDeadlinesAfter(askedAtMs, HOUR)),
+        tx.all(askedRoundDeadlinesAfter(askedAtMs + HOUR, HOUR)),
+      );
+      for (const [atMs, head, state] of [
+        [askedAtMs, "c".repeat(40), "open"],
+        [askedAtMs + 1, "a".repeat(40), "closed"],
+      ] as const) {
+        change(tx, atMs, head, state);
+        seen.push(asked(tx));
+        tx.run(sql`DELETE FROM head_change WHERE observed_ms>=${askedAtMs}`);
+      }
+      endStoppedRounds(tx);
+      seen.push(asked(tx));
+      control(tx, "r3", "stop", target, {});
+      endStoppedRounds(tx);
+      seen.push(asked(tx));
+      return seen;
     };
-    const read = (tx: Queries) => ({
-      asked: askedOneMoreRoundAt(tx, work, round),
-      due: tx.all(askedRoundDeadlinesAfter(askedAtMs, HOUR)),
-      over: tx.all(askedRoundDeadlinesAfter(askedAtMs + HOUR, HOUR)),
-    });
     using f = fixture();
     const { sqlite } = connect(f.config);
     const lite = drizzle(sqlite);
-    seed(lite);
-    const want = read(lite);
+    const want = life(lite);
     sqlite.close();
-    expect(want.asked).toBe(askedAtMs);
-    expect(want.due).toHaveLength(1);
-    expect(want.over).toEqual([]);
+    expect(want).toEqual([
+      undefined,
+      askedAtMs,
+      [expect.objectContaining({ partition: ref.partition, item: ref.item })],
+      [],
+      undefined,
+      undefined,
+      askedAtMs,
+      undefined,
+    ]);
     await using store = await postgres();
     using pg = await openPostgresStorage(store.config);
     pg.db.run(sql`BEGIN`);
-    seed(pg.db);
-    expect(read(pg.db)).toEqual(want);
+    expect(life(pg.db)).toEqual(want);
     pg.db.run(sql`ROLLBACK`);
   },
   60_000,

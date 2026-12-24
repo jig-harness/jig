@@ -21,7 +21,7 @@ import type { RecoveryMutation } from "./recovered.ts";
 import { canonicalJson, decidedNow, parseStoredJson } from "./records.ts";
 import { checkReplay, saveReplay } from "./replay.ts";
 import { reasonEvidence } from "./request-reason.ts";
-import { asksOneMoreRound } from "./one-more-round.ts";
+import { asksOneMoreRound, endStoppedRounds } from "./one-more-round.ts";
 import { grantRetrySlot } from "./retry.ts";
 import {
   admitOneMoreRound,
@@ -311,6 +311,7 @@ function recordRequest(
   tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments,disposition)
     VALUES ('work',${requestId},${workId},${action},${request.principalId},${request.requestRevision},${body},NULL)`);
   if (action === "hold" || action === "stop") endHeldWishes(tx, workId, action);
+  if (action === "stop") endStoppedRounds(tx);
   tx.run(
     sql`UPDATE offer SET status='invalidated' WHERE p='work' AND status='pending'
       AND (work_id=${workId} OR json_extract(payload,'$.followup.issue')=${workId})`,

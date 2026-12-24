@@ -268,7 +268,7 @@ function roundEntry(
       occurrenceId: work.repair?.oneMoreRound ?? inboxId,
       category: "budget-exhausted",
       summary: clipSummary(`${summary}: ${itemName(work)}`),
-      ...(expired ? {} : attemptDeclineOf(work, hostVisible)),
+      ...attemptDeclineOf(work, hostVisible),
       createdAtMs: expired?.deadlineAtMs ?? Math.max(0, work.changedAtMs),
     },
   };

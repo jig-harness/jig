@@ -61,7 +61,7 @@ test.each([
   ["The reviewer did not report in time — needs a person", "the reviewer of"],
   [
     "Jig did not get enough evidence in time — needs a person",
-    "No repair failed",
+    "not because a repair failed",
   ],
   ["Something newer", "Jig recorded no reason"],
 ])("%s has a sentence of its own", (lead, said) => {
@@ -79,7 +79,7 @@ test("a pull request that Jig could not read says since when, and that no repair
   expect(titleOf(unread)).toBe("Read “Export report” again?");
   expect(labelOf(unread)).toBe("Not read from GitHub");
   expect(whyOf(unread)).toMatch(
-    /could not read this pull request from GitHub since 2026-12-24 19:20 UTC, .*No repair failed\.$/,
+    /could not read this pull request from GitHub since 2026-12-24 19:20 UTC, .*not because a repair failed\.$/,
   );
   const { view } = await inbox(OPERATE, unread, row);
   expect(buttons(view.detail)).toEqual(["One more round", "Stop here"]);

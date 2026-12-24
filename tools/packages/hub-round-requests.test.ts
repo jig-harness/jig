@@ -9,6 +9,7 @@ import type {
   ViewerSnapshotReply,
 } from "../../packages/protocol/src/contract/entry.ts";
 import { sourceItemOf } from "../../packages/hub/src/storage/index.ts";
+import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import {
   askChanges,
@@ -300,6 +301,7 @@ test("one more round leads to one round, also when two people press", async () =
   );
 
   expect((await snapshot(hub)).card).toBeUndefined();
+  await on.read();
   expect(on.due()).toEqual([PULL]);
   expect(await on.offer()).toMatchObject({ ok: true, changed: true });
   expect(await on.offer()).toMatchObject({
@@ -338,6 +340,7 @@ test("one more round is refused for another head, and an earlier ask ends with i
   );
   await on.read("open", HEAD_A);
   expect((await oneMore(on, shown, "now", alice)).status).toBe(200);
+  await on.read();
   expect(on.due()).toEqual([PULL]);
 });
 
@@ -346,6 +349,7 @@ test("one more round starts nothing while a round runs", async () => {
   const shown = await snapshot(on.hub);
   const alice = await browser(on.hub);
   expect((await oneMore(on, shown, "first", alice)).status).toBe(200);
+  await on.read();
   expect(await on.offer()).toMatchObject({ ok: true });
   await on.claim();
   const running = await snapshot(on.hub);
@@ -380,6 +384,7 @@ test("one more round starts nothing while nobody knows how a push ended", async 
   // Asked for before, it waits as well.
   settle("confirmed-absent");
   expect((await oneMore(on, shown, "known", alice)).status).toBe(200);
+  await on.read();
   settle("possibly-sent");
   expect(on.due()).toEqual([]);
   expect(await on.offer()).toMatchObject({ ok: false });
@@ -426,6 +431,7 @@ test("a stop ends a round that a person asked for before it", async () => {
   const again = await snapshot(hub);
   scratch.advance(1);
   expect((await oneMore(on, again, "ask-again", alice)).status).toBe(200);
+  await on.read();
   expect(on.due()).toEqual([PULL]);
 });
 
@@ -469,13 +475,17 @@ test.each(["merged", "closed"] as const)(
   },
 );
 
-test("the card carries what the last round said", async () => {
-  await using on = await handedOff("outside-scope: The fix is elsewhere.");
-  await on.hub.admin.allowViewer({
+/** Only a person who may see the machine reads what it wrote. */
+const seesMachines = ({ hub }: Pick<On, "hub">) =>
+  hub.admin.allowViewer({
     ...terms,
     capabilities: [...terms.capabilities, "fleet.read"],
     fleetScope: "all",
   });
+
+test("the card carries what the last round said", async () => {
+  await using on = await handedOff("outside-scope: The fix is elsewhere.");
+  await seesMachines(on);
   expect((await snapshot(on.hub)).card).toMatchObject({
     attemptDecline: "outside-scope: The fix is elsewhere.",
   });
@@ -494,21 +504,28 @@ test("a pull request that never had a round can be stopped and released", async 
   expect(await on.offer()).toMatchObject({ ok: true, changed: true });
 });
 
-/** A pull request the Hub could not read for an hour, one failure at a time. */
-async function unread(rounds = 0) {
-  const on = rounds ? await handedOff() : await redPull();
-  const { hub, scratch } = on;
+/** Keep that the Hub tried to read the pull request now, and could not. */
+async function failedRead({ hub, scratch }: Pick<On, "hub" | "scratch">) {
   const ref = sourceItemOf(PULL);
   assert(ref);
-  const fail = async (atMs = scratch.clock.now()) => {
-    const captured = hub.hub.captureSourceTarget({
-      partition: ref.partition,
-      target: ref.item,
-    });
-    expect(
-      await hub.hub.recordReadinessAttempt({ ...captured, atMs, sent: false }),
-    ).toMatchObject({ ok: true });
-  };
+  const captured = hub.hub.captureSourceTarget({
+    partition: ref.partition,
+    target: ref.item,
+  });
+  expect(
+    await hub.hub.recordReadinessAttempt({
+      ...captured,
+      atMs: scratch.clock.now(),
+      sent: false,
+    }),
+  ).toMatchObject({ ok: true });
+}
+
+/** A pull request the Hub could not read for an hour, one failure at a time. */
+async function unread(rounds = 0, said?: string) {
+  const on = rounds ? await handedOff(said) : await redPull();
+  const { scratch } = on;
+  const fail = () => failedRead(on);
   scratch.advance(MINUTE);
   const since = scratch.clock.now();
   await fail();
@@ -636,4 +653,103 @@ test("storage itself refuses one more round to a service", async () => {
   expect(on.due()).toEqual([]);
   expect(await decide("human")).toEqual({ ok: true, value: undefined });
   expect(on.due()).toEqual([PULL]);
+});
+
+test("one more round waits for a read that began after the press", async () => {
+  await using on = await handedOff();
+  const { hub, scratch } = on;
+  const alice = await browser(hub);
+  const shown = await snapshot(hub);
+  scratch.advance(1000);
+  expect((await oneMore(on, shown, "ask", alice)).status).toBe(200);
+  // The facts of before the press are still fresh, and start nothing.
+  expect(on.due()).toEqual([]);
+  expect(await on.offer()).toMatchObject({ ok: false });
+  expect((await snapshot(hub)).card).toBeUndefined();
+
+  // Without an answer for an hour the card is back, and can be pressed again.
+  await failedRead(on);
+  scratch.advance(HOUR);
+  const back = await snapshot(hub);
+  expect(back.card?.occurrenceId).toBe(shown.card?.occurrenceId);
+  expect((await oneMore(on, back, "once-more", alice)).status).toBe(200);
+  expect(on.due()).toEqual([]);
+  await on.read();
+  expect(on.due()).toEqual([PULL]);
+});
+
+test("another head ends a request for good, also when the earlier one returns", async () => {
+  await using on = await handedOff();
+  const shown = await snapshot(on.hub);
+  const alice = await browser(on.hub);
+  expect((await oneMore(on, shown, "ask", alice)).status).toBe(200);
+  await on.read("open", HEAD_B);
+  await on.read("open", HEAD_A);
+  expect(on.due()).toEqual([]);
+  const back = await snapshot(on.hub);
+  expect(back.card?.occurrenceId).toBe(shown.card?.occurrenceId);
+  expect((await oneMore(on, back, "again", alice)).status).toBe(200);
+  await on.read();
+  expect(on.due()).toEqual([PULL]);
+});
+
+test.each(["work", "target"] as const)(
+  "an administrator's stop of the %s ends a request, and its release revives none",
+  async (aim) => {
+    await using on = await handedOff();
+    const { hub } = on;
+    const shown = await snapshot(hub);
+    const alice = await browser(hub);
+    expect((await oneMore(on, shown, "ask", alice)).status).toBe(200);
+    const ref = sourceItemOf(PULL);
+    assert(ref);
+    expect(
+      await hub.hub.recordWorkControl({
+        requestId: "admin-stop",
+        revision: 1,
+        target:
+          aim === "work" ? PULL : canonicalJson([ref.partition, ref.item]),
+        action: "stop",
+        actor: "administrator",
+      }),
+    ).toMatchObject({ ok: true, changed: true });
+    storeWork(hub, (db) => {
+      db.run(
+        "UPDATE control_request SET disposition='superseded' WHERE request_id='admin-stop'",
+      );
+    });
+    await on.read();
+    expect(on.due()).toEqual([]);
+    expect((await snapshot(hub)).card?.occurrenceId).toBe(
+      shown.card?.occurrenceId,
+    );
+  },
+);
+
+test("a request in the millisecond of a release still leads to a round", async () => {
+  await using on = await handedOff();
+  const { hub } = on;
+  const alice = await browser(hub);
+  const shown = await snapshot(hub);
+  expect((await stopHere(on, "stop", alice)).status).toBe(200);
+  const stopped = await snapshot(hub);
+  expect((await release(on, stopped, alice)).status).toBe(200);
+  const back = await snapshot(hub);
+  expect(back.card?.occurrenceId).toBe(shown.card?.occurrenceId);
+  expect((await oneMore(on, back, "ask", alice)).status).toBe(200);
+  await on.read();
+  expect(on.due()).toEqual([PULL]);
+});
+
+test("the card of an unread pull request keeps what the last round said", async () => {
+  const on = await unread(
+    2,
+    "outside-scope: The export test needs a licence key.",
+  );
+  await using _hub = on;
+  await seesMachines(on);
+  expect((await snapshot(on.hub)).card).toMatchObject({
+    summary: expect.stringContaining("could not read"),
+    attemptDecline: "outside-scope: The export test needs a licence key.",
+  });
 });

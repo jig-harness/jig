@@ -2170,14 +2170,15 @@ pull request held or closed. A person whose grant allows `work.operate` on the
 repository has two answers there, and a service has none:
 
 - **One more round** makes exactly one more round due at the head the card
-  shows. The Hub refuses it once the head, the newest attempt or the state has
-  changed, while an attempt runs, and while nobody knows how an effect ended. A
-  new head, the start of that round or a later stop ends the request. Until then
-  an offer that no machine claims in time is made again. After a wait expired,
-  the Hub reads the pull request again at once and waits another hour for the
-  answer. A round follows only if the head still needs one, and the card comes
-  back when the hour passes without an answer. The card has no such button
-  while no round could start, for instance while the reviewer is silent.
+  shows. The Hub first reads the pull request again, and offers the round only
+  after a read that began after the press shows that the head still needs one.
+  When an hour passes without such a read, the card comes back. The Hub refuses
+  the press once the head, the newest attempt or the state has changed, while an
+  attempt runs, and while nobody knows how an effect ended. The start of that
+  round, another head, the end of the pull request or a stop ends the request
+  for good, also when the earlier head comes back. Until then an offer that no
+  machine claims in time is made again. The card has no such button while no
+  round could start, for instance while checks of the head still run.
 - **Stop here** stops the pull request. The Hub starts no more work on it and
   does not merge it. Work shows the stop, and a person releases it there. The
   release alone starts no round beyond the limits, also when somebody had asked

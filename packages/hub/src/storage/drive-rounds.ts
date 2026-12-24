@@ -387,59 +387,57 @@ function decideRound(
   return next;
 }
 
+type Standing = ReturnType<typeof roundWaitHandoff> & {
+  readonly oneMoreRound?: string;
+  readonly waitSinceMs?: number;
+};
+
 /** The decision, and what a request for one more round names where a person can
- * still ask for one: the rounds stopped, and one more could start now. */
+ * ask for one: the rounds stopped, and one more could start. Such a request
+ * waits for a read of the pull request that began after it, for as long as any
+ * read may take. Without one the card comes back. */
 function decideWithRequest(
   db: Queries,
   ref: SourceItemRef,
   workId: string,
+  item: SourceItemView,
   facts: RoundFacts,
   rounds: readonly EarlierRound[],
   counted: readonly EarlierRound[],
-  roundId: string,
-): { readonly decision: RoundDecision; readonly oneMoreRound?: string } {
-  const decision = decideRound(db, ref, facts, rounds, counted);
-  if (decision.kind !== "person") return { decision };
-  const more = decideRound(
-    db,
-    ref,
-    { ...facts, oneMore: true },
-    rounds,
-    counted,
-  );
-  if (more.kind !== "round") return { decision };
-  return askedOneMoreRoundAt(db, workId, roundId) === undefined
-    ? { decision, oneMoreRound: roundId }
-    : { decision: more };
-}
-
-/** A wait that expired goes on for as long again once a person asked for one
- * more round: the Hub reads the pull request first. */
-function afterRequest(
-  db: Queries,
-  workId: string,
-  decided: RoundDecision,
-  waiting: ReturnType<typeof roundWaitHandoff>,
-  roundId: string,
   nowMs: number,
-): ReturnType<typeof roundWaitHandoff> & {
-  readonly oneMoreRound?: string;
-  readonly waitSinceMs?: number;
-} {
-  const { decision, since } = waiting;
-  if (decision.kind !== "person" || decision.reason !== "wait-expired")
-    return waiting;
-  const askedAtMs = askedOneMoreRoundAt(db, workId, roundId);
-  const deadlineAtMs = Math.max(
-    decision.deadlineAtMs,
-    askedAtMs === undefined ? 0 : askedAtMs + REPAIR_READ_BOUND_MS,
-  );
-  if (nowMs < deadlineAtMs) return { ...waiting, decision: decided };
-  return {
-    decision: { ...decision, deadlineAtMs },
-    oneMoreRound: roundId,
-    ...(since === undefined ? {} : { since, waitSinceMs: since }),
-  };
+): Standing {
+  const { headSha } = facts.pull;
+  const decided = decideRound(db, ref, facts, rounds, counted);
+  const standing = roundWaitHandoff(db, ref, headSha, decided, nowMs);
+  const { decision, since } = standing;
+  if (decision.kind !== "person") return standing;
+  const oneMoreRound = oneMoreRoundId(workId, headSha, newestAttemptOf(rounds));
+  const askedAtMs = askedOneMoreRoundAt(db, ref, workId, headSha, oneMoreRound);
+  const readByMs =
+    askedAtMs === undefined ? 0 : askedAtMs + REPAIR_READ_BOUND_MS;
+  if (decision.reason === "wait-expired")
+    return nowMs < readByMs
+      ? { ...standing, decision: decided }
+      : {
+          decision: {
+            ...decision,
+            deadlineAtMs: Math.max(decision.deadlineAtMs, readByMs),
+          },
+          oneMoreRound,
+          ...(since === undefined ? {} : { since, waitSinceMs: since }),
+        };
+  const beyond = { ...facts, oneMore: true };
+  const more = decideRound(db, ref, beyond, rounds, counted);
+  if (more.kind !== "round") return standing;
+  if (askedAtMs !== undefined) {
+    if (lastReadAtMs(db, item) >= askedAtMs) return { decision: more };
+    if (nowMs < readByMs)
+      return {
+        decision: { kind: "wait", reason: "evidence" },
+        since: askedAtMs,
+      };
+  }
+  return { ...standing, oneMoreRound };
 }
 
 const newestAttemptOf = (rounds: readonly EarlierRound[]): number =>
@@ -570,26 +568,17 @@ export function roundState(
     counted,
     nowMs,
   );
-  const newestAttempt = newestAttemptOf(rounds);
-  const roundId = oneMoreRoundId(workId, managed.pull.headSha, newestAttempt);
-  const { decision: decided, ...limited } = decideWithRequest(
+  const waiting = decideWithRequest(
     db,
     ref,
     workId,
+    managed.item,
     facts,
     rounds,
     counted,
-    roundId,
-  );
-  const waiting = afterRequest(
-    db,
-    workId,
-    decided,
-    roundWaitHandoff(db, ref, managed.pull.headSha, decided, nowMs),
-    roundId,
     nowMs,
   );
-  const { decision, since, ...expired } = waiting;
+  const { decision, since, ...asks } = waiting;
   const task = counted.at(-1)?.round.task;
   const newest = task && { task, number: roundsLike(task, bound) };
   const place =
@@ -613,9 +602,8 @@ export function roundState(
   return {
     ref,
     rounds: rounds.length,
-    newestAttempt,
-    ...limited,
-    ...expired,
+    newestAttempt: newestAttemptOf(rounds),
+    ...asks,
     ...reviewPermissionFields(read, facts.readiness, nowMs),
     decision,
     waitToRecord,

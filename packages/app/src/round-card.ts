@@ -33,7 +33,7 @@ const STOPPED: readonly (readonly [string, string])[] = [
   ],
   [
     "Jig did not get enough evidence in time",
-    "Jig could not read this pull request from GitHub in time, so it cannot tell whether a repair is needed. No repair failed.",
+    "Jig could not read this pull request from GitHub in time, so it cannot tell whether a repair is needed. The rounds stopped for that reason, not because a repair failed.",
   ],
 ];
 const NO_REASON = "The repair rounds stopped, and Jig recorded no reason.";
@@ -52,7 +52,7 @@ export const isUnread = (item: ViewerInboxItem): boolean =>
 export function roundsStopped(item: ViewerInboxItem): string {
   const since = unreadSince(item);
   if (since)
-    return `Jig could not read this pull request from GitHub since ${since}, so it cannot tell whether a repair is needed. No repair failed.`;
+    return `Jig could not read this pull request from GitHub since ${since}, so it cannot tell whether a repair is needed. The rounds stopped for that reason, not because a repair failed.`;
   return (
     STOPPED.find(([start]) => item.summary.startsWith(start))?.[1] ?? NO_REASON
   );
