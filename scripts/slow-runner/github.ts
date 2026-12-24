@@ -60,8 +60,16 @@ function parseRun(value: unknown): GatesRun | undefined {
 
 /** Seconds between two of GitHub's timestamps, when both can be read. */
 function secondsBetween(start: unknown, end: unknown): number | undefined {
-  const ms = Date.parse(String(end)) - Date.parse(String(start));
-  return Number.isFinite(ms) && ms > 0 ? ms / 1000 : undefined;
+  if (typeof start !== "string" || typeof end !== "string") return undefined;
+  try {
+    const seconds = Temporal.Instant.from(end)
+      .since(Temporal.Instant.from(start))
+      .total("seconds");
+    return seconds > 0 ? seconds : undefined;
+  } catch (error) {
+    swallow(error, "slow-runner: a job's times are no timestamps");
+    return undefined;
+  }
 }
 
 function toJob(job: Record<string, unknown>): RunJob {
