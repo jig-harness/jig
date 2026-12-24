@@ -834,11 +834,12 @@ read arrives, also late, and when upkeep or an erasure removes one. No decision
 writes it, and the recovery log leaves it out: replaying the reads makes it
 again, also from entries older than schema 13. The recording of a decision
 counts these rows separately and still refuses a write that it did not record.
-A stored read is immutable, so the triggers need no rule for a rewritten one.
+What a stored read says is immutable, so the triggers need no rule for a
+rewritten one.
 
 A release with schema 12 therefore repeats every log entry of this one, and
-`provision --schema 12` gives it the database: it drops the table with what
-keeps it, and leaves every other row as it was.
+`provision <configuration> --schema 12` gives it the database: it drops the
+table with what keeps it, and leaves every other row as it was.
 
 ### A recovery log in a file
 
