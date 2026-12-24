@@ -19,18 +19,17 @@ const PLACES: readonly { name: string; short: string; icon: IconName }[] = [
     shorter ones of BRIEF. */
 const STEPS: readonly { at: number; leaves: readonly (readonly [number, string, string?])[] }[] = [
   { at: 0, leaves: [[0, "The issue"], [1, "Offer for one", "machine"]] },
-  { at: 1, leaves: [[1, "Lease,", "five minutes"], [0, "In progress,", "assigned"]] },
+  { at: 1, leaves: [[1, "Lease,", "five minutes"], [0, "In progress,", "if set up"]] },
   { at: 2, leaves: [[2, "Proposed patch"], [1, "Its fingerprint"]] },
   { at: 3, leaves: [[3, "Branch and draft", "pull request"], [1, "Permission for", "each write"]] },
   { at: 3, leaves: [[3, "Fix commit,", "replies"], [1, "The repair round"]] },
   { at: 3, leaves: [[3, "Merge commit"], [1, "Merge seen"]] },
-  { at: 0, leaves: [[0, "Comment and link,", "issue done"], [1, "Follow-up result"]] },
+  { at: 0, leaves: [[0, "Comment,", "issue closed"], [1, "Follow-up result"]] },
 ];
 
 const BRIEF: Readonly<Record<string, string>> = {
   "Branch and draft pull request": "Branch and draft",
   "Permission for each write": "Permission to write",
-  "Comment and link, issue done": "Comment, issue done",
 };
 
 const label =
@@ -105,7 +104,7 @@ const legs = (at: typeof wide, drop: number) =>
                   place && (
                     <>
                       <g class="place"><Icon name={place.icon} x={109} y={slim.y(row) - 24 + i * 28} size={18} /></g>
-                      <text x="133" y={slim.y(row) - 10 + i * 28} font-size={13}>{brief(text)}</text>
+                      <text x="133" y={slim.y(row) - 10 + i * 28} font-size={13.25}>{brief(text)}</text>
                     </>
                   )
                 );

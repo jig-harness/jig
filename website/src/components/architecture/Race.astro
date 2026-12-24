@@ -26,7 +26,7 @@ const LAYOUTS = [
     },
   },
   {
-    ...{ name: "slim", width: 288, a: 24, hub: 144, b: 264, size: 13, r: 12, bar: 10, step: 66, top: 92 },
+    ...{ name: "slim", width: 288, a: 24, hub: 144, b: 264, size: 13.25, r: 12, bar: 10, step: 66, top: 92 },
     ...{ chip: 116, silentW: 78, refusedX: 15, refusedW: 92, countsX: 34, countsW: 90 },
     says: {
       first: "old offer",
@@ -92,7 +92,7 @@ const LAYOUTS = [
           <Wire {...toB(5)} label={l.says.again} at={midB(5)} size={s} from={4} ghost />
 
           <Wire {...fromA(6)} dashed label={l.says.late} at={midA(6)} size={s} from={5} ghost />
-          <Chip x={l.hub + l.refusedX} y={y(6) - 23} w={l.refusedW} h={46} tone="stop" text={l.says.refused} size={l.size - 1} from={5} ghost />
+          <Chip x={l.hub + l.refusedX} y={y(6) - 23} w={l.refusedW} h={46} tone="stop" text={l.says.refused} size={Math.max(13.25, l.size - 1)} from={5} ghost />
           <Wire {...fromB(7)} label="result" at={midB(7)} size={s} from={6} ghost />
           <Chip x={l.countsX} y={y(7) - 18} w={l.countsW} h={36} tone="ok" text={l.says.counts} size={s} from={6} ghost />
 

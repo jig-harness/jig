@@ -27,7 +27,7 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
       <span class="eyebrow">How it works · Architecture</span>
       <h1 class="display">What runs where, and who decides.</h1>
       <p class="lede">
-        Jig runs in two steps. In your session, an agent works on your machine with your sign-ins. With a hub, a
+        Jig comes in two steps, and you can stay with the first. In your session, an agent works on your machine with your sign-ins. With a hub, a
         server hands out the work, and three parts share the power: one permits, one builds, one publishes.
       </p>
       <HubStatus />
@@ -55,7 +55,7 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
           <tbody>
             <tr><th scope="row">What runs</th><td data-in="In your session">Your agent, when you start it.</td><td data-in="With a hub">The hub on a server, and a worker and a publisher on each machine.</td></tr>
             <tr><th scope="row">Where records live</th><td data-in="In your session">On your machine, in the checkout, and on the issue and pull request.</td><td data-in="With a hub">In the hub's own database and log. Issues and pull requests stay where they are.</td></tr>
-            <tr><th scope="row">Who holds the credentials</th><td data-in="In your session">You do. The agent acts as you.</td><td data-in="With a hub">The hub holds tokens to read. The publisher holds the token to write. The worker has no GitHub sign-in.</td></tr>
+            <tr><th scope="row">Who holds the credentials</th><td data-in="In your session">You do. The agent acts as you.</td><td data-in="With a hub">The publisher holds the tokens that write code, pull requests and comments. The hub and the machine have their own to read, and the hub's can also add the label that starts work in Linear. The worker has no GitHub sign-in.</td></tr>
             <tr><th scope="row">Who merges</th><td data-in="In your session">A person, by default.</td><td data-in="With a hub">A person, by default.</td></tr>
           </tbody>
         </table>
@@ -123,13 +123,13 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
 
     <section id="contact">
       <h2 class="display">When contact is lost</h2>
-      <p class="say">Without the hub's permission, a machine starts nothing new. Waiting is the safe answer, so work can pause during an outage.</p>
+      <p class="say">Without the hub's permission, a machine starts no new work from the hub. Waiting is the safe answer, so work can pause during an outage.</p>
       <dl class="lost">
         {LOST_CONTACT.map(({ when, outcome }) => <div><dt>{when}</dt><dd>{outcome}</dd></div>)}
       </dl>
       <p class="limit">
         <strong>The limit.</strong> This is no promise to survive every outage. When the log is one file on one disk,
-        losing that disk loses the hub's records. In your session, Jig needs no hub and keeps working.
+        losing that disk loses the hub's records. Jig in your session needs no hub. It publishes only to repositories that no hub manages.
       </p>
       <Proof evidence={EVIDENCE.outages} />
     </section>
@@ -345,6 +345,7 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
   .more li {
     display: grid;
     gap: 2px;
+    align-content: start;
     padding: 14px 0;
     border-bottom: 1px solid var(--line);
   }

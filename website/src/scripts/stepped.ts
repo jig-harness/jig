@@ -48,9 +48,7 @@ function start(root: HTMLElement) {
   for (const [i, button] of direct.entries())
     button.addEventListener("click", () => walk(i + 1));
   root.addEventListener("keydown", (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
-      return;
-    const to = stepAfter(event.key, step, last);
+    const to = stepAfter(event, step, last);
     if (to === undefined) return;
     event.preventDefault();
     walk(to);

@@ -12,13 +12,17 @@ export function shownAt(
   return { shown, now: from === step };
 }
 
+type Key = Pick<KeyboardEvent, "key"> &
+  Partial<Pick<KeyboardEvent, "altKey" | "ctrlKey" | "metaKey" | "shiftKey">>;
+
 /** The step a key leads to, held within the walk; undefined for a key that is
-    not the figure's. */
+    not the figure's, or that a modifier gives to the browser. */
 export function stepAfter(
-  key: string,
+  { key, altKey, ctrlKey, metaKey, shiftKey }: Key,
   step: number,
   last: number,
 ): number | undefined {
+  if (altKey || ctrlKey || metaKey || shiftKey) return undefined;
   switch (key) {
     case "ArrowRight":
       return Math.min(last, step + 1);

@@ -1,21 +1,36 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 import { EVIDENCE } from "./architecture.ts";
 
 const repoRoot = join(import.meta.dir, "../../..");
 const flat = (text: string) => text.replace(/\s+/g, " ");
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Whether `source` declares the evidence: a test by its whole title, or by
-    all that follows its last placeholder; a theorem by its whole name; any
-    other file by the sentence. */
+/** The titles of the tests that `source` calls `test` for: a plain title
+    whole, and a composed one by what follows its last placeholder. Parsed, so
+    a comment or a string that quotes a test is none. */
+function titlesIn(source: string): string[] {
+  const titles: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && node.expression.getText(file) === "test") {
+      const [title] = node.arguments;
+      if (title && ts.isStringLiteralLike(title)) titles.push(title.text);
+      else if (title && ts.isTemplateExpression(title))
+        titles.push(title.templateSpans.at(-1)?.literal.text.trimStart() ?? "");
+    }
+    ts.forEachChild(node, visit);
+  };
+  const file = ts.createSourceFile("a.ts", source, ts.ScriptTarget.Latest);
+  visit(file);
+  return titles;
+}
+
+/** Whether `source` declares the evidence: a test by its title, a theorem by
+    its whole name, any other file by the sentence. */
 function declares(file: string, source: string, holds: string): boolean {
-  if (file.endsWith(".test.ts"))
-    return new RegExp(
-      `^\\s*test\\(\\s*(["'\`])([^"'\`]*\\$\\{\\w+\\} )?${literal(holds)}\\1`,
-      "m",
-    ).test(source.replace(/^\s*\/\*[\s\S]*?\*\//gm, ""));
+  if (file.endsWith(".test.ts")) return titlesIn(source).includes(holds);
   if (file.endsWith(".lean"))
     return new RegExp(`^${literal(holds)}(?![\\w.'])`, "m").test(source);
   return flat(source).includes(flat(holds));
@@ -34,6 +49,8 @@ describe("the architecture page's evidence", () => {
     expect(said(`test("${title}, sometimes", () => {`)).toBe(false);
     expect(said(`// test("${title}")`)).toBe(false);
     expect(said(`/*\ntest("${title}")\n*/`)).toBe(false);
+    expect(said(`const x = 1; /*\ntest("${title}")\n*/`)).toBe(false);
+    expect(said(`const glob = "a/*"; test("${title}", run);`)).toBe(true);
     expect(declares("M.lean", "theorem holder' : a", "theorem holder")).toBe(
       false,
     );

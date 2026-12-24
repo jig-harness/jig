@@ -4,6 +4,7 @@
 // lib/architecture.ts.
 import Icon from "./Icon.astro";
 import Node from "./Node.astro";
+import Places from "./Places.astro";
 import Wire from "./Wire.astro";
 
 const session =
@@ -32,8 +33,7 @@ const hub =
         </g>
         <Wire d="M145 450V480" tip={[145, 489, 90]} />
         <Wire d="M415 450V480" tip={[415, 489, 90]} label="publishes as you" at={[404, 475]} anchor="end" size={15} />
-        <Node x={20} y={490} w={250} h={62} icon="tracker" name="Issue tracker" lines={["Issue and comments"]} size={14} />
-        <Node x={290} y={490} w={250} h={62} icon="pull" name="Pull request" lines={["Commits, review, merge"]} size={14} />
+        <Places />
       </svg>
       <svg class="slim" viewBox="0 0 288 486" role="img" aria-label={session}>
         <text x="54" y="116" font-size="13.5">answers it</text>
@@ -52,8 +52,7 @@ const hub =
         </g>
         <Wire d="M40 392V430" tip={[40, 439, 90]} label="publishes as you" at={[144, 420]} size={13.5} />
         <Wire d="M248 392V430" tip={[248, 439, 90]} />
-        <Node x={2} y={440} w={138} h={44} icon="tracker" name="Issue tracker" size={12.2} />
-        <Node x={148} y={440} w={138} h={44} icon="pull" name="Pull request" size={12.2} />
+        <Places slimAt={440} />
       </svg>
     </div>
   </figure>
@@ -88,8 +87,7 @@ const hub =
         </g>
         <Wire d="M415 450V480" tip={[415, 489, 90]} label="publishes" at={[430, 475]} anchor="start" size={15} />
         <Wire d="M345 450V470H145V480" tip={[145, 489, 90]} />
-        <Node x={20} y={490} w={250} h={62} icon="tracker" name="Issue tracker" lines={["Issue and comments"]} size={14} />
-        <Node x={290} y={490} w={250} h={62} icon="pull" name="Pull request" lines={["Commits, review, merge"]} size={14} />
+        <Places />
       </svg>
       <svg class="slim" viewBox="0 0 288 690" role="img" aria-label={hub}>
         <Node x={2} y={2} w={284} h={56} icon="person" name="You" lines={["Decide, answer, merge"]} size={13.5} />
@@ -120,8 +118,7 @@ const hub =
         </g>
         <Wire d="M40 594V632" tip={[40, 641, 90]} label="publishes" at={[144, 622]} size={13.5} />
         <Wire d="M248 594V632" tip={[248, 641, 90]} />
-        <Node x={2} y={642} w={138} h={44} icon="tracker" name="Issue tracker" size={12.2} />
-        <Node x={148} y={642} w={138} h={44} icon="pull" name="Pull request" size={12.2} />
+        <Places slimAt={642} />
       </svg>
     </div>
   </figure>
@@ -140,6 +137,15 @@ const hub =
     background: var(--card);
     border: 1px solid var(--line);
     border-radius: var(--r-panel);
+  }
+  @media print {
+    .pair {
+      display: block;
+    }
+    figure {
+      margin-bottom: 16px;
+      break-inside: avoid;
+    }
   }
   figcaption {
     display: grid;

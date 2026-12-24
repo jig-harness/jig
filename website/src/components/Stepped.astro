@@ -10,6 +10,7 @@
 //   data-from="1" data-until="2"  appears at step 1 and is gone after step 2;
 //                               the still picture leaves it out
 //   class="ghost"             its outline stands there before its step
+//   class="ghost to-come"     so does its number, readable: more follows
 interface Step {
   title: string;
   text: string;
@@ -207,6 +208,17 @@ const { id, label, steps } = Astro.props;
     .controls {
       display: none;
     }
+    .stage,
+    .steps li {
+      break-inside: avoid;
+    }
+    /* Paper drops the backgrounds that these stand on. */
+    .steps li[aria-current] {
+      box-shadow: none;
+    }
+    .steps li[aria-current] .n {
+      color: var(--ink);
+    }
   }
 </style>
 
@@ -230,6 +242,17 @@ const { id, label, steps } = Astro.props;
     }
     .stepped.live .ghost[data-from]:not(.shown) :is(text, .icon) {
       visibility: hidden;
+    }
+    .stepped.live .ghost.to-come[data-from]:not(.shown) {
+      opacity: 1;
+    }
+    .stepped.live .ghost.to-come[data-from]:not(.shown) text {
+      visibility: visible;
+      fill: var(--muted);
+    }
+    .stepped.live .ghost.to-come[data-from]:not(.shown) circle {
+      stroke: var(--line-strong);
+      stroke-width: 1.5;
     }
     .stepped.live.forward [data-from].now {
       animation: step-in 280ms ease-out both;

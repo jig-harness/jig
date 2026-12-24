@@ -39,7 +39,7 @@ export const STEPS = {
     },
     {
       title: "Review finds something",
-      text: "The hub offers a repair round for the open threads and failed checks. An agent fixes them, and the publisher pushes the commit and the replies.",
+      text: "The hub offers a repair round for the open threads and failed checks. An agent works on them, and the publisher pushes the commit and posts the replies. When the rounds run out, a person takes over.",
     },
     {
       title: "A person merges",
@@ -47,7 +47,7 @@ export const STEPS = {
     },
     {
       title: "Jig follows up",
-      text: "The hub sees the merge and offers the follow-up. The publisher comments on the issue with a link to the pull request and moves it to done. The hub records the result.",
+      text: "The hub sees the merge and offers the follow-up. An agent checks what the issue still owes. The publisher comments on the issue, and closes it when nothing is left. The hub records the result.",
     },
   ],
   race: [
@@ -65,7 +65,7 @@ export const STEPS = {
     },
     {
       title: "The winner falls silent",
-      text: "Machine A stops renewing. Its lease runs out, and after one more minute the hub ends the attempt. Machine B gets the work under a new lease.",
+      text: "Machine A stops renewing. Its lease runs out, and about a minute later the hub ends the attempt. Machine B gets the work under a new lease.",
     },
     {
       title: "The late result changes nothing",
@@ -73,13 +73,13 @@ export const STEPS = {
     },
     {
       title: "The current result counts",
-      text: "Machine B reports under the live lease. Its proposal goes on to the publisher.",
+      text: "Machine B reports under the live lease. Its publisher may send the proposal.",
     },
   ],
   fresh: [
     {
       title: "Commit A is ready",
-      text: "The review and the checks that the repository requires have passed. The hub calls the pull request ready, and means commit A.",
+      text: "The review and the checks that the repository requires have passed. The hub calls the pull request ready, for commit A only.",
     },
     {
       title: "A person asks for the merge",
@@ -95,7 +95,7 @@ export const STEPS = {
     },
     {
       title: "A new request merges it",
-      text: "A person asks again. The publisher checks commit B and sends its exact name along, so GitHub refuses the merge if the branch has moved.",
+      text: "A person asks again. The publisher checks commit B and sends its exact ID along, so GitHub refuses the merge if the branch has moved.",
     },
   ],
 } as const satisfies Record<string, readonly Step[]>;
@@ -124,7 +124,7 @@ export const ROLES = [
   {
     who: "Publisher",
     is: "A program on the machine, separate from the worker",
-    may: "Push a branch, open a pull request, reply to reviews, and send a merge that a person asked for.",
+    may: "Push a branch, open a pull request, reply to reviews, comment on and close the issue, and send a merge that a person asked for.",
     limit:
       "It writes only to the place and for the action the hub permitted. Protected files can wait for a person's approval.",
   },
@@ -133,7 +133,7 @@ export const ROLES = [
     is: "Whoever runs the hub",
     may: "Connect repositories and trackers, enroll machines, give and end grants, and recover the hub.",
     limit:
-      "To ask for a merge, an administrator needs the same grant as anyone else.",
+      "Running the hub does not include merging from the dashboard. That takes a grant, which an administrator can give.",
   },
 ] as const;
 
@@ -141,12 +141,12 @@ export const LOST_CONTACT = [
   {
     when: "A machine loses the hub",
     outcome:
-      "It starts no new managed work and sends no new write. An agent that is running stops shortly before its lease ends. Finished work stays on the machine, which hands it in once the hub answers, if the attempt is open.",
+      "It starts no new work from the hub and sends no new write. An agent that is running stops shortly before its lease ends. Finished work stays on the machine, which hands it in once the hub answers, if the attempt is still open. A restart of the machine's program in between can leave it to a person.",
   },
   {
     when: "A machine is gone",
     outcome:
-      "Its lease runs out and the hub offers the work to another machine. When a second machine loses the same work, it waits for a person.",
+      "Its lease runs out and the hub offers the issue to another machine, once. After a second loss a person decides. The same holds when the lost machine had already reported a result, because only that machine has the patch.",
   },
   {
     when: "All machines are offline",
@@ -161,7 +161,7 @@ export const LOST_CONTACT = [
   {
     when: "The hub's database is lost",
     outcome:
-      "Each decision went to a separate log first. The hub restores from that log, and admits no work until the restore is checked.",
+      "Each decision went to a separate log first. An administrator restores the hub from that log, and it admits no work until the restore is checked.",
   },
 ] as const;
 
@@ -301,6 +301,21 @@ export const EVIDENCE = {
       file: "tools/packages/hub-effects-recovery.test.ts",
       holds:
         "whose answer was lost is settled by a later look, after it escalated",
+    },
+    {
+      says: "A lost machine's issue is offered again by itself only once",
+      file: "tools/design/hub-storage-lapse.test.ts",
+      holds: "a work's try is given back after its first lapse only",
+    },
+    {
+      says: "A reported result waits for the machine that has it",
+      file: "tools/design/hub-storage-lapse.test.ts",
+      holds: "an attempt that proposed waits for its own host however long",
+    },
+    {
+      says: "A lost database is rebuilt from the log",
+      file: "tools/packages/hub-restore.test.ts",
+      holds: "a lost database is rebuilt from the recovery log",
     },
   ],
 } as const satisfies Record<string, readonly Evidence[]>;
