@@ -127,7 +127,10 @@ test("Relay's answer in words is the plugin's free answer, byte for byte", () =>
 });
 
 test("Relay refuses words in which a station would read a choice or a framing", () => {
-  const { options, recommended } = decision(destinations[0][1]).framing.call;
+  const [[, destination] = [null, undefined]] = destinations;
+  if (!destination) throw new Error("Missing test destination");
+  const asked = decision(destination);
+  const { options, recommended } = asked.framing.call;
   for (const text of [
     "approve",
     "Approve!",
@@ -143,7 +146,7 @@ test("Relay refuses words in which a station would read a choice or a framing", 
       choiceInText(text, options, ({ id }) => id === recommended) !== null ||
       digestClaims(normalizeAnswerText(text)).length > 0;
     const relay =
-      answerFault(decision(destinations[0][1]), {
+      answerFault(asked, {
         optionId: IN_WORDS,
         note: text,
       }) !== undefined;
