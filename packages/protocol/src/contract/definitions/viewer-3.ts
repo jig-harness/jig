@@ -178,6 +178,33 @@ export const viewerPart3 = {
           ),
         ]),
       ),
+      // The failed checks the merge waits for, by name, beside `check-failed`.
+      failedChecks: Type.Optional(
+        Type.Array(Type.String({ minLength: 1, maxLength: 256 }), {
+          minItems: 1,
+          maxItems: 20,
+          uniqueItems: true,
+        }),
+      ),
+      // What the Hub's last read could not see, beside `evidence`.
+      unread: Type.Optional(
+        Type.Array(
+          Type.Enum(
+            [
+              "comparison",
+              "pull",
+              "checks",
+              "policy",
+              "threads",
+              "reviews",
+              "mergeability",
+              "branch-rules",
+            ],
+            { type: "string" },
+          ),
+          { minItems: 1, maxItems: 8, uniqueItems: true },
+        ),
+      ),
       comparison: Type.Optional(
         Type.Object(
           {
