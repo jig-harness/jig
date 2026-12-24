@@ -519,7 +519,7 @@ test("an issue that owes an operator step moves to ops-pending with a comment", 
   }
 });
 
-test("the ops check alone decides where the repository has one", async () => {
+test("the ops check decides only when the issue owes a step", async () => {
   const complete = await prepare([CLOSE], {
     config: CHECKED,
     labels: ["manual-ops"],
@@ -545,13 +545,35 @@ test("the ops check alone decides where the repository has one", async () => {
       "gave no usable answer",
     ],
   ] as const) {
-    const { writes, body } = await prepare([CLOSE], {
+    for (const owed of [{ labels: ["manual-ops"] }, { issueBody: CHECKLIST }]) {
+      const { writes, body, asked } = await prepare([CLOSE], {
+        config: CHECKED,
+        opsCheck,
+        ...owed,
+      });
+      expect(asked).toEqual([[["bun", "ops.ts"], "#12"]]);
+      expect(writes.at(-1)).toMatchObject({ state: "state:ops-pending" });
+      expect(body).toContain(why);
+      expect(body).not.toContain("PRIVATE");
+    }
+  }
+});
+
+test("an issue that owes no step closes without asking the ops check", async () => {
+  for (const opsCheck of [
+    { status: "incomplete", evidence: "no entries" },
+    { status: "unchecked", reason: "it failed" },
+  ] as const) {
+    const { writes, asked } = await prepare([CLOSE], {
       config: CHECKED,
       opsCheck,
     });
-    expect(writes.at(-1)).toMatchObject({ state: "state:ops-pending" });
-    expect(body).toContain(why);
-    expect(body).not.toContain("PRIVATE");
+    expect(asked).toEqual([]);
+    expect(writes.at(-1)).toEqual({
+      action: "state-transition",
+      state: "closed",
+      clearLabels: expect.arrayContaining(["state:doing", "state:ops-pending"]),
+    });
   }
 });
 
@@ -572,6 +594,7 @@ test("the agent may leave the issue waiting for a step it found", async () => {
   for (const state of ["ops_pending", "state:ops-pending"]) {
     const { writes, asked } = await prepare([{ ...CLOSE, state }], {
       config: CHECKED,
+      opsCheck: { status: "incomplete", evidence: null },
     });
     expect(writes.at(-1)).toMatchObject({
       state: "state:ops-pending",

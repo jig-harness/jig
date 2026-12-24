@@ -213,17 +213,22 @@ export function advanceStallStreak(
  * What a completed pass's exit code means to the DRIVE — the only place that
  * mapping is written down.
  *
- * `5` alone propagates. The pre-pass liveness check cannot cover the minutes a
- * round spends triaging and running gates, so `guarded-push.ts` re-checks at
- * the instant of the push and exits 5 on a PR that merged in between;
- * flattening that to a generic pass failure tells the caller its pass is broken
- * about a PR that is simply finished, and 5 is a documented TERMINAL state.
+ * `5` alone propagates. The pre-pass liveness check cannot cover the
+ * minutes a round spends triaging and running gates, so `guarded-push.ts`
+ * re-checks at the instant of the push and exits 5 on a PR that merged in
+ * between; flattening that to a generic pass failure tells the caller its pass
+ * is broken about a PR that is simply finished, and 5 is a documented TERMINAL
+ * state.
  *
  * And ONLY 5. The pass is an arbitrary command whose exit space is its own, so
  * blanket propagation would let an agent exiting 3 for its own reasons report
- * SHA-verified convergence — every other non-zero code flattens to 1. That
- * `only` is the half a probe has to enumerate to check, which is why this is a
- * total function of the code rather than two conditionals inline: the old probe
+ * SHA-verified convergence, and an arbitrary command exiting 17 is not
+ * evidence that `guarded-push.ts` refused its push — every other non-zero code
+ * flattens to 1. A genuine push hold is read instead from the pass's
+ * launch-bound finish record (`PUSH_HELD`), which only `finish-round.ts`
+ * writes after `guarded-push.ts` returned that refusal. That `only` is the
+ * half a probe has to enumerate to check, which is why this is a total
+ * function of the code rather than two conditionals inline: the old probe
  * spawned a whole `drive.ts` per code it wanted to try, so the enumeration was
  * bounded by what the suite could afford (three codes, ~10.8s
  * <!-- measured -->) rather than by what the claim covers. Here it is free, so
@@ -295,6 +300,9 @@ export const MAILBOX_PAUSE_TIMEOUT_EXIT = driverOnlyExitCode(
   "MAILBOX_PAUSE_TIMEOUT",
 );
 
+/** A mailbox `hold-push` outlived the wait after a pass's push was refused. */
+export const PUSH_HOLD_TIMEOUT_EXIT = driverOnlyExitCode("PUSH_HOLD_TIMEOUT");
+
 /** A takeover claim from another clone, newer than this driver's own, wins the drive. */
 export const TAKEN_OVER_EXIT = driverOnlyExitCode("TAKEN_OVER");
 
@@ -342,6 +350,8 @@ export type RepairDispatch =
       timedOut: boolean;
       /** The deadline kill could not be witnessed: the driver's locks were dropped, a descendant may still run. */
       unwitnessed?: boolean;
+      /** This pass's launch- and round-bound finish record reports `PUSH_HELD`: `guarded-push.ts` refused its push. */
+      pushHeld?: boolean;
       providerWall?: import("../quota/types.ts").QuotaBlock | null;
       providerTransportReset?:
         | import("../../../../shared/outbound/provider-transport.ts").ProviderTransportReset

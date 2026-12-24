@@ -533,7 +533,14 @@ The contract of the command:
     reads.
   - `tools/procedures/judge.ts` resolves the judge's provider account
     credential once per judge session before reserving spend, capping
-    `credential_timeout` to the remaining session time, and keeps it in memory
+    `credential_timeout` to the remaining session time. It excludes the
+    study's target and catalog checkouts and any Git working tree around the
+    launch directory. It verifies and excludes registered linked worktrees
+    of the target and catalog repositories, including bare repositories.
+    For a separate Git directory without a verifiable checkout, point the
+    study at the working tree's `.git` file. Credential
+    resolution stops when a checkout boundary cannot be verified. The judge
+    keeps the credential in memory
     for the request's authorization header (so the pre-send check rejects any
     request body carrying it). On resolution failure, nothing is reserved or
     sent and the session ends as `cancelled` or `timeout` if the run/session

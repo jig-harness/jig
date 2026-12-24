@@ -676,8 +676,8 @@ report states its verdict; and the default-harness ruling is recorded.
 ## Next
 
 Next starts with delegated merge. Then come what lets a
-second team adopt Jig, including a reference reviewer and the hub for a
-team on several hosts. Then come work that arrives complete and the
+second team adopt Jig, including a reference reviewer, the hub for a
+team on several hosts and the hub for a team on Jira Cloud. Then come work that arrives complete and the
 features for teams, after which the hub brings the line to a team's chat.
 Then come reviews that catch what gates cannot, doctrine, measurement and
 tooling for the developer machine.
@@ -914,6 +914,25 @@ and regaining hub connectivity, sees their own host's `fleet`/`machine`
 capacity alongside shared `public` work on `/feed` without seeing any peer's
 private host, and `scripts/check-portability.ts`, `scripts/check-records-registry.ts`,
 listener-isolation checks, and planted-secret telemetry tests all pass.
+
+### 65. Jira Cloud as a source of the hosted Hub
+
+The hosted Hub reads issues from GitHub and Linear only, so a team that
+tracks its work in Jira Cloud cannot use it. [design/hub-jira.md](hub-jira.md)
+has how it works: one service account per Jira site, whose read credential
+the Hub holds and whose write credential only the dispatcher holds; polling
+first; the Hub's lease as the lock and the claim proved from the issue's
+history; a served project served by that Hub alone; and no start from an
+assignment the issue's history cannot attribute to a person. Jira Cloud
+only; the code stays on GitHub. Steps 1 and 2 of its build order make room
+for a third source and are worth doing alone; steps 3 to 7 start when a
+team on Jira has a start date.
+
+Done when a Jira Cloud project served by the Hub has an issue picked up by
+label and by a person's assignment, claimed once under two concurrent
+dispatchers, moved through its statuses, commented with the pull request's
+link and given a linked follow-up, on a Jira Cloud site of Jig's own, and
+every GitHub and Linear suite passes unchanged.
 
 ### 54. The line in a team's chat
 

@@ -2,7 +2,8 @@ import type { WorkGrantedReply } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
-  type ConfiguredRepository,
+  type ClaimKeyConfig,
+  type ListenerStorageConfig,
   first,
   HubStorageError,
   identifier,
@@ -154,7 +155,10 @@ export function claimOperations(
   read: Queries,
   now: () => number,
   held: HeldSources,
-  repositories: readonly ConfiguredRepository[] = [],
+  {
+    repositories = [],
+    sourceInstanceClaimKeys: namesSource,
+  }: ClaimKeyConfig & Pick<ListenerStorageConfig, "repositories"> = {},
 ) {
   return {
     /** Called under the reply's signing fence, after the claim has committed. */
@@ -231,7 +235,7 @@ export function claimOperations(
           }
           if (expiresAtMs <= nowMs) return refuse("lease-unavailable");
           if (retrySlotObstacle(tx, workId)) return refuse("work-unavailable");
-          const decided = decideWorkClaim(tx, input, held);
+          const decided = decideWorkClaim(tx, input, held, namesSource);
           if (!decided.ok) return decided;
           const value: WorkClaimReceipt = {
             workId,

@@ -194,6 +194,10 @@ export interface Issue extends FacetValues {
   identifier: string;
   title: string;
   description: string;
+  /** The tracker's answer did not carry a complete, readable description. */
+  descriptionIncomplete?: true;
+  /** The tracker's answer did not carry a complete label list. */
+  labelsIncomplete?: true;
   url: string | null;
   updatedAt?: string;
   /** When the tracker archived this issue, or null when it is still writable. */

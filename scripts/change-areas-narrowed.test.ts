@@ -7,7 +7,12 @@ import {
   MAX_SHARDS,
   runsWholeSuite,
 } from "./area-validation.ts";
-import { narrowedFiles, planChange, validDocument } from "./change-areas.ts";
+import {
+  catalogProblems,
+  narrowedFiles,
+  planChange,
+  validDocument,
+} from "./change-areas.ts";
 import { fileReader } from "./test-reach.ts";
 
 const root = resolve(import.meta.dir, "..");
@@ -90,4 +95,35 @@ test("narrowing the test matrix keeps the changed files' generators in the plan"
   expect(catalog.verificationChecks).toContain(
     "bun scripts/review-risk.ts --check",
   );
+});
+
+test("an overlapping directory requires its separate suite under both CI seed policies", () => {
+  const file = "scripts/gates.ts";
+  const catalog = structuredClone(jig);
+  const selection = catalog.areas["ci-selection"];
+  const website = catalog.areas.website;
+  if (!selection?.validation || !website)
+    throw new Error("missing fixture area");
+  selection.validation.ownTests = "bun run test ./scripts/ ./website/sub/";
+  website.impliedBy.push("ci-selection");
+
+  // No reached tests can independently select the website job.
+  const tracked = ["scripts/example.test.ts", "website/sub/example.test.ts"];
+  const normal = planChange([file], catalog, tracked, () => "");
+  expect(normal.areas).toContain("website");
+  const narrowed = planChange([file], catalog, tracked, () => "", HUB_NARROWED);
+  expect(narrowed.areas).not.toContain("website");
+  expect(runsWholeSuite(narrowed.matrix)).toBe(false);
+  expect(
+    narrowed.matrix.include.some((leg) =>
+      leg.paths?.split(" ").includes("./website/sub/"),
+    ),
+  ).toBe(true);
+  expect(catalogProblems(catalog)).toEqual([
+    "hub-1.0: scripts/gates.ts selects ./website/sub/ but does not select website's separate suite ./website/",
+  ]);
+
+  // An implication from a seed retained by the narrowed policy covers the overlap.
+  website.impliedBy.push("gates");
+  expect(catalogProblems(catalog)).toEqual([]);
 });

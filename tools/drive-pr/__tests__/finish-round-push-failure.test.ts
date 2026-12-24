@@ -15,6 +15,7 @@ import {
   pushFailureReason,
 } from "../../../packages/harness/src/skills/drive-pr/lib/push-failure.ts";
 import { readRoundFinishes } from "../../../packages/harness/src/skills/drive-pr/lib/state/round-finish.ts";
+import { appendDirective } from "../../../packages/harness/src/skills/drive-pr/lib/state/mailbox.ts";
 import { createFindingsFinishRoundFixtures } from "./drive-pr-findings-finish-round-fixtures.ts";
 import { tmpRoot, useDrivePrSuite } from "./drive-pr-harness.ts";
 
@@ -310,5 +311,30 @@ describe("finish-round.ts on a failed push", () => {
     expect(r.report.state).toBe("PUSH_FAILED");
     expect(r.report.reason).toContain("(remote-rejected)");
     expect(r.report.reason).toContain("[remote rejected]");
+  });
+
+  it("reports a hold-push refusal as PUSH_HELD, not PUSH_FAILED", async () => {
+    const r = await finishRound({
+      seedState: async ({ fixtureDir }) => {
+        await appendDirective(
+          join(fixtureDir, "mailbox"),
+          "999",
+          "test",
+          "hold-push",
+        );
+      },
+      env: { DRIVE_PR_TARGET: "999", DRIVE_PR_ROUND: "2" },
+    });
+    expectSpawnExit(r, 17);
+    expect(r.report.state).toBe("PUSH_HELD");
+    expect(r.report.reason).toContain("hold-push");
+    expect(r.report.reason).toContain("resume --target hold-push");
+    expect(r.pushed).toBe("");
+    const [finish] = readRoundFinishes(r.stateDir, "999");
+    expect(finish).toMatchObject({
+      round: 2,
+      state: "PUSH_HELD",
+      reason: r.report.reason,
+    });
   });
 });

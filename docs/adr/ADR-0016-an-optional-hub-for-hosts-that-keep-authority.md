@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.18"
-last_updated: 2026-12-22
+version: "1.20"
+last_updated: 2026-12-23
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -131,11 +131,10 @@ units off the webhook listener's event loop.
   SQLite dialect and one implementation of the storage port's operations
   serve `bun:sqlite` and Durable Object SQLite, with migrations
   `drizzle-kit` generates and the repository keeps. Queries are SQLite's
-  SQL, written freely, JSON functions included. A PostgreSQL adapter is
-  built only when a team needs a managed database, and accepts the rework
-  of what SQLite's SQL does differently: its own schema module and its own
-  implementation of the port's operations, held to the first by one
-  contract suite. Drizzle reaches the plugin as a
+  SQL, written freely, JSON functions included. PostgreSQL
+  runs the same operations through a connection of its own, with what it
+  says differently in one place, held to SQLite by one contract suite
+  ([2026-12-23](#2026-12-23--postgresql-runs-the-same-storage-operations-v120)). Drizzle reaches the plugin as a
   bundle Jig builds from the pinned package and vendors, as
   [ADR-0001](ADR-0001-bun-typescript-toolchain.md) requires of code that
   runs from the plugin; `drizzle-kit` is a development dependency that
@@ -345,8 +344,9 @@ the sweep and the alarms, and Effect stays declined.
   what it saves.
 - **Queries limited to what SQLite and PostgreSQL share.** Rejected: it
   forbids JSON functions and makes filtering happen in code, a cost paid
-  now for an adapter no team has asked for; a PostgreSQL adapter accepts
-  rework instead.
+  now for an adapter no team has asked for. What PostgreSQL needs in other
+  words is kept in one place instead
+  ([2026-12-23](#2026-12-23--postgresql-runs-the-same-storage-operations-v120)).
 - **Per-host fixes only.** Conditional reads on each host and each host's
   tick sending a heartbeat to an external monitor close part of the
   problem with no hub: the GitHub side of reads that did not change, and
@@ -456,6 +456,98 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-23 · PostgreSQL runs the same storage operations (v1.20)
+
+Changes [the storage rule](#a-portable-core-with-adapters) and _Share storage
+behavior across databases_ in the
+[hosted application amendment](#2026-12-16--hosted-application-and-managed-mode-v111).
+Both gave PostgreSQL its own implementation of every storage operation. That
+was decided when storage was small. It now has about 50,000 lines that change
+daily, all synchronous, and Bun's PostgreSQL driver is asynchronous.
+
+**One implementation serves both engines.** The operations, their rules and
+their order stay as they are. On PostgreSQL:
+
+- **The connection runs in a worker thread.** The Hub hands it a statement and
+  waits for the answer, so a decision still never spans an `await`.
+- **One place holds the dialect**: the schema steps' differences and the
+  statements that PostgreSQL needs in other words.
+- **Locks follow the [storage design](../../design/hub-storage/README.md)**: a
+  decision locks its partition head before it reads.
+
+SQLite keeps its driver, its statements and its speed. A pull request that
+changes a shared path measures the Hub's hot reads before and after.
+
+**Every wait has a deadline, and a reached deadline leaves a known state.**
+
+The Hub drops the connection and decides nothing more until it knows what
+became of the decision. A dropped connection proves nothing by itself, because
+the server can keep the session and its locks. So the Hub first ends the old
+session from a second connection and sees that it is gone. Then it depends on
+whether the decision may have reached the
+[recovery log](../../design/hub-storage/README.md#restore-and-transfer):
+
+- **It was never sent there.** The decision is rolled back, and the Hub goes on.
+- **It may be there.** The Hub stays paused. It fences the log's old writer,
+  compares the log with the stored position and applies a missing confirmed
+  entry once, as after a restart. An entry that isn't in the log is final only
+  after that fence.
+
+Without a second connection the Hub stays paused. The caller never gets
+"perhaps written" as a refusal it may retry.
+
+Tests must show this with the connection cut at each step before anything else
+is built on it.
+
+**The database stands near the Hub**: on the same machine or in the same data
+centre. While the Hub waits for the database it does nothing else, so each
+round trip counts. The statements were counted on 2026-12-23, and
+[a test](../../tools/packages/hub-statement-counts.test.ts) fails when they
+grow. The added time is calculated for a round trip of 0.5 ms:
+
+| Call                                   | Statements | Added time |
+| -------------------------------------- | ---------: | ---------: |
+| Claim                                  |         63 |      32 ms |
+| First page, 1,000 open pull requests   |        408 |      0.2 s |
+| A later page of the same list          |          7 |       4 ms |
+
+**So PostgreSQL serves nobody until two limits hold:**
+
+- The first page with 1,000 open pull requests takes less than 1 s with the
+  database 0.5 ms away. The Hub reads a hundred items together, on both
+  engines. Item by item, the same page took 57,509 statements, or 29 s. The
+  whole time is still to be measured on PostgreSQL.
+- No single request keeps the Hub waiting for the database longer than the
+  deadline, however many statements it sends.
+
+**Alternatives.**
+
+- **A second, asynchronous implementation.** Rejected: every later storage
+  change would be written twice, and the two could decide differently.
+- **All operations asynchronous on both engines.** Rejected: a change could
+  span an `await`, and SQLite would pay for a need it doesn't have.
+
+**Reverses if** a team needs its database in another region, or the measured
+waits of one Hub delay its hosts' lease renewals.
+
+### 2026-12-23 · A Jira site's service account carries the dispatcher's write credential (v1.19)
+
+Touches [The rules it keeps](#the-rules-it-keeps) and replaces the Jira
+queues entry of v1.6. When the hub serves a Jira Cloud site, the site's
+administrator provisions one [service account](../../GLOSSARY.md#service-account),
+an account that belongs to no person, with a role on the served projects
+only. It carries two credentials. The hub holds the one that reads, and reads
+the served projects with it. Only the dispatcher holds the one that reads and
+writes, and writes the tracker claim, status changes, comments and follow-ups
+with it. The hub still writes nothing on the tracker, and the tracker claim
+stays the dispatcher's fence. Jira has no conditional write, so the hub's
+lease decides who may claim, and the dispatcher proves its claim from the
+issue's history. A Jira project the hub serves must be served by nothing
+else; the hub cannot enforce that, so the operator confirms it at setup. Jira
+Cloud's webhooks can be verified, so the hub may take them once it does, with
+polling kept as the sweep; that needs no change to this record.
+[design/hub-jira.md](../../design/hub-jira.md) has how it works.
 
 ### 2026-12-22 · Direct host install on one machine under proven isolation (v1.18)
 
@@ -800,10 +892,12 @@ cutover. PostgreSQL for managed databases and larger teams is the first
 infrastructure priority afterward. The [database design](../../design/hub-data.md#database-design)
 covers both before implementation. Define one logical model and named,
 atomic changes through [`StoragePort`](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/storage.ts).
-Give each dialect its own [Drizzle](../../GLOSSARY.md#drizzle) schema,
-operations and migrations. Keep the portability gate and register each
-table under [ADR-0013](ADR-0013-records-not-a-daemon.md). Verify the same safety rules
-and replay the same cases against each implementation, including
+Both engines run the same operations, and one place holds what PostgreSQL
+needs in other words, as
+[v1.20](#2026-12-23--postgresql-runs-the-same-storage-operations-v120)
+decided in place of separate implementations. Keep the portability gate and
+register each table under [ADR-0013](ADR-0013-records-not-a-daemon.md). Verify
+the same safety rules and replay the same cases on each engine, including
 [contention](../../design/hub-data.md#benchmark-profiles) in one work
 partition per instance. Serverless deployment remains optional and
 requires its own design. Verify each driver's transaction and recovery

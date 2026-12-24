@@ -30,7 +30,11 @@ export class ProgramFailed extends Error {}
 /** A tool gave no answer. It may the next time. */
 export class ToolFailed extends ProgramFailed {
   readonly exit:
-    | { code: number | string | null | undefined; stderr: string }
+    | {
+        code: number | string | null | undefined;
+        stderr: string;
+        stdout?: string;
+      }
     | undefined;
   constructor(message: string, exit?: ToolFailed["exit"]) {
     super(message);
@@ -348,16 +352,18 @@ export function runTool(
     maxBytes = OUTPUT_LIMIT,
     env,
     cwd,
+    input,
   }: {
     signal: AbortSignal;
     timeoutMs: number;
     maxBytes?: number;
     cwd?: string;
     env?: Readonly<Record<string, string>>;
+    input?: string | undefined;
   },
 ): Promise<string> {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
-  execFile(
+  const child = execFile(
     program,
     args,
     {
@@ -379,10 +385,14 @@ export function runTool(
       reject(
         new ToolFailed(
           `${program.split("/").at(-1)} failed: ${note || error.message}`,
-          { code: error.code, stderr: note },
+          { code: error.code, stderr: note, stdout },
         ),
       );
     },
   );
+  if (input !== undefined && child.stdin) {
+    child.stdin.on("error", reject);
+    child.stdin.end(input);
+  }
   return promise;
 }

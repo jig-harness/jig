@@ -6,6 +6,7 @@ import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { type HostClock, randomId } from "@jig/protocol/hub-client";
 import type { AppliedProof } from "../effects/journal.ts";
 import type { AttemptLease, Effect, HandedOver } from "../effects/ledger.ts";
+import { attemptCleanup, attemptRelease } from "./attempt-cleanup.ts";
 import type { HostConfig, Runner } from "./config.ts";
 import {
   executionDetails,
@@ -44,19 +45,19 @@ import { type Issue, IssueIneligible } from "./issue.ts";
 import {
   type ClaimRecord,
   freeEnd,
-  isLinear,
+  trackerKind,
   retryLinearClaim,
 } from "./linear-claim.ts";
 import {
+  HubReadCancelled,
   keepLease,
   type KeptLease,
   mayStartLater,
   ReservationWaitEnded,
   pause,
   untilAnswered,
+  untilHubRead,
   untilRead,
-  fewTimes,
-  untilSettled,
 } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
@@ -64,11 +65,18 @@ import { PROCEDURES, readRoundEvidence, roundOf } from "./round.ts";
 import { offerRoutes, routedLaunch } from "./attempt-route.ts";
 import { launchGuidance } from "./guidance.ts";
 import { type Decline, offerRefusals } from "./attempt-refusal.ts";
+import { RequestLimited, retryAtOf } from "./request-limit.ts";
 import type { AttemptRunners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
-import { launchedHeld, type Offer, type Slot, type Slots } from "./slot.ts";
+import {
+  launchedHeld,
+  type Offer,
+  type Slot,
+  type Slots,
+  type WorkspacePreparation,
+} from "./slot.ts";
 import type { Measured } from "./usage.ts";
-import { unreported, usageRequest } from "./usage.ts";
+import { usageRequest } from "./usage.ts";
 import {
   attemptWorkspace,
   type Evidence,
@@ -113,7 +121,7 @@ interface Assignment {
   ) => Promise<Evidence>;
   /** Optional idempotent tracker claim before taking the initial snapshot. */
   readonly beforeRead?: (signal: AbortSignal) => Promise<void>;
-  /** Take that claim back, because no agent starts or the attempt was refused. */
+  /** Take that claim back if the attempt can give the issue back. */
   readonly undoClaim?: UndoClaim;
   readonly claim?: ClaimRecord;
   /** Its time starts when this is called. */
@@ -141,6 +149,8 @@ export interface LaunchLedger {
   ): Promise<unknown>;
   /** Called after a start, once nothing of an earlier process still runs. */
   recover(): Promise<unknown>;
+  /** Whether the journal proves that all launches of this attempt ended. */
+  launchEnded?(workId: string, attempt: number): boolean;
 }
 
 export interface HostPorts extends FinishPorts {
@@ -237,14 +247,25 @@ export function hostAttempts(
   });
   const rootOf = ({ leaseId }: Grant) => join(config.attempts, leaseId);
   const preparing = ports.preparing ?? hostPreparations(config);
-  const workspaceOf = (offer: Offer, grant: Grant) =>
+  const workspaceOf = (offer: Offer, grant: Grant, root = rootOf(grant)) =>
     attemptWorkspace(
       config.git,
       config.repositories[offer.repo] ?? "",
-      rootOf(grant),
+      root,
       config.registries[offer.repo] ?? [],
       preparing,
     );
+  const sweepCleanup = attemptCleanup(
+    ports,
+    (held, root) => workspaceOf(held.offer, held.grant, root),
+    shutdown,
+  );
+
+  const { release, cleanupOf, leaveToLapse } = attemptRelease(
+    ports,
+    workspaceOf,
+    shutdown,
+  );
 
   const workflowOf = (offer: Offer): Workflow | undefined =>
     WORKFLOWS[offer.target.targetKind] ?? roundOf(offer)?.kind;
@@ -329,48 +350,6 @@ export function hostAttempts(
     }
   }
 
-  /** Give the lease back. Until the hub heard it, the slot stays taken. */
-  async function release(
-    slot: Slot,
-    offer: Offer,
-    grant: Grant,
-    reason: ReleaseReason,
-  ) {
-    // Read before the attempt's directory goes.
-    const measured = unreported(slot.read(), rootOf(grant), grant, reason);
-    slot.write({ phase: "ending", offer, grant, reason, measured });
-    ports.over?.(grant);
-    try {
-      await workspaceOf(offer, grant).remove();
-    } catch (error) {
-      // What is left takes up space and nothing else: no attempt reuses it.
-      log("cleanup-failed", { workId: grant.workId, reason: String(error) });
-    }
-    const { workId, attempt } = grant;
-    const refused = (event: string) => (code: string) =>
-      log(event, { workId, attempt, code });
-    // After a refusal the hub ended the lease already: nothing to give back.
-    const isBack = await untilSettled(
-      async () => {
-        // The worker may have exited while the Hub was unreachable. Replay its
-        // journaled proof before releasing the lease and its targets.
-        await ports.ledger?.recover();
-        await hub.release(grant, reason);
-      },
-      shutdown,
-      refused("release-refused"),
-    );
-    if (isBack) log("released", { workId, attempt, reason });
-    // The lease is back by now, so this report ends nothing.
-    if (measured)
-      await untilSettled(
-        fewTimes(async () => ports.measure?.(grant, measured)),
-        shutdown,
-        refused("usage-refused"),
-      );
-    slot.clear();
-  }
-
   function pickup(
     offer: Offer,
     grant: Grant,
@@ -378,10 +357,15 @@ export function hostAttempts(
     slot: Slot,
   ): Assignment {
     const { itemId, baseSha, testPostgres } = target;
-    const linear = isLinear(grant.workId) ? ports.linear : undefined;
+    const linear =
+      trackerKind(grant.workId) === "linear" ? ports.linear : undefined;
     const record: ClaimRecord = {};
-    const save = () =>
-      slot.write({ phase: "granted", offer, grant, claim: record });
+    const save = () => {
+      const current = slot.read();
+      const workspace =
+        current?.phase === "granted" ? current.workspace : undefined;
+      slot.write({ phase: "granted", offer, grant, workspace, claim: record });
+    };
     return {
       workflow: "pickup",
       commit: baseSha,
@@ -446,6 +430,7 @@ export function hostAttempts(
         target,
         ports.linear?.readIssue,
         withHolds,
+        clock.now,
       ),
       order: ({ delivery }, runner) => ({
         kind: "followup.execute",
@@ -479,7 +464,7 @@ export function hostAttempts(
       read: readRoundEvidence(
         config,
         offer.repo,
-        () => hub.world(workId),
+        (signal) => hub.world(workId, false, { signal }),
         target,
         withHolds,
         READ_TRIES,
@@ -524,7 +509,7 @@ export function hostAttempts(
   /** Start the harness under the ledger. It has no order when this returns. The
    * handshake comes first, because the harness waits only two seconds for it. */
   async function launch(
-    { slot, offer, grant, seat }: Claimed,
+    { slot, offer, grant, seat, workspace }: Claimed,
     ledger: LaunchLedger,
     { workflow, commit, order: orderOf, claim }: Assignment,
     given: Parameters<Assignment["order"]>[0],
@@ -595,7 +580,8 @@ export function hostAttempts(
           if (signal.aborted) return notLaunched("The attempt ended first");
           if (!runners.start(seat.runner(), leaseId))
             return notLaunched("The account is waiting for its trial");
-          slot.write(launchedHeld(offer, grant, claim));
+          const launched = launchedHeld(offer, grant, claim, workspace);
+          slot.write(launched);
           let group: Group | undefined;
           try {
             order = orderOf(frozen, seat.runner());
@@ -617,8 +603,7 @@ export function hostAttempts(
             return notLaunched(error.message);
           }
           const { name } = session;
-          if (name)
-            slot.write({ phase: "launched", offer, grant, process: name });
+          if (name) slot.write({ ...launched, process: name });
           const startedAtMs = clock.now();
           mismatch = await session.handshake(workflow);
           return {
@@ -730,12 +715,33 @@ export function hostAttempts(
     }
     const workspace: Workspace = workspaceOf(offer, grant);
     const { commit, base } = assignment;
-    await workspace.create({ sha: commit, base }, signal);
+    const saveWorkspace = (record: WorkspacePreparation) => {
+      claimed.workspace = record;
+      slot.write({
+        phase: "granted",
+        offer,
+        grant,
+        workspace: record,
+        ...(assignment.claim ? { claim: assignment.claim } : {}),
+      });
+    };
+    await workspace.create({ sha: commit, base }, signal, () => {
+      saveWorkspace({
+        identity: cleanupOf(grant) ?? undefined,
+        setupEnded: false,
+      });
+    });
+    saveWorkspace({ identity: claimed.workspace?.identity, setupEnded: true });
     let reads = 0;
     const read = async (timeoutMs: number, isRunning = false) => {
       reads += 1;
       const name = String(reads);
-      const said = await assignment.read(signal, timeoutMs, isRunning);
+      const evidence = (bounded: AbortSignal) =>
+        assignment.read(bounded, timeoutMs, isRunning);
+      const said =
+        isRunning || offer.target.targetKind === "pickup"
+          ? await evidence(signal)
+          : await untilHubRead(evidence, signal);
       return workspace.freeze(name, offer, grant, said, clock.now());
     };
     const prevented = new ProgramFailed("The attempt can no longer launch");
@@ -753,8 +759,7 @@ export function hostAttempts(
         // never settled. The lease must still cover every tracker write.
         await assignment.undoClaim?.(
           error instanceof ReservationWaitEnded ? shutdown : signal,
-          undefined,
-          lease.live,
+          { live: lease.live },
         );
         throw error;
       }
@@ -763,7 +768,7 @@ export function hostAttempts(
       return undefined;
     });
     if (!started) {
-      await assignment.undoClaim?.(signal, undefined, lease.live);
+      await assignment.undoClaim?.(signal, { live: lease.live });
       // Only the Hub knows whether a launch was admitted, and then it counts.
       return assignment.undoClaim && signal.reason === "host-shutdown"
         ? "source-ineligible"
@@ -839,26 +844,36 @@ export function hostAttempts(
     const kept = keepLease(hub, clock, grant, stop);
 
     async function run() {
-      let reason: ReleaseReason | undefined = "refused-before-launch";
+      let reason: ReleaseReason | "lease-lapsed" | undefined =
+        "refused-before-launch";
+      let retryAtMs: number | undefined;
       {
         await using lease = kept;
         try {
           reason = await work(claimed, ledger, { signal, stop }, lease);
         } catch (error) {
           if (!(error instanceof ProgramFailed)) throw error;
-          const free = freeEnd(error);
+          const free =
+            error instanceof HubReadCancelled
+              ? error.releaseReason
+              : freeEnd(error);
           if (free)
             reason = signal.reason === "work-stopped" ? "stopped" : free;
+          if (error instanceof RequestLimited)
+            retryAtMs = retryAtOf(error, grant, clock.now());
           log("not-started", { workId: grant.workId, reason: error.message });
         } finally {
           runners.ended(seat.runner(), grant.leaseId);
           shutdown.removeEventListener("abort", onShutdown);
         }
       }
-      // The slot stays on disk, where the next process finds it.
-      if (reason) await release(slot, offer, grant, reason);
-      else
+      if (reason === "lease-lapsed") await leaveToLapse(slot, offer, grant);
+      else if (reason)
+        await release(slot, offer, grant, reason, true, retryAtMs);
+      else {
+        // The slot stays on disk, where the next process finds it.
         log("left-waiting", { workId: grant.workId, attempt: grant.attempt });
+      }
       seat.leave();
     }
     return { renewNow: kept.renewNow, ended: run() };
@@ -913,6 +928,7 @@ export function hostAttempts(
 
     askClaim,
     release,
+    sweepCleanup,
   };
 }
 
@@ -924,4 +940,5 @@ interface Claimed {
   readonly offer: Offer;
   readonly grant: Grant;
   readonly seat: Seat;
+  workspace?: WorkspacePreparation | undefined;
 }

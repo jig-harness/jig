@@ -38,6 +38,10 @@ const LOCAL_EXIT = {
   MAILBOX_STOPPED: DRIVE_EXIT.MAILBOX_STOPPED,
   MAILBOX_PAUSE_TIMEOUT: DRIVE_EXIT.MAILBOX_PAUSE_TIMEOUT,
   SESSION_LEASE_HELD: SESSION_LEASE_HELD_EXIT,
+  HANGUP: 129,
+  INTERRUPTED: 130,
+  TERMINATED: 143,
+  CONSOLE_BREAK: 149,
 } as const;
 
 export type LocalExitName = keyof typeof LOCAL_EXIT;
@@ -60,6 +64,9 @@ export interface LoopDeps {
   forge: Forge;
   records: LocalRecords;
   task: Omit<RoundTaskDeps, "outputRoot">;
+  signal?: AbortSignal;
+  /** A stopped round still holds its leases until its process tree is witnessed gone. */
+  roundExitUnconfirmed?(): boolean;
   clock: { nowMs(): number; sleep(ms: number): Promise<void> };
   log(line: string): void;
 }
@@ -153,11 +160,32 @@ async function finish(
   return { exit, state, reason, rounds: run.rounds };
 }
 
+const SIGNAL_STATES = new Map<string, LocalExitName>([
+  ["SIGHUP", "HANGUP"],
+  ["SIGINT", "INTERRUPTED"],
+  ["SIGTERM", "TERMINATED"],
+  ["SIGBREAK", "CONSOLE_BREAK"],
+]);
+
+/** Finish through the ledger after any in-flight round has settled. */
+function signalEnd(run: Run): Promise<LoopOutcome> | null {
+  const signal = run.deps.signal;
+  if (!signal?.aborted) return null;
+  const name = String(signal.reason);
+  return finish(
+    run,
+    SIGNAL_STATES.get(name) ?? "TERMINATED",
+    `received ${name}`,
+  );
+}
+
 /** The mailbox at a round boundary or a wait: how it ends the run, or `null` to go on. */
 async function mailboxEnd(run: Run): Promise<LoopOutcome | null> {
   const { records, clock } = run.deps;
   const pauseDeadline = clock.nowMs() + run.opts.waitBudgetMs;
   for (;;) {
+    const signalled = signalEnd(run);
+    if (signalled !== null) return signalled;
     const gate = records.gate();
     if (gate.kind === "clear") return null;
     if (gate.kind === "unreadable")
@@ -208,6 +236,8 @@ async function settledRead(
     const stopped = await mailboxEnd(run);
     if (stopped !== null) return { end: stopped };
     const read = await forge.read(run.opts.pr);
+    const signalled = signalEnd(run);
+    if (signalled !== null) return { end: await signalled };
     if (!read.ok)
       return { end: await finish(run, "INDETERMINATE", read.reason) };
     const decision = decide(read.view);
@@ -226,25 +256,16 @@ export async function runLocalLoop(
   opts: LoopOptions,
   deps: LoopDeps,
 ): Promise<LoopOutcome> {
-  const claimed = await deps.records.claim();
-  if (!claimed.ok) {
-    const state = stateOfExit(claimed.exit);
-    deps.log(`${state} (exit ${claimed.exit}): ${claimed.why}`);
-    return { exit: claimed.exit, state, reason: claimed.why, rounds: [] };
-  }
-  deps.log(`driver generation ${deps.records.generation}`);
   try {
-    const initial = await deps.forge.ledgerGeneration(opts.pr);
-    if (!initial.ok) {
-      const reason = `ledger admission failed: ${initial.reason}`;
-      deps.log(`INDETERMINATE (exit ${LOCAL_EXIT.INDETERMINATE}): ${reason}`);
-      return {
-        exit: LOCAL_EXIT.INDETERMINATE,
-        state: "INDETERMINATE",
-        reason,
-        rounds: [],
-      };
+    const claimed = await deps.records.claim();
+    if (!claimed.ok) {
+      const state = stateOfExit(claimed.exit);
+      deps.log(`${state} (exit ${claimed.exit}): ${claimed.why}`);
+      return { exit: claimed.exit, state, reason: claimed.why, rounds: [] };
     }
+    deps.log(`driver generation ${deps.records.generation}`);
+    const initial = await deps.forge.ledgerGeneration(opts.pr);
+    if (!initial.ok) return admissionFailed(deps, initial.reason);
     const run: Run = {
       // Each run writes under its own driver generation, so no earlier run's output is read.
       opts: {
@@ -260,10 +281,20 @@ export async function runLocalLoop(
       lastHead: "",
       lastRefusal: null,
     };
+    const ownership = await writeLedger(run, "starting");
+    if (!ownership.ok) return admissionFailed(deps, ownership.reason);
+    deps.records.admitted();
     return await rounds(run);
   } finally {
-    await deps.records.release();
+    if (!deps.roundExitUnconfirmed?.()) await deps.records.release();
   }
+}
+
+function admissionFailed(deps: LoopDeps, failure: string): LoopOutcome {
+  const reason = `ledger admission failed: ${failure}`;
+  const exit = LOCAL_EXIT.INDETERMINATE;
+  deps.log(`INDETERMINATE (exit ${exit}): ${reason}`);
+  return { exit, state: "INDETERMINATE", reason, rounds: [] };
 }
 
 /** How a round boundary that read the pull request ends the run; `null` to run the decided task. */
@@ -309,7 +340,9 @@ async function rounds(run: Run): Promise<LoopOutcome> {
     const ownership = await writeLedger(run, decision.task);
     if (!ownership.ok) return finish(run, "INDETERMINATE", ownership.reason);
     lastSignature = signatureOf(view, decision);
-    const fetched = await fetchPr(run.opts.workspace, view);
+    const fetched = await fetchPr(run.opts.workspace, view, run.deps.signal);
+    const signalled = signalEnd(run);
+    if (signalled !== null) return signalled;
     if (fetched !== null)
       run.deps.log(`the round goes on unfetched: ${fetched}`);
     const ended = await oneRound(run, view, decision.task);
@@ -362,6 +395,7 @@ async function oneRound(
   try {
     result = await runRoundTask(order, {
       ...deps.task,
+      ...(deps.signal === undefined ? {} : { signal: deps.signal }),
       outputRoot: opts.outputRoot,
     });
   } finally {
@@ -376,6 +410,9 @@ async function oneRound(
     exit: result.exit,
     reply,
   });
+  if (deps.roundExitUnconfirmed?.()) return retainUnconfirmedRound(run);
+  const signalled = signalEnd(run);
+  if (signalled !== null) return signalled;
   if (reply === null)
     return finish(
       run,
@@ -394,6 +431,18 @@ async function oneRound(
   return published(run, { round, task, order, reply });
 }
 
+function retainUnconfirmedRound(run: Run): LoopOutcome {
+  const reason =
+    "the round's process tree did not confirm exit; ledger and leases retained";
+  run.deps.log(reason);
+  return {
+    exit: LOCAL_EXIT.INDETERMINATE,
+    state: "INDETERMINATE",
+    reason,
+    rounds: run.rounds,
+  };
+}
+
 async function published(
   run: Run,
   r: {
@@ -410,11 +459,21 @@ async function published(
     {
       workspace: opts.workspace,
       outputRoot: opts.outputRoot,
-      checkOwnership: () => writeLedger(run, r.task),
+      checkOwnership: async () => {
+        const stopped = {
+          ok: false,
+          reason: "the driver received a stop signal",
+        } as const;
+        if (deps.signal?.aborted) return stopped;
+        const ownership = await writeLedger(run, r.task);
+        return deps.signal?.aborted ? stopped : ownership;
+      },
       pushHeld: () => deps.records.pushHeld(),
     },
     deps.forge,
   );
+  const signalled = signalEnd(run);
+  if (signalled !== null) return signalled;
   if (!out.ok) return finish(run, "INDETERMINATE", out.reason);
   run.lastRefusal = null;
   run.narrative.push(`round ${r.round} ${r.task}: ${r.reply.payload.summary}`);

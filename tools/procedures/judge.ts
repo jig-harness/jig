@@ -49,6 +49,7 @@ import {
   ok,
   type Outcome,
 } from "../../plugin/shared/outcome.ts";
+import { judgeCheckouts } from "./checkouts.ts";
 import type { CaseSnapshot, IncompleteReason, StagedFile } from "./contract.ts";
 import type { Authority, JudgeRoute, Limits } from "./grants.ts";
 import {
@@ -95,6 +96,8 @@ export interface JudgeDeps {
   signal: AbortSignal;
   /** When the run's time is up, by `performance.now()`. */
   deadline: number;
+  /** Checkout directories excluded when resolving the credential command. */
+  checkouts?: readonly string[];
 }
 
 /** The version of the protocol the request and the answer are read in. */
@@ -126,13 +129,17 @@ function tooLate(until: number, deps: JudgeDeps): Refusal | null {
 /**
  * The account's credential, from the reference the machine file names, by
  * `until`, whose remaining time bounds the command exactly, and an abort of
- * the session stops it.
+ * the session stops it. The command is not looked up in the run's checkouts
+ * or any Git working tree around the launch directory.
  */
 async function credentialOf(
   authority: Authority,
   until: number,
-  signal: AbortSignal,
+  deps: Pick<JudgeDeps, "signal" | "checkouts">,
 ): Promise<Step<string>> {
+  const checkouts = judgeCheckouts(deps.checkouts);
+  if (!checkouts.ok)
+    return failed("provider-failure", checkouts.failure.reason);
   const { machine, reference } = authority.credential;
   const settings = machine.credentials && {
     ...machine.credentials,
@@ -145,8 +152,8 @@ async function credentialOf(
     settings,
     reference,
     credentialEnvOf(machine),
-    undefined,
-    signal,
+    checkouts.value,
+    deps.signal,
   );
   return resolved.ok
     ? resolved
@@ -188,7 +195,7 @@ async function makeReady(
   // The work above takes time, and a command once started runs to its bound.
   const overdue = tooLate(until, deps);
   if (overdue !== null) return overdue;
-  const credential = await credentialOf(authority.value, until, deps.signal);
+  const credential = await credentialOf(authority.value, until, deps);
   if (!credential.ok) return tooLate(until, deps) ?? credential;
   return ok({
     body: body.value,

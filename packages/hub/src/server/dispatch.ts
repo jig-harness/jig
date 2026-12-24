@@ -35,7 +35,7 @@ import {
 } from "./lanes.ts";
 import type { Outcome } from "./outcome.ts";
 import { checkQuarantine, type QuarantineContext } from "./quarantine.ts";
-import { webhookEventOf } from "./webhook-events.ts";
+import { webhookEventOf, webhookSourceOf } from "./webhook-events.ts";
 import {
   type RequestFailure,
   requestFailure,
@@ -191,12 +191,6 @@ function webhookBody(rawBody: Uint8Array) {
       throw failedCheck("body", error.failure.code);
     throw error;
   }
-}
-
-function webhookSourceOf(path: string): WebhookSource | "unknown" {
-  if (path === "/webhooks/github") return "github";
-  if (path === "/webhooks/linear") return "linear";
-  return "unknown";
 }
 
 function deliveryHint(
@@ -402,6 +396,7 @@ async function dispatchMessage(
       withPlace,
       request.accountReasons === true,
       request.accountDetails === true,
+      request.accountWindowDuration === true,
     );
     const withQuestions = request.hubQuestions
       ? withAccounts
@@ -509,6 +504,7 @@ async function authenticateRequest(
     reviewOpenComments: headers.get(OPEN_COMMENTS_HEADER) === "1",
     partialHostMetrics: headers.get("x-jig-partial-machine-metrics") === "1",
     workRounds: headers.get("x-jig-work-rounds") === "1",
+    workChangeAreas: headers.get("x-jig-work-change-areas") === "1",
     workIdentity: headers.get("x-jig-work-identity") === "1",
     workParentRef: headers.get(WORK_PARENT_REF_HEADER) === "1",
     workOutside: headers.get("x-jig-work-outside") === "1",
@@ -523,6 +519,7 @@ async function authenticateRequest(
     reviewerHealth: headers.get("x-jig-reviewer-health") === "1",
     accountReasons: headers.get("x-jig-account-reasons") === "1",
     accountDetails: headers.get("x-jig-account-details") === "1",
+    accountWindowDuration: headers.get("x-jig-account-window-duration") === "1",
     askMergeAgain: headers.get("x-jig-merge-ask-again") === "1",
     mergeWaitReason: headers.get("x-jig-merge-wait-reason") === "1",
     shownOccurrence: headers.get("x-jig-shown-occurrence") === "1",

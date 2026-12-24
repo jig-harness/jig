@@ -382,6 +382,9 @@ export const hostPart2 = {
               ],
               { type: "string" },
             ),
+            retryAtMs: Type.Optional(
+              Type.Ref("common.schema.json#/$defs/epochMs"),
+            ),
           },
           { additionalProperties: false },
         ),

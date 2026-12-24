@@ -36,6 +36,8 @@ for (const name of [
   "JIG_REVIEW_TRIAGE_CONFIG",
   "JIG_CONSUMER_ROOT",
   "DRIVE_PR_TARGET",
+  "DRIVE_PR_STATE_DIR",
+  "DRIVE_PR_STATE_DIR_IDENTITY",
 ])
   delete env[name];
 

@@ -1,3 +1,4 @@
+import { once } from "./item-facts.ts";
 import { sql } from "drizzle-orm/sql";
 import { headChecks, type PullReadinessFacts } from "../core/pull-readiness.ts";
 import {
@@ -36,9 +37,14 @@ interface StoredReviewerHealth extends ReviewerHealth {
 }
 
 function storedReviewerHealth(db: Queries, partition: string) {
-  const event = latestEvent(db, partition, FAMILY, ENTITY);
-  return (
-    (event?.body.health as StoredReviewerHealth | null | undefined) ?? undefined
+  return once(
+    db,
+    [FAMILY, partition],
+    () =>
+      (latestEvent(db, partition, FAMILY, ENTITY)?.body.health as
+        | StoredReviewerHealth
+        | null
+        | undefined) ?? undefined,
   );
 }
 

@@ -149,6 +149,21 @@ test("start keeps the operator connection out of the configuration", () => {
     expect(config.agentQuestions).toBe(false);
     expect(questions(false)).toBe(false);
     expect(questions(true)).toBe(true);
+    const claimKeys = (sourceInstanceClaimKeys: unknown) => {
+      const file = join(dir, "claim-keys.json");
+      writeFileSync(
+        file,
+        JSON.stringify({ ...JSON.parse(text), sourceInstanceClaimKeys }),
+      );
+      return readConfig(file, "start").storage.sourceInstanceClaimKeys;
+    };
+    for (const invalid of ["true", 1, null, [], {}])
+      expect(() => claimKeys(invalid)).toThrow(
+        "Invalid sourceInstanceClaimKeys",
+      );
+    expect(config.storage.sourceInstanceClaimKeys).toBe(false);
+    expect(claimKeys(false)).toBe(false);
+    expect(claimKeys(true)).toBe(true);
     const term = (fields: object) => {
       writeFileSync(
         join(dir, "term.json"),
