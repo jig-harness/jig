@@ -284,7 +284,12 @@ describe("Claude Code's and Codex's commands", () => {
         effort: "high",
         programVersion,
       });
-    for (const version of ["0.180.0", "codex-cli 0.180.0", "0.181.0"])
+    for (const version of [
+      "0.180.0",
+      "0.180.0+build.1",
+      "codex-cli 0.180.0",
+      "0.181.0",
+    ])
       expect(pass(version)).toEqual([
         "codex",
         "exec",

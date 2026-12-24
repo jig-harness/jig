@@ -15,15 +15,17 @@ export const CODEX_EFFORT_FLAG_SINCE: readonly [number, number, number] = [
 
 /**
  * Whether the Codex `version` (`0.180.0`, or `codex --version`'s
- * `codex-cli 0.180.0`) takes `codex exec --effort`; `false` for a version
- * that is not known, cannot be read, or is a pre-release of 0.180.0.
+ * `codex-cli 0.180.0`, with or without SemVer build metadata such as
+ * `+build.1`) takes `codex exec --effort`; `false` for a version that is not
+ * known, cannot be read, or is a pre-release of 0.180.0.
  */
 export function codexExecTakesEffort(
   version: string | null | undefined,
 ): boolean {
-  const found = /(?:^|\s)v?(\d+)\.(\d+)\.(\d+)(-\S+)?(?:\s|$)/.exec(
-    version?.trim() ?? "",
-  );
+  const found =
+    /(?:^|\s)v?(\d+)\.(\d+)\.(\d+)(-[^\s+]+)?(?:\+\S+)?(?:\s|$)/.exec(
+      version?.trim() ?? "",
+    );
   if (found === null) return false;
   const parts = [found[1], found[2], found[3]].map(Number);
   for (let i = 0; i < 3; i++) {

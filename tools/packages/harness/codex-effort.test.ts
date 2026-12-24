@@ -15,7 +15,12 @@ const legacy = (argv: readonly string[]) =>
   argv.filter((word) => word.startsWith("model_reasoning_effort="));
 
 test("an isolated Codex launch at 0.180.0 or later takes --effort and no -c override", () => {
-  for (const clientVersion of ["0.180.0", "0.181.2", "1.0.0"]) {
+  for (const clientVersion of [
+    "0.180.0",
+    "0.180.0+build.1",
+    "0.181.2",
+    "1.0.0",
+  ]) {
     const argv = TOOLS.codex.order({
       ...launch,
       effort: "high",
@@ -48,12 +53,17 @@ test("an older, pre-release or unknown Codex keeps the -c override it accepts", 
   for (const clientVersion of [
     "0.159.0",
     "0.179.0",
+    "0.179.9+build.1",
     "0.180.0-alpha.3",
     undefined,
-  ])
-    expect(
-      TOOLS.codex.order({ ...launch, effort: "low", clientVersion }),
-    ).toEqual(expect.arrayContaining(["-c", 'model_reasoning_effort="low"']));
+  ]) {
+    const argv = TOOLS.codex.order({ ...launch, effort: "low", clientVersion });
+    expect(argv).not.toContain("--effort");
+    const at = argv.indexOf('model_reasoning_effort="low"');
+    expect(at).toBeGreaterThan(0);
+    expect(argv[at - 1]).toBe("-c");
+    expect(legacy(argv)).toEqual(['model_reasoning_effort="low"']);
+  }
 });
 
 test("an isolated Codex launch with no effort keeps Codex's default", () => {

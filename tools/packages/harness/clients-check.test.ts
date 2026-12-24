@@ -163,15 +163,21 @@ if [ "$1" = "login" ] && [ "$2" = "status" ]; then
 fi
 OUT=""
 LEGACY_EFFORT=""
+EFFORT=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --add-dir) OUT="$2"; shift 2 ;;
+    --effort) EFFORT="$2"; shift 2 ;;
     model_reasoning_effort=*) LEGACY_EFFORT="$1"; shift ;;
     *) shift ;;
   esac
 done
 if [ "${mode}" = "no-legacy-effort" ] && [ -n "$LEGACY_EFFORT" ]; then
   echo "error: unknown configuration field 'model_reasoning_effort' for -c/--config. Use --effort <LEVEL>." >&2
+  exit 2
+fi
+if [ "${mode}" = "no-legacy-effort" ] && [ "$EFFORT" != "low" ]; then
+  echo "error: the smoke run asked for effort low and got '$EFFORT'" >&2
   exit 2
 fi
 if [ "${mode}" = "bad-settings" ]; then
