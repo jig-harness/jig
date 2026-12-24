@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readSnapshot } from "../tools/packages/boundaries.ts";
 import { selectEvidence } from "../tools/packages/select.ts";
+import { MAX_NARROW_SEPARATE_TESTS } from "./area-validation.ts";
 import {
   cachedReader,
   jig,
@@ -40,6 +41,58 @@ test("on Jig's catalog a change to a file only its own skill uses runs that skil
   expect(paths).toContain("./plugin/shared/__tests__/");
   expect(paths.length).toBeLessThan(40);
   expect(paths).not.toContain("./website/");
+});
+
+test("on Jig's catalog a change runs the tests that depend on it outside its areas", () => {
+  // Built in parts: a test that spelled the file's name would depend on it.
+  const changed = `tools/plugin/${"artifact"}.ts`;
+  const { areas, seedAreas, matrix } = planOf(changed);
+  const [leg] = testsOf(matrix);
+  const paths = leg?.paths?.split(" ") ?? [];
+  expect(paths).toContain("./tools/plugin/");
+  // A test outside the change's own directories still runs.
+  expect(paths).toContain("./scripts/check-plugin.test.ts");
+  // Nothing already under a listed directory is listed again.
+  expect(paths.filter((p) => p.startsWith("./tools/plugin/"))).toEqual([
+    "./tools/plugin/",
+  ]);
+  // A few reached drive-pr tests run directly in the gate-set leg instead of
+  // starting every shard of the drive-pr-suite job: exactly the reached
+  // files, never the suite's directory.
+  const drivePaths = paths.filter((p) => p.startsWith("./tools/drive-pr/"));
+  const reachedDrive = testReach([changed], tracked, cachedReader)
+    .tests.filter((t) => t.startsWith("tools/drive-pr/"))
+    .map((t) => `./${t}`);
+  expect(reachedDrive.length).toBeGreaterThan(0);
+  expect(reachedDrive.length).toBeLessThanOrEqual(MAX_NARROW_SEPARATE_TESTS);
+  expect(drivePaths).toEqual(reachedDrive);
+  // Known dependents, named apart from the walk, so a walker that drops one
+  // cannot shrink both sides together. Built in parts, as above.
+  const driveTest = (name: string) =>
+    `./tools/drive-pr/__tests__/${name}.${"test"}.ts`;
+  expect(drivePaths).toEqual(
+    expect.arrayContaining(
+      [
+        "base-drift",
+        "drive-pr-drive-targeted-checks",
+        "drive-pr-findings-session-tokens",
+        "drive-pr-model-provenance",
+      ].map(driveTest),
+    ),
+  );
+  expect(areas).not.toContain("drive-pr");
+  expect(seedAreas).not.toContain("drive-pr");
+  // A change directly under the drive-pr area still runs all drive-pr shards
+  // in their own job, outside the gate-set leg.
+  const directDrive = planOf(
+    `packages/harness/src/skills/drive-pr/${"drive"}.ts`,
+  );
+  expect(directDrive.areas).toContain("drive-pr");
+  expect(
+    testsOf(directDrive.matrix)
+      .flatMap((l) => l.paths?.split(" ") ?? [])
+      .some((p) => p.startsWith("./tools/drive-pr/")),
+  ).toBe(false);
 });
 
 /** The site serves the app on sample data, so it is built and checked too. */
