@@ -72,3 +72,44 @@ test("a fault of GitHub's is a read that got no answer", async () => {
   );
   expect(refused).toBeInstanceOf(GitHubUnanswered);
 });
+
+/** A gh that never answers. */
+function hangingGh(): string {
+  const program = join(scratch, "hanging");
+  writeFileSync(program, "#!/bin/sh\nexec sleep 30\n");
+  chmodSync(program, 0o755);
+  return program;
+}
+
+const readHanging = (signal: AbortSignal, timeoutMs: number) =>
+  readGitHub(
+    hangingGh(),
+    ghCall("followupIssueRead", { repo: "sample/widgets", item: "7" }),
+    { signal, timeoutMs },
+    () => Temporal.Now.instant().epochMilliseconds,
+  ).catch((error: unknown) => error);
+
+test.each<readonly [string, () => readonly [AbortSignal, number]]>([
+  ["its own", () => [new AbortController().signal, 200]],
+  [
+    "its caller's",
+    () => [
+      AbortSignal.any([new AbortController().signal, AbortSignal.timeout(200)]),
+      10_000,
+    ],
+  ],
+])(
+  "a read that hangs until %s deadline is a read that got no answer",
+  async (_whose, limits) => {
+    expect(await readHanging(...limits())).toBeInstanceOf(GitHubUnanswered);
+  },
+);
+
+test("a read that the host stopped is not a read without an answer", async () => {
+  const stop = new AbortController();
+  const stopped = readHanging(stop.signal, 10_000);
+  stop.abort("host-shutdown");
+  const error = await stopped;
+  expect(error).toBeInstanceOf(ToolFailed);
+  expect(error).not.toBeInstanceOf(GitHubUnanswered);
+});

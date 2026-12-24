@@ -9,6 +9,7 @@ import type {
 import { comparisonMoved } from "./prepare-round.ts";
 import { rateRefusal } from "../effects/ledger.ts";
 import {
+  GitHubRateLimited,
   person,
   PublicationProblem,
   RateLimited,
@@ -26,6 +27,8 @@ const LOOKS = 5;
 const LONGEST_MS = 300_000;
 /** The longest wait a request limit may ask of a publication. */
 const LONGEST_LIMIT_MS = 3_600_000;
+/** The least wait after a GitHub limit that names none, as GitHub asks. */
+const UNNAMED_LIMIT_MS = 60_000;
 
 /** A new delivery about the issue is read within seconds. Longer than this,
  * its facts have changed, and a person decides. */
@@ -118,9 +121,13 @@ function waitsToStart(
   );
 }
 
-/** The wait a refusal for a request limit asked for, if it named one. */
-const limitWait = (error: unknown): number | undefined =>
-  error instanceof RateLimited ? error.retryAfterMs : undefined;
+/** The wait a refusal for a request limit asked for. GitHub wants a minute
+ * where its answer names none. */
+function limitWait(error: unknown): number | undefined {
+  if (error instanceof GitHubRateLimited)
+    return error.retryAfterMs ?? UNNAMED_LIMIT_MS;
+  return error instanceof RateLimited ? error.retryAfterMs : undefined;
+}
 
 /** What an effect that is not done waits for before it is asked for again.
  * Throws when it has ended and did not happen. */

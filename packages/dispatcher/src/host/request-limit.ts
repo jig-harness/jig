@@ -76,7 +76,8 @@ const isUnanswered = ({ exit }: ToolFailed) => {
   const failure = ghRunFailure({
     code: typeof exit?.code === "number" ? exit.code : 1,
     stderr: exit?.stderr ?? "",
-    timedOut: false,
+    // The host ends a read at its deadline with a signal, not with a code.
+    timedOut: exit?.code === null,
   });
   return (
     failure?.code === "unreachable" ||
@@ -84,6 +85,10 @@ const isUnanswered = ({ exit }: ToolFailed) => {
     failure?.code === "too-costly"
   );
 };
+
+/** Whether the caller's deadline ended a read, and not a stop of the work. */
+const isOutOfTime = ({ aborted, reason }: AbortSignal) =>
+  aborted && reason instanceof DOMException && reason.name === "TimeoutError";
 
 /** Read a GitHub REST path with the host's gh, from the argv `gh-calls.ts`
  * built with `--include`. A refusal for a request limit says how long that
@@ -97,12 +102,14 @@ export async function readGitHub(
   try {
     return answerOf(await runGh(gh, args, limits)).body;
   } catch (error) {
-    if (!(error instanceof ToolFailed) || limits.signal.aborted) throw error;
+    const outOfTime = isOutOfTime(limits.signal);
+    if (!(error instanceof ToolFailed) || (limits.signal.aborted && !outOfTime))
+      throw error;
     // The answer's status and headers name a limit that gh's words may not.
     const { status, headers, body } = answerOf(error.exit?.stdout ?? "");
     if (isLimit(error) || gitHubRateLimit(status, headers, body, now))
       throw new GitHubLimited(error, gitHubWaitMs(headers, now));
-    if (isUnanswered(error)) throw new GitHubUnanswered(error);
+    if (outOfTime || isUnanswered(error)) throw new GitHubUnanswered(error);
     throw error;
   }
 }

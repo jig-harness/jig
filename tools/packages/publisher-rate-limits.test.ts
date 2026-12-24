@@ -231,3 +231,22 @@ test("a review reply GitHub's GraphQL limit refused for two minutes is given onl
   expect(waits).toEqual([expect.any(Number)]);
   expect(waits[0]).toBeGreaterThanOrEqual(120_000);
 });
+
+test("a pull request refused for a limit that names no wait is asked again after a minute at the earliest", async () => {
+  await using host = publisherScratch();
+  host.forge.throttled.push({
+    method: "POST",
+    path: /\/pulls$/,
+    status: 403,
+    message: "You have exceeded a secondary rate limit.",
+  });
+  const waits = pauses(host);
+  expect(
+    await host
+      .start({ settings: { approval: false } })
+      .publish(host.request(host.propose(host.patch()))),
+  ).toEqual(published);
+  expect(host.forge.pulls).toHaveLength(1);
+  expect(waits).toEqual([expect.any(Number)]);
+  expect(waits[0]).toBeGreaterThanOrEqual(60_000);
+});
