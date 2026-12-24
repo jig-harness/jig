@@ -1,4 +1,8 @@
-import type { PackageShard, ShardPhase } from "./ci-shards-manifest.ts";
+import {
+  type PackageShard,
+  type ShardPhase,
+  shardOfUnnamed,
+} from "./ci-shards-manifest.ts";
 
 interface CaseSelection {
   readonly names: readonly string[];
@@ -77,12 +81,15 @@ export function withDiscoveredPackageTests(
     shards.flatMap((shard) => shard.phases.flatMap((phase) => phase.files)),
   );
   const files = discovered.filter((file) => !declared.has(file));
-  if (files.length === 0) return shards;
-  return shards.map((shard) =>
-    shard.name === "program"
-      ? { ...shard, phases: [...shard.phases, { kind: "walkthrough", files }] }
-      : shard,
-  );
+  return shards.map((shard) => {
+    const own = files.filter((file) => shardOfUnnamed(file) === shard.name);
+    return own.length > 0
+      ? {
+          ...shard,
+          phases: [...shard.phases, { kind: "walkthrough", files: own }],
+        }
+      : shard;
+  });
 }
 
 function fileBatch(phase: ShardPhase, file: string): PackageTestBatch {
@@ -130,7 +137,12 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/hub-merge-readiness.test.ts": 13,
   "tools/packages/hub-retry.test.ts": 10,
   "tools/packages/hub-postgres-store.test.ts": 69,
-  "tools/packages/hub-postgres-schema.test.ts": 9,
+  "tools/packages/hub-postgres-schema.test.ts": 26,
+  "tools/packages/hub-postgres-storage.test.ts": 231,
+  "tools/packages/hub-postgres-recovery.test.ts": 54,
+  "tools/packages/hub-postgres-dialect.test.ts": 5,
+  "tools/packages/hub-postgres-redo.test.ts": 5,
+  "tools/packages/postgres-own-databases.test.ts": 1,
   "tools/packages/agent-question.test.ts": 26,
   "tools/packages/recovery-log/hub-start.test.ts": 67,
   "tools/packages/recovery-log/postgres-checkpoint.test.ts": 6,

@@ -39,7 +39,9 @@ import {
   type PackageShard,
   type PhaseKind,
   type ShardPhase,
+  shardOfUnnamed,
 } from "./ci-shards-manifest.ts";
+import { showPostgresServers } from "./hub-postgres-logs.ts";
 import { requiredRetryCases } from "./hub-retry-cases.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import {
@@ -860,8 +862,9 @@ export async function runShard(
     console.error("JIG_HUB_POSTGRES_TEST_URL is empty or unset");
     return 1;
   }
-  const discovered =
-    shard.name === "program" ? discoverPostgresPackageTests(root) : [];
+  const discovered = discoverPostgresPackageTests(root).filter(
+    (file) => shardOfUnnamed(file) === shard.name,
+  );
   const planned = withDiscoveredPackageTests(PACKAGE_SHARDS, discovered);
   const allPhases =
     planned.find((candidate) => candidate.name === shardName)?.phases ??
@@ -880,7 +883,9 @@ export async function runShard(
     return 1;
   }
   await prepareProtocol();
-  return await runHalves(root, shardName, halves, env, timeoutSeconds);
+  const code = await runHalves(root, shardName, halves, env, timeoutSeconds);
+  if (code !== 0 && env.GITHUB_ACTIONS) await showPostgresServers(root);
+  return code;
 }
 
 async function runHalves(
