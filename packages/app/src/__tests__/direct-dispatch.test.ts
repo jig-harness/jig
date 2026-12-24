@@ -660,27 +660,37 @@ const thirdRow = {
   },
 };
 
-test("an issue whose source allows other IDs than UUIDs is dispatched through the Hub alone", async () => {
-  const { fixture, actions, calls, confirm } = await openHosted({
-    row: thirdRow,
-  });
-  try {
-    const prepared = await fixture.writes.prepareDispatch(thirdRow, signal);
-    expect(prepared).toMatchObject({
-      target: `PROJ-42 · ${thirdRow.repoId}`,
-      write: "Dispatch through Jig",
-    });
-    await confirm();
-    await until(() => actions.root.textContent.includes("Dispatched by Jig"));
-    expect(calls).toMatchObject([
-      { kind: "work.dispatch", payload: { workId: thirdRow.workId } },
-    ]);
-    expect(actions.root.textContent).not.toContain("Linear");
-    expect(fixture.github.writes).toEqual([]);
-  } finally {
-    actions.dispose();
-  }
-});
+test.each([
+  ["PROJ-42", "10042"],
+  ["ABC", "abc"],
+])(
+  "issue %s of a source that allows other IDs than UUIDs is dispatched through the Hub alone",
+  async (issueKey, issueId) => {
+    const row = {
+      ...thirdRow,
+      issueKey,
+      workId: `issue:fake.site:10000:${issueId}`,
+      issueRef: { ...thirdRow.issueRef, issueId, issueKey },
+    };
+    const { fixture, actions, calls, confirm } = await openHosted({ row });
+    try {
+      const prepared = await fixture.writes.prepareDispatch(row, signal);
+      expect(prepared).toMatchObject({
+        target: `${issueKey} · ${row.repoId}`,
+        write: "Dispatch through Jig",
+      });
+      await confirm();
+      await until(() => actions.root.textContent.includes("Dispatched by Jig"));
+      expect(calls).toMatchObject([
+        { kind: "work.dispatch", payload: { workId: row.workId } },
+      ]);
+      expect(actions.root.textContent).not.toContain("Linear");
+      expect(fixture.github.writes).toEqual([]);
+    } finally {
+      actions.dispose();
+    }
+  },
+);
 
 test("a Linear issue without a UUID, and one of an unknown source, is not dispatched", () => {
   expect(hubDispatchIssue(linearRow)).toBe(true);

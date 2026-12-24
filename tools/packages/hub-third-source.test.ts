@@ -16,7 +16,11 @@ import {
   pickupTerms,
   trackerIssueWork,
 } from "../../packages/hub/src/program/issue-offers.ts";
-import { mayMoveTo, mayPark } from "../../packages/hub/src/storage/followup.ts";
+import {
+  mayMoveTo,
+  mayPark,
+  mayWrite,
+} from "../../packages/hub/src/storage/followup.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import { stubRunners } from "./hub-linear-e2e-harness.ts";
@@ -262,6 +266,26 @@ test("nothing writes to the tracker of an unsupported source", () => {
   expect(
     mayPark(SITE, { targetState: "Parked", removeLabels: [] }, undefined),
   ).toBe(false);
+  const digest = `sha256:${"d".repeat(64)}`;
+  for (const [sourceInstanceId, allowed] of [
+    ["github.com", true],
+    ["org", true],
+    [SITE, false],
+  ] as const) {
+    const issue = { sourceInstanceId, itemId: ISSUE };
+    const place = { ...issue, bindingAuthorityGeneration: 1 };
+    for (const target of [
+      { ...place, action: "comment", bodyDigest: digest },
+      { ...place, action: "operator-comment", bodyDigest: digest },
+      {
+        ...place,
+        action: "create-followup",
+        titleDigest: digest,
+        bodyDigest: digest,
+      },
+    ] as const)
+      expect(mayWrite(issue, target)).toBe(allowed);
+  }
   expect(() =>
     followupTrackerFor(
       {

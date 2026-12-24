@@ -62,7 +62,8 @@ import {
   workAdmissionRefusal,
 } from "./replay.ts";
 import { spentEffectReceipt } from "./spent-effect-receipt.ts";
-import { type ExclusiveTarget, ownerDutyOfAttempt, targetKey } from "./work.ts";
+import { type ExclusiveTarget, targetKey } from "./exclusive-target.ts";
+import { ownerDutyOfAttempt } from "./work.ts";
 
 import {
   bindPublisherLease,

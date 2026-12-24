@@ -19,11 +19,10 @@ import type { SourceItemRef } from "./source-model.ts";
 import { latestWatermark } from "./source-reads.ts";
 import {
   type ExclusiveTarget,
-  insertOffer,
-  offerBody,
   targetHeld,
   targetKey,
-} from "./work.ts";
+} from "./exclusive-target.ts";
+import { insertOffer, offerBody } from "./work.ts";
 import { sourceItemOf } from "./work-id.ts";
 
 export interface PullOfferTerms extends Omit<CheckedHost, "nowMs"> {

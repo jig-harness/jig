@@ -23,7 +23,6 @@ import {
   hostedConfirmationChanged,
   type HostedDispatchRecovery,
   hostedDispatchRecovery,
-  hostedIssue,
   hubDispatchIssue,
   LINEAR_LABEL_UNCONFIRMED,
   isPlace,
@@ -736,7 +735,7 @@ export class PersonalWrites {
       place,
       this.dispatchSubject(row),
       idempotencyKey,
-      hostedIssue(row) ? this.vault.accountFor(place.repo) : undefined,
+      place.linear ? undefined : this.vault.accountFor(place.repo),
     );
   }
 

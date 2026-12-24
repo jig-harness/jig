@@ -437,6 +437,9 @@ export function mayPark(
   );
 }
 
+/** The trackers that a host may write to. */
+const WRITABLE: ReadonlySet<string> = new Set(["github", "linear"]);
+
 /** A follow-up launches nothing but a follow-up, pushes nothing, and writes to
  * the tracker only what is listed here, on the issue whose change was merged.
  * A pickup attempt for an external tracker (such as Linear) may also perform
@@ -453,10 +456,19 @@ export function withinFollowup(
     return (target.workflow === "followup.execute") === !!followup;
   if (!("sourceInstanceId" in target)) return !followup;
   if (!followup) return withinPickupClaim(workId, target);
-  const issue = issueTargetOf(followup);
+  return mayWrite(issueTargetOf(followup), target, authorized);
+}
+
+/** Whether the follow-up of a merge may make this write on its issue. */
+export function mayWrite(
+  issue: ReturnType<typeof issueTargetOf>,
+  target: TrackerTarget,
+  authorized?: GitHubFollowupPolicy,
+): boolean {
   if (
     target.sourceInstanceId !== issue.sourceInstanceId ||
-    target.itemId !== issue.itemId
+    target.itemId !== issue.itemId ||
+    !WRITABLE.has(sourceKindOf(target.sourceInstanceId))
   )
     return false;
   switch (target.action) {
@@ -464,10 +476,10 @@ export function withinFollowup(
     case "operator-comment":
       return true;
     case "park-issue":
-      return mayPark(issue.sourceInstanceId, target, authorized?.parking);
+      return mayPark(target.sourceInstanceId, target, authorized?.parking);
     case "state-transition":
       return mayMoveTo(
-        issue.sourceInstanceId,
+        target.sourceInstanceId,
         target.targetState,
         target.removeLabels,
         authorized?.closeLabels,

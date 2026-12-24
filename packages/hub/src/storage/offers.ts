@@ -51,6 +51,7 @@ import { settlementOf } from "./pull-settlement.ts";
 import { coveredByTakeover } from "./pull-takeover.ts";
 import { closedSinceDispatch } from "./source.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
+import { targetHeld, targetKey } from "./exclusive-target.ts";
 import {
   blockingControls,
   decodeOffer,
@@ -59,8 +60,6 @@ import {
   offerBody,
   offeredEventRow,
   offerStands,
-  targetHeld,
-  targetKey,
   type WorkOffer,
 } from "./work.ts";
 import { isolationVerified } from "./publication-record.ts";

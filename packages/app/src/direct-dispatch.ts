@@ -153,10 +153,11 @@ function trackerPlace(
   { issueId: id, issueKey }: IssueDependencyRef,
   kind: SourceKind,
 ): Place | undefined {
-  const number = Number(/-(\d{1,15})$/.exec(issueKey)?.[1]);
-  if (!Number.isSafeInteger(number) || number <= 0) return undefined;
+  const number = Number(/-(\d{1,15})$/.exec(issueKey)?.[1] ?? 0);
   const place = { repo, number, id, pull: false };
-  return kind === "linear" ? { ...place, linear: true } : place;
+  // Another kind's key need not end in a number, and the Hub alone acts on it.
+  if (kind !== "linear") return place;
+  return number > 0 ? { ...place, linear: true } : undefined;
 }
 
 /** Labels move without a new evidence revision, so what is sent must come from
@@ -788,16 +789,18 @@ export function buildHostedPrepared(
 ) {
   const label = place.pickup?.label;
   const hosted = hostedIssue(row);
+  // GitHub's account has no part in the issue of another tracker.
+  const sender = hosted ? account : undefined;
   return {
     kind: "dispatch" as const,
     hosted: true as const,
     idempotencyKey,
     subject,
-    sender: account
+    sender: sender
       ? {
-          login: account.login,
-          dispatchTo: account.dispatchTo,
-          revision: account.revision,
+          login: sender.login,
+          dispatchTo: sender.dispatchTo,
+          revision: sender.revision,
         }
       : { login: "", dispatchTo: "", revision: "" },
     row,
@@ -807,9 +810,9 @@ export function buildHostedPrepared(
       : `${row.issueKey} · ${place.repo}`,
     write: place.linear
       ? "Dispatch through Jig and add the configured Linear pickup label if permitted"
-      : hostedDispatchSummary(label, account?.login),
+      : hostedDispatchSummary(label, sender?.login),
     warning:
-      label && !account
+      label && !sender
         ? `No unlocked token answers for ${place.repo.split("/")[0]}. Jig will dispatch without adding ${label} on GitHub.`
         : undefined,
     requests: 0,

@@ -50,7 +50,7 @@ import {
   type GiveBackState,
   keepGiveBack,
 } from "./source-give-back.ts";
-import type { ExclusiveTarget } from "./work.ts";
+import type { ExclusiveTarget } from "./exclusive-target.ts";
 
 const BINDING = "source-binding";
 const OWNER = "source-owner";
