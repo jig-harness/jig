@@ -6,7 +6,7 @@ import Reading from "../../../layouts/Reading.astro";
 import { criteriaOf, moduleDoc, moduleMeta, modules } from "../../../lib/data/index.ts";
 import { LEVEL_NAME, LEVELS } from "../../../lib/data/modules.ts";
 import { md, mdInline } from "../../../lib/markdown.ts";
-import { headingId } from "../../../lib/view.ts";
+import { headingId } from "../../../lib/source.ts";
 
 export function getStaticPaths() {
   return modules().map((m) => ({ params: { id: m.id } }));

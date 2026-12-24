@@ -5,7 +5,7 @@ import { markdownOptions } from "./markdown-options.ts";
 const repoRoot = join(import.meta.dir, "../../..");
 
 async function render(source: string): Promise<string> {
-  const options = markdownOptions(repoRoot);
+  const options = markdownOptions({ root: repoRoot });
   const processor = await options.processor.createRenderer(options);
   return (await processor.render(source)).code;
 }

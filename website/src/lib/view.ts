@@ -99,13 +99,3 @@ export function levelRank(level: string): number {
         ? 1
         : 0;
 }
-
-/** The anchor GitHub gives a heading, so links written for the repository land. */
-export function headingId(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[`*[\]()]/g, "")
-    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
-    .trim()
-    .replace(/\s/g, "-");
-}

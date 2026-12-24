@@ -4,17 +4,17 @@
  * a whole page. `from` is the repository path of the document the fragment
  * comes from, so its relative links resolve as they do in the document.
  */
-import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { MarkdownRenderer } from "@astrojs/markdown-remark";
 import { markdownOptions } from "./markdown-options.ts";
-import { repoRoot } from "./site.ts";
+import { fileOf } from "./repository.ts";
+import { repository } from "./site.ts";
 
 let renderer: Promise<MarkdownRenderer> | undefined;
 
 function processor(): Promise<MarkdownRenderer> {
   if (!renderer) {
-    const options = markdownOptions(repoRoot);
+    const options = markdownOptions(repository);
     renderer = options.processor.createRenderer(options);
   }
   return renderer;
@@ -22,7 +22,7 @@ function processor(): Promise<MarkdownRenderer> {
 
 /** Block HTML: paragraphs, lists, tables, code. */
 export async function md(source: string, from: string): Promise<string> {
-  const fileURL = pathToFileURL(join(repoRoot, from));
+  const fileURL = pathToFileURL(fileOf(repository, from));
   const { code } = await (await processor()).render(source, { fileURL });
   return code;
 }

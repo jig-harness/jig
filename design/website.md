@@ -49,7 +49,8 @@ carries the hub's status:
 > The hub runs Jig's own development and has no public release. The version
 > you can install, v0.442.6, runs Jig in your session.
 
-The build reads the version in that sentence from the repository; nobody
+The build reads the version in that sentence from the `stable` channel
+([one source, in two versions](#one-source-the-repositorys-documents)); nobody
 types it into a page. The status stands once on a page, in ordinary text.
 Another section that shows something of the hub says in its own words that
 the installable version does not have it. What is not built stays marked as
@@ -250,6 +251,29 @@ nothing the site states is typed twice. Those documents are therefore the
 site's copy, and are written for its readers rather than for Jig's
 maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions-mandatory)).
 
+The files are read in two versions, chosen in one place
+(`website/src/lib/repository.ts`):
+
+- `plugin/`, `modules/` and `profiles/`, which people install or adopt by
+  version, come from the tag that `stable` carries, since the README's install
+  commands follow that channel. Their pages name the version and link to its
+  release notes. `JIG_SITE_VERSION=v0.442.6` builds the site for another tag,
+  to see it as it will be after a promotion.
+- Every other file comes from the commit being built: it describes Jig's
+  development, the hub or the site. The agent prompt on `/adopt/` is one of
+  these, because it runs before anything is installed.
+- A link from one version into the other whose document or heading is not in
+  the version the site shows opens on GitHub instead, in the version it was
+  written against. A skill that only `main` has also opens there.
+- `scripts/check-version.ts` fails the build when a page for users asks for the
+  standalone harness and the installable version does not have it.
+- The build refuses a version that lacks a document a fixed page is made from,
+  and names the document. Until `stable` carries a later version, nothing
+  deploys and the published site stays as it is.
+
+A parser reads both `main` and the installable version, so a pull request that
+changes a document's shape keeps the parser able to read the released one.
+
 - **Parsers** in `website/src/lib/data/` read each kind of document into the
   parts its page lays out: a module README into its problem, invariant,
   three levels, adoption steps, status and mechanics sections; the criteria
@@ -265,9 +289,9 @@ maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions
   build. The parsers are pure functions over text, and
   `data.test.ts` runs them against the real files, so a document whose
   structure a page relies on cannot change shape unnoticed.
-- **Rendering**: whole documents go through Astro's content collection
-  (`src/content.config.ts`); fragments (an invariant, a table cell) through
-  `src/lib/markdown.ts`, with the same plugins:
+- **Rendering**: Astro's content collection (`src/content.config.ts`) lists the
+  skills and agents that have a page; documents and fragments (an invariant, a
+  table cell) are rendered by `src/lib/markdown.ts`, with these plugins:
   - `remark-repo-links.ts` resolves every link from the document's own
     path (`routes.ts`): a file the site has a page for links to that page, a
     glossary link to the term its text names (as a term whose definition
@@ -474,7 +498,8 @@ and the adoption guides' profile choice.
   `robots.txt` or `X-Robots-Tag`. Only an address that forwards and the
   dashboard demo's own address carry `noindex`.
 - **Deploy**: `.github/workflows/website.yml` deploys every push to `main`
-  (the site renders the documents, so most changes reach it). It needs the
+  (the site renders the documents, so most changes reach it), and again when a
+  `channels` run moves `stable`. It needs the
   `CLOUDFLARE_API_TOKEN` secret of the `website` environment: a token
   limited to the account's Workers scripts and the zone's routes and
   domain-name records. To deploy from a machine instead, log in with
@@ -583,7 +608,7 @@ What a statement rests on decides who keeps it true:
 
 | Kept true by | Statements |
 |--------------|------------|
-| The repository, read at each build | version, modules, skills, glossary, roadmap, statistics |
+| The repository, read at each build | installable version, modules, skills, glossary, roadmap, statistics |
 | A test | addresses, links, the document parts each page needs, the dashboard's section names |
 | A hand | the sentences of the home page's scene, figures, the demo's sample team, the dashboard's pictures, Security, Models and learning, Why Jig |
 

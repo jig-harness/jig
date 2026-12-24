@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { installFrom } from "./install.ts";
+import { installFrom, withPrompt } from "./install.ts";
 
 const README = readFileSync(
   join(import.meta.dir, "../../../plugin/README.md"),
@@ -15,6 +15,18 @@ test("reads the install commands and the agent's prompt from the plugin's README
   expect(codex.split("\n")).toHaveLength(2);
   expect(codex).toContain("codex plugin add jig@jig");
   expect(prompt).toContain("audit it");
+});
+
+test("shows a released README's commands with the current prompt", () => {
+  const released = README.replaceAll("#stable", "#stable-then").replace(
+    "In Codex, if the jig:audit skill",
+    "If the jig:audit skill",
+  );
+  const { claude, prompt } = installFrom(released, README);
+  expect(claude).toEndWith("#stable-then");
+  expect(prompt).toContain("In Codex, if the jig:audit skill");
+  expect(withPrompt(released, README)).toContain(prompt);
+  expect(withPrompt(released, README)).toContain("#stable-then");
 });
 
 test("refuses a README without a command the page shows", () => {

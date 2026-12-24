@@ -1,32 +1,54 @@
 /**
  * Facts the whole site states, read from the repository at build time so
- * they cannot drift: the plugin's version and its release date.
+ * they cannot drift: the version a reader can install and its release date.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { Defect } from "../../../plugin/shared/outcome.ts";
+import { fileOf, refOf, type Repository } from "./repository.ts";
+import { REPO_URL } from "./routes.ts";
 
 /** The repository root, given by astro.config.ts. */
 export const repoRoot: string = import.meta.env.JIG_REPO_ROOT;
 
-/** A repository file's text, by its path from the repository root. */
+/** The repository in the versions the site shows (repository.ts). */
+export const repository: Repository = {
+  root: repoRoot,
+  installable: import.meta.env.JIG_INSTALLABLE,
+};
+
+/**
+ * A repository file's text, by its path from the repository root: the
+ * installable version's for what it ships, else the checkout's.
+ */
 export function read(path: string): string {
-  return readFileSync(join(repoRoot, path), "utf8");
+  return readFileSync(fileOf(repository, path), "utf8");
 }
+
+/** The names in a repository folder, in the version `read` reads; none when it has no such folder. */
+export function list(folder: string): string[] {
+  const at = fileOf(repository, folder);
+  return existsSync(at) ? readdirSync(at).sort() : [];
+}
+
+/** A document's address on GitHub, in the version the site shows. */
+export const sourceHref = (path: string): string =>
+  `${REPO_URL}/blob/${refOf(repository, path)}/${path}`;
+
+/** The version a page made from this document describes, when it is an installable one. */
+export const versionOf = (path: string): string | undefined =>
+  refOf(repository, path) === "main" ? undefined : installable().version;
 
 export interface Release {
   version: string;
   date: string;
 }
 
-/** The current plugin version and the date of its changelog heading. */
-export function currentRelease(): Release {
-  const manifest: unknown = JSON.parse(
-    read("plugin/.claude-plugin/plugin.json"),
-  );
-  const version =
-    typeof manifest === "object" && manifest !== null && "version" in manifest
-      ? String(manifest.version)
-      : "";
+/** The version the site's install commands give, and the date it was released. */
+export function installable(): Release {
+  const { version } = repository.installable ?? {};
+  if (!version)
+    throw new Defect("astro.config.ts gave the site no installable version");
   const heading = new RegExp(
     `^## \\[${version.replace(/\./g, "\\.")}\\] - (\\d{4}-\\d{2}-\\d{2})`,
     "m",

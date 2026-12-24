@@ -1,9 +1,9 @@
 ---
 // How far the hub is, as ordinary text at the place where a reader would act
 // on it. The version is read from the repository.
-import { currentRelease } from "../lib/site.ts";
+import { installable } from "../lib/site.ts";
 
-const { version } = currentRelease();
+const { version } = installable();
 ---
 
 <p class="hub-note">

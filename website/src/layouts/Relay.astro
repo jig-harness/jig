@@ -4,7 +4,7 @@ import "../styles/motion.css";
 import Header from "../components/Header.astro";
 import Logo from "../components/Logo.astro";
 import { REPO_URL } from "../lib/routes.ts";
-import { currentRelease, shownMenu } from "../lib/site.ts";
+import { installable, shownMenu } from "../lib/site.ts";
 
 interface Props {
   title: string;
@@ -15,7 +15,7 @@ const {
   title,
   description = "Delivery practices for teams that build and maintain software with AI coding agents.",
 } = Astro.props;
-const { version } = currentRelease();
+const { version } = installable();
 const pageTitle = title === "Jig" ? "Jig Harness: from issue to merge" : `${title} · Jig Harness`;
 ---
 

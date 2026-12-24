@@ -273,6 +273,11 @@ test("release, channels and website start for main alone, and no event starts a 
     branches: ["main"],
   });
   expect(workflowOn("website.yml").push).toEqual({ branches: ["main"] });
+  // The site describes the version on stable, so a promotion deploys it.
+  expect(workflowOn("website.yml").workflow_run).toEqual({
+    workflows: ["channels"],
+    types: ["completed"],
+  });
   expect(Object.keys(workflowOn("channels.yml")).sort()).toEqual([
     "workflow_call",
     "workflow_dispatch",

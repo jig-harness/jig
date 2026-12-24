@@ -1445,6 +1445,8 @@ areas:
       - "packages/harness/src/skills/code-stats/**"
       # What builds the hub's dashboard for the live demo.
       - "tools/packages/{boundaries,build-package,evidence,inputs}.ts"
+      # What reads the version the stable channel carries.
+      - "tools/plugin/{artifact,channel}.ts"
       - ".config/jig.yaml"
       - "plugin/agents/*.md"
       - "tools/*/README.md"

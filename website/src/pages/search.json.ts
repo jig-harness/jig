@@ -19,7 +19,7 @@ import {
 import { LEVEL_NAME, LEVELS } from "../lib/data/modules.ts";
 import { protocolChapters } from "../lib/protocol-source.ts";
 import type { SearchEntry } from "../lib/search.ts";
-import { headingId } from "../lib/view.ts";
+import { headingId } from "../lib/source.ts";
 
 const plain = (md: string) =>
   md

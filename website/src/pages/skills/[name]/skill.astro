@@ -2,8 +2,7 @@
 import Reading from "../../../layouts/Reading.astro";
 import { type Doc as DocEntry, docsMatching, titleOf } from "../../../lib/docs.ts";
 import { md } from "../../../lib/markdown.ts";
-import { sections, withoutTitle } from "../../../lib/source.ts";
-import { headingId } from "../../../lib/view.ts";
+import { headingId, sections, withoutTitle } from "../../../lib/source.ts";
 
 // The agent-facing contract of a skill whose main page is its human README.
 export async function getStaticPaths() {

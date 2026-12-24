@@ -1,8 +1,13 @@
 /**
  * What a visitor pastes to install Jig, read from the plugin's README, so the
- * Adopt page never states a command the README has changed.
+ * Adopt page never states a command the README has changed. The commands are
+ * the installable version's. The prompt for an agent is the checkout's: it
+ * runs before anything is installed, so a correction to it reaches readers
+ * without a release.
  */
-import { read } from "./site.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { read, repoRoot } from "./site.ts";
 import { section, sections } from "./source.ts";
 
 const FROM = "plugin/README.md";
@@ -29,7 +34,14 @@ export interface Install {
   prompt: string;
 }
 
-export function installFrom(readme: string): Install {
+/** The prompt that has an agent set Jig up, as a README gives it. */
+const promptIn = (readme: string): string =>
+  block(
+    section(sections(readme), "Set up from an agent session"),
+    "Set up Jig",
+  );
+
+export function installFrom(readme: string, current = readme): Install {
   const all = sections(readme);
   const commands = section(all, "Install the plugin");
   const claudeFrom = /Claude Code older than (\d+(?:\.\d+)+)/.exec(
@@ -43,8 +55,17 @@ export function installFrom(readme: string): Install {
     claudeFrom,
     claude: block(commands, "claude plugin install"),
     codex: block(commands, "codex plugin marketplace add"),
-    prompt: block(section(all, "Set up from an agent session"), "Set up Jig"),
+    prompt: promptIn(current),
   };
 }
 
-export const install = (): Install => installFrom(read(FROM));
+/** A released README with the current prompt in the place of its own. */
+export const withPrompt = (readme: string, current: string): string =>
+  readme.replace(promptIn(readme), () => promptIn(current));
+
+const current = (): string => readFileSync(join(repoRoot, FROM), "utf8");
+
+export const install = (): Install => installFrom(read(FROM), current());
+
+/** The plugin guide the site shows. */
+export const pluginGuide = (): string => withPrompt(read(FROM), current());
