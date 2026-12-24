@@ -513,8 +513,10 @@ async function checkPendingApproval(
       () => true,
       () => false,
     ))
-  )
+  ) {
     fail("the original Publish target no longer approves");
+    return;
+  }
   // The answer to the recorded decision takes the button away.
   await publish
     .waitFor({ state: "detached", timeout: 10_000 })
@@ -799,7 +801,7 @@ async function check(
       )
       .catch((cause) => {
         throw new Error(
-          `${name} ${width} ${theme}: waiting for Manrope and dashboard layout before measuring review rounds`,
+          "waiting for Manrope and dashboard layout before measuring review rounds",
           { cause },
         );
       });
