@@ -1,15 +1,39 @@
 ---
-import StepScene from "../components/StepScene.astro";
+// Home: what Jig is, the scene that explains each step from issue to merge,
+// how a team runs it, the dashboard, and the audit a repository starts with.
+// The headline, what Jig is and the ways to run it are README.md's; the steps
+// are lib/steps.ts's.
+import DeviceFrame from "../components/DeviceFrame.astro";
 import FormerAnchors from "../components/FormerAnchors.astro";
+import HubStatus from "../components/HubStatus.astro";
+import RunFigure from "../components/RunFigure.astro";
+import SkillCommand from "../components/SkillCommand.astro";
+import StepScene from "../components/StepScene.astro";
+import ThemePicture from "../components/ThemePicture.astro";
 import Relay from "../layouts/Relay.astro";
 import { readme } from "../lib/data/index.ts";
 import { plain } from "../lib/data/modules.ts";
 import { mdInline } from "../lib/markdown.ts";
+import { REPO_URL } from "../lib/routes.ts";
+import { hasPage } from "../lib/site.ts";
 
-const { opening } = readme();
+const { opening, runs } = readme();
+const inline = (text: string) => mdInline(text, "README.md");
 const words = opening.headline.split(" ");
-const last = words.pop();
-const statement = await mdInline(opening.statement, "README.md");
+const lastWord = words.pop();
+const statement = await inline(opening.statement);
+/** Where each way to run Jig is told in full, by its lead in README.md. */
+const RUN_PAGES = {
+  "In your session": { kind: "session", href: "/adopt/", text: "Install Jig in a repository" },
+  "With a hub": { kind: "hub", href: "/factory/unattended/", text: "What a hub adds" },
+} as const;
+const ways = await Promise.all(
+  runs.map(async (run) => {
+    const page = RUN_PAGES[run.lead as keyof typeof RUN_PAGES];
+    if (!page) throw new Error(`README.md: "How a team runs it" lists "${run.lead}", which the home page has no figure for`);
+    return { lead: run.lead, html: await inline(run.body), ...page };
+  }),
+);
 ---
 
 <Relay title="Jig" description={plain(opening.statement)}>
@@ -17,17 +41,76 @@ const statement = await mdInline(opening.statement, "README.md");
     <div class="wrap stage">
       <div class="text">
         <p class="eyebrow open"><span class="signal"></span>For teams that use coding agents</p>
-        <h1 class="display">{words.join(" ")} <em>{last}</em></h1>
+        <h1 class="display">{words.join(" ")} <em>{lastWord}</em></h1>
         <p class="lede" set:html={statement} />
         <div class="actions">
           <a class="btn" href="/adopt/">Install Jig</a>
-          <a class="go" href="/factory/">See how it works</a>
+          <a class="go" href="/factory/">How it works</a>
         </div>
       </div>
-      <StepScene />
+      <div class="scene">
+        <FormerAnchors ids={["problems", "problems-h", "run", "run-h"]} />
+        <StepScene />
+        <p class="real"><a class="go" href={`${REPO_URL}/pull/4811`}>Example on GitHub: a pull request of Jig's own that failed a check and was repaired</a></p>
+      </div>
     </div>
   </section>
-  <section class="band wrap" id="audit"><FormerAnchors ids={["close-h","dash-h","dashboard","day-one","factory","factory-h","limits","map","map-h","problems","problems-h","run","run-h","ways-h"]} /></section>
+
+  <section class="band" aria-labelledby="ways">
+    <div class="wrap">
+      <FormerAnchors ids={["factory", "factory-h", "ways-h"]} />
+      <h2 class="display" id="ways">How a team runs it</h2>
+      <div class="ways">
+        {
+          ways.map((w) => (
+            <article class="panel">
+              <RunFigure kind={w.kind} />
+              <div class="way">
+                <h3 class="display">{w.lead}</h3>
+                <p set:html={w.html} />
+                {w.kind === "hub" && <HubStatus />}
+                <p class="on"><a class="go" href={w.href}>{w.text}</a></p>
+              </div>
+            </article>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+
+  <section class="band board" aria-labelledby="dashboard">
+    <div class="wrap">
+      <FormerAnchors ids={["dash-h"]} />
+      <div class="head-row">
+        <h2 class="display" id="dashboard">See which changes need a decision</h2>
+        <p class="lede">The dashboard is part of the hub, so it is not in the version you can install. It lists every change the agents work on. You can answer an agent's question from your desk or your phone while the other changes go on.</p>
+      </div>
+      <div class="devices">
+        <DeviceFrame kind="desktop" label="Picture of the dashboard, with sample data" class="desk">
+          <ThemePicture src="/dashboard/work-desktop" width={1860} height={1350} alt="The dashboard on a desktop: the changes in progress with their state, one ready to merge and two waiting for a decision." />
+        </DeviceFrame>
+        <DeviceFrame kind="phone" class="hand">
+          <ThemePicture src="/dashboard/inbox-phone" width={780} height={1800} alt="The dashboard's inbox on a phone: a question that needs an answer, and a change that is ready to merge." />
+        </DeviceFrame>
+      </div>
+      {hasPage("/dashboard/") && <p class="on"><a class="go" href="/dashboard/">Try the dashboard with sample data</a></p>}
+    </div>
+  </section>
+
+  <section class="band" id="audit" aria-labelledby="audit-head">
+    <div class="wrap audit">
+      <div>
+        <FormerAnchors ids={["day-one", "limits", "map", "map-h", "close-h"]} />
+        <h2 class="display" id="audit-head">Start with an audit</h2>
+        <p class="lede">The audit compares your repository with the practices Jig recommends, such as tests that can block a merge, written instructions for agents and a record of decisions. It tells you what is missing and what to do first. In your repository it writes one file, its own record.</p>
+        <p class="on"><a class="go" href="/adopt/">How to install Jig</a></p>
+      </div>
+      <div class="panel command">
+        <p class="label">Once Jig is installed, type this in your coding agent</p>
+        <SkillCommand name="audit" />
+      </div>
+    </div>
+  </section>
 </Relay>
 
 <style>
@@ -41,7 +124,7 @@ const statement = await mdInline(opening.statement, "README.md");
     grid-template-columns: 42% 58%;
     align-items: center;
     min-height: clamp(580px, 47vw, 714px);
-    padding-block: 44px;
+    padding-block: 40px 28px;
   }
   .text {
     position: relative;
@@ -75,6 +158,88 @@ const statement = await mdInline(opening.statement, "README.md");
   .actions {
     margin-top: 32px;
   }
+  .on {
+    margin: 0;
+  }
+  .real {
+    margin: 4px 0 0;
+  }
+  .real .go {
+    display: inline-block;
+    padding-block: 11px;
+    font-size: 14.5px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  .real .go::after {
+    content: "↗";
+  }
+  .ways {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
+    margin-top: 36px;
+  }
+  .ways article {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .way {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 12px;
+    padding: 26px clamp(20px, 2.4vw, 32px) 16px;
+  }
+  .way > p {
+    margin: 0;
+    max-width: 58ch;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  .way .on {
+    margin-top: auto;
+  }
+  .board {
+    overflow: clip;
+    background:
+      radial-gradient(ellipse at 38% 52%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 61%),
+      linear-gradient(180deg, var(--bg), color-mix(in srgb, var(--card) 46%, var(--bg)));
+  }
+  .board h2 {
+    max-width: 21ch;
+  }
+  /* The phone stands in front of the desktop's lower right corner. */
+  .devices {
+    position: relative;
+    margin: 40px 0 26px;
+    padding: 0 9% 44px 0;
+  }
+  .devices :global(.hand) {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 22.5%;
+  }
+  .audit {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    gap: 28px clamp(24px, 6vw, 88px);
+    align-items: center;
+  }
+  .audit .lede {
+    margin: 18px 0 14px;
+  }
+  .command {
+    padding: 24px 26px;
+  }
+  .command .label {
+    margin: 0 0 14px;
+    letter-spacing: 0;
+    text-transform: none;
+    font-size: 15px;
+  }
   @media (width <= 1050px) {
     .stage {
       grid-template-columns: 45% 55%;
@@ -92,6 +257,29 @@ const statement = await mdInline(opening.statement, "README.md");
     }
     .actions {
       margin-top: 22px;
+    }
+    .ways,
+    .audit {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .devices {
+      padding: 0 0 0 0;
+    }
+  }
+  @media (width > 860px) {
+    .real {
+      margin: 6px 4% 0 6%;
+    }
+  }
+  /* On a phone only the phone's picture is large enough to read. */
+  @media (width <= 620px) {
+    .devices :global(.desk) {
+      display: none;
+    }
+    .devices :global(.hand) {
+      position: relative;
+      width: min(290px, 100%);
+      margin-inline: auto;
     }
   }
 </style>

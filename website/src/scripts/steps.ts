@@ -6,12 +6,12 @@
  */
 import { motion, onMotion, setMotion, watchView } from "./motion.ts";
 
-/** How long the light stands at a station: long enough to read its sentence
- *  at an easy pace, about 200 words a minute, with time to find it first. */
+/** How long the light stands at a station: time to find the sentence, then to
+ *  read it at 260 words a minute. Pause is there for whoever needs longer. */
 const dwellFor = (text: string): number =>
-  1500 + text.trim().split(/\s+/).length * 300;
+  1200 + text.trim().split(/\s+/).length * 230;
 /** The light's pace, in the drawing's units per millisecond. */
-const PACE = 0.17;
+const PACE = 0.1;
 
 /** A stretch of the light's way: along which path, from where to where, each
  *  a share of the path's length. */
@@ -189,6 +189,7 @@ function setUp(root: HTMLElement): void {
     root.classList.toggle("halted", !runs);
     if (!run) return;
     run.hidden = motion() === "none";
+    root.querySelector("[data-hint]")?.removeAttribute("hidden");
     run.title = runs ? "Pause motion" : "Play motion";
     run.setAttribute("aria-label", run.title);
   }
