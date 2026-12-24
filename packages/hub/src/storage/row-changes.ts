@@ -67,6 +67,10 @@ const tables = [
   "rollout_audit",
 ] as const;
 
+/** What the schema's own triggers keep from the rows above. An entry leaves it
+ * out, because replaying those rows makes it again. */
+const keptBySchema = ["head_change"] as const;
+
 /** How many columns a later schema version added at the end of a table. An entry
  * from before it has rows without them, which read as null. */
 const added: Readonly<Record<string, number>> = {
@@ -415,6 +419,16 @@ export function recoveryRows(sqlite: Database) {
             END`);
         }
       }
+      sqlite.exec("CREATE TEMP TABLE recovery_kept (table_name TEXT)");
+      for (const table of keptBySchema)
+        for (const action of ["INSERT", "UPDATE", "DELETE"])
+          sqlite.exec(`CREATE TEMP TRIGGER ${quote(`kept_${table}_${action}`)}
+            AFTER ${action} ON main.${quote(table)} BEGIN
+              INSERT INTO recovery_kept VALUES ('${table}');
+            END`);
+      const kept = sqlite.query<{ count: bigint }, []>(
+        "SELECT count(*) AS count FROM recovery_kept",
+      );
       const total = sqlite.query<{ count: bigint }, []>(
         "SELECT total_changes() AS count",
       );
@@ -426,18 +440,21 @@ export function recoveryRows(sqlite: Database) {
       }
       return (partition: string) => {
         sqlite.run("DELETE FROM recovery_changes");
+        sqlite.run("DELETE FROM recovery_kept");
         const before = count();
         /** `discarded` counts the changes a rolled-back savepoint undid:
          * total_changes keeps them, the capture table does not. */
         return (discarded = 0n) => {
           const changes = snapshot.all();
           // Each represented write increments total_changes once for the real
-          // row and once for its capture trigger. Refuse an uncaptured write
+          // row and once for its capture trigger, and so does each row that
+          // the schema's triggers keep from them. Refuse an uncaptured write
           // before attempting the append, along with any change that replay
           // would reject.
           if (
             !changes.length ||
-            count() - before - discarded !== BigInt(changes.length) * 2n
+            count() - before - discarded !==
+              (BigInt(changes.length) + (kept.get()?.count ?? 0n)) * 2n
           )
             invalidChange();
           for (const change of changes) decode(partition, change);

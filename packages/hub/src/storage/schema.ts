@@ -32,6 +32,9 @@ import pushSeed from "./migrations/0011_push_seed.sql" with { type: "text" };
 import hostStatusIndex from "./migrations/0012_host_status_index.sql" with {
   type: "text",
 };
+import headChanges from "./migrations/0013_head_changes.sql" with {
+  type: "text",
+};
 
 import {
   BACKUP_APPLICATION_ID,
@@ -55,6 +58,7 @@ export const migrations: readonly string[] = [
   trimmedLineage,
   pushSeed,
   hostStatusIndex,
+  headChanges,
 ];
 
 const ROLLOUT_TABLES = [
@@ -92,6 +96,15 @@ export function withoutRollouts(db: Database): string | undefined {
     db.query("SELECT 1 FROM push_seed_boundary LIMIT 1").get()
   )
     return "push_seed_boundary";
+  for (const trigger of [
+    "head_change_read",
+    "head_change_gone",
+    "forge_read_stable",
+  ])
+    db.exec(`DROP TRIGGER IF EXISTS ${trigger}`);
+  db.exec("DROP VIEW IF EXISTS forge_head");
+  db.exec("DROP TABLE IF EXISTS head_change");
+  db.exec("DROP INDEX IF EXISTS forge_read");
   db.exec("DROP INDEX IF EXISTS host_status_observed");
   db.exec("DROP INDEX IF EXISTS open_work_groups");
   db.exec("DROP INDEX IF EXISTS work_tracker_assignee");
