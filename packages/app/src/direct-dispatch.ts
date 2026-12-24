@@ -9,6 +9,11 @@ import type {
   IssueDependencyRef,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
+import {
+  issueSourceKind,
+  type SourceKind,
+  sourceKindOf,
+} from "@jig/protocol/source-kind";
 import type { Account } from "./credential-vault.ts";
 import {
   GitHubError,
@@ -101,35 +106,60 @@ export function hostedIssue(row: {
   const ref = row.issueRef;
   return (
     !!ref &&
-    ref.trackerInstanceId === "github.com" &&
+    sourceKindOf(ref.trackerInstanceId) === "github" &&
     isGitHubRepositoryId(ref.namespace) &&
     ref.issueId === ref.issueKey &&
-    row.workId === `issue:github.com:${ref.namespace}:${ref.issueId}`
+    row.workId === workIdOf(ref)
   );
 }
 
-function linearIssue({
+const workIdOf = ({
+  trackerInstanceId,
+  namespace,
+  issueId,
+}: IssueDependencyRef) => `issue:${trackerInstanceId}:${namespace}:${issueId}`;
+
+const LINEAR_ISSUE_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+/** What the Hub takes as one part of a work ID. */
+const ISSUE_ID = /^[A-Za-z0-9._-]+$/;
+
+/** The kind of a tracker beside GitHub whose issue the Hub can dispatch.
+ * Linear names an issue by a UUID; another kind may use any ID of the Hub. */
+function trackerKind({
   workId,
   issueRef,
-}: Pick<ViewerRowUpdate, "workId" | "issueRef">): boolean {
-  if (!issueRef || issueRef.trackerInstanceId === "github.com") return false;
-  const { trackerInstanceId, namespace, issueId } = issueRef;
-  return (
-    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(issueId) &&
-    workId === `issue:${trackerInstanceId}:${namespace}:${issueId}`
-  );
+}: Pick<ViewerRowUpdate, "workId" | "issueRef">): SourceKind | undefined {
+  if (!issueRef || workId !== workIdOf(issueRef)) return undefined;
+  const kind = sourceKindOf(issueRef.trackerInstanceId);
+  if (kind === "github" || kind === "unknown") return undefined;
+  const id = kind === "linear" ? LINEAR_ISSUE_ID : ISSUE_ID;
+  return id.test(issueRef.issueId) ? kind : undefined;
 }
 
 export const hubDispatchIssue = (
   row: Pick<ViewerRowUpdate, "workId" | "issueRef">,
-) => hostedIssue(row) || linearIssue(row);
+) => hostedIssue(row) || trackerKind(row) !== undefined;
 
 export function issuePlace(ref: IssueDependencyRef): Place | undefined {
   const number = issueNumber(ref);
+  // The number of another kind of tracker's issue names none on GitHub.
   return number === undefined ||
+    !["github", "linear"].includes(sourceKindOf(ref.trackerInstanceId)) ||
     !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(ref.namespace)
     ? undefined
     : { repo: ref.namespace, number, id: ref.issueId, pull: false };
+}
+
+function trackerPlace(
+  repo: string,
+  { issueId: id, issueKey }: IssueDependencyRef,
+  kind: SourceKind,
+): Place | undefined {
+  const number = Number(/-(\d{1,15})$/.exec(issueKey)?.[1] ?? 0);
+  const place = { repo, number, id, pull: false };
+  // Another kind's key need not end in a number, and the Hub alone acts on it.
+  if (kind !== "linear") return place;
+  return number > 0 ? { ...place, linear: true } : undefined;
 }
 
 /** Labels move without a new evidence revision, so what is sent must come from
@@ -140,12 +170,8 @@ function dispatchPlace(
 ): Place | undefined {
   const ref = row.issueRef;
   if (!ref) return undefined;
-  if (linearIssue(row)) {
-    const number = Number(/-(\d{1,15})$/.exec(ref.issueKey)?.[1]);
-    return Number.isSafeInteger(number) && number > 0
-      ? { repo: row.repoId, number, id: ref.issueId, pull: false, linear: true }
-      : undefined;
-  }
+  const kind = trackerKind(row);
+  if (kind) return trackerPlace(row.repoId, ref, kind);
   if (!hostedIssue(row)) return issuePlace(ref);
   const number = issueNumber(ref);
   if (number === undefined) return undefined;
@@ -214,7 +240,7 @@ export function activeWork(row: ViewerRowUpdate): string | undefined {
     row.workflowState === "queued" || row.workflowState === "backlogged";
   const waiting = hostedIssue(row)
     ? hostedWaiting(row)
-    : queued && (!linearIssue(row) || hostedWaiting(row));
+    : queued && (!hubDispatchIssue(row) || hostedWaiting(row));
   return waiting ? undefined : "This issue is not waiting to start.";
 }
 
@@ -284,7 +310,7 @@ const LINEAR_DISPATCH_REASONS: Readonly<Record<string, string>> = {
 };
 
 const linearWork = ({ workId }: Pick<ViewerRowUpdate, "workId">) =>
-  !workId.startsWith("issue:github.com:");
+  issueSourceKind(workId) === "linear";
 
 function hubDispatchReason(error: unknown, linear: boolean): string {
   if (error instanceof ViewerError) {
@@ -764,28 +790,31 @@ export function buildHostedPrepared(
   account: Account | undefined,
 ) {
   const label = place.pickup?.label;
+  const hosted = hostedIssue(row);
+  // GitHub's account has no part in the issue of another tracker.
+  const sender = hosted ? account : undefined;
   return {
     kind: "dispatch" as const,
     hosted: true as const,
     idempotencyKey,
     subject,
-    sender: account
+    sender: sender
       ? {
-          login: account.login,
-          dispatchTo: account.dispatchTo,
-          revision: account.revision,
+          login: sender.login,
+          dispatchTo: sender.dispatchTo,
+          revision: sender.revision,
         }
       : { login: "", dispatchTo: "", revision: "" },
     row,
     place,
-    target: place.linear
-      ? `${row.issueKey} · ${place.repo}`
-      : `${place.repo} #${place.number}`,
+    target: hosted
+      ? `${place.repo} #${place.number}`
+      : `${row.issueKey} · ${place.repo}`,
     write: place.linear
       ? "Dispatch through Jig and add the configured Linear pickup label if permitted"
-      : hostedDispatchSummary(label, account?.login),
+      : hostedDispatchSummary(label, sender?.login),
     warning:
-      label && !account
+      label && !sender
         ? `No unlocked token answers for ${place.repo.split("/")[0]}. Jig will dispatch without adding ${label} on GitHub.`
         : undefined,
     requests: 0,

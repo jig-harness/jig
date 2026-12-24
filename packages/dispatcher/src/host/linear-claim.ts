@@ -2,6 +2,7 @@
 // the host's shared effect ledger, taking a claim back when an attempt ends
 // before an agent starts or is refused after it, plus recovery observation
 // without a prepared publication record.
+import { issueSourceKind } from "@jig/protocol/source-kind";
 import type { EffectTry, Step } from "../effects/journal.ts";
 import {
   type EffectLedger,
@@ -59,9 +60,30 @@ type ClaimEffect = {
   >;
 };
 
-/** Whether the work is an issue of Linear and not of GitHub. */
-export const isLinear = (workId: string) =>
-  workId.startsWith("issue:") && !workId.startsWith("issue:github.com:");
+/** The trackers whose issues this build can work on. */
+const SUPPORTED = new Set(["github", "linear"]);
+
+/** Why this build can't work on an issue of this source. */
+export function unsupportedSource(workId: string): string | undefined {
+  const kind = issueSourceKind(workId);
+  return kind === undefined || SUPPORTED.has(kind)
+    ? undefined
+    : `Unsupported source: this host has no tracker of kind ${kind}`;
+}
+
+/** The kind of the issue's tracker. An issue of a source this build has no
+ * tracker for never reaches another tracker's path. */
+export function trackerKind(workId: string): "github" | "linear" | undefined {
+  const unsupported = unsupportedSource(workId);
+  if (unsupported) throw new ProgramFailed(unsupported);
+  return issueSourceKind(workId) as "github" | "linear" | undefined;
+}
+
+/** The Linear issue that this work is, unless it is GitHub's. */
+export const linearWorkOf = (workId: string | undefined) =>
+  workId !== undefined && trackerKind(workId) === "linear"
+    ? parseLinearWorkId(workId)
+    : undefined;
 
 /** Observe a pickup claim `tracker.write` directly on Linear (before any
  * publication exists on disk), so a crash right after the write settles cleanly. */
@@ -348,7 +370,8 @@ function writtenFields(record: ClaimRecord, tries: readonly EffectTry[]) {
   const users = new Set(
     Object.values(record.intents ?? {}).map((intent) => intent?.viewerId),
   );
-  const confirmed = answered(users.size === 1);
+  const oneUser = users.size === 1;
+  const confirmed = answered(oneUser);
   const fields = [
     ...new Set([
       ...(Object.keys(confirmed?.claimed ?? {}) as (keyof ClaimedFields)[]),
@@ -359,6 +382,7 @@ function writtenFields(record: ClaimRecord, tries: readonly EffectTry[]) {
   return {
     fields,
     unanswered,
+    oneUser,
     settled: open ? undefined : answered(false),
     traced: open ? undefined : confirmed,
   };
@@ -390,8 +414,12 @@ export async function claimToUndo(
   { workId }: Pick<Grant, "workId">,
   record: ClaimRecord,
   tries: readonly EffectTry[],
+  afterShutdown = false,
 ): Promise<(ClaimRecord & { revision: number }) | { readonly reason: string }> {
-  const { fields, unanswered, settled, traced } = writtenFields(record, tries);
+  const { fields, unanswered, oneUser, settled, traced } = writtenFields(
+    record,
+    tries,
+  );
   if (!record.intents || fields.length === 0)
     return settled ?? { reason: NO_RECEIPT };
   const history = await claimHistory(settings, workId).catch(
@@ -406,8 +434,15 @@ export async function claimToUndo(
   const mine = fields.filter((field) => verdicts[field] === "mine");
   if (mine.length === 0)
     return { reason: "Somebody else changed the issue since the claim" };
-  // A field kept for somebody else has moved the issue past any receipt.
-  const whole = traced && mine.length === fields.length;
+  // Past a launch, other fields may have changed since the claim. Use that
+  // revision only when the history covers it and one identity wrote the claim.
+  const coversLatest =
+    afterShutdown &&
+    oneUser &&
+    history.entries.some(
+      ({ createdAtMs }) => createdAtMs === history.updatedAtMs,
+    );
+  const whole = traced && mine.length === fields.length && !coversLatest;
   return narrowed(record, mine, whole ? traced.revision : history.updatedAtMs);
 }
 
@@ -420,12 +455,18 @@ const NO_WORKER = new Set<Step>([
   "not-started",
 ]);
 
-/** Whether a worker of the attempt may have started, so that its claim stays:
- * a launch that a killed host left is settled by the ledger's recovery. */
-export const workerMayHaveStarted = (tries: readonly EffectTry[]) =>
+/** A refusal gives back its own claim. A shutdown can give back the claim
+ * after launch only when the ledger proves the worker exited. */
+export const launchBlocksClaimUndo = (
+  tries: readonly EffectTry[],
+  afterLaunch: ClaimUndoLease["afterLaunch"],
+) =>
+  afterLaunch !== "refusal" &&
   tries.some(
-    ({ request, step }) =>
-      request.effectKind === "launch" && !NO_WORKER.has(step),
+    ({ request, step, proof }) =>
+      request.effectKind === "launch" &&
+      !NO_WORKER.has(step) &&
+      !(afterLaunch === "shutdown" && proof?.kind === "launch-exited"),
   );
 
 /** Claim the issue, or say why no agent may start on it. */
@@ -448,6 +489,14 @@ const STILL_HELD = new Set<unknown>(["work-stopped", "host-shutdown"]);
 
 /** Whether an attempt still has its lease. Asked right before a write. */
 export type Holds = () => boolean | Promise<boolean>;
+
+/** Lease checks before rollback. After the last issue read, only a local
+ * check can guard the write without leaving another wait for a human edit. */
+export interface ClaimUndoLease {
+  readonly holds?: Holds;
+  readonly live: () => boolean;
+  readonly afterLaunch?: "refusal" | "shutdown" | undefined;
+}
 
 /** Whether an attempt may still write to its issue after `ended`, and not
  * wait for an answer. */
