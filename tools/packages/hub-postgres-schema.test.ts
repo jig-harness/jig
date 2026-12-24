@@ -16,6 +16,10 @@ import { disposableDatabase } from "./postgres-test-database.ts";
 
 const address = process.env.JIG_HUB_POSTGRES_TEST_URL;
 
+/** By name: PostgreSQL has the column of the row's number between them. */
+const trimmedColumns =
+  "p,source,event_id,revision,kind,boundary,digest,counted_ms,disputed,lineage";
+
 test("every SQLite schema step has a PostgreSQL side", () => {
   const steps = postgresSteps();
   expect(steps).toHaveLength(HUB_SCHEMA_VERSION);
@@ -181,7 +185,8 @@ async function postgresTables(sql: SQL): Promise<Tables> {
     const of = (kind: string) => own.filter((key) => key.kind === kind);
     tables[name] = {
       columns: columns
-        .filter((column) => column.name === name)
+        // SQLite has this number without a column.
+        .filter((column) => column.name === name && column.column !== "rowid")
         .map(
           ({ column, type, required, standard }) =>
             `${column} ${type} ${required ? "required" : "optional"} ${standard ?? ""}`,
@@ -200,7 +205,9 @@ async function postgresTables(sql: SQL): Promise<Tables> {
       ),
       indexes: sorted(
         indexes
-          .filter((index) => index.name === name)
+          .filter(
+            (index) => index.name === name && !index.text.endsWith("(rowid)"),
+          )
           .map((index) => plainIndex(index.text)),
       ),
       checks: of("c").length,
@@ -255,9 +262,9 @@ const accepted = `
   INSERT INTO work_order VALUES ('work','w','target',1,1,NULL,1,'{}');
   INSERT INTO attempt VALUES ('work','w',1,'host','boot',1,'lease',1000,NULL,NULL,NULL,1);
   INSERT INTO effect VALUES ('work','r','w',1,'${"a".repeat(32)}','launch','{}','digest',1000,'running','{}',5);
-  INSERT INTO trimmed_evidence VALUES ('work','host','e',1,'run','[]','d',1,0,'{"run":"r\\u0000"}');
-  INSERT INTO observation VALUES ('tracker:t','tracker','trusted:1',1,'item',NULL,1,'complete',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,
-    '{"observation":{"assigneeId":"a","title":"zero \\u0000 and \\\\u0000"}}',NULL)`;
+  INSERT INTO trimmed_evidence (${trimmedColumns}) VALUES ('work','host','e',1,'run','[]','d',1,0,'{"run":"r\\u0000"}');
+  INSERT INTO observation (p,source,event_id,revision,binding,observed_ms,coverage,details) VALUES ('tracker:t','tracker','trusted:1',1,'item',1,'complete',
+    '{"observation":{"assigneeId":"a","title":"zero \\u0000 and \\\\u0000"}}')`;
 
 test.skipIf(!address)(
   "a PostgreSQL database holds the same tables, keys and indexes as SQLite at every version",
@@ -448,11 +455,10 @@ test.skipIf(!address)(
     await sql`INSERT INTO partition_head VALUES ('work','work',0,NULL,NULL)`;
     for (const [at, [document]] of documents.entries()) {
       const values = ["work", "h", `e${at}`, 1, "run", "[]", "d", 1, 0];
-      db.query("INSERT INTO trimmed_evidence VALUES (?,?,?,?,?,?,?,?,?,?)").run(
-        ...values,
-        document,
-      );
-      await sql`INSERT INTO trimmed_evidence VALUES ('work','h',${`e${at}`},1,'run','[]','d',1,0,${document})`;
+      db.query(
+        `INSERT INTO trimmed_evidence (${trimmedColumns}) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      ).run(...values, document);
+      await sql`INSERT INTO trimmed_evidence (${sql.unsafe(trimmedColumns)}) VALUES ('work','h',${`e${at}`},1,'run','[]','d',1,0,${document})`;
     }
     for (const [at, [, run]] of documents.entries()) {
       if (run === undefined) continue;

@@ -1,0 +1,273 @@
+// Scope: the functions and operators that the Hub's statements use and
+// PostgreSQL doesn't have.
+//
+// A value from a stored document is `jsonb` here: a number or a text that knows
+// which of the two it is, as in SQLite. A true is 1, a false is 0, and an
+// object or a list is a list with its text as the one member, so that it can
+// still go into another document as what it is.
+//
+// A document that a statement builds is `bpchar`: the driver reads that as a
+// text, and `json_quote` knows it from a text that needs quotes.
+//
+// SQLite turns a stored value into the type of a column to compare the two, and
+// not for any other operand. So a column has another type here than a literal or
+// a parameter: `text` and not `varchar`, `bigint` and not `integer` or `numeric`.
+
+import type { TransactionSQL } from "bun";
+
+const compared = ["=", "<>", "<", "<=", ">", ">="] as const;
+const TURNED = {
+  "=": "=",
+  "<>": "<>",
+  "<": ">",
+  "<=": ">=",
+  ">": "<",
+  ">=": "<=",
+};
+const NAMES = {
+  "=": "eq",
+  "<>": "ne",
+  "<": "lt",
+  "<=": "le",
+  ">": "gt",
+  ">=": "ge",
+};
+
+/** Both orders of one comparison between a stored value and another type. */
+const comparison = (type: string, as: (sign: string) => string) =>
+  compared
+    .map((sign) => {
+      const name = `hub_${NAMES[sign]}`;
+      return `CREATE FUNCTION ${name}(a jsonb, b ${type}) RETURNS boolean IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN ${as(sign)};
+CREATE FUNCTION ${name}(b ${type}, a jsonb) RETURNS boolean IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN ${as(TURNED[sign])};
+CREATE OPERATOR ${sign} (FUNCTION=${name}, LEFTARG=jsonb, RIGHTARG=${type});
+CREATE OPERATOR ${sign} (FUNCTION=${name}, LEFTARG=${type}, RIGHTARG=jsonb);`;
+    })
+    .join("\n");
+
+/** Every number is less than every text. */
+const isGreater = (sign: string) =>
+  sign === ">" || sign === ">=" || sign === "<>";
+const isLess = (sign: string) => sign === "<" || sign === "<=" || sign === "<>";
+
+/** What the operators of a comparison between types do, for the planner. */
+const comparisons = [
+  // A whole number of 64 bits is a column's. SQLite turns a text that looks like
+  // a number into one to compare it with a column.
+  comparison(
+    "bigint",
+    (sign) =>
+      `CASE WHEN hub_number(a) IS NOT NULL THEN hub_number(a) ${sign} b ELSE ${isGreater(sign)} END`,
+  ),
+  ...["integer", "numeric", "float8"].map((type) =>
+    comparison(
+      type,
+      (sign) =>
+        `CASE WHEN jsonb_typeof(a)='number' THEN a::numeric ${sign} b::numeric ELSE ${isGreater(sign)} END`,
+    ),
+  ),
+  comparison("text", (sign) => `as_text(a) ${sign} b`),
+  comparison(
+    "varchar",
+    (sign) =>
+      `CASE WHEN jsonb_typeof(a)<>'number' THEN as_text(a) ${sign} b::text ELSE ${isLess(sign)} END`,
+  ),
+].join("\n");
+
+const joined = ["text", "varchar", "bigint"]
+  .map(
+    (
+      type,
+    ) => `CREATE FUNCTION hub_join(a jsonb, b ${type}) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN as_text(a) || b::text;
+CREATE FUNCTION hub_join(a ${type}, b jsonb) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN a::text || as_text(b);
+CREATE OPERATOR || (FUNCTION=hub_join, LEFTARG=jsonb, RIGHTARG=${type});
+CREATE OPERATOR || (FUNCTION=hub_join, LEFTARG=${type}, RIGHTARG=jsonb);`,
+  )
+  .join("\n");
+
+const functions = String.raw`
+CREATE FUNCTION as_text(a jsonb) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN CASE jsonb_typeof(a) WHEN 'array' THEN a ->> 0 ELSE a #>> '{}' END;
+CREATE FUNCTION hub_number(a jsonb) RETURNS numeric IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN CASE WHEN jsonb_typeof(a)='number' THEN a::numeric
+  WHEN as_text(a) ~ '^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$' THEN btrim(as_text(a),E' \t\n\v\f\r')::numeric END;
+CREATE FUNCTION hub_rank(a jsonb) RETURNS integer IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN CASE jsonb_typeof(a) WHEN 'number' THEN 0 ELSE 1 END;
+CREATE FUNCTION hub_place(a jsonb) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN CASE jsonb_typeof(a) WHEN 'number' THEN a ELSE to_jsonb(as_text(a)) END;
+CREATE FUNCTION hub_path(path text) RETURNS text[] IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN (SELECT coalesce(array_agg(coalesce(m[1],m[2],replace(m[3],'#','')) ORDER BY n),'{}')
+  FROM regexp_matches(path,'\."([^"]+)"|\.([^.\["]+)|\[(#?-?\d+)\]','g') WITH ORDINALITY AS r(m,n));
+CREATE FUNCTION hub_json(body text) RETURNS bpchar IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN regexp_replace(body::json::text,'("(?:[^"\\]|\\.)*")|\s+','\1','g')::bpchar;
+CREATE FUNCTION hub_json(body jsonb) RETURNS bpchar IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN hub_json(as_text(body));
+CREATE FUNCTION total_changes() RETURNS bigint VOLATILE LANGUAGE sql
+RETURN (SELECT coalesce(sum(n_tup_ins+n_tup_upd+n_tup_del),0)::bigint FROM pg_stat_xact_user_tables);
+CREATE FUNCTION hub_value(found json) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN CASE json_typeof(found) WHEN 'null' THEN NULL WHEN 'boolean' THEN CASE found::text WHEN 'true' THEN '1'::jsonb ELSE '0'::jsonb END
+  WHEN 'object' THEN jsonb_build_array(hub_json(found::text)) WHEN 'array' THEN jsonb_build_array(hub_json(found::text)) ELSE found::jsonb END;
+CREATE FUNCTION json_extract(body text, path text) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN hub_value(body::json #> hub_path(path));
+CREATE FUNCTION json_extract(body jsonb, path text) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN hub_value(as_text(body)::json #> hub_path(path));
+CREATE FUNCTION hub_part(body text, path varchar) RETURNS bpchar IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN hub_json((body::json #> hub_path(path))::text);
+CREATE OPERATOR -> (FUNCTION=hub_part, LEFTARG=text, RIGHTARG=varchar);
+CREATE FUNCTION json_type(body text, path text) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN (SELECT CASE json_typeof(f) WHEN 'string' THEN 'text' WHEN 'boolean' THEN f::text
+  WHEN 'number' THEN CASE WHEN f::text ~ '[.eE]' THEN 'real' ELSE 'integer' END ELSE json_typeof(f) END
+  FROM (SELECT body::json #> hub_path(path) AS f) AS x);
+CREATE FUNCTION json_type(body jsonb, path text) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN json_type(as_text(body),path);
+CREATE FUNCTION json_type(body text) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN json_type(body,'$');
+CREATE FUNCTION json_valid(body text) RETURNS boolean IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN body IS JSON;
+CREATE FUNCTION json_each(body text, path text DEFAULT '$', OUT key jsonb, OUT value jsonb, OUT type text)
+  RETURNS SETOF record IMMUTABLE STRICT PARALLEL SAFE LANGUAGE plpgsql AS $$
+DECLARE found json := body::json #> hub_path(path);
+BEGIN
+  IF json_typeof(found)='array' THEN
+    RETURN QUERY SELECT to_jsonb(n-1),hub_value(v),json_type(v::text) FROM json_array_elements(found) WITH ORDINALITY AS e(v,n);
+  ELSIF json_typeof(found)='object' THEN
+    RETURN QUERY SELECT to_jsonb(k),hub_value(v),json_type(v::text) FROM json_each(found) AS e(k,v);
+  ELSIF found IS NOT NULL THEN
+    RETURN QUERY SELECT NULL::jsonb,hub_value(found),json_type(found::text);
+  END IF;
+END $$;
+CREATE FUNCTION json_each(body jsonb, path text DEFAULT '$', OUT key jsonb, OUT value jsonb, OUT type text)
+  RETURNS SETOF record IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql AS $$ SELECT * FROM json_each(as_text(body),path) $$;
+CREATE FUNCTION as_text(a text) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN a;
+CREATE FUNCTION as_text(a bigint) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN a::text;
+CREATE FUNCTION as_integer(a text) RETURNS bigint IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN coalesce(substring(a from '^\s*([+-]?\d+)')::bigint,0);
+CREATE FUNCTION as_integer(a bigint) RETURNS bigint IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN a;
+CREATE FUNCTION as_integer(a boolean) RETURNS bigint IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN a::int::bigint;
+CREATE FUNCTION as_integer(a jsonb) RETURNS bigint IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN CASE jsonb_typeof(a) WHEN 'number' THEN trunc(a::numeric)::bigint ELSE as_integer(as_text(a)) END;
+CREATE FUNCTION as_real(a jsonb) RETURNS float8 IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN CASE jsonb_typeof(a) WHEN 'number' THEN a::float8 ELSE coalesce(substring(as_text(a) from '^\s*([+-]?\d+(?:\.\d+)?)')::float8,0) END;
+CREATE FUNCTION as_real(a bigint) RETURNS float8 IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN a::float8;
+CREATE FUNCTION typeof(a jsonb) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql
+RETURN CASE WHEN a IS NULL THEN 'null' WHEN jsonb_typeof(a)<>'number' THEN 'text' WHEN a::text ~ '[.eE]' THEN 'real' ELSE 'integer' END;
+CREATE FUNCTION typeof(a bigint) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN CASE WHEN a IS NULL THEN 'null' ELSE 'integer' END;
+CREATE FUNCTION typeof(a text) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN CASE WHEN a IS NULL THEN 'null' ELSE 'text' END;
+CREATE FUNCTION instr(a text, b text) RETURNS integer IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN strpos(a,b);
+CREATE FUNCTION max(a bigint, b bigint) RETURNS bigint IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN greatest(a,b);
+CREATE FUNCTION min(a bigint, b bigint) RETURNS bigint IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN least(a,b);
+CREATE FUNCTION lower(a jsonb) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN lower(as_text(a));
+CREATE FUNCTION length(a jsonb) RETURNS integer IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN length(as_text(a));
+CREATE FUNCTION substr(a jsonb, b integer) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN substr(as_text(a),b);
+CREATE FUNCTION substr(a text, b integer, c bigint) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN substr(a,b,c::integer);
+CREATE FUNCTION substr(a text, b bigint) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN substr(a,b::integer);
+CREATE FUNCTION hub_greater(a jsonb, b jsonb) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN CASE WHEN jsonb_typeof(a)=jsonb_typeof(b) THEN greatest(a,b) WHEN jsonb_typeof(a)<>'number' THEN a ELSE b END;
+CREATE FUNCTION hub_less(a jsonb, b jsonb) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN CASE WHEN jsonb_typeof(a)=jsonb_typeof(b) THEN least(a,b) WHEN jsonb_typeof(a)<>'number' THEN b ELSE a END;
+CREATE AGGREGATE max(jsonb) (SFUNC=hub_greater, STYPE=jsonb);
+CREATE AGGREGATE min(jsonb) (SFUNC=hub_less, STYPE=jsonb);
+CREATE FUNCTION json_quote(a text) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN CASE WHEN a IS NULL THEN 'null' ELSE to_json(a)::text END;
+CREATE FUNCTION json_quote(a bigint) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN coalesce(a::text,'null');
+CREATE FUNCTION json_quote(a jsonb) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN CASE jsonb_typeof(a) WHEN 'array' THEN a ->> 0 ELSE coalesce(a::text,'null') END;
+CREATE FUNCTION hub_list(items text[]) RETURNS bpchar IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN ('[' || array_to_string(items,',') || ']')::bpchar;
+CREATE FUNCTION json_quote(a bpchar) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN coalesce(a::text,'null');
+CREATE FUNCTION json_quote(a boolean) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN coalesce(a::int::text,'null');
+CREATE FUNCTION hub_append(items text[], a bpchar) RETURNS text[] IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN items || json_quote(a);
+CREATE AGGREGATE json_group_array(bpchar) (SFUNC=hub_append, STYPE=text[], FINALFUNC=hub_list, INITCOND='{}');
+CREATE FUNCTION hub_array(items text[]) RETURNS bpchar IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN hub_list(items);
+CREATE FUNCTION hub_object(pairs text[]) RETURNS bpchar IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN ('{' || (SELECT coalesce(string_agg(to_json(pairs[n])::text || ':' || pairs[n+1],',' ORDER BY n),'') FROM generate_series(1,cardinality(pairs),2) AS n) || '}')::bpchar;
+CREATE FUNCTION hub_change(body json, path text[], value text, may_add boolean, may_replace boolean) RETURNS json IMMUTABLE PARALLEL SAFE LANGUAGE plpgsql AS $$
+DECLARE name text := path[1]; rest text[] := path[2:]; has boolean; parts text[];
+BEGIN
+  IF name IS NULL THEN RETURN CASE WHEN may_replace THEN value::json ELSE body END; END IF;
+  IF json_typeof(body)<>'object' THEN RETURN body; END IF;
+  SELECT coalesce(bool_or(k=name),false) INTO has FROM json_object_keys(body) AS k;
+  IF NOT has AND (NOT may_add OR value IS NULL) THEN RETURN body; END IF;
+  SELECT array_agg(to_json(k)::text || ':' || CASE WHEN k=name THEN hub_change(v,rest,value,may_add,may_replace)::text ELSE v::text END ORDER BY n) INTO parts
+    FROM json_each(body) WITH ORDINALITY AS e(k,v,n) WHERE NOT (k=name AND value IS NULL AND cardinality(rest)=0);
+  IF NOT has THEN
+    parts := parts || (to_json(name)::text || ':' || CASE WHEN cardinality(rest)=0 THEN value ELSE hub_change('{}',rest,value,may_add,may_replace)::text END);
+  END IF;
+  RETURN ('{' || coalesce(array_to_string(parts,','),'') || '}')::json;
+END $$;
+CREATE FUNCTION hub_changes(body text, pairs text[], may_add boolean) RETURNS bpchar IMMUTABLE STRICT PARALLEL SAFE LANGUAGE plpgsql AS $$
+DECLARE found json := body::json;
+BEGIN
+  FOR n IN 1..cardinality(pairs) BY 2 LOOP found := hub_change(found,hub_path(pairs[n]),pairs[n+1],may_add,true); END LOOP;
+  RETURN found;
+END $$;
+CREATE FUNCTION json_set(body text, pairs text[]) RETURNS bpchar IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN hub_changes(body,pairs,true);
+CREATE FUNCTION json_replace(body text, pairs text[]) RETURNS bpchar IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN hub_changes(body,pairs,false);
+CREATE FUNCTION json_remove(body text, paths text[]) RETURNS bpchar IMMUTABLE STRICT PARALLEL SAFE LANGUAGE plpgsql AS $$
+DECLARE found json := body::json; path text;
+BEGIN
+  FOREACH path IN ARRAY paths LOOP found := hub_change(found,hub_path(path),NULL,false,true); END LOOP;
+  RETURN found;
+END $$;
+CREATE FUNCTION hub_add(a jsonb, b bigint) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN to_jsonb(a::numeric+b);
+CREATE FUNCTION hub_add(a jsonb, b jsonb) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN to_jsonb(a::numeric+b::numeric);
+CREATE FUNCTION hub_subtract(a jsonb, b bigint) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN to_jsonb(a::numeric-b);
+CREATE FUNCTION hub_subtract(a bigint, b jsonb) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN to_jsonb(a-b::numeric);
+CREATE FUNCTION hub_subtract(a jsonb, b jsonb) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN to_jsonb(a::numeric-b::numeric);
+CREATE OPERATOR + (FUNCTION=hub_add, LEFTARG=jsonb, RIGHTARG=bigint);
+CREATE OPERATOR + (FUNCTION=hub_add, LEFTARG=jsonb, RIGHTARG=jsonb);
+CREATE OPERATOR - (FUNCTION=hub_subtract, LEFTARG=jsonb, RIGHTARG=bigint);
+CREATE OPERATOR - (FUNCTION=hub_subtract, LEFTARG=bigint, RIGHTARG=jsonb);
+CREATE OPERATOR - (FUNCTION=hub_subtract, LEFTARG=jsonb, RIGHTARG=jsonb);
+CREATE FUNCTION hub_or(state bigint, a boolean) RETURNS bigint IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN greatest(state,a::int);
+CREATE FUNCTION hub_and(state bigint, a boolean) RETURNS bigint IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN least(state,a::int);
+CREATE FUNCTION max(a jsonb, b jsonb) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN hub_greater(to_jsonb(a),to_jsonb(b));
+CREATE FUNCTION min(a jsonb, b jsonb) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN hub_less(to_jsonb(a),to_jsonb(b));
+CREATE FUNCTION max(a jsonb, b bigint) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN hub_greater(to_jsonb(a),to_jsonb(b));
+CREATE FUNCTION min(a jsonb, b bigint) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN hub_less(to_jsonb(a),to_jsonb(b));
+CREATE FUNCTION max(a bigint, b jsonb) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN hub_greater(to_jsonb(a),to_jsonb(b));
+CREATE FUNCTION min(a bigint, b jsonb) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN hub_less(to_jsonb(a),to_jsonb(b));
+CREATE FUNCTION max(a bigint, b bigint, c bigint) RETURNS bigint IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN greatest(a,b,c);
+CREATE FUNCTION max(a bigint, b bigint, c bigint, d bigint) RETURNS bigint IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN greatest(a,b,c,d);
+CREATE FUNCTION json_extract(body text, a text, b text, c text) RETURNS text IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN '[' || json_quote(json_extract(body,a)) || ',' || json_quote(json_extract(body,b)) || ',' || json_quote(json_extract(body,c)) || ']';
+CREATE FUNCTION hub_like(a jsonb, b varchar) RETURNS boolean IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN as_text(a) ILIKE b;
+CREATE FUNCTION hub_unlike(a jsonb, b varchar) RETURNS boolean IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql RETURN as_text(a) NOT ILIKE b;
+CREATE OPERATOR ~~* (FUNCTION=hub_like, LEFTARG=jsonb, RIGHTARG=varchar);
+CREATE OPERATOR !~~* (FUNCTION=hub_unlike, LEFTARG=jsonb, RIGHTARG=varchar);
+CREATE FUNCTION hub_count(state bigint, a boolean) RETURNS bigint IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN CASE WHEN a IS NULL THEN state ELSE coalesce(state,0)+a::int END;
+CREATE AGGREGATE hub_sum(boolean) (SFUNC=hub_count, STYPE=bigint);
+CREATE FUNCTION hub_add(state bigint, a bigint) RETURNS bigint IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN CASE WHEN a IS NULL THEN state ELSE coalesce(state,0)+a END;
+CREATE AGGREGATE hub_sum(bigint) (SFUNC=hub_add, STYPE=bigint);
+CREATE FUNCTION hub_total(state numeric, a jsonb) RETURNS numeric IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN CASE WHEN a IS NULL THEN state ELSE coalesce(state,0)+coalesce(hub_number(a),0) END;
+CREATE AGGREGATE hub_sum(jsonb) (SFUNC=hub_total, STYPE=numeric, FINALFUNC=to_jsonb);
+CREATE AGGREGATE max(boolean) (SFUNC=hub_or, STYPE=bigint);
+CREATE AGGREGATE min(boolean) (SFUNC=hub_and, STYPE=bigint);
+CREATE FUNCTION hub_append(items text[], a text) RETURNS text[] IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN items || json_quote(a);
+CREATE FUNCTION hub_append(items text[], a bigint) RETURNS text[] IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN items || json_quote(a);
+CREATE FUNCTION hub_append(items text[], a jsonb) RETURNS text[] IMMUTABLE PARALLEL SAFE LANGUAGE sql RETURN items || json_quote(a);
+CREATE AGGREGATE json_group_array(text) (SFUNC=hub_append, STYPE=text[], FINALFUNC=hub_list, INITCOND='{}');
+CREATE AGGREGATE json_group_array(bigint) (SFUNC=hub_append, STYPE=text[], FINALFUNC=hub_list, INITCOND='{}');
+CREATE AGGREGATE json_group_array(jsonb) (SFUNC=hub_append, STYPE=text[], FINALFUNC=hub_list, INITCOND='{}');
+${joined}
+${comparisons}
+`;
+
+const digest = new Bun.CryptoHasher("sha256").update(functions).digest("hex");
+
+/** The functions hold no data, so a Hub with others replaces them all. They
+ * stand in a schema of their own, whose comment tells which ones they are. */
+export const LIBRARY = "hub_functions";
+
+export async function hasLibrary(tx: TransactionSQL): Promise<boolean> {
+  const [found] = await tx.unsafe(
+    `SELECT obj_description(to_regnamespace('${LIBRARY}'),'pg_namespace') AS digest`,
+  );
+  return found.digest === digest;
+}
+
+export async function installLibrary(tx: TransactionSQL): Promise<void> {
+  if (await hasLibrary(tx)) return;
+  const [{ path }] = await tx.unsafe(
+    "SELECT current_setting('search_path') AS path",
+  );
+  await tx
+    .unsafe(`DROP SCHEMA IF EXISTS ${LIBRARY} CASCADE;
+CREATE SCHEMA ${LIBRARY};
+COMMENT ON SCHEMA ${LIBRARY} IS '${digest}';
+SET LOCAL search_path TO ${LIBRARY};
+${functions}`)
+    .simple();
+  await tx`SELECT set_config('search_path',${path},true)`;
+}

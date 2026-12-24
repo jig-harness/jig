@@ -6,6 +6,7 @@ import type { SQL, TransactionSQL } from "bun";
 import { HubStorageError } from "../connection.ts";
 import { migrations } from "../schema.ts";
 import { HUB_SCHEMA_VERSION } from "../version.ts";
+import { hasLibrary, installLibrary, LIBRARY } from "./functions.ts";
 
 /** One text of a SQLite step and what PostgreSQL gets in its place. */
 interface Difference {
@@ -72,7 +73,15 @@ const differences = [
   [],
   [],
   [],
-  [{ sqlite: CONSUMED_TIME_TRIGGER, postgres: consumedTimeTrigger }],
+  [
+    { sqlite: CONSUMED_TIME_TRIGGER, postgres: consumedTimeTrigger },
+    // Without the numbers of the old rows, but in their order.
+    {
+      sqlite: "INSERT INTO effect SELECT * FROM saved_effect;",
+      postgres: `INSERT INTO effect SELECT p,reservation,work_id,attempt_no,invocation,effect_kind,
+  target_body,digest,expires_ms,status,evidence,consumed_ms FROM saved_effect ORDER BY rowid;`,
+    },
+  ],
   [{ sqlite: "CHECK(json_valid(body))", postgres: "CHECK(body IS JSON)" }],
   [],
   [
@@ -114,6 +123,27 @@ const differences = [
   readonly length: typeof HUB_SCHEMA_VERSION;
 };
 
+/** SQLite numbers every row in the order it came. These are the tables whose
+ * statements ask for that number, under the step that makes each. One decision
+ * writes at a time, so here too a later row has the higher number. */
+const numbered: Readonly<Record<number, readonly string[]>> = {
+  1: ["control_request", "effect", "event_record", "invalidation"],
+  2: ["charge", "observation", "period_summary"],
+  5: ["trimmed_evidence"],
+  6: ["effect"],
+  8: ["rollout_audit"],
+};
+
+const rowNumbers = (tables: readonly string[]) =>
+  tables
+    .map(
+      (
+        table,
+      ) => `ALTER TABLE ${table} ADD COLUMN rowid BIGINT GENERATED ALWAYS AS IDENTITY;
+CREATE UNIQUE INDEX ${table}_rowid ON ${table}(rowid);`,
+    )
+    .join("\n");
+
 /** The steps as PostgreSQL runs them. A difference that no longer matches its
  * step exactly once is a mistake in this file. SQLite's INTEGER holds 64 bits,
  * PostgreSQL's only 32, so every such column is a BIGINT here. */
@@ -129,7 +159,7 @@ export function postgresSteps(): readonly string[] {
         );
       text = parts.join(postgres);
     }
-    return text;
+    return `${text}\n${rowNumbers(numbered[index + 1] ?? [])}`;
   });
 }
 
@@ -301,6 +331,8 @@ export async function requirePostgresHub(
     const version = await storedVersion(tx, postgresSteps());
     if (version !== HUB_SCHEMA_VERSION)
       refuse(`unsupported Hub version ${version}`);
+    if (!(await hasLibrary(tx)))
+      refuse(`${LIBRARY} holds the functions of another Hub`);
     await requireSafeIntegers(tx);
   };
   await withinMinute(sql, signal, check, "isolation level repeatable read");
@@ -334,8 +366,9 @@ export async function migratePostgresHub(
     await requireByteOrder(tx);
     await requireOwnDatabase(tx);
     const version = await storedVersion(tx, steps);
-    if (version === target) return;
     if (version > target) refuse("Hub schema is newer than its target");
+    await installLibrary(tx);
+    if (version === target) return;
     if (version === 0) await tx.unsafe(stamp);
     for (const text of steps.slice(version, target))
       await tx.unsafe(text).simple();
