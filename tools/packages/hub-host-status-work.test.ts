@@ -112,6 +112,22 @@ async function offeredRound(
     })();
   expect(await report(1, [first])).toMatchObject({ status: 200 });
 
+  /** A report that names the repository once for each list of providers. */
+  const sendRoutes = (seq: number, lists: readonly (readonly string[])[]) =>
+    signedBy(enrollment, hub.pin, scratch.clock, "/v1/status", {
+      kind: "host.status",
+      v: 1,
+      id: `status-${seq}`,
+      payload: {
+        hostSampleSeq: seq,
+        sampledAtMs: scratch.clock.now(),
+        availableSlots: 3,
+        activeAttempts: 0,
+        degraded: false,
+        runnerProviderRoutes: lists.flatMap((repair) => routes(repair)),
+      },
+    })();
+
   const snapshot = async () => {
     const answer = await ask(
       hub,
@@ -149,7 +165,7 @@ async function offeredRound(
     return (await changes(cursor)).cursor as string;
   };
 
-  return { report, snapshot, changes, settled, rowIn };
+  return { report, snapshot, changes, settled, rowIn, sendRoutes };
 }
 
 test("a held Work poll refreshes a repair place when a host's runner routes change", async () => {
@@ -265,4 +281,28 @@ test("a held Work poll refreshes a repair place when only a host's routes change
     expect(row).toEqual(rowIn((await snapshot()).rows));
     cursor = batch.cursor as string;
   }
+});
+
+test("a repository's first route decides its repair place, also when a host names it twice", async () => {
+  await using on = await openOffers();
+  const { snapshot, changes, settled, rowIn, sendRoutes } = await offeredRound(
+    on,
+    { offer: false, first: "anthropic" },
+  );
+  // The first route is not allowed, so the second one gives no place.
+  expect(await sendRoutes(2, [["anthropic"], ["openai"]])).toMatchObject({
+    status: 200,
+  });
+  const start = await snapshot();
+  expect(rowIn(start.rows).reason).not.toContain(
+    "holds one of the repair places",
+  );
+  // Only the first of the two routes changes, to an allowed provider.
+  const held = changes(await settled(start.cursor), 2_000);
+  expect(await sendRoutes(3, [["openai"], ["openai"]])).toMatchObject({
+    status: 200,
+  });
+  const row = rowIn((await held).updates);
+  expect(row.reason).toContain("holds one of the repair places");
+  expect(row).toEqual(rowIn((await snapshot()).rows));
 });

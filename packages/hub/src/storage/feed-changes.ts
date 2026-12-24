@@ -314,13 +314,15 @@ function hostRouteScopes(db: Queries, row: StoredCells): readonly string[] {
       AND event_id=${row.event_id} AND revision<${Number(row.revision ?? 0)}
       ORDER BY revision DESC LIMIT 1`,
   );
-  const routes = (details: unknown) =>
-    new Map(
-      (hostWordStatus(details)?.runnerProviderRoutes ?? []).map((route) => [
-        `repository:${route.repo.toLowerCase()}`,
-        canonicalJson(route),
-      ]),
-    );
+  // A repository named twice is served by its first route, as `runsStage` reads.
+  const routes = (details: unknown) => {
+    const found = new Map<string, string>();
+    for (const route of hostWordStatus(details)?.runnerProviderRoutes ?? []) {
+      const scope = `repository:${route.repo.toLowerCase()}`;
+      if (!found.has(scope)) found.set(scope, canonicalJson(route));
+    }
+    return found;
+  };
   const before = routes(earlier?.details);
   const after = routes(row.details);
   return [...new Set([...before.keys(), ...after.keys()])].filter(
