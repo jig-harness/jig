@@ -855,6 +855,22 @@ Verify destination checkpoints against the same independent log.
 Rebuild derived streams and invalidate cached cursors. Require the
 same proof before switching back.
 
+The Hub's [`transfer` command](../../packages/hub/README.md#move-an-existing-hub-to-postgresql-or-back)
+does this between SQLite and PostgreSQL, in both directions:
+
+- **The source is frozen by the log.** Only the database of the last run is
+  taken, and only after that run recorded its clean end. A rehearsed recovery
+  checks its partition heads against the log first.
+- **All tables go, in one transaction.** That includes the numbers of the rows
+  whose order statements ask for. The digest of a table covers the sorted
+  digests of its rows, with a null, a number and a text each in a form of its
+  own, so it doesn't depend on how an engine sorts. The rows are read back
+  from the destination inside the transaction. `head_change` isn't written:
+  the destination's own triggers make it, and it is compared all the same.
+- **The fence decides who goes on.** Both databases then match the log's last
+  run. The first start from either moves the fence, which shuts the other out.
+  Streams and cursors are then what they are after any restart.
+
 On restore advance the independent recovery epoch before any listener
 opens. Cancel old challenges and cursors. Quarantine at least six
 minutes, reconcile outstanding effects to settlement or explicit
