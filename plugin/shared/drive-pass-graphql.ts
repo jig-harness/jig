@@ -61,8 +61,10 @@ function isGraphqlEndpoint(args: string[]): boolean {
 function endpointCarriesQuery(arg: string): boolean {
   if (!GRAPHQL_ENDPOINT.test(arg)) return false;
   const search = arg.split("?").slice(1).join("?").replaceAll(";", "&");
-  return [...new URLSearchParams(search).keys()].some(
-    (key) => /^\s*query(?:\[|$)/i.test(key) || key.includes(EXPANDED),
+  // An expansion's text is not encoded, so its value can add a parameter.
+  if (search.includes(EXPANDED)) return true;
+  return [...new URLSearchParams(search).keys()].some((key) =>
+    /^\s*query(?:\[|$)/i.test(key),
   );
 }
 

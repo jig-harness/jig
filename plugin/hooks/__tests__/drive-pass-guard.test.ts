@@ -776,8 +776,9 @@ test.each([
   "graphql?a=b&query=mutation{merge%50ullRequest(input:{}){x}}",
   "graphql?%71uery=mutation{resolveReviewThread(input:{}){x}}",
   "/graphql?a=b;query[]=mutation{mergePullRequest(input:{}){x}}",
+  "graphql?note=$NOTE",
 ])("a document in the endpoint's own query string is refused (%s)", (url) => {
-  expect(refusalFor(`gh api '${url}' -X POST`, pass)).toContain(
+  expect(refusalFor(`gh api "${url}" -X POST`, pass)).toContain(
     "the guard could not read",
   );
 });
