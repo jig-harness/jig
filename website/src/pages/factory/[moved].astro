@@ -6,7 +6,7 @@ import type { GetStaticPaths } from "astro";
 import { MOVED_PAGES, type MovedPage } from "../../lib/factory-anchors.ts";
 
 export const getStaticPaths = (() =>
-  Object.entries(MOVED_PAGES).map(([moved, page]) => ({ params: { moved }, props: page }))) satisfies GetStaticPaths;
+  Object.entries(MOVED_PAGES).map(([moved, page]) => ({ params: { moved }, props: { ...page } }))) satisfies GetStaticPaths;
 
 type Props = MovedPage;
 const { title, to, name, anchors } = Astro.props;

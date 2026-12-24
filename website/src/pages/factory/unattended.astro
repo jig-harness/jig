@@ -37,16 +37,16 @@ import "../../styles/board.css";
   </section>
 
   <section class="wrap band split" id="what-stays-with-you">
-    <FormerAnchors ids={["unattended-what-it-never-does", "unattended-what-reaches-a-person", "unattended-the-outcome-log-and-its-dashboard"]} />
     <div>
+      <FormerAnchors ids={["unattended-what-it-never-does", "unattended-what-reaches-a-person", "unattended-the-outcome-log-and-its-dashboard"]} />
       <h2 class="display">What stays with you</h2>
       <p class="lede">You choose which issues get the label, answer the questions, and decide about each merge.</p>
       {hasPage("/dashboard/") && <a class="go" href="/dashboard/">See the dashboard where you do this</a>}
     </div>
     <div>
       <p class="plain">
-        A person merges the pull request. Your team can also turn on that a person asks for the merge in the
-        dashboard, and the hub's machine then carries it out. The hub starts no merge without that request.
+        You merge a pull request on GitHub. If your team turns it on, you can also ask for the merge in the hub's
+        dashboard. The hub never merges without a person's request.
       </p>
       <HubNote />
       <a class="go" href="/adopt/">Set Jig up in your session</a>

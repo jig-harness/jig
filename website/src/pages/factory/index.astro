@@ -16,18 +16,19 @@ import "../../styles/board.css";
       <p class="eyebrow">How it works</p>
       <h1 class="display">Several changes move at the <em>same time.</em></h1>
       <p class="lede">
-        Each agent works in its own copy of the code. When one change waits for an answer or needs a repair, the
-        others go on.
+        Jig gives coding agents the instructions, checks and steps for working on your repository. Each agent has its
+        own copy of the code, so when one change waits, the others go on.
       </p>
     </div>
     <Floor />
-    <p class="after"><a class="go" href="/factory/line/">Follow one change step by step</a><a class="go" href="/factory/unattended/">See who starts the work with a hub</a></p>
+    <p class="start">You start each agent yourself, or a hub does it for you. A hub is a server your team runs.</p>
+    <p class="after"><a class="go" href="/factory/line/">Follow one change step by step</a><a class="go" href="/factory/unattended/">See how a hub starts the work</a></p>
   </section>
 
   <section class="wrap band" id="before">
     <div class="head-row">
       <h2 class="display">People decide what to build</h2>
-      <p>Before an agent picks up an issue, a larger feature passes these stages. An agent can draft each one, a reviewer checks it, and a person accepts it.</p>
+      <p>Before an agent picks up an issue, a larger feature passes these stages. An agent can draft each one, a reviewer checks it, and a person accepts it. A small fix needs only an issue.</p>
     </div>
     <Before />
     <p class="after"><a class="go" href={`${REFERENCE}#deciding-what-to-build`}>Read what each stage produces</a></p>
@@ -81,6 +82,12 @@ import "../../styles/board.css";
   }
   .head-row {
     margin-bottom: 28px;
+  }
+  .start {
+    margin: 20px 0 0;
+  }
+  .start + .after {
+    margin-top: 2px;
   }
   .after {
     display: flex;

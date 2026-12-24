@@ -18,8 +18,8 @@ import "../../styles/board.css";
       <p class="eyebrow">How it works</p>
       <h1 class="display">Every change passes the same <em>stations.</em></h1>
       <p class="lede">
-        A station is a fixed step: something arrives, someone works on it, and something is handed on. Choose a station to
-        see what happens there.
+        A station is a fixed step: something arrives, someone works on it, and something is handed on. Repair is used only
+        when something fails. Choose a station to see what happens there.
       </p>
     </div>
     <StationMap />
@@ -32,8 +32,8 @@ import "../../styles/board.css";
     <div>
       <h2 class="display">What has to be true before a person merges</h2>
       <p class="lede">
-        Jig checks this for the newest version of the code. When someone adds a commit, it checks again. The repository
-        decides which checks and which reviewers count.
+        Jig looks at this before it calls a pull request ready. Your team decides which checks and which reviewers
+        count.
       </p>
       <a class="go" href={`${REPO_URL}/pull/${EXAMPLE.number}`}>{EXAMPLE.link}</a>
       <br />

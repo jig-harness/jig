@@ -20,11 +20,11 @@ const PLACES: readonly { name: string; short: string; icon: IconName }[] = [
 const STEPS: readonly { at: number; leaves: readonly (readonly [number, string, string?])[] }[] = [
   { at: 0, leaves: [[0, "The issue"], [1, "Offer for one", "machine"]] },
   { at: 1, leaves: [[1, "Who has it,", "until when"], [0, "In progress,", "if set up"]] },
-  { at: 2, leaves: [[2, "Proposed patch"], [1, "Its fingerprint"]] },
+  { at: 2, leaves: [[2, "Proposed patch"], [1, "Fingerprint", "of the patch"]] },
   { at: 3, leaves: [[3, "Branch and draft", "pull request"], [1, "Permission for", "each write"]] },
-  { at: 3, leaves: [[3, "Fix commit,", "replies"], [1, "The repair round"]] },
-  { at: 3, leaves: [[3, "Merge commit"], [1, "Merge seen"]] },
-  { at: 0, leaves: [[0, "Comment; closed", "if nothing is left"], [1, "Follow-up result"]] },
+  { at: 3, leaves: [[3, "Fix commit,", "replies"], [1, "The round of", "repairs"]] },
+  { at: 3, leaves: [[3, "Merge commit"], [1, "That it was", "merged"]] },
+  { at: 0, leaves: [[0, "Comment; closed", "if nothing is left"], [1, "What was left", "to do"]] },
 ];
 
 const BRIEF: Readonly<Record<string, string>> = {

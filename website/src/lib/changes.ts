@@ -24,7 +24,7 @@ export const CHANGES: readonly Change[] = [
     id: "ready",
     name: "Keep the filter when you go back",
     state: "ready",
-    status: "Ready to merge",
+    status: "Repaired and ready",
     marks: [
       {
         title: "An agent started on this change",

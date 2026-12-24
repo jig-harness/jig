@@ -26,7 +26,7 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
       <p class="eyebrow">How it works · Architecture</p>
       <h1 class="display">What runs where, and <em>who decides.</em></h1>
       <p class="lede">
-        In your session, one agent works on your machine as you. A hub splits that work, so the agent that writes the
+        In your session, an agent works on your machine as you. A hub splits that work, so the agent that writes the
         code cannot publish it. Choose a part to see what it may do.
       </p>
     </div>
@@ -36,7 +36,7 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
   <section class="wrap band" id="journey">
     <div class="head-row">
       <h2 class="display">What one issue leaves behind</h2>
-      <p>With a hub, each part writes down what it did where the next part looks for it. Work that was interrupted can go on from there.</p>
+      <p>The line shows where the work is. Each box is a record, in the row of the part that keeps it, so interrupted work can go on from there.</p>
     </div>
     <Walk id="journey-figure" label="What an issue leaves behind on its way, in steps" steps={STEPS.journey}><Journey /></Walk>
   </section>
@@ -44,14 +44,14 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
   <section class="wrap band" id="fresh">
     <div class="head-row">
       <h2 class="display">A new commit needs a new review</h2>
-      <p>A review speaks about the code it read. The hub therefore ties each merge request to one commit.</p>
+      <p>A review speaks about the code it read. The hub therefore ties each request to merge to one commit.</p>
     </div>
     <Walk id="fresh-figure" label="A new commit ends an old merge request, in steps" steps={STEPS.fresh}><FreshEvidence /></Walk>
   </section>
 
   <section class="wrap band split" id="contact">
-    <FormerAnchors ids={["race", "race-figure"]} />
     <div>
+      <FormerAnchors ids={["race", "race-figure"]} />
       <h2 class="display">When a part is out of reach</h2>
       <p class="lede">A machine starts new work and writes to GitHub only with the hub's permission, so an outage makes work wait.</p>
       <a class="go" href="/docs/evidence/">See the tests and proofs behind this page</a>
@@ -60,8 +60,8 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
   </section>
 
   <section class="wrap band split" id="planned">
-    <FormerAnchors ids={["more"]} />
     <div>
+      <FormerAnchors ids={["more"]} />
       <h2 class="display">What you can use today</h2>
       <HubNote />
       <a class="go" href="/adopt/">Set Jig up in your session</a>
@@ -73,7 +73,7 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
     <div>
       <p class="label">Planned for the hub</p>
       <ul>
-        <li>A public release. Today it installs from source on one Linux machine.</li>
+        <li>A public release. Until then the hub installs from source, on one Linux machine.</li>
         <li><a href={source("docs/adr/ADR-0038-a-single-machine-hub-may-run-directly-under-proven-isolation.md")}>A signed container image</a>, required for installs across several machines.</li>
         <li><a href="/whats-new/#rm-item-63">Sign-in with GitHub or a company directory.</a> Today the hub relies on the sign-in of a private network.</li>
         <li><a href={source("design/post-hub-operations.md")}>A trial with a whole team's machines.</a> Tests run the rules with two.</li>

@@ -7,7 +7,7 @@ import StationMark from "../scene/StationMark.astro";
 
 const CARDS = [
   { id: "c1", name: "Fix the date format", says: ["ready", "an agent works on it", "waits for your answer"] },
-  { id: "c2", name: "Shorten the sign-up form", says: ["ready", "an agent works on it", "", "nobody works on it", "machine A works on it"] },
+  { id: "c2", name: "Shorten the sign-up form", says: ["ready", "an agent works on it", "", "nobody works on it", "now on machine A"] },
   { id: "c3", name: "Add a search field", says: ["ready", "an agent works on it"] },
 ];
 /** What a card says from a step until the next that says something else. */
@@ -21,15 +21,16 @@ const spans = (says: readonly string[]) =>
 
 <div class="fleet">
   <svg class="wires wide-only" viewBox="0 0 1200 380" preserveAspectRatio="none" aria-hidden="true">
-    <path d="M200 190H408" /><path d="M408 190H470Q494 190 494 166V120Q494 96 518 96H560" /><path class="to-b" d="M408 190H470Q494 190 494 214V262Q494 286 518 286H560" />
-    <path class="ask" d="M960 96H1104" />
+    <path d="M216 190H408" /><path d="M408 190H470Q494 190 494 166V120Q494 96 518 96H560" /><path class="to-b" d="M408 190H470Q494 190 494 214V262Q494 286 518 286H560" />
+    <path class="ask" d="M1104 168V240" />
   </svg>
-  <svg class="wires narrow-only" viewBox="0 0 360 540" preserveAspectRatio="none" aria-hidden="true">
-    <path d="M150 92H284V216" /><path class="to-b" d="M284 216H12V400H30" /><path class="ask" d="M270 290V380" />
+  <svg class="wires narrow-only" viewBox="0 0 360 590" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M168 123H284V246" /><path class="to-b" d="M284 234H9V430H18" /><path class="ask" d="M281 487V504" />
   </svg>
   <p class="zone issues">Issues</p>
+  <div class="waiting"><i></i><i></i><i></i></div>
   <div class="machine a"><b>Machine A</b><i></i><i></i></div>
-  <div class="machine b"><b>Machine B</b><i></i><span class="off">no sign of it</span></div>
+  <div class="machine b"><b>Machine B<span class="off">no answer</span></b><i></i><i></i></div>
   <StationMark class="hub" name="The hub" sign="hub" />
   <StationMark class="person" name="You" sign="merge" tone="amber" />
   {
@@ -99,30 +100,48 @@ const spans = (says: readonly string[]) =>
     color: var(--muted);
     font: 500 12px/1.3 var(--mono);
   }
-  .machine i {
+  .waiting {
+    display: contents;
+  }
+  .waiting i {
+    position: absolute;
+    left: 4%;
+    width: 14%;
+    transform: translateY(-50%);
+    opacity: 0.55;
+  }
+  .waiting i:nth-child(1) {
+    top: 24%;
+  }
+  .waiting i:nth-child(2) {
+    top: 50%;
+  }
+  .waiting i:nth-child(3) {
+    top: 76%;
+  }
+  .fleet i {
     height: 62px;
     border: 1.5px dashed var(--line-strong);
     border-radius: 12px;
   }
   .a {
     left: 46.5%;
-    width: 38%;
+    width: 36%;
     top: 7%;
     height: 38%;
   }
   .b {
     left: 46.5%;
-    width: 38%;
+    width: 36%;
     top: 55%;
     height: 38%;
     border-color: var(--red);
     border-style: dashed;
   }
   .off {
-    align-self: center;
+    margin-left: 14px;
     color: var(--red);
-    font-size: 14px;
-    font-weight: 650;
+    font: 650 13px/1 var(--sans);
   }
   .fleet :global(.hub) {
     left: 34%;
@@ -133,7 +152,7 @@ const spans = (says: readonly string[]) =>
     top: 25%;
   }
   .card {
-    --w: 15cqw;
+    --w: 14cqw;
     position: absolute;
     left: calc(var(--w) / -2);
     top: -31px;
@@ -179,16 +198,18 @@ const spans = (says: readonly string[]) =>
     box-shadow: 0 0 20px color-mix(in srgb, var(--amber) 22%, transparent);
   }
   .c2 {
-    --x: 57;
+    --x: 56;
     --y: 28.5;
   }
   .c3 {
-    --x: 74;
+    --x: 73;
     --y: 28.5;
   }
-  .b,
+  .b i {
+    opacity: 0.5;
+  }
   .to-b {
-    opacity: 0.62;
+    opacity: 0;
   }
   /* The places it had before. */
   :global([data-step="1"]) .card {
@@ -204,11 +225,11 @@ const spans = (says: readonly string[]) =>
     --y: 76;
   }
   :global([data-step="2"]) .c1 {
-    --x: 57;
+    --x: 56;
     --y: 28.5;
   }
   :global(:is([data-step="2"], [data-step="3"], [data-step="4"])) .c2 {
-    --x: 57;
+    --x: 56;
     --y: 76.5;
   }
   :global(:is([data-step="1"], [data-step="2"])) .c1 {
@@ -222,10 +243,9 @@ const spans = (says: readonly string[]) =>
     box-shadow: none;
   }
   :global(:is([data-step="1"], [data-step="2"], [data-step="3"])) .b {
-    opacity: 1;
     border: 1px solid var(--line-strong);
   }
-  :global(:is([data-step="1"], [data-step="2"], [data-step="3"])) .to-b {
+  :global(:is([data-step="1"], [data-step="2"], [data-step="3"])) :is(.b i, .to-b) {
     opacity: 1;
   }
   :global(:is([data-step="1"], [data-step="2"], [data-step="3"])) .off,
@@ -241,11 +261,24 @@ const spans = (says: readonly string[]) =>
   }
   @media (width <= 760px) {
     .fleet {
-      height: 540px;
+      height: 590px;
     }
     .issues {
       left: 5%;
-      top: 2%;
+      top: 1%;
+    }
+    .waiting i {
+      left: 6%;
+      width: 40%;
+    }
+    .waiting i:nth-child(1) {
+      top: 9.3%;
+    }
+    .waiting i:nth-child(2) {
+      top: 20.8%;
+    }
+    .waiting i:nth-child(3) {
+      top: 32.4%;
     }
     .card {
       --w: 40cqw;
@@ -257,19 +290,19 @@ const spans = (says: readonly string[]) =>
       padding-inline: 2cqw;
     }
     .a {
-      top: 40%;
-      height: 23%;
+      top: 41.7%;
+      height: 21%;
     }
     .b {
-      top: 68%;
+      top: 66.4%;
       width: 50%;
-      height: 28%;
+      height: 25.4%;
       grid-template-columns: 1fr;
       padding-inline: 5cqw;
     }
     .fleet :global(.hub) {
       left: 79%;
-      top: 17%;
+      top: 20.8%;
     }
     .fleet :global(.person) {
       left: 78%;
@@ -281,34 +314,34 @@ const spans = (says: readonly string[]) =>
     }
     .c2 {
       --x: 27.5;
-      --y: 52.5;
+      --y: 53.9;
     }
     .c3 {
       --x: 72.5;
-      --y: 52.5;
+      --y: 53.9;
     }
     :global([data-step="1"]) .card {
       --x: 26;
     }
     :global([data-step="1"]) .c1 {
-      --y: 11;
+      --y: 9.3;
     }
     :global([data-step="1"]) .c2 {
-      --y: 21.5;
+      --y: 20.8;
     }
     :global([data-step="1"]) .c3 {
-      --y: 32;
+      --y: 32.4;
     }
     :global([data-step="2"]) .c1 {
       --x: 27.5;
-      --y: 52.5;
+      --y: 53.9;
     }
     :global(:is([data-step="2"], [data-step="3"], [data-step="4"])) .c2 {
       --x: 30;
-      --y: 82;
+      --y: 80.9;
     }
-    .off {
-      font-size: 12px;
+    .b i + i {
+      display: none;
     }
   }
 </style>

@@ -87,5 +87,5 @@ export const STATION_WORDS: Readonly<Record<string, StationWords>> = {
     the review and the repair the page describes. */
 export const EXAMPLE = {
   number: 4905,
-  link: "Look at a pull request that was reviewed, corrected and merged",
+  link: "See a real pull request that went this way",
 } as const;

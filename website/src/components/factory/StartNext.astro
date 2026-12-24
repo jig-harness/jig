@@ -7,7 +7,7 @@ import { OUTCOMES } from "../../lib/start-next.ts";
 const INPUTS = [
   { id: "label", name: "It has the label your team chose", note: "Anyone who can label issues can start work this way.", on: true },
   { id: "blocked", name: "Another open issue blocks it", note: "The tracker shows which issue has to come first.", on: false },
-  { id: "held", name: "A person holds it", note: "Someone wants to look at it before an agent does.", on: false },
+  { id: "held", name: "A person has put it on hold", note: "Someone wants to look at it before an agent does.", on: false },
   { id: "room", name: "A machine has a free place", note: "Each machine says how many agents it can run.", on: true },
 ];
 const READS = [
@@ -15,8 +15,8 @@ const READS = [
   { says: "It finds no label and stops here.", when: "none" },
 ];
 const LOOKS = [
-  { says: "Nobody holds the issue, and nothing has to be done first.", when: "free" },
-  { says: "A person holds the issue.", when: "held" },
+  { says: "The issue is not on hold, and nothing has to be done first.", when: "free" },
+  { says: "The issue is on hold.", when: "held" },
   { says: "Another issue has to be closed first.", when: "blocked" },
   { says: "It does not look any further.", when: "none" },
 ];

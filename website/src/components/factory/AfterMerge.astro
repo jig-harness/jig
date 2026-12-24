@@ -3,8 +3,8 @@
 // code it must fail, against the corrected code it must pass, and then a
 // person approves it. The reader runs the check on either code.
 const RUNS = [
-  { id: "old", name: "On the old code", found: "Filter: none", verdict: "Fails. The check found the mistake.", ok: false },
-  { id: "new", name: "On the corrected code", found: "Filter: open bookings", verdict: "Passes. The check accepts the correction.", ok: true },
+  { id: "old", name: "On the old code", found: "Filter: none", verdict: "Fails, as it should. The check found the mistake.", ok: false },
+  { id: "new", name: "On the corrected code", found: "Filter: open bookings", verdict: "Passes. The check accepts the corrected code.", ok: true },
 ];
 ---
 

@@ -49,13 +49,13 @@ function named(a: Actor): string {
   if (a.kind === "todo") return "";
   if (a.name === "hub") return "the hub, when a person asks for the merge";
   if (a.kind === "tool") return "the repository's follow-up command";
-  return a.kind === "skill" ? `/${a.name}` : `@${a.name}`;
+  return a.kind === "skill" ? `an agent with /${a.name}` : `the agent ${a.name}`;
 }
 function who(s: (typeof stations)[number]): string {
   const all = [...new Set(s.actors.map(named).filter(Boolean))].map((n) =>
     s.id === "b6" && n.startsWith("the hub") ? `${n}, if the team allows it` : n,
   );
-  const said = all.join(", ");
+  const said = all.join(", ").replaceAll(", an agent with /", ", /");
   return said.charAt(0).toUpperCase() + said.slice(1);
 }
 ---
@@ -66,7 +66,7 @@ function who(s: (typeof stations)[number]): string {
     <Rail class="narrow-only" view={{ w: 360, h: 360 }} lines={NARROW} />
     <span class="callout blue-sign wide-only" style="left:29%;top:15.8%">A hub can start these</span>
     <span class="callout red-sign wide-only" style="left:52%;top:77.6%">← Check again</span>
-    <span class="callout wide-only" style="left:83%;top:77.6%">← New issues</span>
+    <span class="callout wide-only" style="left:80.5%;top:77.6%">← New issues, to Pick up</span>
     <span class="callout narrow-only" style="left:80%;top:67%">New issues</span>
     {
       stations.map((s) => (
@@ -83,8 +83,7 @@ function who(s: (typeof stations)[number]): string {
     }
   </div>
   <div class="legend">
-    <span class="blue-sign dashed wide-only">A hub can start the work here</span>
-    <span class="blue-sign narrow-only"><b>A hub can start the work here</b></span>
+    <span class="blue-sign">A hub can start the work here</span>
     <span class="red-sign">Only when something fails</span>
     <span class="amber-sign">A person decides</span>
     <PauseButton text />

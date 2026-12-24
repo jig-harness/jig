@@ -8,7 +8,7 @@ export interface Situation {
   label: boolean;
   /** Another open issue blocks it. */
   blocked: boolean;
-  /** A person holds it. */
+  /** A person put it on hold. */
   held: boolean;
   /** A machine has a free place. */
   room: boolean;
@@ -21,8 +21,8 @@ export const OUTCOMES = {
     tone: "wait",
   },
   held: {
-    title: "It waits for the person who holds it",
-    text: "The hub starts the issue once that person lets it go.",
+    title: "It waits until the hold ends",
+    text: "A person put the issue on hold. The hub starts it once a person ends the hold.",
     tone: "wait",
   },
   blocked: {
@@ -37,7 +37,7 @@ export const OUTCOMES = {
   },
   starts: {
     title: "An agent starts",
-    text: "A machine claims the issue, the hub records its permission, and an agent begins. The result is a draft pull request.",
+    text: "A machine claims the issue, the hub permits the start, and an agent begins. The result is a draft pull request.",
     tone: "begins",
   },
 } as const;

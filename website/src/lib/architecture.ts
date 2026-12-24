@@ -119,12 +119,12 @@ export const HUB_PARTS: readonly Part[] = [
     facts: [
       {
         name: "Keeps",
-        value: "Every decision, in a log it writes before its database",
+        value: "Every decision, in a log and a database",
       },
       {
         name: "Holds",
         value:
-          "Access to read. In Linear it can also add the label that starts work",
+          "Access to read. When a person starts a Linear issue from the hub, it can add the label",
       },
       { name: "Limit", value: "Runs no agent and writes no code" },
     ],
@@ -221,7 +221,7 @@ export const STEPS = {
     {
       id: "ready",
       title: "The hub sees which work is ready",
-      text: "It reads the issues and the pull requests. An issue is ready when it carries the label your team chose, no open issue blocks it and nobody holds it.",
+      text: "It reads the issues and the pull requests. An issue is ready when it carries the label your team chose, no open issue blocks it and nobody has put it on hold.",
     },
     {
       id: "handed-out",
@@ -241,7 +241,7 @@ export const STEPS = {
     {
       id: "taken-over",
       title: "Another machine takes over",
-      text: "Machine A gets the issue and starts on it. If machine B comes back with a late result, the hub notes it and does not let it publish. After a second loss, a person decides.",
+      text: "Machine A gets the issue and starts on it. If machine B comes back with a late result, the hub notes it and does not let it publish. If machine A disappears too, a person decides what happens to the issue.",
     },
   ],
   fresh: [
@@ -258,7 +258,7 @@ export const STEPS = {
     {
       id: "commit-b",
       title: "Someone pushes commit B",
-      text: "The review of commit A says nothing about commit B, so the pull request is no longer ready. The merge request ends, and stays ended even if commit B is taken back.",
+      text: "The review of commit A says nothing about commit B, so the pull request is no longer ready. The request to merge ends, and stays ended even if commit B is taken back.",
     },
     {
       id: "read-again",
