@@ -25,6 +25,7 @@ import {
 } from "./connection.ts";
 import { completeDeliveryRefresh } from "./delivery-receipts.ts";
 import { canonicalJson } from "./records.ts";
+import { checksReported } from "./measurement/checks.ts";
 import { foldReviewRead } from "./measurement/review.ts";
 import { commitOf } from "./source-checks.ts";
 import {
@@ -246,15 +247,21 @@ function bindingOf(
 /** Keep every answer as its own observation, all at one revision. */
 function keepAnswers(
   tx: Queries,
-  { coverage, reads }: TrustedReadCommit,
+  { captured: { partition }, coverage, reads }: TrustedReadCommit,
   revision: number,
 ): readonly StoredAnswer[] {
   const recorded: StoredAnswer[] = [];
+  const checks: string[] = [];
+  let checkedAtMs = 0;
   const source = sourceOperations(
     tx,
     (_partition, _alsoLock, decide) => decide(tx),
     (_tx, observation, delta) => {
       recorded.push({ observation, delta });
+    },
+    (_tx, _partition, eventId, observedAtMs) => {
+      checks.push(eventId);
+      checkedAtMs = Math.max(checkedAtMs, observedAtMs);
     },
   );
   for (const read of reads)
@@ -264,6 +271,7 @@ function keepAnswers(
       "invalid-database",
       "a stored observation is ahead of its target",
     );
+  checksReported(tx, partition, checks, checkedAtMs);
   return recorded;
 }
 
