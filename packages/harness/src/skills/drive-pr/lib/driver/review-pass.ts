@@ -21,6 +21,9 @@ import { incompletePassExit } from "./incomplete-pass.ts";
 import { restartAfterPendingTasks } from "./pending-background.ts";
 import { measureStop } from "./stop-measure.ts";
 import { recordProbeStop } from "../status/probe-stop.ts";
+import { runDriveState } from "../state/client.ts";
+import { waitOutPushHold } from "./push-hold.ts";
+import { DRIVE_HELD_ELSEWHERE_EXIT } from "../state/lease.ts";
 
 /** A launch-bound finish result outranks an arbitrary pass wrapper's exit. */
 export function hasCheckRunsUnreadableFinish(
@@ -90,30 +93,95 @@ async function stopOnPassListing(
 }
 
 /**
- * Whether a mailbox `hold-push` refused the pass's push: finish-round.ts
- * reports it as PUSH_HELD, and the pass command propagates exit 17 or leaves
- * that finish record behind. A driver-enforced timeout outranks both.
+ * Whether a mailbox `hold-push` refused the pass's push. The pass command's
+ * own exit code does not prove that — it is an arbitrary command whose exit
+ * space is its own — so only the launch- and round-bound finish record
+ * `finish-round.ts` writes after `guarded-push.ts` returned the refusal
+ * counts. A driver-enforced timeout outranks it.
  */
-function isPushHeld(
-  timedOut: boolean,
-  kind: ReturnType<typeof passExitDisposition>["kind"],
-  finish: Report | null,
-): boolean {
-  return !timedOut && (kind === "push-held" || finish?.state === "PUSH_HELD");
+function isPushHeld(timedOut: boolean, finish: Report | null): boolean {
+  return !timedOut && finish?.state === "PUSH_HELD";
 }
 
-/** Wait for the `hold-push` that refused a pass's push to clear, the same bounded wait a mailbox pause gets, then re-run the round. */
-async function waitOutPushHold(
+/**
+ * Give back the attempt a held pass was charged at dispatch: it is an
+ * interruption, not a completed attempt. The charge is already persisted and
+ * the next iteration enforces it, so a refund that cannot be written stops
+ * the drive rather than letting the last allowed attempt end as MAX_ROUNDS
+ * instead of the promised retry. The exit to stop with, or `null`.
+ */
+async function refundHeldAttempt(
   context: DriveRoundContext,
   round: number,
-): Promise<number | "continue"> {
-  const outcome = await context.mailboxCheckpoint({ gate: "hold-push" });
-  if (typeof outcome === "number") return outcome;
-  const state = outcome === "resumed" ? "resumed" : "hold already cleared";
+): Promise<number | null> {
+  const refund = await runDriveState(["refund-attempt", context.pr], {
+    stderr: "inherit",
+  });
+  if (refund.code === 0) return null;
+  if (refund.code === DRIVE_HELD_ELSEWHERE_EXIT) {
+    console.error(
+      `PR #${context.pr} is being driven from another working tree; stopping rather than becoming the second resolver`,
+    );
+    return DRIVE_HELD_ELSEWHERE_EXIT;
+  }
   console.error(
-    `pass's push on round ${round} was held by a mailbox hold-push directive; ${state} — re-running the round`,
+    `drive.ts: could not give back round ${round}'s attempt after a held push (drive-state.ts exited ${refund.code}); stopping rather than retrying against an attempt count known to be wrong.`,
   );
-  return "continue";
+  return 1;
+}
+
+/**
+ * What the pass's exit means once a recorded hold is weighed: a held pass
+ * did not complete its round, so an exit 0 beside the hold is not a
+ * completed pass — it falls to the failed-pass handling when a later outcome
+ * outranks the hold.
+ */
+function heldPassDisposition(
+  code: number,
+  pushHeld: boolean,
+): ReturnType<typeof passExitDisposition> {
+  const disposition = passExitDisposition(code);
+  return pushHeld && disposition.kind === "ok"
+    ? { kind: "failed", exit: 1 }
+    : disposition;
+}
+
+/**
+ * Whether the held push answers for this pass. A pass may write its
+ * `PUSH_HELD` record and go on: a later exit 5, a provider wall or a
+ * permission request outranks the recorded hold, as on the repair paths.
+ */
+function holdAnswersForPass(
+  passRes: DispatchedPass["passRes"],
+  disposition: ReturnType<typeof passExitDisposition>,
+): boolean {
+  return (
+    disposition.kind !== "not-open" &&
+    passRes.providerWall == null &&
+    passRes.permissionRequest === null
+  );
+}
+
+/**
+ * Retry a pass whose push was held, unless a later outcome of the pass
+ * outranks the hold (`null`): give back its attempt, keep it out of the stall
+ * streak, and wait for the hold to clear.
+ */
+async function retryHeldPass(
+  context: DriveRoundContext,
+  round: number,
+  pushHeld: boolean,
+  passRes: DispatchedPass["passRes"],
+  disposition: ReturnType<typeof passExitDisposition>,
+): Promise<number | "continue" | null> {
+  if (!pushHeld || !holdAnswersForPass(passRes, disposition)) return null;
+  const refused = await refundHeldAttempt(context, round);
+  if (refused !== null) return refused;
+  // A held pass did not complete its round: it must not count toward the
+  // stall streak, which compares the gates around completed passes.
+  context.prevFingerprint = null;
+  context.noopRounds = 0;
+  return await waitOutPushHold(context, round);
 }
 
 type DispatchedPass = Exclude<
@@ -177,14 +245,7 @@ export async function runReviewPassPhase(
   const prepareReviewPassResult = await prepareReviewPass(context, round);
   if (typeof prepareReviewPassResult !== "object")
     return prepareReviewPassResult;
-  const {
-    prepared,
-    baseEnv,
-    passDeadlineSec,
-    passStartedAt,
-    preexistingSessions,
-    preexistingSnapshot,
-  } = prepareReviewPassResult;
+  const { prepared, baseEnv, passDeadlineSec } = prepareReviewPassResult;
   // A record from an earlier attempt of this launch and round (a deadline
   // restart on the same head) must not answer for this one.
   clearPassFinish(await resolveStateDir(), context.pr);
@@ -197,7 +258,8 @@ export async function runReviewPassPhase(
   );
   if (typeof dispatchReviewPassResult !== "object")
     return dispatchReviewPassResult;
-  const { passRes, passHandle } = dispatchReviewPassResult;
+  const { passRes, passHandle, passStartedAt, preexistingSnapshot } =
+    dispatchReviewPassResult;
   const stateDir = await resolveStateDir();
   const finish = readPassFinish(
     stateDir,
@@ -205,8 +267,8 @@ export async function runReviewPassPhase(
     launchOf(process.env) ?? "",
     round,
   );
-  const disposition = passExitDisposition(passRes.code);
-  const pushHeld = isPushHeld(passRes.timedOut, disposition.kind, finish);
+  const pushHeld = isPushHeld(passRes.timedOut, finish);
+  const disposition = heldPassDisposition(passRes.code, pushHeld);
   const pending = await stopPassTasks(
     context,
     round,
@@ -217,8 +279,16 @@ export async function runReviewPassPhase(
   if (typeof pending === "number") return pending;
   if (hasCheckRunsUnreadableFinish(finish, passRes.timedOut))
     return await stopOnPassListing(context, finish, round);
-  // A push refused by a mailbox `hold-push` directive is not a failed pass.
-  if (pushHeld) return await waitOutPushHold(context, round);
+  // A push refused by a mailbox `hold-push` directive is not a failed pass:
+  // give back the attempt charged at dispatch and wait for the hold to clear.
+  const held = await retryHeldPass(
+    context,
+    round,
+    pushHeld,
+    passRes,
+    disposition,
+  );
+  if (held !== null) return held;
   if (pending !== null) return pending;
   const incomplete =
     disposition.kind === "ok" ? await settleCompletedPass(context) : null;
@@ -256,7 +326,7 @@ export async function runReviewPassPhase(
       passHandle,
       context,
       passStartedAt,
-      preexistingSessions,
+      preexistingSnapshot.files,
       prepared,
       preexistingSnapshot,
       { kind: "failed", exit: 1 },

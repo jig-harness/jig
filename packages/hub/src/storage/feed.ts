@@ -3,6 +3,7 @@
 // caller applies the viewer's scope to every row it builds from them.
 import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
+import { followupWaitDeadlinesAfter } from "./followup-waits.ts";
 import {
   type Decision,
   first,
@@ -155,6 +156,7 @@ function lapsed(
     sql`SELECT work_id AS id FROM attempt WHERE p='work' AND terminal IS NULL AND ${ended}
       UNION SELECT work_id FROM offer WHERE p='work' AND status='pending' AND ${ended}
       UNION SELECT id FROM (${sourceIneligibleDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
+      UNION SELECT id FROM (${followupWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
       UNION SELECT pull_id FROM merge_wish WHERE p='work'
         AND json_extract(body,'$.wish.stage') IN ('waiting','checking','sending')
         AND json_extract(body,'$.wish.endsAtMs')>${fromMs}
@@ -524,14 +526,16 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           .map(({ work_id }) => work_id),
       ),
 
-    /** Escalated effect reservations for one work item, using the work-item index prefix. */
+    /** Escalated effect reservations for one work item, using the work-item index
+     * prefix. The `+` keeps SQLite from walking every effect of the partition
+     * to save this sort. */
     escalatedEffectsOf: (workId: string): readonly string[] =>
       readQuery(() =>
         db
           .all<{ reservation: string }>(
             sql`SELECT reservation FROM effect
                 WHERE p='work' AND work_id=${workId} AND status='escalated'
-                ORDER BY reservation`,
+                ORDER BY +reservation`,
           )
           .map(({ reservation }) => reservation),
       ),
@@ -772,6 +776,9 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           readonly serial: number;
           readonly work: ReadonlyMap<string, number>;
           readonly truncated: boolean;
+          /** The part of `work` that changed because a time passed. No
+           * decision recorded what it shows. */
+          readonly lapsed: ReadonlySet<string>;
         }
       | undefined =>
       readQuery(() => {
@@ -802,19 +809,18 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             targets.set(target, seq);
           }
         }
-        collectLapsedWork(
-          db,
-          work,
-          targets,
-          Math.max(lastSerial, current),
-          sinceAtMs,
-          nowMs,
-        );
+        const ended = new Map<string, number>();
+        const endedTargets = new Map<string, number>();
+        const now = Math.max(lastSerial, current);
+        collectLapsedWork(db, ended, endedTargets, now, sinceAtMs, nowMs);
+        expandTargetOrders(db, ended, endedTargets, now);
         expandTargetOrders(db, work, targets, lastSerial);
+        for (const [workId, seq] of ended) work.set(workId, seq);
         return {
           serial: truncated ? lastSerial : current,
           work,
           truncated,
+          lapsed: new Set(ended.keys()),
         };
       }),
   };

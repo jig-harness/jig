@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The dispatch dashboard's page may post a parked decision's answer: from the browser, to the forge's API, with the fine-grained token the person pasted into that browser for the target repository's owner, one per forge account, which the host never receives; the dashboard's server writes nothing itself, and its one route that leads to a write is a guarded act route on its private socket, off by default, that hands a granted person's confirmed act to `jig send` and marks the answer `via: hub`, never attested; the dispatcher never relays an answer, and the answer is trusted as one `jig send` writes from a terminal while a shared login leaves separating a pass's comment from a person's as an accepted risk"
 lifecycle: permanent
-version: "1.4"
-last_updated: 2026-12-21
+version: "1.5"
+last_updated: 2026-12-24
 owner: maintainers
 decision_date: 2026-11-12
 supersedes: ~
@@ -60,13 +60,15 @@ from the browser, as the person:
   ([Which token a card sends with](#which-token-a-card-sends-with)).
 - A card's **Send** posts, for each decision it answers, the comment
   `jig send` writes: the answer line Copy takes (`approve` or
-  `choose <name>` with the decision's digest), any note line, and the
-  hidden `drive-answer` record with the digest, the choice and the writer,
-  whose host is `dashboard (browser)`. The shared module that builds
+  `choose <name>` with the decision's digest, or the person's own words
+  ending with that digest), any note line, and the hidden `drive-answer`
+  record with the writer, whose host is `dashboard (browser)`, and for a
+  pick the digest and the choice. The shared module that builds
   `jig send`'s comment builds it, and the page posts it directly to the
   forge's REST API.
-- Send is held back until an option is picked on the card: an approval
-  nobody picked is Copy's alone. Every send takes a second step: Send
+- Send is held back until an option is picked on the card, or the person
+  has written an answer in their own words: an approval nobody picked is
+  Copy's alone. Every send takes a second step: Send
   shows the target, the login of the token that will post and the exact
   answer, and Confirm send posts. A change to the target, the decision's
   framing, the answer or the token the card sends with (replaced,
@@ -342,3 +344,19 @@ configured pickup label to the issue. The Hub uses its own configured Linear sou
 its outbound budget. A read-only key can still dispatch, and Relay reports
 when the label could not be confirmed. Replaying a receipt can check for
 the label without issuing another mutation.
+
+### 2026-12-24 · An answer in the person's own words (v1.5)
+
+Touches the Decision section. Besides picking an option, a card may send
+an answer in the person's own words
+([#4242](https://github.com/jig-harness/jig/issues/4242)). Its one answer
+line ends with the decision's digest, as a pick's does, and its
+`drive-answer` record is the one `jig send`'s shared writer gives a free
+answer: the writer and the pull request, no digest or choice payload. The
+digest in the line is what binds it: the stations read an answer naming
+another digest as stale. The preview and the send read the question
+again, so a question reframed or parked again since the card opened
+refuses the send and posts nothing. Words the stations would read as
+`approve` or `choose <option>`, or that name a digest of their own, are
+refused in favour of picking that option. The token, its choice, the
+second step and the trust rules hold as they hold for a pick.

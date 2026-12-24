@@ -7,6 +7,7 @@ import type {
 import type { MergeabilityAnswer } from "../storage/base-mergeability.ts";
 import type { AllowedProviders, TestPostgres } from "@jig/protocol/contract";
 import type { GitHubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
+import type { TrackerLabels } from "../../../../plugin/shared/tracker-labels.ts";
 import type { ListedIssue } from "../storage/source-listing.ts";
 import type { SourceTarget } from "../storage/source-model.ts";
 import type { FollowupThreads } from "./github-followup-threads.ts";
@@ -72,6 +73,12 @@ export interface ListedIssues {
   readonly holdLabelsObservedAtMs?: number;
 }
 
+/** The label roles and native types that mark an issue no pickup starts. */
+export type PickupMarks = Pick<
+  TrackerLabels,
+  "epic" | "epicTypes" | "hitl" | "manualOps"
+>;
+
 export interface ManagedBase {
   readonly reviewerPolicy?: NonNullable<
     ReturnType<typeof configuredReviewer>
@@ -82,6 +89,8 @@ export interface ManagedBase {
   readonly githubParking?: GitHubParking;
   /** The managed branch authorizes removing these workflow labels when closing an issue. */
   readonly githubCloseLabels?: readonly string[];
+  /** `issue_tracker.labels` on the managed branch, by the roles pickups read. */
+  readonly pickupMarks?: PickupMarks;
   readonly baseBranch: string;
   readonly baseSha: string;
   /** Hold labels parsed from `.config/jig.yaml` on the base branch, or `null` when invalid. */

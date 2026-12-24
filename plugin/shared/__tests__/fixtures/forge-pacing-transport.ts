@@ -5,7 +5,7 @@ import { setDefaultLedgerPath } from "../../outbound/ledger.ts";
 import { currentMs } from "../../time.ts";
 import { traceGhRunner, unheldForm } from "../../trace.ts";
 import type { OutboundFailure } from "../../outbound/failure.ts";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { holdUnanswered } from "../../outbound/hold.ts";
 import { systemClock } from "../../clock.ts";
 
@@ -41,14 +41,18 @@ if (["changed-budget", "primary", "secondary"].includes(scenario)) {
   };
 }
 const controller = new AbortController();
+const holdPath = path + ".hold";
+let holdAtNextSend: string | undefined;
 const sends: number[] = [];
 const probe = Promise.withResolvers<void>();
 const raw = traceGhRunner(
   async (_args: string[], opts: { env: Record<string, string>; signal?: AbortSignal; timeoutSec?: number }) => {
     sends.push(opts.timeoutSec ?? 0);
+    if (scenario === "probe-aborted" && sends.length === 2)
+      holdAtNextSend = JSON.parse(readFileSync(holdPath, "utf8")).github?.reason;
     if (scenario.startsWith("probe-")) await probe.promise;
     return {
-      code: scenario === "secondary" || scenario === "primary" ? 1 : 0,
+      code: opts.signal?.aborted || scenario === "secondary" || scenario === "primary" ? 1 : 0,
       stdout: scenario === "secondary"
         ? "HTTP/2.0 403 Forbidden\nRetry-After: 120\n\n{}"
         : scenario === "primary"
@@ -65,20 +69,23 @@ const raw = traceGhRunner(
 );
 const run = unheldForm(raw) ?? raw;
 if (scenario.startsWith("probe-")) {
-  const holdPath = path + ".hold";
   writeFileSync(holdPath, JSON.stringify({ github: { at: "2026-01-01T00:00:00.000Z", reason: "previous outage" } }));
   holdUnanswered(holdPath);
-  const first = raw(["api", "repos/example/repository"], { env, timeoutSec: 3 });
+  const first = raw(["api", "repos/example/repository"], { env, timeoutSec: 3, ...(scenario === "probe-aborted" ? { signal: controller.signal } : {}) });
   const deadline = currentMs() + 2000;
   while (sends.length === 0 && currentMs() < deadline) await systemClock.sleep(5);
   if (sends.length !== 1) process.exit(5);
-  const second = raw(["api", "repos/example/repository"], { env, signal: controller.signal, timeoutSec: 1 });
+  const second = raw(["api", "repos/example/repository"], { env, ...(scenario === "probe-aborted" ? {} : { signal: controller.signal }), timeoutSec: 1 });
+  if (scenario === "probe-aborted") {
+    controller.abort();
+    probe.resolve();
+  }
   if (scenario === "probe-cancel") controller.abort();
   const result = await second;
   const countBeforeRelease = sends.length;
   probe.resolve();
   await first;
-  console.log(JSON.stringify({ sends, countBeforeRelease, admissions, result }));
+  console.log(JSON.stringify({ sends, countBeforeRelease, admissions, result, holdAtNextSend }));
 } else if (scenario === "ungoverned-cancel" || scenario === "ungoverned-deadline") {
   setForgeGovernor(null);
   let virtualMs = currentMs();

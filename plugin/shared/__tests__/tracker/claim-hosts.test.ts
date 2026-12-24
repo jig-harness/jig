@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import type { Clock } from "../../clock.ts";
+import { isoFromMs } from "../../time.ts";
 import {
   type ClaimResult,
   type ClaimTracker,
@@ -545,6 +546,150 @@ describe("the claim marker as the claim's token", () => {
               outcomeOf("x", "claimed"),
             ],
           };
+        },
+      }),
+      "#5",
+      FACTS,
+      claimed,
+      CLOCK,
+    );
+    expect(out).toMatchObject({ outcome: "stood_down", recovery: "held" });
+  });
+
+  it("refuses to an earlier-listed marker of the same time, whatever the attempt ids", async () => {
+    // Every release arbitrates by the listing's order, so hosts on different
+    // releases agree; "~" sorts after any attempt id a claim draws.
+    const s = store();
+    let ran = false;
+    const out = await claimWithMarker(
+      s.tracker({
+        issueComments: async () => {
+          const own = s.comments[0] as CommentFact;
+          const rival = {
+            ...theirs("x", 0),
+            createdAt: own.createdAt,
+            body: claimMarkerBody({
+              attempt: "~",
+              ...FACTS,
+              at: own.createdAt,
+            }),
+          };
+          return { uuid: "u", comments: [rival, ...s.comments] };
+        },
+      }),
+      "#5",
+      FACTS,
+      () => {
+        ran = true;
+        return claimed();
+      },
+      CLOCK,
+    );
+    expect(out).toMatchObject({ outcome: "refused", why: "marker" });
+    expect(ran).toBe(false);
+  });
+
+  it.each([0, 15_000])("settles a %i ms recovery stagger", async (stagger) => {
+    let now = 1_800_000_000_000;
+    const sameAt = isoFromMs(now);
+    const s = store();
+    // Each host lists only its own marker on the read-back, misses it on the
+    // read after the write, then lists every comment in the shared order.
+    const host = () => {
+      let mine: string | undefined;
+      let reads = 0;
+      const base = s.tracker();
+      return s.tracker({
+        issueComments: async () => {
+          reads++;
+          const isOwn = (c: CommentFact) =>
+            readClaimMarker(c.body)?.attempt === mine;
+          const comments = s.comments
+            .filter((c) =>
+              reads === 1 ? isOwn(c) : reads === 2 ? !isOwn(c) : true,
+            )
+            .map((c) => ({ ...c, createdAt: sameAt }));
+          return { uuid: "u", comments };
+        },
+        postComment: async (key, body) => {
+          mine ??= readClaimMarker(body)?.attempt;
+          await base.postComment(key, body);
+        },
+      });
+    };
+    const firstWrite = Promise.withResolvers<void>();
+    const secondWrite = Promise.withResolvers<void>();
+    let tick = Promise.withResolvers<void>();
+    const clock: Clock = { now: () => now, sleep: () => tick.promise };
+    // The later-listed host's clock runs 20 seconds behind the tracker's.
+    const behind: Clock = { ...clock, now: () => now - 20_000 };
+    const claimIt = (write: Promise<void>, at: Clock) =>
+      claimWithMarker(host(), "#5", FACTS, () => write.then(claimed), at);
+    const claims = Promise.all([
+      claimIt(firstWrite.promise, clock),
+      claimIt(secondWrite.promise, behind),
+    ]);
+    firstWrite.resolve();
+    // Flush both hosts' in-memory tracker calls before the next recovery read.
+    for (let elapsed = 0; elapsed <= RECOVERY_DEADLINE_MS; elapsed += 3_000) {
+      if (elapsed === stagger) secondWrite.resolve();
+      const previous = tick;
+      tick = Promise.withResolvers<void>();
+      previous.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      now += 3_000;
+    }
+    const [a, b] = await claims;
+    expect([a.recovery, b.recovery]).toEqual(["reclaimed", "unresolved"]);
+    expect([a.outcome, b.outcome]).toEqual(["claimed", "stood_down"]);
+  });
+
+  it("waits for a same-time attempt listed after its own marker, which may have recorded its claim unseen", async () => {
+    // x read itself the earliest and recorded `claimed`; the listing that
+    // first shows both markers lags that record.
+    const s = store();
+    let reads = 0;
+    const out = await claimWithMarker(
+      s.tracker({
+        issueComments: async () => {
+          reads++;
+          const own = s.comments[0] as CommentFact;
+          const rival = { ...theirs("x", 0), createdAt: own.createdAt };
+          const comments =
+            reads === 1
+              ? [own]
+              : reads === 2
+                ? [rival]
+                : reads === 3
+                  ? [own, rival]
+                  : [own, rival, outcomeOf("x", "claimed")];
+          return { uuid: "u", comments };
+        },
+      }),
+      "#5",
+      FACTS,
+      claimed,
+      CLOCK,
+    );
+    expect(out).toMatchObject({ outcome: "stood_down", recovery: "held" });
+  });
+
+  it("yields to a same-time attempt that recorded its claim, though its own marker lists again before it", async () => {
+    const s = store();
+    let reads = 0;
+    const out = await claimWithMarker(
+      s.tracker({
+        issueComments: async () => {
+          reads++;
+          const own = s.comments[0] as CommentFact;
+          const rival = { ...theirs("x", 0), createdAt: own.createdAt };
+          const comments =
+            reads === 1
+              ? [own]
+              : reads === 2
+                ? [rival]
+                : [own, rival, outcomeOf("x", "claimed")];
+          return { uuid: "u", comments };
         },
       }),
       "#5",

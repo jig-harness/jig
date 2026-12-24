@@ -17,21 +17,21 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
 /**
- * `process.env` minus every `GIT_*` pointer — a git hook exports `GIT_DIR`/
- * `GIT_WORK_TREE` into its children, and a scratch repo created under that
- * inheritance would operate on the REAL repository instead (see
- * `actor.test.ts`'s identical rule, and `drive-pr.test.ts`'s original copy of
- * it). `DRIVE_PR_STATE_DIR` is stripped too — several tests assert the
- * NO-override default path, and an inherited value from a live `drive.ts`
- * pass this suite happens to be running under would silently short-circuit
- * every one of them.
+ * Keep scratch git commands clear of inherited Git routing and let each
+ * store probe set its own state directory override.
+ * Fixture children also run without the enclosing agent's session pid.
  */
 function gitCleanEnv(
   extra: Record<string, string | undefined> = {},
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (k.startsWith("GIT_") || k === "DRIVE_PR_STATE_DIR" || v === undefined)
+    if (
+      k.startsWith("GIT_") ||
+      k === "DRIVE_PR_STATE_DIR" ||
+      k === "CLAUDE_PID" ||
+      v === undefined
+    )
       continue;
     env[k] = v;
   }

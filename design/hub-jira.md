@@ -8,22 +8,29 @@ dispatcher cannot use it. With this built, a team keeps its code on GitHub
 and its issues in Jira Cloud, and the Hub serves those issues as it serves
 Linear's.
 
-This is the design of [plan.md](plan.md) item 65. Nothing of it is built.
+This is the design of [plan.md](plan.md) item 65. Steps 1 and 2 of its
+[build order](#build-order) are built.
 
 ## What it starts from
 
 **The Hub's core is neutral; its edges are not.** Issue identity, offers,
 leases, blockers and the checks of who may start work do not depend on the
-tracker. The code around them does: the configuration has one field for
-GitHub and one for Linear, the scheduler wires the Linear lister by name,
-the transport speaks GraphQL only, the webhook verifier knows two signature
-headers, and several places treat an issue that is not GitHub's as
-Linear's (`isLinear` in
-[`linear-claim.ts`](../packages/dispatcher/src/host/linear-claim.ts), the
-Linear UUID check in
-[`direct-dispatch.ts`](../packages/app/src/direct-dispatch.ts)). The Hub's
-claim key for a tracker assignment is the workspace and the issue, without
-the source instance, so two sites with the same identifiers would share it.
+tracker. The code around them chooses by the kind of source, which is read
+from the source instance's ID in one place
+([`source-kind.ts`](../packages/protocol/src/source-kind.ts)): a Jira site's
+is `jira.<cloudId>`. The dispatcher refuses an issue of a kind it has no
+tracker for. In the Hub, the settings file keeps one entry per kind
+(`sources.github`, `sources.linear`). The subjects the Hub serves and the
+pickup labels come from one list of typed sources
+([`sources-config.ts`](../packages/hub/src/program/sources-config.ts)), and
+the breaker keys, the tracker's lister and the webhook's route and signature
+check are each chosen by kind. What only one kind has is still built from
+that kind's own entry: its reader, its share of the budget, its credential
+files, its webhook handler and how its issues map to a repository. A new
+kind brings its own. A source with a REST API reads through
+[`rest-transport.ts`](../packages/hub/src/adapters/sources/rest-transport.ts),
+which shares the breaker, the budget and the quota wait with the GraphQL
+sources. Only GitHub and Linear are configured kinds so far.
 
 **The Jira adapter lives where the Hub may not read it.** It is in
 [`packages/harness/src/shared/tracker/jira/`](../packages/harness/src/shared/tracker/jira/),
@@ -74,18 +81,20 @@ and rate limits) can move as they are once those three are passed in.
 The Hub polls each served project with one search for the issues updated
 since its last pass (`updated >=` in JQL), started a margin before the
 previous cursor so that passes overlap, then reads each changed issue by
-its key. The cursor moves only once every page of a pass is read. An
-update that the index shows later than the overlap is found by a sweep that
-lists every open issue of the project, as the Hub's regular sweep does for
-the other sources. Jira's search index can lag a write by
-"[a few seconds to minutes](https://developer.atlassian.com/cloud/jira/platform/search-and-reconcile/)",
+its key. JQL reads a date to the minute, in the time zone of the
+credential's Jira profile, so the Hub writes the cursor in that zone and
+the margin covers a clock change. The cursor moves only once every page of
+a pass is read. An update that the index shows later than the overlap is
+found by a sweep that lists every open issue of the project, as the Hub's
+regular sweep does for the other sources. Jira's search index can lag a
+write by "[a few seconds to
+minutes](https://developer.atlassian.com/cloud/jira/platform/search-and-reconcile/)",
 so a decision is never made from a search result. After its own writes the
 dispatcher names the issues it changed (up to 50) so the next search
-includes them. Polling keeps the five-minute floor of
-[outbound calls](outbound-calls.md) until the Hub reads Jira's quota
-headers. Jira's "is blocked by" links become the Hub's blockers, and its
-status categories and priorities map to the Hub's normalized states and
-priorities.
+includes them. Polling keeps the five-minute floor of [outbound
+calls](outbound-calls.md) until the Hub reads Jira's quota headers. Jira's
+"is blocked by" links become the Hub's blockers, and its status categories
+and priorities map to the Hub's normalized states and priorities.
 
 [Jira Cloud webhooks](https://developer.atlassian.com/cloud/jira/platform/webhooks/)
 can be verified today: a webhook an administrator registers with a secret
@@ -172,16 +181,21 @@ of credential reports its scopes is part of the live proof below.
 
 ## Build order
 
-Each step is one pull request and changes nothing a running Hub does until
-step 4.
+Each step is one pull request. Until step 4, a running Hub serves GitHub
+and Linear issues as before.
 
 1. **Room for a third source in identity.** A source kind replaces the
    "GitHub, else Linear" tests; the tracker-assignment claim key includes
-   the source instance; the app accepts issue identifiers that are not
-   UUIDs. Proved by every GitHub and Linear suite passing unchanged, and by
-   a fake third source carried through offer, lease and claim.
-2. **Source kinds in the Hub's configuration.** The configuration lists
-   typed sources instead of one field per tracker; the scheduler picks each
+   the source instance, and leases and offers stored without it keep
+   counting; the app accepts issue identifiers that are not UUIDs. An
+   earlier release cannot read an offer stored with the new key, so the Hub
+   stores the key without the instance until `sourceInstanceClaimKeys` is
+   on. A later release turns it on, once the release to return to reads
+   both keys. Two sources of one kind need it on. Proved by
+   every GitHub and Linear suite passing unchanged, and by a fake third
+   source carried through offer, lease and claim.
+2. **Source kinds in the Hub's configuration.** The Hub reads its settings
+   file, unchanged, as a list of typed sources; the scheduler picks each
    source's lister from its kind; the request type and transport admit
    REST beside GraphQL; the webhook verifier and routes are chosen by kind.
    Proved by the same suites unchanged, the install test, and a fake REST
@@ -210,7 +224,8 @@ Atlassian's published OpenAPI description of the version 3 API, test every
 step. Before the first team, a Jira Cloud site of Jig's own on the Free
 plan, with one service account, proves what fakes cannot: the claim race,
 transitions, how soon history shows a write, how far search lags,
-whether a service account can be assigned issues, and whether each kind of
+whether a service account can be assigned issues, whether the issue's
+history tells a service account from a person, and whether each kind of
 credential reports its scopes. Atlassian's pages do not
 say whether the Free plan offers service accounts or whether one can be an
 assignee; that site settles both first.
@@ -227,3 +242,10 @@ assignee; that site settles both first.
 - **Connect apps.** Atlassian no longer accepts new ones, and their support
   ends on 2027-01-31.
 - **Webhooks in the first version,** and code hosted outside GitHub.
+
+## Review
+
+Reviewed on 2026-12-24 by an independent session with fresh context, which
+wrote neither the design nor its first step: the design at commit
+`a46ff98712`, checked against the Jira adapter there and the pull request
+that builds step 1.

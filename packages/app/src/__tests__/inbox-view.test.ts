@@ -188,6 +188,30 @@ test("a Hub that did send a question says with an empty list that none is open",
   ]);
 });
 
+test("an answer in the person's own words is bound to the question and receipted", async () => {
+  const { fixture, view, said, press, choose } = await open([question]);
+  const text =
+    view.detail.querySelector<HTMLInputElement>('input[type="text"]');
+  if (!text) throw new Error("No text field");
+  choose("in-words");
+  expect(said(view.detail, "fieldset label.facet-field")).toEqual([
+    "Your answer (public)",
+  ]);
+  expect(() => press("Preview answer")).toThrow("Cannot press");
+  text.value = "Only the first half";
+  text.dispatchEvent(new Event("input"));
+  press("Preview answer");
+  await until(() => view.detail.textContent?.includes("Confirm your answer"));
+  const sent = view.detail.querySelector("pre")?.textContent;
+  expect(sent).toStartWith("answer scope: Only the first half [16b74bb8ddf6]");
+  press("Send as Person");
+  await until(() => view.detail.textContent?.includes("Decision receipt"));
+  expect(fixture.github.comments.at(-1)?.body).toBe(sent);
+  expect(said(view.detail, ".send-panel > strong")).toEqual([
+    "You · in your own words",
+  ]);
+});
+
 test("the oldest question stands open where there is room, and nowhere else", async () => {
   const { view, show, said } = await open([asked("later"), question]);
   expect(view.detail.hidden).toBe(false);

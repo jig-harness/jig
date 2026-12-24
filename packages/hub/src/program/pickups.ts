@@ -46,6 +46,7 @@ import {
   isReturnedLinearDispatch,
   keptPickup,
   linearIssueNames,
+  notForPickupText,
   type PickupCandidate,
   unboundTeam,
   UNREAD_BASE,
@@ -93,6 +94,7 @@ function keptOf(
   if (!candidate) return [];
   const refusal =
     reviewerRefusal ??
+    notForPickupText(item) ??
     (hostRefusal === "provider-not-allowed"
       ? NO_ALLOWED_RUNNER
       : hostRefusal === "test-postgres-unavailable" &&

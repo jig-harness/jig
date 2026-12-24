@@ -1,6 +1,7 @@
 // Scope: which repositories a fact tells something about, and which of them a
 // reader may see now. A fact about two repositories is shown to a reader of
 // both. A fact whose repositories are not all known is shown to nobody.
+import { once } from "../item-facts.ts";
 import { sql } from "drizzle-orm/sql";
 import {
   first,
@@ -117,14 +118,15 @@ export function workBoundaries(
     .flatMap(({ inputs }) => inputs)
     .filter(({ partition }) => !partition.startsWith("repo:"))
     .map(({ partition, target }) => [partition, target]);
-  const repositories = new Map(
-    tx
-      .all<{ p: string; item: string; repo: string | null }>(
+  const rows = tracked.length
+    ? tx.all<{ p: string; item: string; repo: string | null }>(
         sql`SELECT p,item,repo FROM source_item WHERE (p,item) IN
           (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
             FROM json_each(${JSON.stringify(tracked)}))`,
       )
-      .map(({ p, item, repo }) => [itemKey(p, item), repo]),
+    : [];
+  const repositories = new Map(
+    rows.map(({ p, item, repo }) => [itemKey(p, item), repo]),
   );
   const found = new Map<string, Boundary[]>();
   for (const { workId, inputs } of offered) {
@@ -260,10 +262,12 @@ export const TOTALS_CAPABILITIES = [
   "capability:fleet.read",
 ] as const;
 
-export const repositoryPartitions = (tx: Queries) =>
-  tx
-    .all<{ p: string }>(sql`SELECT p FROM partition_head WHERE kind='repo'`)
-    .map(({ p }) => p);
+export const repositoryPartitions = (tx: Queries): readonly string[] =>
+  once(tx, ["repository-partitions"], () =>
+    tx
+      .all<{ p: string }>(sql`SELECT p FROM partition_head WHERE kind='repo'`)
+      .map(({ p }) => p),
+  );
 
 /** The reader's repositories under the grant that both the directory and the
  * work partition hold now. Any other revision reads nothing, and neither does

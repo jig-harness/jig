@@ -17,9 +17,15 @@ import {
   TREE_OPERATION,
 } from "./github-changed-files.ts";
 import { listItems } from "./github-inventory.ts";
+import {
+  areasUnread,
+  type CatalogCache,
+  readChangeAreas,
+} from "./github-change-areas.ts";
 import { readReleaseInventory } from "./github-releases.ts";
 import { readRepositoryMergeability } from "./github-base-mergeability.ts";
 import { ok } from "../core/outcome.ts";
+import type { PullReadinessFacts } from "../core/pull-readiness.ts";
 import {
   BATCH_RETRY,
   PULL_BATCH_SIZE,
@@ -49,7 +55,11 @@ import {
   createPrioritiesCache,
   type KeepPriorities,
 } from "./github-priorities-record.ts";
-import { readEpicChildFacts, readGithubEpicWork } from "./github-epic-work.ts";
+import {
+  issueTypeName,
+  readEpicChildFacts,
+  readGithubEpicWork,
+} from "./github-epic-work.ts";
 import { authorOf, readEarlierLine } from "./github-earlier-line.ts";
 import { listOpenIssues } from "./github-open-issues.ts";
 import { hubMarkOf } from "./github-hub-mark.ts";
@@ -208,6 +218,7 @@ interface Session {
   /** Whether another line may have opened this pull request. */
   readonly isTakenOver: (number: number) => boolean;
   readonly comparisons: Map<string, ChangedFiles>;
+  readonly catalogs: CatalogCache;
 }
 
 const address = ({ owner, name }: GithubRepository) => ({ owner, name });
@@ -306,6 +317,45 @@ function stillCompares(current: ReadOutcome<Located>, found: Found): boolean {
   );
 }
 
+/** Where a verified comparison is kept: the protected paths decide which file
+ * modes were read. */
+function comparisonKey(
+  session: Session,
+  number: number,
+  readiness: PullReadinessFacts,
+) {
+  const globs = readiness.policy?.dashboardMerge?.protectedGlobs ?? [];
+  return JSON.stringify([session.repository.repositoryId, number, globs]);
+}
+
+/** The read with the change areas of its verified comparison. They are read
+ * last, so that their read cannot cost the pull a required one. Areas whose
+ * read failed are asked again. */
+async function withAreas(
+  session: Session,
+  number: number,
+  answer: ReadOutcome<TargetAnswer>,
+): Promise<ReadOutcome<TargetAnswer>> {
+  if (!answer.ok || answer.value.kind !== "found") return answer;
+  const readiness = answer.value.pullReadiness;
+  const inventory = readiness?.changedFiles;
+  if (!readiness || !inventory || !areasUnread(inventory)) return answer;
+  const areas = await readChangeAreas(
+    session.pages,
+    session.repository,
+    inventory,
+    session.catalogs,
+  );
+  const whole = { ...inventory, areas };
+  const key = comparisonKey(session, number, readiness);
+  if (session.comparisons.get(key) === inventory)
+    rememberComparison(session.comparisons, key, whole);
+  return ok({
+    ...answer.value,
+    pullReadiness: { ...readiness, changedFiles: whole },
+  });
+}
+
 async function withChangedFiles(
   session: Session,
   number: number,
@@ -322,14 +372,9 @@ async function withChangedFiles(
   const headSha = commitSha(found.item.headRefOid);
   const baseSha = commitSha(found.item.baseRefOid);
   if (!headSha || !baseSha) return pullReadFailure("source-moved", true);
-  // The protected paths decide which file modes were read.
   const globs =
     answer.value.pullReadiness.policy?.dashboardMerge?.protectedGlobs ?? [];
-  const cacheKey = JSON.stringify([
-    session.repository.repositoryId,
-    number,
-    globs,
-  ]);
+  const cacheKey = comparisonKey(session, number, answer.value.pullReadiness);
   const cached = session.comparisons.get(cacheKey);
   const known =
     cached?.headSha === headSha && cached.baseSha === baseSha
@@ -347,7 +392,7 @@ async function withChangedFiles(
   });
   const compare = files.ok ? files.value.data : undefined;
   const changed = changedFiles(compare, { headSha, baseSha });
-  const inventory =
+  const pinned =
     changed &&
     (await withFileModes(
       session,
@@ -355,7 +400,7 @@ async function withChangedFiles(
       globs,
       object(object(found.item.headTreeRef)?.target),
     ));
-  if (inventory) {
+  if (pinned) {
     const current = await seek(
       session,
       {
@@ -367,15 +412,25 @@ async function withChangedFiles(
     );
     if (!stillCompares(current, found))
       return pullReadFailure("source-moved", true);
-    rememberComparison(session.comparisons, cacheKey, inventory);
+    rememberComparison(session.comparisons, cacheKey, pinned);
   }
   return ok({
     ...answer.value,
-    pullReadiness: { ...answer.value.pullReadiness, changedFiles: inventory },
+    pullReadiness: { ...answer.value.pullReadiness, changedFiles: pinned },
   });
 }
 
 async function finishPull(
+  session: Session,
+  number: number,
+  found: Found,
+  read: PullRead<Found>,
+) {
+  const answer = await finishPullFacts(session, number, found, read);
+  return session.comparisonFiles ? withAreas(session, number, answer) : answer;
+}
+
+async function finishPullFacts(
   session: Session,
   number: number,
   found: Found,
@@ -594,9 +649,13 @@ async function readIssue(
             session.pages.deadline.remainingMs(),
           ),
   );
+  const issueType = issueTypeName(item);
   return ok({
     ...facts,
     ...(epicWork === undefined ? {} : { epicWork }),
+    ...(issueType === undefined
+      ? { issueTypeUnread: true as const }
+      : { issueType }),
     ...(holdLabels !== undefined
       ? {
           repoHoldLabels: {
@@ -682,6 +741,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     options.tracksReadiness?.(`${owner}/${name}`, number) === true;
 
   const comparisons: Session["comparisons"] = new Map();
+  const catalogs: CatalogCache = new Map();
   const holdCache = createHoldLabelCache();
   const permissions = createReviewPermissionCache(governed.clock.wallMs);
   const open = (
@@ -728,6 +788,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     isTakenOver: (number: number) =>
       isTakenOver(repository.repositoryId, number),
     comparisons,
+    catalogs,
     permissions,
     epicChildren: options.readEpicChildFacts ?? scopedEpicChildren,
   });

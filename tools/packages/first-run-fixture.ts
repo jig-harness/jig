@@ -222,16 +222,25 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
   const cutsFile = at("cuts.json");
   const restartGate = at("restart-gate");
   const exitReport = at("exit-report");
+  const heldReads = at("held-hub-reads");
   writeFileSync(
     clock,
     `delete process.env.BUN_OPTIONS;
 require(${JSON.stringify(at("clock.js"))});
-const { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } = require("node:fs");
+const { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } = require("node:fs");
 const restartGate = ${JSON.stringify(restartGate)};
 const restartBy = performance.now() + 20_000;
 while (existsSync(restartGate) && performance.now() < restartBy) await Bun.sleep(20);
 const fetch = globalThis.fetch;
 globalThis.fetch = Object.assign((url, options) => {
+  const heldReads = ${JSON.stringify(heldReads)};
+  if (String(url).endsWith("/v1/read") && existsSync(heldReads)) {
+    return (async () => {
+      appendFileSync(heldReads, ".");
+      while (existsSync(heldReads) && !options?.signal?.aborted) await Bun.sleep(20);
+      return fetch(url, options);
+    })();
+  }
   const exitReport = ${JSON.stringify(exitReport)};
   if (String(url).endsWith("/v1/effect/reconcile") &&
       String(options?.body).includes('"kind":"launch-started"') &&
@@ -613,6 +622,14 @@ globalThis.setTimeout = Object.assign(
     holdExitReport: () => writeFileSync(exitReport, ""),
     releaseExitReport: () => rmSync(exitReport, { force: true }),
     exitReportWaiting: () => existsSync(`${exitReport}.waiting`),
+    /** Hold world reads until their real request deadlines or until released. */
+    holdHubReads() {
+      writeFileSync(heldReads, "");
+      return {
+        attempts: () => readFileSync(heldReads, "utf8").length,
+        [Symbol.dispose]: () => rmSync(heldReads, { force: true }),
+      };
+    },
     killRoundPushBefore: (step: "consume" | "reconcile" | "work/result") =>
       writeFileSync(killPushAt, step),
     /** Kill the dispatcher at each of these, one after the other. */

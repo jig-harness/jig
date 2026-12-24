@@ -145,6 +145,16 @@ test("own tests take one shape CI can route, and a separate suite names its test
   if (!long) throw new Error("fixture has no long area");
   long.impliedBy.push("app");
   expect(ownTestsProblems(implied)).toEqual([]);
+  // The allowance follows the transitive closure CI uses, not a direct edge
+  // alone: app implies bare and bare implies long, so owing app owes long.
+  const transitive = structuredClone(enclosing);
+  const bare = transitive.areas.bare;
+  const transitiveLong = transitive.areas.long;
+  if (!bare || !transitiveLong)
+    throw new Error("fixture has no bare or long area");
+  bare.impliedBy.push("app");
+  transitiveLong.impliedBy.push("bare");
+  expect(ownTestsProblems(transitive)).toEqual([]);
   // A sibling directory sharing only a name prefix does not overlap.
   const sibling = structuredClone(fixture);
   (sibling.areas.app?.validation as Record<string, unknown>).ownTests =

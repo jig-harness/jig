@@ -573,9 +573,9 @@ describe("discovery is bounded and reused", () => {
             return {
               failure: {
                 code: "unreachable",
-                reason: "cancelled before discovery sent",
+                reason: "cancelled while discovery was running",
+                sent: true,
               },
-              unsent: true,
             };
         }
         return { user: { id: 7, login: "user7" } };

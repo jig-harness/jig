@@ -1,3 +1,4 @@
+import { issueSourceKind } from "@jig/protocol/source-kind";
 import { reviewerHold } from "./reviewer-health.ts";
 import { endHeldWishes } from "./merge-wish-rows.ts";
 import { sql } from "drizzle-orm/sql";
@@ -5,6 +6,8 @@ import {
   changed,
   compareBytes,
   type ConfiguredRepository,
+  type ClaimKeyConfig,
+  type ListenerStorageConfig,
   contention,
   first,
   HubStorageError,
@@ -54,6 +57,7 @@ import { type HeldSources, offeredSources } from "./source-bindings.ts";
 import {
   offerEvidenceMatches,
   pickupBlocked,
+  pickupTypeMoved,
   readPending,
 } from "./source-reads.ts";
 import {
@@ -62,6 +66,15 @@ import {
   sourceEvidenceMatches,
   startedEvidenceMatches,
 } from "./source.ts";
+import {
+  type ExclusiveTarget,
+  storedTargetId,
+  targetHeld,
+  type TargetKey,
+  targetKey,
+  withSourceInstance,
+  writtenKey,
+} from "./exclusive-target.ts";
 import { madeEffect } from "./publication.ts";
 import { sourceItemOf } from "./work-id.ts";
 import {
@@ -71,20 +84,7 @@ import {
 } from "./offer-scope.ts";
 
 export { blockingControls, controlInForce } from "./controls-in-force.ts";
-
-export type ExclusiveTarget =
-  | {
-      readonly kind: "branch";
-      readonly sourceInstanceId: string;
-      readonly repositoryId: string;
-      readonly ref: string;
-    }
-  | {
-      readonly kind: "tracker-assignment";
-      readonly sourceInstanceId: string;
-      readonly workspaceId: string;
-      readonly itemId: string;
-    };
+export { type ExclusiveTarget, targetKey } from "./exclusive-target.ts";
 
 export interface WorkOffer {
   readonly workId: string;
@@ -131,39 +131,6 @@ export interface ClaimEvidence {
   readonly workId: string;
   readonly expectedEvidenceRevision: number;
   readonly evaluationGeneration: number;
-}
-
-interface TargetKey {
-  readonly kind: ExclusiveTarget["kind"];
-  readonly id: string;
-}
-
-export function targetKey(target: ExclusiveTarget): TargetKey {
-  switch (target.kind) {
-    case "branch":
-      if (!target.ref.startsWith("refs/heads/") || target.ref === "refs/heads/")
-        throw new HubStorageError(
-          "invalid-input",
-          "expected a full source branch ref",
-        );
-      return {
-        kind: target.kind,
-        id: canonicalJson([
-          identifier(target.sourceInstanceId),
-          identifier(target.repositoryId),
-          identifier(target.ref),
-        ]),
-      };
-    case "tracker-assignment":
-      // Separate source bindings can observe the same tracker assignment.
-      return {
-        kind: target.kind,
-        id: canonicalJson([
-          identifier(target.workspaceId),
-          identifier(target.itemId),
-        ]),
-      };
-  }
 }
 
 /** The stored body of an offer: its exclusive targets and source evidence. */
@@ -237,18 +204,6 @@ export function offerBody(
     ...(input.round ? { round: input.round } : {}),
     ...(input.ownerDuty ? { ownerDuty: input.ownerDuty } : {}),
   } as const;
-}
-
-function storedTargetId(kind: string, id: unknown): id is string {
-  if (typeof id !== "string" || !id) return false;
-  const parts = parseStoredJson(id);
-  if (!Array.isArray(parts) || !parts.every(isIdentifier)) return false;
-  if (kind === "branch") {
-    if (parts.length !== 3) return false;
-    const ref = parts[2];
-    if (!ref?.startsWith("refs/heads/") || ref === "refs/heads/") return false;
-  } else if (parts.length !== 2) return false;
-  return canonicalJson(parts) === id;
 }
 
 function validOfferFields(body: object): boolean {
@@ -365,11 +320,14 @@ export function decodeOffer(body: string): ReturnType<typeof offerBody> {
       "invalid-database",
       "invalid stored Hub work offer",
     );
+  const options = offerOptions(value);
   return {
     version: 1,
-    targets,
+    targets: targets.map((target) =>
+      withSourceInstance(target, inputs, options.followup?.issue),
+    ),
     inputs,
-    ...offerOptions(value),
+    ...options,
   };
 }
 
@@ -512,7 +470,7 @@ function targetsMatchWork(
   const [, source, namespace] = workId.split(":");
   const assignment = followup?.issue ?? (pull ? undefined : workId);
   const assignmentKey = assignment
-    ? canonicalJson(assignment.split(":").slice(2))
+    ? canonicalJson(assignment.split(":").slice(1))
     : undefined;
   const projectedRepo = pull ? undefined : workRepositoryId(tx, workId, ref);
   return targets.every(({ kind, id }) => {
@@ -596,6 +554,7 @@ export function offerStands(
     round,
     followup,
     addedLabel,
+    automatic,
   }: ReturnType<typeof decodeOffer>,
   nowMs: number,
   feedOffer = true,
@@ -628,6 +587,7 @@ export function offerStands(
   return (
     !coveredByTakeover(tx, workId) &&
     !linkedPullOpen(tx, workId) &&
+    !pickupTypeMoved(tx, inputs, automatic) &&
     inputs.every((position) =>
       offerEvidenceMatches(tx, position, feedOffer, addedLabel),
     )
@@ -642,6 +602,7 @@ function claim(
   evidence?: ClaimEvidence,
   clock?: number,
   repositories: readonly ConfiguredRepository[] = [],
+  namesSource?: boolean,
 ) {
   const offer = matchingOffer(tx, input, expectedPayload);
   if (!offer) return refuse("work-unavailable");
@@ -674,14 +635,7 @@ function claim(
       ))
   )
     return refuse("stale-evidence");
-  if (
-    body.targets.some(({ kind, id }) =>
-      first(
-        tx,
-        sql`SELECT 1 FROM exclusive_target WHERE p='work' AND resource_kind=${kind} AND resource_id=${id}`,
-      ),
-    )
-  )
+  if (body.targets.some((target) => targetHeld(tx, target)))
     return refuse("exclusive-target-conflict");
   if (
     first(
@@ -691,7 +645,12 @@ function claim(
     )
   )
     return refuse("work-unavailable");
-  const attempt = recordClaim(tx, input, offer.work_id, body.targets);
+  const attempt = recordClaim(
+    tx,
+    input,
+    offer.work_id,
+    body.targets.map((target) => writtenKey(target, namesSource)),
+  );
   return { ...changed, attempt };
 }
 
@@ -699,6 +658,7 @@ export function decideWorkClaim(
   tx: Queries,
   input: WorkClaim & ClaimEvidence,
   held: HeldSources,
+  namesSource?: boolean,
 ) {
   const offer = getOffer(tx, input.offerId);
   if (!offer) return refuse("work-unavailable");
@@ -715,7 +675,16 @@ export function decideWorkClaim(
     return refuse("stale-evidence");
   // The pull request of an earlier attempt may have been merged since.
   if (retrySlotObstacle(tx, offer.work_id)) return refuse("stale-evidence");
-  return claim(tx, input, offer.payload, body, input, input.nowMs);
+  return claim(
+    tx,
+    input,
+    offer.payload,
+    body,
+    input,
+    input.nowMs,
+    [],
+    namesSource,
+  );
 }
 
 /** Claim writes this attempt itself applied to an external tracker issue. */
@@ -724,8 +693,7 @@ export function appliedClaimFields(
   workId: string,
   attempt: number,
 ): ClaimedTrackerFields | undefined {
-  if (!workId.startsWith("issue:") || workId.startsWith("issue:github.com:"))
-    return undefined;
+  if (issueSourceKind(workId) !== "linear") return undefined;
   const rows = tx.all<{
     action: string | null;
     targetState: string | null;
@@ -863,7 +831,16 @@ function recordEvaluation(
 }
 
 /** Store a checked offer under its evaluation, in place of any earlier one. */
-export function insertOffer(tx: Queries, input: WorkOffer, payload: string) {
+export function insertOffer(
+  tx: Queries,
+  input: WorkOffer,
+  body: ReturnType<typeof offerBody>,
+  namesSource?: boolean,
+) {
+  const payload = canonicalJson({
+    ...body,
+    targets: body.targets.map((target) => writtenKey(target, namesSource)),
+  });
   const { offerId, hostId, boot, workId, grantRevision } = input;
   if (!recordEvaluation(tx, input, payload)) return refuse("stale-evidence");
   tx.run(sql`INSERT INTO offer(p,offer_id,host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload)
@@ -875,12 +852,14 @@ export function workOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
   now?: () => number,
-  repositories: readonly ConfiguredRepository[] = [],
+  {
+    repositories = [],
+    sourceInstanceClaimKeys: namesSource,
+  }: ClaimKeyConfig & Pick<ListenerStorageConfig, "repositories"> = {},
 ) {
   return {
     recordWorkOffer(input: WorkOffer) {
       const offer = offerBody(input);
-      const payload = canonicalJson(offer);
       const {
         workId,
         target,
@@ -912,7 +891,7 @@ export function workOperations<Result>(
             )
           )
             return refuse("stale-evidence");
-          return insertOffer(tx, input, payload);
+          return insertOffer(tx, input, offer, namesSource);
         },
       );
     },
@@ -945,6 +924,7 @@ export function workOperations<Result>(
           undefined,
           now?.(),
           repositories,
+          namesSource,
         );
         return result.ok ? changed : result;
       });
