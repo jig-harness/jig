@@ -247,6 +247,31 @@ test("a resolved thread answers its own finding and no other", async () => {
     ),
   );
   expect(judged(on)?.reasons).toEqual(["findings"]);
+  // Nor a new one and another that the reviewer holds at that line.
+  const both = [
+    summary({
+      lines: [bullet(HIGH)],
+      backlog: [{ ...HIGH, comment: "Other." }],
+    }),
+  ];
+  for (const isResolved of [true, false]) {
+    await on.read({}, reviewed(both, threadBy({ isResolved })));
+    expect(judged(on)?.reasons).toContain("findings");
+  }
+  // Nobody can tell which of the two the thread was, even if one is mild.
+  await on.read(
+    {},
+    reviewed(
+      [
+        summary({
+          lines: [bullet(HIGH)],
+          backlog: [{ ...HIGH, severity: "medium", comment: "Other." }],
+        }),
+      ],
+      threadBy(resolved),
+    ),
+  );
+  expect(judged(on)?.reasons).toEqual(["findings"]);
   // A held finding was never posted at a line, so no resolved thread is its own.
   await on.read(
     {},
@@ -437,6 +462,18 @@ test("a reviewer with a format of its own is read in that format", async () => {
   expect(judgment?.openFindings?.[0]).toMatch(/^blocker at .+:\d+$/);
   await on.read({}, said("**Actionable comments posted: 0**"));
   expect(judged(on)).toMatchObject(READY);
+  // A layout that nobody knows, alone or beside the known line.
+  for (const more of ["", "**Actionable comments posted: 0**\n\n"]) {
+    await on.read(
+      {},
+      said(
+        `${more}<details>\n<summary>Severe comments (1)</summary>\n\nIt breaks.\n</details>`,
+      ),
+    );
+    expect(judged(on)).toMatchObject({ unread: ["findings"] });
+  }
+  await on.read({}, said("Something else entirely."));
+  expect(judged(on)).toMatchObject({ unread: ["findings"] });
   // It counts a comment that is not there.
   await on.read(
     {},

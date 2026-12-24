@@ -6,6 +6,10 @@ import type {
   MergePolicy,
   ReviewPoint,
 } from "../../packages/hub/src/core/pull-readiness.ts";
+import {
+  createReviewPermissionCache,
+  type ReviewPermission,
+} from "../../packages/hub/src/intake/github-review-permission.ts";
 import { withSummaryFindings } from "../../packages/hub/src/intake/github-review-findings.ts";
 import { fingerprintOf } from "../../plugin/shared/review-summary/finding-fingerprint.ts";
 import { HEAD } from "./hub-intake-fixture.ts";
@@ -71,7 +75,11 @@ const answer = (outcome: string, marker: string, author: object = WRITER) =>
   );
 
 /** The findings and points that are left after these comments. */
-async function left(comments: readonly Shown[], policy = POLICY) {
+async function left(
+  comments: readonly Shown[],
+  policy = POLICY,
+  permission?: ReviewPermission,
+) {
   const asked: unknown[] = [];
   const pull = {
     headRefOid: HEAD,
@@ -92,7 +100,7 @@ async function left(comments: readonly Shown[], policy = POLICY) {
     pull,
     [],
     [],
-    {
+    permission ?? {
       startAt: () => 0,
       async read(actor) {
         asked.push(actor?.login);
@@ -193,4 +201,51 @@ test("permission is asked only for an answer to an open finding", async () => {
   expect(
     await left([summary([]), answer("rejected", HELD.fingerprint)]),
   ).toMatchObject({ at: [], asked: [] });
+});
+
+test("answers of others cannot keep a writer's answer unread", async () => {
+  const others = Array.from({ length: 9 }, (_, index) =>
+    answer("rejected", HELD.fingerprint, {
+      ...READER,
+      login: `other-${index}`,
+      databaseId: 100 + index,
+    }),
+  );
+  const comments = [
+    summary([HELD]),
+    ...others,
+    answer("rejected", HELD.fingerprint),
+  ];
+  let nowMs = 1_000;
+  const permissions = createReviewPermissionCache(() => nowMs);
+  const pages = {
+    authorityGeneration: 1,
+    async page({ variables }: { variables: { login: string } }) {
+      const isWriter = variables.login === WRITER.login;
+      return {
+        ok: true,
+        value: {
+          data: {
+            permission: isWriter ? "write" : "read",
+            user: {
+              type: "User",
+              login: variables.login,
+              id: isWriter ? WRITER.databaseId : 1,
+            },
+          },
+        },
+      };
+    },
+  } as unknown as Parameters<typeof permissions>[1];
+  const seen: unknown[] = [];
+  for (let refresh = 0; refresh < 3; refresh += 1) {
+    // A refresh reads the threads' authors too, which are few here.
+    permissions("1", pages, 7).startAt(1);
+    seen.push(
+      (await left(comments, POLICY, permissions("1", pages, 7, "answers"))).at,
+    );
+    // By the next one no permission is known any more.
+    nowMs += 130_000;
+  }
+  expect(seen).toEqual([["src/a.ts"], ["src/a.ts"], []]);
 });

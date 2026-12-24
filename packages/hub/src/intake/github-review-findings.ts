@@ -58,8 +58,11 @@ interface Located {
   readonly line: string | null;
 }
 
-interface Found extends Located {
+interface Reported extends Located {
   readonly fingerprint: string;
+}
+
+interface Found extends Reported {
   readonly severity: string;
   /** Held from an earlier review, not judged again at this head. */
   readonly carried: boolean;
@@ -119,24 +122,28 @@ function anchorsOf(
   };
 }
 
-/** The findings that no thread stands for. A place is no identity, so threads
- * cover all the findings of one place or none of them. A thread without a line
- * can stand for any finding of its file. */
-function withoutThread<T extends Located>(
+/** The findings that no thread stands for, of `all` that the summary reports. A
+ * place is no identity, so threads cover all the findings of one place or none
+ * of them. A thread without a line can stand for any finding of its file. */
+function withoutThread<T extends Reported>(
   findings: readonly T[],
+  all: readonly Reported[],
   anchors: readonly Located[],
 ): readonly T[] {
-  const at = (path: string, line: string | null) =>
+  const threads = (path: string, line: string | null) =>
     anchors.filter((one) => one.path === path && one.line === line).length;
-  const left = findings.filter(
-    ({ path, line }) =>
-      line === null ||
-      at(path, line) <
-        findings.filter((one) => one.path === path && one.line === line).length,
-  );
-  return left.filter(
-    ({ path }) =>
-      at(path, null) < left.filter((one) => one.path === path).length,
+  const distinct = (reported: readonly Reported[]) =>
+    new Set(reported.map(({ fingerprint }) => fingerprint)).size;
+  const isLeft = ({ path, line }: Located) =>
+    line === null ||
+    threads(path, line) <
+      distinct(all.filter((one) => one.path === path && one.line === line));
+  const left = all.filter(isLeft);
+  return findings.filter(
+    (finding) =>
+      isLeft(finding) &&
+      threads(finding.path, null) <
+        distinct(left.filter(({ path }) => path === finding.path)),
   );
 }
 
@@ -175,21 +182,21 @@ function inJigFormat(
     throw new Unreadable("The summary shows findings that it does not record");
   const login = String(author.login);
   const formats = [...(policy.severityFormats ?? []), ...BUILTIN_FORMATS];
-  const bullets = withoutThread(
-    parseBodyFindings(body).map((bullet) => ({
-      ...bullet,
-      line: lastLine(bullet.line),
-      fingerprint: fingerprintOf(bullet.path, bullet.line, bullet.text),
-    })),
-    anchors.posted,
-  );
+  const listed = parseBodyFindings(body).map((bullet) => ({
+    ...bullet,
+    line: lastLine(bullet.line),
+    fingerprint: fingerprintOf(bullet.path, bullet.line, bullet.text),
+  }));
+  const kept = backlog.map((entry) => ({
+    ...entry,
+    line: lastLine(entry.line),
+  }));
+  const all = [...listed, ...kept];
+  const bullets = withoutThread(listed, all, anchors.posted);
   if (parseDeclaredUnanchored(body) > bullets.length)
     throw new Unreadable("The summary counts findings that it does not list");
   const fresh = new Set(bullets.map(({ fingerprint }) => fingerprint));
-  const held = withoutThread(
-    backlog.map((entry) => ({ ...entry, line: lastLine(entry.line) })),
-    anchors.open,
-  );
+  const held = withoutThread(kept, all, anchors.open);
   return [
     ...bullets.map(({ path, line, fingerprint, text: written }) => {
       const severity = severityIn(written, login, formats);
@@ -214,6 +221,24 @@ function inJigFormat(
   ];
 }
 
+/** Whether a CodeRabbit review is in a layout whose findings can be read: it
+ * says how many comments it posted or has a section that is known, and names no
+ * other section of comments. */
+function isKnownRabbitLayout(body: string, sections: number): boolean {
+  const others = body
+    .split("\n")
+    .filter((line) => /^[> \t]*(?:<summary>|\*\*)/.test(line))
+    .filter((line) => /comments?[ \t]*(?:\(\d+\)|:[ \t]*\d+)/i.test(line))
+    .filter(
+      (line) =>
+        !/outside diff range|nitpick|duplicate|additional comments/i.test(line),
+    );
+  return (
+    !others.length &&
+    (sections > 0 || /actionable comments posted:/i.test(body))
+  );
+}
+
 function inCodeRabbitFormat(
   { body, author }: Summary,
   policy: MergePolicy,
@@ -222,6 +247,7 @@ function inCodeRabbitFormat(
   const { entries, declared, ids } = parseCodeRabbitBody(body);
   const read = new Set(entries.map(({ id }) => id));
   if (
+    !isKnownRabbitLayout(body, Object.keys(declared).length) ||
     ids.some((id) => !read.has(id)) ||
     Object.entries(declared).some(
       ([section, count]) =>
@@ -231,21 +257,19 @@ function inCodeRabbitFormat(
     throw new Unreadable("The review counts comments that cannot be read");
   const login = String(author.login);
   const formats = [...(policy.severityFormats ?? []), ...BUILTIN_FORMATS];
-  return withoutThread(
-    entries.map(({ section, path, lines, text: written }) => {
-      const severity = severityIn(written, login, formats);
-      return {
-        path,
-        line: lines.split("-").at(-1) ?? null,
-        fingerprint: fingerprintOf(path, lines, written),
-        // Its own word for a remark that asks for nothing.
-        severity:
-          severity === "unknown" && section === "nitpick" ? "low" : severity,
-        carried: false,
-      };
-    }),
-    open,
-  );
+  const found = entries.map(({ section, path, lines, text: written }) => {
+    const severity = severityIn(written, login, formats);
+    return {
+      path,
+      line: lines.split("-").at(-1) ?? null,
+      fingerprint: fingerprintOf(path, lines, written),
+      // Its own word for a remark that asks for nothing.
+      severity:
+        severity === "unknown" && section === "nitpick" ? "low" : severity,
+      carried: false,
+    };
+  });
+  return withoutThread(found, found, open);
 }
 
 function inReview(
@@ -400,19 +424,21 @@ async function unanswered(
   pull: Json,
   permission: ReviewPermission,
 ): Promise<readonly Held[]> {
-  if (!held.length) return held;
-  const answers = answersIn(pull);
-  const left: Held[] = [];
-  for (const one of held) {
-    let isAnswered = false;
-    for (const { actor, answers: isAnswer } of answers)
-      if (isAnswer(one) && (await permission.read(actor)) !== undefined) {
-        isAnswered = true;
-        break;
-      }
-    if (!isAnswered) left.push(one);
-  }
-  return left;
+  const answers = answersIn(pull).filter((one) => held.some(one.answers));
+  const actors = new Map(answers.map(({ actor }) => [actor.login, actor]));
+  // Each pull's permission reads are few. Start farther along at the next
+  // refresh, so that comments of others cannot keep a writer's answer unread.
+  const start = permission.startAt(actors.size);
+  const inTurn = [...actors.values()];
+  const writers = new Set<unknown>();
+  for (const actor of [...inTurn.slice(start), ...inTurn.slice(0, start)])
+    if ((await permission.read(actor)) !== undefined) writers.add(actor.login);
+  return held.filter(
+    (one) =>
+      !answers.some(
+        (answer) => writers.has(answer.actor.login) && answer.answers(one),
+      ),
+  );
 }
 
 function withPoints(

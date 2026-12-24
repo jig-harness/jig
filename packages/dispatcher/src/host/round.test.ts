@@ -104,12 +104,26 @@ test("a path that no snapshot takes is told in the comment", async () => {
   expect(found?.comments?.[0]?.body).toBe(`[On the file ${path}]\none`);
 });
 
+const held = {
+  fingerprint: "aaaa000011112222",
+  path: "src/b.ts",
+  line: 4,
+  severity: "high",
+  comment: "The token\nis printed.",
+};
+const encoded = (value: unknown) =>
+  `<!-- ai-review-backlog: ${Buffer.from(JSON.stringify(value)).toString("base64")} -->`;
+
 test("a reviewer's summary is read whole, without what a reader does not see", async () => {
   const body = [
     "<!-- ai-code-review -->",
     ...Array.from({ length: 300 }, (_, at) => `- note ${at} ${"x".repeat(40)}`),
     "- `src/a.ts:12` — **high** — The lock is never released.",
-    "<!-- ai-review-backlog: W3siaGlkZGVuIjp0cnVlfV0= -->",
+    `- one line ${"🔒".repeat(9_000)} its end`,
+    encoded([
+      held,
+      { ...held, fingerprint: "nit", severity: "low", comment: "A nit." },
+    ]),
   ].join("\n");
   const { pullRequest } = thread([]);
   const asked = world({
@@ -133,7 +147,14 @@ test("a reviewer's summary is read whole, without what a reader does not see", a
   );
   expect(parts[0]).toStartWith("[The reviewer's summary, not a thread.");
   expect(parts.join("\n")).toContain("note 150 ");
-  expect(parts.at(-1)).toEndWith("The lock is never released.");
+  expect(parts.join("")).toContain("The lock is never released.");
+  expect(parts.at(-1)).toEndWith(" its end");
+  expect(parts.join("").match(/🔒/gu)).toHaveLength(9_000);
+  // What only the hidden record names, by its words. The nit stays out.
+  expect(parts[0]).toContain(
+    "- `src/b.ts:4` — **high** — The token is printed.",
+  );
+  expect(parts.join("")).not.toContain("A nit.");
   expect(parts.join("\n")).not.toContain("<!--");
   await expect(
     read(asked, [

@@ -462,20 +462,22 @@ async function finishPullFacts(
     answer = ok({ ...answer.value, pullReadiness: readiness });
   }
   if (!readiness || found.item.state !== "OPEN") return answer;
-  const permission = session.permissions(
-    session.repository.repositoryId,
-    session.pages,
-    number,
-  );
+  const permission = (list: "threads" | "answers") =>
+    session.permissions(
+      session.repository.repositoryId,
+      session.pages,
+      number,
+      list,
+    );
   readiness = await withSummaryFindings(
     readiness,
     found.item,
     read.threads.nodes,
     read.timeline,
-    permission,
+    permission("answers"),
   );
   const evidence = readiness.points
-    ? await reviewEvidence(read.threads.nodes, permission)
+    ? await reviewEvidence(read.threads.nodes, permission("threads"))
     : {};
   return ok({ ...answer.value, pullReadiness: { ...readiness, ...evidence } });
 }

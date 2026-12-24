@@ -61,7 +61,7 @@ const LOCATED_ENTRY = /^`([^`\s]+?):(\d+(?:-\d+)?)`$/;
 
 /** Layout lines that are no part of an entry's text. */
 const SCAFFOLD =
-  /^(?:<\/?(?:dl|dd|blockquote|br)\s*\/?>|<\/blockquote><\/details>|<!--.*-->|---)$/;
+  /^(?:<\/?(?:dl|dd|blockquote|br)\s*\/?>|<\/blockquote><\/details>|<!--[\s\S]*-->|---)$/;
 
 /** A code fence: three or more backticks or tildes. */
 const FENCE = /^(`{3,}|~{3,})(.*)$/;
