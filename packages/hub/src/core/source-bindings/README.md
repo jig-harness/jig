@@ -205,7 +205,10 @@ root:
   plus clock monotonicity and namespace-declaration consistency. It verifies
   the signature produced by its `CheckpointSigner` against its configured
   public key before committing, then lands the commit through a conditional
-  reference update and readback.
+  reference update and readback. The GitHub adapter takes each record's content
+  ID from the commit's regular-file listing, reads the blobs in bounded batches,
+  and reuses their exact text as long as it is cached. The writer still checks
+  each subject through every commit in the segment.
 - **When verifying.** Every reader independently checks:
   1. canonical format, `registry` match against `location`, and Ed25519
      signature against `checkpointKeys`;

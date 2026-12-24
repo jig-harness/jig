@@ -282,6 +282,34 @@ describe("a registry with checkpoints", () => {
       );
   });
 
+  test.each([
+    { middle: README, problem: "was deleted at commit" },
+    {
+      middle: { "repos/1001.json": recordText({ pinnedInstanceId: "hub-b" }) },
+      problem: "does not carry the digest of the version before it",
+    },
+  ])(
+    "checkpoint writing refuses a restored record that $problem",
+    async ({ middle, problem }) => {
+      const registry = githubRegistry();
+      const { signer, publicKey } = await generateCheckpointKeyPair("owner-k1");
+      const original = { "repos/1001.json": recordText() };
+      const head = seed(registry.repository, [original, middle, original]).at(
+        -1,
+      );
+      const result = await createSourceBindings({
+        store: registry.store(),
+        location: LOCATION,
+        nowMs: registry.clock.nowMs,
+        checkpointKeys: [publicKey],
+      }).checkpoint({ signer });
+
+      expect(result).toMatchObject(refused("history-disputed:"));
+      expect(result).toHaveProperty("reason", expect.stringContaining(problem));
+      expect(registry.repository.refs.get("refs/heads/main")).toBe(head);
+    },
+  );
+
   test("checkpoints 5,000 subjects and preserves the verified binding", async () => {
     const registry = githubRegistry();
     const { signer, publicKey } = await generateCheckpointKeyPair("owner-k1");
@@ -295,7 +323,10 @@ describe("a registry with checkpoints", () => {
     const records = Object.fromEntries(
       Array.from({ length: 5_000 }, (_, i) => [
         `repos/${1001 + i}.json`,
-        recordText({ pinnedInstanceId: "hub-é" }),
+        recordText({
+          pinnedInstanceId:
+            i === 0 || 1001 + i === Number(OTHER.repoId) ? "hub-é" : `hub-${i}`,
+        }),
       ]),
     );
     const [root] = seed(registry.repository, [records]) as [string];
@@ -304,8 +335,24 @@ describe("a registry with checkpoints", () => {
       mode: "managed",
       pinnedInstanceId: "hub-é",
     });
+    // A cold writer shares GitHub's hourly request quota with other work.
+    let writerCalls = 0;
+    registry.fake.hook = (request, serve) => {
+      if (request.operation !== null) {
+        writerCalls += 1;
+        if (writerCalls > 5_000)
+          return new Response(
+            '{"errors":[{"message":"simulated primary rate limit"}]}',
+            {
+              headers: { "x-ratelimit-remaining": "0" },
+            },
+          );
+      }
+      return serve();
+    };
     const first = await open().checkpoint({ signer });
     expect(first).toMatchObject({ subjectCount: 5_000 });
+    expect(writerCalls).toBeLessThanOrEqual(200);
     if (!("commitOid" in first)) throw new Error(first.reason);
     expect(await open().verify(SUBJECT)).toEqual({
       ...before,
@@ -324,13 +371,21 @@ describe("a registry with checkpoints", () => {
     ).toMatchObject({ pinnedInstanceId: "hub-b", authorityGeneration: 2 });
 
     // Superseding a split checkpoint must verify the old manifest and its parts.
+    writerCalls = 0;
     const second = await open().checkpoint({ signer });
     expect(second).toMatchObject({ sequence: 2, subjectCount: 5_000 });
+    expect(writerCalls).toBeLessThanOrEqual(200);
+    registry.fake.hook = null;
     if (!("commitOid" in second)) throw new Error(second.reason);
     expect(await open().verify(SUBJECT)).toEqual({
       ...before,
       head: second.commitOid,
       verifiedAtMs: registry.clock.nowMs(),
+    });
+
+    expect(await open().verify(OTHER)).toMatchObject({
+      pinnedInstanceId: "hub-b",
+      authorityGeneration: 2,
     });
 
     const store = registry.store();

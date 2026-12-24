@@ -114,6 +114,18 @@ export class GitHubRefStore implements GitRefStore {
     );
   }
 
+  readSubjectFiles(
+    oid: string,
+    paths: readonly string[],
+    bounds?: CallBounds,
+  ): Promise<(string | null)[]> {
+    return this.#objects.subjectFiles(
+      new RegistryCalls(this.#connection, bounds),
+      oid,
+      paths,
+    );
+  }
+
   listFiles(commitOid: string, bounds?: CallBounds): Promise<string[]> {
     return this.#objects.files(
       new RegistryCalls(this.#connection, bounds),

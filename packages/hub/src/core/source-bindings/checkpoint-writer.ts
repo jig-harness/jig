@@ -24,13 +24,22 @@ import {
 } from "./checkpoint-files.ts";
 import { sha256Hex } from "./digest.ts";
 import {
+  appendVersion,
   descendsFrom,
+  type ModeBaseline,
+  type Version,
   verifyDeclarationHistoryFrom,
   verifyModeHistoryFrom,
   versionsOf,
 } from "./history.ts";
 import { isCount, type OrgDefault } from "./mode-record.ts";
-import { checkStopped, isPathList, type Pass, read } from "./reader.ts";
+import {
+  checkStopped,
+  isPathList,
+  isTextOrNull,
+  type Pass,
+  read,
+} from "./reader.ts";
 import { messageOf, refuse } from "./refusals.ts";
 import {
   ED25519_SIGNATURE_BYTES,
@@ -98,6 +107,81 @@ async function collectSegmentSubjects(
   return [...paths].sort(byCodeUnit);
 }
 
+/** Keep only one group's distinct versions in memory while walking the segment. */
+const SUBJECTS_PER_GROUP = 400;
+
+interface SubjectHistory {
+  path: string;
+  baseline: ModeBaseline | null;
+  versions: Version[];
+}
+
+async function* subjectHistories(
+  pass: Pass,
+  loaded: LoadedHead,
+  paths: readonly string[],
+): AsyncIterable<SubjectHistory> {
+  const readSubjectFiles = pass.store.readSubjectFiles;
+  if (readSubjectFiles === undefined) {
+    for (const path of paths) {
+      const baseline = await baselineForSubject(pass, loaded.checkpoint, path);
+      const versions = await versionsOf(
+        pass,
+        loaded.walkCommits,
+        path,
+        baseline?.text ?? null,
+      );
+      yield { path, baseline, versions };
+    }
+    return;
+  }
+
+  for (let at = 0; at < paths.length; at += SUBJECTS_PER_GROUP) {
+    const group = paths.slice(at, at + SUBJECTS_PER_GROUP);
+    const readGroup = (oid: string) =>
+      read(
+        pass,
+        `reading subject records at ${oid}`,
+        () => readSubjectFiles(oid, group),
+        (value): value is (string | null)[] =>
+          Array.isArray(value) &&
+          value.length === group.length &&
+          [...value].every(isTextOrNull),
+        "history-unreadable",
+      );
+    const checkpoint = loaded.checkpoint;
+    const originals =
+      checkpoint === null
+        ? []
+        : await readGroup(checkpoint.checkpoint.atCommit);
+    const histories: SubjectHistory[] = await Promise.all(
+      group.map(async (path, i) => ({
+        path,
+        baseline: await baselineForSubject(
+          pass,
+          checkpoint,
+          path,
+          originals[i],
+        ),
+        versions: [],
+      })),
+    );
+    for (const oid of loaded.walkCommits) {
+      const texts = await readGroup(oid);
+      for (const [i, { path, baseline, versions }] of histories.entries()) {
+        await appendVersion(
+          versions,
+          path,
+          oid,
+          texts[i] ?? null,
+          baseline?.text ?? null,
+        );
+      }
+    }
+    yield* histories;
+  }
+}
+
 async function verifySegmentSubjects(
   pass: Pass,
   loaded: LoadedHead,
@@ -108,14 +192,11 @@ async function verifySegmentSubjects(
 }> {
   const subjects: Record<string, CheckpointSubjectEntry> = {};
   let maxUpdatedAtMs = 0;
-  for (const path of subjectPaths) {
-    const baseline = await baselineForSubject(pass, loaded.checkpoint, path);
-    const versions = await versionsOf(
-      pass,
-      loaded.walkCommits,
-      path,
-      baseline?.text ?? null,
-    );
+  for await (const { path, baseline, versions } of subjectHistories(
+    pass,
+    loaded,
+    subjectPaths,
+  )) {
     const verified = verifyModeHistoryFrom(path, baseline, versions);
     if (verified.latest === null || verified.digest === null)
       refuse(

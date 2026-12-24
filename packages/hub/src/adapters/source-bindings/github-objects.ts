@@ -22,6 +22,7 @@ import {
   type FilePart,
   filesDocument,
   HISTORY,
+  subjectBlobsDocument,
 } from "./github-documents.ts";
 import { RegistryListings } from "./github-listings.ts";
 import { Held } from "./held.ts";
@@ -31,6 +32,9 @@ const MOST_AHEAD = 400;
 const MOST_COMMITS = 50_000;
 /** Characters of paths and texts. */
 const MOST_TEXT = 16_000_000;
+/** Bound both the response size and concurrent requests for subject text. */
+const SUBJECT_BLOBS_PER_QUERY = 50;
+const SUBJECT_QUERIES_AT_ONCE = 8;
 /** Characters of the contents read by their ID: the checkpoint's files. A
  * successor's verification reads its own checkpoint and the prior one, so
  * both fit whole, and neither pushes the other out on every pass. */
@@ -129,6 +133,10 @@ export class RegistryObjects {
     MOST_CHECKPOINT_TEXT,
     (_id, text) => text.length,
   );
+  readonly #subjectTexts = new Held<string>(
+    MOST_TEXT,
+    (id, text) => id.length + text.length,
+  );
   /** Each commit, with one proven to be before it on its chain. */
   readonly #descends = new Held<true>(MOST_COMMITS, () => 1);
   readonly #listings = new RegistryListings((oid) => this.#ahead(oid));
@@ -186,6 +194,74 @@ export class RegistryObjects {
       if (result.status === "rejected") throw result.reason;
       return result.value;
     });
+  }
+
+  /** Read each distinct subject blob once across a segment while it fits in the cache. */
+  async subjectFiles(
+    calls: RegistryCalls,
+    oid: string,
+    paths: readonly string[],
+  ): Promise<(string | null)[]> {
+    const ids = await this.#listings.subjectBlobs(calls, oid, paths);
+    const texts = new Map<string, string>();
+    const missing: string[] = [];
+    for (const id of new Set(ids)) {
+      if (id === null) continue;
+      const cached = this.#subjectTexts.get(id);
+      if (cached === undefined) missing.push(id);
+      else texts.set(id, cached);
+    }
+    const perWave = SUBJECT_BLOBS_PER_QUERY * SUBJECT_QUERIES_AT_ONCE;
+    for (let at = 0; at < missing.length; at += perWave) {
+      const queries: Promise<void>[] = [];
+      const end = Math.min(at + perWave, missing.length);
+      for (let start = at; start < end; start += SUBJECT_BLOBS_PER_QUERY)
+        queries.push(
+          this.#readSubjectBlobs(
+            calls,
+            missing.slice(start, start + SUBJECT_BLOBS_PER_QUERY),
+            texts,
+          ),
+        );
+      for (const result of await Promise.allSettled(queries)) {
+        if (result.status === "rejected") throw result.reason;
+      }
+    }
+    return ids.map((id) => {
+      if (id === null) return null;
+      const text = texts.get(id);
+      if (text === undefined)
+        throw new RegistryOperationError(
+          `the subject content ${id} was not read`,
+        );
+      return text;
+    });
+  }
+
+  async #readSubjectBlobs(
+    calls: RegistryCalls,
+    ids: readonly string[],
+    texts: Map<string, string>,
+  ): Promise<void> {
+    const answer = await calls.repository(
+      subjectBlobsDocument(ids.length),
+      Object.fromEntries(ids.map((id, i) => [`b${i}`, id])),
+    );
+    for (const [i, id] of ids.entries()) {
+      const blob = fieldsOf(answer[`b${i}`]);
+      if (blob?.oid !== id)
+        throw new RegistryOperationError(
+          `the subject content ${id} has no matching content ID`,
+        );
+      const problem = blobProblem(blob);
+      if (problem !== null)
+        throw new RegistryOperationError(
+          `the subject content ${id} ${problem}`,
+        );
+      const text = blob.text as string;
+      this.#subjectTexts.set(id, text);
+      texts.set(id, text);
+    }
   }
 
   async #fileText(

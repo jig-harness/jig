@@ -450,17 +450,21 @@ export async function baselineForSubject(
   pass: Pass,
   loaded: LoadedCheckpoint | null,
   path: string,
+  preRead?: string | null,
 ): Promise<ModeBaseline | null> {
   if (loaded === null) return null;
   await verifyPriorSubjectDigest(loaded.prior, path);
   const cp = loaded.checkpoint;
-  const actual = await read(
-    pass,
-    `reading ${path} at ${cp.atCommit}`,
-    () => pass.store.readFile(cp.atCommit, path),
-    isTextOrNull,
-    "history-unreadable",
-  );
+  const actual =
+    preRead === undefined
+      ? await read(
+          pass,
+          `reading ${path} at ${cp.atCommit}`,
+          () => pass.store.readFile(cp.atCommit, path),
+          isTextOrNull,
+          "history-unreadable",
+        )
+      : preRead;
   const entry = Object.hasOwn(cp.subjects, path)
     ? cp.subjects[path]
     : undefined;

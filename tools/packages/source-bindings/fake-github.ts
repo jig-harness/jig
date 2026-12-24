@@ -96,7 +96,7 @@ const SCHEMA: Schema = {
   CommitConnection: { totalCount: scalar, nodes: { type: "Commit" } },
   CommitHistoryConnection: { totalCount: scalar, nodes: { type: "Commit" } },
   Tree: { oid: scalar, entries: { type: "TreeEntry" } },
-  TreeEntry: { name: scalar, type: scalar, mode: scalar },
+  TreeEntry: { name: scalar, type: scalar, mode: scalar, oid: scalar },
   Blob: {
     oid: scalar,
     text: scalar,
@@ -185,6 +185,7 @@ function treeSource(
       name: entry,
       type: isTree ? "tree" : kind,
       mode: Number.parseInt(isTree ? "40000" : file.mode, 8),
+      oid: () => (isTree ? NO_OBJECT : blobOid(file)),
     });
   }
   return {

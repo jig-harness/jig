@@ -108,7 +108,6 @@ export async function versionsOf(
   initialText: string | null = null,
 ): Promise<Version[]> {
   const versions: Version[] = [];
-  let current: string | null = initialText;
   for (const oid of chain) {
     const text = await read(
       pass,
@@ -117,13 +116,23 @@ export async function versionsOf(
       isTextOrNull,
       "history-unreadable",
     );
-    if (text === current) continue;
-    if (text === null)
-      refuse(`history-disputed: ${path} was deleted at commit ${oid}`);
-    versions.push({ text, digest: await sha256Hex(text) });
-    current = text;
+    await appendVersion(versions, path, oid, text, initialText);
   }
   return versions;
+}
+
+/** Records the distinct text of a subject or declaration in the next commit. */
+export async function appendVersion(
+  versions: Version[],
+  path: string,
+  oid: string,
+  text: string | null,
+  initialText: string | null,
+): Promise<void> {
+  if (text === (versions.at(-1)?.text ?? initialText)) return;
+  if (text === null)
+    refuse(`history-disputed: ${path} was deleted at commit ${oid}`);
+  versions.push({ text, digest: await sha256Hex(text) });
 }
 
 /** Each version must carry the digest of the one before it (or `initialDigest` for the first). */
