@@ -158,7 +158,7 @@ provider or per person.
 | O1 | This restatement. | M (docs) | — | A fresh session reviewed it; merged. |
 | O2 | OIDC core: discovery, key-set cache, ID token check, all through the governed outbound transport. No routes. | M | O1 | Okta-shaped fixtures pass, and a newly published key is accepted after one fetch. A wrong issuer, audience, expiry or nonce, `alg: none`, a `kid` still unknown after one fetch, a removed key, a private address and a redirect all fail closed. |
 | O3 | `/auth/login` and `/auth/callback`: state, PKCE, nonce, a flow used once. Calls `openSession`. Settings `oidc`, with the client secret in a file. | L | O2 | Its tests grant the person with `allow oidc:<name>`, which works today. A token names the session that made it, and `logout-all` ends it. Replay, an open redirect, session fixation, a missing flow cookie and spoofed front headers are refused. A browser with no cookies signs in against a fake provider. |
-| O4 | Who may do what: a mapping from provider groups to access, `allow` and `revoke viewer` by the provider's subject, and a revoked person kept out. An unknown person gets a plain refusal page and nothing else. | M | O2; accepted with O3's callback | A person with neither a mapped group nor a per-person grant sees nothing. After `revoke viewer`, a fresh sign-in by a member of a mapped group is refused until `allow`, also for a person whose only access was a group. Two groups, or a group and the per-person grant, never give a (repository, capability) pair that neither gives alone; merging works only on the per-person grant's repositories. A narrowed mapping applies at the first request after the Hub starts with it. `revoke viewer` ends a session at once. |
+| O4 | Who may do what (L: it reaches the measurement, health and push reads too): a mapping from provider groups to access, `allow` and `revoke viewer` by the provider's subject, and a revoked person kept out. An unknown person gets a plain refusal page and nothing else. | L | O2; accepted with O3's callback | A person with neither a mapped group nor a per-person grant sees nothing. After `revoke viewer`, a fresh sign-in by a member of a mapped group is refused until `allow`, also for a person whose only access was a group. Two groups, or a group and the per-person grant, never give a (repository, capability) pair that neither gives alone; merging works only on the per-person grant's repositories. A group's host scope shows hosts only on that group's repositories. Measurement, health and push work for a person with group access only. A narrowed mapping applies at the first request after the Hub starts with it. `revoke viewer` ends a session at once. |
 | O5 | Front: "Sign in with your company". `/auth/*` and the session cookie pass to the Hub's `auth` listener. The owner keeps the front identity (`both`). The installer learns `authMode: both`, the `auth` listener and `oidc`. | M | O3, and the next Hub release (39) installed | Sign-in from a phone and a laptop against a fake provider. Sign-in by the front identity still works unchanged. |
 | O6 | Proof for two people: an administrator (group access, and merging through a per-person grant naming their GitHub login) and a reader of one repository, over every feed operation, merging, dispatch and the host views. A `doctor` check of the OIDC settings. | M | O4, O5 | The reader sees nothing of other repositories or hosts and cannot merge. Revoking mid-session ends the session, and signing in again stays refused. |
 | O7 | Live on an Okta test tenant, with a proved way back. | S (ops) | O6, the tenant | Two test users from two groups sign in; each sees only their own grant. Sign-in through the front works as before. |
@@ -228,9 +228,20 @@ they can see at the provider, never only to what a person sent them.
 when the per-person grant gives that pair, or one mapped group of the session
 gives that pair; parts are never merged into one wider grant, so two groups,
 or a group and the per-person grant, never combine into a pair neither gives.
-Merging is allowed only on the per-person grant's repositories, under its
-GitHub login. An expired per-person grant gives nothing but does not stop the
-group part.
+A group's host scope applies only with that group's own repositories and
+capabilities, so host facts on a repository's rows follow the part that gives
+that repository. Merging is allowed only on the per-person grant's
+repositories, under its GitHub login.
+
+The viewer record's liveness (not revoked, its own end date) is checked apart
+from the per-person grant's end date: a record made by sign-in stores the end
+of the person's newest session as its end date and moves it at each sign-in,
+and an expired per-person grant gives nothing but does not stop the group
+part. The places that read access outside a request, or from the stored
+grant alone, read the group part from the session they belong to: the
+measurement and health reads, and Web Push delivery (a push subscription
+already names its session). Without that, group access would silently fail
+there; writing groups into the stored grant is not the fix.
 
 A sign-in that changes nothing raises no revision, so the person's other
 sessions and tokens go on; the email and display name of the last sign-in
@@ -247,7 +258,8 @@ grant (today it refuses a viewer without a record, `storage/viewers.ts`).
 `admitSession` refuses a revoked person in the same step that admits the
 session, whatever their groups, so a revoke cannot slip between a check and
 the admission. Only `allow` lifts it; for an `oidc:` name, `allow` may give
-no terms and then only lifts the revocation.
+no terms and then lifts the revocation and clears the old terms, so a
+merging right never comes back unasked.
 
 **From sign-in to session.** `/auth/login` and `/auth/callback` are the only
 routes on the `auth` listener served without a session.
