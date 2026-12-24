@@ -7,7 +7,10 @@ import {
   entryHeading,
   entrySubject,
 } from "../../../../packages/harness/src/skills/resolve-review-comments/lib/entry-heading.ts";
-import { hasEntry } from "../../../../packages/harness/src/skills/resolve-review-comments/lib/deferred-identity.ts";
+import {
+  authoritativeLines,
+  hasEntry,
+} from "../../../../packages/harness/src/skills/resolve-review-comments/lib/deferred-identity.ts";
 import {
   type DeferredEntry,
   deferredEntries,
@@ -109,4 +112,19 @@ describe("the heading of a deferred finding", () => {
     expect(heading).toContain(COMMENT);
     expect(hasEntry(heading, COMMENT)).toBe(false);
   });
+});
+
+test("a heading never opens a comment that hides the entry's identity", () => {
+  for (const finding of [
+    "<!*-- hidden",
+    "<!`--` hidden",
+    "<!<!-- a -->-- hidden",
+  ]) {
+    const e = entry(finding);
+    expect(entryHeading(e)).toBe("### Finding: &lt;!-- hidden");
+    const identity = `Deferred finding: ${SOURCE}`;
+    expect(
+      authoritativeLines([entryHeading(e), "", identity].join("\n")),
+    ).toContain(identity);
+  }
 });

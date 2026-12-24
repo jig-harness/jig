@@ -11,11 +11,16 @@ import {
  */
 const HTML_COMMENT = /(?:<|&lt;)!--[\s\S]*?-->/g;
 
-/** `text` without HTML comments and Markdown emphasis or code marks, on one line. */
+/**
+ * `text` without HTML comments and Markdown emphasis or code marks, on one
+ * line. A comment opener that removing them leaves or forms is escaped, as in
+ * the section, so a heading never hides the lines after it.
+ */
 function plain(text: string): string {
   return text
     .replace(HTML_COMMENT, "")
     .replace(/[*_`]/g, "")
+    .replaceAll("<!--", "&lt;!--")
     .replace(/\s+/g, " ")
     .trim();
 }
