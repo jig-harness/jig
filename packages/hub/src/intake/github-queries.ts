@@ -154,7 +154,7 @@ export const OPEN_ISSUES_QUERY = `query JigOpenIssues($owner: String!, $name: St
     ${PRIORITIES_RECORD}
     issues(first: 100, after: $cursor, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
       nodes {
-        number updatedAt ${EPIC_SUMMARY}
+        number updatedAt issueType { name } ${EPIC_SUMMARY}
         labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
         ${ISSUE_FIELD_VALUES}
         ${issueRelations(16)}

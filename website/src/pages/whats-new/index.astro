@@ -1,0 +1,147 @@
+---
+import Release from "../../components/Release.astro";
+import Reading from "../../layouts/Reading.astro";
+import { changelog, roadmap } from "../../lib/data/index.ts";
+import { md, mdInline } from "../../lib/markdown.ts";
+import { byMonth, earlierReleases, latestReleases, rendered } from "../../lib/releases.ts";
+import { REPO_URL } from "../../lib/routes.ts";
+import { currentRelease } from "../../lib/site.ts";
+
+const { version } = currentRelease();
+const latest = await Promise.all(latestReleases().map(rendered));
+const open = await Promise.all(changelog().releases.filter((r) => r.unreleased && r.parts.length > 0).map(rendered));
+const intro = await Promise.all(changelog().intro.map((p) => mdInline(p, "CHANGELOG.md")));
+const rm = roadmap();
+const groups = await Promise.all(
+  rm.groups.map(async (g) => ({
+    ...g,
+    introHtml: g.intro ? await md(g.intro, "ROADMAP.md") : "",
+    items: await Promise.all(
+      g.items.map(async (it) => ({
+        ...it,
+        titleHtml: await mdInline(it.title, "ROADMAP.md"),
+        html: it.body ? await md(it.body, "ROADMAP.md") : "",
+      })),
+    ),
+  })),
+);
+---
+
+<Reading
+  title="What's new"
+  description="The latest releases of the jig plugin, every earlier one, and the open roadmap."
+  lead={`<p>The current release is v${version}, from ${latest[0]?.date}. Below are the latest releases and what is planned next.</p>`}
+  sections={[
+    { label: "Latest releases", href: "#latest" },
+    { label: "Roadmap", href: "#roadmap" },
+    ...groups.map((g) => ({ label: `Roadmap: ${g.name}`, href: `#${g.id}` })),
+    { label: "Earlier releases", href: "#earlier" },
+    { label: "How releases work", href: "#how" },
+  ]}
+>
+  <section class="part" id="latest">
+    <h2>Latest releases</h2>
+    {latest.map((r) => <Release release={r} />)}
+    {open.map((r) => <Release release={r} />)}
+  </section>
+
+  <section class="part" id="roadmap">
+    <h2>Roadmap</h2>
+    <p class="note">Open work, in the order of its priority. An item leaves this list when it is finished.</p>
+    {
+      groups.map((g) => (
+        <section class="group" id={g.id}>
+          <h3>{g.name}</h3>
+          {g.introHtml && <div class="prose" set:html={g.introHtml} />}
+          {g.items.map((it) => (
+            <article class="item" id={it.n ? `rm-item-${it.n}` : undefined}>
+              <span class="n">{it.n}</span>
+              <div>
+                <h4 set:html={it.titleHtml} />
+                <div class="prose" set:html={it.html} />
+              </div>
+            </article>
+          ))}
+        </section>
+      ))
+    }
+    <p class="source"><a class="out" href={`${REPO_URL}/blob/main/ROADMAP.md`}>Source: ROADMAP.md</a></p>
+  </section>
+
+  <section class="part" id="earlier">
+    <h2>Earlier releases</h2>
+    <p class="note">Each version leads to its notes on the page of <a href="/whats-new/earlier/">earlier releases</a>.</p>
+    {
+      byMonth(earlierReleases()).map((m) => (
+        <>
+          <h3 class="month">{m.month}</h3>
+          <ul class="versions">
+            {m.releases.map((r) => <li id={`v${r.version}`}><a href={`/whats-new/earlier/#v${r.version}`}>{r.version}</a></li>)}
+          </ul>
+        </>
+      ))
+    }
+  </section>
+
+  <section class="part" id="how">
+    <h2>How releases work</h2>
+    <div class="prose">{intro.map((html) => <p set:html={html} />)}</div>
+    <p class="source"><a class="out" href={`${REPO_URL}/blob/main/CHANGELOG.md`}>Source: CHANGELOG.md</a></p>
+  </section>
+</Reading>
+
+<style>
+  .group {
+    padding-top: 26px;
+    scroll-margin-top: var(--sticky-top);
+  }
+  .group > h3 {
+    margin: 0 0 8px;
+    font-size: 24px;
+    letter-spacing: -0.03em;
+  }
+  .item {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 10px;
+    padding: 20px 0 10px;
+    border-top: 1px solid var(--line);
+    scroll-margin-top: var(--sticky-top);
+  }
+  .item:target {
+    background: var(--accent-soft);
+  }
+  .n {
+    color: var(--accent);
+    font: 500 16px/1.5 var(--mono);
+  }
+  h4 {
+    margin: 0 0 8px;
+    font-size: 18px;
+    font-weight: 650;
+    line-height: 1.35;
+  }
+  .month {
+    margin: 20px 0 6px;
+    font-size: 17px;
+  }
+  .versions {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .versions a {
+    display: block;
+    padding: 4px 0;
+    color: var(--muted);
+    font: 500 14px/1.6 var(--mono);
+    text-decoration: none;
+  }
+  .versions a:hover,
+  .versions li:target a {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+</style>

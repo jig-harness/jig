@@ -29,7 +29,7 @@ import {
   sendLinearMutation,
   verifyLinearTeam,
 } from "./linear-graphql.ts";
-import type { Written } from "./tracker.ts";
+import { descriptionShown, type Written } from "./tracker.ts";
 
 type SnapshotTracker = NonNullable<WorkerSnapshotFile["tracker"]>;
 type SnapshotComment = NonNullable<SnapshotTracker["comments"]>[number];
@@ -67,6 +67,7 @@ interface ReadLinearIssue {
   readonly issue: SnapshotTracker;
   readonly issueKey: string;
   readonly fullBody: string;
+  readonly bodyIncomplete: boolean;
   readonly fullLabels: readonly string[];
   readonly labelsIncomplete: boolean;
   readonly stateId: string;
@@ -176,10 +177,10 @@ export function linearRoute(
       "linear-team-unserved",
       `This host does not serve Linear team ${work.teamId}`,
     );
-  if (team.repository !== repo)
+  if (!team.repositories.includes(repo))
     return refuseRoute(
       "linear-team-mismatch",
-      `Linear team ${work.teamId} maps to ${team.repository}, not ${repo}`,
+      `Linear team ${work.teamId} maps to ${team.repositories.join(", ")}, not ${repo}`,
     );
   return { route: { work, org, team } };
 }
@@ -613,6 +614,7 @@ export function linearClient(
       issue,
       issueKey,
       fullBody: str(node.description),
+      bodyIncomplete: !descriptionShown(node.description),
       fullLabels,
       labelsIncomplete:
         !Array.isArray(labelPage.nodes) ||
@@ -763,6 +765,7 @@ export function linearClient(
         labels: read.fullLabels,
         body: read.fullBody,
         labelsIncomplete: read.labelsIncomplete,
+        bodyIncomplete: read.bodyIncomplete,
       };
     },
 

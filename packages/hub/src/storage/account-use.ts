@@ -382,15 +382,15 @@ export const launchesQuery = (sinceMs: number, afterSequence = 0) => sql`
       (SELECT t.model FROM observation o CROSS JOIN token_line t ON t.p=o.p
           AND t.source=o.source AND t.event_id=o.event_id AND t.revision=o.revision
         WHERE o.p=e.p AND o.work_id=e.work_id AND o.attempt_no=e.attempt_no
-        ORDER BY o.observed_ms DESC, t.ordinal LIMIT 1) AS line_model,
+        ORDER BY o.observed_ms DESC, o.revision DESC, o.event_id, t.ordinal LIMIT 1) AS line_model,
       (SELECT t.stage FROM observation o CROSS JOIN token_line t ON t.p=o.p
           AND t.source=o.source AND t.event_id=o.event_id AND t.revision=o.revision
         WHERE o.p=e.p AND o.work_id=e.work_id AND o.attempt_no=e.attempt_no
-        ORDER BY o.observed_ms DESC, t.ordinal LIMIT 1) AS stage,
+        ORDER BY o.observed_ms DESC, o.revision DESC, o.event_id, t.ordinal LIMIT 1) AS stage,
       (SELECT json_extract(o.details,'$.execution.model') FROM observation o
         WHERE o.p=e.p AND o.work_id=e.work_id AND o.attempt_no=e.attempt_no
           AND json_extract(o.details,'$.execution.model') IS NOT NULL
-        ORDER BY o.observed_ms DESC LIMIT 1) AS run_model,
+        ORDER BY o.observed_ms DESC, o.revision DESC, o.event_id LIMIT 1) AS run_model,
       -- An attempt's report counts once, on its last launch.
       CASE WHEN NOT EXISTS (SELECT 1 FROM effect x WHERE x.p=e.p AND x.work_id=e.work_id
         AND x.attempt_no=e.attempt_no AND x.effect_kind='launch' AND x.consumed_ms>e.consumed_ms)
@@ -400,7 +400,7 @@ export const launchesQuery = (sinceMs: number, afterSequence = 0) => sql`
             WHERE o.p=e.p AND o.work_id=e.work_id AND o.attempt_no=e.attempt_no
               AND EXISTS (SELECT 1 FROM token_line l WHERE l.p=o.p AND l.source=o.source
                 AND l.event_id=o.event_id AND l.revision=o.revision)
-            ORDER BY o.observed_ms DESC, o.revision DESC LIMIT 1)) END AS tokens
+            ORDER BY o.observed_ms DESC, o.revision DESC, o.event_id LIMIT 1)) END AS tokens
     -- Record order, so a piece starts where the last one ended without a sort.
     FROM effect e NOT INDEXED
       JOIN attempt a ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no

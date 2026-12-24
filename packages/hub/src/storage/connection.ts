@@ -7,11 +7,15 @@ import { type SQL, sql } from "drizzle-orm/sql";
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { addedPartitionKind } from "../recovery-log/integrity.ts";
 import { openAlone } from "./alone.ts";
+import type { SpendCaps } from "./launch-spend.ts";
 import { requireHubSchema } from "./schema.ts";
 import { BACKUP_APPLICATION_ID } from "./version.ts";
 
 export interface ListenerStorageConfig {
+  /** The SQLite file, or without one the path that the Hub's own files beside
+   * its PostgreSQL database begin with. */
   readonly databasePath: string;
+  readonly postgres?: { readonly url: string };
   readonly instance: {
     readonly instanceId: string;
     readonly generation: number;
@@ -26,7 +30,17 @@ export interface ListenerStorageConfig {
   /** The repositories the Hub is configured for, by stable ID and by the
    * lower-case `owner/name` an offer names. */
   readonly repositories?: readonly ConfiguredRepository[];
+  /** Whether a stored claim key of a tracker assignment names its source
+   * instance. Both forms are read either way. */
+  readonly sourceInstanceClaimKeys?: boolean;
+  /** The spend caps of metered accounts, by the account's public name. */
+  readonly spendCaps?: SpendCaps;
 }
+
+export type ClaimKeyConfig = Pick<
+  ListenerStorageConfig,
+  "sourceInstanceClaimKeys"
+>;
 
 export interface ConfiguredRepository {
   readonly repositoryId: string;
@@ -55,6 +69,8 @@ export type StorageRefusal =
   | "revision-conflict"
   | "stale-revision"
   | "exclusive-target-conflict"
+  /** A metered account has no room left for one more run. */
+  | "spend-cap"
   | "stale-evidence"
   /** A change of the source was announced, and nobody has read yet what it is. */
   | "evidence-unread"
@@ -273,6 +289,24 @@ function verifyIntegers(db: Database) {
   }
 }
 
+/** Refuse a database without its first partitions, or with one whose name is
+ * not of its kind. */
+export function requirePartitions(
+  heads: readonly { readonly p: string; readonly kind: string }[],
+) {
+  for (const key of ["directory", "work"])
+    if (!heads.some((head) => head.p === key && head.kind === key))
+      throw new HubStorageError("invalid-database", `missing ${key} partition`);
+  for (const { p, kind } of heads) {
+    if (kind === "directory" || kind === "work") continue;
+    if (addedPartitionKind(p) !== kind)
+      throw new HubStorageError(
+        "invalid-database",
+        `invalid ${kind} partition identity`,
+      );
+  }
+}
+
 function verifyDatabase(
   db: Database,
   pin: ListenerStorageConfig["instance"],
@@ -300,17 +334,7 @@ function verifyDatabase(
   const heads = db
     .query<{ p: string; kind: string }, []>("SELECT p,kind FROM partition_head")
     .all();
-  for (const key of ["directory", "work"])
-    if (!heads.some((head) => head.p === key && head.kind === key))
-      throw new HubStorageError("invalid-database", `missing ${key} partition`);
-  for (const { p, kind } of heads) {
-    if (kind === "directory" || kind === "work") continue;
-    if (addedPartitionKind(p) !== kind)
-      throw new HubStorageError(
-        "invalid-database",
-        `invalid ${kind} partition identity`,
-      );
-  }
+  requirePartitions(heads);
   if (db.query("PRAGMA main.encoding").values()[0]?.[0] !== "UTF-8")
     throw new HubStorageError(
       "invalid-database",
@@ -346,19 +370,25 @@ function nativeDriverError(error: unknown): unknown {
   return unwrapSqlite(error) ?? drizzleCause(error) ?? error;
 }
 
-export function storageFailure(error: unknown): HubStorageError {
-  if (error instanceof HubStorageError) return error;
-  const native = nativeDriverError(error);
-  if (native instanceof SQLiteError) {
-    const primary = native.errno & 0xff;
-    // SQLITE_CORRUPT (11) and SQLITE_NOTADB (26) indicate damaged storage.
-    if (primary === 11 || primary === 26)
-      return new HubStorageError(
+/** The failure when SQLite says that the file itself is damaged. */
+function damage(native: unknown): HubStorageError | undefined {
+  if (!(native instanceof SQLiteError)) return undefined;
+  const primary = native.errno & 0xff;
+  // SQLITE_CORRUPT (11) and SQLITE_NOTADB (26) indicate damaged storage.
+  return primary === 11 || primary === 26
+    ? new HubStorageError(
         "invalid-database",
         native.message || "Hub SQLite database is corrupt",
         { cause: native },
-      );
-  }
+      )
+    : undefined;
+}
+
+export function storageFailure(error: unknown): HubStorageError {
+  if (error instanceof HubStorageError) return error;
+  const native = nativeDriverError(error);
+  const damaged = damage(native);
+  if (damaged) return damaged;
   return new HubStorageError(
     "storage-error",
     native instanceof Error && native.message
@@ -387,21 +417,14 @@ function databaseFailure(error: unknown): HubStorageError {
     return error;
   }
   const native = nativeDriverError(error);
-  if (native instanceof SQLiteError) {
-    const primary = native.errno & 0xff;
-    // SQLITE_CORRUPT (11) and SQLITE_NOTADB (26) indicate damaged storage.
-    if (primary === 11 || primary === 26)
-      return new HubStorageError(
-        "invalid-database",
-        native.message || "Hub SQLite database is corrupt",
-        { cause: native },
-      );
+  const damaged = damage(native);
+  if (damaged) return damaged;
+  if (native instanceof SQLiteError)
     return new HubStorageError(
       "storage-error",
       native.message || "Hub SQLite storage failure",
       { cause: native },
     );
-  }
   return new HubStorageError(
     "invalid-database",
     native instanceof Error && native.message

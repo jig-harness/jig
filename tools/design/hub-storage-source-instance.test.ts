@@ -1,5 +1,6 @@
-// Scope: the lease of a tracker assignment belongs to one source instance, and
-// a lease or an offer stored before its key named the instance still counts.
+// Scope: the lease of a tracker assignment belongs to one source instance when
+// its stored key names the instance, and a lease or an offer stored in either
+// form counts, whichever form the Hub is set to write.
 import { expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import {
@@ -30,6 +31,10 @@ const NAMED = JSON.stringify([
   assignment.workspaceId,
   assignment.itemId,
 ]);
+const named = (f: ReturnType<typeof fixture>) => ({
+  ...f.config,
+  sourceInstanceClaimKeys: true,
+});
 const conflict = { ok: false, code: "exclusive-target-conflict" } as const;
 
 function ready(store: HubStorage) {
@@ -45,7 +50,7 @@ const leases = (db: Database) =>
 
 test("two source instances with the same workspace and item get separate leases", () => {
   using f = fixture();
-  using store = openHubStorage(f.config);
+  using store = openHubStorage(named(f));
   const position = ready(store);
   const other = { ...assignment, sourceInstanceId: "fake.site" };
   expect(offer(store, "a", position, assignment)).toEqual(accepted);
@@ -63,7 +68,7 @@ test("two source instances with the same workspace and item get separate leases"
 
 test("a lease stored under the earlier key blocks a second claim until it ends", () => {
   using f = fixture();
-  using store = openHubStorage(f.config);
+  using store = openHubStorage(named(f));
   const position = ready(store);
   expect(offer(store, "a", position, assignment)).toEqual(accepted);
   expect(offer(store, "b", position, assignment)).toEqual(accepted);
@@ -108,4 +113,43 @@ test("an attempt that claimed under the earlier key still reserves its assignmen
       )
       .values(),
   ).toEqual([[EARLIER, reservationId]]);
+});
+
+const offered = (db: Database) =>
+  db
+    .query(
+      `SELECT json_extract(t.value,'$.id') FROM offer, json_each(offer.payload,'$.targets') AS t
+        ORDER BY offer.work_id`,
+    )
+    .values();
+
+test("without the setting an offer and its lease leave out the source instance", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const position = ready(store);
+  expect(offer(store, "a", position, assignment)).toEqual(accepted);
+  expect(offer(store, "b", position, assignment)).toEqual(accepted);
+  expect(offered(f.db)).toEqual([[EARLIER], [EARLIER]]);
+  expect(store.claimWork(claimInput("a"))).toEqual(accepted);
+  expect(store.claimWork(claimInput("b"))).toEqual(conflict);
+  expect(leases(f.db)).toEqual([[EARLIER, "a"]]);
+});
+
+test("offers and leases stored with the source instance count after the setting is off", () => {
+  using f = fixture();
+  {
+    using store = openHubStorage(named(f));
+    const position = ready(store);
+    expect(offer(store, "a", position, assignment)).toEqual(accepted);
+    expect(offer(store, "b", position, assignment)).toEqual(accepted);
+    expect(store.claimWork(claimInput("a"))).toEqual(accepted);
+  }
+  expect(offered(f.db)).toEqual([[NAMED], [NAMED]]);
+  expect(leases(f.db)).toEqual([[NAMED, "a"]]);
+
+  using store = openHubStorage(f.config);
+  expect(store.claimWork(claimInput("b"))).toEqual(conflict);
+  f.db.run("DELETE FROM exclusive_target");
+  expect(store.claimWork(claimInput("b"))).toEqual(accepted);
+  expect(leases(f.db)).toEqual([[EARLIER, "b"]]);
 });

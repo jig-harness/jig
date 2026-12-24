@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
@@ -10,7 +10,7 @@ import {
   type TrustedReadCommit,
 } from "../../packages/hub/src/storage/index.ts";
 import { EVENT_FAMILIES } from "../../design/hub-storage/families.ts";
-import { accepted } from "./hub-storage-fixture.ts";
+import { accepted, databaseAt } from "./hub-storage-fixture.ts";
 import { open, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 import {
   approvedBy,
@@ -63,7 +63,7 @@ async function readNow(
 
 const commit = { ...pull, target: `["commit","${sha("a")}"]` };
 /** People write titles, so the log must carry any text exactly. */
-const ODD_TITLE = '{"a":[1]} \\ \u0000 \u001f\n\u2028 \u{1F680}';
+const ODD_TITLE = '{"a":[1]} \\ \u0000 \u001f\n\u2028 \u{1F680} \ufdd0 \\ufdd0';
 const other = { ...issue, target: '["team","other"]' };
 const scope = { kind: "issues", namespace: "team" } as const;
 
@@ -239,7 +239,7 @@ test("replay through the recovery log reproduces every source row", async () => 
   );
   if (!next.ok) assert.fail(next.code);
   using recovered = next.value;
-  using restored = new Database(databasePath, {
+  using restored = databaseAt(databasePath, {
     readonly: true,
     safeIntegers: false,
   });

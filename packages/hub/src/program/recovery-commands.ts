@@ -5,11 +5,18 @@ import { createSystemClock } from "../adapters/system-clock.ts";
 import type { LogInput } from "../core/log-record.ts";
 import { subjectKey } from "../core/source-bindings/subjects.ts";
 import { writeBackup } from "../storage/backup.ts";
+import { databaseOf } from "../storage/database.ts";
 import { contention, type Queries } from "../storage/connection.ts";
 import { sourceBindingReads } from "../storage/source-bindings.ts";
 import { measurePackage } from "./artifacts.ts";
 import { type Config, type ProvisionConfig, readConfig } from "./config.ts";
-import { checked, diagnostic, primary, Refusal } from "./failure.ts";
+import {
+  checked,
+  checkedAsync,
+  diagnostic,
+  primary,
+  Refusal,
+} from "./failure.ts";
 import { connectRecovery, connectRehearsal } from "./recovery.ts";
 import {
   rebuildSqliteRecoveryLog,
@@ -78,6 +85,12 @@ async function backup(config: Config, target: string | undefined) {
       undefined,
       "give the backup an absolute path",
     );
+  if (config.storage.postgres)
+    throw new Refusal(
+      "invalid-configuration",
+      undefined,
+      "this command copies a database in a file. Back up this one with PostgreSQL's own tools, as the README's section \"The database in PostgreSQL\" says",
+    );
   if (existsSync(target)) throw new Refusal("backup-exists");
   await writeBackupRetrying(config, target);
 }
@@ -102,7 +115,14 @@ async function restore(config: Config) {
     config.expectedPackageDigest
   )
     throw new Refusal("package-incompatible");
-  if (!existsSync(storage.databasePath))
+  if (
+    storage.postgres
+      ? !(await checkedAsync(
+          "storage-unavailable",
+          databaseOf(storage).isProvisioned,
+        ))
+      : !existsSync(storage.databasePath)
+  )
     throw new Refusal("unprovisioned-database");
   const clock = createSystemClock();
   const pushTransitionKeys = config.vapidKey

@@ -298,6 +298,24 @@ describe("GitHub transport", () => {
     expect(() => unwrapResponse({})).toThrow("no data");
   });
 
+  it.each([
+    "You have exceeded a secondary rate limit",
+    "was submitted too quickly",
+  ])(
+    "classifies a successful-status response carrying %s as a rate limit",
+    (message) => {
+      const limited = thrown(() =>
+        unwrapResponse(
+          { errors: [{ type: "UNPROCESSABLE", message }] },
+          null,
+          new Headers({ "retry-after": "120" }),
+        ),
+      );
+      expect(limited.code).toBe("rate-limited");
+      expect(limited.retryAfterMs).toBe(120_000);
+    },
+  );
+
   it("sends a bearer token over https and reads an error status", async () => {
     const seen: Array<{ url: string; auth: string | null }> = [];
     const respond = (status: number, body: unknown) =>

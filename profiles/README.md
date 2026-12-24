@@ -1,7 +1,7 @@
 # Profiles
 
 A profile is a recommended composition: which modules, at which maturity
-level, for a project shape. Profiles are starting points, not contracts — the
+level, for a project shape. A profile is a starting point: the
 [audit](../plugin/skills/audit/README.md) report's recommendations override generic profile advice
 for brownfield projects.
 
@@ -27,15 +27,15 @@ score a repository and reports the level each module attains.
 | Will a team maintain this in production? | Team/Standard (minimum) |
 | Regulated domain, compliance posture, or audit obligations? | Regulated/Strict |
 
-Graduate when the answer changes — profiles are stages, not identities.
+Graduate to the next profile when the answer changes.
 
 ## Solo/Lite
 
 The minimum that keeps an AI-assisted repo coherent. **M0 Lite** (one
 instruction file + glossary), **M1 Lite** (documented gate set + CI running
-it), **M2 Lite** (derived-file inventory). Everything else: skip until it
-hurts. Rationale: even a weekend project benefits from agents that know the
-rules and a CI that runs the gates; nothing else pays for itself yet.
+it), **M2 Lite** (derived-file inventory). Leave the other modules until you
+notice the problem they solve. Even a weekend project benefits from agents that
+know the rules and a CI that runs the gates.
 
 ## Team/Standard
 

@@ -71,6 +71,27 @@ export function epicSummary(subIssuesSummary: unknown) {
     : undefined;
 }
 
+/** The issue's native type: its name, null when it has none, undefined when
+ * the answer did not hold the field or holds something else. */
+export function issueTypeName(issue: Json): string | null | undefined {
+  if (issue.issueType === null) return null;
+  const name = object(issue.issueType)?.name;
+  return typeof name === "string" && name.length > 0 && name.length <= 64
+    ? name
+    : undefined;
+}
+
+/** Whether a listed native type makes its issue an epic under the
+ * repository's policy, so the issue is read before it can be offered. */
+export function listedEpicType(issue: Json, policyBlob: unknown): boolean {
+  const name = issueTypeName(issue);
+  if (typeof name !== "string") return false;
+  const labels = readPolicy(policyBlob)?.labels;
+  return (
+    labels !== undefined && isEpic({ labels: [], nativeType: name }, labels)
+  );
+}
+
 export function epicWorkKey(
   summary: NonNullable<ReturnType<typeof epicSummary>>,
   policy: unknown,
@@ -304,15 +325,8 @@ export async function readGithubEpicWork(
   const policy = readPolicy(policyBlob);
   const labels = issueLabels(issue);
   if (!policy || !labels) return unproven;
-  const nativeType = object(issue.issueType)?.name;
   if (
-    !isEpic(
-      {
-        labels,
-        nativeType: typeof nativeType === "string" ? nativeType : null,
-      },
-      policy.labels,
-    )
+    !isEpic({ labels, nativeType: issueTypeName(issue) ?? null }, policy.labels)
   )
     return { ...unproven, children: [] };
   const nodes = await childNodes(pages, repository, issue, summary);

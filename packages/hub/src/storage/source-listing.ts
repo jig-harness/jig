@@ -30,10 +30,17 @@ export interface ListedIssue {
   readonly state?: string;
   /** An open GitHub epic's lightweight child counts, carried by the listing. */
   readonly epicSummary?: string;
+  /** The native type, null when it has none. */
+  readonly issueType?: string | null;
+  /** The native type makes it an epic under the repository's policy. */
+  readonly epicType?: boolean;
   readonly parentIssueId?: string | null;
   readonly parentIssueRef?: IssueDependencyRef;
   /** Null when the listing could not show the whole blocker set. */
   readonly blockedBy?: readonly IssueDependencyRef[] | null;
+  /** The repository it belongs to by its listed labels, or null for none. An
+   * issue that is stored for another one is read again. */
+  readonly expectedRepositoryId?: string | null;
   /** A closed issue discovered by the change poll only matters if we knew it. */
   readonly closed?: boolean;
 }
@@ -134,6 +141,19 @@ function blockersChanged(
   );
 }
 
+/** A kept type that differs from the listed one, or was unread, is read
+ * again. With none kept, only a type that makes the issue an epic is. */
+function typeChanged(
+  item: SourceItemView,
+  { issueType, epicType }: Pick<ListedIssue, "issueType" | "epicType">,
+): boolean {
+  if (issueType === undefined) return false;
+  if (item.issueTypeUnread) return true;
+  return item.issueType === undefined
+    ? epicType === true
+    : item.issueType !== issueType;
+}
+
 function listedStateChanged(
   item: SourceItemView,
   {
@@ -211,12 +231,14 @@ export function sourceListingOperations(db: Queries) {
         if (!item || item.evidenceRevision > since) return false;
         if (
           listedStateChanged(item, issue) ||
+          typeChanged(item, issue) ||
           (!issue.closed && (item.epicWorkRetryAtMs ?? Infinity) <= now)
         )
           return true;
+        const { expectedRepositoryId = listing.expectedRepositoryId } = issue;
         if (
-          listing.expectedRepositoryId !== undefined &&
-          (item.repositoryId !== listing.expectedRepositoryId ||
+          expectedRepositoryId !== undefined &&
+          (item.repositoryId !== expectedRepositoryId ||
             latestGap(db, { partition: p, target })?.open)
         )
           return true;

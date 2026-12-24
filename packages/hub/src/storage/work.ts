@@ -6,6 +6,8 @@ import {
   changed,
   compareBytes,
   type ConfiguredRepository,
+  type ClaimKeyConfig,
+  type ListenerStorageConfig,
   contention,
   first,
   HubStorageError,
@@ -55,6 +57,7 @@ import { type HeldSources, offeredSources } from "./source-bindings.ts";
 import {
   offerEvidenceMatches,
   pickupBlocked,
+  pickupTypeMoved,
   readPending,
 } from "./source-reads.ts";
 import {
@@ -65,11 +68,12 @@ import {
 } from "./source.ts";
 import {
   type ExclusiveTarget,
-  heldByEarlierKey,
   storedTargetId,
+  targetHeld,
   type TargetKey,
   targetKey,
   withSourceInstance,
+  writtenKey,
 } from "./exclusive-target.ts";
 import { madeEffect } from "./publication.ts";
 import { sourceItemOf } from "./work-id.ts";
@@ -550,6 +554,7 @@ export function offerStands(
     round,
     followup,
     addedLabel,
+    automatic,
   }: ReturnType<typeof decodeOffer>,
   nowMs: number,
   feedOffer = true,
@@ -582,6 +587,7 @@ export function offerStands(
   return (
     !coveredByTakeover(tx, workId) &&
     !linkedPullOpen(tx, workId) &&
+    !pickupTypeMoved(tx, inputs, automatic) &&
     inputs.every((position) =>
       offerEvidenceMatches(tx, position, feedOffer, addedLabel),
     )
@@ -596,6 +602,7 @@ function claim(
   evidence?: ClaimEvidence,
   clock?: number,
   repositories: readonly ConfiguredRepository[] = [],
+  namesSource?: boolean,
 ) {
   const offer = matchingOffer(tx, input, expectedPayload);
   if (!offer) return refuse("work-unavailable");
@@ -628,16 +635,7 @@ function claim(
       ))
   )
     return refuse("stale-evidence");
-  if (
-    body.targets.some(({ kind, id }) =>
-      first(
-        tx,
-        sql`SELECT 1 FROM exclusive_target WHERE p='work' AND resource_kind=${kind} AND resource_id=${id}`,
-      ),
-    )
-  )
-    return refuse("exclusive-target-conflict");
-  if (body.targets.some((target) => heldByEarlierKey(tx, target)))
+  if (body.targets.some((target) => targetHeld(tx, target)))
     return refuse("exclusive-target-conflict");
   if (
     first(
@@ -647,7 +645,12 @@ function claim(
     )
   )
     return refuse("work-unavailable");
-  const attempt = recordClaim(tx, input, offer.work_id, body.targets);
+  const attempt = recordClaim(
+    tx,
+    input,
+    offer.work_id,
+    body.targets.map((target) => writtenKey(target, namesSource)),
+  );
   return { ...changed, attempt };
 }
 
@@ -655,6 +658,7 @@ export function decideWorkClaim(
   tx: Queries,
   input: WorkClaim & ClaimEvidence,
   held: HeldSources,
+  namesSource?: boolean,
 ) {
   const offer = getOffer(tx, input.offerId);
   if (!offer) return refuse("work-unavailable");
@@ -671,7 +675,16 @@ export function decideWorkClaim(
     return refuse("stale-evidence");
   // The pull request of an earlier attempt may have been merged since.
   if (retrySlotObstacle(tx, offer.work_id)) return refuse("stale-evidence");
-  return claim(tx, input, offer.payload, body, input, input.nowMs);
+  return claim(
+    tx,
+    input,
+    offer.payload,
+    body,
+    input,
+    input.nowMs,
+    [],
+    namesSource,
+  );
 }
 
 /** Claim writes this attempt itself applied to an external tracker issue. */
@@ -818,7 +831,16 @@ function recordEvaluation(
 }
 
 /** Store a checked offer under its evaluation, in place of any earlier one. */
-export function insertOffer(tx: Queries, input: WorkOffer, payload: string) {
+export function insertOffer(
+  tx: Queries,
+  input: WorkOffer,
+  body: ReturnType<typeof offerBody>,
+  namesSource?: boolean,
+) {
+  const payload = canonicalJson({
+    ...body,
+    targets: body.targets.map((target) => writtenKey(target, namesSource)),
+  });
   const { offerId, hostId, boot, workId, grantRevision } = input;
   if (!recordEvaluation(tx, input, payload)) return refuse("stale-evidence");
   tx.run(sql`INSERT INTO offer(p,offer_id,host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload)
@@ -830,12 +852,14 @@ export function workOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
   now?: () => number,
-  repositories: readonly ConfiguredRepository[] = [],
+  {
+    repositories = [],
+    sourceInstanceClaimKeys: namesSource,
+  }: ClaimKeyConfig & Pick<ListenerStorageConfig, "repositories"> = {},
 ) {
   return {
     recordWorkOffer(input: WorkOffer) {
       const offer = offerBody(input);
-      const payload = canonicalJson(offer);
       const {
         workId,
         target,
@@ -867,7 +891,7 @@ export function workOperations<Result>(
             )
           )
             return refuse("stale-evidence");
-          return insertOffer(tx, input, payload);
+          return insertOffer(tx, input, offer, namesSource);
         },
       );
     },
@@ -900,6 +924,7 @@ export function workOperations<Result>(
           undefined,
           now?.(),
           repositories,
+          namesSource,
         );
         return result.ok ? changed : result;
       });

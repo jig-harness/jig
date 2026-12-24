@@ -4,9 +4,12 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
+import type { SQL } from "drizzle-orm/sql";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import type { Queries } from "../../packages/hub/src/storage/connection.ts";
 import { blockingControls } from "../../packages/hub/src/storage/controls-in-force.ts";
 import { itemFacts } from "../../packages/hub/src/storage/item-facts.ts";
+import { managedPullsOf } from "../../packages/hub/src/storage/publication.ts";
 import { readMergeWish } from "../../packages/hub/src/storage/merge-wish-rows.ts";
 import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import { lastSourceIneligibleAt } from "../../packages/hub/src/storage/repo-hold-labels.ts";
@@ -221,7 +224,8 @@ function seedRecords(hub: TestHub, seed: number) {
       db.run(
         "INSERT INTO effect VALUES ('work',?,?,?,?,?,?,'digest',1,?,?,?)",
         [
-          `effect-${serial}`,
+          // Not in the order of the rows, as real ones are not.
+          `effect-${(serial * 7_919) % 10_007}`,
           workId,
           attempt,
           String(serial).padStart(32, "0"),
@@ -321,7 +325,14 @@ function seedRecords(hub: TestHub, seed: number) {
               baseBranch: of(["main", "main", "next"]),
             },
             "confirmed-applied",
-            { appliedProof: { forgeRecordId: String(100 + below(PULLS)) } },
+            {
+              appliedProof: {
+                // One stored as a number names no pull request by itself.
+                forgeRecordId: chance(6)
+                  ? 100 + below(PULLS)
+                  : String(100 + below(PULLS)),
+              },
+            },
           );
       }
       if (chance(4))
@@ -441,6 +452,20 @@ test("a damaged record fails the items that need it, and no other of the same re
   expect(failed.length).toBeLessThan(ids.length / 2);
 }, 60_000);
 
+/** The same reader, and the text of each query it is asked. */
+function noting(db: Queries) {
+  const dialect = new SQLiteSyncDialect();
+  const sent: string[] = [];
+  const queries: Queries = {
+    ...db,
+    all: <Row>(query: SQL) => {
+      sent.push(dialect.sqlToQuery(query).sql);
+      return db.all<Row>(query);
+    },
+  };
+  return { queries, sent };
+}
+
 test("items read together are the items read one by one", async () => {
   const met = new Map<string, number>();
   const meet = (what: string, found: unknown) => {
@@ -469,6 +494,18 @@ test("items read together are the items read one by one", async () => {
     for (let start = 0; start < ids.length; start += 50) {
       const some = ids.slice(start, start + 50);
       completeWorkRead(together.prepareItems(some));
+      const managed = managedPullsOf(plain, some);
+      const { queries, sent } = noting(pinned);
+      expect(managedPullsOf(queries, some)).toEqual(managed);
+      // Only the first batch looks through every effect for the openings.
+      expect(sent.filter((text) => text.includes("'pr-open'"))).toHaveLength(
+        start === 0 ? 1 : 0,
+      );
+      for (const [id, own] of managed)
+        meet(
+          `opened ${id.split(":")[0]}`,
+          own.some(({ attempt }) => attempt !== undefined),
+        );
       expect(itemFacts(pinned)?.items.size).toBeGreaterThanOrEqual(some.length);
       for (const id of some) {
         const target = all[(ids.indexOf(id) + 7) % all.length]?.id ?? id;
@@ -527,6 +564,23 @@ test("items read together are the items read one by one", async () => {
           );
         }
     }
+    // Another list of the same read asks for nothing twice, in any order.
+    const again = noting(pinned);
+    const { prepareItems, workItem, linkedItems } = workItemOperations(
+      again.queries,
+      () => NOW,
+    );
+    completeWorkRead(prepareItems(ids.toReversed()));
+    expect(again.sent).toEqual([]);
+    for (const id of ids) {
+      const work = alone.workItem(id, REPOS);
+      expect([id, workItem(id, REPOS)]).toEqual([id, work]);
+      if (work)
+        expect([id, linkedItems(work.item, REPOS)]).toEqual([
+          id,
+          alone.linkedItems(work.item, REPOS),
+        ]);
+    }
   }
   // Every kind of record was met, or the comparison would prove nothing of it.
   expect([...met.keys()].sort()).toEqual(
@@ -538,6 +592,8 @@ test("items read together are the items read one by one", async () => {
       "handed over",
       "links",
       "offer",
+      "opened issue",
+      "opened pull",
       "order",
       "published",
       "refusal",
@@ -550,3 +606,56 @@ test("items read together are the items read one by one", async () => {
     ].sort(),
   );
 }, 60_000);
+
+test("one read keeps the facts of a bounded number of items", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  using db = new Database(hub.config.databasePath, {
+    readonly: true,
+    strict: true,
+    safeIntegers: true,
+  });
+  db.run("BEGIN");
+  const plain = drizzle(db);
+  const pinned = {
+    all: plain.all.bind(plain),
+    run: plain.run.bind(plain),
+    pinned: new Map<string, unknown>(),
+  };
+  const { prepareItems } = workItemOperations(pinned, () => NOW);
+  const ids = Array.from(
+    { length: 2_500 },
+    (_, n) => `pull:github.com:1001:${n + 1}`,
+  );
+  completeWorkRead(prepareItems(ids));
+  expect(itemFacts(pinned)?.prepared.size).toBe(2_000);
+  completeWorkRead(prepareItems(ids));
+  expect(itemFacts(pinned)?.prepared.size).toBe(500);
+});
+
+test("many batches look through the effects as often as one", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const ids = seedRecords(hub, 5).map(({ id }) => id);
+  using db = new Database(hub.config.databasePath, {
+    readonly: true,
+    strict: true,
+    safeIntegers: true,
+  });
+  db.run("BEGIN");
+  const plain = drizzle(db);
+  // No index leads to the effects that opened a pull request.
+  const searches = (size: number) => {
+    const { queries, sent } = noting({
+      all: plain.all.bind(plain),
+      run: plain.run.bind(plain),
+      pinned: new Map<string, unknown>(),
+    });
+    const { prepareItems } = workItemOperations(queries, () => NOW);
+    for (let from = 0; from < ids.length; from += size)
+      completeWorkRead(prepareItems(ids.slice(from, from + size)));
+    return sent.filter((text) => text.includes("='pr-open'")).length;
+  };
+  expect(searches(ids.length)).toBeGreaterThan(0);
+  expect(searches(10)).toBe(searches(ids.length));
+});

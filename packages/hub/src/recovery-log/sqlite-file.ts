@@ -375,7 +375,8 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
 
   /** A write waits twice on this thread: for another writer's lock at BEGIN
    * IMMEDIATE, and for the disk at COMMIT. Each wait has its own name, so a
-   * stall says which of the two it was. A read waits for neither. */
+   * stall says which of the two it was. A read waits for neither. The copy's
+   * own waits have names of their own inside these (`mirroredDb`). */
   function inTransaction<T>(
     begin: "BEGIN" | "BEGIN IMMEDIATE",
     run: () => RecoveryResult<T>,
@@ -423,9 +424,11 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       noteChanged(path);
       if (copyFolder && copyPath !== undefined) {
         try {
-          noteChanging(copyPath, settledChanges(copyPath) ?? 0);
-          copyFolder.query("PRAGMA wal_checkpoint(PASSIVE)").all();
-          noteChanged(copyPath);
+          observeLoopPass("storage.recovery-copy-fold", () => {
+            noteChanging(copyPath, settledChanges(copyPath) ?? 0);
+            copyFolder.query("PRAGMA wal_checkpoint(PASSIVE)").all();
+            noteChanged(copyPath);
+          });
         } catch (error) {
           throw faultOf(error, copyPath);
         }
@@ -574,6 +577,12 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
   };
 }
 
+/** The copy is on another disk, so its waits are named apart from the log's. */
+const copyWaits = new Map([
+  ["BEGIN IMMEDIATE", "storage.recovery-copy-lock-wait"],
+  ["COMMIT", "storage.recovery-copy-flush"],
+]);
+
 /** Runs every write on both files. The copy reaches the disk before the primary
  * transaction is acknowledged. */
 function mirroredDb(
@@ -587,7 +596,10 @@ function mirroredDb(
         return (sql: string, ...params: unknown[]) => {
           const result = target.run(sql, ...(params as never[]));
           try {
-            copy.run(sql, ...(params as never[]));
+            const onCopy = () => copy.run(sql, ...(params as never[]));
+            const wait = copyWaits.get(sql);
+            if (wait) observeLoopPass(wait, onCopy);
+            else onCopy();
           } catch (error) {
             const begin = /^\s*BEGIN\b/i.test(sql);
             const commit = /^\s*COMMIT\b/i.test(sql);

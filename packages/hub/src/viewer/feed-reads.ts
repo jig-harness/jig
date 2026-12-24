@@ -195,6 +195,7 @@ export function feedReads({
     ]);
     // Listen before the first read, so no decision falls between the two.
     const unsubscribe = hub.onDecision(wake);
+    const unsubscribeHosts = hub.onRepairHostChange(wake);
     const unsubscribeIcons = allowIcons ? repoIcons?.onChange(wake) : undefined;
     over.addEventListener("abort", wake, { once: true });
     try {
@@ -228,6 +229,7 @@ export function feedReads({
       if (!over.aborted || error !== over.reason || signal.aborted) throw error;
     } finally {
       unsubscribe();
+      unsubscribeHosts();
       unsubscribeIcons?.();
       over.removeEventListener("abort", wake);
     }

@@ -1,6 +1,7 @@
 // Scope: whole Hubs for the enrollment tests, each with its own database,
 // recovery log, key and listeners, plus the real host client that talks to
 // them. Both sides share one clock, so a test can move three months.
+import type { SpendCaps } from "../../packages/hub/src/storage/launch-spend.ts";
 import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import {
@@ -206,6 +207,7 @@ export async function openHub(
     readonly feed?: HubHandler;
     readonly withoutDeclines?: boolean;
     readonly status?: (handle: HubHandler) => HubHandler;
+    readonly release?: (handle: HubHandler) => HubHandler;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
     /** What the configuration says about connectors, and the Hub's readers. */
     readonly connectors?: Partial<
@@ -234,6 +236,10 @@ export async function openHub(
     readonly githubPickupLabel?: string;
     /** The pickup labels that the storage knows from the configuration. */
     readonly pickupLabels?: readonly string[];
+    /** Whether the stored claim keys name the source instance. */
+    readonly sourceInstanceClaimKeys?: boolean;
+    /** The spend caps of metered accounts. */
+    readonly spendCaps?: SpendCaps;
     /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
     /** Without it this Hub serves no declared priorities. */
     readonly prioritiesOverview?: () => PrioritiesOverview;
@@ -261,6 +267,8 @@ export async function openHub(
     instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
     pickupLabels: options.pickupLabels ?? [],
     repositories: options.repositories ?? [],
+    sourceInstanceClaimKeys: options.sourceInstanceClaimKeys ?? false,
+    ...(options.spendCaps ? { spendCaps: options.spendCaps } : {}),
   };
   provision(config);
   if (!options.quarantine) endFirstStartHold(config.databasePath);
@@ -274,10 +282,14 @@ export async function openHub(
 
   function hostOverrides(handlers: Readonly<Record<string, HubHandler>> = {}) {
     const status = handlers["host.status"];
+    const release = handlers["lease.release"];
     return {
       ...(options.feed ? { "host.feed": options.feed } : {}),
       ...(status && options.status
         ? { "host.status": options.status(status) }
+        : {}),
+      ...(release && options.release
+        ? { "lease.release": options.release(release) }
         : {}),
     };
   }

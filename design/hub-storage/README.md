@@ -56,13 +56,17 @@ transfer. Use UTF-8 byte order for identifiers and encoded sort keys.
 | Adapter | Physical choices | Transaction boundary |
 | --- | --- | --- |
 | SQLite | Local file, integer affinity for `BIGINT`, `BINARY` comparison, foreign keys on for each connection, write-ahead logging and full synchronization | One gated writer, `BEGIN IMMEDIATE` before deciding. Keep read transactions short and checkpoint outside decisions. |
-| PostgreSQL | Dedicated UTF-8 database with C collation, `BIGINT`, synchronous commit, logged tables, partial and composite B-tree indexes as shown | Read committed with `SELECT … FOR UPDATE` on the existing partition head before reading decision inputs. Use fresh statements after locking. Use repeatable read for snapshot construction. |
+| PostgreSQL | Dedicated UTF-8 database with C collation, `BIGINT`, synchronous commit, logged tables, partial and composite B-tree indexes as shown | Read committed, with a transaction-level advisory lock before reading decision inputs, so one decision at a time in the whole database. Use fresh statements after locking. Use repeatable read for snapshot construction. |
 
 Define the storage interface around complete operations. Both engines run the
 same ones
 ([ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v120)):
 the PostgreSQL connection runs in a worker thread that the Hub waits on under
-a deadline, and one place holds the statements it needs in other words. The
+a deadline, and one place holds the statements it needs in other words. One
+coordinator serves both engines too: it opens a transaction, asks what the
+decision wrote, appends that to the recovery log and commits, through the same
+small interface. [PostgreSQL under the coordinator](#postgresql-under-the-coordinator)
+says what stands behind it there. The
 adapter owns the [Drizzle](../../GLOSSARY.md#drizzle) queries, decoding,
 constraints and transaction handle. Expose decisions such as claim,
 consume and apply-source-change. No caller supplies a table name or
@@ -74,6 +78,65 @@ join challenge, proof, request arguments and delivery receipt in
 restricted bodies or independently sealed payloads. Keep signing keys
 outside the restored database. Never log raw viewer tokens, local
 personal credentials or worker secrets.
+
+### PostgreSQL under the coordinator
+
+- **One Hub writes.** Each transaction first takes one advisory lock, which
+  keeps every other Hub out and lets everybody read. A lock on a table would
+  also wait for the server's own upkeep, such as an automatic vacuum. A Hub that
+  starts beside one that is about to commit waits a short time, then gives up,
+  so it never compares its log with a store that is still changing.
+- **Three kinds of sessions.** Decisions have one. Reads of what is committed
+  have another, so they never see a decision that still waits for its log.
+  Each read of one moment holds a third, in a read-only transaction.
+- **Every commit counts itself** in the database, as in a SQLite file. A
+  server that took over without the last commits, or was restored, has another
+  count. The Hub then pauses and decides nothing on it.
+- **The deadline holds while the Hub serves.** All waits of one turn share it.
+  A decision that doesn't fit is undone as a whole and answered as busy. A
+  recovery serves nobody and may write back thousands of entries, so there
+  each single wait has the deadline alone.
+- **A lost answer to a `COMMIT`** is found out as
+  [ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v120)
+  says. When the entry stands in the log and the database lacks it, the Hub
+  pauses, and the next start applies the entry once.
+- **Each new session is checked** before it decides or reads: its database must
+  be this Hub's instance, and for a read it must hold the last commit. After a
+  lost answer to a `COMMIT` the count of commits must be the new one, because a server that took over can have given the
+  transaction's number to another.
+- **After a read without an answer** the Hub refuses new read sessions for the
+  length of one deadline, so a slow server can't stop it on every request.
+- **A Hub that is gone frees its locks.** The server ends its transaction when
+  the connection closes, within about 25 seconds when the machine vanished,
+  and after a minute when the Hub stands still.
+
+A PostgreSQL text can't hold the character NUL, and people write the texts that
+the Hub stores. The characters U+FDD0 U+FDD1 stand for it there, and the escape
+in a document changes in the same way. A text that has U+FDD0 of its own gets
+U+FDD2 after it. The connection exchanges them on the way in and out, so every
+text comes back as it was. Such a text sorts elsewhere than in SQLite, which no
+statement of the Hub relies on.
+
+`tools/packages/hub-postgres-storage.test.ts` runs the storage tests of the
+SQLite file once more on PostgreSQL. A test that is about the file itself,
+SQLite's driver or its query plan is left out there. Like every
+`hub-postgres-*.test.ts`, it needs a server made for tests, with its address in
+`JIG_HUB_POSTGRES_TEST_URL`; without the address it is skipped, and the run
+still passes.
+
+- **A recovery is tried first.** What the log holds beyond the database is
+  written in one transaction and undone, and only then the log's fence moves. A
+  Hub that still serves is refused its decisions while that takes, and loses
+  none.
+- **The same proof against a copy.** Beside its own files the Hub keeps the
+  count of the last commit, as it does for a SQLite file. A server that lost
+  commits, a restored one, or a missing count asks for a restore.
+- **The installed Hub is still one file.** The build puts the worker thread's
+  program inside it, so the digest of the Hub covers it.
+
+The [Hub's README](../../packages/hub/README.md#the-database-in-postgresql) says
+how to configure one. A backup is the server's own: the Hub's `backup` command
+copies only a file.
 
 ### Durable records from first use
 
@@ -121,6 +184,7 @@ table leaves out.
 | `readiness-attempt` | Pull, in its repository partition | The pull | The `watermark`, the `headSha`, the start `since` of unsuccessful full readiness reads and the last time the forge was `asked` for one | `OP-SRC-03` | The hub and the viewer |
 | `publisher-base-move` | Repository | Repository | The `ref` retired in the work partition, and the repository's `through` cursor after it applies the event | `OP-EFF-10`, `OP-SRC-03` | `OP-SRC-03` |
 | `pull-readiness` | Pull, in its repository partition | The pull | The comparison’s check and policy `facts`, its `verdict`, and the `evidenceRevision` and `expiresAtMs` that bind it. `roundWait` keeps the start and evidence of a wait on this head | `OP-SRC-03` | The Hub in Work and Merge reads |
+| `repair-place-wait` | Taken-over pull, in its repository partition | The pull | The current wait `reason` and its first observation time. The Hub removes this record when the wait ends | The Hub when it checks repair places | The Hub for automatic takeovers and Work |
 | `reviewer-health` | Managed base, in its repository partition | The managed base | `health` holds reviewer activity, waiting heads and the recovery or start of an incident. `policyObservedAtMs` records when the latest policy read began | `OP-SRC-03` | The Hub when offering, claiming and reporting Health |
 | `pull-settlement` | Pull that an attempt opened or an owner handed over, in its repository partition, with one revision for each change of its end | The pull | The `outcome` (`merged`, `closed` or `reopened`) and, for a merge, the `mergeSha` GitHub names. A merge is final | `OP-SRC-03` | The Hub, to offer the one follow-up of a merge, and Work and Merge reads |
 | `pull-takeover` | Pull that an attempt did not open and an owner handed over, in its repository partition, with one revision for each change of the issue behind it | The work ID of the issue behind it | Its `repo`, `branch` and `baseBranch`, the work ID of the `issue` behind it (its own number when there is none), and the `actor`, `configured-author` when nobody named it | The hub, through the operator's `take-over` command, or by itself for an author that the configuration lists | The hub, wherever it asks whether it looks after the pull: repair rounds, the follow-up, merges, and Work and Merge reads |
@@ -822,6 +886,24 @@ and VAPID keys stay outside the Hub database.
 Schema 12 indexes host status observations by host and observation time so
 Health can page through a host's history in order. Other observation sources
 stay outside this partial index.
+
+### Changes of a pull request's head
+
+A pull request has hundreds of stored reads and a few heads. Schema 13 keeps
+the reads that name another head than the one before, or that saw the pull
+closed, in `head_change`, so a page of Work rows doesn't read all of them.
+
+The table is derived. Triggers on `observation` keep it, on both engines, when a
+read arrives, also late, and when upkeep or an erasure removes one. No decision
+writes it, and the recovery log leaves it out: replaying the reads makes it
+again, also from entries older than schema 13. The recording of a decision
+counts these rows separately and still refuses a write that it did not record.
+What a stored read says is immutable, so the triggers need no rule for a
+rewritten one.
+
+A release with schema 12 therefore repeats every log entry of this one, and
+`provision <configuration> --schema 12` gives it the database: it drops the
+table with what keeps it, and leaves every other row as it was.
 
 ### A recovery log in a file
 

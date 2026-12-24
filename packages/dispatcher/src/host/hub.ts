@@ -122,6 +122,7 @@ export const isDisowned = (error: unknown): boolean =>
  * as sampled, then with the account windows and capacity older Hubs know. */
 function statusForms(
   sample: HostStatusRequest["payload"],
+  noMonthly: HostStatusRequest["payload"],
   withoutDuration: HostStatusRequest["payload"],
   plain: HostStatusRequest["payload"],
 ) {
@@ -131,7 +132,8 @@ function statusForms(
   }: HostStatusRequest["payload"]) => payload;
   const byStage = sample.stageSlots !== undefined;
   const forms = [sample];
-  if (withoutDuration !== sample) forms.push(withoutDuration);
+  if (noMonthly !== sample) forms.push(noMonthly);
+  if (withoutDuration !== noMonthly) forms.push(withoutDuration);
   if (byStage) forms.push(total(withoutDuration));
   if (plain !== withoutDuration) forms.push(byStage ? total(plain) : plain);
   return forms.map((payload) => ({
@@ -143,18 +145,41 @@ function statusForms(
   }));
 }
 
-function withoutDurations(
+/** The sample as a Hub knows it that knows no monthly window. */
+function withoutMonthly(
   sample: HostStatusRequest["payload"],
 ): HostStatusRequest["payload"] {
   const { accountBudgets } = sample;
   if (
     !accountBudgets?.some(({ windows }) =>
-      windows.some(({ durationMs }) => durationMs !== undefined),
+      windows.some(({ name }) => name === "monthly"),
     )
   )
     return sample;
   return {
     ...sample,
+    accountBudgets: accountBudgets.map(({ windows, ...account }) => ({
+      ...account,
+      windows: windows.filter(({ name }) => name !== "monthly"),
+    })),
+  };
+}
+
+/** The sample as a Hub knows it that knows neither window durations nor
+ * monthly windows. */
+function withoutDurations(
+  sample: HostStatusRequest["payload"],
+): HostStatusRequest["payload"] {
+  const noMonthly = withoutMonthly(sample);
+  const { accountBudgets } = noMonthly;
+  if (
+    !accountBudgets?.some(({ windows }) =>
+      windows.some(({ durationMs }) => durationMs !== undefined),
+    )
+  )
+    return noMonthly;
+  return {
+    ...noMonthly,
     accountBudgets: accountBudgets.map(({ windows, ...account }) => ({
       ...account,
       windows: windows.map(({ durationMs: _duration, ...window }) => window),
@@ -430,7 +455,8 @@ export function hostHub(
       const { testPostgresMajors, ...withSettings } = withPostgres;
       const { runnerSettingsRevision, ...withRoutes } = withSettings;
       const { runnerProviderRoutes, ...known } = withRoutes;
-      const withoutDuration = withoutDurations(known);
+      const noMonthly = withoutMonthly(known);
+      const withoutDuration = withoutDurations(noMonthly);
       const plain = withoutReasons(withoutDuration);
       const { usableSlots, limitedBy, stageSlots, ...prior } = plain;
       const { accountBudgets, quotaWaits, quotaBlockedUntilMs, ...legacy } =
@@ -464,8 +490,11 @@ export function hostHub(
 
       async function sendExtended(payload: HostStatusRequest["payload"]) {
         if (await send(payload, true)) return true;
-        const compatible = withoutDurations(payload);
-        return compatible !== payload && (await send(compatible, true));
+        const noMonthlyForm = withoutMonthly(payload);
+        if (noMonthlyForm !== payload && (await send(noMonthlyForm, true)))
+          return true;
+        const compatible = withoutDurations(noMonthlyForm);
+        return compatible !== noMonthlyForm && (await send(compatible, true));
       }
 
       const extended = [
@@ -479,7 +508,7 @@ export function hostHub(
           capacityReports = hadCapacity;
           return;
         }
-      for (const form of statusForms(known, withoutDuration, plain))
+      for (const form of statusForms(known, noMonthly, withoutDuration, plain))
         if (await send(form.payload, hadCapacity || hadBudgets)) {
           capacityReports = form.capacity;
           return;
@@ -661,26 +690,38 @@ export function hostHub(
       };
     },
 
+    /** Give a lease back. A Hub that does not know `retryAtMs` refuses the whole
+     * message, and is told the rest. */
     async release(
       grant: Grant,
       reason: ReleaseReason,
+      retryAtMs?: number,
       signal?: AbortSignal,
     ): Promise<number> {
       const { leaseId, workId, attempt } = grant;
-      const { payload } = await ask(
-        "/v1/lease/release",
-        "lease.release",
-        {
-          // The reason is part of what the key stands for.
-          idempotencyKey: `release:${leaseId}:${reason}`,
-          leaseId,
-          workId,
-          attempt,
-          reason,
-        },
-        isLeaseReleaseReply,
-        signal ? { deadlineMs: 2_000, signal } : undefined,
-      );
+      const send = (named: { readonly retryAtMs?: number }) =>
+        ask(
+          "/v1/lease/release",
+          "lease.release",
+          {
+            // The reason is part of what the key stands for.
+            idempotencyKey: `release:${leaseId}:${reason}`,
+            leaseId,
+            workId,
+            attempt,
+            reason,
+            ...named,
+          },
+          isLeaseReleaseReply,
+          signal ? { deadlineMs: 2_000, signal } : undefined,
+        );
+      const { payload } = await (retryAtMs === undefined
+        ? send({})
+        : send({ retryAtMs }).catch((error: unknown) => {
+            if (error instanceof HubRefusal && error.code === "invalid-request")
+              return send({});
+            throw error;
+          }));
       if (!("leaseId" in payload) || payload.leaseId !== leaseId)
         throw new EnrollmentFailure(
           "unverified-reply",

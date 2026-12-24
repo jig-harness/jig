@@ -23,10 +23,12 @@ import {
 import {
   changedConfirmation,
   ends,
+  failingNow,
   hostWaitText,
   refusalText,
   stages,
   unavailable,
+  waitDetails,
   waits,
 } from "./merge-words.ts";
 import { randomHex, ViewerError, ViewerRefusal } from "./protocol.ts";
@@ -68,7 +70,7 @@ function targetKey(target: Target | undefined) {
 }
 
 export function status(item: MergeControl): [string, string] {
-  const { wish, waitsFor, button } = item;
+  const { wish, button } = item;
   if (
     wish?.stage === "ended" &&
     wish.endReason &&
@@ -76,25 +78,29 @@ export function status(item: MergeControl): [string, string] {
   )
     return [
       wish.mode === "when-ready" ? "Switch ended" : "Not merged",
-      `Nothing merged. ${ends[wish.endReason]}`,
+      [
+        `Nothing merged. ${ends[wish.endReason]}`,
+        ...(wish.endReason === "check-failed" ? failingNow(item) : []),
+      ].join(" "),
     ];
-  const active = wish && activeStatus(wish, waitsFor);
+  const active = wish && activeStatus(wish, item);
   if (active) return active;
   if (item.unavailable)
     return [
       unavailableHeading(item.unavailable),
-      unavailable[item.unavailable],
+      [unavailable[item.unavailable], ...waitDetails(item)].join(" "),
     ];
   return button === "merge"
     ? ["Ready", "Checks and review passed."]
-    : ["Waiting", waiting(waitsFor)];
+    : ["Waiting", waiting(item)];
 }
 
 function activeStatus(
   wish: NonNullable<MergeControl["wish"]>,
-  waitsFor: MergeControl["waitsFor"],
+  item: MergeControl,
 ): [string, string] | undefined {
   if (wish.stage === "ended") return undefined;
+  const { waitsFor } = item;
   const standing = wish.mode === "when-ready";
   // The Hub drops a host's reason at each reservation, so a sending wish
   // with one has a reservation that ran out: it waits again.
@@ -134,7 +140,7 @@ function activeStatus(
         ? ["Held up", `${by} ${hostWaitText(held)}`]
         : [
             standing ? "Auto-merge on" : stages.waiting,
-            `${by} ${waiting(waitsFor)}`,
+            `${by} ${waiting(item)}`,
           ];
   }
 }
@@ -152,9 +158,13 @@ function unavailableHeading(reason: NonNullable<MergeControl["unavailable"]>) {
   return "Waiting";
 }
 
-function waiting(reasons: MergeControl["waitsFor"]): string {
+function waiting(item: MergeControl): string {
+  const reasons = item.waitsFor;
   return reasons.length
-    ? `Waiting for ${reasons.map((reason) => waits[reason]).join(", ")}.`
+    ? [
+        `Waiting for ${reasons.map((reason) => waits[reason]).join(", ")}.`,
+        ...waitDetails(item),
+      ].join(" ")
     : "Waiting for the previous merge.";
 }
 
@@ -754,6 +764,16 @@ export class MergeActions {
     return ["Checking again", offline];
   }
 
+  /** What the heading shows, for whoever waits on the pane: a request on its
+   * way, the forge's silence the work row reports, the Hub's answer to Merge,
+   * or a wait for Jig. */
+  #shows(): "sending" | "unanswered" | "answered" | "checking" {
+    if (this.#sending || this.#retry) return "sending";
+    if (this.#live && this.#target?.unanswered) return "unanswered";
+    if (this.#live && this.#item) return "answered";
+    return "checking";
+  }
+
   #paint(): void {
     const key = JSON.stringify([
       this.#item,
@@ -788,7 +808,7 @@ export class MergeActions {
           ? "stopped"
           : "pending";
     heading.dataset.focus = "merge-status";
-    heading.dataset.mergeStatus = "";
+    heading.dataset.mergeStatus = this.#shows();
     replaceWithFocus(
       this.root,
       heading,

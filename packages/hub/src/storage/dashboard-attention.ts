@@ -1,5 +1,6 @@
 import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
+import { followupWaitDeadlinesAfter } from "./followup-waits.ts";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { controlInForce } from "./controls-in-force.ts";
 import { waitingDispatch } from "./offers.ts";
@@ -148,6 +149,7 @@ export function dashboardDeadline(db: Queries, nowMs: number): number {
       UNION ALL SELECT min(${holdUntil}) FROM control_request WHERE p='work' AND action='hold'
         AND disposition IS NULL AND ${holdUntil}>${nowMs}
       UNION ALL SELECT min(at) FROM (${sourceIneligibleDeadlinesAfter(nowMs)})
+      UNION ALL SELECT min(at) FROM (${followupWaitDeadlinesAfter(nowMs)})
       UNION ALL SELECT min(at) FROM (${readinessDeadlinesAfter(nowMs)})
       UNION ALL SELECT min(at) FROM (${repairWaitDeadlinesAfter(nowMs)})
       UNION ALL SELECT min(${wishUntil}) FROM merge_wish WHERE p='work'

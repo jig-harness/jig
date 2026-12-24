@@ -20,11 +20,39 @@ export const instance = {
   manifestDigest: "manifest",
 };
 
+/** Whether these tests run on PostgreSQL. A test that is about the SQLite file
+ * itself is left out there. */
+export const onPostgres =
+  process.env.JIG_HUB_STORAGE_TEST_ENGINE === "postgres";
+const postgres = onPostgres
+  ? await import("../packages/hub-postgres-engine.ts")
+  : undefined;
+
+function emptyDatabase(databasePath: string): Database {
+  if (postgres) return postgres.postgresDatabase(databasePath);
+  const db = new Database(databasePath, { create: true });
+  migrateHub(db);
+  return db;
+}
+
+/** Another connection to a Hub's database, or to a copy of one. */
+export function databaseAt(
+  databasePath: string,
+  options: {
+    readonly readonly?: boolean;
+    readonly readwrite?: boolean;
+    readonly safeIntegers?: boolean;
+  } = { readwrite: true },
+): Database {
+  return postgres
+    ? postgres.reopened(databasePath, options.safeIntegers)
+    : new Database(databasePath, options);
+}
+
 export function fixture(scratchRoot = tmpdir()) {
   const dir = mkdtempSync(join(scratchRoot, "jig-hub-storage-"));
   const config = { databasePath: join(dir, "hub.sqlite"), instance };
-  const db = new Database(config.databasePath, { create: true });
-  migrateHub(db);
+  const db = emptyDatabase(config.databasePath);
   // A deadline long past: this Hub's first six minutes are over. Zero would
   // start them at the next recovery.
   db.exec(`
