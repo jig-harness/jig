@@ -110,19 +110,22 @@ export function viewPositions({
     }
   }
 
-  // It lives as long as the Hub's storage does. One decision brings at most one
-  // view up to date, so no decision waits for all of them.
+  // It lives as long as the Hub's storage does. A decision brings one view up
+  // to date, and more only when they are halfway to the end of the feed.
   hub.onDecision(() => {
     decisions += 1;
     dropIdle(now());
-    const [behind] = looks;
-    if (!behind || decisions - behind.lookedAt < FOLLOW_DECISIONS) return;
-    looked(behind);
-    try {
-      follow(behind);
-    } catch {
-      // The decision stands. The next read of a view that stayed behind looks
-      // again, and answers with the storage's failure.
+    let least = FOLLOW_DECISIONS;
+    for (const view of looks) {
+      if (decisions - view.lookedAt < least) return;
+      least = FEED_DECISIONS / 2;
+      looked(view);
+      try {
+        follow(view);
+      } catch {
+        // The decision stands. The next read of a view that stayed behind looks
+        // again, and answers with the storage's failure.
+      }
     }
   });
 

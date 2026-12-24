@@ -197,52 +197,55 @@ test("work, holds and links on a viewer's items move the position", async () => 
   expect(PULL).toContain(WIDGETS.repositoryId);
 });
 
-test("a viewer who does not read is followed for as long as the feed goes on", () => {
-  let serial = 0;
-  let decided: () => void = () => undefined;
-  const asked: number[] = [];
-  const positions = viewPositions({
-    hub: {
-      feedPosition: (atMs: number) => ({ serial, atMs }),
-      feedAdmittedSince(since: number) {
-        asked.push(serial - since);
-        return serial - since > FEED_DECISIONS
-          ? undefined
-          : { serial, admitted: since < 7 && serial >= 7 ? [7] : [] };
-      },
-      onDecision(listener: () => void) {
-        decided = listener;
-        return () => undefined;
-      },
-    } as unknown as Parameters<typeof viewPositions>[0]["hub"],
-    repositories: [WIDGETS],
-    now: () => 1_000,
-  });
-  const access = {
-    principalId: "alice",
-    capabilities: ["work.read"],
-    repositories: [WIDGETS.repoId],
-  } as unknown as ViewerAccess;
-  const first = positions.of(access, { serial, atMs: 1_000 });
-  // More viewers than decisions between two looks at a view.
-  const others = Array.from({ length: 1_500 }, (_, at) => ({
-    ...access,
-    principalId: `viewer-${at}`,
-  }));
-  for (const other of others) positions.of(other, { serial, atMs: 1_000 });
-  let most = 0;
-  while (serial < 2 * FEED_DECISIONS + 10) {
-    serial += 1;
-    const before = asked.length;
-    decided();
-    most = Math.max(most, asked.length - before);
-  }
-  for (const viewer of [access, ...others])
-    expect(positions.of(viewer, { serial, atMs: 1_000 })).toBe(first + 1);
-  expect(Math.max(...asked)).toBeLessThan(FEED_DECISIONS / 2);
-  // One decision never waits for the views of all viewers.
-  expect(most).toBe(1);
-});
+test.each([1_500, 19_500])(
+  "a viewer who does not read is followed for as long as the feed goes on, among %d",
+  (viewers) => {
+    let serial = 0;
+    let decided: () => void = () => undefined;
+    const asked: number[] = [];
+    const positions = viewPositions({
+      hub: {
+        feedPosition: (atMs: number) => ({ serial, atMs }),
+        feedAdmittedSince(since: number) {
+          asked.push(serial - since);
+          return serial - since > FEED_DECISIONS
+            ? undefined
+            : { serial, admitted: since < 7 && serial >= 7 ? [7] : [] };
+        },
+        onDecision(listener: () => void) {
+          decided = listener;
+          return () => undefined;
+        },
+      } as unknown as Parameters<typeof viewPositions>[0]["hub"],
+      repositories: [WIDGETS],
+      now: () => 1_000,
+    });
+    const access = {
+      principalId: "alice",
+      capabilities: ["work.read"],
+      repositories: [WIDGETS.repoId],
+    } as unknown as ViewerAccess;
+    const first = positions.of(access, { serial, atMs: 1_000 });
+    // More viewers than decisions between two looks at a view.
+    const others = Array.from({ length: viewers }, (_, at) => ({
+      ...access,
+      principalId: `viewer-${at}`,
+    }));
+    for (const other of others) positions.of(other, { serial, atMs: 1_000 });
+    let most = 0;
+    while (serial < 2 * FEED_DECISIONS + 10) {
+      serial += 1;
+      const before = asked.length;
+      decided();
+      most = Math.max(most, asked.length - before);
+    }
+    for (const viewer of [access, ...others])
+      expect(positions.of(viewer, { serial, atMs: 1_000 })).toBe(first + 1);
+    expect(asked.every((behind) => behind <= FEED_DECISIONS / 2)).toBe(true);
+    // One decision waits for one view, as long as that keeps all of them close.
+    if (viewers < FEED_DECISIONS / 2) expect(most).toBe(1);
+  },
+);
 
 const accessOf = async (hub: TestHub): Promise<ViewerAccess> => {
   const { scopeDigest } = (await hello(hub, asAlice)).payload;
