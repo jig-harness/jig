@@ -7,6 +7,7 @@ import { drizzle } from "drizzle-orm/bun-sqlite";
 import type { Queries } from "../../packages/hub/src/storage/connection.ts";
 import { blockingControls } from "../../packages/hub/src/storage/controls-in-force.ts";
 import { itemFacts } from "../../packages/hub/src/storage/item-facts.ts";
+import { managedPullsOf } from "../../packages/hub/src/storage/publication.ts";
 import { readMergeWish } from "../../packages/hub/src/storage/merge-wish-rows.ts";
 import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import { lastSourceIneligibleAt } from "../../packages/hub/src/storage/repo-hold-labels.ts";
@@ -468,6 +469,10 @@ test("items read together are the items read one by one", async () => {
     for (let start = 0; start < ids.length; start += 50) {
       const some = ids.slice(start, start + 50);
       completeWorkRead(together.prepareItems(some));
+      const managed = managedPullsOf(plain, some);
+      expect(managedPullsOf(pinned, some)).toEqual(managed);
+      for (const [id, own] of managed)
+        meet(`opened ${id.split(":")[0]}`, own[0]);
       expect(itemFacts(pinned)?.items.size).toBeGreaterThanOrEqual(some.length);
       for (const id of some) {
         const target = all[(ids.indexOf(id) + 7) % all.length]?.id ?? id;
@@ -537,6 +542,8 @@ test("items read together are the items read one by one", async () => {
       "handed over",
       "links",
       "offer",
+      "opened issue",
+      "opened pull",
       "order",
       "published",
       "refusal",
