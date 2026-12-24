@@ -25,6 +25,7 @@ import {
 import { readReleaseInventory } from "./github-releases.ts";
 import { readRepositoryMergeability } from "./github-base-mergeability.ts";
 import { ok } from "../core/outcome.ts";
+import type { PullReadinessFacts } from "../core/pull-readiness.ts";
 import {
   BATCH_RETRY,
   PULL_BATCH_SIZE,
@@ -312,14 +313,29 @@ function stillCompares(current: ReadOutcome<Located>, found: Found): boolean {
   );
 }
 
-/** A verified comparison with its change areas, read after the comparison so
- * that their read cannot cost it. Areas whose read failed are asked again. */
+/** Where a verified comparison is kept: the protected paths decide which file
+ * modes were read. */
+function comparisonKey(
+  session: Session,
+  number: number,
+  readiness: PullReadinessFacts,
+) {
+  const globs = readiness.policy?.dashboardMerge?.protectedGlobs ?? [];
+  return JSON.stringify([session.repository.repositoryId, number, globs]);
+}
+
+/** The read with the change areas of its verified comparison. They are read
+ * last, so that their read cannot cost the pull a required one. Areas whose
+ * read failed are asked again. */
 async function withAreas(
   session: Session,
-  cacheKey: string,
-  inventory: ChangedFiles,
-): Promise<ChangedFiles> {
-  if (!areasUnread(inventory)) return inventory;
+  number: number,
+  answer: ReadOutcome<TargetAnswer>,
+): Promise<ReadOutcome<TargetAnswer>> {
+  if (!answer.ok || answer.value.kind !== "found") return answer;
+  const readiness = answer.value.pullReadiness;
+  const inventory = readiness?.changedFiles;
+  if (!readiness || !inventory || !areasUnread(inventory)) return answer;
   const areas = await readChangeAreas(
     session.pages,
     session.repository,
@@ -327,8 +343,13 @@ async function withAreas(
     session.catalogs,
   );
   const whole = { ...inventory, areas };
-  rememberComparison(session.comparisons, cacheKey, whole);
-  return whole;
+  const key = comparisonKey(session, number, readiness);
+  if (session.comparisons.get(key) === inventory)
+    rememberComparison(session.comparisons, key, whole);
+  return ok({
+    ...answer.value,
+    pullReadiness: { ...readiness, changedFiles: whole },
+  });
 }
 
 async function withChangedFiles(
@@ -347,14 +368,9 @@ async function withChangedFiles(
   const headSha = commitSha(found.item.headRefOid);
   const baseSha = commitSha(found.item.baseRefOid);
   if (!headSha || !baseSha) return pullReadFailure("source-moved", true);
-  // The protected paths decide which file modes were read.
   const globs =
     answer.value.pullReadiness.policy?.dashboardMerge?.protectedGlobs ?? [];
-  const cacheKey = JSON.stringify([
-    session.repository.repositoryId,
-    number,
-    globs,
-  ]);
+  const cacheKey = comparisonKey(session, number, answer.value.pullReadiness);
   const cached = session.comparisons.get(cacheKey);
   const known =
     cached?.headSha === headSha && cached.baseSha === baseSha
@@ -363,10 +379,7 @@ async function withChangedFiles(
   if (known)
     return ok({
       ...answer.value,
-      pullReadiness: {
-        ...answer.value.pullReadiness,
-        changedFiles: await withAreas(session, cacheKey, known),
-      },
+      pullReadiness: { ...answer.value.pullReadiness, changedFiles: known },
     });
   const files = await session.pages.page({
     operation: COMPARE_OPERATION,
@@ -397,14 +410,23 @@ async function withChangedFiles(
       return pullReadFailure("source-moved", true);
     rememberComparison(session.comparisons, cacheKey, pinned);
   }
-  const inventory = pinned && (await withAreas(session, cacheKey, pinned));
   return ok({
     ...answer.value,
-    pullReadiness: { ...answer.value.pullReadiness, changedFiles: inventory },
+    pullReadiness: { ...answer.value.pullReadiness, changedFiles: pinned },
   });
 }
 
 async function finishPull(
+  session: Session,
+  number: number,
+  found: Found,
+  read: PullRead<Found>,
+) {
+  const answer = await finishPullFacts(session, number, found, read);
+  return session.comparisonFiles ? withAreas(session, number, answer) : answer;
+}
+
+async function finishPullFacts(
   session: Session,
   number: number,
   found: Found,

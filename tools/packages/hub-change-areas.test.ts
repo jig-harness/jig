@@ -256,6 +256,18 @@ test("pulls against one base commit share a single read of its catalog", async (
   expect(failing.requests).toHaveLength(4);
 });
 
+test("a glob whose pattern could backtrack on a long name is invalid", () => {
+  const area = (glob: string) =>
+    declaration(`areas:\n  a:\n    paths: ["${glob}"]\n`);
+  for (const glob of ["src/*a*b", "**/x/**", "src/a**", "*a*a*a*b"])
+    expect(changeAreaFacts(area(glob), FILES, BASE)).toEqual({
+      state: "unknown",
+      reason: "invalid-declaration",
+    });
+  for (const glob of ["**/*.ts", "packages/*/src/**", "docs/{a,b}.md", "*"])
+    expect(changeAreaFacts(area(glob), FILES, BASE).state).toBe("known");
+});
+
 test("a catalog with more globs than the Hub matches against is invalid", () => {
   const areas = Array.from(
     { length: 5 },

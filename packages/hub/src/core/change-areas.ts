@@ -53,8 +53,25 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+/** Whether a glob's compiled pattern matches in bounded time: one `*` within
+ * a path segment, and `**` only as a whole segment and only once. Wider
+ * shapes backtrack on long names, and the plugin's own catalogs need none. */
+function boundedShape(glob: string): boolean {
+  let spans = 0;
+  for (const segment of glob.split("/")) {
+    if (segment === "**") spans += 1;
+    else if (segment.indexOf("*") !== segment.lastIndexOf("*")) return false;
+  }
+  return spans <= 1;
+}
+
 function compiled(glob: unknown): RegExp | undefined {
-  if (typeof glob !== "string" || glob.length === 0 || glob.length > MAX_PATH)
+  if (
+    typeof glob !== "string" ||
+    glob.length === 0 ||
+    glob.length > MAX_PATH ||
+    !boundedShape(glob)
+  )
     return undefined;
   try {
     return globToRegExp(glob);
@@ -100,10 +117,13 @@ function declaredAreas(text: string): readonly DeclaredArea[] | undefined {
   if (!areas) return undefined;
   const entries = Object.entries(areas);
   if (entries.length === 0 || entries.length > MAX_AREAS) return undefined;
+  const globs = entries.reduce((sum, [, value]) => {
+    const paths = record(value)?.paths;
+    return sum + (Array.isArray(paths) ? paths.length : 0);
+  }, 0);
+  if (globs > MAX_GLOBS) return undefined;
   const declared = entries.map(([name, value]) => declaredArea(name, value));
-  if (!declared.every((area) => area !== undefined)) return undefined;
-  const globs = declared.reduce((sum, area) => sum + area.matchers.length, 0);
-  return globs <= MAX_GLOBS ? declared : undefined;
+  return declared.every((area) => area !== undefined) ? declared : undefined;
 }
 
 interface ChangedFile {
