@@ -3,7 +3,12 @@
 // the machine's totals because the reader cannot see the whole day's work.
 import type { HostMetrics24h } from "@jig/protocol/contract";
 import { sql, type SQL } from "drizzle-orm/sql";
-import { first, type Queries, storedInteger } from "../connection.ts";
+import {
+  first,
+  HubStorageError,
+  type Queries,
+  storedInteger,
+} from "../connection.ts";
 import { canonicalJson, hostPartition, parseStoredJson } from "../records.ts";
 import {
   boundaryReader,
@@ -249,21 +254,23 @@ function endedWorkOf(
   // A boundary shows only when it is a non-empty list of names, all of which
   // the reader may see, as `sight.of` judges it. The stored boundary, when
   // there is one, replaces the repositories of the offers; the offers with
-  // their forge partitions are always judged as well.
+  // their forge partitions are always judged as well. A `repo:` name counts
+  // only among the partitions and any other only among the names, so one list
+  // of both answers it, in words that PostgreSQL takes as well.
+  const shownNames = JSON.stringify([
+    ...sight.visible.partitions.filter((name) => name.startsWith("repo:")),
+    ...sight.visible.names.filter(
+      (name) => name !== "" && !name.startsWith("repo:"),
+    ),
+  ]);
   const visible = (column: SQL) => sql`(CASE WHEN json_valid(${column}) THEN
     json_type(${column})='array'
     AND json_array_length(${column})>0
     AND NOT EXISTS (
       SELECT 1 FROM json_each(${column}) AS b
-      WHERE b.type<>'text' OR b.value=''
-        OR CASE WHEN substr(b.value,1,5)='repo:'
-            THEN b.value NOT IN (
-              SELECT value FROM json_each(${JSON.stringify(sight.visible.partitions)}))
-            ELSE b.value NOT IN (
-              SELECT value FROM json_each(${JSON.stringify(sight.visible.names)}))
-          END
-    )
-  ELSE 0 END)`;
+      WHERE b.type<>'text'
+        OR b.value NOT IN (SELECT value FROM json_each(${shownNames})))
+  ELSE 1=0 END)`;
   const sourceVisible = visible(
     sql`CASE WHEN e.boundary IS NOT NULL THEN e.boundary ELSE f.inputs END`,
   );
@@ -306,13 +313,13 @@ function endedWorkOf(
         AND ${sourceVisible} AND ${qualifiedVisible}
       GROUP BY e.work_id)
     SELECT
-      (SELECT json_group_object(work_id,attempts) FROM shown) AS items,
+      (SELECT json_group_array(json_array(work_id,attempts)) FROM shown) AS items,
       (SELECT e.boundary FROM ended AS e
         WHERE e.work_id IS NOT NULL AND e.attempts>0 AND e.boundary IS NOT NULL
           AND CASE WHEN json_valid(e.boundary) THEN
             json_type(e.boundary)<>'array'
               OR EXISTS (SELECT 1 FROM json_each(e.boundary) WHERE type<>'text')
-            ELSE 1 END
+            ELSE 1=1 END
         LIMIT 1) AS invalid_boundary,
       EXISTS (
         SELECT 1 FROM ended AS e LEFT JOIN offered AS f ON f.work_id=e.work_id
@@ -322,9 +329,17 @@ function endedWorkOf(
   );
   // Decode the corrupt sample with the same error as an individual stored row.
   storedBoundary(summary?.invalid_boundary ?? null);
-  const items = fields(parseStoredJson(summary?.items ?? undefined));
+  const items = parseStoredJson(summary?.items ?? "[]");
+  if (
+    !Array.isArray(items) ||
+    !items.every(
+      (item) =>
+        Array.isArray(item) && item.length === 2 && typeof item[0] === "string",
+    )
+  )
+    throw new HubStorageError("invalid-database", "invalid ended work");
   const attempts = new Map(
-    Object.entries(items ?? {}).map(([workId, count]) => [
+    items.map(([workId, count]: [string, unknown]) => [
       workId,
       storedInteger(count, "observation count"),
     ]),
