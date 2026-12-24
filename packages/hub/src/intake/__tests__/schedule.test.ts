@@ -390,6 +390,27 @@ test("a source is as old as its last listing that came through", async () => {
   await schedule[Symbol.asyncDispose]();
 });
 
+test("a listing that fails outright leaves its source short, like a refused one", async () => {
+  let fault = false;
+  const { clock, schedule } = await open({
+    sources: [BUSY],
+    list: () => {
+      if (fault) throw new Error("the listing broke");
+      return { read: 0, holdUntilAtMs: null };
+    },
+  });
+  const first = schedule.readAt(BUSY);
+  expect(schedule.short()).toEqual([]);
+  fault = true;
+  await clock.advance(5 * MINUTE_MS);
+  expect(schedule.short()).toEqual([BUSY]);
+  expect(schedule.readAt(BUSY)).toBe(first);
+  fault = false;
+  await clock.advance(5 * MINUTE_MS);
+  expect(schedule.short()).toEqual([]);
+  await schedule[Symbol.asyncDispose]();
+});
+
 test("a tracker nothing lists is as old as its last whole scan", async () => {
   const TEAM = configuredSource({
     kind: "tracker",

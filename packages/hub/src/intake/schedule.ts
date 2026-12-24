@@ -310,11 +310,13 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   ): Promise<number> {
     const due = clock.monotonicMs() + interval;
     let hold = 0;
+    let whole = false;
     await step(partition, async () => {
       const { holdUntilAtMs, short } = await lister.list(repositoryId, signal);
-      noteRead(lister, source, !short);
+      whole = !short;
       if (holdUntilAtMs !== null) hold = holdUntilAtMs - options.nowMs();
     });
+    if (!signal.aborted) noteRead(lister, source, whole);
     return Math.min(Math.max(0, due - clock.monotonicMs(), hold), SCAN_MS);
   }
 
