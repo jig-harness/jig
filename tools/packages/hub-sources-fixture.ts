@@ -361,12 +361,12 @@ const ANSWERS: Readonly<
   }),
 };
 
-const REPOSITORY: SourceSubject = {
+const REPOSITORY = {
   kind: "repository",
   forgeId: LOCATION.forgeId,
   ownerId: LOCATION.ownerId,
   repoId: String(REPO_ID),
-};
+} as const satisfies SourceSubject;
 const TEAM_ISSUES: SourceSubject = {
   kind: "tracker",
   trackerInstanceId: WORKSPACE,
@@ -384,11 +384,22 @@ async function bind(
   registry: ReturnType<typeof githubRegistry>,
   instanceId: string,
   readme = "Source bindings.\n",
+  unmanaged: readonly string[] = [],
 ) {
+  const records = await Promise.all(
+    unmanaged.map(
+      async (repoId) =>
+        [
+          await registryPath({ ...REPOSITORY, repoId }),
+          unmanagedRecordText(),
+        ] as const,
+    ),
+  );
   seed(registry.repository, [
     {
       "README.md": readme,
       [await registryPath(REPOSITORY)]: unmanagedRecordText(),
+      ...Object.fromEntries(records),
     },
   ]);
   const bindings = ownerOf(registry);
@@ -418,10 +429,17 @@ async function bind(
 export async function openSources(
   instanceId: string,
   appLog?: (request: Request) => Promise<Response> | Response,
-  { bound = true } = {},
+  {
+    bound = true,
+    unmanaged = [],
+  }: {
+    bound?: boolean;
+    /** More repositories that the registry has a record of, bound to nobody. */
+    unmanaged?: readonly string[];
+  } = {},
 ) {
   const registry = githubRegistry();
-  if (bound) await bind(registry, instanceId);
+  if (bound) await bind(registry, instanceId, undefined, unmanaged);
   else seed(registry.repository, [{ "README.md": "Source bindings.\n" }]);
   const asked: string[] = [];
   const refused: string[] = [];

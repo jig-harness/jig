@@ -12,6 +12,7 @@ import {
   type DrainedRemoval,
   type ModeRecord,
   sameTrackerBinding,
+  schemaVersionOf,
   serializeModeRecord,
   type TrackerBinding,
 } from "./mode-record.ts";
@@ -85,7 +86,7 @@ export function nextRecord(
     );
   const { drainedRemoval, trackerBinding, ...rest } = fields;
   return {
-    schemaVersion: 1,
+    schemaVersion: schemaVersionOf(trackerBinding),
     ...rest,
     authorityGeneration: generation,
     updatedAtMs: nowMs,
