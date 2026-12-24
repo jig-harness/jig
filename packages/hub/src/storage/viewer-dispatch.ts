@@ -28,6 +28,7 @@ import {
   quarantined,
   trackerPartition,
 } from "./records.ts";
+import { type LinkedPull, linkedPullsInTheWay } from "./linked-pulls.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceIds } from "./source-bindings.ts";
 import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
@@ -266,6 +267,11 @@ export function viewerDispatchOperations(
     /** Whether the Hub has already confirmed the newest change of `item`. */
     readUpToDate(item: SourceTarget): boolean {
       return readQuery(() => readUpToDate(read, item));
+    },
+
+    /** The pull requests that keep new work on this issue from starting. */
+    linkedPullsInTheWay(workId: string): readonly LinkedPull[] {
+      return readQuery(() => linkedPullsInTheWay(read, workId));
     },
 
     /** The configured base branch at the commit of the last stored offer.

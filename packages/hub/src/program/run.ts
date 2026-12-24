@@ -58,10 +58,12 @@ import {
   familyOf,
   faultFields,
   SOURCE_LOG_EVENTS,
+  sourceCredential,
   sourceDefect,
 } from "./source-log.ts";
 import { mergeRepositories } from "./sources-config.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
+import { pullReaderOf } from "../viewer/linked-pulls.ts";
 import { viewPositions } from "../viewer/view-positions.ts";
 import { answerActions } from "../viewer/answer-actions.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
@@ -319,6 +321,7 @@ async function serve(
               event: "hub.source-budget-exhausted",
               fields: { source, retryAtMs },
             }),
+          onCredential: (change) => logger.log(sourceCredential(change)),
         })
       : undefined,
   );
@@ -372,6 +375,7 @@ async function serve(
     dashboardApprovalHosts: config.dashboardApprovalHosts,
     agentQuestions: config.agentQuestions,
     ...(sources?.github ? { repositoryOf } : {}),
+    pullReader: pullReaderOf(issueSource),
     githubPickupLabel: issueSource?.pickupLabel,
     offeredTarget: authority.offeredTarget,
     providerRefusal: providerRefusalFor(issueSource),
@@ -662,6 +666,7 @@ async function serve(
         storage: authority,
         repositories: nativeRepositories,
         sources,
+        refusals: intake?.credentialRefusals,
         groups: identity.viewers.groups,
         clock,
         config: pushConfig,
