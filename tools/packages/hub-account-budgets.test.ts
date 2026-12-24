@@ -639,15 +639,24 @@ test("two Hubs each show one shared account with no private identity from anothe
     );
     const host = openHost(scratch, hub, `${label}-host`);
     const enrollment = await host.join();
-    await hostHub(host.state, scratch.clock).status({
-      hostSampleSeq: 1,
-      sampledAtMs: nowMs,
-      totalSlots: 1,
-      availableSlots: 1,
-      activeAttempts: 0,
-      degraded: false,
-      accountBudgets: runners.accountBudgets(),
-    });
+    // A Hub that refuses the budget-bearing forms still answers the legacy
+    // form, which drops `accountBudgets`; this host's budget must be accepted.
+    let legacy = false;
+    await hostHub(host.state, scratch.clock).status(
+      {
+        hostSampleSeq: 1,
+        sampledAtMs: nowMs,
+        totalSlots: 1,
+        availableSlots: 1,
+        activeAttempts: 0,
+        degraded: false,
+        accountBudgets: runners.accountBudgets(),
+      },
+      () => {
+        legacy = true;
+      },
+    );
+    expect({ label, legacy }).toEqual({ label, legacy: false });
     return enrollment;
   };
   const first = await reportShared(one, "one-a", identities.oneA);
