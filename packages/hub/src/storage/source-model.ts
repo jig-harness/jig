@@ -113,6 +113,9 @@ export interface TrustedReadCommit {
    * lives no longer than that, nor than ten minutes from its observation. */
   readonly evidenceExpiresAtMs?: number;
   readonly epicWork?: EpicWorkEvidence;
+  /** The tracker's own issue type, null when the issue has none; left out
+   * when the read did not ask for it. */
+  readonly issueType?: string | null;
 }
 
 /** A direct read that proved an item absent of which no row is kept. */
@@ -251,6 +254,8 @@ export interface SourceItemView extends SourceItemRef {
   readonly closedAtMs: number | null;
   readonly priority: number | null;
   readonly epicId: string | null;
+  /** The tracker's own issue type, when the last read that asked found one. */
+  readonly issueType?: string;
   readonly epicWorkSummary?: string;
   readonly epicWorkRetryAtMs?: number;
   /** All stable repositories whose child facts prove the epic's work complete. */

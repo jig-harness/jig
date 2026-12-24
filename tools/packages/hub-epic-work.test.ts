@@ -344,3 +344,33 @@ test.each(["first", "later"] as const)(
     );
   },
 );
+
+test("a listed epic type is read once its native type was never kept", () => {
+  using world = fixture();
+  const { storage, read } = world;
+  const listing = {
+    partition,
+    namespace: HOME,
+    complete: false,
+    nowMs: WHEN,
+  };
+  const entry = { itemId: "1", updatedAtMs: WHEN, labels: ["epic"] };
+  const toRead = (epicType: boolean) =>
+    storage.issuesToRead({
+      ...listing,
+      since: storage.listingStart(partition),
+      issues: [{ ...entry, epicSummary: "1:1", epicType }],
+    });
+  expect(storage.recordTrustedRead(read)).toMatchObject({ ok: true });
+  expect(toRead(false)).toEqual([]);
+  expect(toRead(true)).toEqual([expect.objectContaining(parent)]);
+  expect(
+    storage.recordTrustedRead({
+      ...read,
+      captured: storage.captureSourceTarget(parent),
+      issueType: "Epic",
+    }),
+  ).toMatchObject({ ok: true });
+  expect(storage.sourceItem(partition, parent.target)?.issueType).toBe("Epic");
+  expect(toRead(true)).toEqual([]);
+});

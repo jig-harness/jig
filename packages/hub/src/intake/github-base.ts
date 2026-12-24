@@ -9,6 +9,7 @@ import {
   githubCloseLabelsFrom,
   githubParkingFrom,
 } from "../../../../plugin/shared/tracker/github/parking.ts";
+import { parseTrackerLabels } from "../../../../plugin/shared/tracker-labels.ts";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import {
@@ -19,6 +20,7 @@ import type {
   GithubReaderOptions,
   GithubRepository,
   ManagedBase,
+  PickupMarks,
 } from "./github-reader-types.ts";
 import { priorityPolicyError } from "./github-priority.ts";
 import { BASE_QUERY } from "./github-queries.ts";
@@ -237,6 +239,13 @@ function validateBaseAnswer(
         "dispatch.test_postgres must give a PostgreSQL major and distinct database URL variable names in url_env.",
       ),
     };
+  const pickupMarks = policyDoc.ok ? pickupMarksFrom(policyDoc.doc) : undefined;
+  if (typeof pickupMarks === "string")
+    return {
+      ok: false,
+      invalidPolicy: false,
+      failure: unread("invalid-reply", null, pickupMarks),
+    };
   const githubParking = policyDoc.ok
     ? githubParkingFrom(policyDoc.doc)
     : undefined;
@@ -252,9 +261,24 @@ function validateBaseAnswer(
       ...(testPostgres ? { testPostgres } : {}),
       ...(githubParking ? { githubParking } : {}),
       ...(githubCloseLabels ? { githubCloseLabels } : {}),
+      ...(pickupMarks ? { pickupMarks } : {}),
     },
     holdLabels,
   };
+}
+
+/** The label roles that keep an issue from a pickup, or why they cannot be
+ * read: an unread role could leave an epic or a person's issue offered. */
+function pickupMarksFrom(doc: unknown): PickupMarks | string {
+  try {
+    const { epic, epicTypes, hitl, manualOps } = parseTrackerLabels(
+      object(doc) ?? {},
+    );
+    return { epic, epicTypes, hitl, manualOps };
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    return `The repository's .config/jig.yaml issue_tracker.labels is invalid: ${error.message.slice(0, 200)}`;
+  }
 }
 
 function reviewerPolicyField(doc: unknown) {

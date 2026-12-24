@@ -20,6 +20,7 @@ import {
   FACT_COLUMNS,
   type FactColumn,
   HISTORY_FAMILY,
+  ISSUE_TYPE_FACET,
   type ItemFacet,
 } from "./source-facts.ts";
 import { itemLinks } from "./source-links.ts";
@@ -185,6 +186,7 @@ function viewOf(
     closedAtMs: whole(row, "closed_ms"),
     priority: whole(row, "priority"),
     epicId: text(row, "epic_id"),
+    ...issueTypeOf(facets),
     ...epicWorkOf(facets),
     parentId: text(row, "parent_id"),
     ...parentRefOf(row, facet("issue-parent")[0]),
@@ -207,6 +209,11 @@ function viewOf(
     labels: facet(row.kind === "issue" ? "issue-label" : "pull-label"),
     requestedReviewers: facet("requested-reviewer"),
   };
+}
+
+function issueTypeOf(facets: ReadonlyMap<string, readonly string[]>) {
+  const issueType = facets.get(ISSUE_TYPE_FACET)?.[0];
+  return issueType === undefined ? {} : { issueType };
 }
 
 function epicWorkOf(facets: ReadonlyMap<string, readonly string[]>) {

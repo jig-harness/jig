@@ -49,7 +49,11 @@ import {
   createPrioritiesCache,
   type KeepPriorities,
 } from "./github-priorities-record.ts";
-import { readEpicChildFacts, readGithubEpicWork } from "./github-epic-work.ts";
+import {
+  issueTypeName,
+  readEpicChildFacts,
+  readGithubEpicWork,
+} from "./github-epic-work.ts";
 import { authorOf, readEarlierLine } from "./github-earlier-line.ts";
 import { listOpenIssues } from "./github-open-issues.ts";
 import { hubMarkOf } from "./github-hub-mark.ts";
@@ -594,9 +598,11 @@ async function readIssue(
             session.pages.deadline.remainingMs(),
           ),
   );
+  const issueType = issueTypeName(item);
   return ok({
     ...facts,
     ...(epicWork === undefined ? {} : { epicWork }),
+    ...(issueType === undefined ? {} : { issueType }),
     ...(holdLabels !== undefined
       ? {
           repoHoldLabels: {

@@ -5,6 +5,7 @@ import {
   DEFAULT_HOLD_LABELS,
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
+import { DEFAULT_TRACKER_LABELS } from "../../../../plugin/shared/tracker-labels.ts";
 import type {
   EligibilityInput,
   EligibilityResult,
@@ -17,6 +18,7 @@ import {
   type ManagedBase,
   parseTarget,
 } from "../intake/index.ts";
+import type { PickupMarks } from "../intake/github-reader-types.ts";
 import {
   HubStorageError,
   type KeptPickup,
@@ -190,6 +192,42 @@ function holdOf(
   return { hold: true, ...(until === null ? {} : { holdUntilMs: until }) };
 }
 
+const fold = (name: string) => name.trim().toLowerCase();
+
+/** The mark that keeps an issue from every pickup, by the label roles on the
+ * repository's managed base: an epic by its label or native type, the human-in-the-loop flag or
+ * one of its facets, a manual operations step. */
+function notForPickupOf(
+  { item }: PickupIssue,
+  base: ManagedBase | string | undefined,
+): Pick<WorkItemState, "notForPickup"> {
+  // The roles are the base's. Before it is read nothing is offered, and a
+  // default role must not keep an issue from the read that names the real one.
+  if (typeof base !== "object") return {};
+  const marks: PickupMarks = base.pickupMarks ?? DEFAULT_TRACKER_LABELS;
+  const named = (test: (label: string) => boolean) =>
+    item.labels.find((label) => test(fold(label)));
+  const hitl = fold(marks.hitl);
+  const epicType =
+    item.issueType !== undefined &&
+    marks.epicTypes.some((type) => fold(type) === fold(item.issueType ?? ""))
+      ? item.issueType
+      : undefined;
+  const found = (
+    [
+      ["epic", named((label) => label === fold(marks.epic)) ?? epicType],
+      [
+        "hitl",
+        named((label) => label === hitl || label.startsWith(`${hitl}:`)),
+      ],
+      ["manual-ops", named((label) => label === fold(marks.manualOps))],
+    ] as const
+  ).find(([, label]) => label !== undefined);
+  return found?.[1] === undefined
+    ? {}
+    : { notForPickup: { mark: found[0], label: found[1] } };
+}
+
 /** What already happened to the issue as work. */
 function progressOf(
   issue: PickupIssue,
@@ -289,6 +327,7 @@ export function eligibilityInput(
       evaluationGeneration: issue.evaluation,
       blockedBy: issue.blockers.map((b) => blockerId(names, b)),
       stopped: issue.stopped,
+      ...notForPickupOf(issue, base),
       ...holdOf(issue, holds),
       ...progressOf(issue),
       ...rankOf(issue, repo, order),
@@ -365,6 +404,21 @@ export const withoutHost = ({
   reasons: [{ code: "capacity-limit", scope: "global", stage: "pickup" }],
   nextDeadlineMs: null,
 });
+
+/** Why a marked issue is held, for a person reading the queue. */
+export function notForPickupText({ reasons }: WaitingItem): string | undefined {
+  const reason = reasons.find(({ code }) => code === "not-for-pickup");
+  if (reason?.code !== "not-for-pickup") return undefined;
+  const { mark, label } = reason;
+  switch (mark) {
+    case "epic":
+      return `Not offered: ${label} makes it an epic, delivered through its sub-issues.`;
+    case "hitl":
+      return `Not offered: ${label} marks it for a person to do.`;
+    case "manual-ops":
+      return `Not offered: ${label} marks a step a person performs outside the code.`;
+  }
+}
 
 /** What to keep of an issue that is not offered now. An offer or an attempt
  * has its own row, so only the evaluator's mark on its own offer is kept. */

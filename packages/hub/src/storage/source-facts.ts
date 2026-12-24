@@ -55,6 +55,7 @@ export const EPIC_SUMMARY_FACET = "epic-work-summary";
 export const EPIC_COMPLETE_FACET = "epic-work-complete";
 export const EPIC_CHILD_FACET = "epic-work-child";
 export const EPIC_RETRY_FACET = "epic-work-retry";
+export const ISSUE_TYPE_FACET = "issue-type";
 
 export type ItemFacet =
   | "issue-label"
@@ -63,6 +64,7 @@ export type ItemFacet =
   | typeof EPIC_SUMMARY_FACET
   | typeof EPIC_COMPLETE_FACET
   | typeof EPIC_RETRY_FACET
+  | typeof ISSUE_TYPE_FACET
   | "pull-label"
   | "requested-reviewer"
   | "assignee";

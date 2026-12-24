@@ -9,6 +9,7 @@ import {
   EPIC_COMPLETE_FACET,
   EPIC_RETRY_FACET,
   EPIC_SUMMARY_FACET,
+  ISSUE_TYPE_FACET,
   issueItem,
 } from "./source-facts.ts";
 import { addInvalidation } from "./source-fence.ts";
@@ -23,9 +24,18 @@ export function keepEpicWork(tx: Queries, input: TrustedReadCommit): void {
   const {
     captured: { partition, target },
     epicWork,
+    issueType,
   } = input;
   if (input.reads[0]?.kind !== "tracker") return;
   const item = { partition, item: target };
+  // The native type is what makes an issue an epic where no label does.
+  if (issueType !== undefined)
+    replaceFacet(
+      tx,
+      item,
+      ISSUE_TYPE_FACET,
+      issueType === null ? [] : [issueType],
+    );
   replaceFacet(
     tx,
     item,

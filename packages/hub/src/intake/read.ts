@@ -135,6 +135,7 @@ export type TargetAnswer =
         undefined
       >;
       readonly epicWork?: EpicWorkEvidence;
+      readonly issueType?: string | null;
       readonly repoHoldLabels?: {
         readonly repositoryId: string;
         readonly holdLabels: readonly string[] | null;

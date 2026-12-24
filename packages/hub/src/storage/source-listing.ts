@@ -30,6 +30,8 @@ export interface ListedIssue {
   readonly state?: string;
   /** An open GitHub epic's lightweight child counts, carried by the listing. */
   readonly epicSummary?: string;
+  /** The native type makes it an epic under the repository's policy. */
+  readonly epicType?: boolean;
   readonly parentIssueId?: string | null;
   readonly parentIssueRef?: IssueDependencyRef;
   /** Null when the listing could not show the whole blocker set. */
@@ -211,6 +213,7 @@ export function sourceListingOperations(db: Queries) {
         if (!item || item.evidenceRevision > since) return false;
         if (
           listedStateChanged(item, issue) ||
+          (issue.epicType === true && item.issueType === undefined) ||
           (!issue.closed && (item.epicWorkRetryAtMs ?? Infinity) <= now)
         )
           return true;
