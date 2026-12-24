@@ -33,7 +33,7 @@ them, and the plugin ships the skills.
 | 3 | Open | A pull request shaped by the repository's declared policy: draft or ready, its base, its size. Several small items from one area can share one. | `do-item`; [`work-batch`](plugin/skills/work-batch/README.md) for a batch |
 | 4 | Drive | Review rounds run unattended. Each round waits for the reviewers and gives every finding one recorded outcome. Then it fixes, verifies, pushes and resolves. An arbiter rules on contested findings. | [`drive-pr`](plugin/skills/drive-pr/README.md), [`resolve-review-comments`](plugin/skills/resolve-review-comments/README.md), the [`review-arbiter`](plugin/agents/review-arbiter.md) agent |
 | 5 | Repair | Red CI or a conflict with the base gets a bounded repair round, and the drive checks again. | `drive-pr` with [`resolve-conflicts`](plugin/skills/resolve-conflicts/SKILL.md) and [`fix-ci`](plugin/skills/fix-ci/SKILL.md)'s procedure or its `ci.repair_skill` for a CI repair; [`fix-ci`](plugin/skills/fix-ci/SKILL.md) run on its own |
-| 6 | Merge | A person merges by default. A repository may opt in to [delegated merge](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md): Jig then merges the exact commit whose checks and review it has read. | a person by default; under an approved opt-in policy, the [hub](packages/hub/README.md) |
+| 6 | Merge | A person merges by default. With a hub, a team may opt in to merges from the dashboard: a person asks, and Jig sends the merge once the required checks pass. | a person by default; as an opt-in, at a person's request, the [hub](packages/hub/README.md#send-dashboard-merges-from-this-host) |
 | 7 | Follow up | After a merge, the repository's follow-up settles what the merge owes. Deferred review findings become tracked follow-up items. | The repository's follow-up command, [`followup`](plugin/skills/followup/README.md) unless the repository names its own. In your session, a person or their scheduler starts it. With a hub, the [hub](packages/hub/README.md#after-the-merge) does |
 
 Follow-up items enter the line again at station 1, so the line is itself a
@@ -60,8 +60,8 @@ Every change follows the same pull-request loop, and the stations run it:
    request ready, and the reviewers that wait for that join. The loop ends
    when a later round settles with nothing left, every expected reviewer has
    reported on the current head, and the build is clean.
-4. **Merge.** A person merges by default once no conflict remains. An
-   approved opt-in policy lets the hub merge the exact commit it checked. The
+4. **Merge.** A person merges by default once no conflict remains. With
+   a hub, a team may let a person ask for the merge in the dashboard. The
    follow-up then updates the tracker.
 
 On the roadmap:
@@ -122,7 +122,8 @@ issue or pull request.
 Some stops only a person can settle: a question an agent asks, a result that
 needs approval, a round limit that is reached. Each waits in the dashboard's
 Inbox, with what it holds up. A person answers there, on a phone or a computer,
-and the work goes on from the answer. Notifications on a phone are optional.
+and the work goes on from the answer. Agents may ask only after the team turns
+questions on. Notifications on a phone are optional.
 
 After five rounds for comments and checks, or two in a row that change nothing,
 the hub offers no more of them. The work then says that a person takes over. A
@@ -170,8 +171,7 @@ the publisher sends it only if the hub still accepts it.
 ### What it never does
 
 - **Merge uninvited.** A person merges by default, here as at station 6. Jig
-  merges only what a person asked for in the dashboard, or what an approved
-  policy of the repository allows.
+  merges only what a person asked for in the dashboard.
 - **Answer a question for a person.** The question is a person's, and so is the
   answer.
 - **Start a second agent on claimed work.** One issue or pull request has one
@@ -335,9 +335,9 @@ Jig automates the stations and keeps these decisions with people:
 - The dilemmas `decide` escalates, and the review findings a drive marks for
   a person.
 - The answer to a parked question, and what to do about a stage that drifts.
-- The merge by default. A repository may opt in to
-  [delegated merge](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md) of
-  the exact commit Jig checked;
+- The merge by default. In release v0.442.6, a repository may opt in to
+  [delegated merge](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/CONFIGURATION.md#delegated-merge)
+  of the exact commit Jig checked;
   [hardening that opt-in](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged)
   is on the roadmap.
 - Promotion to production ([M10](modules/M10-environments-deploy/)).

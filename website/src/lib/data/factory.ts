@@ -28,7 +28,7 @@ export type Actor =
       name: string;
       note: string;
       href?: string;
-      /** Whether the tool runs by default or only under an approved opt-in policy. */
+      /** Whether the tool runs by default or only once a team opts in. */
       mode?: "default" | "opt-in";
     }
   | { kind: "person"; note?: string; mode?: "default" | "opt-in" }
@@ -176,7 +176,7 @@ export const NOT_BUILT: Record<string, Actor[]> = {
       kind: "todo",
       item: "9",
       text: "hardening delegated merge against branch edits and settling merge labels",
-      note: "the hub supports certified-head opt-in; item 9 binds policy and labels at the forge",
+      note: "an opt-in of release v0.442.6; item 9 binds policy and labels at the forge",
     },
   ],
 };
@@ -302,7 +302,7 @@ export const VERIFY_WHEN: Record<string, { at: number[]; what: string }> = {
   M10: { at: [3], what: "verification before deployment" },
 };
 
-/** Whether `m`'s semicolon-delimited clause before the match marks an opt-in policy. */
+/** Whether `m`'s semicolon-delimited clause before the match marks an opt-in. */
 function isOptInClause(cell: string, index = 0): boolean {
   const before = cell.slice(0, index);
   const clause = before.slice(before.lastIndexOf(";") + 1);
@@ -316,8 +316,8 @@ function hubActor(optIn: boolean, isMerge: boolean): Actor {
     kind: "tool",
     name: "hub",
     note: isMerge
-      ? "merges an eligible certified head under an approved opt-in policy"
-      : "runs under an approved opt-in policy",
+      ? "merges what a person asked for in the dashboard, once a team turns that on"
+      : "runs once a team turns it on",
     mode: "opt-in",
   };
 }

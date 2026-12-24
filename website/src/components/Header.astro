@@ -434,7 +434,8 @@ const section = place?.entry.pages ? place.entry : undefined;
     }
   }
 
-  @media (min-width: 1000px) {
+  /* Range queries: at a zoomed 999.5px, one menu shows and never both. */
+  @media (width >= 1000px) {
     .narrow-only {
       display: none;
     }
@@ -444,7 +445,7 @@ const section = place?.entry.pages ? place.entry : undefined;
       border-color: var(--line-strong);
     }
   }
-  @media (max-width: 999px) {
+  @media (width < 1000px) {
     .wide-only {
       display: none;
     }

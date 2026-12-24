@@ -458,7 +458,7 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
       {
         kind: "tool",
         name: "hub",
-        note: "merges an eligible certified head under an approved opt-in policy",
+        note: "merges what a person asked for in the dashboard, once a team turns that on",
         mode: "opt-in",
       },
       ...(NOT_BUILT.b6 ?? []),

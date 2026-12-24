@@ -31,7 +31,7 @@ const steps = await Promise.all(
 );
 /** What stays with a person, each with the page that says it in full. */
 const LIMITS = [
-  { lead: "The merge", text: "A person merges by default. A team may let Jig merge under a policy it approves.", href: "/factory/#person" },
+  { lead: "The merge", text: "A person merges by default. With a hub, you can ask for the merge in the dashboard once your team turns that on.", href: "/factory/#person" },
   { lead: "The hard questions", text: "An agent that cannot settle a question stops and asks, with its options and what it recommends.", href: "/skills/decide/" },
   { lead: "Your rules", text: "A lesson from a session becomes a proposed change. A person approves it before any agent follows it.", href: "/factory/learning-loop/" },
 ];
@@ -135,8 +135,9 @@ const LIMITS = [
     gap: clamp(16px, 3vw, 48px);
     padding-block: clamp(32px, 5vw, 72px);
   }
-  h1 {
-    font-size: clamp(52px, 6.4vw, 92px);
+  /* Larger than the site's other headings, whose size .display sets. */
+  .hero h1.display {
+    font-size: clamp(46px, 6.4vw, 92px);
     line-height: 1.03;
     margin: 0 0 24px;
     text-wrap: balance;
@@ -383,6 +384,14 @@ const LIMITS = [
   }
   .what .more {
     margin-top: 10px;
+  }
+  /* Paper drops the button's fill, and its light text with it. */
+  @media print {
+    .btn {
+      border: 1px solid var(--accent);
+      background: none;
+      color: var(--accent);
+    }
   }
   @media (max-width: 1000px) {
     .change,

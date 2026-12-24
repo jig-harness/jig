@@ -85,6 +85,13 @@
   color-scheme: dark;
 }
 
+/* Paper is white, whichever theme the reader picked. */
+@media print {
+  [data-theme="dark"] {
+    color-scheme: light;
+  }
+}
+
 *,
 *::before,
 *::after {
