@@ -30,7 +30,7 @@ import {
   type InstallationRecord,
   recordPath,
 } from "../../../packages/harness/src/record.ts";
-import { type DrivenUpdate, STEP } from "./interrupted-upgrade-driver.ts";
+import { type DrivenUpdate, STEP, TORN } from "./interrupted-upgrade-driver.ts";
 import { signedManifest } from "./release.ts";
 
 const PLATFORM = "test-x64";
@@ -156,7 +156,9 @@ describe.skipIf(
   const cuts = (steps: readonly string[]) =>
     steps.flatMap((step, killAt) => [
       { step, killAt, torn: false },
-      ...(step.startsWith("write") ? [{ step, killAt, torn: true }] : []),
+      ...(TORN.includes(step.split(" ", 1)[0] ?? "")
+        ? [{ step, killAt, torn: true }]
+        : []),
     ]);
 
   /** The next update after a kill: refused by a lock left behind, which says what to do, and complete without it. */

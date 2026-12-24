@@ -332,6 +332,8 @@ describe.skipIf(
     expect(readFileSync(earlier).equals(readFileSync(programOf(m)))).toBe(
       false,
     );
+    // The kept program may not run the set or upgrade it. An install takes any
+    // program, so there the record's sequence is what refuses the way back.
     for (const [args, reason] of [
       [["verify"], "the running harness is not the installed one"],
       [

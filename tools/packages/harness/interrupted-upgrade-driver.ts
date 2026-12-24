@@ -25,6 +25,9 @@ export interface DrivenUpdate {
   readonly torn?: boolean;
 }
 
+/** The calls that can be cut off halfway through their bytes. */
+export const TORN: readonly string[] = ["writeFileSync", "writeSync"];
+
 /** What starts each reported change on standard output. */
 export const STEP = "step ";
 
@@ -36,35 +39,44 @@ function die(): never {
   for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 }
 
-/** The bytes a write call was asked to put down, half of them. */
+/** Puts down half of the bytes a write call was asked to write. */
 function writeHalf(name: string, real: Call, args: unknown[]): void {
-  if (name === "writeSync") {
-    const [fd, bytes, offset, length] = args as [
-      number,
-      Uint8Array,
-      number,
-      number,
-    ];
-    real(fd, bytes, offset, length >> 1);
+  const [target, data, ...rest] = args;
+  const bytes = Buffer.from(data as Uint8Array);
+  if (name !== "writeSync") {
+    real(target, bytes.subarray(0, bytes.length >> 1), ...rest);
     return;
   }
-  const [target, data, ...rest] = args as [unknown, string | Uint8Array];
-  const bytes = Buffer.from(data as Uint8Array);
-  real(target, bytes.subarray(0, bytes.length >> 1), ...rest);
+  const [offset, length] = rest;
+  const from = typeof offset === "number" ? offset : 0;
+  const size = typeof length === "number" ? length : bytes.length - from;
+  real(target, bytes, from, size >> 1);
 }
 
+/** Every synchronous call that changes the disk, whether or not an install makes it today. */
 const CHANGES = [
+  "appendFileSync",
   "chmodSync",
+  "chownSync",
+  "copyFileSync",
+  "cpSync",
+  "fchmodSync",
   "fsyncSync",
+  "ftruncateSync",
   "linkSync",
   "mkdirSync",
   "mkdtempSync",
   "openSync",
   "renameSync",
+  "rmdirSync",
   "rmSync",
+  "symlinkSync",
+  "truncateSync",
   "unlinkSync",
+  "utimesSync",
   "writeFileSync",
   "writeSync",
+  "writevSync",
 ] as const;
 
 /** Whether an `openSync` call can create or empty a file. */
@@ -90,8 +102,7 @@ function countChanges(update: DrivenUpdate): void {
       const onto = name === "renameSync" ? ` -> ${String(args[1])}` : "";
       report(1, `${STEP}${name} ${target}${onto}\n`);
       if (step++ === update.killAt) {
-        if (update.torn && name.startsWith("write"))
-          writeHalf(name, real, args);
+        if (update.torn && TORN.includes(name)) writeHalf(name, real, args);
         die();
       }
       isInside = true;
@@ -146,7 +157,11 @@ const isUpdate = (value: unknown): value is DrivenUpdate =>
   isRecord(value) &&
   ["home", "cwd", "platform", "executable", "release"].every(
     (name) => typeof value[name] === "string",
-  );
+  ) &&
+  (value.killAt === undefined || Number.isSafeInteger(value.killAt)) &&
+  (value.torn === undefined || typeof value.torn === "boolean") &&
+  (value.first === undefined ||
+    (isRecord(value.first) && typeof value.first.key === "string"));
 
 if (import.meta.main)
   process.exitCode = await main(
