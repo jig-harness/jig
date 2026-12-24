@@ -1,7 +1,7 @@
 // Scope: how many statements the Hub sends to its database for one call. On
 // SQLite a statement costs microseconds; on a database server each one is a
 // round trip that the whole Hub waits for (ADR-0016, 2026-12-23). The limits
-// leave a little room above the 63, 30,757 and 7 that were counted that day.
+// leave a little room above the 63, 607 and 7 that were counted last.
 import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import {
@@ -13,7 +13,20 @@ import {
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
 import { openWork, SECRETS, WIDGETS } from "./hub-work-fixture.ts";
-import { seedWorkList } from "./hub-work-list-scale-fixture.ts";
+import {
+  manageListedPulls,
+  seedWorkList,
+} from "./hub-work-list-scale-fixture.ts";
+
+/** What a signed-in dashboard sends with its reads. */
+const DASHBOARD = {
+  ...asAlice,
+  "x-jig-active-work": "1",
+  "x-jig-work-rounds": "1",
+  "x-jig-work-identity": "1",
+  "x-jig-work-outside": "1",
+  "x-jig-inbox-replaced": "1",
+};
 
 /** Counts every statement that runs from here on, also one prepared later. */
 function countStatements() {
@@ -81,6 +94,7 @@ test("a list of 1,000 open pull requests stays near the statements counted for A
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   seedWorkList(hub, true);
+  manageListedPulls(hub, scratch.clock.now());
   await hub.admin.allowViewer({
     ...terms,
     repositories: [WIDGETS.repoId, SECRETS.repoId],
@@ -93,7 +107,7 @@ test("a list of 1,000 open pull requests stays near the statements counted for A
         hub,
         "feed",
         "/feed/snapshot",
-        { ...asAlice, "x-jig-active-work": "1" },
+        DASHBOARD,
         frame("viewer.snapshot", {
           views: ["work", "merge", "inbox", "health"],
           limit: 200,
@@ -107,9 +121,9 @@ test("a list of 1,000 open pull requests stays near the statements counted for A
       expect(rows).toHaveLength(200);
       pageCursor = page.nextCursor;
     });
-  // About 31 for each pull request: this one is to stop growing with the list.
+  // Read a hundred items at a time, not one by one.
   const first = await page();
   expect(first).toBeGreaterThan(0);
-  expect(first).toBeLessThan(32_000);
+  expect(first).toBeLessThan(700);
   expect(await page()).toBeLessThan(10);
 }, 60_000);
