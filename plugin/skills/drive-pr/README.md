@@ -598,9 +598,7 @@ stops the drive with
 [`REVIEWER_FAILED`](../../protocol/drive-exits.md) on its first read if the
 reviewer has no review of that head; when the check says it will not retry,
 the stop records the
-[reviewer-gave-up mark](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#reviewer-gave-up-mark),
-and the dispatcher raises the need at that first stop instead of re-arming the
-head.
+[reviewer-gave-up mark](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#reviewer-gave-up-mark).
 
 ### The background time limit
 

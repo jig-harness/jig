@@ -2456,19 +2456,27 @@ make, use the entry's term instead.
   ([ADR-0027](docs/adr/ADR-0027-jig-ships-a-reference-reviewer.md),
   [drive-pr](plugin/skills/drive-pr/README.md)).
 - <a id="failure-title"></a>**Failure title** — a check-run title that says
-  the check run ended without its review, excluding a title that names no
-  failure, such as `No error found`. The drive reads a reviewer check run's
-  summary for gave-up words only under a failure title, since a review's own
-  summary may quote them
+  the check run ended without its review: it contains one of the whole words
+  `did not complete`, `incomplete`, `fail`, `failed`, `failure` or `error`,
+  in any case, and does not say that none happened, as `No error found` does.
+  The drive reads a reviewer check run's summary for gave-up words only under
+  a failure title, since a review's own summary may quote them
   ([drive-pr](plugin/skills/drive-pr/README.md),
   [round gate](plugin/skills/drive-pr/references/round-gate.md)).
-- <a id="reviewer-gave-up-mark"></a>**Reviewer-gave-up mark** — what the drive
-  records when the reviewer's check run says it will not retry, in its title
-  or in its summary under a *failure title*: `reviewerGaveUp: true` on the stop
-  event, and `reviewer.gaveUp` in the status JSON. The drive then stops with
-  `REVIEWER_FAILED` (exit `7`) on its first read when the reviewer has no
-  review of that head, and the dispatcher raises the need at that first stop
-  instead of re-arming the head
+- <a id="reviewer-gave-up-mark"></a>**Reviewer-gave-up mark** — the drive's
+  record that the reviewer's check run on the head has completed and says it
+  will not retry, in its title or in its summary under a *failure title*. A
+  run that has not completed never carries it. Its two fields are recorded
+  under different conditions. `reviewer.gaveUp` in the status JSON is `true`
+  for such a run whatever its conclusion. `reviewerGaveUp: true` on the stop
+  event, beside `reviewerHead`, is recorded only on a `REVIEWER_FAILED` (exit
+  `7`) stop whose status read reports a `neutral` conclusion and a full
+  40-character head commit: a neutral run that says it will not retry stops
+  the drive on its first read when the reviewer has no review of that head. A
+  stop on any other conclusion, such as `failure`, records no reviewer
+  evidence, even when `reviewer.gaveUp` is `true`. No code in this repository
+  reads the stop-event field; it stays in the drive's state and ledger as a
+  record
   ([drive-pr](plugin/skills/drive-pr/README.md),
   [round gate](plugin/skills/drive-pr/references/round-gate.md)).
 - <a id="managed-review"></a>**Managed review** — a proposed mode in which
