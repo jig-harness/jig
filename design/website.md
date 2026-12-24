@@ -587,7 +587,10 @@ The [epic](https://github.com/jig-harness/jig/issues/1019) holds the work.
    once every code-scanning alert has a verdict and no confirmed serious one
    is open.
 
-Items 1 to 3 go live together.
+Every merge to `main` publishes the site, so items 2 and 3 reach `main` in one
+merge. Their branches are joined on one branch first, and the pull request of
+that branch is the one a maintainer merges. This contract changes no page and
+can merge before it.
 
 The site does not wait for a public release of the hub.
 
