@@ -137,13 +137,13 @@ The maintainers decided both on 2026-12-24.
 | The administrator's commands: `allow`, `revoke viewer`, `viewers`, `token` | `packages/hub/src/program/administration-cli.ts` | Live. Revoking ends a person's sessions and tokens at once. |
 | The front: names the person from the private network, passes only listed headers, and speaks for that person to the Hub | `packages/front/src/front.ts` | Live. It passes no cookie to the Hub today. |
 | Sign-in to GitHub from the page (device flow), for merging as the person | `packages/front/src/github-sign-in.ts` | Live. It gives the browser a GitHub token; it does not tell the Hub who the person is. |
-| Checks of an outside address: HTTPS only, public addresses only, address pinned after lookup | `packages/hub/src/push/egress.ts` | Live, for Web Push endpoints. |
+| Checks of an outside address: HTTPS only, public addresses only, address pinned after lookup | `packages/hub/src/push/egress.ts` | Live, for Web Push endpoints; the OIDC core uses them too. |
 | Governed outbound calls: budget, circuit breaker, closed failure classes | `packages/hub/src/core/governed-call.ts` | Live. |
+| [OIDC](../GLOSSARY.md#oidc) core: discovery, key-set cache, code exchange, ID token check | `packages/hub/src/oidc/` | Built, no caller. O3's routes use it. |
 | A `team-scoped` host scope in the protocol | `packages/protocol/src/contract/definitions/viewer-1.ts` | In the contract; the Hub shows such a viewer no hosts. |
 
-Not built: any OpenID Connect ([OIDC](../GLOSSARY.md#oidc)) code, the
-`/auth/login` and `/auth/callback` routes, group-to-grant mapping, teams, host
-self-enrollment and contributor mode.
+Not built: the `/auth/login` and `/auth/callback` routes, group-to-grant
+mapping, teams, host self-enrollment and contributor mode.
 
 ### The first delivery: one company, one OIDC provider, Okta first
 
