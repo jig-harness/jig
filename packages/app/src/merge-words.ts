@@ -22,6 +22,43 @@ export const waits = {
   "changes-requested": "requested changes",
 } satisfies Record<MergeControl["waitsFor"][number], string>;
 
+/** What the Hub's last read could not see, as the object of "could not read". */
+const unreadWords = {
+  comparison: "the full comparison",
+  pull: "the pull request’s state",
+  checks: "the checks",
+  policy: "the merge settings on the base branch",
+  threads: "the review threads",
+  reviews: "the reviews of this commit",
+  mergeability: "whether GitHub can merge it",
+  "branch-rules": "which branch rule on GitHub holds it back",
+} satisfies Record<NonNullable<MergeControl["unread"]>[number], string>;
+
+function list(parts: readonly string[]): string {
+  return parts.length > 1
+    ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`
+    : (parts[0] ?? "");
+}
+
+/** The sentences that name what a wait is about, where the Hub says. */
+export function waitDetails({
+  waitsFor,
+  failedChecks,
+  unread,
+}: Pick<MergeControl, "waitsFor" | "failedChecks" | "unread">): string[] {
+  const known = (unread ?? []).filter((fact) =>
+    Object.hasOwn(unreadWords, fact),
+  );
+  return [
+    ...(waitsFor.includes("check-failed") && failedChecks?.length
+      ? [`Failed checks: ${failedChecks.join(", ")}.`]
+      : []),
+    ...(waitsFor.includes("evidence") && known.length
+      ? [`Jig could not read ${list(known.map((fact) => unreadWords[fact]))}.`]
+      : []),
+  ];
+}
+
 export const unavailable = {
   "not-permitted": "Merging needs permission. Ask the owner for access.",
   "no-merge-identity": "Jig is not set up to merge here. Merge on GitHub.",

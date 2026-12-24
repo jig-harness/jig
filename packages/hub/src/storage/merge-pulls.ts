@@ -319,8 +319,16 @@ function fullMergeDetails(
         ).values(),
       ].slice(0, 20)
     : [];
+  const failedChecks = judgment?.reasons.includes("check-failed")
+    ? judgment.failedChecks
+    : undefined;
+  const unread = judgment?.reasons.includes("evidence")
+    ? judgment.unread
+    : undefined;
   return {
     ...(releases.length ? { releases } : {}),
+    ...(failedChecks?.length ? { failedChecks: [...failedChecks] } : {}),
+    ...(unread?.length ? { unread: [...unread] } : {}),
     ...(changed &&
     inventory &&
     inventory.length <= 299 &&

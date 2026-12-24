@@ -37,9 +37,9 @@ Its message starts with "Switched on by Kit until 27 Dec." for the switch or
 | `merged` | Merged | GitHub confirmed 9f8e7d6. | None |
 | `ended` | Switch ended, Changed or Not merged | The end reason below | What is on offer now |
 | **Waiting for** (heading Waiting or Auto-merge on) | | | |
-| `evidence` | Checking again | The main branch changed. Waiting for fresh checks. · Otherwise: "Waiting for fresh facts from GitHub." | The switch |
+| `evidence` | Checking again | The main branch changed. Waiting for fresh checks. · Otherwise: "Waiting for fresh facts from GitHub." Then what the Hub's last read could not see, where it says: "Jig could not read the checks and which branch rule on GitHub holds it back." | The switch |
 | `checks` | | checks to finish; after a push, checks on the new commit | The switch |
-| `check-failed` | | a failed check to be fixed | The switch |
+| `check-failed` | | a failed check to be fixed; then the failed checks by name, where the Hub names them: "Failed checks: gates, lint." | The switch |
 | `conflict` | | a conflict to be fixed | The switch |
 | `threads` | | review | The switch |
 | `approval` | | approval | The switch |
