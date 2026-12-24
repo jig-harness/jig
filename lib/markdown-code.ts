@@ -3,18 +3,19 @@
 //
 // `Bun.markdown.render` reports no source offsets, so after an unmarked render,
 // unique Private Use Area markers (from code points absent from the document)
-// are placed at candidate code-span openers, fenced-block info strings, and code-block line ends. For reference links whose label holds a
-// marker and matches a real CommonMark link reference definition (using Bun's
-// parser for Unicode case folding), a synthetic top-level definition is
-// prepended to the marked render so reference resolution stays intact; labels
-// near CommonMark's 999-byte limit are trimmed identically in the probe and
-// its baseline so source offsets still map to the original text. Each marked
-// render is accepted only when its marker-stripped document outline matches
-// the baseline render; any marker that alters the parse (such as a closing
-// fence or an intraword emphasis boundary) is dropped by binary halving. Code
-// spans inside verified link reference definition labels and full reference
-// link labels are also blanked when Bun consumes their probe markers without
-// leaking them into rendered output.
+// are placed at candidate code-span openers, fenced-block info strings, and
+// code-block line ends. For reference links whose label holds a marker and
+// matches a real CommonMark link reference definition (using Bun's parser for
+// Unicode case folding), a synthetic top-level definition is prepended to the
+// marked render so reference resolution stays intact; a label with no room
+// for its markers under the 999-byte limit stays unmarked. Each marked render
+// is accepted only when its marker-stripped document outline matches the
+// baseline render; any marker that alters the parse (such as a closing fence
+// or an intraword emphasis boundary) is dropped by binary halving. A code span
+// the accepted render holds without a marker is matched by its text to a
+// backtick pair in the source. Code spans inside verified link reference
+// definition labels and full reference link labels are also blanked when Bun
+// consumes their probe markers without leaking them into rendered output.
 
 import {
   keepOutline,
@@ -47,6 +48,7 @@ import {
 // no LF follows it, so backtracking can never split one CRLF into two endings.
 export const EOL = String.raw`(?:\r\n|\r(?!\n)|\n)`;
 const LINE_SPLIT = new RegExp(`(${EOL})`);
+const EOL_ALL = new RegExp(EOL, "g");
 
 export { MARKDOWN_OPTIONS };
 
@@ -414,54 +416,136 @@ function addDefinition(
   out.push(`[${flat}]: ${tail}`);
 }
 
+/**
+ * The document with the markers of `ids`, and a definition for every
+ * reference label a marker changed so the reference still resolves. A label
+ * whose markers would pass `MAX_LABEL_LEN` keeps its source text, so it still
+ * resolves, and `unmarkedSpanRanges` finds its code spans.
+ */
 function applyMarksWithRefs(
   content: string,
   sites: MarkSite[],
   ids: number[],
   write: (id: number) => string,
   refs: LinkRefs,
-): MarkedDoc | undefined {
+): MarkedDoc {
   const ordered = orderSites(sites, ids);
-  const allInsertions: LabelInsertion[] = ordered.map(({ id, site }) => ({
-    at: site.at,
-    text: write(id),
-  }));
-  if (refs.labels.length === 0 || ordered.length === 0)
-    return { marked: applyInsertionsAndTrims(content, allInsertions, []) };
-
-  const syntheticMarked: string[] = [];
-  const syntheticPlain: string[] = [];
-  const seenMarked = new Set<string>();
-  const seenPlain = new Set<string>();
-  const allTrims: TrimRange[] = [];
+  if (refs.labels.length === 0 || ordered.length === 0) {
+    const insertions = ordered.map(({ id, site }) => ({
+      at: site.at,
+      text: write(id),
+    }));
+    return { marked: applyInsertionsAndTrims(content, insertions, []) };
+  }
+  const synthetic: string[] = [];
+  const seen = new Set<string>();
+  const dropped = new Set<number>();
   let cursor = 0;
   for (const label of refs.labels) {
     cursor = advanceCursor(ordered, cursor, label.labelStart);
     const insertions = sliceLabelInsertions(ordered, write, label, cursor);
     if (insertions.length === 0) continue;
-    const fitted = fitLabel(
+    const marked = applyInsertionsAndTrims(
       content,
+      insertions,
+      [],
       label.labelStart,
       label.labelEnd,
-      insertions,
     );
-    if (fitted === undefined) return undefined;
-    const tail = label.def.rawTail;
-    addDefinition(seenMarked, syntheticMarked, fitted.markedFlat, tail);
-    if (fitted.trims.length === 0) continue;
-    allTrims.push(...fitted.trims);
-    addDefinition(seenPlain, syntheticPlain, fitted.plainFlat, tail);
+    const flat = flattenLabel(marked);
+    if (
+      utf8Bytes(marked) <= MAX_LABEL_LEN &&
+      utf8Bytes(flat) <= MAX_LABEL_LEN
+    ) {
+      addDefinition(seen, synthetic, flat, label.def.rawTail);
+      continue;
+    }
+    for (const ins of insertions) dropped.add(ins.at);
   }
+  const insertions = ordered
+    .filter(({ site }) => !dropped.has(site.at))
+    .map(({ id, site }) => ({ at: site.at, text: write(id) }));
   const marked = prependDefinitions(
-    applyInsertionsAndTrims(content, allInsertions, allTrims),
-    syntheticMarked,
+    applyInsertionsAndTrims(content, insertions, []),
+    synthetic,
   );
-  if (allTrims.length === 0) return { marked };
-  const plainTrimmed = prependDefinitions(
-    applyInsertionsAndTrims(content, [], allTrims),
-    syntheticPlain,
-  );
-  return { marked, plainTrimmed };
+  return { marked };
+}
+
+/**
+ * The text of the code span at `range`, opened by `opener`, as a render shows
+ * it trimmed: line endings read as spaces.
+ */
+function spanContent(
+  content: string,
+  range: [number, number],
+  opener: BacktickRun,
+): string {
+  const openLen = opener.end - range[0];
+  return content
+    .slice(range[0] + openLen, range[1] - openLen)
+    .replace(EOL_ALL, " ")
+    .trim();
+}
+
+/**
+ * The code spans the marked render holds without a marker (in a label too
+ * long for markers, or past the bounded number of renders), each matched by
+ * its text to a backtick pair no other range covers, so a pair Bun did not
+ * read as code stays in the scanned text.
+ */
+function unmarkedSpanRanges(
+  content: string,
+  runs: BacktickRun[],
+  rendered: CodeRender,
+  codec: MarkerCodec,
+  taken: [number, number][],
+): [number, number][] {
+  const left = unmarkedSpanTexts(rendered, codec);
+  const ranges: [number, number][] = [];
+  for (let i = 0; i < runs.length && left.size > 0; i++) {
+    const range = freeSpanRange(content, runs, i, [...taken, ...ranges]);
+    if (range === undefined) continue;
+    const text = spanContent(content, range, runs[i] as BacktickRun);
+    if (takeOne(left, text)) ranges.push(range);
+  }
+  return ranges;
+}
+
+/** How often each text stands in a code span the render holds without a marker. */
+function unmarkedSpanTexts(
+  rendered: CodeRender,
+  codec: MarkerCodec,
+): Map<string, number> {
+  const texts = new Map<string, number>();
+  for (const span of rendered.spans) {
+    if (codec.readStart(span) !== undefined) continue;
+    const text = codec.strip(span).trim();
+    texts.set(text, (texts.get(text) ?? 0) + 1);
+  }
+  return texts;
+}
+
+/** Take one `key` from the counts, if one is left. */
+function takeOne(counts: Map<string, number>, key: string): boolean {
+  const count = counts.get(key);
+  if (count === undefined) return false;
+  if (count > 1) counts.set(key, count - 1);
+  else counts.delete(key);
+  return true;
+}
+
+/** The span the run at `index` opens, unless it overlaps a range in `taken`. */
+function freeSpanRange(
+  content: string,
+  runs: BacktickRun[],
+  index: number,
+  taken: [number, number][],
+): [number, number] | undefined {
+  const range = spanRange(content, runs, index);
+  if (range === undefined) return undefined;
+  const [a, b] = range;
+  return taken.some(([start, end]) => a < end && b > start) ? undefined : range;
 }
 
 function collectDefSpanRanges(
@@ -580,6 +664,18 @@ function hasUnmarkedSpan(
   });
 }
 
+function insideAny(at: number, ranges: [number, number][]): boolean {
+  return ranges.some(([start, end]) => at > start && at <= end);
+}
+
+/**
+ * The marked render that keeps the most sites. A marker in a definition's
+ * label, or in the label of a full reference, stops the two matching, and
+ * neither label renders, so those sites and fence-shaped span candidates are
+ * tried only when a span is still unmarked,
+ * beside the sites already kept: tried first they would spend the bounded
+ * number of renders on markers that cannot stay.
+ */
 function renderWithMarks(
   content: string,
   plain: CodeRender,
@@ -592,24 +688,36 @@ function renderWithMarks(
     baseStructure ??= renderStructure(content);
     return baseStructure;
   };
+  let best: CodeRender | undefined;
+  let kept: number[] = [];
   const tryIds = (ids: number[]): CodeRender | undefined => {
     const doc = applyMarksWithRefs(content, sites, ids, codec.write, refs);
-    return renderProbe(doc, plain, structure, codec);
+    const rendered = renderProbe(doc, plain, structure, codec);
+    if (rendered === undefined) return undefined;
+    best = rendered;
+    kept = ids;
+    return rendered;
   };
+  const unrendered: [number, number][] = [
+    ...refs.defLabels,
+    ...refs.fullRefLabels.map((l): [number, number] => [
+      l.labelStart,
+      l.labelEnd,
+    ]),
+  ];
   const primaryIds: number[] = [];
-  const fallbackIds: number[] = [];
-  for (let id = 0; id < sites.length; id++)
-    (sites[id]?.fallback ? fallbackIds : primaryIds).push(id);
-
-  let rendered = keepOutline(primaryIds, tryIds);
-  if (
-    hasUnmarkedSpan(plain, rendered, sites, codec) &&
-    fallbackIds.length > 0
-  ) {
-    const combined = keepOutline([...primaryIds, ...fallbackIds], tryIds);
-    if (combined !== undefined) rendered = combined;
+  const laterIds: number[] = [];
+  for (let id = 0; id < sites.length; id++) {
+    const site = sites[id] as MarkSite;
+    const later = site.fallback || insideAny(site.at, unrendered);
+    (later ? laterIds : primaryIds).push(id);
   }
-  return rendered;
+  keepOutline(primaryIds, tryIds);
+  if (laterIds.length > 0 && hasUnmarkedSpan(plain, best, sites, codec)) {
+    const base = kept;
+    keepOutline(laterIds, (ids) => tryIds([...base, ...ids]));
+  }
+  return best;
 }
 
 function spanRange(
@@ -904,6 +1012,9 @@ export function blankCode(content: string): string {
         ranges.push(
           ...collectSpanRanges(content, runs, sites, codec, rendered.spans),
           ...collectBlockRanges(lines, sites, codec, rendered.codes),
+        );
+        ranges.push(
+          ...unmarkedSpanRanges(content, runs, rendered, codec, ranges),
         );
       }
     }

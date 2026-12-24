@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { blankCode } from "./files.ts";
+import { MARKDOWN_OPTIONS, RENDER_KINDS } from "./markdown-code.ts";
 
 // Each case asserts the whole masked output, so a mask that removes prose or
 // Markdown beyond the code range fails as surely as one that leaves code.
@@ -273,3 +274,141 @@ test("blankCode preserves source mapping through Unicode case folding, full refe
     ],
   ]);
 });
+
+test("blankCode masks every code span of a 999-byte label that has no room for markers", () => {
+  const head = "`a` `a` `a` `a` `7 guides total`";
+  const label = `${head}${".".repeat(999 - head.length)}`;
+  const blank = `${" ".repeat(head.length)}${".".repeat(999 - head.length)}`;
+  expectBlanked([
+    [`[${label}]\n\n[${label}]: /test\n`, `[${blank}]\n\n[${blank}]: /test\n`],
+    [
+      `[${label}][]\n\n[${label}]: /test\n`,
+      `[${blank}][]\n\n[${blank}]: /test\n`,
+    ],
+  ]);
+});
+
+// Random documents compared with Bun's own parse: every token Bun renders
+// inside code must be blanked, every token it renders as prose must stay, and
+// the code spans of a definition's label must be blanked once Bun consumed it.
+const TOKEN = /\b[kK][a-zA-Z0-9]*[xX]\d+[zZ]\b/g;
+
+function parsedTokens(markdown: string): {
+  code: Set<string>;
+  prose: Set<string>;
+} {
+  const code = new Set<string>();
+  const prose = new Set<string>();
+  const note = (into: Set<string>, text: string | undefined): string => {
+    for (const token of text?.match(TOKEN) ?? []) into.add(token);
+    return "";
+  };
+  const callbacks: Record<string, (children: string | undefined) => string> = {
+    text: (children) => `${note(prose, children)}${children ?? ""}`,
+    codespan: (children) => note(code, children),
+    code: (children) => note(code, children),
+  };
+  for (const kind of RENDER_KINDS)
+    if (kind !== "codespan" && kind !== "code")
+      callbacks[kind] = (children) => children ?? "";
+  Bun.markdown.render(
+    markdown,
+    callbacks as Parameters<typeof Bun.markdown.render>[1],
+    MARKDOWN_OPTIONS,
+  );
+  return { code, prose };
+}
+
+function seeded(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), state | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** A document of code spans, reference links (some near 999 bytes), definitions and fences. */
+function randomDocument(random: () => number): string {
+  let count = 0;
+  const token = (): string =>
+    `k${(count++).toString(36)}x${Math.floor(random() * 9)}z`;
+  const pick = <T>(items: T[]): T =>
+    items[Math.floor(random() * items.length)] as T;
+  const span = (): string =>
+    pick([
+      (t: string) => `\`${t}\``,
+      (t: string) => `\`\` ${t} \`\``,
+      (t: string) => `\`${t} total\``,
+      (t: string) => `\`a${t}\``,
+    ])(token());
+  const label = (): string => {
+    const parts = Array.from({ length: 1 + Math.floor(random() * 5) }, () =>
+      random() < 0.7 ? span() : token(),
+    );
+    let text = parts.join(random() < 0.5 ? " " : "");
+    if (random() < 0.4) {
+      const fill = pick([".", "x", "é", "-", " ", "ab"]);
+      const room = 999 - Math.floor(random() * 4);
+      while (new TextEncoder().encode(text + fill).length <= room) text += fill;
+    }
+    return text;
+  };
+  const definitions: string[] = [];
+  const inline = (): string =>
+    Array.from({ length: 1 + Math.floor(random() * 4) }, () => {
+      const choice = Math.floor(random() * 6);
+      if (choice === 0) return token();
+      if (choice === 1) return span();
+      const text = label();
+      // Bun matches labels case-insensitively; the definition's tokens are
+      // upper case so the two copies stay apart in the output.
+      if (random() < 0.85)
+        definitions.push(
+          `[${text.replace(TOKEN, (t) => t.toUpperCase())}]: /u${count}`,
+        );
+      return pick([`[${text}]`, `[${text}][]`, `[${token()}][${text}]`]);
+    }).join(" ");
+  const blocks = Array.from({ length: 1 + Math.floor(random() * 5) }, () =>
+    pick([
+      () => inline(),
+      () => `> ${inline()}`,
+      () => `- ${inline()}\n- ${inline()}`,
+      () => `\`\`\`\n${token()} \`${token()}\`\n\`\`\``,
+      () => `# ${inline()}`,
+    ])(),
+  );
+  for (const definition of definitions)
+    blocks.splice(Math.floor(random() * (blocks.length + 1)), 0, definition);
+  return `${blocks.join("\n\n")}\n`;
+}
+
+function maskFaults(markdown: string): string[] {
+  const { code, prose } = parsedTokens(markdown);
+  const out = blankCode(markdown);
+  const faults: string[] = [];
+  if (out.split("\n").length !== markdown.split("\n").length)
+    faults.push("line count changed");
+  for (const t of code) if (out.includes(t)) faults.push(`code kept: ${t}`);
+  for (const t of prose)
+    if (!code.has(t) && !out.includes(t)) faults.push(`prose lost: ${t}`);
+  for (const match of markdown.matchAll(/^\[(.*)\]: \/u\d+$/gm)) {
+    const label = match[1] ?? "";
+    if ((label.match(TOKEN) ?? []).some((t) => prose.has(t))) continue;
+    for (const t of parsedTokens(label).code)
+      if (out.includes(t)) faults.push(`definition code kept: ${t}`);
+  }
+  return faults;
+}
+
+test("blankCode masks exactly the code Bun parses in random documents", () => {
+  const failures: string[] = [];
+  for (let seed = 1; seed <= 200; seed++) {
+    const markdown = randomDocument(seeded(seed));
+    const faults = maskFaults(markdown);
+    if (faults.length > 0)
+      failures.push(`seed ${seed}: ${faults.slice(0, 3).join(", ")}`);
+  }
+  expect(failures).toEqual([]);
+}, 60_000);

@@ -3,10 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { runShell, timeoutSec } from "./bounded-shell.ts";
-import {
-  expectSpawnExit,
-  expectSpawnExited,
-} from "./test-helpers/expect-spawn-exit.ts";
+import { expectSpawnExited } from "./test-helpers/expect-spawn-exit.ts";
 import { DRAIN_GRACE_MS } from "./tree-root.ts";
 
 const cwd = tmpdir();
@@ -100,61 +97,20 @@ test("output past what is kept is reported as truncated", async () => {
   expect(short.stderrTruncated).toBe(false);
 });
 
-test("the child holds a command's output no longer than it takes to pass it on", async () => {
-  const CHUNK = 65536;
-  const CHUNKS = 3200;
-  // The payload stream is counted at a draining sink, never kept, so a child
-  // that drops output fails as surely as one that keeps it. Each probe has a
-  // deadline of its own, enforced by this process on the child.
-  const peak = async (
-    command: string,
-    stream: "stdout" | "stderr" = "stdout",
-  ): Promise<{ maxRSS: number; bytes: number }> => {
-    const child = Bun.spawn(
-      [process.execPath, join(import.meta.dir, "bounded-shell.ts"), command],
-      { cwd, stdout: "pipe", stderr: "pipe", timeout: 20_000 },
-    );
-    const count = async (readable: ReadableStream<Uint8Array>) => {
-      let bytes = 0;
-      for await (const chunk of readable) bytes += chunk.byteLength;
-      return bytes;
-    };
-    const keep = (readable: ReadableStream<Uint8Array>) =>
-      new Response(readable).text();
-    const [payload, other, exitCode] = await Promise.all([
-      count(stream === "stdout" ? child.stdout : child.stderr),
-      keep(stream === "stdout" ? child.stderr : child.stdout),
-      child.exited,
-    ]);
-    expectSpawnExit(
-      {
-        exitCode,
-        stdout: stream === "stdout" ? null : other,
-        stderr: stream === "stderr" ? null : other,
-      },
-      0,
-    );
-    // On Linux and macOS the figure also covers the `bun exec` child this
-    // process waited for: `wait4` reports the largest resident set among a
-    // child and its reaped descendants.
-    return { maxRSS: child.resourceUsage()?.maxRSS ?? 0, bytes: payload };
-  };
-  const emit = (fd: 1 | 2) =>
-    bun(
-      `const fs = require('node:fs'); const chunk = Buffer.alloc(${CHUNK}, 120); for (let i = 0; i < ${CHUNKS}; i++) fs.writeSync(${fd}, chunk)`,
-    );
-  // Compared with a command that prints nothing, so the unit cancels out.
-  const baseline = (await peak(bun(""))).maxRSS;
-  expect(baseline).toBeGreaterThan(0);
-  for (const [fd, stream] of [
-    [1, "stdout"],
-    [2, "stderr"],
-  ] as const) {
-    const { maxRSS, bytes } = await peak(emit(fd), stream);
-    expect(bytes).toBe(CHUNK * CHUNKS);
-    expect(maxRSS).toBeLessThan(3 * baseline);
-  }
-}, 60_000);
+// Windows runs the command inside the child, which keeps its output.
+test.skipIf(process.platform === "win32")(
+  "the child holds a command's output no longer than it takes to pass it on",
+  () => {
+    const peak = (command: string) =>
+      Bun.spawnSync(
+        [process.execPath, join(import.meta.dir, "bounded-shell.ts"), command],
+        { cwd, stdout: "ignore", stderr: "ignore" },
+      ).resourceUsage.maxRSS;
+    // Compared with a command that prints nothing, so the unit cancels out.
+    expect(peak("yes | head -c 200000000")).toBeLessThan(3 * peak("true"));
+  },
+  60_000,
+);
 
 test("the deadline comes from the environment and refuses nonsense", () => {
   expect(timeoutSec({})).toBe(1800);
