@@ -39,8 +39,25 @@ export interface HttpOptions {
     resource: GithubResource,
     retryAtMs: number,
   ) => void;
-  /** Told what each answer says about the credential that was sent. */
-  readonly onCredential?: (verdict: CredentialVerdict) => void;
+  /** Told what each answer says about the credential, with the
+   * authorization that was sent. */
+  readonly onCredential?: (verdict: CredentialVerdict, sent: string) => void;
+}
+
+/** Keep only the verdicts of requests sent with the credential in use now: a
+ * late answer to a replaced token says nothing about its successor. */
+export function onCurrentCredential<
+  Options extends Pick<HttpOptions, "onCredential">,
+>(options: Options, current: () => string | undefined): Options {
+  const { onCredential } = options;
+  return onCredential === undefined
+    ? options
+    : {
+        ...options,
+        onCredential: (verdict, sent) => {
+          if (sent === current()) onCredential(verdict, sent);
+        },
+      };
 }
 
 export interface HttpRequest {
@@ -340,11 +357,12 @@ function credentialVerdict(
 /** Tell the transport what one answer says about its credential. */
 function toldCredential(
   { onCredential }: SendOptions,
+  sent: string,
   status: number,
   answer: SendResult<HttpAnswer>,
 ): SendResult<HttpAnswer> {
   const verdict = credentialVerdict(status, answer);
-  if (verdict !== undefined) onCredential?.(verdict);
+  if (verdict !== undefined) onCredential?.(verdict, sent);
   return answer;
 }
 
@@ -454,6 +472,7 @@ async function sendAs(
     } as BunFetchRequestInit);
     return toldCredential(
       options,
+      authorization,
       response.status,
       githubBudget
         ? await githubAnswer(options, request, response, resource)

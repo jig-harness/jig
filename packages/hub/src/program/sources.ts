@@ -93,8 +93,8 @@ import { breakerRegistry, KEYS, PROBE_LEASE_MS } from "./source-breakers.ts";
 import { sourceHealth } from "./source-health.ts";
 import {
   type CredentialChange,
-  type CredentialRefusals,
   createCredentialRefusals,
+  type GithubRefusals,
 } from "./credential-refusals.ts";
 import {
   createGithubReadersByOwner,
@@ -162,7 +162,7 @@ export interface SourceIntake {
   /** The held calls and the gaps of the sources of these repositories. */
   readonly sourceHealth: ReturnType<typeof sourceHealth>;
   /** The credentials a source refuses now. */
-  readonly credentialRefusals: Pick<CredentialRefusals, "githubSince">;
+  readonly credentialRefusals: GithubRefusals;
   /** Cached visual icons of configured GitHub repositories, for browser feeds. */
   readonly repoIcons?: RepoIconStore | undefined;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
@@ -529,6 +529,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         governed,
         ...owner,
         priority,
+        // A shared registry token reads every owner's registry.
+        onCredential: refusals.of("registry", ownerId || undefined),
       });
     });
   const registry = registryFor(false);

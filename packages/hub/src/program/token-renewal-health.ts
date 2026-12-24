@@ -182,7 +182,7 @@ function inspectFile(
 
 /** What Health says while GitHub refuses an owner's token. */
 const REFUSED_TOKEN_REASON =
-  "GitHub refuses the token the Hub reads for this owner. Replace or renew the owner's token file; this clears at the next read GitHub answers.";
+  "GitHub refuses a token the Hub reads this owner with. Replace or renew the owner's token file, or the shared registry token file when one is set; this clears at the next read GitHub answers.";
 
 /** GitHub's own refusal outranks every reading but an ended token, which
  * already says why. */
@@ -235,7 +235,7 @@ export function inspectTokenRenewals(
       .filter((entry): entry is FileReading => entry !== undefined);
     const [first, ...rest] = readings;
     const summary = withRefusal(
-      first && rest.reduce(worse, first),
+      first && rest.reduce((kept, next) => worse(kept, next), first),
       refusedSince(ownerId),
     );
     if (!summary) continue;

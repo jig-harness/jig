@@ -6,24 +6,35 @@ import { createHarness, TRACKER } from "../../../core/__tests__/harness.ts";
 import { startDeadline } from "../../../core/clock.ts";
 import { createGraphqlTransport, GRAPHQL_URL } from "../graphql-transport.ts";
 import type { CredentialVerdict, Fetch } from "../http.ts";
+import { createRegistryApi } from "../registry-api.ts";
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
-async function verdicts(source: "github" | "linear", answer: () => Response) {
-  const { clock, budget, store } = createHarness({ capacity: 100 });
+function harness(answer: () => Response, token: () => string | undefined) {
+  const governed = createHarness({ capacity: 100 });
+  const { clock, budget, store } = governed;
   const heard: CredentialVerdict[] = [];
   const fetch: Fetch = async () => answer();
-  const transport = createGraphqlTransport({
+  const http = {
     fetch,
     clock: { ...clock, sleep: async () => "elapsed" as const },
     budget,
     store,
     requestId: () => "request-1",
-    source,
     key: TRACKER,
-    token: () => "example-token",
-    onCredential: (verdict) => heard.push(verdict),
-  });
+    token,
+    onCredential: (verdict: CredentialVerdict) => heard.push(verdict),
+  };
+  return { governed, clock, heard, http };
+}
+
+async function verdicts(
+  source: "github" | "linear",
+  answer: () => Response,
+  token: () => string | undefined = () => "example-token",
+) {
+  const { clock, heard, http } = harness(answer, token);
+  const transport = createGraphqlTransport({ ...http, source });
   await transport.send({
     destination: GRAPHQL_URL[source],
     operation: "Sample",
@@ -76,4 +87,33 @@ test.each([
   ["an unreadable answer", "github", new Response("not json"), []],
 ] as const)("%s", async (_name, source, response, expected) => {
   expect(await verdicts(source, () => response.clone())).toEqual([...expected]);
+});
+
+test("an answer to a token that was replaced meanwhile says nothing", async () => {
+  let token = "old-token";
+  const replaced = () => {
+    token = "new-token";
+    return json({ message: "Bad credentials" }, 401);
+  };
+  expect(await verdicts("github", replaced, () => token)).toEqual([]);
+  token = "old-token";
+  expect(await verdicts("linear", replaced, () => token)).toEqual([]);
+});
+
+test.each([
+  ["a bad token", json({ message: "Bad credentials" }, 401), ["refused"]],
+  ["an answer", json({}), ["accepted"]],
+  ["a missing file", json({}, 404), []],
+] as const)("the registry tells %s too", async (_name, response, expected) => {
+  const { governed, clock, heard, http } = harness(
+    () => response.clone(),
+    () => "registry-token",
+  );
+  const { api } = createRegistryApi({ ...http, governed });
+  await api.rest({
+    path: "repos/example-owner/registry/contents/x.json",
+    signal: new AbortController().signal,
+    deadlineAt: clock.wallMs() + 4_000,
+  });
+  expect(heard).toEqual([...expected]);
 });

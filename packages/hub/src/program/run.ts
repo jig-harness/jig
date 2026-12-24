@@ -578,7 +578,7 @@ async function serve(
       storage: authority,
       repositories: nativeRepositories,
       sources,
-      refusedSince: intake?.credentialRefusals.githubSince,
+      refusals: intake?.credentialRefusals,
       groups: identity.viewers.groups,
       clock,
       config: pushConfig,

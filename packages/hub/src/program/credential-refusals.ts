@@ -1,17 +1,20 @@
 // Scope: which of the Hub's source credentials the source itself refuses now.
 // Each transport tells its credential's verdict; a refusal lasts until the
 // source answers that credential again. Kept in memory: after a restart the
-// next read finds a refusal again. Health and the token alarm read it, so an
-// operator hears of a refused credential through the Hub and Web Push, which
-// need nothing from the source that refused.
+// next answer finds a refusal again, and until then the state is unknown.
+// Health and the token alarm read it, so an operator hears of a refused
+// credential through the Hub and Web Push, which need nothing from the source
+// that refused.
 import type { CredentialVerdict } from "../adapters/sources/http.ts";
 
-export type CredentialSource = "github" | "linear";
+/** GitHub reads, the registry read for one owner or for all of them through a
+ * shared token, or Linear's one key. */
+export type CredentialSource = "github" | "registry" | "linear";
 
 /** A credential's refusal began or ended. It names no token or file. */
 export interface CredentialChange {
   readonly source: CredentialSource;
-  /** The GitHub owner whose credential it is; null for Linear's one key. */
+  /** The GitHub owner whose credential it is; null for a shared credential. */
   readonly ownerId: string | null;
   readonly refused: boolean;
   /** When the refusal began. */
@@ -24,9 +27,18 @@ export interface CredentialRefusals {
     source: CredentialSource,
     ownerId?: string,
   ): (verdict: CredentialVerdict) => void;
-  /** Since when GitHub refuses this owner's credential, if it still does. */
+  /** Since when GitHub refuses a credential this owner is read with, if it
+   * still does. */
   githubSince(ownerId: string): number | undefined;
+  /** Whether GitHub has answered for this owner's credentials since the start. */
+  githubKnown(ownerId: string): boolean;
 }
+
+/** What Health and the token alarm read of GitHub's refusals. */
+export type GithubRefusals = Pick<
+  CredentialRefusals,
+  "githubSince" | "githubKnown"
+>;
 
 export function createCredentialRefusals({
   nowMs,
@@ -36,13 +48,21 @@ export function createCredentialRefusals({
   readonly onChange?: ((change: CredentialChange) => void) | undefined;
 }): CredentialRefusals {
   const since = new Map<string, number>();
+  const heard = new Set<string>();
   const keyOf = (source: CredentialSource, ownerId: string | null) =>
     JSON.stringify([source, ownerId]);
+  /** The credentials one owner is read with: its own, and a shared registry's. */
+  const ownedBy = (ownerId: string) => [
+    keyOf("github", ownerId),
+    keyOf("registry", ownerId),
+    keyOf("registry", null),
+  ];
   return {
     of(source, owner) {
       const ownerId = owner ?? null;
       const key = keyOf(source, ownerId);
       return (verdict) => {
+        heard.add(key);
         const began = since.get(key);
         if (verdict === "refused" && began === undefined) {
           const sinceMs = nowMs();
@@ -54,6 +74,10 @@ export function createCredentialRefusals({
         }
       };
     },
-    githubSince: (ownerId) => since.get(keyOf("github", ownerId)),
+    githubSince(ownerId) {
+      const refused = ownedBy(ownerId).flatMap((key) => since.get(key) ?? []);
+      return refused.length === 0 ? undefined : Math.min(...refused);
+    },
+    githubKnown: (ownerId) => ownedBy(ownerId).some((key) => heard.has(key)),
   };
 }

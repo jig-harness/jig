@@ -25,6 +25,7 @@ import type { HubClock } from "../core/clock.ts";
 import { repositoriesWith } from "../core/viewer/access.ts";
 import type { GroupAccess } from "../core/viewer/group-access.ts";
 import type { LiveViewerGrant } from "../core/viewer/ports.ts";
+import type { GithubRefusals } from "../program/credential-refusals.ts";
 import type { SourcesConfig } from "../program/sources-config.ts";
 import { FEED_DECISIONS } from "../storage/feed-changes.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
@@ -110,8 +111,8 @@ export interface PushDeliveryOptions {
   readonly transport: PushTransport;
   readonly repositories: readonly BoundRepository[];
   readonly sources?: SourcesConfig;
-  /** Since when GitHub refuses an owner's token, if it does now. */
-  readonly refusedSince?: ((ownerId: string) => number | undefined) | undefined;
+  /** The owners' tokens GitHub refuses now. */
+  readonly refusals?: GithubRefusals | undefined;
   /** What the running mapping gives the provider's groups. */
   readonly groups?: GroupAccess | undefined;
   readonly clock: HubClock;
@@ -884,7 +885,7 @@ export function startPushDelivery(
       measureLoopWork(() => {
         ingestTokenAlarms({
           sources: options.sources,
-          refusedSince: options.refusedSince,
+          refusals: options.refusals,
           commit: (...args) => store.commitTokenAlarms(...args),
           subs,
           viewerOf: (sub) => pushViewerOf(grantOf, sub, nowMs),

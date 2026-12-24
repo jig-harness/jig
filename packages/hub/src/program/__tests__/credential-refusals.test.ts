@@ -7,11 +7,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LiveViewerGrant } from "../../core/viewer/ports.ts";
-import type { StoredPushSubscription } from "../../push/store.ts";
+import { PushStore, type StoredPushSubscription } from "../../push/store.ts";
 import { ingestTokenAlarms, ownerReposMap } from "../../push/token-alarms.ts";
 import {
   type CredentialChange,
   createCredentialRefusals,
+  type GithubRefusals,
 } from "../credential-refusals.ts";
 import { projectLogRecord } from "../../core/log-record.ts";
 import { SOURCE_LOG_EVENTS, sourceCredential } from "../source-log.ts";
@@ -131,46 +132,80 @@ describe("a refused GitHub owner through Web Push", () => {
     eventKinds: ["token-renewal"],
   } as unknown as StoredPushSubscription;
 
-  function ingest(config: SourcesConfig, refusedSince?: number) {
-    const committed: { ownerId: string; alarmed: boolean }[][] = [];
-    const rows: unknown[] = [];
-    ingestTokenAlarms({
-      sources: config,
-      subs: [subscription],
-      viewerOf: () => viewer,
-      ownerRepos: ownerReposMap(config),
-      nowMs: 5_000,
-      refusedSince: () => refusedSince,
-      commit: (states, buildRows) => {
-        committed.push([...states]);
-        rows.push(
-          ...buildRows(
-            states
-              .filter(({ alarmed }) => alarmed)
-              .map(({ ownerId }) => ({ ownerId, alert: "alarm", incident: 1 })),
-          ),
-        );
+  /** The Hub's own incident table, with the notices each pass would queue. */
+  function alarms(config: SourcesConfig) {
+    const directory = mkdtempSync(join(tmpdir(), "jig-refused-push-"));
+    const store = new PushStore(join(directory, "push.sqlite"), "hub-1");
+    return {
+      /** One delivery pass: the alerts it queues for the device. */
+      pass(refusals: GithubRefusals | undefined) {
+        const alerts: unknown[] = [];
+        ingestTokenAlarms({
+          sources: config,
+          subs: [subscription],
+          viewerOf: () => viewer,
+          ownerRepos: ownerReposMap(config),
+          nowMs: 5_000,
+          refusals,
+          commit: (states, buildRows, nowMs) =>
+            store.commitTokenAlarms(
+              states,
+              (transitions) => {
+                const rows = buildRows(transitions);
+                alerts.push(
+                  ...rows.map(({ alert, path }) => ({ alert, path })),
+                );
+                return rows;
+              },
+              nowMs,
+            ),
+        });
+        return alerts;
       },
-    });
-    return { committed, rows };
+      [Symbol.dispose]() {
+        store.close();
+        rmSync(directory, { recursive: true, force: true });
+      },
+    };
   }
 
-  test("alarms the owner of the only repository, and clears once GitHub answers", () => {
+  test("alarms the owner of the only repository once, and clears once GitHub answers", () => {
     using token = staticToken();
-    const config = oneRepository(token.file);
-    const refused = ingest(config, 4_000);
-    expect(refused.committed).toEqual([[{ ownerId: OWNER, alarmed: true }]]);
-    expect(refused.rows).toEqual([
-      expect.objectContaining({
-        subscriptionId: "device-1",
-        kind: "token-renewal",
-        alert: "alarm",
-        path: "/#health",
-      }),
-    ]);
-    expect(ingest(config).committed).toEqual([
-      [{ ownerId: OWNER, alarmed: false }],
-    ]);
+    using push = alarms(oneRepository(token.file));
+    const refusals = createCredentialRefusals({ nowMs: () => 4_000 });
+    const github = refusals.of("github", OWNER);
+    github("accepted");
+    expect(push.pass(refusals)).toEqual([]);
+    github("refused");
+    expect(push.pass(refusals)).toEqual([{ alert: "alarm", path: "/#health" }]);
+    expect(push.pass(refusals)).toEqual([]);
+    github("accepted");
+    expect(push.pass(refusals)).toEqual([{ alert: "clear", path: "/#health" }]);
+    expect(push.pass(refusals)).toEqual([]);
+  });
+
+  test("a refused registry token alarms the owner it reads", () => {
+    using token = staticToken();
+    using push = alarms(oneRepository(token.file));
+    const refusals = createCredentialRefusals({ nowMs: () => 4_000 });
+    refusals.of("registry", OWNER)("refused");
+    expect(push.pass(refusals)).toEqual([{ alert: "alarm", path: "/#health" }]);
+  });
+
+  test("after a restart the alarm neither clears nor repeats until GitHub answers", () => {
+    using token = staticToken();
+    using push = alarms(oneRepository(token.file));
+    const before = createCredentialRefusals({ nowMs: () => 4_000 });
+    before.of("github", OWNER)("refused");
+    expect(push.pass(before)).toEqual([{ alert: "alarm", path: "/#health" }]);
+
+    // The restarted Hub has heard nothing from GitHub yet.
+    const after = createCredentialRefusals({ nowMs: () => 6_000 });
+    expect(push.pass(after)).toEqual([]);
+    after.of("github", OWNER)("refused");
+    expect(push.pass(after)).toEqual([]);
+    after.of("github", OWNER)("accepted");
+    expect(push.pass(after)).toEqual([{ alert: "clear", path: "/#health" }]);
   });
 });
 

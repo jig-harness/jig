@@ -6,6 +6,7 @@ import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { GroupAccess } from "../core/viewer/group-access.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
+import type { GithubRefusals } from "../program/credential-refusals.ts";
 import type { SourcesConfig } from "../program/sources-config.ts";
 import { pushHandlers } from "../viewer/push-handlers.ts";
 import {
@@ -133,8 +134,8 @@ export function startOptionalPushDelivery(input: {
   readonly storage: PushDeliveryStorage;
   readonly repositories: readonly BoundRepository[];
   readonly sources?: SourcesConfig | undefined;
-  /** Since when GitHub refuses an owner's token, if it does now. */
-  readonly refusedSince?: ((ownerId: string) => number | undefined) | undefined;
+  /** The owners' tokens GitHub refuses now. */
+  readonly refusals?: GithubRefusals | undefined;
   readonly groups?: GroupAccess | undefined;
   readonly clock: HubClock;
   readonly config: PushRuntimeConfig | undefined;
@@ -170,7 +171,7 @@ export function startOptionalPushDelivery(input: {
     transport,
     repositories: input.repositories,
     ...(input.sources ? { sources: input.sources } : {}),
-    refusedSince: input.refusedSince,
+    refusals: input.refusals,
     groups: input.groups,
     clock: input.clock,
     frontTermMs: (config.frontTermDays ?? DEFAULT_PUSH_TERM_DAYS) * DAY_MS,

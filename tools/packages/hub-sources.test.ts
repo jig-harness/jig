@@ -787,6 +787,31 @@ test("a token GitHub refuses shows on Health with what to do until GitHub answer
   expect(hub.credentials.map(({ refused }) => refused)).toEqual([true, false]);
 });
 
+test("a registry token GitHub refuses at the start shows on Health though no read runs", async () => {
+  await using hub = await open(
+    (sources) => ({ ...sources, linear: undefined }),
+    { registryToken: "revoked-token\n" },
+  );
+  const renewals = () =>
+    hub.intake.sourceHealth([String(REPO_ID)]).tokenRenewals;
+  await using _running = hub.intake.start();
+  await hub.pass(() => renewals() !== undefined, 60_000);
+  expect(renewals()).toEqual([
+    expect.objectContaining({
+      ownerId: LOCATION.ownerId,
+      state: "failed",
+      reason: expect.stringContaining("shared registry token file"),
+    }),
+  ]);
+  expect(hub.credentials).toEqual([
+    expect.objectContaining({
+      source: "registry",
+      ownerId: null,
+      refused: true,
+    }),
+  ]);
+});
+
 const shortOf = (hub: OpenHub, repositoryId = REPO_ID) =>
   hub.intake.sourceHealth([String(repositoryId)]).degradedSources;
 
