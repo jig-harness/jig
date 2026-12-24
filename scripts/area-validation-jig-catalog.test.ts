@@ -110,8 +110,11 @@ test("on Jig's catalog a change directly under the drive-pr area runs that suite
   const plan = planOf(changed);
   expect(plan.seedAreas).toContain("drive-pr");
   expect(plan.areas).toContain("drive-pr");
-  // No fallback to every shard either: each test leg names its paths.
+  // No fallback to every shard either: each test leg names its paths. The
+  // change also selects areas with test directories of their own, so a plan
+  // with no test leg at all has dropped their tests.
   const legs = testsOf(plan.matrix);
+  expect(legs.length).toBeGreaterThan(0);
   expect(legs.every((leg) => leg.paths !== undefined)).toBe(true);
   expect(
     legs
