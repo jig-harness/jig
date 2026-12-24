@@ -506,7 +506,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   });
   const refusals = createCredentialRefusals({
     nowMs,
-    ...(options.onCredential ? { onChange: options.onCredential } : {}),
+    onChange: options.onCredential,
   });
   // A verification has no signal of its own, so a stop ends every request here.
   const stopping = new AbortController();

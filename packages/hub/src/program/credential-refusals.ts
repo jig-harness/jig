@@ -33,7 +33,7 @@ export function createCredentialRefusals({
   onChange,
 }: {
   readonly nowMs: () => number;
-  readonly onChange?: (change: CredentialChange) => void;
+  readonly onChange?: ((change: CredentialChange) => void) | undefined;
 }): CredentialRefusals {
   const since = new Map<string, number>();
   const keyOf = (source: CredentialSource, ownerId: string | null) =>
