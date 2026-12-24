@@ -331,14 +331,12 @@ async function send(viewer: Viewer, at: Route, payload: object) {
   return {
     status: response.status,
     body,
-    // The length follows the names in the body, which is compared itself. The
-    // position counts every change of this Hub, so it tells that something
-    // happened, and not what or where.
+    // The length follows the names in the body, which is compared itself.
     headers: JSON.stringify(
       [...response.headers].filter(
         ([name]) => name !== "date" && name !== "content-length",
       ),
-    ).replace(/("x-jig-view-position",")\d+:/, "$1-:"),
+    ),
   };
 }
 

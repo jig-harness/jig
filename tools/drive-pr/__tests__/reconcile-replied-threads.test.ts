@@ -17,8 +17,8 @@ import { seedAcceptedLadder } from "./ladder-verdict-fixture.ts";
  * drive-pr.test.ts's own convention (the real script, spawned for real,
  * against fixture files rather than a paraphrase of the GraphQL shape).
  */
-
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { setDefaultTimeout } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -29,7 +29,7 @@ import {
 import { join, delimiter } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
-
+setDefaultTimeout(120_000); // Measured: slowest case ~3 s idle; a starved shared runner passes 30 s; 120 s end-to-end budget.
 const SCRIPTS = join(
   import.meta.dir,
   "../../../packages/harness/src/skills/drive-pr",

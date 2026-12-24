@@ -30,7 +30,7 @@ const workflowOn = (name: string): Record<string, unknown> => {
 };
 
 const RESULTS = `\${{ runner.temp }}/nightly-results`;
-const AUDIT_RESULTS = `\${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}`;
+const AUDIT_RESULTS = `\${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && format('{0}/selection-audit-results', runner.temp) || '' }}`;
 const DRIVE_PR_PRODUCER = `drive-pr suite (linux, \${{ matrix.shard }}/4)`;
 const GATE_SET_PRODUCER = `gates (linux, \${{ matrix.part }}\${{ matrix.shard && format(' {0}', matrix.shard) || '' }})`;
 
@@ -107,7 +107,7 @@ test("the POSIX-only procedures suite must run on Linux per change and on macOS 
   expect(runnerAllowed({ "runs-on": "windows-latest" }, drive)).toBe(true);
 });
 
-test("a non-nightly step may set only the main-push audit results variable, exactly", () => {
+test("a non-nightly step may set only the failure-record results variable, exactly", () => {
   expect(
     nightlyEnvAllowed(
       { JIG_SELECTION_AUDIT_RESULTS: AUDIT_RESULTS },
@@ -122,13 +122,13 @@ test("a non-nightly step may set only the main-push audit results variable, exac
     [
       {
         JIG_SELECTION_AUDIT_RESULTS:
-          "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+          "github.event_name == 'pull_request' || github.ref == 'refs/heads/main'",
       },
       "step",
     ],
     [
       {
-        JIG_SELECTION_AUDIT_RESULTS: `\${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) }}`,
+        JIG_SELECTION_AUDIT_RESULTS: `\${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && format('{0}/selection-audit-results', runner.temp) }}`,
       },
       "step",
     ],
@@ -188,7 +188,7 @@ test("a non-nightly step may attribute audit records only to its own job leg nam
   ).toBe(false);
 });
 
-test("a nightly step does not accept the main-push audit results expression", () => {
+test("a nightly step does not accept the failure-record results expression", () => {
   expect(
     nightlyEnvAllowed(
       { JIG_SELECTION_AUDIT_RESULTS: AUDIT_RESULTS },

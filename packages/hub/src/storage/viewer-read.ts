@@ -51,10 +51,17 @@ export type ReadTurn = ReturnType<typeof readTurn>;
 
 /** Admit one reader at a time, in arrival order. Readers that share the thread
  * would all finish last, and many of them together would all miss their
- * deadline. A caller whose signal ends leaves the queue at once. */
+ * deadline. A caller whose signal ends leaves the queue at once. A reader that
+ * gives way is ended by the next one to arrive, waiting or reading. */
 export function readerQueue() {
   let last = Promise.resolve();
-  return async (signal?: AbortSignal): Promise<() => void> => {
+  let givingWay: AbortController | undefined;
+  return async (
+    signal?: AbortSignal,
+    giveWay?: AbortController,
+  ): Promise<() => void> => {
+    givingWay?.abort();
+    givingWay = giveWay;
     const previous = last;
     const done = Promise.withResolvers<void>();
     last = previous.then(() => done.promise);
@@ -64,8 +71,12 @@ export function readerQueue() {
     try {
       signal?.throwIfAborted();
       await Promise.race([previous, ended.promise]);
-      return done.resolve;
+      return () => {
+        if (givingWay === giveWay) givingWay = undefined;
+        done.resolve();
+      };
     } catch (error) {
+      if (givingWay === giveWay) givingWay = undefined;
       done.resolve();
       throw error;
     } finally {
@@ -93,9 +104,15 @@ export function viewerRead(
      * in the same turn that pins what it reads. */
     at: number | (() => number),
     run: (storage: ReadStorage, turn: ReadTurn) => Promise<T>,
-    signal?: AbortSignal,
+    given?: AbortSignal,
+    /** Read only while nobody else asks: the next reader ends this one. */
+    givesWay = false,
   ): Promise<T> => {
-    const leave = await admitted(signal);
+    const yielding = givesWay ? new AbortController() : undefined;
+    const signal = yielding
+      ? AbortSignal.any([yielding.signal, ...(given ? [given] : [])])
+      : given;
+    const leave = await admitted(signal, yielding);
     let reader: StoreReader | undefined;
     try {
       await foldLog();

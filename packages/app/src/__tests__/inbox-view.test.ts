@@ -750,3 +750,38 @@ test("Inbox and Work show a decline as literal text", async () => {
     detail.dispose();
   }
 });
+
+test("Work links what a failed follow-up already wrote, and only web addresses", async () => {
+  const fixture = await writesFixture();
+  const url = "https://github.com/example/app/issues/31";
+  const row = {
+    workId: "pull:github.com:1:7",
+    repoId: REPO,
+    state: "waiting" as const,
+    evidenceRevision: 1,
+    updatedAtMs: NOW,
+    reason: "Follow-up attempt 1 failed.",
+    followupWrites: [
+      { what: "Filed", url },
+      { what: "Commented", url: "javascript:alert(1)" },
+    ],
+  };
+  fixture.rows(row);
+  const detail = new WorkDetail(
+    fixture.viewer,
+    new WorkActions(fixture.viewer, fixture.writes),
+  );
+  detail.update(fixture.state, { section: "work", workId: row.workId });
+  try {
+    const written = detail.root.querySelector(".followup-writes");
+    const lines = [...(written?.querySelectorAll("li") ?? [])];
+    expect(lines.map((line) => line.textContent)).toEqual([
+      `Filed ${url}`,
+      "Commented javascript:alert(1)",
+    ]);
+    const links = [...(written?.querySelectorAll("a") ?? [])];
+    expect(links.map((link) => link.href)).toEqual([url]);
+  } finally {
+    detail.dispose();
+  }
+});
