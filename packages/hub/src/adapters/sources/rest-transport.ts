@@ -3,7 +3,7 @@
 // credential and how it names the end of a spent quota. The budget, the
 // circuit breaker, the one repeat and the quota wait are those of every source.
 import type { Deadline } from "../../core/clock.ts";
-import type { ProbeSend } from "../../core/governed-call.ts";
+import type { ProbeRequest } from "../../core/governed-call.ts";
 import type { RestPage, SourceTransport } from "../../intake/read.ts";
 import { probeResult } from "./graphql-transport.ts";
 import {
@@ -18,7 +18,8 @@ import { createQuotaWindow } from "./quota-window.ts";
 
 export interface RestTransportOptions extends HttpOptions {
   readonly key: string;
-  /** The address every path is under, without a slash at its end. */
+  /** The address every path is under, without a slash at its end. It is the
+   * one registered for `key`; a call for another one is refused. */
   readonly base: string;
   /** The path of the cheapest read that shows the source answers. */
   readonly probePath: string;
@@ -27,6 +28,8 @@ export interface RestTransportOptions extends HttpOptions {
   readonly authorization: () => string | undefined;
   /** When a spent quota returns, as this kind of source says it. */
   readonly quotaReset: QuotaReset;
+  /** The longest wait to believe: the quota window of this kind of source. */
+  readonly longestWaitMs: number;
 }
 
 /** The address of a path, or undefined when it would leave `base`: the
@@ -46,13 +49,30 @@ function addressOf(
   return url.href;
 }
 
+/** Whether a credential may be sent under this address. */
+function isSafeBase(base: string): boolean {
+  const url = URL.parse(`${base}/`);
+  return (
+    url?.protocol === "https:" &&
+    url.href === `${base}/` &&
+    !base.endsWith("/") &&
+    !url.username &&
+    !url.password &&
+    !url.search &&
+    !url.hash
+  );
+}
+
 export function createRestTransport(options: RestTransportOptions): {
   readonly send: SourceTransport<RestPage>;
-  readonly probe: (input: { deadline: Deadline }) => Promise<ProbeSend>;
+  readonly probe: ProbeRequest["send"];
   readonly quotaResetAtMs: () => number | undefined;
 } {
   const { base, key } = options;
-  const quota = createQuotaWindow(options.clock);
+  const probeUrl = addressOf(base, options.probePath);
+  if (!isSafeBase(base) || probeUrl === undefined)
+    throw new TypeError("A REST source needs an https address and safe paths");
+  const quota = createQuotaWindow(options.clock, options.longestWaitMs);
   const request = (
     url: string,
     deadline: Deadline,
@@ -70,10 +90,13 @@ export function createRestTransport(options: RestTransportOptions): {
     deadline,
   });
   return {
-    async send({ path, query, deadline, budgetKey, priority, onSend }) {
+    async send(call) {
+      const { path, query, deadline, budgetKey, priority, onSend } = call;
       onSend?.(null);
-      const url = addressOf(base, path, query);
-      if (url === undefined) return { kind: "refused", code: "invalid-reply" };
+      const url =
+        call.destination === base ? addressOf(base, path, query) : undefined;
+      if (url === undefined)
+        return { kind: "refused", code: "invalid-reply", unsent: true };
       const answer = await quota.send(() =>
         sendRead(
           options,
@@ -85,11 +108,11 @@ export function createRestTransport(options: RestTransportOptions): {
         : answer;
     },
     quotaResetAtMs: quota.resetAtMs,
-    async probe({ deadline }) {
+    async probe({ destination, deadline }) {
+      if (destination !== base) return { kind: "cancelled" };
       // A recovery check is one request, and is never repeated.
-      const url = `${base}${options.probePath}`;
       return probeResult(
-        await quota.send(() => sendOnce(options, request(url, deadline))),
+        await quota.send(() => sendOnce(options, request(probeUrl, deadline))),
       );
     },
   };

@@ -4,8 +4,6 @@
 import type { HubClock } from "../../core/clock.ts";
 import type { SendResult } from "../../core/governed-call.ts";
 
-/** No source's quota window is longer, so a later end is not believed. */
-const WINDOW_MS = 3_600_000;
 const FIRST_WAIT_MS = 2_000;
 const MAX_WAIT_MS = 60_000;
 
@@ -20,7 +18,12 @@ export interface QuotaWindow {
   ): Promise<SendResult<Value>>;
 }
 
-export function createQuotaWindow(clock: HubClock): QuotaWindow {
+/** `longestMs` is the length of the source's own quota window: an end that is
+ * later than that is not believed. */
+export function createQuotaWindow(
+  clock: HubClock,
+  longestMs: number,
+): QuotaWindow {
   let endsAtMs = 0;
   let backoffMs = FIRST_WAIT_MS;
   const resetAtMs = () =>
@@ -31,7 +34,12 @@ export function createQuotaWindow(clock: HubClock): QuotaWindow {
     async send(ask) {
       const reset = resetAtMs();
       if (reset !== undefined)
-        return { kind: "refused", code: "quota-wait", resetAtMs: reset };
+        return {
+          kind: "refused",
+          code: "quota-wait",
+          resetAtMs: reset,
+          unsent: true,
+        };
       const answer = await ask();
       if (answer.kind === "success") backoffMs = FIRST_WAIT_MS;
       if (answer.kind !== "refused" || answer.code !== "quota-wait")
@@ -42,7 +50,7 @@ export function createQuotaWindow(clock: HubClock): QuotaWindow {
       // Readers that were under way together met one refusal, not several.
       if (resetAtMs() === undefined)
         backoffMs = Math.min(backoffMs * 2, MAX_WAIT_MS);
-      endsAtMs = Math.max(endsAtMs, Math.min(next, now + WINDOW_MS));
+      endsAtMs = Math.max(endsAtMs, Math.min(next, now + longestMs));
       return { ...answer, resetAtMs: endsAtMs };
     },
   };

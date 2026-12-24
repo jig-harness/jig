@@ -20,11 +20,14 @@ from the source instance's ID in one place
 ([`source-kind.ts`](../packages/protocol/src/source-kind.ts)): a Jira site's
 is `jira.<cloudId>`. The dispatcher refuses an issue of a kind it has no
 tracker for. In the Hub, the settings file keeps one entry per kind
-(`sources.github`, `sources.linear`), and the program reads them as one list
-of typed sources
-([`sources-config.ts`](../packages/hub/src/program/sources-config.ts)). The
-breaker keys, the tracker's lister and the webhook's route and signature
-check are each chosen by kind. A source with a REST API reads through
+(`sources.github`, `sources.linear`). The subjects the Hub serves and the
+pickup labels come from one list of typed sources
+([`sources-config.ts`](../packages/hub/src/program/sources-config.ts)), and
+the breaker keys, the tracker's lister and the webhook's route and signature
+check are each chosen by kind. What only one kind has is still built from
+that kind's own entry: its reader, its share of the budget, its credential
+files, its webhook handler and how its issues map to a repository. A new
+kind brings its own. A source with a REST API reads through
 [`rest-transport.ts`](../packages/hub/src/adapters/sources/rest-transport.ts),
 which shares the breaker, the budget and the quota wait with the GraphQL
 sources. Only GitHub and Linear are configured kinds so far.

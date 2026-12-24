@@ -40,6 +40,8 @@ const PROBE_QUERY = {
   linear: "query JigProbe { organization { id } }",
 } as const satisfies Record<SourceName, string>;
 
+const LINEAR_QUOTA_WINDOW_MS = 3_600_000;
+
 export interface GraphqlTransportOptions extends HttpOptions {
   readonly source: SourceName;
   readonly key: string;
@@ -115,7 +117,10 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
   const { source, key, token, clock } = options;
   const authorization = AUTHORIZATION[source];
   /** GitHub's budget keeps its waits; Linear's readers share this one. */
-  const quota = source === "linear" ? createQuotaWindow(clock) : undefined;
+  const quota =
+    source === "linear"
+      ? createQuotaWindow(clock, LINEAR_QUOTA_WINDOW_MS)
+      : undefined;
   const quotaResetAtMs = () => quota?.resetAtMs();
 
   const sendGraphql = (

@@ -13,9 +13,10 @@ import { startDeadline } from "../../../core/clock.ts";
 import type { Fetch } from "../http.ts";
 import { createRestTransport } from "../rest-transport.ts";
 
+// The address is the one the harness registers for its key.
 // A tracker of no kind the Hub knows, whose API is REST under a base path and
 // which names the end of a spent quota as an instant, in a header of its own.
-const BASE = "https://api.tracker.example/site/one";
+const BASE = "https://tracker.internal.example/graphql";
 const SUBJECT = {
   kind: "tracker",
   trackerInstanceId: "sample.one",
@@ -29,7 +30,7 @@ const ISSUES = [
 type Answer = (url: URL) => Response | Promise<Response>;
 
 const tracker: Answer = (url) => {
-  if (url.pathname === "/site/one/search") {
+  if (url.pathname === "/graphql/search") {
     const from = Number(url.searchParams.get("from") ?? "0");
     return Response.json({
       issues: ISSUES.slice(from, from + 1),
@@ -50,7 +51,7 @@ function open(first: Answer = tracker, token: string | null = "secret") {
     sent.push({ url, init });
     return await answer(new URL(url));
   };
-  const transport = createRestTransport({
+  const options = {
     fetch,
     clock: { ...clock, sleep: async () => "elapsed" as const },
     budget,
@@ -60,11 +61,13 @@ function open(first: Answer = tracker, token: string | null = "secret") {
     base: BASE,
     probePath: "/me",
     authorization: () => (token === null ? undefined : `Bearer ${token}`),
-    quotaReset: (headers) => {
+    quotaReset: (headers: Headers) => {
       const at = headers.get("x-quota-ends");
       return at === null ? null : Temporal.Instant.from(at).epochMilliseconds;
     },
-  });
+    longestWaitMs: 86_400_000,
+  };
+  const transport = createRestTransport(options);
   const source: GovernedSource<RestPage> = {
     governed,
     key: TRACKER,
@@ -85,6 +88,7 @@ function open(first: Answer = tracker, token: string | null = "secret") {
     governed,
     clock,
     sent,
+    options,
     transport,
     read,
     answers: (next: Answer) => {
@@ -164,7 +168,7 @@ describe("a REST source through the Hub's transport", () => {
     // Every reader of the source waits for the one refusal.
     expect(await hub.read("/issue/PROJ-2")).toMatchObject(spent);
     const deadline = startDeadline(hub.clock, { allowancesMs: [1_000] });
-    await hub.transport.probe({ deadline });
+    await hub.transport.probe({ destination: BASE, deadline });
     expect(hub.sent).toHaveLength(1);
     await hub.clock.advance(90_000);
     expect(await hub.read("/issue/PROJ-2")).toMatchObject({ ok: true });
@@ -221,10 +225,92 @@ describe("a REST source through the Hub's transport", () => {
   test("the recovery check is one request to its own path", async () => {
     const hub = open(() => new Response(null, { status: 503 }));
     const deadline = startDeadline(hub.clock, { allowancesMs: [1_000] });
-    expect(await hub.transport.probe({ deadline })).toMatchObject({
+    expect(
+      await hub.transport.probe({ destination: BASE, deadline }),
+    ).toMatchObject({
       kind: "remote-failure",
       cause: "server-fault",
     });
     expect(hub.sent.map(({ url }) => url)).toEqual([`${BASE}/me`]);
+  });
+
+  test("the credential goes only to the address registered for the key", async () => {
+    const hub = open();
+    const deadline = startDeadline(hub.clock, { allowancesMs: [1_000] });
+    for (const destination of [
+      "https://other.example",
+      "http://tracker.internal.example/graphql",
+      "https://tracker.internal.example",
+    ])
+      expect(
+        await hub.transport.send({
+          operation: "SampleRead",
+          path: "/issue/PROJ-1",
+          destination,
+          deadline,
+        }),
+      ).toEqual({ kind: "refused", code: "invalid-reply", unsent: true });
+    expect(
+      await hub.transport.probe({
+        destination: "https://other.example",
+        deadline,
+      }),
+    ).toEqual({ kind: "cancelled" });
+    expect(hub.sent).toEqual([]);
+  });
+
+  test("an address or a recovery path that is not safe is refused when built", () => {
+    const { options } = open();
+    for (const base of [
+      "http://127.0.0.1",
+      "https://user@tracker.internal.example",
+      "https://:word@tracker.internal.example",
+      "https://tracker.internal.example/",
+      "https://tracker.internal.example?a=b",
+      "https://tracker.internal.example/a/../b",
+      "nowhere",
+    ])
+      expect(() => createRestTransport({ ...options, base })).toThrow();
+    for (const probePath of ["/../two/me", "me", "/me?all=1"])
+      expect(() => createRestTransport({ ...options, probePath })).toThrow();
+  });
+
+  test("a request that is not sent costs none of the budget", async () => {
+    const hub = open(() => new Response(null, { status: 429 }));
+    const deadline = startDeadline(hub.clock, { allowancesMs: [1_000] });
+    const send = (path: string) =>
+      hub.transport.send({
+        operation: "SampleRead",
+        path,
+        destination: BASE,
+        deadline,
+      });
+    expect(await send("/../two")).toMatchObject({ unsent: true });
+    // The first is answered by the source, and the second is held back here.
+    expect(await send("/issue/PROJ-1")).not.toHaveProperty("unsent");
+    expect(await send("/issue/PROJ-1")).toMatchObject({
+      code: "quota-wait",
+      unsent: true,
+    });
+    expect(hub.sent).toHaveLength(1);
+  });
+
+  test("a named wait of several hours is kept, up to the longest of the kind", async () => {
+    for (const [hours, kept] of [
+      [5, 5],
+      [48, 24],
+    ] as const) {
+      const hub = open(
+        () =>
+          new Response(null, {
+            status: 429,
+            headers: { "Retry-After": String(hours * 3_600) },
+          }),
+      );
+      await hub.read("/issue/PROJ-1");
+      expect(hub.transport.quotaResetAtMs()).toBe(
+        hub.clock.wallMs() + kept * 3_600_000,
+      );
+    }
   });
 });

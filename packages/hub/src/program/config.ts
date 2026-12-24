@@ -22,6 +22,7 @@ import {
   mergeRepositories,
   readRepositories,
   readSources,
+  typedSources,
   readSourceSecrets,
   type SourceSecrets,
   registrySources,
@@ -268,10 +269,9 @@ function readBase(value: unknown) {
         manifestDigest: expectedManifestDigest,
       },
       registrySources: registrySources(sources),
-      pickupLabels: [
-        sources?.github?.pickupLabel,
-        sources?.linear?.pickupLabel,
-      ].filter((label) => label !== undefined),
+      pickupLabels: typedSources(sources ?? {}).flatMap(
+        ({ pickupLabel = [] }) => pickupLabel,
+      ),
       repositories: mergeRepositories(sources),
     },
     recoveryLogPath,

@@ -26,14 +26,13 @@ import {
 } from "../adapters/window-budget.ts";
 import {
   createTimeTrust,
-  type Deadline,
   type HubClock,
   startDeadline,
 } from "../core/clock.ts";
 import {
   expireProbeLease,
   type GovernedDependencies,
-  type ProbeSend,
+  type ProbeRequest,
   runProbe,
 } from "../core/governed-call.ts";
 import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
@@ -160,7 +159,7 @@ export interface SourceIntake {
   start(): AsyncDisposable;
 }
 
-type SafeCheck = (input: { deadline: Deadline }) => Promise<ProbeSend>;
+type SafeCheck = ProbeRequest["send"];
 
 function linearShares(linear: SourcesConfig["linear"]) {
   const limit = linear?.callsPerHour ?? 0;
