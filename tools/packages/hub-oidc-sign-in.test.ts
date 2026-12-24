@@ -434,6 +434,49 @@ test("a browser that leaves the login gives its place back", async () => {
   expect((await newBrowser(hub).get("/auth/login")).status).toBe(503);
 }, 60_000);
 
+test("a login that the provider's answer ends gives its place back", async () => {
+  using scratch = enrollmentScratch();
+  const provider = await signInProvider();
+  await using hub = await open(scratch, provider);
+  await fillFlows(hub, MAX_FLOWS - 1);
+  // What the Hub read of the provider is too old to use by now.
+  await provider.clock.advance(HOUR);
+  provider.state.override = async () => provider.answer(404, {});
+  const refused = await newBrowser(hub).get("/auth/login");
+  expectPage(refused, 403, "could not check");
+  provider.state.override = provider.usual;
+  await provider.clock.advance(30_000);
+  await newBrowser(hub).login();
+  expect((await newBrowser(hub).get("/auth/login")).status).toBe(503);
+}, 60_000);
+
+test("sign-ins that wait for a slow provider take no place of a signed-in person", async () => {
+  using scratch = enrollmentScratch();
+  const provider = await signInProvider();
+  await using hub = await open(scratch, provider);
+  const inside = newBrowser(hub);
+  await inside.signIn(provider);
+  await provider.clock.advance(HOUR);
+  const answer = Promise.withResolvers<void>();
+  provider.state.override = async () => {
+    await answer.promise;
+    return await provider.usual();
+  };
+  const places = 32;
+  const waiting = Array.from({ length: places + 1 }, () =>
+    newBrowser(hub).get("/auth/login"),
+  );
+  // One finds every place taken, while the others wait for the provider.
+  const turnedAway = await Promise.race(waiting);
+  expect(JSON.parse(turnedAway.body)).toMatchObject({
+    payload: { code: "hub-busy" },
+  });
+  expect((await inside.get("/auth/me")).status).toBe(200);
+  answer.resolve();
+  const answers = await Promise.all(waiting);
+  expect(answers.filter(({ status }) => status === 303)).toHaveLength(places);
+});
+
 test("a callback with an error shows the Hub's page and none of the provider's words", async () => {
   using scratch = enrollmentScratch();
   const provider = await signInProvider();
