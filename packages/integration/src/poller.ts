@@ -494,9 +494,19 @@ async function pollPages(
       error.code === "invalid-request" &&
       error.operation === "hub-refusal"
     ) {
+      const atMs = clock.wallMs();
+      const { repairOf } = pending;
+      // Let the next repair try other ranges before this refused one.
+      const gaps =
+        repairOf === undefined
+          ? state.gaps
+          : state.gaps.map((gap) =>
+              gap.id === repairOf ? { ...gap, triedAtMs: atMs } : gap,
+            );
       save({
         ...state,
-        pending: { ...pending, invalidRequestAtMs: clock.wallMs() },
+        gaps,
+        pending: { ...pending, invalidRequestAtMs: atMs },
       });
     }
     if (!(error instanceof BatchRefused)) throw error;

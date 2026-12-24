@@ -371,6 +371,40 @@ describe("a recorded gap", () => {
     });
   });
 
+  test("a refused repair leaves later recorded ranges repairable", async () => {
+    await fixture(async (options) => {
+      const missing = new Set([0, 2]);
+      const { run, reads } = paged(options, missing);
+      expect(await poll(run)).toMatchObject({ openGaps: 2 });
+      missing.clear();
+      const repair: PollOptions = {
+        ...run,
+        repair: true,
+        async send(wire, signal) {
+          const { id, kind, payload } = read(
+            wire,
+            "tracker.observed",
+          ) as TrackerObservedRequest;
+          if (payload.observations[0]?.itemId === "item-0")
+            return refusal(kind, id, "invalid-request");
+          return run.send(wire, signal);
+        },
+      };
+      expect(await poll(repair)).toMatchObject({
+        status: "invalid-request",
+        openGaps: 2,
+      });
+      reads.length = 0;
+      expect(await poll(repair)).toMatchObject({
+        status: "invalid-request",
+        openGaps: 1,
+        lastRepair: { method: "range-read" },
+      });
+      expect(reads[0]).toEqual({ cursor: "2", until: "3" });
+      expect(await missingRanges(run)).toEqual([[null, "1"]]);
+    });
+  });
+
   test("is reached although older ones stay missing", async () => {
     await fixture(async (options) => {
       const missing = new Set([0, 2, 4]);
