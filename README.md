@@ -25,12 +25,12 @@ first, mapped to your tools second. You adopt it one module at a time.
 
 A team starts its agents by hand, or lets a server hand out the work.
 
-- **In your session.** You start an agent on your own machine. It follows
-  your repository's rules, builds the change and works through review. No
-  server runs.
+- **In your session.** You start an agent on your own machine. It follows the
+  rules your team keeps in the repository, so every colleague's agent works the
+  same way. It builds the change and works through review. No server runs.
 - **With a hub.** A server your team runs hands out the work, on one
-  [machine](GLOSSARY.md#machine) or many. It starts work by itself and brings
-  you the decisions that are yours.
+  [machine](GLOSSARY.md#machine) or many. It starts work by itself and asks
+  you when a change needs a decision.
 
 The [hub](GLOSSARY.md#hub) runs Jig's own development and has no public
 release. The [version you can install](CHANGELOG.md) runs Jig in your session.
