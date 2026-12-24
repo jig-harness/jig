@@ -1,3 +1,4 @@
+import { countLoopRead, measureLoopWork } from "../adapters/loop-stalls.ts";
 import {
   addedPartitionKind,
   decodeHead,
@@ -189,14 +190,17 @@ function verifiedTail(
     return failure("local-ahead", localHead.seq);
   const verifier = tailVerifier(request, head.value);
   let tailBytes = 0;
-  for (const row of storedEntries(db, instanceId, partition)) {
-    const checked = verifier.add(row);
-    if (!checked.ok) return checked;
-    const { seq, payload } = checked.value;
-    if (seq > localHead.seq) tailBytes += payload.byteLength;
-    if (tailBytes > maxTailBytes) return failure("tail-limit-exceeded", seq);
-  }
-  return verifier.finish();
+  return measureLoopWork(() => {
+    for (const row of storedEntries(db, instanceId, partition)) {
+      countLoopRead(1, row.bytes?.byteLength ?? 0);
+      const checked = verifier.add(row);
+      if (!checked.ok) return checked;
+      const { seq, payload } = checked.value;
+      if (seq > localHead.seq) tailBytes += payload.byteLength;
+      if (tailBytes > maxTailBytes) return failure("tail-limit-exceeded", seq);
+    }
+    return verifier.finish();
+  });
 }
 
 /** Open the log as the Hub that serves. This handle cannot move the fence. */

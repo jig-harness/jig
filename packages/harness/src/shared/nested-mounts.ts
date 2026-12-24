@@ -2,10 +2,11 @@
  * Whether a process of a nested PID namespace (a container's), whose working
  * directory the kernel hides from its owner, may work in a tree all the
  * same: its mounts say so. `/proc/<pid>/mountinfo` stays readable where the
- * working directory is not, and names each mount's source as a device and a
- * directory on it, so a tree bound into a container is recognized wherever
- * the container mounts it. The tree gets the same kind of name from the
- * probe's own mounts.
+ * working directory is not (and every thread's table that opens is read
+ * where the leader's has gone as it exits), and names each mount's source as a device
+ * and a directory on it, so a tree bound into a container is recognized
+ * wherever the container mounts it. The tree gets the same kind of name from
+ * the probe's own mounts.
  */
 import type { RunResult } from "./orca-workspace/runner.ts";
 import { inside } from "./lsof-mounts.ts";
@@ -32,8 +33,9 @@ export type SetAside = readonly NestedMounts[] | { unknown: string };
  * Prints the first five fields of each `mountinfo` line of the probe itself
  * and of every pid argument, each section closed by a return code (`0` read,
  * `1` exited, or every thread exiting with its own mount table released,
- * `2` unreadable without proof of exit). Run as
- * `sh -c <probe> mounts <pid>...`.
+ * `2` unreadable without proof of exit). When the process's own table is
+ * refused because its leader has begun to exit, every thread's table that
+ * opens is printed instead. Run as `sh -c <probe> mounts <pid>...`.
  */
 const MOUNT_PROBE = `read_mounts() {
   if {
@@ -76,6 +78,47 @@ released_table() {
     *": Invalid argument" | *": No such file" | *": No such file or directory") return 0 ;;
   esac
   return 1
+}
+leader_exiting() {
+  # The leader's own task has begun to exit (PF_EXITING, 0x4 in the flags
+  # field of its stat): only then does a refused process mount table mean its
+  # mounts are being released, not denied.
+  pid=$1
+  line=
+  { read -r line; } 2>/dev/null < "/proc/$pid/task/$pid/stat" || line=
+  [ -n "$line" ] || return 1
+  set -f
+  set -- \${line##*) }
+  set +f
+  case "\${7:-}" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$(( $7 & 4 ))" -ne 0 ]
+}
+live_mounts() {
+  # The leader's own mount table is released before the group is gone, while
+  # another thread may still run with the process's mounts. A thread may
+  # unshare its own mount namespace, so print every thread's table that
+  # opens, exiting or not: it is a true reading of the mounts that thread
+  # holds. A table refused as released_table names belongs to a thread past
+  # its working directory and namespaces, or gone since its stat was read,
+  # which holds nothing; any other refusal, or a stat that cannot be read,
+  # leaves the process unread.
+  pid=$1
+  leader_exiting "$pid" || return 1
+  found=
+  for task in "/proc/$pid/task/"*; do
+    line=
+    { read -r line; } 2>/dev/null < "$task/stat" || line=
+    if [ -z "$line" ]; then
+      [ -e "$task" ] && return 1
+      continue
+    fi
+    if read_mounts "$task/mountinfo"; then
+      found=1
+    else
+      released_table "$task" || return 1
+    fi
+  done
+  [ -n "$found" ]
 }
 released_threads() {
   # Prints the threads listed under task/, failing unless each has begun to
@@ -129,6 +172,7 @@ printf '==rc:%s==\\n' "$?"
 for p do
   printf '==pid:%s==\\n' "$p"
   if read_mounts "/proc/$p/mountinfo"; then rc=0
+  elif live_mounts "$p"; then rc=0
   elif exited "$p"; then rc=1
   else rc=2
   fi
@@ -163,6 +207,15 @@ function parseMounts(lines: readonly string[]): Mount[] | null {
     });
   }
   return mounts;
+}
+
+/** The pids one `mountsArgv` run proved exited, or exiting with every thread's working directory released; none when the run failed. */
+export function exitedPids(result: RunResult): Set<string> {
+  if (result.status !== 0) return new Set();
+  const gone = /^==pid:(\d+)==\n==rc:1==$/gm;
+  return new Set(
+    [...result.stdout.matchAll(gone)].map(([, pid]) => pid as string),
+  );
 }
 
 /**

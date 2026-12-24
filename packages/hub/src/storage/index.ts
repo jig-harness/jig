@@ -48,6 +48,7 @@ export type {
   WebhookDelivery,
 } from "./source.ts";
 export * from "./source-model.ts";
+export type { LinkedPull } from "./linked-pulls.ts";
 export { inventoryTarget } from "./inventory.ts";
 export type { OwnerLease } from "./owner-leases.ts";
 export type {
