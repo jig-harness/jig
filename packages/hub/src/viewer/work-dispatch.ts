@@ -36,6 +36,12 @@ import {
   trackerSubject,
 } from "../program/issue-offers.ts";
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
+import {
+  asSentence,
+  obstacleOf,
+  offerObstacleAfterReading,
+  pullReaderOf,
+} from "./linked-pulls.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import { trackerPartition } from "../storage/records.ts";
@@ -141,7 +147,7 @@ const routeRefused = (refusal: RouteRefusal) =>
 export async function routedTarget(
   hub: Pick<
     RecoveredHubStorage,
-    "offerObstacle" | "readUpToDate" | "sourceItem"
+    "offerObstacle" | "readUpToDate" | "sourceItem" | "linkedPullsInTheWay"
   >,
   source: IssueSource,
   target: DispatchTarget,
@@ -150,8 +156,13 @@ export async function routedTarget(
   if (!target.linear?.isRouted) return target;
   const { work, source: read } = target.issue;
   // Reading it again would end an offer or an attempt that rests on it.
-  const free = hub.offerObstacle(work);
-  if (!free.ok) throw mapDispatchRefusal(free.code);
+  const obstacle = await offerObstacleAfterReading(
+    hub,
+    pullReaderOf(source),
+    work,
+    signal,
+  );
+  if (obstacle) throw mapDispatchRefusal(obstacle.code, obstacle.reason);
   await ensureFresh(hub, source, read, signal);
   const routed = dispatchTarget(work.workId, source, hub);
   if (!routed) throw new RequestRefusal("not-found");
@@ -276,7 +287,11 @@ const DISPATCH_REFUSALS: Readonly<Record<string, RefusalCode>> = {
 export const DISPATCH_HELD_REASON =
   "The issue is held or stopped. A person can list its holds with jig hub work show and lift one with jig hub work release --hold. If the hold comes from related work, release it there. If a tracker label holds the issue, remove it in the tracker. Then dispatch again.";
 
-export function mapDispatchRefusal(code: string): RequestRefusal {
+/** `reason` is what a person reads, where the code alone says too little. */
+export function mapDispatchRefusal(
+  code: string,
+  reason?: string,
+): RequestRefusal {
   if (code === "busy") return new RequestRefusal("hub-busy", 1_000);
   return new RequestRefusal(
     DISPATCH_REFUSALS[code] ?? "dependency-unavailable",
@@ -286,7 +301,7 @@ export function mapDispatchRefusal(code: string): RequestRefusal {
       ? DISPATCH_HELD_REASON
       : code === "reviewer-silent"
         ? "The repository’s reviewer is silent. Work resumes after it reports."
-        : undefined,
+        : reason && asSentence(reason),
   );
 }
 
@@ -434,8 +449,13 @@ export function workDispatchActions(
         const repo = repoName(repository);
         requireVisible(repo);
         await boundTarget(source, target);
-        const free = hub.offerObstacle(issue.work);
-        if (!free.ok) throw mapDispatchRefusal(free.code);
+        const obstacle = await offerObstacleAfterReading(
+          hub,
+          pullReaderOf(source),
+          issue.work,
+          signal,
+        );
+        if (obstacle) throw mapDispatchRefusal(obstacle.code, obstacle.reason);
         requireDispatchHost(
           hostChoice(hub, clock.wallMs()).pick(
             repo,
@@ -491,7 +511,15 @@ export function workDispatchActions(
             verify: () => viewers.verifyAccess(access),
           },
         );
-        if (!decision.ok) throw mapDispatchRefusal(decision.code);
+        if (!decision.ok) {
+          const { code, reason } = obstacleOf(
+            decision.code,
+            hub,
+            pullReaderOf(source),
+            issue.work.workId,
+          );
+          throw mapDispatchRefusal(code, reason);
+        }
         return replyRecorded(
           message.id,
           decision.receipt,
