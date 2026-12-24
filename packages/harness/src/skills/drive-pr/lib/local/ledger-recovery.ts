@@ -4,10 +4,13 @@ import type {
   RunOptions,
   RunResult,
 } from "../../../../../../../plugin/shared/drive/proc.ts";
+import { isAlive } from "../../../../../../../plugin/shared/liveness.ts";
+import { JigError } from "../../../../../../../plugin/shared/outcome.ts";
 import {
-  isAlive,
-  type ProcessIdentity,
-} from "../../../../../../../plugin/shared/liveness.ts";
+  type Infer,
+  matches,
+  s,
+} from "../../../../../../../plugin/shared/shapes.ts";
 import { currentIso } from "../../../../../../../plugin/shared/time.ts";
 import {
   observedLocalDriverGone,
@@ -26,19 +29,29 @@ import { writeLedger } from "../state/ledger-forge.ts";
 import { localLoop } from "../state/local-loops.ts";
 import type { ForgeWrite } from "./forge.ts";
 
-interface Recovery {
-  actor: string;
-  clone: string;
-  started: string;
-  nonce: string;
-  process: ProcessIdentity;
-  floor: number;
-  terminal?: {
-    phase: string;
-    exit: number;
-    personStop?: LedgerDriver["personStop"];
-  };
-}
+const text = s.string();
+const RECOVERY = s.object({
+  actor: text,
+  clone: text,
+  started: s.string({ minLength: 1 }),
+  nonce: s.string({ pattern: "^[1-9][0-9]*$" }),
+  process: s.object({
+    pid: s.integer({ minimum: 1 }),
+    start: text,
+    host: text,
+    hostId: text,
+    bootId: text,
+  }),
+  floor: s.integer({ minimum: 0 }),
+  terminal: s.optional(
+    s.object({
+      phase: text,
+      exit: s.integer({ minimum: 0 }),
+      personStop: s.optional(s.object({ at: text, reason: text })),
+    }),
+  ),
+});
+type Recovery = Infer<typeof RECOVERY>;
 
 function readRecovery(stateDir: string, pr: string): Recovery | null {
   const { db, clone } = driveDb(stateDir);
@@ -47,7 +60,14 @@ function readRecovery(stateDir: string, pr: string): Recovery | null {
       "SELECT recovery FROM local_loops WHERE clone = ? AND pr = ?",
     )
     .get(clone, pr);
-  return row?.recovery == null ? null : (JSON.parse(row.recovery) as Recovery);
+  if (row?.recovery == null) return null;
+  const recovery: unknown = JSON.parse(row.recovery);
+  if (!matches(RECOVERY, recovery))
+    throw new JigError(
+      "invalid-protocol",
+      "the local ledger recovery record is malformed",
+    );
+  return recovery;
 }
 
 function forgetRecovery(
@@ -276,7 +296,10 @@ export async function runLocalRoundAgent(
     });
     if (result.timedOut) stop();
     if (stopped !== undefined && !(await stopped))
-      throw new Error("the local round's process tree did not confirm exit");
+      throw new JigError(
+        "process-liveness",
+        "the local round's process tree did not confirm exit",
+      );
     return result;
   } finally {
     signal?.removeEventListener("abort", stop);
