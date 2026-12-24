@@ -331,7 +331,14 @@ function answeredBySkip(
   // the completed legs another successor ran.
   let reported = false;
   for (const successor of successors) {
-    const report = successorReports(successor, jobs, suiteJobs, name, prefix);
+    const report = successorReports(
+      successor,
+      jobs,
+      suiteJobs,
+      name,
+      prefix,
+      successor.checkSuiteId === job.suiteId,
+    );
     if (report === "unreported") continue;
     reported = true;
     if (report === "earlier-attempt") continue;
@@ -350,24 +357,49 @@ function successorReports(
   suiteJobs: readonly JobEvidence[],
   name: string,
   prefix: string,
+  sameRun: boolean,
 ): SuccessorReports | "unreported" | "earlier-attempt" {
   const attempt = attemptJobsOf(successor, jobs);
-  const exact = attempt.filter((job) => job.name === name);
-  if (exact.length > 0) return { jobs: exact, exact: true };
-
-  // A partial re-run can omit jobs that an earlier attempt reported.
-  const suite = suiteJobs.filter(
-    (job) => job.suiteId === successor.checkSuiteId,
+  const latest = new Set(attempt);
+  const earlier = suiteJobs.filter(
+    (job) => job.suiteId === successor.checkSuiteId && !latest.has(job),
   );
-  if (suite.some((job) => job.name === name)) return "earlier-attempt";
+  const exact = attempt.filter((job) => job.name === name);
+  const earlierExact = earlier.filter((job) => job.name === name);
+  if (exact.length > 0)
+    return exact.length >= earlierExact.length
+      ? { jobs: exact, exact: true }
+      : "earlier-attempt";
+  if (!sameRun && earlierExact.length > 0) return "earlier-attempt";
 
   const legs = attempt.filter((job) => job.name?.startsWith(prefix));
-  const suiteLegs = suite.filter((job) => job.name?.startsWith(prefix));
-  if (legs.length === 0 && suiteLegs.length === 0) return "unreported";
-  const names = new Set(legs.map((job) => job.name));
-  if (legs.length === 0 || suiteLegs.some((job) => !names.has(job.name)))
-    return "earlier-attempt";
+  const earlierLegs = earlier.filter((job) => job.name?.startsWith(prefix));
+  if (legs.length === 0)
+    return !sameRun && earlierLegs.length > 0
+      ? "earlier-attempt"
+      : "unreported";
+  if (!coversEarlierLegs(legs, earlierLegs)) return "earlier-attempt";
   return { jobs: legs, exact: false };
+}
+
+/**
+ * Jobs with identical display names can be separate matrix legs. With no
+ * leg identity in check-run evidence, each earlier report needs a report
+ * with the same name in the latest attempt.
+ */
+function coversEarlierLegs(
+  latest: readonly JobEvidence[],
+  earlier: readonly JobEvidence[],
+): boolean {
+  const counts = new Map<string | undefined, number>();
+  for (const job of latest)
+    counts.set(job.name, (counts.get(job.name) ?? 0) + 1);
+  for (const job of earlier) {
+    const count = counts.get(job.name) ?? 0;
+    if (count === 0) return false;
+    counts.set(job.name, count - 1);
+  }
+  return true;
 }
 
 function everyReportComplete(
@@ -398,13 +430,15 @@ function everyReportComplete(
 function matchesTemplate(template: string, candidate: string): boolean {
   const parts: string[] = [];
   let start = 0;
-  for (let i = 0; i < template.length; i++) {
-    if (!template.startsWith("${{", i)) continue;
+  for (
+    let i = template.indexOf("${{");
+    i !== -1;
+    i = template.indexOf("${{", start)
+  ) {
     const end = expressionEnd(template, i + 3);
     if (end === -1) return false;
     parts.push(template.slice(start, i));
     start = end + 2;
-    i = end + 1;
   }
   if (parts.length === 0) return false;
   parts.push(template.slice(start));
@@ -549,7 +583,7 @@ function replacedAttempt(
     return false;
   const latest = attemptJobsOf(run, jobs);
   return (
-    hasResult(run, latest) && !answeredBySkip(job, [run], latest, latest, opts)
+    hasResult(run, latest) && !answeredBySkip(job, [run], latest, jobs, opts)
   );
 }
 

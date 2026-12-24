@@ -249,185 +249,162 @@ describe("a cancelled check never reads as passing", () => {
     }
   });
 
-  it("replaces the cancelled job when the replacing run succeeded and skipped it", () => {
-    const runs = [
-      job("tests", "cancelled", 40),
-      job("lint", "success", 41),
-      job("tests", "skipped", 41),
+  const replacementVerdict = (
+    name: string,
+    runConclusion: string,
+    reports: readonly (readonly [string, string])[],
+  ) =>
+    verdict(
+      [
+        job(name, "cancelled", 40),
+        job("lint", "success", 41),
+        ...reports.map(([report, conclusion]) => job(report, conclusion, 41)),
+      ],
+      [workflowRun(40, "cancelled"), workflowRun(41, runConclusion, T4)],
+    );
+
+  it.each([
+    ["success", "green"],
+    ["failure", "cancelled: tests"],
+    ["cancelled", "cancelled: tests"],
+    ["startup_failure", "cancelled: tests"],
+    ["skipped", "cancelled: tests"],
+  ])(
+    "reads an exact skip in a %s successor as %s",
+    (runConclusion, expected) => {
+      expect(
+        replacementVerdict("tests", runConclusion, [["tests", "skipped"]]),
+      ).toBe(expected);
+    },
+  );
+
+  const otherRun = workflowRun(41, "cancelled", T1);
+  const successfulRerun = workflowRun(40, "success", T2, {
+    createdAt: T0,
+    attempt: 2,
+  });
+
+  it.each([
+    {
+      scenario: "only a retained earlier-attempt skip names the cancelled job",
+      first: [
+        ["tests", "skipped"],
+        ["lint", "failure"],
+      ],
+      latest: [["lint", "success"]],
+      expected: "cancelled: tests",
+    },
+    {
+      scenario: "the only result witness is from an earlier attempt",
+      first: [["lint", "success"]],
+      latest: [["tests", "skipped"]],
+      expected: "cancelled: tests",
+    },
+    {
+      scenario: "the latest attempt runs lint and skips the cancelled job",
+      first: [["tests", "skipped"]],
+      latest: [
+        ["lint", "success"],
+        ["tests", "skipped"],
+      ],
+      expected: "green",
+    },
+  ] as const)("reads a rerun when $scenario", ({ first, latest, expected }) => {
+    const cancelled = job("tests", "cancelled", 41, { started: T1 });
+    const jobs = [
+      cancelled,
+      ...first.map(([name, conclusion]) =>
+        job(name, conclusion, 40, { started: T0 }),
+      ),
+      ...latest.map(([name, conclusion]) =>
+        job(name, conclusion, 40, { started: T2 }),
+      ),
     ];
+    const runs = [successfulRerun, otherRun];
+    expect(withoutSuperseded(jobs, runs).includes(cancelled)).toBe(
+      expected === "cancelled: tests",
+    );
+    expect(verdict(jobs, runs)).toBe(expected);
+  });
+
+  it.each([
+    { cancelledName: "tests", leg: "tests", ownAttempt: false },
+    {
+      cancelledName: `tests (linux, \${{ matrix.shard }}/3)`,
+      leg: "tests (linux, 1/3)",
+      ownAttempt: false,
+    },
+    { cancelledName: "tests", leg: "tests", ownAttempt: true },
+  ])(
+    "counts omitted matrix legs for $cancelledName (own attempt: $ownAttempt)",
+    ({ cancelledName, leg, ownAttempt }) => {
+      const cancelled = ownAttempt
+        ? job(cancelledName, "cancelled", 40, { started: T0 })
+        : job(cancelledName, "cancelled", 41, { started: T1 });
+      const retainedLeg = () => job(leg, "skipped", 40, { started: T0 });
+      const newLeg = () => job(leg, "skipped", 40, { started: T2 });
+      const partial = [
+        cancelled,
+        retainedLeg(),
+        ...(ownAttempt ? [] : [retainedLeg()]),
+        newLeg(),
+        job("lint", "success", 40, { started: T2 }),
+      ];
+      const runs = ownAttempt ? [successfulRerun] : [successfulRerun, otherRun];
+      expect(withoutSuperseded(partial, runs)).toContain(cancelled);
+      expect(withoutSuperseded([...partial, newLeg()], runs)).not.toContain(
+        cancelled,
+      );
+    },
+  );
+
+  it("keeps a cancelled job when a successful successor only skips prefix-extending jobs without matrix evidence", () => {
+    for (const legs of [
+      [["tests (integration)", "skipped"]],
+      [
+        ["tests (1/2)", "skipped"],
+        ["tests (2/2)", "skipped"],
+      ],
+      [
+        ["tests (1/2)", "success"],
+        ["tests (2/2)", "skipped"],
+      ],
+    ] as const)
+      expect(replacementVerdict("tests", "success", legs)).toBe(
+        "cancelled: tests",
+      );
     expect(
-      verdict(runs, [
-        workflowRun(40, "cancelled"),
-        workflowRun(41, "success", T4),
+      replacementVerdict("tests", "success", [
+        ["tests (1/2)", "success"],
+        ["tests (2/2)", "success"],
       ]),
     ).toBe("green");
   });
 
-  it("keeps the cancelled job when the replacing run failed and skipped it", () => {
-    const runs = [
-      job("tests", "cancelled", 40),
-      job("lint", "success", 41),
-      job("tests", "skipped", 41),
-    ];
+  const template = `suite (linux, \${{ matrix.shard }}/3)`;
+
+  it.each(["success", "failure"])(
+    "reads skipped template legs in a %s successor",
+    (conclusion) => {
+      const expected =
+        conclusion === "success" ? "green" : `cancelled: ${template}`;
+      for (const firstLeg of ["skipped", "success"]) {
+        expect(
+          replacementVerdict(template, conclusion, [
+            ["suite (linux, 1/3)", firstLeg],
+            ["suite (linux, 2/3)", "skipped"],
+          ]),
+        ).toBe(expected);
+      }
+    },
+  );
+
+  it("keeps an unexpanded template when the skipped leg does not match its literal parts", () => {
     expect(
-      verdict(runs, [
-        workflowRun(40, "cancelled"),
-        workflowRun(41, "failure", T4),
+      replacementVerdict(template, "success", [
+        ["suite (integration)", "skipped"],
       ]),
-    ).toBe("cancelled: tests");
-  });
-
-  it("does not take a cancelled, skipped or unstarted run that skipped the job as a replacement", () => {
-    const runs = [
-      job("tests", "cancelled", 40),
-      job("lint", "success", 41),
-      job("tests", "skipped", 41),
-    ];
-    for (const conclusion of ["cancelled", "startup_failure", "skipped"])
-      expect(
-        verdict(runs, [
-          workflowRun(40, "cancelled"),
-          workflowRun(41, conclusion, T4),
-        ]),
-      ).toBe("cancelled: tests");
-  });
-
-  it("keeps a cancelled job when a partial rerun's retained earlier-attempt skip is its only report", () => {
-    const cancelled = job("tests", "cancelled", 41, { started: T1 });
-    const runs = [
-      // Attempt 1 skipped `tests` and failed `lint` before run 41 started;
-      // attempt 2 reran only `lint` and succeeded without reporting `tests`.
-      job("tests", "skipped", 40, { started: T0 }),
-      job("lint", "failure", 40, { started: T0 }),
-      job("lint", "success", 40, { started: T2 }),
-      cancelled,
-    ];
-    const workflowRuns = [
-      workflowRun(40, "success", T2, { createdAt: T0, attempt: 2 }),
-      workflowRun(41, "cancelled", T1),
-    ];
-    expect(withoutSuperseded(runs, workflowRuns)).toContain(cancelled);
-    expect(verdict(runs, workflowRuns)).toBe("cancelled: tests");
-  });
-
-  it("does not take a rerun whose only result witness is from an earlier attempt as a replacement", () => {
-    const cancelled = job("tests", "cancelled", 41, { started: T1 });
-    const runs = [
-      job("lint", "success", 40, { started: T0 }),
-      job("tests", "skipped", 40, { started: T2 }),
-      cancelled,
-    ];
-    const workflowRuns = [
-      workflowRun(40, "success", T2, { createdAt: T0, attempt: 2 }),
-      workflowRun(41, "cancelled", T1),
-    ];
-    expect(withoutSuperseded(runs, workflowRuns)).toContain(cancelled);
-    expect(verdict(runs, workflowRuns)).toBe("cancelled: tests");
-  });
-
-  it("replaces a cancelled job when a rerun's latest attempt both ran a job and skipped the cancelled one", () => {
-    const cancelled = job("tests", "cancelled", 41, { started: T1 });
-    const runs = [
-      job("tests", "skipped", 40, { started: T0 }),
-      job("lint", "success", 40, { started: T2 }),
-      job("tests", "skipped", 40, { started: T2 }),
-      cancelled,
-    ];
-    const workflowRuns = [
-      workflowRun(40, "success", T2, { createdAt: T0, attempt: 2 }),
-      workflowRun(41, "cancelled", T1),
-    ];
-    expect(withoutSuperseded(runs, workflowRuns)).not.toContain(cancelled);
-    expect(verdict(runs, workflowRuns)).toBe("green");
-  });
-
-  it("keeps a cancelled job when a successful replacing run only skips prefix-extending jobs without matrix evidence", () => {
-    const workflowRuns = [
-      workflowRun(40, "cancelled"),
-      workflowRun(41, "success", T4),
-    ];
-    for (const legs of [
-      [job("tests (integration)", "skipped", 41)],
-      [job("tests (1/2)", "skipped", 41), job("tests (2/2)", "skipped", 41)],
-      [job("tests (1/2)", "success", 41), job("tests (2/2)", "skipped", 41)],
-    ])
-      expect(
-        verdict(
-          [job("tests", "cancelled", 40), job("lint", "success", 41), ...legs],
-          workflowRuns,
-        ),
-      ).toBe("cancelled: tests");
-    // Every prefix leg ran to a result: the cancelled check is replaced.
-    expect(
-      verdict(
-        [
-          job("tests", "cancelled", 40),
-          job("tests (1/2)", "success", 41),
-          job("tests (2/2)", "success", 41),
-        ],
-        workflowRuns,
-      ),
-    ).toBe("green");
-  });
-
-  it("replaces an unexpanded matrix template when a successful replacing run skips its matching expanded legs", () => {
-    const workflowRuns = [
-      workflowRun(40, "cancelled"),
-      workflowRun(41, "success", T4),
-    ];
-    const template = `suite (linux, \${{ matrix.shard }}/3)`;
-    for (const legs of [
-      [
-        job("suite (linux, 1/3)", "skipped", 41),
-        job("suite (linux, 2/3)", "skipped", 41),
-      ],
-      [
-        job("suite (linux, 1/3)", "success", 41),
-        job("suite (linux, 2/3)", "skipped", 41),
-      ],
-    ])
-      expect(
-        verdict(
-          [job(template, "cancelled", 40), job("lint", "success", 41), ...legs],
-          workflowRuns,
-        ),
-      ).toBe("green");
-    // A skipped job whose name does not match the template's literal parts does
-    // not discharge the template.
-    expect(
-      verdict(
-        [
-          job(template, "cancelled", 40),
-          job("lint", "success", 41),
-          job("suite (integration)", "skipped", 41),
-        ],
-        workflowRuns,
-      ),
     ).toBe(`cancelled: ${template}`);
-  });
-
-  it("keeps an unexpanded matrix template whose legs a failed replacing run skipped", () => {
-    const workflowRuns = [
-      workflowRun(40, "cancelled"),
-      workflowRun(41, "failure", T4),
-    ];
-    const template = `suite (linux, \${{ matrix.shard }}/3)`;
-    for (const legs of [
-      [
-        job("suite (linux, 1/3)", "skipped", 41),
-        job("suite (linux, 2/3)", "skipped", 41),
-      ],
-      [
-        job("suite (linux, 1/3)", "success", 41),
-        job("suite (linux, 2/3)", "skipped", 41),
-      ],
-    ])
-      expect(
-        verdict(
-          [job(template, "cancelled", 40), job("lint", "success", 41), ...legs],
-          workflowRuns,
-        ),
-      ).toBe(`cancelled: ${template}`);
   });
 
   it("judges each replacing run's reports on their own", () => {
@@ -493,45 +470,28 @@ describe("a cancelled check never reads as passing", () => {
     }
   });
 
-  it("finds a template's matrix suffix outside its expressions", () => {
-    const runs = [workflowRun(40, "cancelled"), workflowRun(41, "failure", T4)];
-    const template = `suite (linux, \${{ format(' ({0})', matrix.shard) }}/3)`;
-    const legs = (conclusion: string) => [
-      job(template, "cancelled", 40),
-      job("suite (linux, 1/3)", conclusion, 41),
-      job("lint", "success", 41),
-    ];
-    expect(verdict(legs("skipped"), runs)).toBe(`cancelled: ${template}`);
-    expect(verdict(legs("success"), runs)).toBe("green");
-  });
-
-  it("finds the enclosing matrix suffix around a nested literal group", () => {
-    const runs = [workflowRun(40, "cancelled"), workflowRun(41, "failure", T4)];
-    const template = `suite (${"$"}{{ matrix.os }} (unit))`;
-    const legs = (conclusion: string) => [
-      job(template, "cancelled", 40),
-      job("suite (linux (unit))", conclusion, 41),
-      job("lint", "success", 41),
-    ];
-    expect(verdict(legs("skipped"), runs)).toBe(`cancelled: ${template}`);
-    expect(verdict(legs("success"), runs)).toBe("green");
-  });
-
-  it("ignores expression terminators inside quoted strings", () => {
-    const runs = [workflowRun(40, "cancelled"), workflowRun(41, "failure", T4)];
-    for (const template of [
-      `suite (${"$"}{{ matrix.os || '}} )' }} (unit))`,
-      `suite (${"$"}{{ matrix.os || 'it''s }} )' }} (unit))`,
-    ]) {
-      const legs = (conclusion: string) => [
-        job(template, "cancelled", 40),
-        job("suite (linux (unit))", conclusion, 41),
-        job("lint", "success", 41),
-      ];
-      expect(verdict(legs("skipped"), runs)).toBe(`cancelled: ${template}`);
-      expect(verdict(legs("success"), runs)).toBe("green");
-    }
-  });
+  it.each([
+    [
+      `suite (linux, \${{ format(' ({0})', matrix.shard) }}/3)`,
+      "suite (linux, 1/3)",
+    ],
+    [`suite (\${{ matrix.os }} (unit))`, "suite (linux (unit))"],
+    [`suite (\${{ matrix.os || '}} )' }} (unit))`, "suite (linux (unit))"],
+    [
+      `suite (\${{ matrix.os || 'it''s }} )' }} (unit))`,
+      "suite (linux (unit))",
+    ],
+  ])(
+    "finds the matrix suffix around expressions and literal parentheses in %s",
+    (name, leg) => {
+      expect(replacementVerdict(name, "failure", [[leg, "skipped"]])).toBe(
+        `cancelled: ${name}`,
+      );
+      expect(replacementVerdict(name, "failure", [[leg, "success"]])).toBe(
+        "green",
+      );
+    },
+  );
 
   it("stays unknown when the workflow runs cannot be read, or there is none", () => {
     const runs = [job("gates", "cancelled", 40), job("gates", "success", 41)];

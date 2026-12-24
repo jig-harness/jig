@@ -9,6 +9,7 @@ release: patch
   or matching expanded legs of an unexpanded matrix template), as on a
   path-filtered workflow. The cancelled job now counts as replaced in the
   status verdict, so the drive converges instead of waiting at `cancelled: …`.
-  A failed job, a timed-out job, a post-request cancellation, a retained skip
-  from an earlier attempt of a partial re-run, and a cancelled job whose
-  replacing run failed, was cancelled or never started still stay as evidence.
+  The verdict keeps failed jobs, timed-out jobs, post-request cancellations,
+  and jobs whose timeout evidence is unreadable or still being checked. A partial re-run
+  needs a report for every known matrix leg, including legs that share a
+  name. A skipped job in a failed, cancelled or unstarted run gives no result.

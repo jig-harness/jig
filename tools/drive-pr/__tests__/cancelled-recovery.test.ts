@@ -576,6 +576,38 @@ describe("a requested re-run is judged by the runs it re-ran", () => {
     expect(f.parks[0]).toContain("Cancelled CI on head head: run 5:");
   });
 
+  test.each([
+    { when: "after", relativeToRequest: 60_000, expected: "wait", extra: [5] },
+    { when: "before", relativeToRequest: -4_000, expected: "none", extra: [] },
+  ])(
+    "handles a skipped cancellation in an unrequested workflow $when the request",
+    async ({ relativeToRequest, expected, extra }) => {
+      const f = await grantedRequest();
+      const start = requested + 60_000;
+      const cancelledAt = requested + relativeToRequest;
+      const done = succeeded(start);
+      const cancelled = wf(5, 12, cancelledAt);
+      const successor = wf(6, 12, start + 10_000, "completed", "success");
+      const jobs = [
+        ...done.checks,
+        check(5, cancelledAt),
+        check(6, start + 10_000, "success"),
+        { ...check(6, start + 10_000, "skipped"), name: "gate-5" },
+      ];
+      f.advance(120_000);
+      expect(
+        await recoverCancelled(
+          "5",
+          "head",
+          jobs,
+          [...done.runs, cancelled, successor],
+          f.deps,
+        ),
+      ).toBe(expected);
+      expect(f.calls).toEqual([1, 2, 1, 2, ...extra]);
+    },
+  );
+
   test("a re-run whose results supersede every cancellation clears it", async () => {
     const f = await grantedRequest();
     const done = succeeded(requested + 60_000);

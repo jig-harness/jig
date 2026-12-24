@@ -359,25 +359,23 @@ export async function recoverCancelledOnHead(
   const unskipped = workflowRelevant(
     withoutSuperseded(jobs, runs, { allowSkipReplacement: false }),
   );
-  const unreadableTimeoutIds = new Set<number>();
-  const timedOut = await timedOutJobs(
-    unreplacedCancelledJobs(unskipped, runs, { allowSkipReplacement: false }),
+  const skipRetired = workflowRelevant(skipRetiredCancelledJobs(jobs, runs));
+  const { timedOut, blocked } = await classifyRecoveryTimeouts(
+    unskipped,
     runs,
-    undefined,
-    (id) => unreadableTimeoutIds.add(id),
+    skipRetired,
   );
-  const skipRetired = skipRetiredCancelledJobs(jobs, runs);
-  if (
-    skipRetired.some(
-      (job) => job.id !== undefined && unreadableTimeoutIds.has(job.id),
-    )
-  )
-    return "unknown";
+  if (blocked.has("read-failed")) return "unknown";
+  if (blocked.has("active-workflow"))
+    return timedOut.length > 0 ? { timedOut, recovery: "wait" } : "wait";
   const keepOnSkip = new Set(timedOut.map((job) => job.checkRunId));
-  const keepSuitesOnSkip =
-    skipRetired.length > 0
-      ? laterCancelledSuiteIds(runs, await readCancellation(pr, head))
-      : undefined;
+  const keepSuitesOnSkip = await suitesPreservedOnSkip(
+    pr,
+    head,
+    runs,
+    skipRetired,
+  );
+  if (keepSuitesOnSkip === "unknown") return "unknown";
   const relevant = workflowRelevant(
     withoutSuperseded(jobs, runs, {
       keepOnSkip,
@@ -395,6 +393,43 @@ export async function recoverCancelledOnHead(
   return timedOut.length > 0 && (answer === "none" || answer === "wait")
     ? { timedOut, recovery: answer }
     : answer;
+}
+
+/** A skip can retire a cancellation only after its timeout evidence is classified. */
+async function classifyRecoveryTimeouts(
+  unskipped: readonly CheckRunLite[],
+  runs: readonly WorkflowRun[],
+  skipRetired: readonly CheckRunLite[],
+) {
+  const skipIds = new Set(skipRetired.map((job) => job.id));
+  const blocked = new Set<"active-workflow" | "read-failed">();
+  const timedOut = await timedOutJobs(
+    unreplacedCancelledJobs(unskipped, runs, { allowSkipReplacement: false }),
+    runs,
+    undefined,
+    (id, reason) => {
+      if (skipIds.has(id)) blocked.add(reason);
+    },
+  );
+  return { timedOut, blocked };
+}
+
+async function suitesPreservedOnSkip(
+  pr: string,
+  head: string,
+  runs: readonly WorkflowRun[],
+  skipRetired: readonly CheckRunLite[],
+): Promise<Set<number> | undefined | "unknown"> {
+  if (skipRetired.length === 0) return undefined;
+  try {
+    return laterCancelledSuiteIds(runs, await readCancellation(pr, head));
+  } catch (err) {
+    swallow(
+      err,
+      "cancelled-CI recovery state is unavailable when evaluating skip replacement",
+    );
+    return "unknown";
+  }
 }
 
 /**

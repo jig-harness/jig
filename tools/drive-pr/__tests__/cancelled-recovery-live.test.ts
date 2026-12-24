@@ -138,7 +138,7 @@ function fixture() {
     const phase = existsSync(phasePath) ? readFileSync(phasePath, "utf8") : "held";
     const ready = phase === "ready-started" || phase === "ready-displaced";
     // Phases with a cancelled gate the runner stopped at its limit, or (concurrency) did not.
-    const STOPPED = ["timeout", "paged", "concurrency", "mixed", "rerunning", "garbled", "timeout-skipped", "unknown-count-skipped", "concurrency-skipped", "garbled-skipped"];
+    const STOPPED = ["timeout", "paged", "concurrency", "mixed", "rerunning", "garbled", "timeout-skipped", "unknown-count-skipped", "concurrency-skipped", "garbled-skipped", "active-skipped", "page-bound-skipped"];
     const args = process.argv.slice(2);
     const failPath = ${JSON.stringify(join(dir, "fail"))};
     if (existsSync(failPath)) {
@@ -171,6 +171,10 @@ function fixture() {
         : "The job running on runner r1 has exceeded the maximum execution time of 30 minutes.";
       const onPage = args.at(-1).includes("page=2") ? 2 : 1;
       const filler = Array.from({length: 100}, () => ({annotation_level: "notice", message: "step output"}));
+      if (phase === "page-bound-skipped") {
+        console.log(JSON.stringify(filler));
+        process.exit(0);
+      }
       console.log(JSON.stringify(phase === "garbled" || phase === "garbled-skipped" ? { message: "Not Found" } : phase === "paged" ? (onPage === 1 ? filler : [{annotation_level: "failure", message}]) : [{ annotation_level: "failure", message }]));
     } else if (args[0] === "api" && args.at(-1).includes("/status")) {
       console.log(JSON.stringify({ statuses: [] }));
@@ -208,6 +212,7 @@ function fixture() {
         status: going ? "in_progress" : "completed", conclusion: going ? null : ["orphaned", ...STOPPED].includes(phase) ? "cancelled" : "success",
         created_at: "2026-01-01T00:00:00Z", run_attempt: skippedSuccessor ? 1 : 2},
         ...(skippedSuccessor ? [{id: 2, workflow_id: 10, check_suite_id: 2, status: "completed", conclusion: "success", created_at: "2026-01-01T00:35:00Z", run_started_at: "2026-01-01T00:35:00Z", run_attempt: 1}] : []),
+        ...(phase === "active-skipped" ? [{id: 3, workflow_id: 10, check_suite_id: 3, status: "queued", conclusion: null, created_at: "2026-01-01T00:36:00Z", run_attempt: 1}] : []),
         ...(phase === "mixed" ? [{id: 3, workflow_id: 30, check_suite_id: 3, status: "completed", conclusion: "cancelled", created_at: "2026-01-01T00:00:00Z", run_attempt: 1}] : [])];
       console.log(JSON.stringify([{workflow_runs: runs}]));
     } else if (args[0] === "pr" && args[1] === "view") {
@@ -692,6 +697,33 @@ describe("a cancelled job the runner stopped at its time limit", () => {
   );
 
   const timedOutGate = { name: "gate", checkRunId: 1, limitMs: 30 * 60_000 };
+
+  test(
+    "a skipped cancellation awaits timeout classification while its workflow is active",
+    withFixture(async (f) => {
+      writeFileSync(join(f.dir, "phase"), "active-skipped");
+      expect(await f.run("fenced")).toBe("wait");
+      expect(f.reruns()).toEqual([]);
+      writeFileSync(join(f.dir, "phase"), "timeout-skipped");
+      expect(await f.run("fenced")).toMatchObject({
+        recovery: "none",
+        timedOut: [timedOutGate],
+      });
+      expect(f.reruns()).toEqual([]);
+    }),
+  );
+
+  test(
+    "a full final annotations page cannot clear a skipped cancellation",
+    withFixture(async (f) => {
+      writeFileSync(join(f.dir, "phase"), "page-bound-skipped");
+      expect((await f.run("ci-report")).ci).toBe("cancelled: gate");
+      expect(f.stderr()).toContain("the annotations listing is incomplete");
+      expect(await f.run("fenced")).toBe("unknown");
+      expect(f.reruns()).toEqual([]);
+    }),
+    15_000,
+  );
   const unknownCountAnswers = [
     ["ci-report", { ci: "cancelled: gate" }],
     ["timed-out-on-head", [timedOutGate]],
@@ -716,6 +748,8 @@ describe("a cancelled job the runner stopped at its time limit", () => {
       await f.run("corrupt-recovery-state");
       expect((await f.run("ci-report-for-pr")).ci).toBe("cancelled: gate");
       expect(f.stderr()).toContain("stored re-run runs are unreadable");
+      expect(await f.run("fenced")).toBe("unknown");
+      expect(f.reruns()).toEqual([]);
     }),
   );
 

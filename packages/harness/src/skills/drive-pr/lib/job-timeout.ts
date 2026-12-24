@@ -144,10 +144,18 @@ function readAnnotationsFor(
       if (!Array.isArray(decoded.value))
         return failed("malformed", "the annotations answer is not a list");
       all.push(...decoded.value);
-      if (decoded.value.length < PAGE_SIZE || timeLimitOf(all) !== null) break;
+      if (
+        decoded.value.length < PAGE_SIZE ||
+        timeLimitOf(decoded.value) !== null
+      ) {
+        remember(key, all);
+        return ok(all);
+      }
     }
-    remember(key, all);
-    return ok(all);
+    return failed(
+      "malformed",
+      "the annotations listing is incomplete at the page bound",
+    );
   };
 }
 
@@ -198,23 +206,29 @@ export async function timedOutJobs(
   jobs: readonly CheckRunLite[],
   runs: readonly WorkflowRun[],
   read: AnnotationsRead = readAnnotations,
-  onReadFailure?: (checkRunId: number) => void,
+  onUnclassified?: (
+    checkRunId: number,
+    reason: "active-workflow" | "read-failed",
+  ) => void,
 ): Promise<TimedOutJob[]> {
   const timedOut: TimedOutJob[] = [];
   for (const job of jobs) {
     if (
       job.status !== "completed" ||
       job.conclusion !== "cancelled" ||
-      job.annotationsCount === 0 ||
-      workflowGoing(job, runs)
+      job.annotationsCount === 0
     )
       continue;
+    if (workflowGoing(job, runs)) {
+      onUnclassified?.(job.id, "active-workflow");
+      continue;
+    }
     const annotations = await read(job.id);
     if (!annotations.ok) {
       console.error(
         `cancelled CI recovery: the annotations of check run ${job.id} (${job.name}) did not read (${annotations.failure.code}: ${annotations.failure.reason}); it stays a cancellation`,
       );
-      onReadFailure?.(job.id);
+      onUnclassified?.(job.id, "read-failed");
       continue;
     }
     const limitMs = timeLimitOf(annotations.value);

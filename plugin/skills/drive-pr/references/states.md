@@ -438,10 +438,12 @@ them has no result. A successful replacing run's skip of an ordinary cancelled
 job replaces it by exact name or by matching expanded legs of an unexpanded
 matrix template, because that run left the job out by design; a replacing run
 that failed, was cancelled or never started does not, nor does a retained skip
-from an earlier attempt of a partial re-run, nor does a skip retire a timed-out
-job (whose annotations are classified first) or a cancellation that occurred
-after a standing recovery request. If the recovery record cannot be read,
-skips leave cancellations in the verdict. The event
+from an earlier attempt of a partial re-run. Every known matrix leg needs a
+report, including legs that share a name. A skip leaves a timed-out job or
+a cancellation that occurred after a standing recovery request in the verdict.
+Recovery waits to check timeout annotations while the workflow is running.
+If the annotations listing is incomplete or the recovery record is
+unreadable, the skip leaves the cancellation in the verdict. The event
 that started either run does not matter. A failure beside a cancelled check is
 still a failure, and reads `failing: …`. When every failing check is a job of a run that concluded
 `cancelled` (an always-run aggregator fails when a job it needs was cancelled),

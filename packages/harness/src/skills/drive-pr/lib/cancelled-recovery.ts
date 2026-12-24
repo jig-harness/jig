@@ -711,6 +711,8 @@ export function laterCancelledSuiteIds(
   const requested = record.requestedRuns ?? [];
   if (requested.length === 0) return suites;
   const requestedWorkflows = new Set(requested.map((req) => req.workflowId));
+  const requestedAt =
+    record.requestedAt ?? Math.min(...requested.map((req) => req.at));
   const answered = requested
     .map((req) => observeRequested(req, runs))
     .filter((o) => o.outcome === "result")
@@ -719,8 +721,9 @@ export function laterCancelledSuiteIds(
     if (
       run.status === "completed" &&
       run.conclusion === "cancelled" &&
-      requestedWorkflows.has(run.workflowId) &&
-      !answers(answered, run)
+      !answers(answered, run) &&
+      (requestedWorkflows.has(run.workflowId) ||
+        !cancelledBefore(run, requestedAt))
     )
       suites.add(run.checkSuiteId);
   }

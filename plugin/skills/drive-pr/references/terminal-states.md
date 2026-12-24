@@ -1796,9 +1796,9 @@ false "green":
   ran (in its latest attempt for a re-run), because a run that skipped
   everything has looked at nothing. A cancelled job stays unknown when the
   replacing run reports its name as skipped without completing successfully,
-  when a partial re-run retains only an earlier attempt's report, or when it
-  reports a plain name only under prefix-extending names and any of them has no
-  result. A successful replacing run's skip of an ordinary cancelled job
+  when a partial re-run leaves out any known leg, including legs that have the
+  same name, or when it reports a plain name only under prefix-extending names
+  and any of them has no result. A successful replacing run's skip of an ordinary cancelled job
   replaces it by exact name or by matching expanded legs of an unexpanded
   matrix template, since that run left the job out by design; a failed,
   cancelled or never-started replacing run does not, and timeout evidence and
