@@ -365,16 +365,19 @@ describe.skipIf(
     ).toEqual([]);
   });
 
+  const hubProblems = (text: string) =>
+    artifactProblems(
+      artifact(undefined, text, { ...MANIFEST, name: "@jig/hub" }),
+    ).join("\n");
+  const THREADS = 'import { Worker } from "node:worker_threads";\n';
+
   test("the program of a worker is checked like the file that holds it", () => {
     const problems = (source: string, options = "{ eval: true }") =>
-      artifactProblems(
-        artifact(
-          undefined,
-          `import { Worker } from "node:worker_threads";\nnew Worker(${source}, ${options});\n`,
-          { ...MANIFEST, name: "@jig/hub" },
-        ),
-      ).join("\n");
+      hubProblems(`${THREADS}new Worker(${source}, ${options});\n`);
     expect(problems("`console.log(1)`")).toBe("");
+    expect(
+      problems("'1'", "{ eval: true, workerData: 1, transferList: [] }"),
+    ).toBe("");
     expect(problems("'import \"node:dgram\"'")).toContain(
       "main.js's worker imports node:dgram",
     );
@@ -384,8 +387,60 @@ describe.skipIf(
       ["`console.log($" + "{1})`", "{ eval: true }"],
       ["'./other.js'", "{}"],
       ["'console.log(1)'", "{ ...{ eval: true } }"],
+      ["'./other.js'", "{ eval: true, eval: false }"],
+      ["'./other.js'", "{ eval: true, ['eval']: false }"],
+      ["'./other.js'", "{ eval: true, ...{ eval: false } }"],
+      ["'./other.js'", "{ [eval]: true }"],
+      ["'1'", "{ eval: true, preload: './other.js' }"],
+      ["'1'", "{ eval: true, execArgv: ['--require', './other.js'] }"],
     ] as const)
       expect(problems(source, options)).toContain("starts a worker from");
+  });
+
+  test("a worker is found by its import, whatever its name", () => {
+    const from = 'from "node:worker_threads";\n';
+    expect(
+      hubProblems(
+        `import { Worker as W } ${from}new W("1", { eval: true });\n`,
+      ),
+    ).toBe("");
+    expect(
+      hubProblems(`import { MessageChannel } ${from}new MessageChannel();\n`),
+    ).toBe("");
+    for (const text of [
+      `import { Worker as W } ${from}new W("./other.js");`,
+      `import { "Worker" as W } ${from}new W("./other.js");`,
+      `import { Worker } ${from}const W = Worker; new W("./other.js");`,
+      `import { Worker } ${from}class W extends Worker {} new W("./other.js");`,
+      `import { Worker } ${from}Reflect.construct(Worker, ["./other.js"]);`,
+      `import { Worker } ${from}export { Worker };`,
+      `import * as threads ${from}new threads.Worker("./other.js");`,
+      `import * as threads ${from}const { Worker: W } = threads; new W("./o.js");`,
+      `import threads ${from}const { Worker: W } = threads; new W("./o.js");`,
+      `import { default as threads } ${from}const { Worker: W } = threads;`,
+      `export { Worker } ${from}`,
+      `export * ${from}`,
+      'const { Worker: W } = await import("node:worker_threads");',
+      'const { Worker: W } = import.meta.require("worker_threads");',
+      'const W = Worker; new W("./other.js");',
+      'new globalThis.Worker("./other.js");',
+    ])
+      expect({ text, found: hubProblems(text) }).toEqual({
+        text,
+        found: expect.stringContaining("starts a worker from"),
+      });
+  });
+
+  test("a worker's program starts no worker of its own", () => {
+    for (const nested of [
+      `${THREADS}new Worker("./other.js");`,
+      `${THREADS}new Worker("1", { eval: true });`,
+    ])
+      expect(
+        hubProblems(
+          `${THREADS}new Worker(${JSON.stringify(nested)}, { eval: true });\n`,
+        ),
+      ).toContain("main.js's worker starts a worker of its own");
   });
 
   test("a comment or string holding a require-like example passes", () => {

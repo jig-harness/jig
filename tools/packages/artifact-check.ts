@@ -33,9 +33,8 @@ import {
   literalValue,
   propertyName,
   walkAst,
-  workerMessage,
-  workerPrograms,
 } from "./artifact-tree.ts";
+import { nestedWorkerProblems, workerPrograms } from "./artifact-workers.ts";
 import { exitProblem } from "./exit-status.ts";
 
 /** What an artifact holds: the program and its manifest. */
@@ -714,9 +713,13 @@ function fileProblems(
       ...staticProblems(name, program, sourceType, allowed, allowHubServer),
     );
   check(file, text);
-  for (const program of workerPrograms(file, text))
-    if (program === undefined) problems.push(workerMessage(file));
-    else check(`${file}'s worker`, program);
+  const workers = workerPrograms(file, text);
+  problems.push(...workers.problems);
+  for (const program of workers.programs) {
+    const name = `${file}'s worker`;
+    check(name, program);
+    problems.push(...nestedWorkerProblems(name, program));
+  }
   return problems;
 }
 
