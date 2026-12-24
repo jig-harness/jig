@@ -869,7 +869,7 @@ export function hostAttempts(
           shutdown.removeEventListener("abort", onShutdown);
         }
       }
-      if (reason === "lease-lapsed") leaveToLapse(slot, offer, grant);
+      if (reason === "lease-lapsed") await leaveToLapse(slot, offer, grant);
       else if (reason) await release(slot, offer, grant, reason);
       else {
         // The slot stays on disk, where the next process finds it.

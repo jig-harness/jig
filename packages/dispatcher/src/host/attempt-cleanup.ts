@@ -403,9 +403,13 @@ export function attemptRelease(
     else slot.clear();
   }
 
-  /** Free an unstarted slot while keeping a durable cleanup obligation. */
-  function leaveToLapse(slot: Slot, offer: Offer, grant: Grant) {
-    const cleanup = cleanupNote(slot.read(), grant, true);
+  /** Free an unstarted slot and its workspace, and let the lease lapse. A
+   * workspace that could not be removed stays a durable cleanup obligation. */
+  async function leaveToLapse(slot: Slot, offer: Offer, grant: Grant) {
+    const previous = slot.read();
+    const note = cleanupNote(previous, grant, true);
+    ports.over?.(grant);
+    const cleanup = await removeAtRelease(previous, offer, grant, note);
     if (cleanup)
       slot.write({
         phase: "cleanup",
@@ -416,7 +420,6 @@ export function attemptRelease(
         waitForLapse: true,
       });
     else slot.clear();
-    ports.over?.(grant);
     log("left-to-lapse", { workId: grant.workId, attempt: grant.attempt });
   }
 
