@@ -70,8 +70,8 @@ function opened({ config, cwd, run }: Program) {
         .values()[0]?.[0],
     };
   };
-  const goBack = (error?: string) =>
-    run("provision", overrides, error, ["--schema", "7"]);
+  const goBack = (error?: string, version = 7) =>
+    run("provision", overrides, error, ["--schema", String(version)]);
   return { overrides, rollout, put, sign, schema, goBack, freshness };
 }
 
@@ -211,10 +211,11 @@ test("an operator signs, brings, starts and ends a rollout from the command line
       { overrides: { ...overrides, rollout } },
     );
     goBack("has recorded a rollout");
+    goBack(undefined, 12);
   });
 }, 90_000);
 
-test("a database without a rollout goes back to schema 7 and forward again", async () => {
+test("a database without a rollout goes back to schema 12, to schema 7 and forward again", async () => {
   await withProgram(async (program) => {
     const { run, serve, enrollment, clock } = program;
     const { overrides, schema, goBack } = opened(program);
@@ -227,10 +228,15 @@ test("a database without a rollout goes back to schema 7 and forward again", asy
         clock.set(0);
         ({ hostId } = await enrollment(host).join());
         goBack("storage-unavailable");
+        goBack("storage-unavailable", 12);
       },
       { overrides },
     );
-    run("provision", overrides, "invalid-configuration", ["--schema", "6"]);
+    goBack("invalid-configuration", 6);
+    goBack(undefined, 12);
+    expect(schema()).toEqual({ version: 12, tables: 8 });
+    run("start", overrides, "storage-unavailable");
+    run("provision", overrides);
     goBack();
     expect(schema()).toEqual({ version: 7, tables: 0 });
     // A Hub of this release does not serve it until it is provisioned again.
