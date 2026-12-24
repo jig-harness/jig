@@ -329,6 +329,7 @@ export function baseCommitOf(
   order: Order,
   snapshot: Snapshot,
 ): string | undefined {
+  if (order.kind === "followup.execute") return order.payload.mergeSha;
   const payload = order.payload as Readonly<Record<string, unknown>>;
   if (typeof payload.baseSha === "string") return payload.baseSha;
   return typeof snapshot.pr?.baseSha === "string"

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
   mkdirSync,
@@ -15,18 +15,20 @@ import {
   miseInstallsDir,
   parsePinnedTools,
   readPinnedTools,
+  readPinnedToolsWith,
   resolvePinnedTools,
 } from "../../packages/protocol/src/pinned-tools.ts";
 
 describe("mise-pinned tools", () => {
-  let scratch: string;
+  let scratch: string | undefined;
   const made = () => {
     scratch = mkdtempSync(join(tmpdir(), "jig-pinned-tools-"));
     return scratch;
   };
-  afterAll(() => {
+  afterEach(() => {
     if (scratch !== undefined)
       rmSync(scratch, { recursive: true, force: true });
+    scratch = undefined;
   });
 
   test("reads the pinned tools of a mise file and ignores floating ones", () => {
@@ -81,14 +83,15 @@ describe("mise-pinned tools", () => {
     );
     writeFileSync(
       join(dir, "repo", "mise.toml"),
-      '[tools]\nfallow = "2.71.0"\n',
+      '[tools]\nfallow = "2.71.0"\nnode = "22"\n',
     );
     const read = readPinnedTools(join(dir, "repo"));
     expect(read).toEqual({
       ok: true,
       tools: [
         { name: "biome", version: "2.1.3", source: ".mise.toml" },
-        { name: "fallow", version: "2.71.0", source: "mise.toml" },
+        { name: "fallow", version: "2.70.0", source: ".mise.toml" },
+        { name: "node", version: "22", source: "mise.toml" },
       ],
     });
     const linked = join(dir, "linked");
@@ -98,6 +101,53 @@ describe("mise-pinned tools", () => {
     expect(readPinnedTools(linked)).toEqual({
       ok: false,
       reason: ".mise.toml is not a regular file",
+    });
+  });
+
+  test("a .mise.toml pin overrides a mise.toml pin", () => {
+    const pins = readPinnedToolsWith((name) => ({
+      text:
+        name === ".mise.toml"
+          ? '[tools]\nbun = "1.5.0"'
+          : '[tools]\nbun = "1.4.5"',
+    }));
+    expect(pins).toMatchObject({
+      ok: true,
+      tools: [{ name: "bun", version: "1.5.0" }],
+    });
+  });
+
+  test("all exact versions in a list are pinned, in order", () => {
+    expect(
+      parsePinnedTools('[tools]\nnode = ["24.24.0", "26.13.0"]'),
+    ).toMatchObject({
+      ok: true,
+      tools: [
+        { name: "node", version: "24.24.0" },
+        { name: "node", version: "26.13.0" },
+      ],
+    });
+  });
+
+  test("a different installation with the same leaf is not a match for a backend-qualified pin", () => {
+    const dir = made();
+    const bin = join(dir, "checker", "1.0", "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "checker"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const tool = { name: "github:example/checker", version: "1.0" };
+    expect(resolvePinnedTools([tool], { MISE_INSTALLS_DIR: dir })).toEqual({
+      provided: [],
+      missing: [tool],
+    });
+  });
+
+  test("a version directory without the installation cannot provide the pin", () => {
+    const dir = made();
+    mkdirSync(join(dir, "checker", "1.0"), { recursive: true });
+    const tool = { name: "checker", version: "1.0" };
+    expect(resolvePinnedTools([tool], { MISE_INSTALLS_DIR: dir })).toEqual({
+      provided: [],
+      missing: [tool],
     });
   });
 
@@ -113,7 +163,7 @@ describe("mise-pinned tools", () => {
       return join(data, "installs", name, version);
     };
     install("biome", "2.1.3");
-    install("fallow", "2.70.0");
+    install("github-fallow-rs-fallow", "2.70.0");
     install("bun", "1.5.0");
     const resolved = resolvePinnedTools(
       [
@@ -144,17 +194,17 @@ describe("mise-pinned tools", () => {
       pathDirs: [join(biome, "bin"), biome],
     });
     expect(resolved.provided[1]?.at).toBe(
-      realpathSync(join(data, "installs", "fallow", "2.70.0")),
+      realpathSync(join(data, "installs", "github-fallow-rs-fallow", "2.70.0")),
     );
     expect(describePinnedTools(resolved.missing)).toBe(
       "missing 1.0.0 (.mise.toml), bun 9.9.9 (.mise.toml)",
     );
   });
 
-  test("reads a list pin's first version and refuses a form it cannot read", () => {
-    expect(parsePinnedTools('[tools]\nnode = ["22.1.0", "20.5.0"]\n')).toEqual({
-      ok: true,
-      tools: [{ name: "node", version: "22.1.0" }],
+  test("refuses a pin in a form it cannot read", () => {
+    expect(parsePinnedTools('[tools]\nnode = ["22.1.0", 20]\n')).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining('"node"'),
     });
     expect(parsePinnedTools("[tools]\nnode = { os = ['linux'] }\n")).toEqual({
       ok: false,
@@ -170,10 +220,12 @@ describe("mise-pinned tools", () => {
     const dir = made();
     const data = join(dir, "mise");
     const install = (name: string, version: string) => {
-      mkdirSync(join(data, "installs", name, version, "bin"), {
-        recursive: true,
+      const dir = join(data, "installs", name, version);
+      mkdirSync(join(dir, "bin"), { recursive: true });
+      writeFileSync(join(dir, "bin", name), "#!/bin/sh\nexit 0\n", {
+        mode: 0o755,
       });
-      return realpathSync(join(data, "installs", name, version));
+      return realpathSync(dir);
     };
     const fallow = install("github-fallow-rs-fallow", "2.70.0");
     install("node", "22.9.0");

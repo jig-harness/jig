@@ -8,7 +8,7 @@ import {
 } from "@jig/protocol/hold-labels";
 import {
   MISE_FILES,
-  parsePinnedTools,
+  readPinnedToolsWith,
   type PinnedTool,
 } from "@jig/protocol/pinned-tools";
 import {
@@ -127,22 +127,27 @@ export async function readSetup(
   const said = files.includes(CONFIG)
     ? parseSetup(await git(["cat-file", "blob", `${base}:${CONFIG}`], signal))
     : { minutes: DEFAULT_MINUTES };
-  const tools = new Map<string, PinnedTool>();
+  const miseFiles = new Map<string, string>();
   for (const file of MISE_FILES) {
-    if (!files.includes(file)) continue;
-    const text = await git(["cat-file", "blob", `${base}:${file}`], signal);
-    const parsed = parsePinnedTools(text, file);
-    if (!parsed.ok)
-      throw new ProgramFailed(
-        `The base commit's ${file} cannot be used: ${parsed.reason}`,
+    if (files.includes(file))
+      miseFiles.set(
+        file,
+        await git(["cat-file", "blob", `${base}:${file}`], signal),
       );
-    for (const tool of parsed.tools) tools.set(tool.name, tool);
   }
+  const parsed = readPinnedToolsWith((file) => {
+    const text = miseFiles.get(file);
+    return text === undefined ? {} : { text };
+  });
+  if (!parsed.ok)
+    throw new ProgramFailed(
+      `The base commit's mise configuration cannot be used: ${parsed.reason}`,
+    );
   const mise = new Set<string>(MISE_FILES);
   return {
     ...said,
     lockfiles: files.filter((path) => path !== CONFIG && !mise.has(path)),
-    ...(tools.size === 0 ? {} : { tools: [...tools.values()] }),
+    ...(parsed.tools.length === 0 ? {} : { tools: parsed.tools }),
   };
 }
 

@@ -5,6 +5,8 @@
 // installations resolved here read-only and refuses a pinned tool the host
 // does not have.
 import {
+  accessSync,
+  constants,
   lstatSync,
   readdirSync,
   readFileSync,
@@ -14,7 +16,7 @@ import {
 import { homedir } from "node:os";
 import { isAbsolute, join, sep } from "node:path";
 
-/** The files mise reads at a repository's top, in the order they are merged. */
+/** The files mise reads at a repository's top, highest precedence first. */
 export const MISE_FILES = [".mise.toml", "mise.toml"] as const;
 
 /** An environment of the host that runs the preparation or the agent. */
@@ -44,13 +46,12 @@ export interface PinnedToolsResolution {
   readonly missing: readonly PinnedTool[];
 }
 
-export type ParsedPinnedTools =
-  | { readonly ok: true; readonly tools: readonly PinnedTool[] }
+type Parsed<T> =
+  | { readonly ok: true; readonly tools: T }
   | { readonly ok: false; readonly reason: string };
 
-export type ReadPinnedTools =
-  | { readonly ok: true; readonly tools: readonly PinnedTool[] }
-  | { readonly ok: false; readonly reason: string };
+export type ParsedPinnedTools = Parsed<readonly PinnedTool[]>;
+export type ReadPinnedTools = ParsedPinnedTools;
 
 /** The largest mise file read. */
 export const MAX_MISE_BYTES = 1 << 20;
@@ -62,35 +63,26 @@ const isTable = (value: unknown): value is Record<string, unknown> =>
 const isFloating = (version: string): boolean =>
   /^(?:latest|system)$/i.test(version);
 
-/**
- * The version a tool's entry pins: a string, a table's `version`, or the first
- * of a list, which mise puts first on `PATH`. `null` is a form not read here.
- */
-const versionOf = (spec: unknown): string | null => {
+/** An individual pin is a string or a table with a version. */
+function versionOf(spec: unknown): string | null {
   if (typeof spec === "string") return spec.trim();
   if (isTable(spec) && typeof spec.version === "string")
     return spec.version.trim();
-  if (Array.isArray(spec) && spec.length > 0) return versionOf(spec[0]);
   return null;
-};
+}
 
-type Pin =
-  | { readonly tool: PinnedTool }
-  | { readonly skip: true }
-  | { readonly reason: string };
-
-function pinOf(key: string, spec: unknown, source: string | undefined): Pin {
-  const name = key.trim();
-  if (name === "" || spec === false) return { skip: true };
-  const version = versionOf(spec);
-  if (version === null)
-    return {
-      reason: `the version of "${name}" in "tools" is in a form that cannot be read`,
-    };
-  if (version === "" || isFloating(version)) return { skip: true };
-  return {
-    tool: { name, version, ...(source === undefined ? {} : { source }) },
-  };
+/** All pinned versions of a tool, in the order mise puts them on PATH. */
+function versionsOf(spec: unknown): string[] | null {
+  if (spec === false) return [];
+  const specs = Array.isArray(spec) ? spec : [spec];
+  if (specs.length === 0) return null;
+  const versions: string[] = [];
+  for (const entry of specs) {
+    const version = versionOf(entry);
+    if (version === null) return null;
+    if (version !== "" && !isFloating(version)) versions.push(version);
+  }
+  return versions;
 }
 
 /** The `[tools]` table of a mise TOML file's text, or why it cannot be read. */
@@ -111,20 +103,44 @@ function toolsTable(
   return isTable(table) ? { table } : { reason: '"tools" is not a table' };
 }
 
+/** Keep every version of a tool together when merging configuration files. */
+function parseToolEntries(
+  text: string,
+  source?: string,
+): Parsed<Map<string, PinnedTool[]>> {
+  const read = toolsTable(text);
+  if ("reason" in read) return { ok: false, reason: read.reason };
+  const tools = new Map<string, PinnedTool[]>();
+  for (const [key, spec] of Object.entries(read.table)) {
+    const name = key.trim();
+    if (name === "") continue;
+    const versions = versionsOf(spec);
+    if (versions === null)
+      return {
+        ok: false,
+        reason: `the version of "${name}" in "tools" is in a form that cannot be read`,
+      };
+    tools.set(
+      name,
+      versions.map((version) => ({
+        name,
+        version,
+        ...(source === undefined ? {} : { source }),
+      })),
+    );
+  }
+  return { ok: true, tools };
+}
+
 /** The pinned tools named by a mise TOML file's text, or why it cannot be read. */
 export function parsePinnedTools(
   text: string,
   source?: string,
 ): ParsedPinnedTools {
-  const read = toolsTable(text);
-  if ("reason" in read) return { ok: false, reason: read.reason };
-  const tools: PinnedTool[] = [];
-  for (const [key, spec] of Object.entries(read.table)) {
-    const pin = pinOf(key, spec, source);
-    if ("reason" in pin) return { ok: false, reason: pin.reason };
-    if ("tool" in pin) tools.push(pin.tool);
-  }
-  return { ok: true, tools };
+  const parsed = parseToolEntries(text, source);
+  return parsed.ok
+    ? { ok: true, tools: [...parsed.tools.values()].flat() }
+    : parsed;
 }
 
 const saidOf = (error: unknown): string =>
@@ -150,20 +166,22 @@ function readMiseFile(dir: string, name: string): MiseFileRead {
   }
 }
 
-/** The pinned tools of the mise files that `read` returns; a later file overrides an earlier one's tool. */
+/** The pinned tools of the mise files that `read` returns; the first file naming a tool wins. */
 export function readPinnedToolsWith(
   read: (name: (typeof MISE_FILES)[number]) => MiseFileRead,
 ): ReadPinnedTools {
-  const merged = new Map<string, PinnedTool>();
+  const merged = new Map<string, PinnedTool[]>();
   for (const name of MISE_FILES) {
     const file = read(name);
     if ("reason" in file) return { ok: false, reason: file.reason };
     if (file.text === undefined) continue;
-    const parsed = parsePinnedTools(file.text, name);
+    const parsed = parseToolEntries(file.text, name);
     if (!parsed.ok) return { ok: false, reason: `${name}: ${parsed.reason}` };
-    for (const tool of parsed.tools) merged.set(tool.name, tool);
+    for (const [tool, pins] of parsed.tools) {
+      if (!merged.has(tool)) merged.set(tool, pins);
+    }
   }
-  return { ok: true, tools: [...merged.values()] };
+  return { ok: true, tools: [...merged.values()].flat() };
 }
 
 /** The pinned tools of the mise files at `dir`'s top. */
@@ -187,17 +205,6 @@ export function miseInstallsDir(env: HostEnvironment): string {
   return join(home, ".local", "share", "mise", "installs");
 }
 
-/** `value` without the dashes and dots that start or end it. */
-function trimDashesAndDots(value: string): string {
-  const edge = (char: string | undefined): boolean =>
-    char === "-" || char === ".";
-  let start = 0;
-  let end = value.length;
-  while (start < end && edge(value[start])) start += 1;
-  while (end > start && edge(value[end - 1])) end -= 1;
-  return value.slice(start, end);
-}
-
 const SAFE_PART = /^[A-Za-z0-9._:@+-]+$/;
 
 /** Whether `value` names a directory below the installations, at most four levels deep. */
@@ -210,41 +217,14 @@ function isSafeName(value: string): boolean {
   );
 }
 
-/**
- * Names an install directory may have for a tool spelled `name` in mise's
- * configuration. Mise keeps a backend-prefixed tool such as `npm:prettier` or
- * `github:owner/repo` under its kebab-cased full name, `npm-prettier` or
- * `github-owner-repo`.
- */
-function candidateNames(name: string): string[] {
-  const afterBackend = name.includes(":")
-    ? name.slice(name.indexOf(":") + 1)
-    : name;
-  const leaf = (value: string): string =>
-    value.slice(value.lastIndexOf("/") + 1);
-  const slashDash = (value: string): string => value.replaceAll("/", "-");
-  const kebab = (value: string): string =>
-    slashDash(value).replaceAll(":", "-");
-  const normalize = (value: string): string =>
-    trimDashesAndDots(value.replace(/[^A-Za-z0-9._:@+-]+/g, "-"));
-  return [
-    ...new Set([
-      name,
-      kebab(name),
-      afterBackend,
-      leaf(name),
-      leaf(afterBackend),
-      slashDash(name),
-      slashDash(afterBackend),
-      normalize(name),
-      normalize(afterBackend),
-      normalize(leaf(name)),
-    ]),
-  ].filter(isSafeName);
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
+  } catch (error) {
+    void error;
+    return false;
+  }
 }
-
-const isDirectory = (path: string): boolean =>
-  statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
 
 const withoutV = (version: string): string =>
   version.trim().replace(/^v(?=\d)/i, "");
@@ -281,21 +261,12 @@ function matchVersion(
     .at(-1);
 }
 
-/** The directory below `installsRoot` that holds `tool`'s versions. */
-function toolDirName(
-  installsRoot: string,
-  entries: readonly string[],
-  tool: PinnedTool,
-): string | undefined {
-  const lower = new Map(entries.map((entry) => [entry.toLowerCase(), entry]));
-  for (const candidate of candidateNames(tool.name)) {
-    const listed = entries.includes(candidate)
-      ? candidate
-      : lower.get(candidate.toLowerCase());
-    if (listed !== undefined) return listed;
-    if (candidate.includes("/") && isDirectory(join(installsRoot, candidate)))
-      return candidate;
-  }
+/** Mise uses the full backend identity, such as github-owner-repo. */
+function toolDirName(installsRoot: string, name: string): string | undefined {
+  if (!isSafeName(name)) return undefined;
+  const canonical = name.replaceAll(":", "-").replaceAll("/", "-");
+  if (isDirectory(join(installsRoot, canonical))) return canonical;
+  if (canonical !== name && isDirectory(join(installsRoot, name))) return name;
   return undefined;
 }
 
@@ -329,10 +300,9 @@ const directoriesIn = (dir: string): string[] => {
 /** The host installation of `tool` below `installsRoot`, when one matches. */
 function findInstall(
   installsRoot: string,
-  entries: readonly string[],
   tool: PinnedTool,
 ): string | undefined {
-  const dirName = toolDirName(installsRoot, entries, tool);
+  const dirName = toolDirName(installsRoot, tool.name);
   if (dirName === undefined) return undefined;
   const root = realpathOf(installsRoot);
   if (root === undefined) return undefined;
@@ -341,15 +311,39 @@ function findInstall(
   const version = matchVersion(directoriesIn(toolReal), tool.version);
   return version === undefined
     ? undefined
-    : realWithin(root, join(toolReal, version));
+    : realWithin(toolReal, join(toolReal, version));
 }
 
-/** The host directories that hold an installation's programs. */
-function programDirs(installDir: string): string[] {
+/** A program must be executable and travel with the read-only installation. */
+function hasProgram(installDir: string, dir: string): boolean {
+  try {
+    return readdirSync(dir).some((name) => {
+      const program = realWithin(installDir, join(dir, name));
+      if (program === undefined) return false;
+      try {
+        if (!statSync(program).isFile()) return false;
+        accessSync(program, constants.X_OK);
+        return true;
+      } catch (error) {
+        void error;
+        return false;
+      }
+    });
+  } catch (error) {
+    void error;
+    return false;
+  }
+}
+
+/** The PATH directories of an installation that actually provides a program. */
+function programDirs(installDir: string): string[] | undefined {
   const dirs = ["bin", "sbin"]
     .map((name) => join(installDir, name))
-    .filter(isDirectory);
-  return dirs.length > 0 ? [...dirs, installDir] : [installDir];
+    .filter(
+      (dir) => realWithin(installDir, dir) !== undefined && isDirectory(dir),
+    );
+  dirs.push(installDir);
+  return dirs.some((dir) => hasProgram(installDir, dir)) ? dirs : undefined;
 }
 
 /** The pinned tools the host has installed under mise, and those it lacks. */
@@ -358,21 +352,14 @@ export function resolvePinnedTools(
   env: HostEnvironment,
 ): PinnedToolsResolution {
   const installsRoot = miseInstallsDir(env);
-  let entries: string[] | undefined;
-  try {
-    entries = readdirSync(installsRoot);
-  } catch {
-    entries = undefined;
-  }
   const provided: PinnedToolInstall[] = [];
   const missing: PinnedTool[] = [];
   const seen = new Set<string>();
   for (const tool of tools) {
-    const installDir =
-      entries === undefined
-        ? undefined
-        : findInstall(installsRoot, entries, tool);
-    if (installDir === undefined) {
+    const installDir = findInstall(installsRoot, tool);
+    const pathDirs =
+      installDir === undefined ? undefined : programDirs(installDir);
+    if (installDir === undefined || pathDirs === undefined) {
       missing.push(tool);
       continue;
     }
@@ -382,7 +369,7 @@ export function resolvePinnedTools(
       tool,
       installDir,
       at: installDir,
-      pathDirs: programDirs(installDir),
+      pathDirs,
     });
   }
   return { provided, missing };

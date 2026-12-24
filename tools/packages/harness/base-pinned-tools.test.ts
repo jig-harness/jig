@@ -5,6 +5,9 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { basePinnedTools } from "../../../packages/harness/src/base-pinned-tools.ts";
+import { baseCommitOf } from "../../../packages/harness/src/checkout.ts";
+import type { Order } from "../../../packages/harness/src/protocol.ts";
+import type { Snapshot } from "../../../packages/harness/src/snapshot.ts";
 import { git } from "./git-fixture.ts";
 
 const dirs: string[] = [];
@@ -42,7 +45,7 @@ test("reads the pins of the named commit, not of a later one or the worktree", (
     ok: true,
     tools: [
       { name: "biome", version: "2.1.3", source: ".mise.toml" },
-      { name: "node", version: "20", source: "mise.toml" },
+      { name: "node", version: "22", source: ".mise.toml" },
     ],
   });
 });
@@ -61,4 +64,12 @@ test("names no tool for a commit without mise files and refuses a linked one", (
     ok: false,
     reason: expect.stringContaining(".mise.toml at "),
   });
+});
+
+test("follow-up takes pins from the merge commit", () => {
+  const baseSha = "a".repeat(40);
+  const mergeSha = "b".repeat(40);
+  const order = { kind: "followup.execute", payload: { mergeSha } } as Order;
+  const snapshot = { pr: { baseSha, mergeSha } } as Snapshot;
+  expect(baseCommitOf(order, snapshot)).toBe(mergeSha);
 });

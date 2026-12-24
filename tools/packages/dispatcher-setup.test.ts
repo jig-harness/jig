@@ -91,7 +91,11 @@ describe("mise tools of the base commit", () => {
     git(clone, ["init", "-q"]);
     git(clone, ["config", "user.name", "Jig"]);
     git(clone, ["config", "user.email", "jig@example"]);
-    writeFileSync(join(clone, ".mise.toml"), '[tools]\nbiome = "2.1.3"\n');
+    writeFileSync(join(clone, "mise.toml"), '[tools]\nbiome = "1"\n');
+    writeFileSync(
+      join(clone, ".mise.toml"),
+      '[tools]\nbiome = ["2.1.3", "2.1.4"]\n',
+    );
     git(clone, ["add", "."]);
     git(clone, ["commit", "-q", "-m", "base"]);
     const base = git(clone, ["rev-parse", "HEAD"]).trim();
@@ -102,6 +106,7 @@ describe("mise tools of the base commit", () => {
       await readSetup(async (args) => git(clone, [...args]), sha, never);
     expect((await read(base)).tools).toEqual([
       { name: "biome", version: "2.1.3", source: ".mise.toml" },
+      { name: "biome", version: "2.1.4", source: ".mise.toml" },
     ]);
     expect((await read(head)).tools).toEqual([
       { name: "biome", version: "9.9.9", source: ".mise.toml" },
