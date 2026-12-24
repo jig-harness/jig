@@ -158,6 +158,20 @@ export async function routedTarget(
   return routed;
 }
 
+/** The target in the repository that it was dispatched in. Only labels can name
+ * another one since. */
+function dispatchedTarget(
+  { repositories }: IssueSource,
+  target: DispatchTarget,
+  repo: string,
+): DispatchTarget {
+  const repository = (
+    target.linear?.isRouted ? repositories : [target.repository]
+  ).find((known) => repoName(known) === repo);
+  if (!repository) throw new RequestRefusal("not-found");
+  return { ...target, repository };
+}
+
 export async function boundTarget(
   source: IssueSource,
   { repository, linear }: DispatchTarget,
@@ -385,7 +399,9 @@ export function workDispatchActions(
         if (!access.repositories.includes(repo))
           throw new RequestRefusal("not-found");
       };
-      requireVisible(repoName(known.repository));
+      // A repeated request for a routed issue is judged by the repository of its
+      // dispatch, which the labels may have left since.
+      if (!known.linear?.isRouted) requireVisible(repoName(known.repository));
 
       return await inTurn(async () => {
         const replayed = hub.findViewerDispatchReplay(
@@ -396,13 +412,8 @@ export function workDispatchActions(
           throw new RequestRefusal("key-reused");
         if (replayed.kind === "prior") {
           requireVisible(replayed.repoId);
-          // A dispatch keeps its repository when the labels change after it.
-          if (
-            !known.linear?.isRouted &&
-            replayed.repoId !== repoName(known.repository)
-          )
-            throw new RequestRefusal("not-found");
-          if (known.linear) await boundTarget(source, known);
+          const dispatched = dispatchedTarget(source, known, replayed.repoId);
+          if (dispatched.linear) await boundTarget(source, dispatched);
           return replyRecorded(
             message.id,
             replayed.receipt,
@@ -411,6 +422,7 @@ export function workDispatchActions(
             await labelLinear(known, false, request.signal),
           );
         }
+        requireVisible(repoName(known.repository));
         if (hub.quarantine().active)
           throw new RequestRefusal("quarantine-active");
         const signal = AbortSignal.any([

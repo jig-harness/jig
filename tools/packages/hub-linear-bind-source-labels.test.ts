@@ -163,3 +163,26 @@ test("a publisher that does not serve one of the repositories is named", async (
   );
   expect(refused).toContain(`not "${OTHER_REPO_NAME}"`);
 });
+
+test.each([
+  { default: REPO_NAME, byLabel: {} },
+  { ...published, others: REPO_NAME },
+  { byLabel: { ...published.byLabel, "": REPO_NAME } },
+  { byLabel: { [FIRST]: 7 } },
+])(
+  "a mapping that the host would not start with is no checked publisher: %j",
+  async (repository) => {
+    world = startStandInWorld({ emptyTracker: true });
+    files = writeTestWorkspace(world, {
+      teamRepositories: { [TEAM_ENG_ID]: labelled },
+      publisherRepos: [REPO_NAME, OTHER_REPO_NAME],
+      publisherTeam: { repository },
+    });
+    expect(
+      await command(
+        ["check", TEAM_ENG_KEY, "--publisher", files.publisherConfig],
+        1,
+      ),
+    ).toContain(`teams.${TEAM_ENG_ID}.repository`);
+  },
+);

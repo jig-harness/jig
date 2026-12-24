@@ -356,14 +356,21 @@ function publisherTargets(repository: unknown): readonly string[] | undefined {
   const mapping = object(repository);
   const byLabel = object(mapping?.byLabel);
   if (!mapping || !byLabel) return undefined;
-  const { default: fallback } = mapping;
-  const named = [
+  const { default: fallback, byLabel: _, ...others } = mapping;
+  const labels = Object.keys(byLabel);
+  // The host refuses these at its start, so a check may not pass them.
+  if (
+    Object.keys(others).length > 0 ||
+    labels.length === 0 ||
+    !labels.every((label) => STATE_NAME.test(label))
+  )
+    return undefined;
+  const targets = [
     ...(fallback === undefined ? [] : [fallback]),
     ...Object.values(byLabel),
   ];
-  return named.length > 0 &&
-    named.every((name): name is string => typeof name === "string")
-    ? [...new Set(named)]
+  return targets.every((name): name is string => typeof name === "string")
+    ? [...new Set(targets)]
     : undefined;
 }
 

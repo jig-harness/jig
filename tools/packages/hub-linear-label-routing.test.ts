@@ -219,6 +219,10 @@ test("a label that changes before the offer or before the claim changes the repo
   expect(await refusedWith(env.dispatch({ key: "ENG-1" }))).toStartWith(
     "exclusivity-held: ",
   );
+  // Its start counts for the repository it was started in.
+  expect(env.hub.hub.issueStarts(0)).toMatchObject([
+    { workId: workId("iss-1"), pending: false, repositoryId: REPO_ID },
+  ]);
 });
 
 test("the poll of a team notices that an issue's label names another repository now", async () => {
