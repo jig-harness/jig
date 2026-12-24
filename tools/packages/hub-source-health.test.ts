@@ -252,7 +252,8 @@ test("a hold that opens and ends reaches the feed of its own viewers and of nobo
       repositories: [repository],
     });
   const cursors = new Map<object, string>();
-  /** The holds each viewer's next poll tells, or undefined when it is silent. */
+  /** The holds each viewer's next poll tells, or "silent" when it tells nothing
+   * at all. No poll here may reset the feed or name a row. */
   async function told(path: "snapshot" | "changes") {
     const answers: unknown[] = [];
     for (const [headers] of viewers) {
@@ -266,16 +267,25 @@ test("a hold that opens and ends reaches the feed of its own viewers and of nobo
           : frame("viewer.changes", { cursor: cursors.get(headers) }),
       );
       expect(reply.status).toBe(200);
+      if (path === "changes") {
+        expect(reply.payload).toMatchObject({
+          cursor: expect.any(String),
+          updates: [],
+          removals: [],
+        });
+        expect(reply.payload).not.toHaveProperty("reset");
+      }
       const { cursor, health, healthDelta } = reply.payload as unknown as {
         cursor: string;
         health?: ViewerHealthSummary;
         healthDelta?: ViewerHealthSummary;
       };
       cursors.set(headers, cursor);
+      const told = health ?? healthDelta;
       answers.push(
-        (health ?? healthDelta)?.hubCircuitBreakers?.holds.map(
-          ({ scopeId }) => scopeId,
-        ),
+        told
+          ? told.hubCircuitBreakers?.holds.map(({ scopeId }) => scopeId)
+          : "silent",
       );
     }
     return answers;
@@ -283,16 +293,16 @@ test("a hold that opens and ends reaches the feed of its own viewers and of nobo
 
   expect(await told("snapshot")).toEqual([[], []]);
   await hold(WIDGET_READS);
-  expect(await told("changes")).toEqual([[WIDGET_READS.scopeId], undefined]);
+  expect(await told("changes")).toEqual([[WIDGET_READS.scopeId], "silent"]);
   await hold(SECRET_READS);
-  expect(await told("changes")).toEqual([undefined, [SECRET_READS.scopeId]]);
+  expect(await told("changes")).toEqual(["silent", [SECRET_READS.scopeId]]);
   // A viewer who connects during the holds reads the same.
   expect(await told("snapshot")).toEqual([
     [WIDGET_READS.scopeId],
     [SECRET_READS.scopeId],
   ]);
   await end(WIDGET_READS);
-  expect(await told("changes")).toEqual([[], undefined]);
+  expect(await told("changes")).toEqual([[], "silent"]);
 });
 
 test("Health shows webhook refusals when the Hub reads no sources", async () => {

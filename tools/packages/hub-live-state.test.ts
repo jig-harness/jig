@@ -156,7 +156,7 @@ test("with every host stopped, a scan repairs a lost delivery once and only for 
     obligations: [{ applied: 1 }],
   });
   const seen = await changes(hub, asAlice, alice.cursor);
-  expect(ids(seen.updates)).toContain(LOST);
+  expect(ids(seen.updates)).toEqual([LOST]);
 
   // The next scan reads the open item again. It stays one row, leaves nothing
   // to apply, and still tells nobody else.
