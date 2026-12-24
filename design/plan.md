@@ -849,7 +849,8 @@ come before the waves: the front's sign-in button, a two-person proof, and a
 live test tenant. It runs beside
 the PostgreSQL work, reached only over the private network at first
 ([ADR-0016 v1.21](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-24--company-sign-in-through-oidc-comes-first-on-the-private-network-v121)).
-Teams follow it.
+Teams follow it, starting from the
+[scenarios for two people on one repository](hub-two-people.md).
 
 What it will build after that, one pull request per wave:
 
