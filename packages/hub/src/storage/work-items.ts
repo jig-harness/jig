@@ -452,8 +452,12 @@ export function workItemOperations(
     workId: string,
     nowMs: number,
     newest: ReturnType<typeof newestAttempt>,
+    sharedOpenings?: SharedPullOpenings,
   ): WorkItem["repair"] {
-    const repair = roundState(db, workId, nowMs, { served });
+    const repair = roundState(db, workId, nowMs, {
+      openings: sharedOpenings?.rounds,
+      served,
+    });
     if (!repair) {
       const activeAttempt = newest?.attempt;
       // The takeover still owns its open attempt when the comparison changes.
@@ -535,7 +539,7 @@ export function workItemOperations(
     const running = newest?.attempt.terminal === null;
     const judgment = pullJudgment(db, item, nowMs);
     const published = managed?.has(workId) ?? has("published");
-    const repair = repairOf(workId, nowMs, newest);
+    const repair = repairOf(workId, nowMs, newest, sharedOpenings);
     return {
       workId,
       item,

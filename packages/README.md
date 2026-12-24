@@ -716,6 +716,15 @@ records.
   the check does not allow. Its updates are therefore refused for now, and it
   stays on the pinned version.
 
+**The record of each check.** Every check, passed or failed, adds one line to
+`<jig home>/harness/clients/check-results.jsonl`: the tool, its version, the
+digest of its program, the machine's platform, the revision of the contract
+Jig checks clients against, where the client came from, the time and, for a
+failure, the check that failed. A client is switched to only through a passing
+line for exactly that program, platform and contract revision. When that line
+cannot be written or read, the client in use stays and the next run tries
+again.
+
 **The switch and the way back.** A client that passed is used from the next
 work order on; a running attempt keeps its own. A client that failed is not
 tried again until there is a newer version or `--force` is given, also when the

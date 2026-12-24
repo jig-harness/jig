@@ -26,6 +26,7 @@ import {
 } from "../quota/index.ts";
 import { resolveAccountIdentity, type AccountIdentity } from "../identity.ts";
 import type { RearmPass } from "./rearm.ts";
+import type { DriveRoundContext } from "./round-context.ts";
 import { parkOnWall, refusedSignIn, wallHeadline } from "./wall-park.ts";
 
 import { DRIVER_REPORT_VARIABLE } from "../../../../shared/driver-report.ts";
@@ -222,9 +223,7 @@ export async function runRepairPass(
   // SAME closure keeps this function's own re-check indistinguishable from
   // every other call site's (see this function's own pre-spawn re-check
   // below for why one is needed here at all).
-  mailboxCheckpoint: (opts?: {
-    beforePass?: boolean;
-  }) => Promise<"clear" | "resumed" | number>,
+  mailboxCheckpoint: DriveRoundContext["mailboxCheckpoint"],
   // What a `ci-repair` pass is told beside its detail.
   ci: RepairCi = {},
   deadlineSec: number | (() => number) = passTimeoutSeconds(),
@@ -254,8 +253,7 @@ export async function runRepairPass(
       "  the account-identity claim rewrite did not land before the repair pass — proceeding with a possibly-stale display; the heartbeat retries once this pass exits.",
     );
   }
-  // The pass's round, read before the checkpoint below, which stays the
-  // last await before the spawn.
+  // Read the pass's round before checking dispatch authorization.
   const pr = process.env.DRIVE_PR_TARGET ?? "";
   const round = await repairRound(pr);
   const env = withPassRound(passEnv({ task, detail, ...ci }), round);
@@ -276,8 +274,7 @@ export async function runRepairPass(
   // takeover notification or directive, so an install placed after the
   // checkpoint would let a claim revoked or a directive posted during its
   // probes still spawn the pass. Prepared first, the checkpoint below
-  // stays the last await before the spawn, exactly as its own comment
-  // promises.
+  // stays the last await before an admitted spawn.
   const passPrepared = prepareRoundPass(prepared?.argv ?? repairAgent, {
     env: prepared?.env ?? env,
   });
@@ -289,14 +286,11 @@ export async function runRepairPass(
   let preexisting!: ReturnType<typeof snapshotQuotaSessions>;
   let passStartedAt!: ReturnType<typeof Temporal.Now.instant>;
   try {
-    // Re-checked HERE, after the identity refresh above, not only by the
-    // caller before this function was invoked: that refresh is itself an await
-    // a mailbox directive can land during, so the caller's own pre-dispatch
-    // checkpoint does not cover the gap between it and this spawn — this call
-    // is what makes THIS spawn's own checkpoint the LAST await before `run()`,
-    // matching the ordinary-pass site's invariant, the ledger's claim check
-    // included: a takeover posted during the status wait or a pause before
-    // this repair must not leave a pass running beside the successor.
+    // Walked before the checkpoint, as a review pass's is: the walk covers
+    // every vendor's session tree synchronously and can block for seconds.
+    preexisting = snapshotQuotaSessions();
+    // Rechecked after the preparation, whose identity refresh is itself an
+    // await a directive or takeover can land during.
     const blocked = repairSpawnRefusal(
       await mailboxCheckpoint({ beforePass: true }),
     );
@@ -306,15 +300,9 @@ export async function runRepairPass(
     const stop = stopBeforeSpawn?.();
     if (stop != null)
       return { dispatched: false, resumed: false, code: await stop };
+    identity = resolveAccountIdentity(agent);
     const resolvedDeadlineSec =
       typeof deadlineSec === "function" ? deadlineSec() : deadlineSec;
-    // The before half of reading a refused sign-in, taken last before the
-    // spawn as a review pass takes its own (`review-dispatch.ts`), and the
-    // account the pass bills, as it is spawned — attributing a wall to the
-    // credentials that started this pass, not a login that may replace them
-    // while it runs.
-    identity = resolveAccountIdentity(agent);
-    preexisting = snapshotQuotaSessions();
     passStartedAt = Temporal.Now.instant();
     res = await span("pass", { kind: "repair" }, () =>
       runRoundPass(
@@ -490,6 +478,7 @@ function signInRefusal(
       since,
       now,
       preexistingSessions: snapshot.files,
+      preexistingTranscripts: snapshot.transcripts,
       ...(prepared !== null ? { correlation: prepared.correlation } : {}),
     },
     snapshot.truncatedByVendor,

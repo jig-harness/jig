@@ -31,7 +31,8 @@ export type SetAside = readonly NestedMounts[] | { unknown: string };
 /**
  * Prints the first five fields of each `mountinfo` line of the probe itself
  * and of every pid argument, each section closed by a return code (`0` read,
- * `1` exited, `2` unreadable without proof of exit). Run as
+ * `1` exited, or every thread exiting with its own mount table released,
+ * `2` unreadable without proof of exit). Run as
  * `sh -c <probe> mounts <pid>...`.
  */
 const MOUNT_PROBE = `read_mounts() {
@@ -65,10 +66,61 @@ lone_zombie() {
   # A zombie leader can still have live threads that hold the mounts.
   [ "$state" = Z ] && [ "$threads" = 1 ]
 }
+released_table() {
+  # The thread's own mount table is refused because its mount namespace is
+  # gone (EINVAL), or its working directory or the thread itself is (ENOENT;
+  # dash words it "No such file"). Any other refusal (a denial, exhausted
+  # descriptors) proves nothing, and neither does a table that opens.
+  why=$(LC_ALL=C; { :; } 2>&1 < "$1/mountinfo") && return 1
+  case "$why" in
+    *": Invalid argument" | *": No such file" | *": No such file or directory") return 0 ;;
+  esac
+  return 1
+}
+released_threads() {
+  # Prints the threads listed under task/, failing unless each has begun to
+  # exit (PF_EXITING, 0x4 in the flags field of its stat) and its own mount
+  # table is refused as released_table names. A thread gone since the
+  # listing is passed over; one whose stat cannot be read proves nothing.
+  for task in "/proc/$1/task/"*; do
+    line=
+    { read -r line; } 2>/dev/null < "$task/stat" || line=
+    if [ -z "$line" ]; then
+      [ -e "$task" ] && return 1
+      continue
+    fi
+    set -f
+    set -- \${line##*) }
+    set +f
+    case "\${7:-}" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$(( $7 & 4 ))" -ne 0 ] || return 1
+    released_table "$task" || return 1
+    printf '%s ' "\${task##*/}"
+  done
+}
+all_released() {
+  # Every thread has released its working directory and files: the kernel
+  # drops both before the mount namespace, so such a process holds nothing
+  # in any tree, though it is not a zombie yet (a sandbox's process waiting
+  # for its namespace to empty, say). A thread that has begun to exit can
+  # start no other, so a second listing that names a thread the first did
+  # not (one started meanwhile), or a thread that no longer reads as
+  # released (an exec handing a live thread the leader's id), is no proof,
+  # and neither is a second listing that names no thread while the PID
+  # still answers.
+  first=$(released_threads "$1") || return 1
+  [ -n "$first" ] || return 1
+  second=$(released_threads "$1") || return 1
+  [ -n "$second" ] || pid_gone "$1" || return 1
+  for tid in $second; do
+    case " $first" in *" $tid "*) ;; *) return 1 ;; esac
+  done
+}
 exited() {
-  # kill -0 succeeds for zombies. Read the status after each PID check,
-  # and give a process exiting during the first pair one more inspection.
-  pid_gone "$1" || lone_zombie "$1" ||
+  # kill -0 succeeds for zombies and exiting processes. Read the status after
+  # each PID check, and give a process exiting during the first pair one more
+  # inspection.
+  pid_gone "$1" || lone_zombie "$1" || all_released "$1" ||
     pid_gone "$1" || lone_zombie "$1"
 }
 printf '==self==\\n'

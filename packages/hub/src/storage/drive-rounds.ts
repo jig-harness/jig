@@ -27,6 +27,7 @@ import { blockingControls } from "./controls-in-force.ts";
 import type { RepairServing } from "./host-load.ts";
 import { holdsWork } from "./lapse.ts";
 import {
+  type Opening,
   answeredPoints,
   madeEffect,
   matchesOpeningBase,
@@ -174,13 +175,6 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
       releasedBeforeStart: row.unstarted === 1n,
       ineligible: row.unstarted === 1n && row.ineligible === 1n,
     }));
-}
-
-interface Opening {
-  readonly work_id: string;
-  readonly repo: string;
-  readonly branch: string;
-  readonly baseBranch: string;
 }
 
 const openingFields = sql`e.work_id,lower(json_extract(e.target_body,'$.repo')) AS repo,

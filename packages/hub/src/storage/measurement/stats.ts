@@ -50,6 +50,19 @@ export function add(a: Stats, b: Stats): Stats {
   };
 }
 
+/** What takes these figures away again when it is added. */
+export const negated = (stats: Stats): Stats => ({
+  total: -stats.total,
+  count: -stats.count,
+  denominator: -stats.denominator,
+  missing: -stats.missing,
+  histogram: stats.histogram.map((held) => -held),
+});
+
+/** Whether some set of facts can have these figures. */
+export const possible = ({ count, missing, histogram }: Stats) =>
+  count >= 0 && missing >= 0 && histogram.every((held) => held >= 0);
+
 /** A sum past the safe integers is no longer exact and cannot be published. */
 export const exact = ({ total }: Stats) => Number.isSafeInteger(total);
 
