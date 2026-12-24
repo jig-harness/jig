@@ -10,6 +10,7 @@ import {
 } from "../connection.ts";
 import type { HubRecoveryOptions, OpenRecoveryStore } from "../recover.ts";
 import { recoverStorage } from "../recovered.ts";
+import { writeRun } from "../origin.ts";
 import type { RecoveryStore, StoreReader } from "../recovery-store.ts";
 import {
   type PostgresStoreConfig,
@@ -28,21 +29,46 @@ import { standstill } from "./standstill.ts";
 /** Keeps every other Hub out until the transaction ends. It is no lock on a
  * table: the server's own upkeep takes those too, and a decision would wait for
  * it. */
-const ALONE = "SELECT pg_advisory_xact_lock(hashtext('jig-hub-decisions'))";
+export const ALONE =
+  "SELECT pg_advisory_xact_lock(hashtext('jig-hub-decisions'))";
 
 /** How long the server lets a transaction wait for its Hub. A recovery reads
  * the whole log inside its own, and a decision one answer of it. A Hub whose
  * connection ends loses its transaction at once. */
-const patience = (time: string) =>
+export const patience = (time: string) =>
   `SET idle_in_transaction_session_timeout='${time}'`;
+
+export const RECOVERY_PATIENCE = "10min";
 
 type Deciding = ReturnType<typeof decidingSession>;
 
 /** Every commit counts itself in the database, as in a SQLite file. A server
  * that took over without the last commits, or a restored one, has another
  * count, and the Hub then decides nothing on it. */
-function countedCommits(deciding: Deciding, read: Queries, fence: number) {
+function countedCommits(
+  deciding: Deciding,
+  read: Queries,
+  fence: number,
+  runPath: string | undefined,
+) {
   let commits = -1;
+  let isInFile = true;
+  /** The file may lack one commit and no more, or a server that lost the last
+   * one would pass for this one. So the next decision waits until it stands. */
+  function writeCount() {
+    if (runPath === undefined) return;
+    isInFile = false;
+    writeRun(runPath, { fence, commits });
+    isInFile = true;
+  }
+  function isCounted() {
+    try {
+      if (!isInFile) writeCount();
+    } catch {
+      // Its disk may be full.
+    }
+    return isInFile;
+  }
   function has(count: number, db = deciding.isOpen ? deciding.db : read) {
     const row = first<{ fence: bigint; commits: bigint }>(
       db,
@@ -51,7 +77,7 @@ function countedCommits(deciding: Deciding, read: Queries, fence: number) {
     return Number(row?.fence) === fence && Number(row?.commits) === count;
   }
   return {
-    unchanged: () => commits < 0 || has(commits),
+    unchanged: () => commits < 0 || (has(commits) && isCounted()),
     /** Refuse a new read session on another database than the last commit's. */
     requireLast(db: Queries) {
       if (commits >= 0 && !has(commits, db))
@@ -81,6 +107,12 @@ function countedCommits(deciding: Deciding, read: Queries, fence: number) {
         );
       deciding.commit(() => has(next));
       commits = next;
+      try {
+        writeCount();
+      } catch (error) {
+        // A run may not serve without its file. Later the commit stands.
+        if (commits === 0) throw error;
+      }
       return commits;
     },
   };
@@ -140,14 +172,19 @@ function postgresStore(
 ): RecoveryStore {
   const waits = standstill(server.timeoutMs, false);
   const verify = (db: Queries) => requireInstance(db, server.instance);
-  const deciding = decidingSession(server, waits, [patience("10min")], verify);
+  const deciding = decidingSession(
+    server,
+    waits,
+    [patience(RECOVERY_PATIENCE)],
+    verify,
+  );
   const sessions = readingSessions(server, waits, (db) => {
     verify(db);
     run.requireLast(db);
   });
   const committed = sessions.kept();
   const read = queriesOf(committed.send);
-  const run = countedCommits(deciding, read, fence);
+  const run = countedCommits(deciding, read, fence, server.runPath);
   const readers = momentReaders(sessions);
   const { db, prepare, rollback } = deciding;
   const rows = postgresRecoveryRows(db);

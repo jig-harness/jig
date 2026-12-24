@@ -9,18 +9,15 @@ import type { HubStartupEvidence } from "../server/types.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { PushTransitionKeys } from "../storage/push-seed.ts";
 import type { ListenerStorageConfig } from "../storage/connection.ts";
-import {
-  type HubRecoveryOptions,
-  openHubStorage,
-  recoverHubStorage,
-  type RecoveredHubStorage,
-  rehearseRecovery,
+import { databaseOf, type HubDatabase } from "../storage/database.ts";
+import type {
+  HubRecoveryOptions,
+  RecoveredHubStorage,
 } from "../storage/index.ts";
-import { inspectDatabase, sameDatabase } from "../storage/origin.ts";
 import { diagnose, type FailureContext } from "../storage/recover.ts";
 import type { RecoverySource } from "./config.ts";
 import { failureFields } from "./failure-fields.ts";
-import { Refusal, checked, primary } from "./failure.ts";
+import { Refusal, checked, checkedAsync, primary } from "./failure.ts";
 import {
   connect,
   type Logger,
@@ -59,9 +56,7 @@ function verified<T>(
   throw Refusal.unsafe(result);
 }
 
-type Partitions = ReturnType<
-  ReturnType<typeof openHubStorage>["startupSnapshot"]
->["partitions"];
+type Partitions = Awaited<ReturnType<HubDatabase["snapshot"]>>["partitions"];
 
 /** Every partition must agree with the independent head that replay verified.
  * The listener contract carries one checkpoint, so directory's is pinned only
@@ -140,7 +135,8 @@ export async function recoverAuthority(
     if (!result.ok) report(result.code, context);
     return verified(result);
   };
-  const { databasePath, instance } = storage;
+  const { instance } = storage;
+  const database = checked("storage-unavailable", () => databaseOf(storage));
   const current = await coordinator.readCoordinator(instance.instanceId);
   if (logPath && !current.ok && current.code === "unknown-head") {
     report(current.code);
@@ -150,8 +146,8 @@ export async function recoverAuthority(
   // Only an older log lacks a fence under which this database was written.
   if (
     logPath &&
-    checked("storage-unavailable", () => inspectDatabase(databasePath)).progress
-      .fence > expectedFence.coordinatorFenceToken
+    (await checkedAsync("storage-unavailable", database.lastFence)) >
+      expectedFence.coordinatorFenceToken
   ) {
     report("local-ahead");
     throw Refusal.olderLog(logPath);
@@ -160,9 +156,9 @@ export async function recoverAuthority(
   if (reason === "reconcile") {
     const recorded = reported(await coordinator.readRun(instance.instanceId));
     if (
-      !checked("storage-unavailable", () =>
-        sameDatabase(databasePath, recorded),
-      )
+      !(await checkedAsync("storage-unavailable", () =>
+        database.isLastRuns(recorded),
+      ))
     ) {
       report("restore-required");
       throw Refusal.restore();
@@ -180,23 +176,20 @@ export async function recoverAuthority(
     ...(pushTransitionKeys ? { pushTransitionKeys } : {}),
   };
   verified(
-    await rehearseRecovery(storage, {
+    await database.rehearse({
       ...options,
       ...(onRehearsed ? { onRehearsed } : {}),
     }),
   );
   await beforeFence?.();
-  const authority = verified(await recoverHubStorage(storage, options));
+  const authority = verified(await database.recover(options));
   try {
     const {
       schemaVersion,
       quarantineEndsAtMs,
       authorityGeneration,
       partitions,
-    } = checked("storage-unavailable", () => {
-      using reader = openHubStorage(storage);
-      return reader.startupSnapshot();
-    });
+    } = await checkedAsync("storage-unavailable", database.snapshot);
     const recovery = pinEvidence(
       authority,
       partitions,
@@ -227,7 +220,7 @@ export async function rehearseRestore(
   );
   if (!current.ok) diagnose(ports.onFailure, current.code);
   const expectedFence = verified(current);
-  const result = await rehearseRecovery(storage, {
+  const result = await databaseOf(storage).rehearse({
     ...ports,
     expectedFence,
     reason: "restore",

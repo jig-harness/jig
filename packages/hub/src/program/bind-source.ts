@@ -880,7 +880,7 @@ async function handleCheck(
         }
       : {}),
   };
-  const hubWork = readCheckHubPickupPreview({
+  const hubWork = await readCheckHubPickupPreview({
     storage: config.storage,
     organizationId: linear.organizationId,
     team,

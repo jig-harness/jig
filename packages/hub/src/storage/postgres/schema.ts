@@ -1,7 +1,6 @@
 // Scope: the Hub's schema in a PostgreSQL database. It is made from the same
 // preserved steps as the SQLite one, so the two cannot drift apart, and names
-// each place where PostgreSQL needs other words. Nothing in the Hub program
-// opens such a database yet.
+// each place where PostgreSQL needs other words.
 import type { SQL, TransactionSQL } from "bun";
 import { HubStorageError } from "../connection.ts";
 import { migrations } from "../schema.ts";
@@ -248,14 +247,18 @@ WHEN (NEW.source='forge') EXECUTE FUNCTION keep_head_change();`,
 WHEN (OLD.source='forge') EXECUTE FUNCTION keep_head_change();`,
     },
     {
+      // Two rows compared as a whole print otherwise once a dump is restored,
+      // and the restored database would not be the Hub's any more.
       sqlite: sqliteTrigger(13, "forge_read_stable"),
       postgres: `${refuseHeadChange}
 ${refuseForgeRead}
 CREATE TRIGGER forge_read_stable
 BEFORE UPDATE OF p,source,event_id,revision,binding,observed_ms,details ON observation FOR EACH ROW
 WHEN ((OLD.source='forge' OR NEW.source='forge')
-  AND (OLD.p,OLD.source,OLD.event_id,OLD.revision,OLD.binding,OLD.observed_ms,OLD.details)
-    IS DISTINCT FROM (NEW.p,NEW.source,NEW.event_id,NEW.revision,NEW.binding,NEW.observed_ms,NEW.details))
+  AND (OLD.p IS DISTINCT FROM NEW.p OR OLD.source IS DISTINCT FROM NEW.source
+    OR OLD.event_id IS DISTINCT FROM NEW.event_id OR OLD.revision IS DISTINCT FROM NEW.revision
+    OR OLD.binding IS DISTINCT FROM NEW.binding OR OLD.observed_ms IS DISTINCT FROM NEW.observed_ms
+    OR OLD.details IS DISTINCT FROM NEW.details))
 EXECUTE FUNCTION refuse_forge_read();`,
     },
   ],
@@ -284,8 +287,8 @@ CREATE UNIQUE INDEX ${table}_rowid ON ${table}(rowid);`,
     )
     .join("\n");
 
-/** The steps as PostgreSQL runs them. No Hub has opened a PostgreSQL database
- * yet: from the first one on, a step stays as it is here too. A difference that
+/** The steps as PostgreSQL runs them. A step that a release has run stays as it
+ * is here too. A difference that
  * no longer matches its step exactly once is a mistake in this file. SQLite's
  * INTEGER holds 64 bits, PostgreSQL's only 32, so every such column is a BIGINT
  * here. */
@@ -456,7 +459,7 @@ async function requireSafeIntegers(tx: TransactionSQL): Promise<void> {
  *
  * A wait that ends, also early by `early`, drops the connection. The server
  * then rolls back, or it had the whole transaction already. */
-export async function withinMinute(
+async function withinMinute(
   sql: SQL,
   early: AbortSignal | undefined,
   work: (tx: TransactionSQL) => Promise<void>,
@@ -501,7 +504,8 @@ export async function requirePostgresHub(
 }
 
 export interface PostgresMigration {
-  /** Runs in the same transaction as the steps, as its last part. */
+  /** Runs in the same transaction as the steps, as its last part, also when the
+   * database needs no step. What it throws undoes them. */
   readonly beforeCommit?: (tx: TransactionSQL) => Promise<void>;
   /** The version to stop at. A released Hub takes the current one. */
   readonly target?: number;
@@ -530,16 +534,13 @@ export async function migratePostgresHub(
     const version = await storedVersion(tx, steps);
     if (version > target) refuse("Hub schema is newer than its target");
     const isNew = await installLibrary(tx);
-    if (version === target) {
-      if (isNew) await recordRows(tx);
-      return;
-    }
     if (version === 0) await tx.unsafe(stamp);
     for (const text of steps.slice(version, target))
       await tx.unsafe(text).simple();
-    await recordRows(tx);
-    await tx`INSERT INTO hub_schema VALUES (1,${APPLICATION},${target})
-      ON CONFLICT(singleton) DO UPDATE SET version=excluded.version`;
+    if (isNew || version < target) await recordRows(tx);
+    if (version < target)
+      await tx`INSERT INTO hub_schema VALUES (1,${APPLICATION},${target})
+        ON CONFLICT(singleton) DO UPDATE SET version=excluded.version`;
     await beforeCommit?.(tx);
   });
 }

@@ -1,7 +1,5 @@
 import { observedQueries } from "./observed-queries.ts";
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
-import { mkdtempSync, rmSync } from "node:fs";
-import { join } from "node:path";
 import { sql } from "drizzle-orm/sql";
 import {
   addedPartitionKind,
@@ -33,12 +31,10 @@ import {
   orderedPartitions,
   type Queries,
   readHead,
-  readStored,
   safeInteger,
   storedInteger,
 } from "./connection.ts";
-import { copyDatabase } from "./copy.ts";
-import { admitAlone, type DatabaseFiles, inspectDatabase } from "./origin.ts";
+import { admitAlone, inspectDatabase } from "./origin.ts";
 import {
   canonicalJson,
   outstandingEffect,
@@ -53,7 +49,6 @@ import { collectPushTransitions, recordPushTransitions } from "./push-reads.ts";
 import { type PushTransitionKeys, pushTransitionReads } from "./push-seed.ts";
 import { handoverUnproven } from "./rollout-handover.ts";
 import { type RecoveryStore, sqliteStore } from "./recovery-store.ts";
-import { recoveryRows } from "./row-changes.ts";
 import { readDecisionTime, readPosition } from "./recovery-position.ts";
 
 export interface HubRecoveryOptions {
@@ -147,7 +142,7 @@ function decodeDecision(transition: string, seq?: number) {
   return { serial, opId };
 }
 
-class RecoveryStopped extends Error {
+export class RecoveryStopped extends Error {
   readonly code: Extract<RecoveryResult<never>, { ok: false }>["code"];
   /** The entry that stopped recovery, when it is not the one being checked. */
   readonly seq: number | undefined;
@@ -161,7 +156,7 @@ class RecoveryStopped extends Error {
 
 /** What recovery is checking, so whatever stops it can be reported with the
  * partition and the entry it concerns. */
-class RecoveryPlace {
+export class RecoveryPlace {
   context: FailureContext | undefined;
 
   at(partition: string, seq: number) {
@@ -215,7 +210,7 @@ export function applyPurgeMarkers(
   }
 }
 
-function fences(
+export function fences(
   config: Pick<ListenerStorageConfig, "instance">,
   options: HubRecoveryOptions,
 ) {
@@ -236,7 +231,7 @@ function fences(
 
 /** The authority generation in force: that of the last restore in the log, or
  * before one the generation the Hub was provisioned with. */
-async function currentGeneration(
+export async function currentGeneration(
   { instance }: Pick<ListenerStorageConfig, "instance">,
   { coordinator }: HubRecoveryOptions,
 ) {
@@ -248,7 +243,7 @@ async function currentGeneration(
 
 /** A restore commits its generation with its epoch, so only a copy can be at
  * an earlier one, and no database is ever ahead of the log. */
-function verifyGeneration(
+export function verifyGeneration(
   { generation }: LocalPositions,
   current: number,
   reason: HubRecoveryOptions["reason"],
@@ -311,7 +306,7 @@ function verifyChain(
 }
 
 /** What this database holds of each partition, and its place in the order. */
-function localPositions(db: Queries) {
+export function localPositions(db: Queries) {
   const heads = db
     .all<{ p: string }>(sql`SELECT p FROM partition_head`)
     .flatMap(({ p }) => {
@@ -610,7 +605,7 @@ async function repeatLostPurges(
  * still holds the text, and a later release would append it to the log again.
  * It is refused whole, to be recreated with its log.
  */
-function holdsReason(db: Queries): boolean {
+export function holdsReason(db: Queries): boolean {
   const rows = db.all<{ arguments: string }>(
     sql`SELECT arguments FROM control_request`,
   );
@@ -628,7 +623,7 @@ function holdsReason(db: Queries): boolean {
 
 /** Read what a recovery needs from the log: the decisions this database misses
  * and the purge markers. A rehearsal reads under the fence still current. */
-async function readReplay(
+export async function readReplay(
   { log, reason }: HubRecoveryOptions,
   fence: RecoveryFence,
   local: LocalPositions,
@@ -645,7 +640,7 @@ async function readReplay(
 type Replay = Awaited<ReturnType<typeof readReplay>>;
 
 /** Write what the database misses. This checks each row it replaces. */
-async function applyReplay(
+export async function applyReplay(
   { db, apply, writes }: Pick<RecoveryStore, "db" | "apply" | "writes">,
   { adopted, entries, markers, position }: Replay,
   fence: RecoveryFence,
@@ -690,43 +685,6 @@ export interface FailureContext {
   readonly seq?: number;
 }
 
-/** Apply a replay to a copy that is then deleted. Only writing it proves that
- * the rows of this database are the ones that the log expects. */
-async function tryReplay(
-  config: ListenerStorageConfig,
-  { foreignLog, backup }: DatabaseFiles,
-  replay: Replay,
-  fence: RecoveryFence,
-  place: RecoveryPlace,
-  onRehearsed: HubRecoveryOptions["onRehearsed"],
-  pushTransitionKeys?: PushTransitionKeys,
-  nowMs?: number,
-) {
-  const directory = mkdtempSync(`${config.databasePath}-rehearsal-`);
-  const databasePath = join(directory, "hub.sqlite");
-  try {
-    copyDatabase(config.databasePath, databasePath, foreignLog);
-    admitAlone(databasePath, backup);
-    const { sqlite, db } = connect({ ...config, databasePath });
-    try {
-      sqlite.run("BEGIN IMMEDIATE");
-      await applyReplay(
-        { db, ...recoveryRows(sqlite) },
-        replay,
-        fence,
-        place,
-        pushTransitionKeys,
-        nowMs,
-      );
-      onRehearsed?.(db);
-    } finally {
-      sqlite.close();
-    }
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-}
-
 export function diagnose(
   report: HubRecoveryOptions["onFailure"],
   error: unknown,
@@ -739,7 +697,7 @@ export function diagnose(
   }
 }
 
-function stopped(error: unknown) {
+export function stopped(error: unknown) {
   if (error instanceof RecoveryStopped) return failure(error.code);
   // Trying again cannot help a database that its log does not fit.
   return failure(
@@ -747,51 +705,6 @@ function stopped(error: unknown) {
       ? "checkpoint-mismatch"
       : "unavailable",
   );
-}
-
-/** Find out whether a recovery would succeed. It changes neither the database
- * nor the log, so a refusal disturbs no Hub that is serving. */
-export async function rehearseRecovery(
-  config: ListenerStorageConfig,
-  options: HubRecoveryOptions,
-): Promise<RecoveryResult<void>> {
-  const place = new RecoveryPlace();
-  try {
-    const { previous, next } = fences(config, options);
-    const files = inspectDatabase(config.databasePath);
-    if (options.reason === "reconcile" && files.foreignLog)
-      throw new RecoveryStopped("restore-required");
-    const local = readStored(
-      config,
-      (db) => ({ ...localPositions(db), outdated: holdsReason(db) }),
-      files.foreignLog ? files : undefined,
-    );
-    if (local.outdated) throw new RecoveryStopped("invalid-input");
-    const replay = await readReplay(options, next, local, place, previous);
-    const current = await currentGeneration(config, options);
-    verifyGeneration(local, current, options.reason);
-    if (replay.adopted.length + replay.entries.length)
-      await tryReplay(
-        config,
-        files,
-        replay,
-        next,
-        place,
-        options.onRehearsed,
-        options.pushTransitionKeys,
-        options.now?.(),
-      );
-    else if (options.onRehearsed)
-      readStored(
-        config,
-        options.onRehearsed,
-        files.foreignLog ? files : undefined,
-      );
-    return success(undefined);
-  } catch (error) {
-    diagnose(options.onFailure, error, place.of(error));
-    return stopped(error);
-  }
 }
 
 /** Opens the store once the old coordinator is fenced. `fence` is the token of

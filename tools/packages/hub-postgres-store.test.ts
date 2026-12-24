@@ -17,6 +17,7 @@ import {
   openPostgresStorage,
   provisionPostgres,
 } from "../../packages/hub/src/storage/postgres/connection.ts";
+import { migratePostgresHub } from "../../packages/hub/src/storage/postgres/schema.ts";
 import { awaitCount } from "../../packages/hub/src/storage/postgres/standstill.ts";
 import {
   type ContractEngine,
@@ -482,6 +483,30 @@ test.skipIf(!address)(
         /identity mismatch/,
       );
     await provisionPostgres(store.config);
+    await store.database
+      .owner`INSERT INTO partition_head VALUES ('host:other','tracker',0,NULL,NULL)`;
+    expect(
+      await openPostgresStorage(store.config).then(() => "opened", String),
+    ).toMatch(/invalid tracker partition identity/);
+    await store.database.owner`DELETE FROM partition_head WHERE p='host:other'`;
+    // Its own Hub, an earlier release, must still open what was refused here.
+    await using older = await disposableDatabase(
+      address ?? "",
+      "storage",
+      [],
+      "C",
+    );
+    await migratePostgresHub(older.owner, { target: 5 });
+    await older.owner`INSERT INTO instance_root VALUES (1,'other',1,'d',0)`;
+    expect(
+      await provisionPostgres({
+        ...store.config,
+        url: older.url.href,
+      }).then(() => "opened", String),
+    ).toMatch(/identity mismatch/);
+    expect([
+      ...(await older.owner`SELECT version::int AS version FROM hub_schema`),
+    ]).toEqual([{ version: 5 }]);
     await store.database
       .owner`UPDATE partition_head SET applied_seq=9007199254740992 WHERE p='work'`;
     expect(

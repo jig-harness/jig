@@ -127,18 +127,19 @@ function readRun(databasePath: string): Progress | undefined {
     : undefined;
 }
 
-/** Whether this database is the one the last run wrote, and not a copy of it.
- * A stopped run has a final count in the independent log. After a crash the
- * file beside the database has the count, or lacks the last commit. A run
- * that made only its first commit died before it served. Anything else, also
- * a missing file, is unclear. */
-export function sameDatabase(
+/** Whether a database at `progress` is the one the last run wrote, and not a
+ * copy of it. A stopped run has a final count in the independent log. After a
+ * crash the file beside the database has the count, or lacks the last commit.
+ * A run that made only its first commit died before it served. Anything else,
+ * also a missing file, is unclear. */
+export function isLastRun(
   databasePath: string,
   recorded: RecordedRun | undefined,
+  inspect: () => Progress | undefined,
 ): boolean {
   const before = readRun(databasePath);
-  const { progress, main, foreignLog } = inspectDatabase(databasePath);
-  if (!main || foreignLog) return false;
+  const progress = inspect();
+  if (!progress) return false;
   const { fence, commits } = progress;
   const last = recorded?.coordinatorFenceToken ?? 0;
   if (fence > last) return commits === 0;
@@ -155,6 +156,15 @@ export function sameDatabase(
     commits <= after.commits + 1
   );
 }
+
+export const sameDatabase = (
+  databasePath: string,
+  recorded: RecordedRun | undefined,
+) =>
+  isLastRun(databasePath, recorded, () => {
+    const { progress, main, foreignLog } = inspectDatabase(databasePath);
+    return main && !foreignLog ? progress : undefined;
+  });
 
 /** Make the main file of a copy a database of its own. The caller holds a new
  * recovery epoch, so a stop after this still leaves a copy to restore. A
@@ -183,7 +193,7 @@ export function writeApplicationId(databasePath: string, id: number) {
   }
 }
 
-function writeRun(databasePath: string, { fence, commits }: Progress) {
+export function writeRun(databasePath: string, { fence, commits }: Progress) {
   // A new run replaces whatever an earlier one, or another program, left.
   if (commits === 0)
     rmSync(runFile(databasePath), { recursive: true, force: true });
