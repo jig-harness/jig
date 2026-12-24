@@ -1,12 +1,21 @@
 import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   enableLoopStalls,
   type LoopStall,
   observeLoopPass,
 } from "../../packages/hub/src/adapters/loop-stalls.ts";
+import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
+import {
+  createSqliteRecoveryCopy,
+  createSqliteRecoveryLog,
+  openSqliteRecoveryLog,
+} from "../../packages/hub/src/recovery-log/sqlite.ts";
 import { runCommits } from "../../packages/hub/src/storage/origin.ts";
+import { entry } from "../packages/recovery-log/sqlite-process.ts";
 import { grant } from "./hub-storage-fixture.ts";
 import { open, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 
@@ -39,7 +48,7 @@ test("the SQLite checkpoint is measured apart from its caller", () => {
   ]);
 });
 
-test("a local commit and its checkpoint each account for their own time", () => {
+test("a local commit's flush and its checkpoint each account for their own time", () => {
   using fixture = recoveryFixture();
   const { db } = fixture;
   const file = runCommits(db, fixture.config.databasePath, 2, undefined);
@@ -68,7 +77,7 @@ test("a local commit and its checkpoint each account for their own time", () => 
   expect(runs).toHaveBeenCalledWith("COMMIT");
   expect(queries).toHaveBeenCalledWith("PRAGMA wal_checkpoint(TRUNCATE)");
   expect(samples.sort((a, b) => a.name.localeCompare(b.name))).toEqual([
-    { name: "storage.local-commit", milliseconds: 200, rows: 0, bytes: 0 },
+    { name: "storage.local-flush", milliseconds: 200, rows: 0, bytes: 0 },
     { name: "storage.wal-checkpoint", milliseconds: 300, rows: 0, bytes: 0 },
   ]);
 });
@@ -286,7 +295,114 @@ test("the run file's flush is measured apart from the local commit", () => {
       .filter(({ name }) => name !== "storage.wal-checkpoint")
       .sort((a, b) => a.name.localeCompare(b.name)),
   ).toEqual([
-    { name: "storage.local-commit", milliseconds: 150, rows: 0, bytes: 0 },
+    { name: "storage.local-flush", milliseconds: 150, rows: 0, bytes: 0 },
     { name: "storage.run-file-flush", milliseconds: 250, rows: 0, bytes: 0 },
   ]);
 });
+
+/** Append to a log that has a synchronous copy. `delay` returns the
+ * milliseconds that one statement takes on the log's or the copy's file. */
+async function timedMirroredAppend(
+  delay: (file: "log" | "copy", statement: string) => number,
+  options: { readonly firstWrite?: boolean } = {},
+) {
+  const directory = fs.mkdtempSync(join(tmpdir(), "jig-copy-timing-"));
+  try {
+    const path = join(directory, "log.sqlite");
+    const copyPath = join(directory, "copy.sqlite");
+    createSqliteRecoveryLog(path, "hub", ["work"]);
+    createSqliteRecoveryCopy(path, copyPath);
+    using log = openSqliteRecoveryLog(path, { copyPath });
+    let head = EMPTY_RECOVERY_CHECKPOINT;
+    if (!options.firstWrite) {
+      const first = await log.append(entry("first", head));
+      if (!first.ok) throw new Error(first.code);
+      head = first.value;
+    }
+    let time = 0;
+    const charge = (db: Database, statement: string) => {
+      time += delay(
+        db.filename.endsWith("copy.sqlite") ? "copy" : "log",
+        statement,
+      );
+    };
+    const run = Database.prototype.run;
+    const query = Database.prototype.query;
+    using _runs = spyOn(Database.prototype, "run").mockImplementation(function (
+      this: Database,
+      ...args: Parameters<Database["run"]>
+    ) {
+      charge(this, args[0]);
+      return run.apply(this, args);
+    } as Database["run"]);
+    using _queries = spyOn(Database.prototype, "query").mockImplementation(
+      function (this: Database, statement: string) {
+        charge(this, statement);
+        return query.call(this, statement);
+      } as Database["query"],
+    );
+    const samples: LoopStall[] = [];
+    let worst: LoopStall | null = null;
+    {
+      using stalls = enableLoopStalls({
+        now: () => time,
+        emit: (sample) => samples.push(sample),
+      });
+      const appended = await observeLoopPass("source-refresh", () =>
+        log.append(entry("next", head)),
+      );
+      expect(appended).toMatchObject({ ok: true });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      worst = stalls.worst();
+    }
+    return {
+      samples: samples
+        .map(({ name, milliseconds }) => [name, milliseconds] as const)
+        .sort(([a], [b]) => a.localeCompare(b)),
+      worst,
+    };
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+for (const [statement, logName, copyName, firstWrite] of [
+  [
+    "BEGIN IMMEDIATE",
+    "storage.recovery-lock-wait",
+    "storage.recovery-copy-lock-wait",
+    false,
+  ],
+  ["COMMIT", "storage.recovery-flush", "storage.recovery-copy-flush", false],
+  [
+    "PRAGMA wal_checkpoint(PASSIVE)",
+    "storage.recovery-fold",
+    "storage.recovery-copy-fold",
+    true,
+  ],
+] as const)
+  test(`a slow copy is told apart from the log at ${statement}`, async () => {
+    const onCopy = once(statement, 250);
+    const copy = await timedMirroredAppend(
+      (file, seen) => (file === "copy" ? onCopy(seen) : 0),
+      { firstWrite },
+    );
+    expect(copy.samples).toEqual([[copyName, 250]]);
+    expect(copy.worst).toMatchObject({ name: copyName, milliseconds: 250 });
+
+    const slowLog = once(statement, 150);
+    const slowCopy = once(statement, 250);
+    const both = await timedMirroredAppend(
+      (file, seen) => (file === "copy" ? slowCopy(seen) : slowLog(seen)),
+      { firstWrite },
+    );
+    expect(both.samples).toEqual([
+      [copyName, 250],
+      [logName, 150],
+    ]);
+    // Health shows the whole pause, not one of its parts.
+    expect(both.worst).toMatchObject({
+      name: "loop.combined",
+      milliseconds: 400,
+    });
+  });
