@@ -221,6 +221,39 @@ for (const at of ["pg_terminate_backend", "pg_xact_status"])
   );
 
 test.skipIf(!address)(
+  "a decision that outlives an unanswered statement is refused as one that waited too long",
+  async () => {
+    await using store = await postgres();
+    await using proxy = await cutProxy(store.database.url);
+    // Long enough for the statements before that one, also on a busy machine.
+    using hub = await openPostgresStorage({
+      ...store.config,
+      url: proxy.url.href,
+      timeoutMs: 5 * STANDSTILL,
+    });
+    await proxy.breakAt({ at: "AS unanswered", how: "answer-lost" });
+    await turn();
+    // As a gathered decision does: one part fails, and the others go on.
+    expect(
+      hub.mutate("work", [], (tx) => {
+        order(tx, "slow");
+        tx.run("SAVEPOINT part");
+        expect(() => tx.all("SELECT 1 AS unanswered")).toThrow(
+          "no answer within",
+        );
+        tx.run("ROLLBACK TO part");
+        return accepted;
+      }),
+    ).toEqual({ ok: false, code: "busy", postgresCode: "deadline" });
+    expect(await proxy.broken()).toBe(true);
+    await turn();
+    expect(orders(hub.db)).toEqual([]);
+    expect(hub.mutate("work", [], work("next"))).toEqual(accepted);
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
   "many statements together keep the Hub waiting no longer than one may",
   async () => {
     await using store = await postgres(STANDSTILL);

@@ -151,6 +151,8 @@ export function decidingSession(
 ) {
   const session = keptSession(server, waits, setup, verify);
   let isOpen = false;
+  /** Why the open transaction lost its session. */
+  let cause: unknown;
 
   function requireClosed() {
     // The inner `COMMIT` would store the first half of the outer decision.
@@ -162,6 +164,7 @@ export function decidingSession(
    * counts as open, until it is rolled back. */
   function begin(...first: readonly string[]) {
     requireClosed();
+    cause = undefined;
     isOpen = true;
     session.send("BEGIN ISOLATION LEVEL READ COMMITTED");
     for (const text of first) session.send(text);
@@ -223,7 +226,11 @@ export function decidingSession(
       // one, the rest of it would be stored alone.
       if (session.lost && !isOpen && !(error instanceof PostgresPaused))
         session.replace();
-      throw error;
+      if (!session.lost || !isOpen) throw error;
+      // A decision may go on after a part of it failed. What it asks next fails
+      // for the same cause, and that one says whether to try again.
+      cause ??= error;
+      throw cause;
     }
   });
 
