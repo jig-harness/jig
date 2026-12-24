@@ -220,6 +220,33 @@ for (const at of ["pg_terminate_backend", "pg_xact_status"])
   );
 
 test.skipIf(!address)(
+  "a decision that outlives an unanswered statement is refused as one that waited too long",
+  async () => {
+    await using store = await postgres(STANDSTILL);
+    using hub = await openPostgresStorage(store.config);
+    await turn();
+    // As a gathered decision does: one part fails, and the others go on.
+    expect(
+      hub.mutate("work", [], (tx) => {
+        order(tx, "slow");
+        tx.run("SAVEPOINT part");
+        expect(() => tx.all("SELECT pg_sleep(30)")).toThrow("no answer within");
+        tx.run("ROLLBACK TO part");
+        return accepted;
+      }),
+    ).toEqual({ ok: false, code: "busy", postgresCode: "deadline" });
+    await turn();
+    expect(orders(hub.db)).toEqual([]);
+    expect(
+      hub.mutate("work", [], (tx) => {
+        order(tx, "next");
+        return accepted;
+      }),
+    ).toEqual(accepted);
+  },
+);
+
+test.skipIf(!address)(
   "many statements together keep the Hub waiting no longer than one may",
   async () => {
     await using store = await postgres(STANDSTILL);
