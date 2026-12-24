@@ -32,9 +32,14 @@ into the site alone ([Which document wins](README.md#which-document-wins)).
   the exact rule.
 - **An agent.** A coding agent sent to the site. It reads the Markdown copy
   the site serves beside each page.
+- **The head of information security (CISO).** They decide what an agent may
+  reach. They ask what data leaves, who holds the credentials and what is
+  missing. Each point on a page for them states its own gap.
 
-Visitor pages serve the evaluator. Reference pages serve the adopter and the
-agent.
+The Security page serves the head of information security. The other visitor
+pages serve the evaluator. Reference pages serve the adopter and the agent.
+The [site map](../design/website.md#the-site-map) names the reader and the
+question of each part of the site.
 
 ## The voice
 
@@ -71,7 +76,9 @@ What they share:
 - A workshop image appears once, to name a thing, and goes no further.
 - The tense is the present.
 - The home page and the adoption pages say "you". Every other page names a
-  generic actor: a team, a maintainer, an agent.
+  generic actor: a team, a maintainer, an agent. The
+  [message texts](../design/website.md#the-message-the-delivery-line) and the
+  hub's status keep their "you" on any page.
 - No adjective sells.
 
 ## Names
@@ -82,20 +89,24 @@ A reader meets these names for Jig's parts
 - **Jig** is the product, its dashboard and its installed app.
 - **the hub**, in lower case, is the server a team runs. Use it only where a
   page explains installing, operating or choosing how to run Jig (such as the
-  two steps); day-to-day dashboard copy and notifications never name the hub
+  ways to run it); day-to-day dashboard copy and notifications never name the hub
   and say "Jig" instead ("Can't reach Jig").
 - **machine** is a computer where agents work.
 
 Harness, dispatcher, runner, front, station, line and Relay are the words of
 the code, the designs and the maintainers' documents. Existing visitor pages
 still keep the factory story ("station", "line"), "harness", and `v0.442.6`'s
-"dispatcher" until rewritten; new user-facing text avoids them.
+"dispatcher" until rewritten; new user-facing text avoids them. The page
+name "The line" stays.
 
-Jig comes in two steps, and a page that says how Jig runs tells both
+A page that says how Jig runs tells both ways
 ([ADR-0016 § v1.17](adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-22--two-steps-in-your-session-and-with-a-hub-v117)):
 Jig in your session (outside managed scope), and Jig with a hub. Where the
 hub runs and how it hears of a change for each source are settings of the
-second step, never levels.
+second way, never levels. A page that describes the hub carries the
+[hub's status](../design/website.md#the-message-the-delivery-line).
+A page that shows the stations of the line says what a station is at its
+first use, or calls them steps.
 
 ## Banned on visitor pages
 
@@ -106,14 +117,37 @@ second step, never levels.
 - A term of art before its plain meaning. Say what the thing does, then give
   its name and link the glossary.
   This rule covers terms Jig coins, not terms a reader brings, such as “software factory”.
+- "Software factory" in the site's headline or opening.
 - A sentence over 30 words.
 - Two semicolons in one sentence.
 - A parenthesis that holds more than three items.
 - "Today", "so far", "not yet" or "still" as a marker of time.
-- "Leverage", "seamless", "robust", "powerful", "best-in-class".
-- A rhetorical question as a transition.
-- An aside between dashes where a sentence of its own would do.
+- "Leverage", "seamless", "robust", "powerful", "best-in-class", "simply",
+  "at scale", "under the hood".
+- A rhetorical question as a transition, or one the next sentence answers.
+- An em dash, or an aside between dashes where a sentence of its own would do.
 - The passive voice where the actor is known.
+
+### Patterns that read as machine-written
+
+A reader who meets one of these stops trusting the page. They bind headings,
+captions, buttons and labels as much as running text.
+
+- **A tally as rhetoric.** "One request", "Two steps", "Three things to
+  know". Name the thing. A number stays where a reader needs it to act.
+- **Clipped halves.** "Same rules. Every change." Write one sentence with a
+  verb.
+- **A slogan as a heading.** A heading says what the section holds.
+- **"Not X but Y"** where nobody claimed X. Say Y.
+- **Threes for the rhythm.** List what there is, whether that is two or five.
+- **A closing line that sums up.** End on the last fact.
+- **An invented story that the page hangs on.** A reader starts at the most
+  prominent block, not at the paragraph that introduces the story. Explain
+  the steps themselves, and link to a real case.
+- **A block that needs the one before it.** Each block names its subject.
+
+A test for a doubtful sentence: say it aloud to a colleague across the desk.
+If nobody would say it, rewrite it.
 
 ## What the check counts
 
@@ -144,8 +178,54 @@ document, with its sentence.
 
 ## Before and after
 
-Each pair shows a passage written for a reviewer, then the same facts written
+Each pair shows a passage that fails this guide, then the same facts written
 for a visitor.
+
+### A heading that counts
+
+Before:
+
+> **Two steps**
+
+After:
+
+> **How a team runs it**
+
+The first heading counts the paragraphs below it. The second says what they
+answer.
+
+### A story the reader has to learn first
+
+Before:
+
+> An invented example, #42: a team wants to export its contacts. Each step
+> leaves a record the next one reads.
+
+The most prominent block under this text is a card labelled "#42 Export as
+CSV". A reader looks at the card first, and it means nothing without the
+paragraph above it. The second sentence describes the page's own idea and
+tells the reader nothing about Jig.
+
+After, one sentence at each step of the picture, such as:
+
+> **Check:** Your team's tests and rules run on the new code. If something
+> fails, the change goes to Repair.
+
+Each sentence stands alone, and names who or what acts. A link beside the
+picture leads to a real pull request that failed a check and was repaired.
+
+### A sentence that admires itself
+
+Before:
+
+> It starts work by itself and brings you the decisions that are yours.
+
+After:
+
+> It starts work by itself and asks you when a change needs a decision.
+
+"The decisions that are yours" sounds considered and leaves the reader to
+work out when they are asked.
 
 ### A bullet that carries every list
 
@@ -217,10 +297,11 @@ is, and "well" promises nothing a reader can check.
 
 After:
 
-> Jig is the rules a repository's AI coding agents follow, the step-by-step
-> procedures they run and the checks their work must pass. As a
-> [harness](../GLOSSARY.md), it carries each change from pickup to merge.
+> Jig is a toolkit you add to a repository. With it, AI coding agents such as
+> Claude Code or Codex can take an issue to a pull request that is ready to
+> merge.
 
-The first sentence says what Jig is, in words a reader already has, as
-things a reader can check. The term of art comes second, after its plain
-meaning, and links the glossary.
+The first sentence says what kind of thing Jig is, in a word the reader
+already has. The second says what it does, with the agents' names, and ends
+where a person takes over. The README gives the term of art, a
+[harness](../GLOSSARY.md), after these.
