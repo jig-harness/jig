@@ -415,6 +415,50 @@ describe("repoScope memoisation and explicit repository scoping", () => {
     expect(await originRepoFresh(repo, env)).toBe("other-owner/other-repo");
   });
 
+  it("keeps configured Git scope and reuses it with a copied forge environment", () => {
+    const config = join(root, "global.gitconfig");
+    const otherConfig = join(root, "other.gitconfig");
+    writeFileSync(
+      config,
+      '[remote "origin"]\n\tgh-resolved = scoped/project\n',
+    );
+    writeFileSync(
+      otherConfig,
+      '[remote "origin"]\n\tgh-resolved = other/project\n',
+    );
+    const script = `
+      import { writeFileSync } from "node:fs";
+      import { ghRunScopeForCall } from ${JSON.stringify(import.meta.resolve("../outbound/github-scope.ts"))};
+      const [repo, config, otherConfig] = process.argv.slice(1);
+      const args = ["api", "repos/{owner}/{repo}/issues"];
+      const opts = { signal: new AbortController().signal };
+      const first = await ghRunScopeForCall(args, process.env, repo, opts);
+      writeFileSync(config, '[remote "origin"]\\n\\tgh-resolved = moved/project\\n');
+      const second = await ghRunScopeForCall(args, { ...process.env }, repo, opts);
+      const otherEnv = { ...process.env, GIT_CONFIG_GLOBAL: otherConfig };
+      const third = await ghRunScopeForCall(args, otherEnv, repo, opts);
+      console.log(JSON.stringify([first, second, third]));
+    `;
+    const result = Bun.spawnSync(
+      [process.execPath, "-e", script, repo, config, otherConfig],
+      {
+        env: {
+          PATH: CLEAN_GIT_ENV.PATH,
+          GIT_CONFIG_GLOBAL: config,
+          GIT_CONFIG_NOSYSTEM: "1",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expectSpawnExit(result, 0);
+    expect(JSON.parse(result.stdout.toString())).toEqual([
+      "scoped/project",
+      "scoped/project",
+      "other/project",
+    ]);
+  });
+
   it("bounds a fresh origin read by its deadline without blocking the event loop", async () => {
     const binDir = join(root, "slow-git");
     mkdirSync(binDir, { recursive: true });

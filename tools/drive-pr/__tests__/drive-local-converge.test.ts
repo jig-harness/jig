@@ -46,7 +46,7 @@ describe("drive-local convergence", () => {
       } else {
         forge.writeLedger = (pr, ledger) => {
           attempts += 1;
-          return failure === "admission" || attempts === 2
+          return failure === "admission" || attempts === 3
             ? Promise.resolve({ ok: false, reason })
             : write(pr, ledger);
         };
@@ -159,13 +159,13 @@ describe("drive-local convergence", () => {
     // The base is merged into the pushed head.
     gitIn(repo.dir, "merge-base", "--is-ancestor", repo.base, "HEAD");
     // Ledger writes at round boundaries and before each publication effect.
-    expect(forge.ledgers).toHaveLength(12);
+    expect(forge.ledgers).toHaveLength(13);
     const last = parseLedger(forge.ledgers.at(-1) ?? "");
     expect(last?.kind).toBe("ledger");
     if (last?.kind !== "ledger") return;
     expect(last.ledger.round).toBe(3);
     expect(last.ledger.driver.state).toBe("stopped");
     expect(last.ledger.driver.exit).toBe(0);
-    expect(last.ledger.generation).toBe(12);
+    expect(last.ledger.generation).toBe(13);
   });
 });

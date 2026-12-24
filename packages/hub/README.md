@@ -1589,6 +1589,15 @@ a recorded approval if a dispatcher leaves the list.
 The viewer needs a human dashboard sign-in with `work.read` and
 `work.operate` scoped to the repository.
 
+Set `"sourceInstanceClaimKeys": true` in the Hub configuration to have each
+stored claim on a tracker issue name the source instance the issue belongs to.
+It is off by default: the Hub reads claims in both forms, but a release from
+before this setting refuses an offer that names the instance. Turn it on only
+when you no longer need to return to such a release. Turning it off again
+changes new claims only: the database and the recovery log keep the claims that
+name the instance, and an earlier release can't open them. A Hub with two
+sources of one kind refuses to start while it is off.
+
 Set `"agentQuestions": true` in the Hub configuration and restart it to let
 agents on verified hosts ask a person. A question already waiting can still
 be answered with the switch off while the isolation proof holds. An agent that
@@ -2055,17 +2064,22 @@ An issue that still owes a step outside the code doesn't close. The publisher
 moves it to the repository's `ops_pending` state, and the comment lists what is
 owed. It reads the rules from `.config/jig.yaml` on the managed base branch:
 
-- For a proposed close, a configured
-  [`plan_epic.ops_check_command`](../../plugin/CONFIGURATION.md) decides
-  whether the issue may close. A complete answer with evidence permits the
-  close. The publisher checks again before handing over the write and revises
-  the proposal if the issue now needs to wait. It reports the answer's status
-  and discards the raw output, including evidence and diagnostics. The host
-  runs the command in an isolated checkout of the managed branch without
-  network access.
+- For a proposed close, the issue's own evidence decides first: the label
+  `issue_tracker.labels.manual_ops`, an unticked box under the issue's
+  `Operator Checklist` or `Manual Steps` heading, or labels or a description
+  the tracker did not show means a step is owed. An issue that owes no step
+  closes without asking a configured
+  [`plan_epic.ops_check_command`](../../plugin/CONFIGURATION.md); where a step
+  is owed, the command decides, and only a complete answer with evidence
+  permits the close. The publisher checks again before handing over the write
+  and revises the proposal if the issue now needs to wait. It reports the
+  answer's status and discards the raw output, including evidence and
+  diagnostics. The host runs the command in an isolated checkout of the
+  managed branch without network access.
 - When no command is configured, the label `issue_tracker.labels.manual_ops`
   or an unticked box under the issue's `Operator Checklist` or `Manual Steps`
-  heading keeps it open. The publisher reads both again before closing.
+  heading keeps an issue that owes a step open. The publisher reads both
+  again before closing.
 - When the agent already asks to park the issue, the publisher can park it
   directly and explain what is owed.
 

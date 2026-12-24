@@ -57,10 +57,9 @@ import {
 import {
   answerable,
   answerComment,
-  answerLines,
+  answerFault,
   type Earlier,
   earlierAnswer,
-  lineFault,
   type Pick,
 } from "./structured-answer.ts";
 import { type PageConditions, thisPage } from "./page-conditions.ts";
@@ -120,6 +119,7 @@ export type PreparedWrite = PreparedAnswer | PreparedDispatch;
 
 const RECORD_OPEN = "<!-- jig-send-answer\n";
 const RECORD_CHOICE = ',"choice":';
+const RECORD_CLOSE = "}\n-->";
 const RECORD_MAX = 8_192;
 const STORE: ScopeStore<Recovery> = { version: 2, readItem: readRecovery };
 
@@ -177,11 +177,12 @@ function identityParts(identity: string): [string, string] | undefined {
   }
 }
 
+/** The record up to its choice, or whole for an answer in words: no words. */
 function answerRecord(write: string): string | undefined {
   const start = write.indexOf(RECORD_OPEN);
-  if (start < 0) return undefined;
-  const end = write.indexOf(RECORD_CHOICE, start);
-  return end < 0 ? undefined : write.slice(start, end);
+  const choice = write.indexOf(RECORD_CHOICE, start);
+  const end = choice < 0 ? write.indexOf(RECORD_CLOSE, start) + 1 : choice;
+  return start < 0 || end < 1 ? undefined : write.slice(start, end);
 }
 
 function attemptPlace(attempt: PreparedWrite): Place | undefined {
@@ -615,9 +616,7 @@ export class PersonalWrites {
     const read = answerable(item);
     if ("fault" in read) return refuse(read.fault);
     const { decision } = read;
-    const lines = answerLines(decision, pick);
-    if (lines.length === 0) refuse("Choose an option first.");
-    const fault = lines.map(lineFault).find(Boolean);
+    const fault = answerFault(decision, pick);
     if (fault) refuse(fault);
     const place =
       placeOf(decision) ??

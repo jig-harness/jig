@@ -74,11 +74,13 @@ export class PollStopped extends Error {
   }
 }
 
-/** Codes that mean the same request can never be accepted. */
+const permanentBatchRefusalCodes = ["stale-revision", "key-reused"] as const;
+type PermanentBatchRefusalCode = (typeof permanentBatchRefusalCodes)[number];
+
+/** Codes that a current or older checkpoint can record for a dropped page. */
 export const batchRefusalCodes = [
   "invalid-request",
-  "stale-revision",
-  "key-reused",
+  ...permanentBatchRefusalCodes,
 ] as const;
 export type BatchRefusalCode = (typeof batchRefusalCodes)[number];
 
@@ -88,9 +90,9 @@ export type BatchRefusalCode = (typeof batchRefusalCodes)[number];
  * one for a malformed header, says nothing about the batch.
  */
 export class BatchRefused extends PollStopped {
-  override readonly code: BatchRefusalCode;
+  override readonly code: PermanentBatchRefusalCode;
 
-  constructor(code: BatchRefusalCode, cause: unknown) {
+  constructor(code: PermanentBatchRefusalCode, cause: unknown) {
     super(code, { operation: "hub-refusal", cause });
     this.code = code;
   }
@@ -261,7 +263,9 @@ export async function sendRequest(
       if (message.replyTo !== undefined && message.replyTo !== request.id)
         throw badReply("The refusal does not match the request");
       const { code, reason } = message.payload;
-      const batchCode = batchRefusalCodes.find((known) => known === code);
+      const batchCode = permanentBatchRefusalCodes.find(
+        (known) => known === code,
+      );
       if (batchCode && message.replyTo === request.id)
         throw new BatchRefused(batchCode, reason);
       throw new PollStopped(code, { operation: "hub-refusal", cause: reason });

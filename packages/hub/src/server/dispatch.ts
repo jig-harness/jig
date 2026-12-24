@@ -35,7 +35,7 @@ import {
 } from "./lanes.ts";
 import type { Outcome } from "./outcome.ts";
 import { checkQuarantine, type QuarantineContext } from "./quarantine.ts";
-import { webhookEventOf } from "./webhook-events.ts";
+import { webhookEventOf, webhookSourceOf } from "./webhook-events.ts";
 import {
   type RequestFailure,
   requestFailure,
@@ -191,12 +191,6 @@ function webhookBody(rawBody: Uint8Array) {
       throw failedCheck("body", error.failure.code);
     throw error;
   }
-}
-
-function webhookSourceOf(path: string): WebhookSource | "unknown" {
-  if (path === "/webhooks/github") return "github";
-  if (path === "/webhooks/linear") return "linear";
-  return "unknown";
 }
 
 function deliveryHint(

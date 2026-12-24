@@ -6,6 +6,8 @@ import type { SQL, TransactionSQL } from "bun";
 import { HubStorageError } from "../connection.ts";
 import { migrations } from "../schema.ts";
 import { HUB_SCHEMA_VERSION } from "../version.ts";
+import { RECORDED_TABLES } from "../row-changes.ts";
+import { hasLibrary, installLibrary, LIBRARY } from "./functions.ts";
 
 /** One text of a SQLite step and what PostgreSQL gets in its place. */
 interface Difference {
@@ -72,7 +74,15 @@ const differences = [
   [],
   [],
   [],
-  [{ sqlite: CONSUMED_TIME_TRIGGER, postgres: consumedTimeTrigger }],
+  [
+    { sqlite: CONSUMED_TIME_TRIGGER, postgres: consumedTimeTrigger },
+    // Without the numbers of the old rows, but in their order.
+    {
+      sqlite: "INSERT INTO effect SELECT * FROM saved_effect;",
+      postgres: `INSERT INTO effect SELECT p,reservation,work_id,attempt_no,invocation,effect_kind,
+  target_body,digest,expires_ms,status,evidence,consumed_ms FROM saved_effect ORDER BY rowid;`,
+    },
+  ],
   [{ sqlite: "CHECK(json_valid(body))", postgres: "CHECK(body IS JSON)" }],
   [],
   [
@@ -115,9 +125,32 @@ const differences = [
   readonly length: typeof HUB_SCHEMA_VERSION;
 };
 
-/** The steps as PostgreSQL runs them. A difference that no longer matches its
- * step exactly once is a mistake in this file. SQLite's INTEGER holds 64 bits,
- * PostgreSQL's only 32, so every such column is a BIGINT here. */
+/** SQLite numbers every row in the order it came. These are the tables whose
+ * statements ask for that number, under the step that makes each. One decision
+ * writes at a time, so here too a later row has the higher number. */
+const numbered: Readonly<Record<number, readonly string[]>> = {
+  1: ["control_request", "effect", "event_record", "invalidation"],
+  2: ["charge", "observation", "period_summary"],
+  5: ["trimmed_evidence"],
+  6: ["effect"],
+  8: ["rollout_audit"],
+};
+
+const rowNumbers = (tables: readonly string[]) =>
+  tables
+    .map(
+      (
+        table,
+      ) => `ALTER TABLE ${table} ADD COLUMN rowid BIGINT GENERATED ALWAYS AS IDENTITY;
+CREATE UNIQUE INDEX ${table}_rowid ON ${table}(rowid);`,
+    )
+    .join("\n");
+
+/** The steps as PostgreSQL runs them. No Hub has opened a PostgreSQL database
+ * yet: from the first one on, a step stays as it is here too. A difference that
+ * no longer matches its step exactly once is a mistake in this file. SQLite's
+ * INTEGER holds 64 bits, PostgreSQL's only 32, so every such column is a BIGINT
+ * here. */
 export function postgresSteps(): readonly string[] {
   return migrations.map((step, index) => {
     let text = step.replaceAll(/\bINTEGER\b/g, "BIGINT");
@@ -130,7 +163,7 @@ export function postgresSteps(): readonly string[] {
         );
       text = parts.join(postgres);
     }
-    return text;
+    return `${text}\n${rowNumbers(numbered[index + 1] ?? [])}`;
   });
 }
 
@@ -141,6 +174,19 @@ const stamp = `CREATE TABLE hub_schema (
   application TEXT NOT NULL CHECK (application='${APPLICATION}'),
   version BIGINT NOT NULL CHECK (version>0)
 )`;
+
+/** Record what a decision writes, in the sessions that ask for it. A step may
+ * replace a table, and new functions take their triggers with them, so all are
+ * made anew after either. */
+async function recordRows(tx: TransactionSQL): Promise<void> {
+  const found: { name: string }[] = await tx.unsafe(
+    "SELECT relname AS name FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind='r'",
+  );
+  const present = new Set(found.map(({ name }) => name));
+  for (const table of RECORDED_TABLES.filter((name) => present.has(name)))
+    await tx.unsafe(`CREATE OR REPLACE TRIGGER redo AFTER INSERT OR UPDATE OR DELETE ON ${table}
+      FOR EACH ROW WHEN (current_setting('hub.redo',true)='on') EXECUTE FUNCTION ${LIBRARY}.redo()`);
+}
 
 /** Every definition in the current schema, as the server prints it. */
 async function definitions(tx: TransactionSQL): Promise<string> {
@@ -185,6 +231,7 @@ async function expectedDefinitions(
   await tx.unsafe("SET LOCAL search_path TO hub_expected");
   for (const text of [stamp, ...steps.slice(0, version)])
     await tx.unsafe(text).simple();
+  await recordRows(tx);
   const expected = await definitions(tx);
   await tx.unsafe("ROLLBACK TO SAVEPOINT expected_schema");
   await tx.unsafe("RELEASE SAVEPOINT expected_schema");
@@ -210,12 +257,16 @@ async function requireByteOrder(tx: TransactionSQL): Promise<void> {
     refuse("Hub PostgreSQL requires a UTF8 database with the C locale");
 }
 
-/** The database belongs to the Hub alone. Another program's tables may stand in
- * a schema that the Hub's own names never reach. */
+/** The database belongs to the Hub alone. Another program's tables or functions
+ * may stand in a schema that the Hub's own names never reach. */
 async function requireOwnDatabase(tx: TransactionSQL): Promise<void> {
   const [other] = await tx.unsafe(`
     SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname<>current_schema() AND n.nspname<>'information_schema' AND n.nspname NOT LIKE 'pg\\_%'
+    UNION ALL
+    SELECT 1 FROM pg_proc f JOIN pg_namespace n ON n.oid=f.pronamespace
+    WHERE n.nspname NOT IN (current_schema(),'${LIBRARY}','information_schema') AND n.nspname NOT LIKE 'pg\\_%'
+      AND NOT EXISTS (SELECT 1 FROM pg_depend WHERE classid='pg_proc'::regclass AND objid=f.oid AND deptype='e')
     LIMIT 1`);
   if (other) refuse("foreign PostgreSQL database");
 }
@@ -302,6 +353,8 @@ export async function requirePostgresHub(
     const version = await storedVersion(tx, postgresSteps());
     if (version !== HUB_SCHEMA_VERSION)
       refuse(`unsupported Hub version ${version}`);
+    if (!(await hasLibrary(tx)))
+      refuse(`${LIBRARY} holds the functions of another Hub`);
     await requireSafeIntegers(tx);
   };
   await withinMinute(sql, signal, check, "isolation level repeatable read");
@@ -335,11 +388,16 @@ export async function migratePostgresHub(
     await requireByteOrder(tx);
     await requireOwnDatabase(tx);
     const version = await storedVersion(tx, steps);
-    if (version === target) return;
     if (version > target) refuse("Hub schema is newer than its target");
+    const isNew = await installLibrary(tx);
+    if (version === target) {
+      if (isNew) await recordRows(tx);
+      return;
+    }
     if (version === 0) await tx.unsafe(stamp);
     for (const text of steps.slice(version, target))
       await tx.unsafe(text).simple();
+    await recordRows(tx);
     await tx`INSERT INTO hub_schema VALUES (1,${APPLICATION},${target})
       ON CONFLICT(singleton) DO UPDATE SET version=excluded.version`;
     await beforeCommit?.(tx);
