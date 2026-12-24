@@ -259,10 +259,14 @@ async function cappedHub(
         coverage = "complete",
         model = "model-a",
         key = "report",
+        startedAtMs = NOON,
+        sourceEventId,
       }: {
         coverage?: "complete" | "partial";
         model?: string;
         key?: string;
+        startedAtMs?: number;
+        sourceEventId?: string;
       } = {},
     ) {
       const { input = 0, output = 0, cacheRead = 0, cacheWrite = 0 } = tokens;
@@ -299,8 +303,9 @@ async function cappedHub(
                 outputTokens: output,
                 cacheReadTokens: cacheRead,
                 cacheWriteTokens: cacheWrite,
-                startedAtMs: clock.ms,
+                startedAtMs,
                 endedAtMs: clock.ms,
+                ...(sourceEventId ? { sourceEventId } : {}),
               },
             ],
           },
@@ -352,7 +357,6 @@ test("a whole price replaces the ceiling of its run and makes room", async () =>
     runs: {
       "run-issue:tracker:1": {
         micros: 300_000,
-        tokens: { "sample/model-a": [0, 0, 1_000_000, 100_000] },
         whole: true,
       },
     },
@@ -397,6 +401,9 @@ test("a report of tokens that the complete one lacks leaves the run at its ceili
     // As many tokens, but not the same ones.
     [{ input: 100_000 }, { model: "model-b", coverage: "partial" }],
     [{ output: 25_000 }, { coverage: "partial" }],
+    // The same tokens again from another start or event are other usage.
+    [{ input: 100_000 }, { startedAtMs: NOON - 1 }],
+    [{ input: 100_000 }, { sourceEventId: "b", coverage: "partial" }],
   ] as const)
     for (const isFirst of [true, false]) {
       using f = recoveryFixture();
@@ -447,6 +454,43 @@ test("a cap that is set while agents run counts them", async () => {
   await m.report(running, { input: 2_300_000 });
   await m.exit(running);
   expect((await m.ask()).reply).toMatchObject(admitted);
+});
+
+test("reports of two starts of one run add up", async () => {
+  using f = recoveryFixture();
+  const m = await cappedHub(f, capsOf(7.4));
+  const run = await m.start();
+  await m.report(run, { input: 2_500_000 }, { key: "one" });
+  await m.report(run, { input: 2_500_000 }, { key: "two", startedAtMs: 1 });
+  await m.exit(run);
+  // $5 of $7.40 leave no room for $2.50.
+  expect((await m.ask()).reply).toEqual(reached(12 * HOUR));
+});
+
+test("a launch that a fence or the operator ended counts on that day", async () => {
+  for (const [status, evidence, terminal] of [
+    ["confirmed-absent", "absenceEvidence", "terminalExitObservedAtMs"],
+    ["operator-resolved", "operatorDecision", "resolvedAtMs"],
+  ] as const) {
+    using f = recoveryFixture();
+    const m = await cappedHub(f, capsOf(2.5));
+    const run = await m.start();
+    m.clock.ms += 2 * DAY;
+    f.db.query("UPDATE effect SET status=?,evidence=? WHERE reservation=?").run(
+      status,
+      JSON.stringify({
+        [evidence]: {
+          kind: "runtime-fence",
+          decision: "applied",
+          [terminal]: m.clock.ms,
+        },
+      }),
+      run.id,
+    );
+    expect((await m.ask()).reply).toEqual(reached(12 * HOUR));
+    m.clock.ms += DAY;
+    expect((await m.ask()).reply).toMatchObject(admitted);
+  }
 });
 
 test("a cap that is set after a run of many days ended today counts it", async () => {

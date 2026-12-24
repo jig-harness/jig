@@ -43,14 +43,18 @@ const ROOM_RETRY_MS = 600_000;
 /** Only the owner's settings end these refusals. */
 const SETTINGS_RETRY_MS = 3_600_000;
 
-/** Input, output, cache read and cache write tokens. */
-type Tokens = readonly [number, number, number, number];
+/** One line of usage: the most tokens of each kind (input, output, cache read,
+ * cache write) that a report named for it, and the most they cost. */
+interface LineCost {
+  readonly tokens: readonly [number, number, number, number];
+  readonly micros: number;
+}
 
 interface RunCost {
+  /** What the lines cost together. */
   readonly micros: number;
-  /** The most tokens of each kind that a report named, by model. */
-  readonly tokens: Readonly<Record<string, Tokens>>;
-  /** Whether one complete and wholly priced report covers all those tokens. */
+  readonly lines: Readonly<Record<string, LineCost>>;
+  /** Whether one complete and wholly priced report covers all those lines. */
   readonly whole: boolean;
 }
 
@@ -70,6 +74,9 @@ interface Reported {
         readonly tokenBreakdown: readonly {
           readonly provider: string;
           readonly model: string;
+          readonly stage?: string;
+          readonly startedAtMs: number;
+          readonly sourceEventId?: string;
           readonly inputTokens: number;
           readonly outputTokens: number;
           readonly cacheReadTokens?: number;
@@ -151,9 +158,11 @@ const UNDER_WAY = new Set([
 const underWay = sql.raw(
   `e.status IN (${[...UNDER_WAY].map((status) => `'${status}'`).join(",")})`,
 );
-const exitedAt = sql.raw(
-  "CAST(json_extract(e.evidence,'$.appliedProof.exitedAtMs') AS INTEGER)",
-);
+/** When the launch's worker was gone, by whoever proved it. */
+const goneAt = sql.raw(`CAST(COALESCE(
+  json_extract(e.evidence,'$.appliedProof.exitedAtMs'),
+  json_extract(e.evidence,'$.absenceEvidence.terminalExitObservedAtMs'),
+  json_extract(e.evidence,'$.operatorDecision.resolvedAtMs')) AS INTEGER)`);
 
 const launchAccount = sql.raw("json_extract(e.target_body,'$.route.account')");
 
@@ -193,7 +202,7 @@ function spentSince(
         ON s.p=e.p AND s.family=${FAMILY} AND s.entity=e.reservation
       WHERE e.p='work' AND e.effect_kind='launch'
         AND (${underWay} OR COALESCE(e.consumed_ms,e.expires_ms)>=${startMs}
-          OR ${exitedAt}>=${startMs})
+          OR ${goneAt}>=${startMs})
         AND ${launchAccount}=${account}`,
   );
   let settled = 0;
@@ -261,48 +270,57 @@ export function reserveSpend(
   return undefined;
 }
 
-const largest = (one: Tokens, other: Tokens): Tokens => [
-  Math.max(one[0], other[0]),
-  Math.max(one[1], other[1]),
-  Math.max(one[2], other[2]),
-  Math.max(one[3], other[3]),
-];
+const totalOf = (lines: Iterable<LineCost>) =>
+  Math.min(
+    [...lines].reduce((sum, { micros }) => sum + micros, 0),
+    Number.MAX_SAFE_INTEGER,
+  );
 
 /** What the reported tokens cost at the prices of `cap`. A line without a price
- * leaves the cost open. */
+ * leaves the cost open. A report repeats a line with more tokens while its run
+ * goes on; another start or event is other usage. */
 function pricedRun(cap: SpendCap, result: Reported): RunCost {
-  const lines = result.usage?.tokenBreakdown ?? [];
-  let units = 0;
-  const tokens = new Map<string, Tokens>();
-  let whole = lines.length > 0 && result.runEvidence?.coverage === "complete";
-  for (const line of lines) {
-    const { inputTokens, outputTokens } = line;
+  const reported = result.usage?.tokenBreakdown ?? [];
+  const lines = new Map<string, LineCost>();
+  let whole =
+    reported.length > 0 && result.runEvidence?.coverage === "complete";
+  for (const line of reported) {
+    const { provider, model, stage = "", startedAtMs, sourceEventId } = line;
     const { cacheReadTokens = 0, cacheWriteTokens = 0 } = line;
-    const key = `${line.provider}/${line.model}`;
-    const [input, output, read, write] = tokens.get(key) ?? [0, 0, 0, 0];
-    tokens.set(key, [
-      input + inputTokens,
-      output + outputTokens,
-      read + cacheReadTokens,
-      write + cacheWriteTokens,
+    const key = canonicalJson([
+      provider,
+      model,
+      stage,
+      startedAtMs,
+      sourceEventId ?? "",
     ]);
-    const price = priceOf(cap, line.model, line.provider);
-    if (!price) {
-      whole = false;
-      continue;
-    }
-    units +=
-      inputTokens * price.input +
-      outputTokens * price.output +
-      cacheReadTokens * price.cacheRead +
-      cacheWriteTokens * price.cacheWrite;
+    const price = priceOf(cap, model, provider);
+    if (!price) whole = false;
+    const units = price
+      ? line.inputTokens * price.input +
+        line.outputTokens * price.output +
+        cacheReadTokens * price.cacheRead +
+        cacheWriteTokens * price.cacheWrite
+      : 0;
+    const before = lines.get(key);
+    const [input, output, read, write] = before?.tokens ?? [0, 0, 0, 0];
+    lines.set(key, {
+      tokens: [
+        input + line.inputTokens,
+        output + line.outputTokens,
+        read + cacheReadTokens,
+        write + cacheWriteTokens,
+      ],
+      micros: Math.min(
+        (before?.micros ?? 0) + Math.ceil(units / TOKENS_PER_PRICE),
+        Number.MAX_SAFE_INTEGER,
+      ),
+    });
   }
-  const micros = Math.ceil(units / TOKENS_PER_PRICE);
-  const isExact = Number.isSafeInteger(micros);
   return {
-    micros: isExact ? micros : Number.MAX_SAFE_INTEGER,
-    tokens: Object.fromEntries(tokens),
-    whole: whole && isExact,
+    micros: totalOf(lines.values()),
+    lines: Object.fromEntries(lines),
+    whole,
   };
 }
 
@@ -310,23 +328,36 @@ function pricedRun(cap: SpendCap, result: Reported): RunCost {
  * a wholly priced report covers every token that the other one names. */
 function merged(one: RunCost, other: RunCost | undefined): RunCost {
   if (!other) return one;
-  const tokens = new Map(Object.entries(one.tokens));
-  for (const [key, line] of Object.entries(other.tokens))
-    tokens.set(key, largest(line, tokens.get(key) ?? line));
+  const lines = new Map(Object.entries(one.lines));
+  for (const [key, line] of Object.entries(other.lines)) {
+    const { tokens, micros } = lines.get(key) ?? line;
+    const [input, output, read, write] = line.tokens;
+    lines.set(key, {
+      tokens: [
+        Math.max(tokens[0], input),
+        Math.max(tokens[1], output),
+        Math.max(tokens[2], read),
+        Math.max(tokens[3], write),
+      ],
+      micros: Math.max(micros, line.micros),
+    });
+  }
   const covers = (run: RunCost) =>
-    [...tokens].every(([key, line]) =>
-      line.every((count, kind) => count === (run.tokens[key]?.[kind] ?? 0)),
+    [...lines].every(([key, { tokens }]) =>
+      tokens.every(
+        (count, kind) => count === (run.lines[key]?.tokens[kind] ?? 0),
+      ),
     );
   return {
-    micros: Math.max(one.micros, other.micros),
-    tokens: Object.fromEntries(tokens),
+    micros: totalOf(lines.values()),
+    lines: Object.fromEntries(lines),
     whole: [one, other].some((run) => run.whole && covers(run)),
   };
 }
 
 /** Keep what a reported run cost, at the prices of now. Reports repeat and may
- * come late or out of order, so the larger amount of one run stands and is never
- * added twice. */
+ * come late or out of order, so the larger amount of each line stands and is
+ * never added twice. */
 export function recordSpend(
   tx: Queries,
   caps: SpendCaps,
