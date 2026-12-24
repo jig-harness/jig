@@ -169,7 +169,7 @@ async function snapshotRoundsInSlices(
   access: ViewerAccess,
   rows: readonly ViewerRowUpdate[],
 ): Promise<ViewerRowUpdate[]> {
-  const size = 4;
+  const size = 25;
   const measured: ViewerRowUpdate[] = [];
   for (let start = 0; start < rows.length; start += size) {
     await turn();
