@@ -2,6 +2,7 @@
 // rest breaks the connection at each statement of a decision and asks what is
 // known afterwards.
 import { expect, spyOn, test } from "bun:test";
+import { Worker } from "node:worker_threads";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import {
   connect,
@@ -13,6 +14,7 @@ import {
   openPostgresStorage,
   provisionPostgres,
 } from "../../packages/hub/src/storage/postgres/connection.ts";
+import { awaitCount } from "../../packages/hub/src/storage/postgres/standstill.ts";
 import {
   type ContractEngine,
   contractCases,
@@ -252,6 +254,30 @@ test.skipIf(!address)(
   },
   60_000,
 );
+
+test("being woken for the last answer doesn't end the wait for the next one", async () => {
+  const flag = new Int32Array(new SharedArrayBuffer(4));
+  const worker = new Worker(
+    `const { workerData: flag } = require("node:worker_threads");
+    const pause = (ms) =>
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    while (!Atomics.notify(flag, 0)) pause(1);
+    pause(50);
+    Atomics.add(flag, 0, 1);
+    Atomics.notify(flag, 0);`,
+    { eval: true, workerData: flag },
+  );
+  try {
+    awaitCount(flag, 0, 20_000);
+    expect(Atomics.load(flag, 0)).toBe(1);
+    // Nobody counts on from here, so this wait ends at its limit.
+    const from = performance.now();
+    awaitCount(flag, 1, 100);
+    expect(performance.now() - from).toBeGreaterThanOrEqual(99);
+  } finally {
+    await worker.terminate();
+  }
+});
 
 test.skipIf(!address)(
   "a Hub that itself stood still in a decision undoes it and goes on",

@@ -15,7 +15,7 @@ import type {
   SessionRequest,
   SessionSetup,
 } from "./session-worker.ts";
-import type { Standstill } from "./standstill.ts";
+import { awaitCount, type Standstill } from "./standstill.ts";
 
 export type Row = Record<string, unknown>;
 
@@ -69,7 +69,7 @@ export function openSession(
       );
     const answered = Atomics.load(flag, 0);
     port.postMessage({ text, params } satisfies SessionRequest);
-    waits.spend(() => Atomics.wait(flag, 0, answered, left));
+    waits.spend(() => awaitCount(flag, answered, left));
     const reply = receiveMessageOnPort(port)?.message as
       | SessionReply
       | undefined;
