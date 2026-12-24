@@ -12,7 +12,7 @@ import { INLINE_SCRIPTS } from "../worker/headers.ts";
 /** A script that only holds data runs nothing. */
 const DATA = new Set(["application/json", "application/ld+json"]);
 
-export interface Inline {
+interface Inline {
   /** The hashes of the scripts written into the page. */
   hashes: string[];
   /** The handlers its elements carry in attributes. */
@@ -50,6 +50,40 @@ export async function inlineIn(html: string): Promise<Inline> {
   return found;
 }
 
+/** Every HTML file of the built site, with what it runs. */
+const pagesIn = (dist: string) =>
+  Promise.all(
+    [...new Bun.Glob("**/*.html").scanSync(dist)].sort().map(async (file) => ({
+      file,
+      ...(await inlineIn(readFileSync(join(dist, file), "utf8"))),
+    })),
+  );
+
+/** Where the pages and the policy's list of scripts disagree. */
+export function disagreements(
+  pages: readonly (Inline & { file: string })[],
+  listed: readonly string[],
+): string[] {
+  const used = Map.groupBy(
+    pages.flatMap(({ file, hashes }) => hashes.map((hash) => ({ file, hash }))),
+    ({ hash }) => hash,
+  );
+  return [
+    ...[...used]
+      .filter(([hash]) => !listed.includes(hash))
+      .map(
+        ([hash, at]) =>
+          `the policy does not name a script of ${at[0]?.file} (${at.length} pages): ${hash}`,
+      ),
+    ...listed
+      .filter((hash) => !used.has(hash))
+      .map((hash) => `no page has the script ${hash}`),
+    ...pages.flatMap(({ file, handlers }) =>
+      handlers.map((h) => `${file} has a handler the policy blocks: ${h}`),
+    ),
+  ];
+}
+
 if (import.meta.main)
   cli(async () => {
     const dist = join(import.meta.dirname, "../dist");
@@ -59,28 +93,11 @@ if (import.meta.main)
       );
       return 2;
     }
-    const problems = new Set<string>();
-    /** Each script's hash, with the pages that have it. */
-    const used = new Map<string, string[]>();
-    let pages = 0;
-    for (const file of new Bun.Glob("**/*.html").scanSync(dist)) {
-      pages += 1;
-      const { hashes, handlers } = await inlineIn(
-        readFileSync(join(dist, file), "utf8"),
-      );
-      for (const hash of hashes)
-        used.set(hash, [...(used.get(hash) ?? []), file]);
-      for (const handler of handlers)
-        problems.add(`${file} has a handler the policy blocks: ${handler}`);
-    }
-    for (const [hash, files] of used)
-      if (!INLINE_SCRIPTS.includes(hash))
-        problems.add(
-          `the policy does not name a script of ${files[0]} (${files.length} pages): ${hash}`,
-        );
-    for (const hash of INLINE_SCRIPTS)
-      if (!used.has(hash)) problems.add(`no page has the script ${hash}`);
+    const pages = await pagesIn(dist);
+    const problems = disagreements(pages, INLINE_SCRIPTS);
     for (const problem of problems) console.error(`check-policy: ${problem}`);
-    console.log(`check-policy: ${pages} pages, ${problems.size} problems`);
-    return problems.size ? 1 : 0;
+    console.log(
+      `check-policy: ${pages.length} pages, ${problems.length} problems`,
+    );
+    return problems.length ? 1 : 0;
   });

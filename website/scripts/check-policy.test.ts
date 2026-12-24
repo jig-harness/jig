@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { inlineIn } from "./check-policy.ts";
+import { disagreements, inlineIn } from "./check-policy.ts";
 
 test("finds the scripts written into a page, by the hash a browser takes", async () => {
   // The example of the CSP specification's own text.
@@ -18,4 +18,16 @@ test("finds a handler in an attribute, and none in text or a comment", async () 
   expect(
     (await inlineIn(`<!-- <a onclick="x"> --><p>onclick="x"</p>`)).handlers,
   ).toEqual([]);
+});
+
+test("reports a script the policy lacks, one no page has, and a handler", () => {
+  const page = { file: "a.html", hashes: ["sha256-a"], handlers: [] };
+  expect(disagreements([page], ["sha256-a"])).toEqual([]);
+  expect(disagreements([page], ["sha256-b"])).toEqual([
+    "the policy does not name a script of a.html (1 pages): sha256-a",
+    "no page has the script sha256-b",
+  ]);
+  expect(
+    disagreements([{ ...page, handlers: ["<a onclick>"] }], ["sha256-a"]),
+  ).toEqual(["a.html has a handler the policy blocks: <a onclick>"]);
 });

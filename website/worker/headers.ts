@@ -47,7 +47,7 @@ const APP = [
   "frame-ancestors 'self'",
 ].join("; ");
 
-export const headersFor = (pathname: string): Record<string, string> => {
+const headersFor = (pathname: string): Record<string, string> => {
   const framed = pathname.startsWith(FRAMED);
   return {
     "Content-Security-Policy": framed ? APP : SITE,
