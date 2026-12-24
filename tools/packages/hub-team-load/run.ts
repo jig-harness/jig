@@ -37,7 +37,8 @@ const UPKEEP_AFTER_MS = 60_000;
 const REPORTS_AT_ONCE = 5;
 /** GitHub gives up on an answer after this long. */
 const DELIVERY_ENDS_MS = 10_000;
-const HOST_EVERY_MS = 10_000;
+/** An answer may be under way when a grant changes, but not for this long. */
+const UNDER_WAY_MS = 500;
 const RELOAD_EVERY_MS = 5_000;
 
 type Listeners = Parameters<Parameters<Program["serve"]>[0]>[0];
@@ -257,6 +258,12 @@ async function burst(
   return { changes, answers: await Promise.all(sent) };
 }
 
+/** When the burst has been answered, and when the run is over. */
+interface Ends {
+  readonly calm: AbortSignal;
+  readonly over: AbortSignal;
+}
+
 /** Each host keeps its feed open from where the last answer left it, and reads
  * and renews all it holds in between. `reported` has the leases whose work was
  * reported as over, which the Hub may then close. */
@@ -264,65 +271,66 @@ async function work(
   hostUrl: string,
   claims: Claims,
   hosts: readonly LoadHost[],
+  { hostEverySeconds }: Profile,
   reported: ReadonlySet<string>,
-  over: AbortSignal,
+  { calm, over }: Ends,
 ) {
+  const everyMs = hostEverySeconds * 1_000;
+  const timed = async <Value>(ask: () => Promise<Value>) => {
+    const began = performance.now();
+    const answer = await ask();
+    if (!calm.aborted) times.push(performance.now() - began);
+    return answer;
+  };
   const times: number[] = [];
-  const answered = new Set<string>();
+  const renewed = new Set<string>();
   const refusals: string[] = [];
   await Promise.all(
     hosts.map(async (host, at) => {
       const leases = claims.flatMap(({ holder }) =>
         holder?.host === host ? [holder.lease] : [],
       );
-      await Bun.sleep((at * HOST_EVERY_MS) / hosts.length);
+      await Bun.sleep((at * everyMs) / hosts.length);
       let { cursor } = await host.feed(hostUrl, null, 0);
       while (!over.aborted) {
         const began = performance.now();
-        ({ cursor } = await host.feed(hostUrl, cursor, 0));
-        times.push(performance.now() - began);
+        const from = cursor;
+        ({ cursor } = await timed(() => host.feed(hostUrl, from, 0)));
         for (const lease of leases) {
-          const closes = reported.has(lease.leaseId);
-          const asked = performance.now();
-          const answer = await host.renew(hostUrl, lease);
-          times.push(performance.now() - asked);
-          if (answer === "renewed" || (closes && answer === "attempt-closed"))
-            answered.add(lease.leaseId);
+          const answer = await timed(() => host.renew(hostUrl, lease));
+          if (answer === "renewed") renewed.add(lease.leaseId);
+          else if (answer === "attempt-closed" && reported.has(lease.leaseId))
+            continue;
           else refusals.push(answer);
         }
-        const left = HOST_EVERY_MS - (performance.now() - began);
+        const left = everyMs - (performance.now() - began);
         ({ cursor } = await host.feed(
           hostUrl,
           cursor,
           Math.round(Math.max(0, left)),
         ));
         // News ends a hold early, and the host still keeps to its pace.
-        await Bun.sleep(
-          Math.max(0, HOST_EVERY_MS - (performance.now() - began)),
-        );
+        await Bun.sleep(Math.max(0, everyMs - (performance.now() - began)));
       }
     }),
   );
-  return { times, answered, refusals };
+  return { times, renewed, refusals };
 }
 
-/** Take one repository from a person, then read all that they may still see. */
+/** Take one repository from a person. Returns when that was done. */
 async function narrow(
   program: Program,
-  feedUrl: string,
   sources: TeamSources,
-  page: Page,
+  { viewer }: Page,
+  hidden: string,
 ) {
-  const [hidden, ...left] = sources.repositories;
-  if (!hidden) throw new HubFixtureError("a load run needs repositories");
+  const slugs = sources.repositories.map(({ slug }) => slug);
   await allow(
     program,
-    page.viewer,
-    left.map(({ slug }) => slug),
+    viewer,
+    slugs.filter((slug) => slug !== hidden),
   );
-  const after = performance.now();
-  const { rows, text } = await readAll(feedUrl, page);
-  return { after, rows, text, hidden: hidden.slug };
+  return performance.now();
 }
 
 /** Where an edit spent its time before a page showed it. A change that a later
@@ -360,6 +368,12 @@ async function present(
     const startedAt = performance.now();
     const slugs = sources.repositories.map(({ slug }) => slug);
     const claims = await handOut(program, sources, hosts, host, hosts.length);
+    const worked = claims.map(({ holder }, at) => ({
+      held: holder !== undefined,
+      slug: sources.issues[hosts.length + at]?.repository.slug ?? "",
+    }));
+    // One with work in it, so that the totals have something to leave out.
+    const hidden = worked[0]?.slug ?? "";
     const pages = await inBatches(
       Array.from({ length: profile.pages }, (_, at) => `person-${at + 1}`),
       1,
@@ -376,10 +390,12 @@ async function present(
     sources.calls.clear();
     const reported = new Set<string>();
     const over = new AbortController();
+    const calm = new AbortController();
+    const ends = { calm: calm.signal, over: over.signal };
     const watching = Promise.all(
-      pages.map((page) => watch(feed, page, RELOAD_EVERY_MS, over.signal)),
+      pages.map((page) => watch(feed, page, RELOAD_EVERY_MS, ends)),
     );
-    const working = work(host, claims, hosts, reported, over.signal);
+    const working = work(host, claims, hosts, profile, reported, ends);
     const running = Promise.all([watching, working]);
     const at = async <Value>(ms: number, then: () => Promise<Value>) => {
       await Bun.sleep(ms);
@@ -387,9 +403,11 @@ async function present(
       return await then();
     };
     const playing = Promise.all([
-      burst(webhooks, sources, profile, over.signal),
+      burst(webhooks, sources, profile, over.signal).finally(() =>
+        calm.abort(),
+      ),
       at(burstMs / 3, () => reportTwice(program, host, claims, reported)),
-      at(burstMs / 2, () => narrow(program, feed, sources, pages[0] as Page)),
+      at(burstMs / 2, () => narrow(program, sources, pages[0] as Page, hidden)),
     ]);
     async function follow() {
       // A page or host that fails ends the run at once, not after the burst.
@@ -403,11 +421,12 @@ async function present(
       ]);
       // A change that never arrives is missing from the full read below.
       await copied(program, sources, profile);
-      const [final] = await Promise.all([
+      const [final, left] = await Promise.all([
         readAll(feed, pages.at(-1) as Page),
+        readAll(feed, pages[0] as Page),
         Bun.sleep(1_000),
       ]);
-      return { played, final };
+      return { played, final, left };
     }
     let followed: Awaited<ReturnType<typeof follow>>;
     try {
@@ -416,9 +435,9 @@ async function present(
       over.abort();
       await Promise.allSettled([playing, running]);
     }
-    const { played, final } = followed;
-    const [{ changes, answers }, usage, narrowed] = played;
-    const [logs, { times: hostReads, answered, refusals }] = await running;
+    const { played, final, left } = followed;
+    const [{ changes, answers }, usage, narrowedAt] = played;
+    const [logs, { times: hostReads, renewed, refusals }] = await running;
 
     fresh = new Set(
       claims.flatMap(({ holder }) =>
@@ -427,11 +446,11 @@ async function present(
     );
     const rows = reportsIn(program).filter(({ run }) => fresh?.has(run));
     const leaked = [
-      narrowed.text,
+      left.text,
       ...(logs[0]?.replies ?? [])
-        .filter(({ askedAt }) => askedAt > narrowed.after)
+        .filter(({ at }) => at > narrowedAt + UNDER_WAY_MS)
         .map(({ text }) => text),
-    ].filter((text) => text.includes(narrowed.hidden));
+    ].filter((text) => text.includes(hidden));
     const latest = sources.titles();
     measured = {
       times: {
@@ -466,9 +485,9 @@ async function present(
           found: refusals.length,
         },
         {
-          what: "leases with an accepted renewal",
+          what: "leases that the Hub renewed",
           expected: hosts.length,
-          found: answered.size,
+          found: renewed.size,
         },
         { what: "usage reports refused", expected: 0, found: usage.refused },
         {
@@ -489,7 +508,18 @@ async function present(
         {
           what: "rows a narrowed person reads",
           expected: latest.length - profile.issuesEach,
-          found: narrowed.rows,
+          found: left.rows,
+        },
+        {
+          what: "attempts in the Health totals of a narrowed person",
+          expected: worked.filter(({ held, slug }) => held && slug !== hidden)
+            .length,
+          found: left.attempts,
+        },
+        {
+          what: "attempts in the Health totals of the others",
+          expected: hosts.length,
+          found: final.attempts,
         },
         {
           what: "replies that name the repository taken from a person",

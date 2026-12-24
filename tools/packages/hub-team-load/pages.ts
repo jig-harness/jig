@@ -105,6 +105,16 @@ export async function snapshot(
   return { ...reply, payload };
 }
 
+/** How many attempts a reply with Health totals counts, over all its days. */
+function attemptsIn(totals: Record<string, unknown>): number {
+  const days = Array.isArray(totals.series) ? totals.series : [];
+  // No attempt of the run has a time of its own, so each is a missing one.
+  return days.reduce(
+    (sum: number, day) => sum + Number(day?.agentDurationMs?.missing),
+    0,
+  );
+}
+
 /** Everything a person's Work pages and Health totals say, page after page. */
 export async function readAll(feedUrl: string, page: Page) {
   const texts: string[] = [];
@@ -116,6 +126,7 @@ export async function readAll(feedUrl: string, page: Page) {
     rows += payload.rows.length;
     next = payload.page.nextCursor ?? undefined;
   } while (next);
+  let attempts = 0;
   for (const [path, kind] of [
     ["/feed/health/totals", "health.totals"],
     ["/feed/health/deliveries", "health.deliveries"],
@@ -123,27 +134,28 @@ export async function readAll(feedUrl: string, page: Page) {
     const { status, text } = await read(feedUrl, page, path, kind, { days: 7 });
     if (status !== 200) throw new HubFixtureError(`${kind}: ${text}`);
     texts.push(text);
+    if (kind === "health.totals") attempts = attemptsIn(payloadOf(text));
   }
-  return { rows, text: texts.join("\n") };
+  return { rows, attempts, text: texts.join("\n") };
 }
 
 export interface PageLog {
-  /** How long each first page took. */
+  /** How long each first page took while the burst ran. */
   readonly snapshots: number[];
   /** When this page first showed a title. */
   readonly shownAt: Map<string, number>;
-  /** Every reply with the time its request was sent. */
-  readonly replies: { readonly askedAt: number; readonly text: string }[];
+  /** Every reply with the time it was there. */
+  readonly replies: { readonly at: number; readonly text: string }[];
   /** The code of each held poll that the Hub refused. */
   readonly refusals: string[];
 }
 
-/** Keep one page open until `over`. */
+/** Keep one page open until `over`. The burst has ended at `calm`. */
 export async function watch(
   feedUrl: string,
   page: Page,
   reloadMs: number,
-  over: AbortSignal,
+  { calm, over }: { readonly calm: AbortSignal; readonly over: AbortSignal },
 ): Promise<PageLog> {
   const log: PageLog = {
     snapshots: [],
@@ -151,17 +163,17 @@ export async function watch(
     replies: [],
     refusals: [],
   };
-  const show = (askedAt: number, text: string) => {
+  const show = (text: string) => {
     const at = performance.now();
-    log.replies.push({ askedAt, text });
+    log.replies.push({ at, text });
     for (const title of titlesIn(text))
       if (!log.shownAt.has(title)) log.shownAt.set(title, at);
   };
   async function open() {
     const askedAt = performance.now();
     const { text, payload } = await snapshot(feedUrl, page, undefined, over);
-    log.snapshots.push(performance.now() - askedAt);
-    show(askedAt, text);
+    if (!calm.aborted) log.snapshots.push(performance.now() - askedAt);
+    show(text);
     return payload.cursor;
   }
   async function reload() {
@@ -173,7 +185,6 @@ export async function watch(
   async function follow(from: string) {
     let cursor = from;
     while (!over.aborted) {
-      const askedAt = performance.now();
       const reply = await read(
         feedUrl,
         page,
@@ -188,7 +199,7 @@ export async function watch(
         await Bun.sleep(1_000);
         continue;
       }
-      show(askedAt, reply.text);
+      show(reply.text);
       const { cursor: next } = payloadOf(reply.text);
       cursor = typeof next === "string" ? next : await open();
     }

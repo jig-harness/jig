@@ -496,7 +496,7 @@ machine that has little else to do.
 | Every delivery is recorded, and the last change of every issue reaches Work. | The limits of the real GitHub, which is a stand-in here. |
 | Of two hosts that claim one offer, one gets it. Every renewal is accepted. | What a host does with the work. |
 | A usage report sent again on a new connection leaves the first row as it was, with its source and time. | A report that the Hub has from before a restore: the [recovery gate](#recovery-gate) restores backups. |
-| When a person loses a repository during the load, no later answer to them names it: no row, no page and no Health total. | The dashboard's drawing in a browser. |
+| When a person loses a repository during the load, no later answer names it, and their Health totals count only the other repositories' attempts. | The dashboard's drawing in a browser. |
 
 The JSON it prints, and writes to `--out`, names the commit, the package digests
 and the machine, and has each target and count beside what was found. It also

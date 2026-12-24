@@ -117,6 +117,7 @@ function hostOn(
     path: string,
     kind: string,
     payload: object,
+    { reconnects = false } = {},
   ) {
     const enrollment = state.current();
     const send = signedBy(
@@ -129,15 +130,12 @@ function hostOn(
         "x-jig-recovery-epoch": String(enrollment.recoveryEpoch),
         "x-jig-authority-generation": String(enrollment.authorityGeneration),
       },
+      {
+        keepalive: !reconnects,
+        signal: AbortSignal.timeout(ANSWER_WITHIN_MS),
+      },
     );
-    const { promise: late, reject } = Promise.withResolvers<never>();
-    const timer = setTimeout(
-      () => reject(new HubFixtureError(`${kind}: no answer`)),
-      ANSWER_WITHIN_MS,
-    );
-    return (await Promise.race([send(), late]).finally(() =>
-      clearTimeout(timer),
-    )) as {
+    return (await send()) as {
       status: number;
       kind: string;
       payload: Record<string, unknown>;
@@ -200,8 +198,11 @@ function hostOn(
       const mine = results.find((result) => result.leaseId === leaseId);
       return typeof mine?.status === "string" ? mine.status : "no result";
     },
+    /** Report on a connection of its own, as after a lost one. */
     report: (hubUrl: string, payload: WorkResultRequest["payload"]) =>
-      ask(hubUrl, "/v1/work/result", "work.result", payload),
+      ask(hubUrl, "/v1/work/result", "work.result", payload, {
+        reconnects: true,
+      }),
   };
 }
 

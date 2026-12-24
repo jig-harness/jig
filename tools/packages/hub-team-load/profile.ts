@@ -10,6 +10,8 @@ export interface Profile {
   readonly pages: number;
   readonly deliveriesPerSecond: number;
   readonly burstSeconds: number;
+  /** How often each host reads its feed and renews. */
+  readonly hostEverySeconds: number;
   /** Whether evidence that has had its time must go during the burst. */
   readonly prunes: boolean;
   /** How long the Hub's copy may take to catch up with the source. */
@@ -25,6 +27,7 @@ export const TEAM: Profile = {
   pages: 10,
   deliveriesPerSecond: 20,
   burstSeconds: 60,
+  hostEverySeconds: 10,
   prunes: true,
   // The reads of a whole burst share one hourly budget.
   copiedWithinSeconds: 240,
@@ -40,6 +43,7 @@ export const SMALL: Profile = {
   pages: 2,
   deliveriesPerSecond: 20,
   burstSeconds: 4,
+  hostEverySeconds: 1,
   prunes: false,
   copiedWithinSeconds: 30,
 };
