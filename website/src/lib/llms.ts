@@ -86,7 +86,7 @@ const ROOT_PAGES: readonly Link[] = [
   {
     title: "Dashboard",
     route: "/dashboard/",
-    note: "Work, Merge, Inbox, Queue and Health on the hub's dashboard, shown on sample data",
+    note: "what a team does in the hub's dashboard, with a live version on sample data for a browser",
   },
   {
     title: "Docs",

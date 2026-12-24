@@ -120,7 +120,7 @@ export async function buildDemo(out = demoDir): Promise<void> {
 }
 
 if (import.meta.main)
-  await cli(async () => {
+  cli(async () => {
     await buildDemo();
     return 0;
   });

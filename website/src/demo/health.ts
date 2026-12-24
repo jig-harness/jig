@@ -88,12 +88,14 @@ const accountsOf = ({ startedAtMs }: Team): AccountBudget[] =>
       {
         name: "short",
         usedPercent: used,
+        durationMs: 300 * MINUTE,
         resetsAtMs: startedAtMs + 96 * MINUTE,
         reservePercent: 5,
       },
       {
         name: "weekly",
         usedPercent: week,
+        durationMs: 7 * DAY_MS,
         resetsAtMs: startedAtMs + 3_940 * MINUTE,
         reservePercent: 5,
       },

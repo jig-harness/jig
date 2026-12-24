@@ -56,7 +56,7 @@ const PAGES: [string, string, string][] = [
   [
     "Dashboard",
     "/dashboard/",
-    "dashboard hub screenshots work merge pull requests inbox answer question queue hold stop retry health machines accounts capacity",
+    "dashboard hub live demo sample data try work merge pull requests inbox answer question queue hold stop retry health machines accounts capacity",
   ],
   [
     "Get started with Jig",

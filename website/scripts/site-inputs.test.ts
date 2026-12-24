@@ -831,7 +831,7 @@ async function buildClosure(files: string[]) {
       /^website\/.*\.ts$/.test(f) &&
       !f.endsWith(".test.ts") &&
       // Chromium captures are an offline generator. Astro reads its committed output.
-      f !== "website/scripts/dashboard-shots.ts",
+      f !== "website/scripts/dashboard-stills.ts",
   );
   entries.push(...astro.code);
   const build = await Bun.build({

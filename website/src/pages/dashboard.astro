@@ -1,136 +1,193 @@
 ---
-import DashboardPicture from "../components/DashboardPicture.astro";
+import DemoControls from "../components/DemoControls.astro";
+import DemoScreen from "../components/DemoScreen.astro";
+import DeviceFrame from "../components/DeviceFrame.astro";
+import FormerAnchors from "../components/FormerAnchors.astro";
 import HubStatus from "../components/HubStatus.astro";
 import Relay from "../layouts/Relay.astro";
-import { dashboardViews } from "../lib/dashboard-views.ts";
 
-const views = {
-  work: {
-    question: "What is moving?",
-    alt: {
-      desktop: "Work on desktop shows four issues being worked on, one of them on hold, and the details of a running attempt.",
-      phone: "Work on a phone shows filters, a running issue with its machine and account, and an issue on hold.",
-    },
-    text: "A maintainer can filter by repository or narrow the list to their own work. An item shows its machine and state. A pull request also shows its latest check and what is holding it up. With permission, a maintainer can hold an item, stop an active attempt or retry an ended attempt.",
-  },
-  merge: {
-    question: "What can merge?",
-    alt: {
-      desktop: "Merge on desktop shows one ready pull request with its Merge button, and four others that wait, one of them on hold.",
-      phone: "Merge on a phone puts the ready reminder change above pull requests waiting on checks or a hold.",
-    },
-    text: "Jig suggests an order for ready pull requests using issue priority and change size. A maintainer can open a pull request to see the checks and files. Dashboard merges are off by default. When enabled, a maintainer with permission can ask Jig to merge. A separate setting on the base branch enables Merge when ready. That request expires after seven days.",
-  },
-  inbox: {
-    question: "What needs a person?",
-    alt: {
-      desktop: "Inbox on desktop shows an agent's question about when a waiting-list offer expires and a pull request ready for a decision.",
-      phone: "Inbox on a phone shows the agent's open question and a reminder change ready to merge.",
-    },
-    text: "An agent's question appears alongside pull requests and other items that need a person. A maintainer with permission can open the question, read the options and answer. The next attempt gets the answer. Agents can ask only after the hub's configuration turns questions on.",
-  },
-  queue: {
-    question: "What is waiting for pickup?",
-    alt: {
-      desktop: "Queue on desktop lists workshop issues by priority and shows that a translation depends on the large-print check-in sheet.",
-      phone: "Queue on a phone shows issues waiting for pickup and a control to preview a different order.",
-    },
-    text: "The list shows items waiting for pickup in the tracker and flags dependencies that keep them waiting. Reordering the Queue changes only the order in that browser. Jig uses its dispatch rules when a machine is ready for work.",
-  },
-  health: {
-    question: "Where is there room to run?",
-    alt: {
-      desktop: "Health on desktop shows three accounts at different limits and slot use across two machines.",
-      phone: "Health on a phone shows how much room each account has and that all four machine slots are in use.",
-    },
-    text: "A maintainer can see how many machine slots are busy, how much room the accounts have left and when their limits reset. Health also shows holds and priorities. The details a maintainer can see depend on their access.",
-  },
-} satisfies Record<(typeof dashboardViews)[number]["id"], { question: string; alt: { desktop: string; phone: string }; text: string }>;
+const tries = [
+  { id: "question", text: "Answer the question an agent is asking" },
+  { id: "held", text: "See why a change waits" },
+  { id: "merge", text: "Ask for a merge" },
+];
 ---
 
-<Relay title="Dashboard" description="See what Jig’s dashboard shows about work, merges, decisions, the queue and capacity.">
-  <article class="dashboard-page">
-    <header class="dashboard-intro">
-      <h1>Dashboard</h1>
-      <p class="dashboard-lead">With a hub, a team can see what agents are working on, what needs a decision and which changes are ready to merge.</p>
-      <HubStatus />
+<Relay title="Dashboard" description="Use Jig's dashboard with an invented team, on a desktop screen and a phone that show the same work.">
+  <section class="wrap demo" data-demo>
+    <FormerAnchors ids={["work", "merge", "inbox", "queue", "health"]} />
+    <header class="head-row">
+      <h1 class="display">Try the <em>dashboard</em></h1>
+      <p class="lede">This is the dashboard in which a team follows its agents, answers their questions and asks for merges. The team is invented, and both screens show it: answer on the phone, and the desktop changes.</p>
     </header>
-    <nav class="dashboard-index" aria-label="Dashboard views">
-      {dashboardViews.map(({ id, name }) => <a href={`#${id}`}>{name}</a>)}
-    </nav>
-    {dashboardViews.map(({ id, name }) => {
-      const { question, alt, text } = views[id];
-      return (
-        <section class="dashboard-view" id={id} aria-labelledby={`${id}-title`}>
-          <h2 id={`${id}-title`}>{name}</h2>
-          <DashboardPicture view={id} name={name} alt={alt} />
-          <div class="dashboard-answer">
-            <h3>{question}</h3>
-            <p>{text}</p>
-          </div>
-        </section>
-      );
-    })}
-  </article>
+    <a class="past" href="#limits">Skip past the demo</a>
+    <div class="screens">
+      <div class="small-bar"><span>Sample data</span><span class="controls"><DemoControls /></span></div>
+      <DeviceFrame kind="desktop" label="Sample data" class="wide">
+        <DemoControls slot="bar" />
+        <DemoScreen screen="desktop" alt="The dashboard on a desktop: a list of the work of a sample team, and beside it an issue whose agent waits for an answer." />
+      </DeviceFrame>
+      <DeviceFrame kind="phone" class="hand">
+        <DemoScreen screen="phone" alt="The dashboard on a phone: the question an agent asks, with two answers to choose from." />
+      </DeviceFrame>
+    </div>
+    <noscript><p class="said">The live dashboard needs JavaScript. These pictures show it with the same sample data.</p></noscript>
+    <div class="tries">
+      {tries.map(({ id, text }) => <button type="button" class="btn outline" data-demo-try={id} aria-pressed="false" disabled>{text}</button>)}
+      <a class="alone go" href="/dashboard/demo/">Open the demo on its own</a>
+    </div>
+    <p class="said" role="status" data-demo-said></p>
+  </section>
+
+  <section class="band wrap" id="limits">
+    <h2 class="display">What the demo leaves out</h2>
+    <div class="limits">
+      <div>
+        <h3 class="display">Who may do what</h3>
+        <p>In the demo you may do everything. In a team, each person's access says which repositories they see, whether they may answer agents and hold work, and whether they may ask for a merge.</p>
+      </div>
+      <div>
+        <h3 class="display">Merging starts switched off</h3>
+        <p>A person merges on GitHub until the team turns dashboard merges on. After that, a person with the right to merge can ask for one here, and Jig checks the change once more before it sends the merge.</p>
+      </div>
+      <div>
+        <h3 class="display">Where it runs</h3>
+        <HubStatus />
+      </div>
+    </div>
+  </section>
 </Relay>
 
+<script>
+  import "../scripts/dashboard-demo.ts";
+</script>
+
 <style>
-  .dashboard-page {
-    width: min(74rem, calc(100% - clamp(2rem, 6vw, 5rem)));
-    margin-inline: auto;
-    padding-block: clamp(2rem, 4vw, 3.75rem) clamp(3rem, 8vw, 6rem);
-  }
-  .dashboard-intro h1 {
-    margin: 0;
-    font-size: clamp(2.75rem, 7vw, 5rem);
-    line-height: 1;
-    letter-spacing: -0.045em;
-  }
-  .dashboard-lead {
-    max-width: 48ch;
-    margin-block: 0.85rem 1rem;
-    font-size: clamp(1.05rem, 1.65vw, 1.35rem);
-    line-height: 1.45;
-  }
-  .dashboard-index {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.15rem clamp(0.95rem, 2.5vw, 2rem);
-    margin-top: clamp(1.75rem, 4vw, 3rem);
-    padding-block: 0.45rem;
-    border-block: 1px solid var(--line);
-  }
-  .dashboard-index a {
-    display: flex;
-    align-items: center;
-    min-height: 2.75rem;
-    color: inherit;
-    font-weight: 650;
-    text-underline-offset: 0.25em;
-  }
-  .dashboard-index a:focus-visible {
-    outline: 2px solid currentColor;
-    outline-offset: 3px;
-  }
-  .dashboard-view {
-    padding-block: clamp(1.75rem, 4vw, 3rem);
+  .demo {
+    padding-block: 26px 40px;
     border-bottom: 1px solid var(--line);
   }
-  .dashboard-view h2 {
-    margin: 0 0 0.65rem;
-    font-size: clamp(1.8rem, 4vw, 2.65rem);
-    line-height: 1.1;
+  .demo h1.display {
+    flex: none;
+    font-size: clamp(38px, 3.9vw, 54px);
   }
-  .dashboard-answer {
+  .demo .lede {
+    max-width: 68ch;
+    margin: 0;
+    font-size: 16.5px;
+  }
+  .past {
+    position: absolute;
+    left: -9999px;
+  }
+  .past:focus {
+    position: static;
+    display: inline-block;
+    padding-block: 6px;
+  }
+  .screens {
+    --tall: clamp(480px, calc(100svh - 336px), 680px);
     display: grid;
-    grid-template-columns: minmax(0, 15rem) minmax(0, 63ch);
-    gap: 1rem;
-    margin-top: clamp(1.25rem, 3vw, 2rem);
+    grid-template-columns: minmax(0, 1fr) 284px;
+    align-items: stretch;
+    gap: clamp(16px, 2vw, 30px);
+    margin-top: 22px;
   }
-  .dashboard-answer h3, .dashboard-answer p { margin: 0; }
-  .dashboard-answer h3 { font-size: 1.15rem; line-height: 1.45; }
-  @media (max-width: 700px) {
-    .dashboard-index { column-gap: 0.75rem; }
-    .dashboard-answer { grid-template-columns: 1fr; gap: 0.25rem; }
+  .screens :global(.device) {
+    height: var(--tall);
+  }
+  .small-bar {
+    display: none;
+  }
+  .tries {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+    margin-top: 22px;
+  }
+  .tries .btn {
+    min-height: 44px;
+    padding: 0 16px;
+    font-size: 14.5px;
+  }
+  .tries .btn[aria-pressed="true"] {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .tries .btn:disabled {
+    color: var(--muted);
+    cursor: default;
+  }
+  .alone {
+    margin-left: auto;
+  }
+  .said {
+    min-height: 1.6em;
+    margin: 10px 0 0;
+    color: var(--muted);
+    font-size: 15px;
+  }
+  .limits {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 28px clamp(24px, 4vw, 56px);
+    margin-top: 34px;
+  }
+  .limits p {
+    margin: 12px 0 0;
+    text-wrap: pretty;
+  }
+  @media (width <= 1000px) {
+    .limits {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (width <= 900px) {
+    .demo {
+      padding-block: 24px 32px;
+    }
+    .screens {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+    .screens :global(.wide) {
+      display: none;
+    }
+    .small-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 6px 2px 14px;
+      border: 1px solid var(--line);
+      border-bottom: 0;
+      border-radius: 14px 14px 0 0;
+      background: var(--raised);
+      font-size: 14px;
+      font-weight: 650;
+    }
+    .controls {
+      display: flex;
+      gap: 6px;
+    }
+    .screens :global(.hand) {
+      height: 68svh;
+      padding: 0;
+      border-radius: 0 0 14px 14px;
+      box-shadow: none;
+    }
+    .screens :global(.hand .screen) {
+      border: 0;
+      border-radius: 0 0 13px 13px;
+    }
+    .tries .btn {
+      width: 100%;
+    }
+    .alone {
+      margin-left: 0;
+    }
+    .said {
+      min-height: 4.8em;
+    }
   }
 </style>

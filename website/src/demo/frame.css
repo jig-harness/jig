@@ -1,6 +1,16 @@
 
 /* The demo on the website: what belongs to a real account and device is left
    out, and a line says so. */
+.account-panel {
+  display: none !important;
+}
+[data-section="account"] .account-card::after {
+  content: "The demo leaves out access tokens and what a dashboard keeps on your device.";
+  display: block;
+  padding: 18px 24px;
+  border-block-start: 1px solid var(--line);
+  color: var(--muted);
+}
 .demo-note:empty {
   display: none;
 }
@@ -16,4 +26,10 @@
   background: var(--text);
   color: var(--background);
   font-size: 14px;
+}
+
+/* A list that scrolls to its end hands the scroll on to the page around. */
+.search-results,
+.epic-list {
+  overscroll-behavior: auto;
 }

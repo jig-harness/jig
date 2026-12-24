@@ -101,7 +101,7 @@ function waitsOf(pull: Pull): Reason[] {
     checks: pull.checks === "running",
     "check-failed": pull.checks === "failed",
     threads: pull.openThreads > 0,
-    review: !pull.reviewed && pull.checks !== "failed",
+    review: !pull.reviewed && pull.checks === "passed",
     hold: isHeld(pull),
     stop: isStopped(pull),
     "jig-working": isRunning(pull),
@@ -157,6 +157,8 @@ const FOLLOWUPS = {
 
 function common(item: Item, reason: readonly string[]) {
   const { attempt } = item;
+  // The agent is done before its result waits for a person.
+  const agentEnd = attempt?.approval?.askedAtMs ?? attempt?.endedAtMs;
   return {
     repoId: item.repo.slug,
     workId: workIdOf(item),
@@ -170,9 +172,7 @@ function common(item: Item, reason: readonly string[]) {
           attempt: attempt.number,
           agentAccount: attempt.account,
           agentStartedAtMs: attempt.startedAtMs,
-          ...(attempt.endedAtMs === undefined
-            ? {}
-            : { agentEndedAtMs: attempt.endedAtMs }),
+          ...(agentEnd === undefined ? {} : { agentEndedAtMs: agentEnd }),
         }
       : {}),
     ...(item.holds.length ? { holds: [...item.holds] } : {}),
@@ -239,7 +239,7 @@ function issueRow(issue: Issue, team: Team, now: number): ViewerRowUpdate {
     issueRef: issueRefOf(issue),
     state: issueState(issue),
     assignee: issue.assignee ?? null,
-    issueLabels: groupOf(issue, team) === "outside" ? [] : [pickupLabel],
+    issueLabels: groupOf(issue, team) === "queue" ? [pickupLabel] : [],
     blockedBy: blocker?.kind === "issue" ? [issueRefOf(blocker)] : [],
     ...(parent?.kind === "issue" ? { parentIssueRef: issueRefOf(parent) } : {}),
     ...(kinds.length ? { blockerKinds: kinds } : {}),
@@ -262,7 +262,7 @@ function pullRow(pull: Pull, now: number): ViewerRowUpdate {
   const wish = liveWish(pull);
   const kinds = [
     ...(pull.checks === "failed" ? ["ci-failing" as const] : []),
-    ...(!pull.reviewed && pull.checks !== "failed"
+    ...(!pull.reviewed && pull.checks === "passed"
       ? ["review-needed" as const]
       : []),
     ...controlKinds(pull),

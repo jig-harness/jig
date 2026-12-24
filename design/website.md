@@ -277,6 +277,7 @@ maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions
 | `/modules/` | modules/README.md, profiles.yaml | the full map: every module at three levels, in id order, with a profile switch, scaffolding jobs and the skills that run each |
 | `/modules/<Mn>/` | the module README, its criteria YAML, its mappings.md | three numbered parts (the idea, the practice by level with the audit's criteria, the mechanics folded), the CI-provider switch for the mappings, and a rail: commands, scaffolding job, target per profile, adoption order |
 | `/modules/<Mn>/mappings/` | mappings.md | the whole file, for links that name it |
+| `/dashboard/` | `packages/app`, HubStatus's facts | the hub's dashboard live on sample data, a desktop and a phone that share one invented team, and what the demo cannot show |
 | `/factory/` | FACTORY.md | the overview: the problem in three sentences, figure 1 (stations on the scaffolding, above the platform, with the dispatcher's rail under the line), the factory's pages one card each, figure 2 (every station, who runs it and what it hands on, inside the learning loop, with the line's two rails: a person merges, and the dispatcher starts stations), figure 3 (every actor by every station, the dispatcher's row among them), the two parts side by side, what stays with a person and what the platform supplies |
 | `/factory/line/` | FACTORY.md | the line: its stations as a row with handoffs and its two rails, the pull-request loop in text, the station table, and what is on the roadmap; `/factory/execution/`, its address before, forwards to it |
 | `/factory/unattended/` | FACTORY.md | with nobody at the keyboard: a figure of what one tick reads, starts and tells a person, above the line with its rails; then each part of the dispatcher's section, the outcome log's with the dispatch dashboard's shot, what it never does, and what is on the roadmap |
@@ -381,15 +382,22 @@ existing plates and model. They remain relevant to its maintenance.
   Which plate stands beside which feature is the site's choice, kept in
   `FEATURE_PLATES` (`website/src/lib/data/features.ts`) by the feature's
   heading id; the tests check every feature has one and every plate is drawn.
-- **Shots** (`public/shots/*.webp`, drawn by `DashboardShot.astro`): what
-  a page of Jig's own looks like, where a drawing would not show it. They
-  are screenshots of the real page served over its fixtures, never a
-  person's data, taken by a script at twice the pixel density on a desk and
-  on a phone, once per theme; the component shows the pair matching the
-  reader's theme, and a narrow window the phone alone. The dispatch
-  dashboard's were drawn from the page's `loud` fixture and are kept as
-  they were; the page that drew them has left the repository.
-  Unlike a plate, a shot says something, so each carries its alt text.
+- **The live dashboard** (`/dashboard/`, and alone at `/dashboard/demo/`):
+  the hub's own dashboard from `packages/app`, unchanged, on an invented
+  team. `scripts/build-demo.ts` builds it into `public/dashboard/demo/app/`
+  before every build; the output is not in Git. `src/demo/hub.ts` stands in
+  for the hub in the page around the frames, typed against the protocol, so
+  both frames show one team and a changed message fails the type check.
+  `src/demo/frame.ts` runs in each frame before the app: it hands the app's
+  calls to that hub, keeps storage in memory, and removes the service
+  worker, push and install. `bun run check-demo` presses the controls of the
+  built page in Chromium, and fails on any request to something else than the
+  site's own files and on a press that moves the page. Search, `llms.txt`
+  and search engines leave the demo's own address out.
+  Four pictures (`public/dashboard/{desktop,phone}-{dark,light}.webp`) stand
+  in the frames until the demo loads and where scripts are off.
+  `bun run dashboard-stills` takes them from the demo, and a check fails when
+  the sample team has changed since.
 
 ### Drawing a plate
 

@@ -47,6 +47,10 @@ jobs:
           # checkout token is not kept for the build's scripts to read.
           persist-credentials: false
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      # The site serves the hub's dashboard on sample data, built from
+      # packages/app, which needs the repository's own dependencies.
+      - name: Install the repository's locked dependencies, scripts off
+        run: bun install --frozen-lockfile --ignore-scripts
       - name: Install the website's locked dependencies, scripts off
         working-directory: website
         run: bun install --frozen-lockfile --ignore-scripts

@@ -585,8 +585,12 @@ export async function htmlToMarkdown(
   return String(file).trim().concat("\n");
 }
 
+/** The live dashboard is a program to use, with nothing in it to read. */
+const DEMO = join(dist, "dashboard/demo");
+
 /** The built pages: `index.html` files, by route. */
 function pageFiles(dir: string): string[] {
+  if (dir === DEMO) return [];
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
     e.isDirectory()
       ? pageFiles(join(dir, e.name))

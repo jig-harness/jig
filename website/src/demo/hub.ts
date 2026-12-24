@@ -420,7 +420,7 @@ export class DemoHub {
     "viewer.hello": (): ViewerHelloReply["payload"] => ({
       ...this.#stamp,
       instanceId: "bramblequay-sample",
-      principalId: viewer,
+      principalId: `github:${viewer}`,
       principalKind: "human",
       fleetScope: "all",
       capabilities: [

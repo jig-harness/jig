@@ -2,17 +2,7 @@
 // the browser. Calls go to the demo's hub in the page around the frame, and
 // nothing goes to a network. The dashboard itself is unchanged.
 import { relayRoute } from "../../../packages/app/src/routes.ts";
-import type { DemoHub } from "./hub.ts";
-
-/** What the page around the frame offers it. */
-export interface DemoHost {
-  readonly hub: DemoHub;
-}
-declare global {
-  interface Window {
-    jigDemo?: DemoHost;
-  }
-}
+import type { DemoHost } from "./host.ts";
 
 /** How long after a press nothing new comes by itself. */
 const ACTIVE_MS = 8_000;
@@ -59,6 +49,19 @@ function withoutTheBrowser() {
     Reflect.deleteProperty(Navigator.prototype, name);
 }
 
+/** The page shows the frame in place of its picture once it has something to
+ * show. */
+function shown() {
+  const frame = window.frameElement;
+  if (!frame || frame.hasAttribute("data-ready")) return;
+  // Work opens with the past day's figures. The list is what moves here, and
+  // the figures are one scroll above it.
+  const list = document.querySelector(".work-list, .work-groups");
+  if (location.hash.startsWith("#work/") && innerWidth > 980)
+    scrollTo({ top: (list?.getBoundingClientRect().top ?? 0) - 76 });
+  frame.setAttribute("data-ready", "");
+}
+
 function answerCalls({ hub }: DemoHost) {
   const send = async (input: RequestInfo | URL, init?: RequestInit) => {
     const { body, signal } = init ?? {};
@@ -72,6 +75,7 @@ function answerCalls({ hub }: DemoHost) {
     signal?.throwIfAborted();
     const answer = await hub.handle(body, signal ?? undefined);
     signal?.throwIfAborted();
+    if (body.includes('"viewer.snapshot"')) setTimeout(shown, 250);
     return new Response(answer.body, {
       status: answer.status,
       headers: { "content-type": "application/json" },
@@ -129,7 +133,61 @@ function stayHere(embedded: boolean) {
       else dispatchEvent(new HashChangeEvent("hashchange"));
     }
   });
-  if (embedded) history.pushState = history.replaceState.bind(history);
+  if (!embedded) return;
+  history.pushState = history.replaceState.bind(history);
+  // The app also writes to location.hash, which only this event sees.
+  window.navigation?.addEventListener("navigate", (event) => {
+    if (event.navigationType !== "push" || !event.hashChange) return;
+    event.preventDefault();
+    location.replace(event.destination.url);
+  });
+}
+
+/** Where a box ends up when just enough scrolls to show all of it. */
+const byNearest = (top: number, bottom: number, height: number): number =>
+  top < 0 ? top : bottom > height ? Math.min(top, bottom - height) : 0;
+
+const scrolls = (box: Element): boolean =>
+  box.scrollHeight > box.clientHeight &&
+  /auto|scroll/.test(getComputedStyle(box).overflowY);
+
+/** Bring an element into view without moving the page around the frame, which
+ * the browser's own way does. */
+function showHere(
+  element: Element,
+  { block = "start" }: ScrollIntoViewOptions,
+) {
+  for (
+    let box = element.parentElement;
+    box && box !== document.body;
+    box = box.parentElement
+  ) {
+    if (!scrolls(box)) continue;
+    const outer = box.getBoundingClientRect();
+    const { top, bottom } = element.getBoundingClientRect();
+    box.scrollTop += byNearest(
+      top - outer.top,
+      bottom - outer.top,
+      box.clientHeight,
+    );
+  }
+  const { top, bottom, height } = element.getBoundingClientRect();
+  const margin =
+    Number.parseFloat(getComputedStyle(element).scrollMarginTop) || 0;
+  if (block === "start") scrollBy(0, top - margin);
+  else if (block === "center") scrollBy(0, top - (innerHeight - height) / 2);
+  else scrollBy(0, byNearest(top - margin, bottom, innerHeight));
+}
+
+function scrollHere() {
+  const { focus } = HTMLElement.prototype;
+  HTMLElement.prototype.focus = function (options) {
+    focus.call(this, { ...options, preventScroll: true });
+    if (!options?.preventScroll) showHere(this, { block: "nearest" });
+  };
+  Element.prototype.scrollIntoView = function (options) {
+    showHere(this, typeof options === "object" ? options : {});
+  };
 }
 
 const TYPING =
@@ -162,5 +220,6 @@ if (demo) {
   stayHere(
     !window.parent.document.documentElement.hasAttribute("data-demo-alone"),
   );
+  scrollHere();
   tellTheHub(demo);
 } else location.replace("/dashboard/demo/");
