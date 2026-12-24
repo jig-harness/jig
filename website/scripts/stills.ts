@@ -48,9 +48,9 @@ export function stillProblems(
   const wanted = (["desktop", "phone"] as const).flatMap((screen) =>
     themes.map((theme) => ({ screen, name: stillName(screen, theme) })),
   );
-  const names = wanted.map(({ name }) => name).sort();
+  const names = wanted.map(({ name }) => name);
   const there = readdirSync(folder).filter((name) => name.endsWith(".webp"));
-  if (there.sort().join() !== names.join())
+  if (there.length !== names.length || !names.every((n) => there.includes(n)))
     return [`public/dashboard holds other pictures than ${names.join(", ")}`];
   const problems = wanted.flatMap(({ screen, name }) => {
     const file = readFileSync(join(folder, name));

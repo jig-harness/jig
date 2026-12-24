@@ -33,3 +33,20 @@
 .epic-list {
   overscroll-behavior: auto;
 }
+
+/* The frame is lower than a desktop's window, so its menu stays in view over
+   the list, and the pane beside the list starts below it. */
+@media (min-width: 981px) {
+  .app-bar {
+    position: sticky;
+    z-index: 20;
+    inset-block-start: 0;
+  }
+  main[data-section] .work-detail {
+    inset-block-start: 86px;
+    max-height: calc(100dvh - 100px);
+  }
+  .work-row {
+    scroll-margin-block-start: 86px;
+  }
+}

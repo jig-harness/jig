@@ -6,6 +6,8 @@ import type { DemoHost } from "./host.ts";
 
 /** How long after a press nothing new comes by itself. */
 const ACTIVE_MS = 8_000;
+/** Where the list's first row of buttons stands below the menu. */
+const LIST_TOP = 146;
 const OUTSIDE = "This is sample data, so there is no page behind this link.";
 
 const demo = window === window.parent ? undefined : window.parent.jigDemo;
@@ -54,7 +56,7 @@ function withoutTheBrowser() {
 function toTheList() {
   if (!location.hash.startsWith("#work/") || innerWidth <= 980) return;
   const list = document.querySelector(".work-list, .work-groups");
-  scrollBy({ top: (list?.getBoundingClientRect().top ?? 76) - 76 });
+  if (list) scrollBy({ top: list.getBoundingClientRect().top - LIST_TOP });
 }
 
 /** The page shows the frame in place of its picture once it has something to
