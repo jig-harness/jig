@@ -604,7 +604,9 @@ nothing else failed in it, and it took at least 1.8 times the median of recent
 green runs on `main`. The run's page then carries a "Slow runner" note, and the
 verdict is kept as the artifact `slow-runner-verdict`, whose count shows a
 rising rate. When that explains every red job,
-`.github/workflows/rerun-slow-runner.yml` re-runs the failed jobs once.
+`.github/workflows/rerun-slow-runner.yml` re-runs the failed jobs once. The
+test shards of a narrowed pull request have no counterpart on `main`, so no
+median, and stay red.
 
 ### Local validation in dispatched passes
 

@@ -11,7 +11,9 @@
 #   gh api "repos/{owner}/{repo}/actions/artifacts?name=slow-runner-verdict" --jq .total_count
 #
 # It never re-runs a second attempt, a release commit, a mirror run or a pull
-# request's run that a newer one replaced (scripts/slow-runner/run.ts).
+# request's run that a newer one replaced (scripts/slow-runner/run.ts). A job
+# whose name no recent green run on main has, such as a narrowed pull request's
+# test shard, has no usual time to compare with, so its run stays red.
 name: rerun slow runner
 run-name: rerun slow runner - gates run ${{ github.event.workflow_run.id }}
 

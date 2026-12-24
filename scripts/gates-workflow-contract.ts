@@ -147,8 +147,9 @@ const NIGHTLY_ENV: Record<"job" | "step", Record<string, RegExp>> = {
 // Failure recording for the selection audit (scripts/selection-audit/) and the
 // slow runner note (scripts/slow-runner/): writes failed test names on a pull
 // request and a push to main, and never alters a suite's exit status. Only a
-// non-nightly step may set either; the expression never fires in a nightly. The producer is the job's own readable name, so a record is attributed
-// to the matrix leg that wrote it.
+// non-nightly step may set either; the expression never fires in a nightly.
+// The producer is the job's own readable name, so a record is attributed to
+// the matrix leg that wrote it.
 const AUDIT_STEP_ENV: Record<string, RegExp> = {
   JIG_SELECTION_AUDIT_RESULTS:
     /^\$\{\{ \(github\.event_name == 'pull_request' \|\| github\.ref == 'refs\/heads\/main'\) && format\('\{0\}\/selection-audit-results', runner\.temp\) \|\| '' \}\}$/,

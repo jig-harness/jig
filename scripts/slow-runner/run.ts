@@ -107,7 +107,7 @@ export function noteMarkdown(verdict: RunVerdict): string {
     "### Slow runner",
     "",
     verdict.rerun
-      ? "Every red job here fits a slow hosted runner. Its failed jobs run again once on fresh runners; a real slowdown stays red there."
+      ? "Every red job here fits a slow hosted runner. Its failed jobs may run again once on fresh runners, unless it is a release or a newer run replaced it; a real slowdown stays red there."
       : "A red job here fits a slow hosted runner, but not every red job does, so nothing runs again by itself.",
     "",
     "| Job | Verdict | Time | Why |",
