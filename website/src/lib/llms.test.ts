@@ -40,7 +40,7 @@ test("every section with fixed pages is a section", () => {
 test("the README's headline and the statement of what Jig is are the root's summary", () => {
   const lead = readmeLead(readFileSync(join(root, "README.md"), "utf8"));
   expect(lead.summary).toBe("From issue to merge");
-  expect(lead.intro).toStartWith("Jig is a toolkit");
+  expect(lead.intro).toStartWith("Jig is a plugin for Claude Code and Codex");
   expect(lead.intro).not.toContain("**");
 });
 

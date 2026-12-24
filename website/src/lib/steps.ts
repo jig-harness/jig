@@ -20,7 +20,7 @@ export const STEPS: readonly Step[] = [
     y: 271,
     emblem: "document",
     tone: "accent",
-    text: "Someone on your team writes down what should change. An agent picks the issue up and reads your repository's rules.",
+    text: "Someone on your team writes down what should change.",
   },
   {
     id: "build",
@@ -29,7 +29,7 @@ export const STEPS: readonly Step[] = [
     y: 201,
     emblem: "code",
     tone: "accent",
-    text: "The agent writes the code and its tests in a separate copy of the repository, then opens a pull request.",
+    text: "An agent writes the code and its tests, then opens a pull request.",
   },
   {
     id: "check",
@@ -38,7 +38,7 @@ export const STEPS: readonly Step[] = [
     y: 277,
     emblem: "flask",
     tone: "accent",
-    text: "Your team's tests and rules run on the new code. If something fails, the change goes to Repair.",
+    text: "Your team's tests and rules run on the new code.",
   },
   {
     id: "repair",
@@ -48,7 +48,7 @@ export const STEPS: readonly Step[] = [
     emblem: "wrench",
     tone: "amber",
     lower: true,
-    text: "An agent fixes what failed, and the checks run again on the new code. If it cannot fix it, it stops and asks a person.",
+    text: "An agent fixes what failed. If it cannot, it asks a person.",
   },
   {
     id: "review",
@@ -57,7 +57,7 @@ export const STEPS: readonly Step[] = [
     y: 199,
     emblem: "magnifier",
     tone: "blue",
-    text: "Agents that did not write the code read it and report what they find. Each finding is fixed, or answered with a reason.",
+    text: "Another agent, a person or both read the code, as your team decides.",
   },
   {
     id: "merge",
@@ -66,7 +66,7 @@ export const STEPS: readonly Step[] = [
     y: 271,
     emblem: "person",
     tone: "blue",
-    text: "A person reads the result and decides whether to merge. If the code changes again, it is checked and reviewed again first.",
+    text: "A person reads the result and decides whether to merge.",
   },
 ];
 

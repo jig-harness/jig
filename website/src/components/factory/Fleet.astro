@@ -7,9 +7,9 @@
 import StationMark from "../scene/StationMark.astro";
 
 const CARDS = [
-  { id: "c1", name: "Fix the date format", says: ["ready", "an agent works on it", "waits for your answer"] },
-  { id: "c2", name: "Shorten the sign-up form", says: ["ready", "an agent works on it", "", "nobody works on it", "now on machine A"] },
-  { id: "c3", name: "Add a search field", says: ["ready", "an agent works on it"] },
+  { id: "c1", name: "Fix the date format", says: ["ready", "agent at work", "waits for your answer"] },
+  { id: "c2", name: "Shorten the sign-up form", says: ["ready", "agent at work", "", "nobody works on it", "now on machine A"] },
+  { id: "c3", name: "Add a search field", says: ["ready", "agent at work"] },
 ];
 /** What a card says from a step until the next that says something else. */
 const spans = (says: readonly string[]) =>
@@ -258,6 +258,27 @@ const spans = (says: readonly string[]) =>
     .card {
       padding-inline: 8px;
       font-size: 13px;
+    }
+  }
+  /* Beside its text the drawing is narrower, so names take a second line. */
+  @media (width > 1080px) {
+    .fleet i,
+    .card {
+      height: 74px;
+    }
+    .card {
+      --w: 15cqw;
+      top: -37px;
+      padding-inline: 10px;
+      font-size: 13.5px;
+    }
+    .waiting i {
+      left: 3.5%;
+      width: 15%;
+    }
+    .machine {
+      padding-inline: 1.5cqw;
+      gap: 0 2.4cqw;
     }
   }
   @media (width <= 760px) {

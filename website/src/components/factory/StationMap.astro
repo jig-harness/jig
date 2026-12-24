@@ -1,7 +1,7 @@
 ---
 // The station map: the line every change travels, with its repair loop, the
 // way back from Follow up, and where a hub can start the work. A light runs
-// along each. A press on a station explains it below: what arrives, what is
+// along each. A press on a station explains it beside or under the map: what arrives, what is
 // handed on and who acts. Names, order and actors come from FACTORY.md
 // (data/factory.ts), the sentences from lib/stations.ts.
 import { type Actor, HUB_STARTS } from "../../lib/data/factory.ts";
@@ -60,7 +60,7 @@ function who(s: (typeof stations)[number]): string {
 }
 ---
 
-<div class="board" data-picks data-loop data-hold role="group" aria-label="The stations of the line">
+<div class="board beside" data-picks data-loop data-hold role="group" aria-label="The stations of the line">
   <div class="field">
     <Rail class="wide-only" view={{ w: 1200, h: 304 }} lines={WIDE} />
     <Rail class="narrow-only" view={{ w: 360, h: 360 }} lines={NARROW} />
@@ -121,7 +121,7 @@ function who(s: (typeof stations)[number]): string {
 
 <style>
   .field {
-    height: clamp(285px, 23vw, 324px);
+    min-height: 320px;
   }
   .field :global(.at) {
     left: var(--x);
@@ -144,11 +144,22 @@ function who(s: (typeof stations)[number]): string {
   }
   @media (width <= 760px) {
     .field {
-      height: 361px;
+      min-height: 0;
+      height: 312px;
     }
     .field :global(.at) {
       left: var(--mx);
       top: var(--my);
+    }
+    /* The text follows the map directly, so both are in view. */
+    .board {
+      display: flex;
+      flex-direction: column;
+    }
+    .legend {
+      order: 1;
+      border-top: 1px solid var(--line);
+      border-bottom: 0;
     }
     .legend .narrow-only {
       display: flex !important;

@@ -16,7 +16,6 @@ import "../../styles/board.css";
 <Relay title="With a hub" description="A hub is a server your team runs. It reads your issues and pull requests and hands the work to machines with room.">
   <section class="wrap band top" id="unattended">
     <div class="opening">
-      <p class="eyebrow">How it works · With a hub</p>
       <h1 class="display">With a hub, the work starts <em>by itself.</em></h1>
       <p class="lede">
         A hub is a server your team runs. It reads your issues and pull requests and hands the work to your team's
@@ -24,7 +23,7 @@ import "../../styles/board.css";
       </p>
     </div>
     <FormerAnchors ids={["unattended-contended-areas-one-at-a-time"]} />
-    <Walk id="fleet" label="A hub, two machines and three issues, in steps" steps={STEPS.fleet}><Fleet /></Walk>
+    <Walk id="fleet" label="A hub, two machines and three issues, in steps" steps={STEPS.fleet} beside><Fleet /></Walk>
   </section>
 
   <section class="wrap band" id="what-starts-next">

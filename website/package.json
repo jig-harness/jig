@@ -9,6 +9,7 @@
     "check": "bun scripts/build-demo.ts && bun --bun astro check",
     "preview": "bun --bun astro preview",
     "check-demo": "bun scripts/check-demo.ts",
+    "check-figures": "bun scripts/check-figures.ts",
     "dashboard-stills": "bun scripts/dashboard-stills.ts",
     "check-dashboard-stills": "bun scripts/stills.ts",
     "deploy": "bun run build && bunx --bun wrangler deploy"

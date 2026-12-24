@@ -10,20 +10,14 @@
  *  - the dashboard leaves something in the browser's storage;
  *  - search, `llms.txt` or a search engine would list the demo's own address.
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import {
-  chromium,
-  type BrowserContext,
-  type Frame,
-  type Locator,
-  type Page,
-} from "playwright-core";
+import type { BrowserContext, Frame, Locator, Page } from "playwright-core";
 import "../src/demo/host.ts";
 import { cli } from "../../lib/cli.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
+import { dist, launch, serve } from "./built-site.ts";
 
-const dist = join(import.meta.dirname, "../dist");
 const CONTROLS = "button, a[href], summary, select, input, textarea";
 /** Places that between them hold every kind of control the dashboard has. */
 const SECTIONS = ["work", "merge", "inbox", "queue", "health", "account"];
@@ -45,24 +39,6 @@ const LEAVES = /^(cancel|close|edit|back)/i;
 const asked = new Map<string, string>();
 const problems = new Set<string>();
 let presses = 0;
-
-function serve() {
-  return Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch(request) {
-      const { pathname } = new URL(request.url);
-      const path = join(dist, decodeURIComponent(pathname));
-      const file =
-        existsSync(path) && statSync(path).isDirectory()
-          ? join(path, "index.html")
-          : path;
-      return existsSync(file)
-        ? new Response(Bun.file(file))
-        : new Response("missing", { status: 404 });
-    },
-  });
-}
 
 /** Every request of the page, its frames and any worker passes here. */
 async function onlyOwnFiles(context: BrowserContext, origin: string) {
@@ -331,13 +307,7 @@ cli(async () => {
   checkUnlisted();
   const server = serve();
   const origin = server.url.origin;
-  const browser = await chromium.launch({
-    executablePath:
-      process.env.JIG_CHROMIUM ??
-      Bun.which("google-chrome") ??
-      Bun.which("chromium") ??
-      chromium.executablePath(),
-  });
+  const browser = await launch();
   try {
     await Promise.all(
       [0, 1].flatMap((half) =>

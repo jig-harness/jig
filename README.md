@@ -4,12 +4,12 @@
 
 **From issue to merge.**
 
-Jig is a toolkit you add to a repository. With it, AI coding agents such as
-Claude Code or Codex can take an issue to a pull request that is ready to
-merge. It brings your team's rules, tests and review to every change. The agent
-fixes what fails, or stops and asks you a question. You decide when to merge.
+Jig is a plugin for Claude Code and Codex. With it, your coding agent can take
+an issue to a pull request that is ready to merge. It brings your team's rules,
+tests and review to every change. The agent fixes what fails, or stops and asks
+you a question. You decide when to merge.
 
-The toolkit is the rules the agents follow, the step-by-step procedures they
+Jig consists of the rules the agents follow, the step-by-step procedures they
 run and the checks their work must pass. Together they are a
 [harness](GLOSSARY.md): it carries each change from pickup to merge and keeps
 what a session learned for the next one.

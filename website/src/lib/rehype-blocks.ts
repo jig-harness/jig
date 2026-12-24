@@ -6,6 +6,9 @@
  * - A table is wrapped so it scrolls sideways on a narrow screen instead of
  *   widening the page. A command that opens a row is marked, so it may wrap
  *   where an identifier stays in one piece.
+ * - A table of three or more columns is marked `rows`, and each cell carries
+ *   its column's heading, so a phone shows each row as a block of its own
+ *   (styles/global.css). The roles keep it a table for a screen reader there.
  */
 interface HNode {
   type: string;
@@ -70,6 +73,34 @@ function markCommands(node: HNode): void {
   }
 }
 
+/** Every element under `node` with this name. */
+const all = (node: HNode, tagName: string): HNode[] =>
+  (node.children ?? []).flatMap((child) =>
+    child.tagName === tagName ? [child] : all(child, tagName),
+  );
+
+const ROLES: Readonly<Record<string, string>> = {
+  thead: "rowgroup",
+  tbody: "rowgroup",
+  tr: "row",
+  th: "columnheader",
+  td: "cell",
+};
+
+/** Prepares a table to be read row by row; false for one of two columns. */
+function markRows(table: HNode): boolean {
+  const heads = all(table, "th").map((th) => textOf(th).trim());
+  if (heads.length < 3) return false;
+  for (const [tagName, role] of Object.entries(ROLES))
+    for (const part of all(table, tagName))
+      part.properties = { ...part.properties, role };
+  for (const row of all(table, "tr"))
+    for (const [i, cell] of all(row, "td").entries())
+      cell.properties = { ...cell.properties, dataLabel: heads[i] ?? "" };
+  table.properties = { ...table.properties, role: "table" };
+  return true;
+}
+
 function transform(node: HNode): void {
   const children = node.children;
   if (!children) return;
@@ -77,7 +108,10 @@ function transform(node: HNode): void {
     if (child.tagName === "pre") children[i] = codeFigure(child);
     else if (child.tagName === "table") {
       markCommands(child);
-      children[i] = el("div", { className: ["table-wrap"] }, [child]);
+      const className = markRows(child)
+        ? ["table-wrap", "rows"]
+        : ["table-wrap"];
+      children[i] = el("div", { className }, [child]);
     } else transform(child);
   }
 }

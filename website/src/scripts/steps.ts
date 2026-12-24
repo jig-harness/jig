@@ -6,11 +6,14 @@
  */
 import { motion, onMotion, setMotion, watchView } from "./motion.ts";
 
-/** How long the light stands at a station: time to find the sentence, then to
- *  read it at 260 words a minute. Pause is there for whoever needs longer. */
-const dwellFor = (text: string): number =>
-  1200 + text.trim().split(/\s+/).length * 230;
-/** The light's pace, in the drawing's units per millisecond. */
+/** How long a sentence shows: a second to find it, then 15 characters a
+ *  second. The light stands at the station first and is on its way to the next
+ *  one for the rest of the time. Pause is there for whoever needs longer. */
+const readingTime = (text: string): number =>
+  1000 + (text.trim().replace(/\s+/g, " ").length / 15) * 1000;
+const STANDS = 1300;
+/** The pace of the light when the reader sends it to a station, in the
+ *  drawing's units per millisecond. */
 const PACE = 0.1;
 
 /** A stretch of the light's way: along which path, from where to where, each
@@ -100,8 +103,15 @@ function setUp(root: HTMLElement): void {
     for (const [n, li] of lines.entries()) li.classList.toggle("now", n === i);
   }
 
-  async function follow(legs: readonly Leg[]): Promise<void> {
-    for (const leg of legs) {
+  /** Moves the light along a way at its pace, or, given a time, after a
+   *  stand and at the pace that brings it there in that time. */
+  async function follow(legs: readonly Leg[], within?: number): Promise<void> {
+    const far = legs.reduce(
+      (sum, l) => sum + Math.abs(l.to - l.from) * (lengths[l.light] ?? 0),
+      0,
+    );
+    const pace = within ? far / (within - STANDS) : PACE;
+    for (const [i, leg] of legs.entries()) {
       const g = lights[leg.light];
       const length = lengths[leg.light];
       if (!g || !length) continue;
@@ -112,24 +122,30 @@ function setUp(root: HTMLElement): void {
           { offsetDistance: `${leg.to * 100}%` },
         ],
         {
-          duration: (Math.abs(leg.to - leg.from) * length) / PACE,
-          easing: "cubic-bezier(.45,.05,.4,1)",
-          fill: "forwards",
+          delay: within && i === 0 ? STANDS : 0,
+          duration: (Math.abs(leg.to - leg.from) * length) / pace,
+          easing: within ? "linear" : "cubic-bezier(.45,.05,.4,1)",
+          fill: "both",
         },
       );
-      pace();
+      hold();
       await moving.finished;
     }
   }
 
   /** Takes the light along a way, then lights the station at its end. */
-  async function travel(legs: readonly Leg[], to: number): Promise<void> {
+  async function travel(
+    legs: readonly Leg[],
+    to: number,
+    within?: number,
+  ): Promise<void> {
     const mine = ++trip;
     moving?.cancel();
-    waiting?.cancel();
-    if (motion() === "on") {
+    if (!within) waiting?.cancel();
+    // Going on by itself, it waits on its way while the page is paused.
+    if (motion() === "on" || (within && motion() === "paused")) {
       try {
-        await follow(legs);
+        await follow(legs, within);
       } catch {
         return; // cancelled: another trip has begun
       }
@@ -139,32 +155,30 @@ function setUp(root: HTMLElement): void {
     if (auto && motion() !== "none") stand();
   }
 
-  /** Waits at the station, then goes on; from the last one, off the line and
-   *  in again at its start. */
+  /** Goes on to the next station while the sentence of this one is read; from
+   *  the last one, off the line and in again at its start. */
   function stand(): void {
-    const text = lines[at]?.textContent ?? "";
+    const reading = readingTime(lines[at]?.textContent ?? "");
     waiting = dwell?.animate(
       [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
-      { duration: dwellFor(text) },
+      { duration: reading },
     );
-    if (!waiting) return;
-    waiting.onfinish = () => {
-      const last = at === machines.length - 1;
-      void travel(
-        last
-          ? [
-              { light: 0, from: share(at), to: 1 },
-              { light: 0, from: 0, to: share(0) },
-            ]
-          : way(at, at + 1),
-        last ? 0 : at + 1,
-      );
-    };
-    pace();
+    const last = at === machines.length - 1;
+    void travel(
+      last
+        ? [
+            { light: 0, from: share(at), to: 1 },
+            { light: 0, from: 0, to: share(0) },
+          ]
+        : way(at, at + 1),
+      last ? 0 : at + 1,
+      reading,
+    );
+    hold();
   }
 
   /** Holds what runs while the page is paused or the scene is out of view. */
-  function pace(): void {
+  function hold(): void {
     const go = motion() === "on" && inView;
     for (const a of [moving, waiting])
       if (a && a.playState !== "finished" && a.playState !== "idle")
@@ -206,7 +220,7 @@ function setUp(root: HTMLElement): void {
   onMotion(() => {
     if (motion() === "none") void travel([], at);
     name();
-    pace();
+    hold();
   });
   root.addEventListener("click", (event) => {
     const { target } = event;
@@ -237,11 +251,12 @@ function setUp(root: HTMLElement): void {
     show(-1);
   } else {
     light(0);
-    void travel([{ light: 0, from: 0, to: share(0) }], 0);
+    if (motion() === "none") show(-1);
+    else stand();
   }
   watchView(root, (seen) => {
     inView = seen;
-    pace();
+    hold();
   });
 }
 

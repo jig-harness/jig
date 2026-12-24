@@ -156,7 +156,6 @@ export const HUB_PARTS: readonly Part[] = [
         name: "Holds",
         value: "The access that writes to GitHub and the tracker",
       },
-      { name: "Limit", value: "Writes only where and what the hub permitted" },
       { name: "Waits", value: "For a person, when a protected file changed" },
     ],
   },
@@ -280,11 +279,6 @@ export const LOST_CONTACT = [
     when: "A machine cannot reach the hub",
     outcome:
       "It starts nothing new and sends nothing. A running agent stops shortly before its claim ends. A finished result waits on the machine until the hub answers.",
-  },
-  {
-    when: "Every machine is off",
-    outcome:
-      "The dashboard shows the work and takes your answers. New work waits for a machine.",
   },
   {
     when: "GitHub's answer to a write is lost",

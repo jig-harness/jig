@@ -11,7 +11,6 @@ import HubNote from "../../components/HubNote.astro";
 import Walk from "../../components/Walk.astro";
 import Relay from "../../layouts/Relay.astro";
 import { LOST_CONTACT, STEPS } from "../../lib/architecture.ts";
-import { REFERENCE } from "../../lib/factory-anchors.ts";
 import { REPO_URL } from "../../lib/routes.ts";
 import "../../styles/board.css";
 import "../../styles/figures.css";
@@ -23,7 +22,6 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
   <section class="wrap band top" id="parts">
     <FormerAnchors ids={["two-steps", "roles"]} />
     <div class="opening">
-      <p class="eyebrow">How it works · Architecture</p>
       <h1 class="display">What runs where, and <em>who decides.</em></h1>
       <p class="lede">
         In your session, an agent works on your machine as you. A hub splits that work, so the agent that writes the
@@ -67,14 +65,11 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
       <a class="go" href="/adopt/">Set Jig up in your session</a>
       <br />
       <a class="go" href={source("docs/architecture/hub.md")}>Read the hub's architecture in full</a>
-      <br />
-      <a class="go" href={`${REFERENCE}#with-a-hub`}>Read what a hub starts and never does</a>
     </div>
     <div>
       <p class="label">Planned for the hub</p>
       <ul>
-        <li>A public release. Until then the hub installs from source, on one Linux machine.</li>
-        <li><a href={source("docs/adr/ADR-0038-a-single-machine-hub-may-run-directly-under-proven-isolation.md")}>A signed container image</a>, required for installs across several machines.</li>
+        <li><a href={source("docs/adr/ADR-0038-a-single-machine-hub-may-run-directly-under-proven-isolation.md")}>A signed container image</a>, required for installs across several machines. Today the hub installs from source, on one Linux machine.</li>
         <li><a href="/whats-new/#rm-item-63">Sign-in with GitHub or a company directory.</a> Today the hub relies on the sign-in of a private network.</li>
         <li><a href={source("design/post-hub-operations.md")}>A trial with a whole team's machines.</a> Tests run the rules with two.</li>
       </ul>

@@ -17,11 +17,13 @@ interface Props {
   /** What the figure shows, for a screen reader. */
   label: string;
   steps: readonly Step[];
+  /** On a wide window the text stands beside the drawing. */
+  beside?: boolean;
 }
-const { id, label, steps } = Astro.props;
+const { id, label, steps, beside = false } = Astro.props;
 ---
 
-<div class="board walk" id={id} role="group" aria-label={label} data-picks data-walk data-step={steps.length}>
+<div class:list={["board", "walk", { beside }]} id={id} role="group" aria-label={label} data-picks data-walk data-step={steps.length}>
   <div class="field"><slot /></div>
   <div class="tell">
     <span class="dwell" data-dwell aria-hidden="true"></span>
@@ -133,6 +135,22 @@ const { id, label, steps } = Astro.props;
     margin: 6px 0 0;
     color: var(--muted);
     text-wrap: pretty;
+  }
+  @media (width > 1080px) {
+    .beside .tell {
+      grid-template-columns: minmax(0, 1fr);
+      align-content: start;
+      gap: 22px;
+      padding: 26px 28px;
+    }
+    .beside .controls {
+      order: 0;
+      justify-content: space-between;
+    }
+    /* The bar runs along the text's own top edge. */
+    .beside .dwell {
+      inset: 0 0 auto;
+    }
   }
   @media (width <= 900px) {
     .tell {

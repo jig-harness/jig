@@ -535,6 +535,55 @@ h3.display {
   min-width: 28ch;
 }
 
+/* On a phone each row of a table with three or more columns is a block: its
+   first cell as the heading, then each cell under its column's name
+   (lib/rehype-blocks.ts). */
+@media (width <= 620px) {
+  .prose .rows :is(table, tbody, tr, td) {
+    display: block;
+    min-width: 0;
+    width: auto;
+  }
+  .prose .rows thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .prose .rows tr {
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line-strong);
+  }
+  .prose .rows td,
+  .prose .rows tr:has(> :nth-child(5)) > td {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+  .prose .rows td + td {
+    margin-top: 9px;
+  }
+  .prose .rows td:empty {
+    display: none;
+  }
+  .prose .rows td + td::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .prose .rows td:first-child {
+    font-size: 16px;
+    font-weight: 650;
+  }
+  .prose .rows td:first-child code {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+
 /* A fenced code block: its language, a Copy button, the code. */
 .code {
   margin: 0 0 20px;

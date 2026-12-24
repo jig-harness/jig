@@ -41,3 +41,13 @@ test("a command that opens a table row may wrap, an identifier may not", async (
   expect(html.match(/<code class="command">/g)).toHaveLength(1);
   expect(html).toContain("<code>pull_requests.base_rules</code>");
 });
+
+test("a table of three columns names each cell's column, a narrower one does not", async () => {
+  const html = await render(
+    "| Key | Run by | Meaning |\n| --- | --- | --- |\n| a | b | c |\n\n| Key | Meaning |\n| --- | --- |\n| d | e |\n",
+  );
+  expect(html).toMatch(/<div class="table-wrap rows">\s*<table role="table">/);
+  expect(html).toContain('<td role="cell" data-label="Run by">b</td>');
+  expect(html).toMatch(/<div class="table-wrap">\s*<table>/);
+  expect(html).toContain("<td>e</td>");
+});

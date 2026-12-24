@@ -278,12 +278,16 @@ const trail = [
   }
   /* An identifier in a table's first column stays in one piece; a command
      there wraps, or it would push the other columns out of sight. */
-  .reading .prose td:first-child code:not(.command) {
-    overflow-wrap: normal;
-    white-space: nowrap;
+  @media (width > 620px) {
+    .reading .prose td:first-child code:not(.command) {
+      overflow-wrap: normal;
+      white-space: nowrap;
+    }
   }
-  .reading .prose td:has(> code.command) {
-    min-width: 22ch;
+  @media (width > 620px) {
+    .reading .prose td:has(> code.command) {
+      min-width: 22ch;
+    }
   }
   .reading .note {
     max-width: 70ch;

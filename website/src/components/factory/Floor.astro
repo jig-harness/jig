@@ -2,7 +2,7 @@
 // Several changes on their way at once, each on its own lane. A light runs
 // along every road; where a change waits, its light waits too. Each mark on a
 // road is a button: resting on it, reaching it with the keyboard or pressing
-// it says below what happened there. The words are lib/changes.ts's.
+// it says beside or under the lanes what happened there. The words are lib/changes.ts's.
 import { CHANGES } from "../../lib/changes.ts";
 import { LANES } from "../../lib/scene.ts";
 import PauseButton from "../PauseButton.astro";
@@ -21,7 +21,7 @@ const lanes = CHANGES.map((c, lane) => {
 });
 ---
 
-<div class="board floor" data-picks data-loop data-hold data-hover data-start="question-3" role="group" aria-label="Changes on their way">
+<div class="board floor beside" data-picks data-loop data-hold data-hover data-start="question-3" role="group" aria-label="Changes on their way">
   <div class="top">
     <span>Changes under way <small>Each mark is something that happened. Choose one.</small></span>
     <PauseButton text />
@@ -158,8 +158,18 @@ const lanes = CHANGES.map((c, lane) => {
     opacity: 1;
     box-shadow: 0 0 18px currentColor;
   }
+  @media (width > 1080px) {
+    .floor {
+      --lane-height: 88px;
+      --lane-name: 16.5px;
+      grid-template-rows: auto 1fr;
+    }
+    .said {
+      align-content: center;
+    }
+  }
   .said {
-    padding: 22px clamp(18px, 2.5vw, 40px) 24px;
+    padding: 22px clamp(18px, 2.2vw, 32px) 24px;
     border-top: 1px solid var(--line);
   }
   .said > div {

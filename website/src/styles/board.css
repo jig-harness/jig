@@ -88,18 +88,61 @@
   }
 }
 
-/* The opening of a page: its headline beside or over one sentence. */
+/* On a window wide enough, the chosen part is explained beside the drawing,
+   so a press and its answer are in view together (scripts/check-figures.ts
+   measures it). The last child is the explanation. */
+.board .stack {
+  container-type: inline-size;
+}
+@media (width > 1080px) {
+  .board.beside {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(336px, 31%, 384px);
+    grid-template-rows: 1fr;
+  }
+  .board.beside > * {
+    grid-column: 1;
+  }
+  .board.beside > :last-child {
+    grid-area: 1 / 2 / span 3;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+  .board.beside .legend {
+    border-top: 1px solid var(--line);
+    border-bottom: 0;
+    min-height: 48px;
+    column-gap: 24px;
+    padding-inline: 20px;
+  }
+}
+
+/* The opening of a page: its headline beside or over one sentence. It is
+   low, so the figure under it is in view with its explanation. */
 .opening {
-  padding-block: clamp(34px, 4.4vw, 62px) clamp(24px, 2.4vw, 34px);
+  padding-block: clamp(28px, 2.2vw, 34px) 26px;
 }
 .opening h1.display {
   max-width: 17ch;
 }
-.opening .eyebrow {
-  margin: 0 0 14px;
-}
 .opening .lede {
   margin-top: 18px;
+}
+@media (width > 1000px) {
+  .opening {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: end;
+    gap: 6%;
+  }
+  .opening h1.display {
+    font-size: clamp(42px, 3.55vw, 51px);
+  }
+  .opening .lede {
+    margin: 0;
+    font-size: 17px;
+    line-height: 1.55;
+  }
 }
 /* A heading with a sentence at the left, a figure at the right. */
 .split {

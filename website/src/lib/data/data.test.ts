@@ -533,7 +533,9 @@ describe("the README", () => {
 
   test("opens with the headline, then what Jig is", () => {
     expect(r.opening.headline).toBe("From issue to merge.");
-    expect(r.opening.statement).toStartWith("Jig is a toolkit");
+    expect(r.opening.statement).toStartWith(
+      "Jig is a plugin for Claude Code and Codex",
+    );
   });
 
   test("refuses a README that opens in another shape", () => {

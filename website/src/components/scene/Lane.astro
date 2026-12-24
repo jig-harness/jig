@@ -39,7 +39,7 @@ const Tag = pick ? "button" : "span";
     grid-template-columns: 25% minmax(0, 1fr) 25%;
     align-items: center;
     gap: 3%;
-    height: 102px;
+    height: var(--lane-height, 102px);
     padding-inline: 3%;
     border: 1px solid transparent;
     border-radius: 14px;
@@ -70,7 +70,7 @@ const Tag = pick ? "button" : "span";
   .issue {
     color: var(--ink);
     font-family: var(--sans);
-    font-size: clamp(16px, 1.42vw, 21px);
+    font-size: var(--lane-name, clamp(16px, 1.42vw, 21px));
     font-weight: 670;
     letter-spacing: -0.03em;
     line-height: 1.25;

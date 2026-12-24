@@ -27,11 +27,10 @@ them:
 
 > **From issue to merge.**
 >
-> Jig is a toolkit you add to a repository. With it, AI coding agents such as
-> Claude Code or Codex can take an issue to a pull request that is ready to
-> merge. It brings your team's rules, tests and review to every change. The
-> agent fixes what fails, or stops and asks you a question. You decide when
-> to merge.
+> Jig is a plugin for Claude Code and Codex. With it, your coding agent can
+> take an issue to a pull request that is ready to merge. It brings your
+> team's rules, tests and review to every change. The agent fixes what fails,
+> or stops and asks you a question. You decide when to merge.
 
 A team runs Jig in one of these ways, and the site keeps the order
 ([ADR-0016, v1.17](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-22--two-steps-in-your-session-and-with-a-hub-v117)):
@@ -342,6 +341,14 @@ These rules bind everything a reader can press:
 - **A control changes only its own figure.** Pressing a station, a mark or a
   tab changes the explanation inside that figure. The headline, the opening
   text and everything around the figure stay.
+- **The answer shows where the reader presses.** On a laptop's window of 1440
+  by 790 the first figure of a page and its explanation are in view before
+  anyone scrolls, and a later figure fits the window whole. At 1280 by 720 the
+  chosen station and the beginning of its explanation are. On a phone (390 by
+  700) a station and its explanation fit the window together. Where the height
+  is short, the explanation stands beside the drawing. `bun run check-figures`,
+  in `website/` after a build, presses every control and measures this and the
+  next rule.
 - **Nothing moves on the page.** The place for an explanation is as tall as
   its longest text at that width. The page's height and scroll position are
   the same before and after a press, and what was pressed stays under the

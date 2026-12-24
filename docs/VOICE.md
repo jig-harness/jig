@@ -296,9 +296,8 @@ is, and "well" promises nothing a reader can check.
 
 After:
 
-> Jig is a toolkit you add to a repository. With it, AI coding agents such as
-> Claude Code or Codex can take an issue to a pull request that is ready to
-> merge.
+> Jig is a plugin for Claude Code and Codex. With it, your coding agent can
+> take an issue to a pull request that is ready to merge.
 
 The first sentence says what kind of thing Jig is, in a word the reader
 already has. The second says what it does, with the agents' names, and ends

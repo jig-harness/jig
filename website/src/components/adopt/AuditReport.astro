@@ -9,11 +9,11 @@ import ReplayButton from "../ReplayButton.astro";
 const title = new Map(modules().map((m) => [m.id, m.title]));
 /** Met criteria, criteria short of the target, criteria beyond it. */
 const ROWS = [
-  { id: "M0", met: 2, gap: 2, beyond: 3 },
-  { id: "M1", met: 3, gap: 1, beyond: 4 },
-  { id: "M2", met: 4, gap: 0, beyond: 2 },
-  { id: "M7", met: 2, gap: 2, beyond: 4 },
-  { id: "M9", met: 1, gap: 1, beyond: 3 },
+  { id: "M0", says: "What your agents are told about the repository", met: 2, gap: 2, beyond: 3 },
+  { id: "M1", says: "Which rules a check enforces, and which are only written down", met: 3, gap: 1, beyond: 4 },
+  { id: "M2", says: "Whether generated files still match their source", met: 4, gap: 0, beyond: 2 },
+  { id: "M7", says: "How a pull request is reviewed and merged", met: 2, gap: 2, beyond: 4 },
+  { id: "M9", says: "Where open work and lessons are kept", met: 1, gap: 1, beyond: 3 },
 ] as const;
 const FIRST = [
   { id: "R1", what: "Make the existing CI a merge gate", why: "The tests run on each pull request, but a red run does not stop the merge.", size: "Small effort" },
@@ -36,12 +36,12 @@ const wait = () => `--i:${k++}`;
   </div>
   <DeviceFrame kind="desktop" label="Sample data">
     <div class="sheet">
-      <div class="top"><strong>example/web</strong><span>Audit against Team/Standard</span></div>
+      <div class="top"><strong>example/web</strong><span>Compared with the level this team aims for, called Standard</span></div>
       <div class="area modules">
         {ROWS.map((r) => (
           <div class="row" style={wait()}>
             <span class="id">{r.id}</span>
-            <span class="name">{title.get(r.id)}</span>
+            <span class="name">{title.get(r.id)}<small>{r.says}</small></span>
             <span class="marks">
               {Array.from({ length: r.met }, () => <i class="met" />)}
               {Array.from({ length: r.gap }, () => <i class="gap" />)}
@@ -154,8 +154,9 @@ const wait = () => `--i:${k++}`;
     grid-template-columns: 34px minmax(0, 1fr) auto;
     gap: 10px;
     align-items: center;
-    padding: 7px 14px;
+    padding: 6px 14px;
     font-size: 14.5px;
+    line-height: 1.4;
   }
   .row + .row,
   .rec + .rec {
@@ -164,6 +165,12 @@ const wait = () => `--i:${k++}`;
   .id {
     color: var(--accent);
     font: 500 14px/1.6 var(--mono);
+  }
+  .name small {
+    display: block;
+    color: var(--muted);
+    font-size: 13.5px;
+    line-height: 1.4;
   }
   .marks {
     display: flex;
@@ -220,7 +227,7 @@ const wait = () => `--i:${k++}`;
     animation: appear 0.5s ease-out both;
     animation-delay: calc(var(--i) * 0.42s);
   }
-  @media (max-width: 380px) {
+  @media (max-width: 480px) {
     .marks {
       grid-column: 2;
     }
