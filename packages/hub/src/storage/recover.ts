@@ -658,7 +658,7 @@ export async function applyReplay(
     const serial = decodeDecision(entry.decidedTransition, entry.seq).serial;
     measureLoopWork(() => {
       apply(entry.partition, entry.payload);
-      change = feedChangeOf(writes(entry.partition, entry.payload));
+      change = feedChangeOf(writes(entry.partition, entry.payload), db);
       recordFeedChange(db, serial, change);
       advanceHead(db, entry.partition, entry, entry.opId);
     });
