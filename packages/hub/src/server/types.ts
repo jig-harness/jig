@@ -215,6 +215,7 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly workAttemptContact?: boolean;
   readonly attemptDecline?: boolean;
   readonly pausedLane?: boolean;
+  readonly followupWrites?: boolean;
   readonly roundReads?: boolean;
   readonly reviewOpenComments?: boolean;
   readonly partialHostMetrics?: boolean;
@@ -282,6 +283,7 @@ export type HubHandlers = Partial<
 /** Capacities for authenticated execution lanes, and the busy retry delay. */
 export interface HubLanes {
   readonly normal?: number;
+  readonly feed?: number;
   readonly viewer?: number;
   readonly renew?: number;
   readonly ack?: number;

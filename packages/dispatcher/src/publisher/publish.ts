@@ -912,6 +912,17 @@ export function createPublisher(options: PublisherOptions) {
 
     questions,
 
+    /** What the attempt has written to the tracker so far. */
+    written(attempt: AttemptRef) {
+      try {
+        return publications.of(instanceId, attempt).followupReceipts();
+      } catch (error) {
+        // What the attempt used counts without a damaged record.
+        if (error instanceof PublicationProblem) return [];
+        throw error;
+      }
+    },
+
     /** The attempt is over for this host. What it still proposed waits for
      * nobody any more, because an approval could not publish it. */
     over(attempt: AttemptRef) {

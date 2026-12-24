@@ -1,6 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { GITHUB_FORGE } from "../program/sources-config.ts";
-import type { RecoveredHubStorage, StoredViewer } from "../storage/index.ts";
+import { holdsOn } from "../core/viewer/access.ts";
+import type { LiveViewerGrant } from "../core/viewer/ports.ts";
+import type { RecoveredHubStorage } from "../storage/index.ts";
 import type { PushCandidateEvent } from "./events.ts";
 import type {
   PushStore,
@@ -16,16 +18,12 @@ interface ReviewerAlarmReads {
 const reviewerAlarmKey = (repositoryId: string, since: number) =>
   `reviewer-silent:${repositoryId}:${since}`;
 
-function canSeeReviewerAlarm(viewer: StoredViewer, repo: string): boolean {
-  return (
-    viewer.capabilities.includes("health.read") &&
-    viewer.repositories.includes(repo)
-  );
-}
+const canSeeReviewerAlarm = (viewer: LiveViewerGrant, repo: string) =>
+  holdsOn(viewer, "health.read", repo);
 
 export function activeReviewerAlarm(
   env: ReviewerAlarmReads,
-  viewer: StoredViewer,
+  viewer: LiveViewerGrant,
   event: Pick<PushCandidateEvent, "workId" | "repoId" | "dedupKey">,
 ): boolean {
   const repositoryId = event.workId.slice("reviewer:".length);
@@ -51,7 +49,7 @@ export function ingestReviewerAlarms(
     store,
   }: ReviewerAlarmReads & { readonly store: PushStore },
   subs: readonly StoredPushSubscription[],
-  viewerOf: (id: string) => StoredViewer | undefined,
+  viewerOf: (sub: StoredPushSubscription) => LiveViewerGrant | undefined,
   nowMs: number,
 ) {
   for (const [repositoryId, repoId] of repoNames) {
@@ -67,7 +65,7 @@ export function ingestReviewerAlarms(
         const entries: StoredPendingPush[] = [];
         for (const sub of subs) {
           if (!sub.eventKinds.includes("reviewer-silent")) continue;
-          const viewer = viewerOf(sub.viewer);
+          const viewer = viewerOf(sub);
           if (!viewer || !canSeeReviewerAlarm(viewer, repoId)) continue;
           entries.push({
             subscriptionId: sub.subscriptionId,

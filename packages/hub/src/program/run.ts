@@ -56,6 +56,7 @@ import {
 } from "./source-log.ts";
 import { mergeRepositories } from "./sources-config.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
+import { viewPositions } from "../viewer/view-positions.ts";
 import { answerActions } from "../viewer/answer-actions.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
 import { deliveredUsageHandler } from "../viewer/delivered-usage.ts";
@@ -233,6 +234,12 @@ async function serve(
   await observeLoopPass("startup.admission", async () => {
     const settled = await authority.settleHubStart(hubDigest);
     if (!settled.ok) throw new Refusal("recovery-unavailable", settled);
+    // People whom a changed group mapping narrows get a new revision before
+    // anything they asked for under the wider one is served.
+    const adopted = await authority.adoptGroupGrants(
+      config.oidc?.groupGrants ?? [],
+    );
+    if (!adopted.ok) throw new Refusal("recovery-unavailable", adopted);
     // A stop between a revocation and its last partition left work to finish.
     const resumed = await authority.resumeGrants();
     if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
@@ -300,6 +307,10 @@ async function serve(
     signingKey: config.signingKey,
     dashboardOrigin: server.dashboardOrigin,
     now: clock.wallMs,
+    oidc: config.oidc && {
+      ...config.oidc,
+      served: () => workRepositories.map(({ repoId }) => repoId),
+    },
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     ...(intake?.forge ? { forge: intake.forge } : {}),
     followupThreads,
@@ -322,6 +333,11 @@ async function serve(
     viewers: identity.viewers,
     repositories: nativeRepositories,
     now: clock.wallMs,
+    positions: viewPositions({
+      hub: authority,
+      repositories: workRepositories,
+      now: clock.wallMs,
+    }),
   };
   const inTurn = takeTurns();
   const priorities = connectPriorities(authority, clock, issueSource);
@@ -445,6 +461,8 @@ async function serve(
   };
   // Ends the held polls before the listeners wait for their requests.
   using _feed = feed;
+  // Begins once the feed is sure to end with the Hub.
+  void feed.warmUp();
   const takeOver = createTakeOver({
     storage: authority,
     clock,
@@ -558,6 +576,7 @@ async function serve(
       storage: authority,
       repositories: nativeRepositories,
       sources,
+      groups: identity.viewers.groups,
       clock,
       config: pushConfig,
       store: pushStore,

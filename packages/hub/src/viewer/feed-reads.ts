@@ -9,9 +9,13 @@ import type {
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
-import { createRecoveredFeed } from "../adapters/viewer/recovered-feed.ts";
+import {
+  createRecoveredFeed,
+  MAX_ROWS,
+} from "../adapters/viewer/recovered-feed.ts";
+import { warmFeed } from "../adapters/viewer/feed-warm-up.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
-import { readsFleet } from "../adapters/viewer/host-capacity.ts";
+import { readsFleet } from "../core/viewer/access.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
 import type { RepoIconStore } from "../intake/repo-icons.ts";
@@ -23,6 +27,7 @@ import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { viewerLimiter } from "./limit.ts";
 import { checkAuthority } from "./recovery-authority.ts";
+import type { ViewPositions } from "./view-positions.ts";
 import { withReviewRounds } from "./work-rounds.ts";
 
 export interface FeedReadOptions {
@@ -33,6 +38,8 @@ export interface FeedReadOptions {
   >;
   readonly repositories: readonly BoundRepository[];
   readonly now: () => number;
+  /** Shared with the other reads of Work. */
+  readonly positions: ViewPositions;
   readonly budgetHealth?:
     | Parameters<typeof createRecoveredFeed>[0]["budgetHealth"]
     | undefined;
@@ -54,6 +61,11 @@ type Route = "viewer.changes" | "viewer.snapshot" | "host.capacity";
 
 export interface FeedReads extends Disposable {
   readonly handlers: Readonly<Record<Route, HubHandler>>;
+  /** Read one first page for nobody, once, so the first viewer after a start
+   * finds the statements prepared and the code compiled. Whether it read a
+   * page: any other reader and the feed's end stop it, and a failure is the
+   * viewer's own read's to meet. */
+  readonly warmUp: () => Promise<boolean>;
 }
 
 export function feedReads({
@@ -61,6 +73,7 @@ export function feedReads({
   viewers,
   repositories,
   now,
+  positions,
   budgetHealth,
   sourceHealth,
   repoIcons,
@@ -79,6 +92,27 @@ export function feedReads({
   });
   const admit = viewerLimiter(now);
   const ended = new AbortController();
+  let warming: Promise<boolean> | undefined;
+  const warmUp = () => {
+    warming ??= warmFeed(
+      {
+        storage: hub,
+        repositories,
+        pickupLabels: pickupLabels ?? [],
+        recoveryEpoch: hub.fence.recoveryEpoch,
+        maxRows: MAX_ROWS,
+        moment: (access, query) => {
+          feed.health(access, query);
+          return now();
+        },
+      },
+      ended.signal,
+    ).then(
+      (read) => read !== undefined,
+      () => false,
+    );
+    return warming;
+  };
   /** When each viewer's held poll last began to read, on the monotonic clock. */
   const heldReads = new Map<string, number>();
 
@@ -138,10 +172,13 @@ export function feedReads({
     },
   });
 
-  function positionOf({ cursor }: { cursor: string | null }) {
+  function positionOf(
+    { cursor }: { cursor: string | null },
+    reader: ViewerAccess,
+  ) {
     const position = feed.positionOf(cursor);
     return position
-      ? { viewPosition: `${position.serial}:${position.atMs}` }
+      ? { viewPosition: `${positions.of(reader, position)}:${position.atMs}` }
       : {};
   }
 
@@ -290,7 +327,7 @@ export function feedReads({
           const { currentActiveWork, ...page } = viewerValue(found);
           return {
             ...answer("viewer.snapshot", message, page, reader),
-            ...positionOf(page),
+            ...positionOf(page, reader),
             ...(request.activeWork && payload.views.includes("work")
               ? {
                   activeWork: currentActiveWork
@@ -346,7 +383,7 @@ export function feedReads({
                 { ...batch, updates },
                 verified,
               ),
-              ...positionOf(batch),
+              ...positionOf(batch, verified),
             };
           });
         } finally {
@@ -354,6 +391,7 @@ export function feedReads({
         }
       },
     },
+    warmUp,
     /** Refuse held polls so they cannot confirm rows as the Hub stops. */
     [Symbol.dispose]: () => ended.abort(),
   };

@@ -228,6 +228,7 @@ export const viewerPart1 = {
       attemptDecline: Type.Optional(
         Type.String({ minLength: 1, maxLength: 512 }),
       ),
+      followupWrites: Type.Optional(Type.Ref("#/$defs/followupWrites")),
       checking: Type.Optional(Type.Boolean()),
       readinessExpiresAtMs: Type.Optional(
         Type.Ref("common.schema.json#/$defs/nullableEpochMs"),

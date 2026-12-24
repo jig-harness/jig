@@ -1,4 +1,9 @@
 // Scope: the newest attempt of a Work row and what its host reported of it.
+import {
+  distinctWrites,
+  type FollowupWrite,
+  leadingWrites,
+} from "@jig/protocol/followup-writes";
 import { lacks } from "./item-facts.ts";
 import {
   publicationRefusals,
@@ -42,6 +47,9 @@ export interface WorkAttempt {
   /** Safe catalog refusal message from a Hub refusal hold (visible to any repository viewer). */
   readonly publicationRefusal?: string;
   readonly followupSummary?: string;
+  /** What the follow-ups of this pull request that this attempt's host ran
+   * wrote to the tracker. */
+  readonly followupWrites?: readonly FollowupWrite[];
   /** What it asked a person, while the answer is awaited. */
   readonly question?: {
     readonly occurrenceId: string;
@@ -63,6 +71,13 @@ export function refusalMessage(code: string | null): string {
 
 const unstartedField = (unstarted: bigint) =>
   unstarted === 1n ? { releasedBeforeStart: true as const } : {};
+
+function writesField(stored: string | null) {
+  const lines = parseStoredJson(stored ?? "[]");
+  if (!Array.isArray(lines) || !lines.length) return {};
+  const followupWrites = distinctWrites(leadingWrites(lines.join("\n")));
+  return followupWrites.length ? { followupWrites } : {};
+}
 
 /** The newest attempt's grant time for each requested work ID, in input order.
  * The primary key supplies each lookup and the times cross as one compact row. */
@@ -116,6 +131,7 @@ function readNewestAttempt(
     host_refusal: string | null;
     attempt_decline: string | null;
     followup_summary: string | null;
+    followup_writes: string | null;
     unstarted: bigint;
   }>(
     db,
@@ -143,6 +159,9 @@ function readNewestAttempt(
           json_extract(a.proposal,'$.questionRefusal'),json_extract(a.proposal,'$.workerRefusal')) AS host_refusal,
         json_extract(a.proposal,'$.attemptDecline') AS attempt_decline,
         json_extract(a.proposal,'$.followupSummary') AS followup_summary,
+        (SELECT json_group_array(json_extract(w.proposal,'$.followupWrites') ORDER BY w.attempt_no)
+          FROM attempt AS w WHERE w.p=a.p AND w.work_id=a.work_id AND w.host_id=a.host_id
+            AND json_extract(w.proposal,'$.followupWrites') IS NOT NULL) AS followup_writes,
         ${RELEASED_BEFORE_START} AS unstarted,
         (SELECT c.request_id FROM control_request AS c
           WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
@@ -204,6 +223,7 @@ function readNewestAttempt(
       ...(row.followup_summary
         ? { followupSummary: row.followup_summary }
         : {}),
+      ...writesField(row.followup_writes),
       ...(question ? { question } : {}),
       ...(agentRun ? { agentRun } : {}),
       ...(publication ? { publication } : {}),

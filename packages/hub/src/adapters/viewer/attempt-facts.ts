@@ -327,6 +327,16 @@ export function attemptDeclineOf(work: WorkItem, hostVisible: boolean) {
   return attemptDecline ? { attemptDecline } : {};
 }
 
+/** What a follow-up wrote, for viewers who may see the machine that wrote it.
+ * A completed one keeps them too: its result can leave out what an earlier try
+ * wrote, and `reason` can be too short for the rest. */
+export function followupWritesOf(work: WorkItem, hostVisible: boolean) {
+  const { attempt } = work;
+  return hostVisible && attempt?.followupWrites
+    ? { followupWrites: [...attempt.followupWrites] }
+    : {};
+}
+
 function refusalOf(work: WorkItem, hostVisible: boolean): string | undefined {
   return (
     (hostVisible ? work.attempt?.refusal : undefined) ??

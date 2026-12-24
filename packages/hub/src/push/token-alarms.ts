@@ -5,9 +5,10 @@ import type { PushStore } from "./store.ts";
 // duplicate notices, and verifies currency before sending.
 import type { Database } from "bun:sqlite";
 import type { PushAlertState } from "@jig/protocol/web-push";
+import { holdsOn } from "../core/viewer/access.ts";
+import type { LiveViewerGrant } from "../core/viewer/ports.ts";
 import type { SourcesConfig } from "../program/sources-config.ts";
 import { inspectTokenRenewals } from "../program/token-renewal-health.ts";
-import type { StoredViewer } from "../storage/viewers.ts";
 import type { StoredPendingPush, StoredPushSubscription } from "./store.ts";
 
 const TOKEN_ALARM_WORK_PREFIX = "token-renewal:";
@@ -202,15 +203,14 @@ export function ownerReposMap(
 /** A viewer may receive a token renewal notice for an owner only when their
  * grant includes `health.read` and at least one repository of that owner. */
 export function canSeeTokenAlarm(
-  viewer: StoredViewer,
+  viewer: LiveViewerGrant,
   workId: string,
   ownerRepos: ReadonlyMap<string, readonly string[]>,
 ): boolean {
-  if (!viewer.capabilities.includes("health.read")) return false;
   const ownerId = ownerIdOfTokenWork(workId);
   if (!ownerId) return false;
   const repos = ownerRepos.get(ownerId) ?? [];
-  return repos.some((repo) => viewer.repositories.includes(repo));
+  return repos.some((repo) => holdsOn(viewer, "health.read", repo));
 }
 
 /** Current alarm state for every configured GitHub owner, including owners
@@ -234,7 +234,9 @@ function ownerAlarmStates(
 function buildTokenAlarmRows(input: {
   readonly transitions: readonly TokenAlarmTransition[];
   readonly subs: readonly StoredPushSubscription[];
-  readonly viewerOf: (viewerId: string) => StoredViewer | undefined;
+  readonly viewerOf: (
+    sub: StoredPushSubscription,
+  ) => LiveViewerGrant | undefined;
   readonly ownerRepos: ReadonlyMap<string, readonly string[]>;
   readonly nowMs: number;
 }): readonly StoredPendingPush[] {
@@ -247,7 +249,7 @@ function buildTokenAlarmRows(input: {
     const dedupKey = `token-renewal:${ownerId}:${incident}:${alert}`;
     for (const sub of subs) {
       if (!sub.eventKinds.includes("token-renewal")) continue;
-      const viewer = viewerOf(sub.viewer);
+      const viewer = viewerOf(sub);
       if (!viewer || !canSeeTokenAlarm(viewer, workId, ownerRepos)) continue;
       rows.push({
         subscriptionId: sub.subscriptionId,

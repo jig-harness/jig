@@ -186,6 +186,7 @@ test("pages asking at once share one read, done in pieces with the loop free bet
     },
   };
   const access = {
+    capabilities: ["health.read"],
     fleetScope: "all",
     repositories: [],
     visibleHostIds: [],
@@ -221,6 +222,7 @@ test("a page that leaves stops waiting while another page keeps the one shared r
   let aborted = 0;
   const reading = Promise.withResolvers<AccountUse>();
   const access = {
+    capabilities: ["health.read"],
     fleetScope: "all",
     repositories: [],
     visibleHostIds: [],
@@ -277,6 +279,7 @@ test("the shared read ends when its last page leaves, so the next page starts an
   let started = 0;
   let aborted = 0;
   const access = {
+    capabilities: ["health.read"],
     fleetScope: "all",
     repositories: [],
     visibleHostIds: [],
@@ -380,6 +383,7 @@ test("launches are read a bounded run of effect records at a time, matching or n
 test("a read that let other work run gives nothing to a viewer whose grant ended meanwhile", async () => {
   let checks = 0;
   const access = {
+    capabilities: ["health.read"],
     fleetScope: "all",
     repositories: [],
     visibleHostIds: [],

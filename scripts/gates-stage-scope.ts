@@ -26,7 +26,8 @@ const SHOWN = 20;
 /**
  * Replaces each modelled stage of `stages` with one that asks `plan` whether
  * the change owes it: a stage the plan leaves out reports its skip and
- * passes, any other runs, under the read audit when `trace` is set.
+ * passes, any other runs, under the read audit when `trace` is set, with
+ * the environment the runner gives its commands.
  */
 export function scopeStages(
   stages: RunnableStage[],
@@ -46,8 +47,8 @@ export function scopeStages(
         if (skip) return 0;
         const run = () =>
           trace
-            ? runAudited(root, model, stage.command)
-            : runPlain(root, stage);
+            ? runAudited(root, model, stage.command, ctx?.env)
+            : runPlain(root, stage, ctx?.env);
         return ctx ? await ctx.withSlot(run) : await run();
       },
     };
@@ -75,9 +76,11 @@ function statusOf(name: string, result: ShellResult): number {
 async function runPlain(
   root: string,
   stage: Extract<RunnableStage, { command: string[] }>,
+  env?: Record<string, string | undefined>,
 ): Promise<number> {
   const result = await runShell([process.execPath, ...stage.command], {
     cwd: root,
+    env,
   });
   return statusOf(stage.name, result);
 }
@@ -87,17 +90,22 @@ async function runAudited(
   root: string,
   model: ModelEntry,
   args: string[],
+  env?: Record<string, string | undefined>,
 ): Promise<number> {
   const run = tracedCommand(model.check, process.execPath, args);
   try {
     const status = statusOf(
       model.check,
-      await runShell(run.command, { cwd: root }),
+      await runShell(run.command, { cwd: root, env }),
     );
     const tree = workingTree(root);
     const inputs = checkInputs(tree, [model]);
-    const violations = await auditTracedRun(run, root, () =>
-      auditTraceFile(run.trace, inputs, tree, root),
+    const violations = await auditTracedRun(
+      run,
+      root,
+      () => auditTraceFile(run.trace, inputs, tree, root),
+      undefined,
+      env,
     );
     if (!violations.length) {
       console.log(`${RULE}: OK — ${model.check} read only its inputs`);

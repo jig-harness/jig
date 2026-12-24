@@ -518,6 +518,9 @@
           "minLength": 1,
           "maxLength": 512
         },
+        "followupWrites": {
+          "$ref": "#/$defs/followupWrites"
+        },
         "checking": {
           "type": "boolean"
         },
@@ -2665,6 +2668,28 @@
         }
       },
       "additionalProperties": false
+    },
+    "followupWrites": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["what", "url"],
+        "properties": {
+          "what": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 8
     },
     "workListSortSpec": {
       "type": "object",

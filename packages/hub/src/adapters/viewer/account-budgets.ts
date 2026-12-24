@@ -1,10 +1,14 @@
 // Scope: deduplicate operator-declared shared accounts and disclose only
 // wait times for work in the viewer's repositories.
+import {
+  fleetScopeOn,
+  type HeldAccess,
+  wholeFleetAccess,
+} from "../../core/viewer/access.ts";
 import type {
   AccountBudget,
   ViewerHealthSummary,
 } from "@jig/protocol/contract";
-import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import { grantedHosts } from "../../program/issue-offers.ts";
 import type { BoundRepository } from "./work-rows.ts";
 import type { RecoveredHubStorage } from "../../storage/index.ts";
@@ -206,7 +210,7 @@ function visibleWait(
   storage: Storage,
   repositories: readonly BoundRepository[],
   reports: Reports,
-  canSeeAccounts: boolean,
+  canSeeAccounts: (repoId: string) => boolean,
   nowMs: number,
 ) {
   const repositoryIds = repositories.map(({ repositoryId }) => repositoryId);
@@ -245,7 +249,7 @@ function visibleWait(
     earliest = Math.min(earliest ?? found.until, found.until);
     items += 1;
     if (found.repo) waitingRepos.add(found.repo);
-    if (canSeeAccounts)
+    if (found.repo && canSeeAccounts(found.repo))
       blockedAccounts(reports, found.hostTimes, nowMs, blockingAccounts);
   }
   if (earliest === undefined) return undefined;
@@ -256,16 +260,14 @@ function visibleWait(
     wait: {
       items,
       repositories: sorted(waitingRepos),
-      ...(canSeeAccounts && blockingAccounts.size
-        ? { accounts: sorted(blockingAccounts) }
-        : {}),
+      ...(blockingAccounts.size ? { accounts: sorted(blockingAccounts) } : {}),
     },
   };
 }
 
 export function accountHealth(
   storage: Storage,
-  access: Pick<ViewerAccess, "capabilities" | "fleetScope" | "visibleHostIds">,
+  access: HeldAccess,
   repositories: readonly BoundRepository[],
   showHealth: boolean,
   nowMs: number,
@@ -275,21 +277,17 @@ export function accountHealth(
 > {
   const reports = storage.accountReports(nowMs);
   // A narrower scope may show a shared host, never whose accounts it uses.
-  const canSeeAccounts =
-    showHealth &&
-    access.fleetScope === "all" &&
-    (access.capabilities.includes("health.read") ||
-      access.capabilities.includes("fleet.read"));
+  const fleet = showHealth ? wholeFleetAccess(access) : undefined;
   const wait = visibleWait(
     storage,
     repositories,
     reports,
-    canSeeAccounts,
+    (repoId) => !!fleet && fleetScopeOn(fleet, repoId) === "all",
     nowMs,
   );
   return {
-    ...(canSeeAccounts
-      ? { accounts: budgets(reports, access.visibleHostIds, nowMs) }
+    ...(fleet
+      ? { accounts: budgets(reports, fleet.visibleHostIds, nowMs) }
       : {}),
     ...(wait
       ? { capacityWaitUntilMs: wait.untilMs, capacityWait: wait.wait }

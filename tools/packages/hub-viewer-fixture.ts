@@ -119,6 +119,7 @@ async function viewerDirectory(options: {
     const active = () => [...records.values()].filter(owns);
     return {
       grant,
+      grantOf: () => grant,
       token: (id) => {
         const row = records.get(id);
         return row !== undefined && owns(row) ? row : undefined;

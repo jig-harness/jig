@@ -17,6 +17,7 @@ import { readSpendCaps } from "./spend-caps.ts";
 import { sourceInstanceClaimKeysOption } from "./claim-keys.ts";
 import { ConfigurationError, exact, path } from "./fields.ts";
 import { readConnectors } from "./connectors-config.ts";
+import { readOidc } from "./oidc-config.ts";
 import { readSecretFile } from "./secret-file.ts";
 import { loadOptionalVapidKey, type VapidKeyPair } from "../push/vapid.ts";
 import type { RolloutTrust } from "../storage/rollout-files.ts";
@@ -160,6 +161,7 @@ function splitFields(value: unknown) {
     rollout,
     sourceInstanceClaimKeys,
     spendCaps,
+    oidc,
     ...input
   } = value as Record<string, unknown>;
   const sources =
@@ -197,6 +199,7 @@ function splitFields(value: unknown) {
       sources ? configuredSubjects(sources) : [],
     ),
     spendCaps: readSpendCaps(spendCaps),
+    oidc: readOidc(oidc, "authMode" in input ? input.authMode : undefined),
     trustsFront,
   };
 }
@@ -245,6 +248,7 @@ function readBase(value: unknown) {
     rollout,
     sourceInstanceClaimKeys,
     spendCaps,
+    oidc,
   } = splitFields(value);
   exact(input, [
     ...(trustsFront ? ["frontSecretFile"] : []),
@@ -322,6 +326,7 @@ function readBase(value: unknown) {
     agentQuestions,
     pushFrontTermDays,
     rollout,
+    oidc,
     connectors,
     server: {
       instanceId,

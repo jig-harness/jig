@@ -107,6 +107,8 @@ const TMPDIR_VARS = ["TMPDIR", "TMP", "TEMP"] as const;
 export interface TestTmpdirOptions {
   /** Caller-owned first preload, before any fixture, environment change or earlier hook. */
   fixtureStartup?: boolean;
+  /** Runs once with the new root before its owner record or registrations are written. */
+  prepareRoot?: (root: string) => void;
   /** Directory-name prefix of the scoped root; a host sweep can reap by it. */
   prefix?: string;
   /** Env var publishing the scoped root. */
@@ -200,11 +202,13 @@ export function scopeTestTmpdir(
   const systemEnv = options.systemEnv ?? TEST_TMPDIR_SYSTEM_ENV;
   validateOptions(prefix, rootEnv, systemEnv);
   const systemTmpdir = tmpdir();
-  const releaseAdmission = scratchAdmission();
+  let releaseAdmission: () => void = () => undefined;
   let root: string;
   try {
     root = mkdtempSync(join(systemTmpdir, prefix));
     try {
+      options.prepareRoot?.(root);
+      releaseAdmission = scratchAdmission();
       writeScratchOwner(root);
     } catch (error) {
       removeScratchTree(root);

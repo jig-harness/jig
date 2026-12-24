@@ -28,7 +28,10 @@ import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/st
 import type { Enrollment } from "../../packages/protocol/src/enrollment-file.ts";
 import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
 import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
-import type { HubIdentityOptions } from "../../packages/hub/src/identity/context.ts";
+import type {
+  HubIdentityOptions,
+  OidcAccess,
+} from "../../packages/hub/src/identity/context.ts";
 import { createHubIdentity } from "../../packages/hub/src/identity/index.ts";
 import type { IntakeDefect } from "../../packages/hub/src/intake/index.ts";
 import {
@@ -86,6 +89,7 @@ import {
   workReadHandlers,
   type WorkReadOptions,
 } from "../../packages/hub/src/viewer/work-reads.ts";
+import { viewPositions } from "../../packages/hub/src/viewer/view-positions.ts";
 import {
   keyFingerprint,
   type SignedComponents,
@@ -190,6 +194,20 @@ function fixturePushTransitions(
   );
 }
 
+/** The provider's settings of this start, with their mapping adopted as the
+ * program does. */
+async function adoptedProvider(
+  hub: Pick<RecoveredHubStorage, "adoptGroupGrants">,
+  settings: (() => Omit<OidcAccess, "served"> | undefined) | undefined,
+  repositories: readonly { readonly repoId: string }[],
+): Promise<OidcAccess | undefined> {
+  const oidc = settings?.();
+  assert((await hub.adoptGroupGrants(oidc?.groupGrants ?? [])).ok);
+  return (
+    oidc && { ...oidc, served: () => repositories.map(({ repoId }) => repoId) }
+  );
+}
+
 export async function openHub(
   scratch: Scratch,
   instanceId: string,
@@ -253,6 +271,8 @@ export async function openHub(
     readonly rollout?: () => Rollout;
     /** Leave the Hub's initial recovery quarantine active. */
     readonly quarantine?: boolean;
+    /** The company's identity provider, read again at each start. */
+    readonly oidc?: () => Omit<OidcAccess, "served"> | undefined;
     /** Optional Web Push configuration (enabled when VAPID key is provided). */
     readonly push?: PushRuntimeConfig;
     /** Optional configured sources for token renewal alarms in Web Push. */
@@ -322,6 +342,7 @@ export async function openHub(
     assert(recovered.ok, JSON.stringify(recovered));
     const hub = recovered.value;
     await starting.settle(hub);
+    const oidc = await adoptedProvider(hub, options.oidc, repositories);
     assert((await hub.resumeGrants()).ok);
     assert((await hub.repairTrackerAssignees()).ok);
     const { repositoryOf } = createRecoveredWorkProjection({
@@ -343,6 +364,7 @@ export async function openHub(
       dashboardOrigin,
       now: scratch.clock.now,
       frontSecret: FRONT_SECRET,
+      oidc,
       ...(options.forge ? { forge: options.forge } : {}),
       ...githubPolicy(options),
       random,
@@ -377,6 +399,11 @@ export async function openHub(
       viewers: identity.viewers,
       repositories,
       now: scratch.clock.now,
+      positions: viewPositions({
+        hub,
+        repositories,
+        now: scratch.clock.now,
+      }),
     };
     const feed = feedReads({
       ...views,
@@ -490,6 +517,7 @@ export async function openHub(
       storage: hub,
       repositories,
       sources: options.sources,
+      groups: identity.viewers.groups,
       clock: pushClock,
       config: options.push,
       defaultCoalesceMs: 20,
@@ -549,6 +577,9 @@ export async function openHub(
     get viewers() {
       return running.identity.viewers;
     },
+    get signIn() {
+      return running.identity.signIn;
+    },
     get listeners() {
       return running.server.listeners;
     },
@@ -600,6 +631,7 @@ export function signedBy(
   path: string,
   message: object,
   changed: Partial<SignedComponents> = {},
+  sending: Pick<RequestInit, "keepalive" | "signal"> = {},
 ) {
   const body = JSON.stringify(message);
   const createdSec = Math.floor(clock.now() / 1_000);
@@ -630,6 +662,7 @@ export function signedBy(
   );
   return async () => {
     const response = await fetch(`${hub.hubUrl}${path}`, {
+      ...sending,
       method: "POST",
       body,
       headers: {
