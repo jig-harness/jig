@@ -544,6 +544,8 @@ export function runScript(
     ...gitCleanEnv(),
     HOME: join(tmpRoot, "home"),
     USERPROFILE: join(tmpRoot, "home"),
+    // The posting scripts leave their receipts in the Jig home.
+    JIG_HOME: join(tmpRoot, "jig-home"),
     PATH: `${binDir}${delimiter}${process.env.PATH}`,
     RRC_FIX: fix.dir,
     GH_CALL_TIMEOUT: "20",
