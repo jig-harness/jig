@@ -738,8 +738,9 @@ make, use the entry's term instead.
 - <a id="obligation-register"></a>**Obligation register** — the Lean file
   `formal/JigFormal/Obligations.lean` that lists every theorem obligation.
   The compiled check builds it and fails when the register is empty, a
-  listed theorem is missing or states something else, or its proof uses an
-  axiom or project constant its entry does not list
+  listed theorem is missing or states something else, the project constants
+  its statement and proof use directly differ from the entry's list, or
+  anything it depends on rests on an axiom the entry does not allow
   ([replacing a test with a proof](formal/README.md#replacing-a-test-with-a-proof)).
 - <a id="retirement-record"></a>**Retirement record** — the entry under a
   theorem that identifies one retired test assertion, its production replay,
