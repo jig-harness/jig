@@ -84,6 +84,8 @@ export interface JiraIssue {
   url: string;
   title: string;
   description: string;
+  descriptionIncomplete?: true;
+  labelsIncomplete?: true;
   status: JiraStatus;
   resolution: string | null;
   resolutionDate: string | null;
@@ -299,6 +301,8 @@ export function parseIssue(
     url: `${site}/browse/${key}`,
     title: optStr(f.summary, at("summary")) ?? "",
     description: adfToMarkdown(f.description),
+    ...(f.description === undefined ? { descriptionIncomplete: true } : {}),
+    ...(f.labels == null ? { labelsIncomplete: true } : {}),
     status: statusOf(f.status, at("status")),
     resolution: nameOf(f.resolution, at("resolution")),
     resolutionDate: optIso(f.resolutiondate, at("resolutiondate")),

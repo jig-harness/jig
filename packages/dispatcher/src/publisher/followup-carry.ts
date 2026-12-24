@@ -115,13 +115,28 @@ function sameStateLabels(
 }
 
 /** Keep the inputs to owedStep, including whether the tracker showed them. */
-function operatorEvidence(issue: MergedIssue): string {
-  return JSON.stringify({
-    labels: [...new Set(issue.labels)].sort(),
+function operatorEvidence(issue: MergedIssue) {
+  return {
+    labels: new Set(issue.labels),
     body: issue.body,
-    labelsIncomplete: issue.labelsIncomplete === true,
-    bodyIncomplete: issue.bodyIncomplete === true,
-  });
+    labelsIncomplete: issue.labelsIncomplete,
+    bodyIncomplete: issue.bodyIncomplete,
+  };
+}
+
+type OperatorEvidence = ReturnType<typeof operatorEvidence>;
+
+function sameOperatorEvidence(
+  previous: OperatorEvidence | undefined,
+  issue: MergedIssue,
+): boolean {
+  return (
+    previous !== undefined &&
+    previous.body === issue.body &&
+    Boolean(previous.labelsIncomplete) === Boolean(issue.labelsIncomplete) &&
+    Boolean(previous.bodyIncomplete) === Boolean(issue.bodyIncomplete) &&
+    previous.labels.symmetricDifference(new Set(issue.labels)).size === 0
+  );
 }
 
 /** Run a command before reserving the write so checkout, setup and execution
@@ -135,7 +150,7 @@ function closeCheck(
   write: TrackerWrite & { action: "state-transition" },
 ) {
   let checked:
-    | { baseSha: string; key: string; evidence: string | undefined }
+    | { baseSha: string; key: string; evidence: OperatorEvidence | undefined }
     | undefined;
   const rules = () => currentRules(readRules);
   return {
@@ -171,7 +186,7 @@ function closeCheck(
           );
         if (
           owedStep(shown, current.manualOpsLabel) &&
-          checked.evidence !== operatorEvidence(shown)
+          !sameOperatorEvidence(checked.evidence, shown)
         )
           throw new FollowupChanged(
             "The issue's operator step evidence changed before the close",

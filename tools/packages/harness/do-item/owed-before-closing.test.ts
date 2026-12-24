@@ -1,8 +1,23 @@
 /** The guard of the post-merge move to `done`: which merged issues still owe an operator step. */
 import { expect, test } from "bun:test";
 import { owedBeforeClosing } from "../../../../packages/harness/src/skills/do-item/lib/owed-before-closing.ts";
+import { linearTracker } from "../../../../packages/harness/src/shared/tracker/linear.ts";
+import {
+  conn,
+  gitHub,
+  issueNode,
+  oneIssue,
+} from "../../../../plugin/shared/__tests__/tracker/github-fixtures.ts";
+import {
+  issue as jiraIssue,
+  jira,
+  page as jiraPage,
+  routes,
+} from "../../../../plugin/shared/__tests__/tracker/jira-fixtures.ts";
 import type { RunResult } from "../../../../plugin/shared/proc.ts";
-import type { Issue } from "../../../../plugin/shared/tracker/port.ts";
+import { parseTrackerConfig } from "../../../../plugin/shared/tracker/config.ts";
+import type { Issue, Tracker } from "../../../../plugin/shared/tracker/port.ts";
+import { FakeLinear, fakeIssue } from "../plan-epic/adapter-linear-fixtures.ts";
 
 const CHECKED = { plan_epic: { ops_check_command: "bun ops.ts" } };
 
@@ -11,8 +26,7 @@ async function guard(
   overlay = {},
   stdout = "",
 ) {
-  const asked: string[][] = [];
-  const refused = await owedBeforeClosing(
+  return checkClose(
     {
       getIssue: async () =>
         ({
@@ -24,6 +38,21 @@ async function guard(
         }) as unknown as Issue,
     },
     "#5",
+    overlay,
+    stdout,
+  );
+}
+
+async function checkClose(
+  tracker: Pick<Tracker, "getIssue">,
+  key: string,
+  overlay: Record<string, unknown>,
+  stdout: string,
+) {
+  const asked: string[][] = [];
+  const refused = await owedBeforeClosing(
+    tracker,
+    key,
     overlay,
     "manual-ops",
     async (argv) => {
@@ -83,4 +112,83 @@ test("a malformed plan_epic section refuses a post-merge close", async () => {
   await expect(guard({}, { plan_epic: ["invalid"] })).rejects.toThrow(
     "plan_epic must be a mapping",
   );
+});
+
+const INCOMPLETE = '{"complete":false,"evidence":"pending"}';
+
+const issueReads = [
+  {
+    name: "GitHub",
+    key: "#5",
+    tracker: (description: string | null | undefined) =>
+      gitHub(() =>
+        oneIssue(
+          issueNode({
+            number: 5,
+            extra: { subIssues: conn([]), body: description },
+          }),
+        ),
+      ).t,
+  },
+  {
+    name: "Linear",
+    key: "ENG-5",
+    tracker: (description: string | null | undefined) => {
+      const item = fakeIssue("ENG-5", { labels: [] });
+      (item as { description: unknown }).description = description;
+      return linearTracker({
+        team: "ENG",
+        states: parseTrackerConfig({
+          issue_tracker: { adapter: "linear", team: "ENG" },
+        }).states,
+        transport: new FakeLinear([item]).transport,
+      });
+    },
+  },
+  {
+    name: "Jira",
+    key: "ENG-5",
+    tracker: (description: string | null | undefined) =>
+      jiraRead({ description }),
+  },
+];
+
+function jiraRead(fields: Record<string, unknown>) {
+  return jira(
+    routes({
+      "GET issue/ENG-5": jiraIssue({ key: "ENG-5", fields }),
+      "POST search/jql": jiraPage(),
+    }),
+  ).t;
+}
+
+for (const { name, key, tracker } of issueReads) {
+  test(`${name} close asks the check when the description is missing`, async () => {
+    const unread = await checkClose(
+      tracker(undefined),
+      key,
+      CHECKED,
+      INCOMPLETE,
+    );
+    expect(unread.asked).toEqual([["bun", "ops.ts", key]]);
+    expect(unread.refused?.moveTo).toBe("ops_pending");
+  });
+
+  test(`${name} close skips the check when the description is explicitly empty`, async () => {
+    for (const description of [null, ""])
+      expect(
+        await checkClose(tracker(description), key, CHECKED, INCOMPLETE),
+      ).toEqual({ refused: null, asked: [] });
+  });
+}
+
+test("Jira close asks the check when labels are missing", async () => {
+  const unread = await checkClose(
+    jiraRead({ labels: undefined }),
+    "ENG-5",
+    CHECKED,
+    INCOMPLETE,
+  );
+  expect(unread.asked).toEqual([["bun", "ops.ts", "ENG-5"]]);
+  expect(unread.refused?.moveTo).toBe("ops_pending");
 });

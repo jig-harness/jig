@@ -675,6 +675,7 @@ export function gitHubTracker(client: Client): Tracker {
         identifier: issue.key,
         title: issue.title,
         description: issue.body,
+        ...(raw.body === undefined ? { descriptionIncomplete: true } : {}),
         url: issue.url,
         updatedAt: issue.updatedAt,
         state: model.issueState(workflow),
