@@ -17,6 +17,7 @@ import {
   type GithubRepository,
   type ManagedBase,
   parseTarget,
+  type RouteRefusal,
 } from "../intake/index.ts";
 import type { PickupMarks } from "../intake/github-reader-types.ts";
 import {
@@ -25,6 +26,7 @@ import {
   type PickupIssue,
   type PickupWork,
   type RepoHoldLabels,
+  type SourceItemView,
   trackerPartition,
 } from "../storage/index.ts";
 import { canonicalJson } from "../storage/records.ts";
@@ -36,6 +38,7 @@ import {
   type LinearIssueSource,
   OFFER_MS,
   repoName,
+  teamRoute,
   trackerIssueWork,
 } from "./issue-offers.ts";
 
@@ -46,7 +49,8 @@ export const UNREAD_BASE = "unread";
 /** What the sources and the host's grant say, by repository and Linear team. */
 export interface Answers {
   readonly served: ReadonlySet<GithubRepository>;
-  readonly servedTeams?: ReadonlySet<string>;
+  /** The teams bound to this Hub, each with the repositories confirmed for it. */
+  readonly servedTeams?: ReadonlyMap<string, ReadonlySet<string>>;
   readonly granted: ReadonlySet<GithubRepository>;
   readonly bases: ReadonlyMap<GithubRepository, ManagedBase | string>;
   readonly reviewerHolds?: ReadonlyMap<GithubRepository, string>;
@@ -95,9 +99,10 @@ export function issueNames({
       return issueWork(forgeId, repositoryId, number).work.workId;
     },
     /** Undefined for a repository that the configuration does not name. */
-    find: (item: string) => byId.get(nameOf(item).repositoryId),
+    find: (item: string): GithubRepository | undefined =>
+      byId.get(nameOf(item).repositoryId),
     /** The issue as work, with its repository. */
-    resolve(item: string) {
+    resolve({ item }: NamedIssue): ResolvedIssue {
       const { repositoryId, number } = nameOf(item);
       const repository = byId.get(repositoryId);
       if (!repository)
@@ -111,7 +116,23 @@ export function issueNames({
   };
 }
 
-export type IssueNames = ReturnType<typeof issueNames>;
+/** An issue as the store last read it. */
+type NamedIssue = Pick<SourceItemView, "item" | "labels" | "families">;
+
+type ResolvedIssue = ReturnType<typeof issueWork> & {
+  readonly repository: GithubRepository;
+  readonly number: string;
+  /** Why its labels choose no repository. It is then offered nowhere. */
+  readonly refusal?: RouteRefusal;
+};
+
+export type IssueNames = Omit<ReturnType<typeof issueNames>, "find"> & {
+  /** The repository of an issue that is stored for `repositoryId`. */
+  readonly find: (
+    item: string,
+    repositoryId?: string,
+  ) => GithubRepository | undefined;
+};
 
 /** An issue of the configured Linear teams, by its stored name. */
 export function linearIssueNames(
@@ -122,7 +143,7 @@ export function linearIssueNames(
   }: Pick<LinearIssueSource, "organizationId" | "teams">,
 ): IssueNames {
   const partition = trackerPartition(organizationId);
-  const byTeam = new Map(teams.map((t) => [t.teamId, t.repository]));
+  const byTeam = new Map(teams.map((team) => [team.teamId, team]));
 
   const nameOf = (item: string) => storedIssueName(partition, item);
 
@@ -133,14 +154,23 @@ export function linearIssueNames(
       const { repositoryId: teamId, number } = nameOf(item);
       return `issue:${organizationId}:${teamId}:${number}`;
     },
-    find: (item: string) => byTeam.get(nameOf(item).repositoryId),
-    resolve(item: string) {
-      const { repositoryId: teamId, number } = nameOf(item);
-      const repository = byTeam.get(teamId);
-      if (!repository)
+    find(item, repositoryId) {
+      const team = byTeam.get(nameOf(item).repositoryId);
+      return team?.labelled
+        ? team.labelled.repositories.find(
+            (known) => known.repositoryId === repositoryId,
+          )
+        : team?.repository;
+    },
+    resolve(issue) {
+      const { repositoryId: teamId, number } = nameOf(issue.item);
+      const team = byTeam.get(teamId);
+      if (!team)
         throw new HubStorageError("invalid-database", "an unconfigured issue");
+      const { repository, refusal } = teamRoute(team, issue);
       return {
         repository,
+        ...(refusal ? { refusal } : {}),
         number,
         ...trackerIssueWork(organizationId, teamId, number, {
           sourceInstanceId: forgeId,
@@ -318,7 +348,7 @@ export function eligibilityInput(
   const repos = new Map<GithubRepository, RepoState>();
   for (const candidate of candidates) {
     const { names, issue } = candidate;
-    const { repository, number, work: own } = names.resolve(issue.item.item);
+    const { repository, number, work: own } = names.resolve(issue.item);
     const repo = repoName(repository);
     const base = answers.bases.get(repository);
     const holds = holdsOf(base, answers.holdLabels?.get(repository));
@@ -377,7 +407,8 @@ export function eligibilityInput(
 const waitsFor = ({ reasons }: WaitingItem, code: string) =>
   reasons.some((reason) => reason.code === code);
 
-/** What an issue waits for when its Linear team is not bound to this Hub. */
+/** What an issue waits for when its Linear team is not bound to this Hub, or
+ * its labels choose no repository that the team is bound for. */
 export const unboundTeam = (workId: string, repo: string): WaitingItem => ({
   workId,
   repo,

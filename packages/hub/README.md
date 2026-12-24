@@ -2682,15 +2682,18 @@ the Hub reads only the other.
 - **`teamRepositories`** is optional in `linear` (required when `linear.pickupLabel`
   is set). It maps each Linear team ID in `teamIds` to the stable `repositoryId`
   of a configured GitHub repository so that team's issues appear in Work and
-  target that repository when offered. On the host, add a `linear` section to
+  target that repository when offered. A team whose issues belong to several
+  repositories [names them by label](#one-linear-team-for-several-repositories)
+  instead. On the host, add a `linear` section to
   `publisher.json` keyed by `organizationId`, each with its own `0600`
   `tokenFile` (never exposed to the agent) and a `teams` map binding each
-  `teamId` to its `repository`, optional `claim` (`state` and/or `assignee`,
+  `teamId` to its `repository` (one name, or the same
+  `{ "default": …, "byLabel": … }` form with names in place of IDs), optional `claim` (`state` and/or `assignee`,
   where `"viewer"` assigns to the token's user), and optional `settleState`
   (defaults to the team's sole `completed` state). The host reads issue text,
   comments, links, and attachments into the frozen snapshot as untrusted data,
   claims idempotently through the effect ledger, opens the draft pull request
-  in the team's mapped repository with the issue key in the title and commit,
+  in the repository the Hub offered the issue for, if the team maps to it, with the issue key in the title and commit,
   and settles Linear after merge with one comment containing the pull request
   link and one state move. Issues of another team, another organization, or an
   unmapped repository are refused, and so is a claim on an issue that by then is
@@ -2731,6 +2734,43 @@ the Hub reads only the other.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 
+### One Linear team for several repositories
+
+When the issues of one team belong to several repositories, let a label say
+which. Every repository here is one of `sources.github.repositories`, by its
+`repositoryId`:
+
+```json
+"teamRepositories": {
+  "<Linear team ID>": "1001",
+  "<another Linear team ID>": {
+    "default": "1001",
+    "byLabel": { "app": "1001", "docs": "1002" }
+  }
+}
+```
+
+A string sends every issue of the team to that repository. With an object, the
+Hub looks at the issue's labels:
+
+| The issue's labels | Where it is offered |
+| --- | --- |
+| Name one repository of `byLabel` | In that repository. |
+| Name none | In `default`. Without a `default` it is not offered: `repository-unlabelled`. |
+| Name two or more different repositories | Nowhere: `several-repositories`. |
+| Name a repository that nobody [confirmed for the team](#confirming-each-repository-of-a-team) | Nowhere: `repository-unconfirmed`. |
+| Are more than Linear shows in one read | Nowhere until they were all read: `labels-unread`. |
+
+Labels are compared exactly. A label inside a label group counts by its own
+name, without the group's. `byLabel` takes 1 to 100 labels.
+
+An issue still needs the `pickupLabel` to be offered without a command. One that
+waits for its label shows the reason in Work, to the viewers of a confirmed
+repository of the team, and `dispatch` refuses it with the same reason. The Hub
+decides by the labels it read last. A label that changes before a host claims
+the issue changes the repository, and an offer for the earlier one can no longer
+be claimed. An issue that was claimed keeps the repository of its claim.
+
 ### Binding a source
 
 Naming a repository in `sources` does not start any work. The Hub works a
@@ -2749,7 +2789,9 @@ bun main.js bind-source hub.json list
 The Hub reads the source within half a minute, without a restart. A second
 `bind` changes nothing. A team that `teamRepositories` maps to a repository is
 bound for that repository. When you map it to another one, the Hub stops working
-the team until you `remove` the binding and `bind` it again. `list` shows each
+the team until you `remove` the binding and `bind` it again. A team with
+[several repositories](#one-linear-team-for-several-repositories) takes
+[one command for each](#confirming-each-repository-of-a-team). `list` shows each
 configured source: `served`, `not-bound`, `giving-back` or `given-back`
 ([to another dispatcher](#give-a-repository-back)), `restore-unconfirmed`,
 `another-hub`, `registry-required` or why a registry gave no answer, and whether
@@ -2758,6 +2800,38 @@ the binding is in the `hub` or in a `registry`.
 `bind-source hub.json remove example-owner/sample` ends a binding. It is refused
 as `work-open` while an offer, an attempt, an unsettled effect or a dashboard
 merge of the source is open. No offer is made after it.
+
+#### Confirming each repository of a team
+
+The settings say which label means which repository. They do not allow the Hub to
+work there: a person confirms each repository for the team, one command at a
+time, and a label chooses only among the confirmed ones.
+
+```sh
+bun main.js bind-source hub.json bind "<Linear team ID>" example-owner/sample
+bun main.js bind-source hub.json bind "<Linear team ID>" example-owner/docs
+```
+
+Each repository needs its own binding too. A `bind` that does not say which one
+is refused as `repository-required`, and one that `teamRepositories` does not
+name for the team as `repository-not-mapped`. `list` shows for each repository of
+the team whether it is confirmed. `remove` ends the team's binding with all of
+its repositories. To withdraw one, `remove` the team and `bind` it again for the
+others.
+
+**Going back to a release before this one.** The binding of a team with one
+repository is stored as before. Once a second one is confirmed, the record has a
+form that an earlier release reads only in part:
+
+- Give the earlier release settings with a string in `teamRepositories`. It
+  refuses the object, and does not start.
+- When the Hub keeps the binding itself, the earlier release works the team for
+  the repository that was confirmed first. Before you go back, `remove` the team
+  and `bind` it again for one repository with the newer release: a `remove` by
+  the earlier release leaves a history that a registry does not accept later.
+- When a [registry](#binding-and-checking-linear-teams-in-a-registry) holds the
+  binding, the earlier release calls the team's record corrupt and stops
+  that team, also after a `remove`. The other teams and repositories go on.
 
 **What this does not protect against.** The record is inside the Hub, so nothing
 outside stops a second Hub that somebody also binds to the repository, and the two
@@ -3003,7 +3077,11 @@ so it may offer fewer issues. With `--json`, see `linearMatches`,
 `linearExclusions`, and `hubOfferLimitations`.
 
 `bind` pins the target repository by stable ID and records the Linear team's key
-and name. The Hub refuses a binding whose repository mapping changed, and
+and name. For a team with
+[several repositories](#one-linear-team-for-several-repositories), run it once for
+each: the second adds its repository to the same binding, at the next
+generation. `check` then lists every repository of the team and whether it is
+confirmed. The Hub refuses a binding whose repository mapping changed, and
 `bind` and `check` report renamed or archived teams. `bind` and `remove` are
 idempotent when nothing drifted. They select each registry owner's credential
 and use a conditional ref swap. A mid-flight kill leaves either the old or the

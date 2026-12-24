@@ -5,7 +5,7 @@
 import type { ViewerHealthSummary } from "@jig/protocol/contract";
 import type { BreakerRecord } from "../core/breaker.ts";
 import type { BreakerRegistry } from "../core/breaker-registry.ts";
-import type { ConfiguredSource } from "../intake/index.ts";
+import { type ConfiguredSource, mappedRepositories } from "../intake/index.ts";
 import { projectHolds } from "../core/health-holds.ts";
 import { HubStorageError, type RecoveredHubStorage } from "../storage/index.ts";
 import type { GappedSource } from "../storage/source-gaps.ts";
@@ -52,7 +52,9 @@ export function sourceHealth({
   /** The repositories whose reads stop while this key is held. */
   function readWith(key: string): readonly string[] {
     if (key === linear)
-      return Object.values(config.linear?.teamRepositories ?? {});
+      return Object.values(config.linear?.teamRepositories ?? {}).flatMap(
+        mappedRepositories,
+      );
     const bases = perOwner.filter(
       (base) => key === base || key.startsWith(`${base}.`),
     );
@@ -112,15 +114,18 @@ export function sourceHealth({
       )
       .concat(storage.gappedSources(GITHUB_FORGE))
       .flatMap(({ source, repositoryId, namespace }) => {
-        // An issue that was never read belongs to the repository of its team.
-        const id =
-          repositoryId ?? config.linear?.teamRepositories?.[namespace ?? ""];
-        const repository = repositories.find(
-          (known) => known.repositoryId === id,
-        );
-        if (!repository || !seen.has(repository.repositoryId)) return [];
-        const name = `${repository.owner}/${repository.name}`;
-        return [source === "forge" ? name : `linear:${name}`];
+        // An issue that was never read may belong to any repository of its team.
+        const ids = repositoryId
+          ? [repositoryId]
+          : mappedRepositories(
+              config.linear?.teamRepositories?.[namespace ?? ""],
+            );
+        return repositories
+          .filter((known) => ids.includes(known.repositoryId))
+          .filter((known) => seen.has(known.repositoryId))
+          .map(({ owner, name }) =>
+            source === "forge" ? `${owner}/${name}` : `linear:${owner}/${name}`,
+          );
       });
     return [...new Set(names)]
       .sort((a, b) => a.localeCompare(b))
