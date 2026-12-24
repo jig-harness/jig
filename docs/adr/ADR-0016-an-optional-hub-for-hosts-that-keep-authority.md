@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.20"
-last_updated: 2026-12-23
+version: "1.21"
+last_updated: 2026-12-24
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -456,6 +456,33 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-24 · Company sign-in through OIDC comes first, on the private network (v1.21)
+
+Changes the order of the
+[v1.10 amendment](#2026-12-15--hub-native-human-sign-in-self-enrollment-contributor-mode-and-host-owner-feed-scope-v110),
+which put GitHub OAuth first and OIDC second, and leaves its rules as they
+are. On the hosted Hub, human sign-in through
+[OIDC](../../GLOSSARY.md#oidc) is built first, proved first against Okta: one
+company, one identity provider, the authorization code flow with PKCE, and
+grants by the person's groups at the provider or per person. Two rulings go
+with it:
+
+- **It does not wait for PostgreSQL.** It is built beside the
+  [v1.20](#2026-12-23--postgresql-runs-the-same-storage-operations-v120) work,
+  on the storage the Hub runs today.
+- **Its first delivery is reached only over the private network.** People
+  open the page through the private-network front and sign in there with their
+  company account. Serving sign-in on a public address is a later step with
+  its own security review.
+
+A session, a grant and a revocation stay decisions of the hub's directory,
+written through the recovery log
+([v1.13](#2026-12-20--the-recovery-log-is-a-sqlite-file-by-default-v113)), so
+a restore cannot bring back a revoked session. GitHub OAuth, host
+self-enrollment, contributor mode and teams follow the first delivery.
+[design/hub-enterprise-auth.md](../../design/hub-enterprise-auth.md#the-hosted-hub-what-is-live-and-company-sign-in-first)
+has the steps, the threats and what stays out.
 
 ### 2026-12-23 · PostgreSQL runs the same storage operations (v1.20)
 

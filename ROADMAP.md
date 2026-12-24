@@ -238,13 +238,16 @@ operations cards for a person, with no remote machine changes.
 
 ### 63. Enterprise hub authentication and per-contributor dispatch
 
-A large team can sign in to the [hub](GLOSSARY.md) in a browser without a
-shared private network. Private-network fronts keep working beside hub sign-in.
-GitHub OAuth comes first for teams without a separate identity directory,
-checking live repository write access directly. OpenID Connect
-([OIDC](GLOSSARY.md#oidc)) follows for enterprise identity providers such as
-Okta, Microsoft Entra ID and Google Workspace. The design keeps the hub
-portable for a possible future serverless deployment.
+People sign in to the [hub](GLOSSARY.md) with their company account.
+OpenID Connect ([OIDC](GLOSSARY.md#oidc)) comes first, proved against Okta, for
+enterprise identity providers such as Okta, Microsoft Entra ID and Google
+Workspace. The hub administrator grants access by the person's groups at the
+identity provider or per person. At first people reach the page over the
+private network, as today; sign-in from a public address follows later.
+GitHub OAuth follows for teams without a separate identity directory, checking
+live repository write access directly. Private-network fronts keep working
+beside hub sign-in. The design keeps the hub portable for a possible future
+serverless deployment.
 
 Contributors enroll their own workstations after signing in, without waiting on
 an administrator. The hub verifies repository write access, limits each machine's

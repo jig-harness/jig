@@ -840,8 +840,19 @@ at v1.10 while preserving
 untouched; new hub SQLite tables registered in
 `plugin/shared/records/registry-hub.ts`) and
 [ADR-0028](../docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md) (no
-`$JIG_HOME/person.yaml` or personal routines synced to the hub). What it will
-build, one pull request per wave:
+`$JIG_HOME/person.yaml` or personal routines synced to the hub).
+
+**First delivery: company sign-in through OIDC, Okta first.** On the hosted
+Hub, steps O2 to O7 of
+[the first delivery](hub-enterprise-auth.md#the-first-delivery-one-company-one-oidc-provider-okta-first)
+come before the waves: the OIDC core, the sign-in routes, groups to grants,
+the front's sign-in button, a two-person proof, and a live test tenant. It
+runs beside the PostgreSQL work, reached only over the private network at
+first
+([ADR-0016 v1.21](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-24--company-sign-in-through-oidc-comes-first-on-the-private-network-v121)).
+Teams follow it.
+
+What it will build after that, one pull request per wave:
 
 - **Wave 1 — Host-owner-scoped `/feed` visibility and grant revisions:** add
   `owner_viewer`, `owner_eligible`, and `enrollment_mode` on `hub_enrollments`,
