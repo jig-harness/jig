@@ -8,6 +8,8 @@
     "build": "bun --bun astro build && bun scripts/markdown-twins.ts && bun scripts/check-links.ts && bun scripts/check-addresses.ts",
     "check": "bun --bun astro check",
     "preview": "bun --bun astro preview",
+    "dashboard-shots": "bun scripts/dashboard-shots.ts",
+    "check-dashboard-shots": "bun scripts/check-dashboard-shots.ts",
     "deploy": "bun run build && bunx --bun wrangler deploy"
   },
   "dependencies": {
