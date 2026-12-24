@@ -874,6 +874,7 @@ export class WorkList {
         hosts,
         selected: this.#selected,
         repoIcons: this.#state.view?.repoIcons,
+        accounts: this.#state.view?.health.accounts,
         outside: !this.#ended && this.#group === "outside",
         ended: this.#ended,
       };

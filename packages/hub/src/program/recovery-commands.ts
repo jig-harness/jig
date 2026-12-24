@@ -22,6 +22,7 @@ import {
   rebuildSqliteRecoveryLog,
   RecoveryLogFault,
 } from "../recovery-log/sqlite.ts";
+import { rehearse } from "./rehearse-restore.ts";
 import { verifyBindings } from "./restore-bindings.ts";
 import { unconfirmedOwners } from "./source-binding-commands.ts";
 import { configuredSubjects, mergeRepositories } from "./sources-config.ts";
@@ -203,19 +204,39 @@ async function rebuildLog(config: ProvisionConfig) {
   );
 }
 
-type RecoveryCommand = "backup" | "restore" | "rebuild-log";
+const COMMANDS = [
+  "backup",
+  "restore",
+  "rebuild-log",
+  "rehearse-restore",
+] as const;
+type RecoveryCommand = (typeof COMMANDS)[number];
+
+const ARGUMENTS: Partial<Record<RecoveryCommand, number>> = {
+  backup: 2,
+  "rehearse-restore": 3,
+};
 
 export function isRecoveryCommand(
   name: string | undefined,
 ): name is RecoveryCommand {
-  return name === "backup" || name === "restore" || name === "rebuild-log";
+  return COMMANDS.some((command) => command === name);
 }
 
 async function executeRecoveryCommand(
   command: RecoveryCommand,
   file: string,
   target: string | undefined,
+  log: string | undefined,
 ) {
+  if (command === "rehearse-restore") {
+    await rehearse(
+      checked("invalid-configuration", () => readConfig(file, "provision")),
+      target,
+      log,
+    );
+    return;
+  }
   if (command === "rebuild-log") {
     await rebuildLog(
       checked("invalid-configuration", () => readConfig(file, "provision")),
@@ -234,15 +255,14 @@ export async function runRecoveryCommand(
   args: readonly string[],
 ) {
   try {
-    const [file, target] = args;
-    const expectedArgs = command === "backup" ? 2 : 1;
-    if (!file || args.length !== expectedArgs)
+    const [file, target, log] = args;
+    if (!file || args.length !== (ARGUMENTS[command] ?? 1))
       throw new Refusal(
         "invalid-configuration",
         undefined,
-        "expected backup <configuration> <file>, restore <configuration> or rebuild-log <configuration>",
+        "expected backup <configuration> <file>, restore <configuration>, rebuild-log <configuration> or rehearse-restore <configuration> <database> <recovery log>",
       );
-    await executeRecoveryCommand(command, file, target);
+    await executeRecoveryCommand(command, file, target, log);
   } catch (error) {
     console.error(diagnostic(error));
     process.exitCode = 1;

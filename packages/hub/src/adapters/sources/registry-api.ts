@@ -23,6 +23,7 @@ import {
   type HttpAnswer,
   type HttpOptions,
   type HttpRequest,
+  onCurrentCredential,
   sendOnce,
   sendRead,
 } from "./http.ts";
@@ -76,7 +77,7 @@ export function nextPage(headers: Headers): string | null | undefined {
   return url.startsWith(`${ORIGIN}/`) ? url : undefined;
 }
 
-export function createRegistryApi(options: RegistryApiOptions): {
+export function createRegistryApi(given: RegistryApiOptions): {
   readonly api: GitHubApi;
   readonly pullDiff: (
     target: PullDiffTarget,
@@ -84,6 +85,10 @@ export function createRegistryApi(options: RegistryApiOptions): {
   ) => Promise<ReturnType<typeof parsePullDiff>>;
   readonly probe: (input: { deadline: Deadline }) => Promise<ProbeSend>;
 } {
+  const options = onCurrentCredential(given, () => {
+    const bearer = given.token();
+    return bearer && `Bearer ${bearer}`;
+  });
   const { governed, key, token, requestId } = options;
 
   type Sent = Pick<HttpRequest, "graphql" | "write" | "rawBytes">;

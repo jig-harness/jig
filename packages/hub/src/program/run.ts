@@ -58,6 +58,7 @@ import {
   familyOf,
   faultFields,
   SOURCE_LOG_EVENTS,
+  sourceCredential,
   sourceDefect,
 } from "./source-log.ts";
 import { mergeRepositories } from "./sources-config.ts";
@@ -320,6 +321,7 @@ async function serve(
               event: "hub.source-budget-exhausted",
               fields: { source, retryAtMs },
             }),
+          onCredential: (change) => logger.log(sourceCredential(change)),
         })
       : undefined,
   );
@@ -664,6 +666,7 @@ async function serve(
         storage: authority,
         repositories: nativeRepositories,
         sources,
+        refusals: intake?.credentialRefusals,
         groups: identity.viewers.groups,
         clock,
         config: pushConfig,

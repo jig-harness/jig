@@ -17,7 +17,7 @@ function sync(path: string) {
 export async function writeBackup(
   config: ListenerStorageConfig,
   target: string,
-  check: (copy: ListenerStorageConfig) => Promise<void>,
+  check: (copy: ListenerStorageConfig) => Promise<unknown>,
 ) {
   verifyStored(config);
   const partial = `${target}.${randomUUID()}.partial`;
