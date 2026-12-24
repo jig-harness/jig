@@ -122,24 +122,27 @@ function reachBeyond(node: AstNode): string | undefined {
       : `an import of ${literalValue(node.source)}`;
   if (node.type === "ImportExpression" || node.type === "MetaProperty")
     return "import() or import.meta";
-  if (node.type === "MemberExpression") {
-    if (!node.computed)
-      return propertyName(node) === "constructor" ? "constructor" : undefined;
-    return isNode(node.property) && typeof node.property.value === "number"
-      ? undefined
-      : "a member read by a computed name";
-  }
+  if (node.type === "MemberExpression") return memberBeyond(node);
   if (node.type !== "ObjectPattern" || !Array.isArray(node.properties))
     return undefined;
-  return node.properties.some(
-    (property: unknown) =>
-      isNode(property) &&
-      (property.computed ||
-        (isNode(property.key) &&
-          (property.key.name ?? property.key.value) === "constructor")),
-  )
+  return node.properties.some(takesConstructor)
     ? "constructor or a computed name in a destructuring"
     : undefined;
+}
+
+function memberBeyond(node: AstNode): string | undefined {
+  if (!node.computed)
+    return propertyName(node) === "constructor" ? "constructor" : undefined;
+  return isNode(node.property) && typeof node.property.value === "number"
+    ? undefined
+    : "a member read by a computed name";
+}
+
+function takesConstructor(property: unknown): boolean {
+  if (!isNode(property)) return false;
+  if (property.computed) return true;
+  const { key } = property;
+  return isNode(key) && (key.name ?? key.value) === "constructor";
 }
 
 const isThreads = (node: unknown): boolean =>

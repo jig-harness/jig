@@ -65,6 +65,15 @@ export function postgresDatabase(
       return run(db);
     });
 
+  /** A session that may write, on this Hub's own database. */
+  const writing = () =>
+    decidingSession(
+      store,
+      standstill(TIMEOUT_MS, false),
+      [patience(RECOVERY_PATIENCE)],
+      (db) => requireInstance(db, instance),
+    );
+
   const progress = (db: Queries): Progress => {
     const row = first<{ fence: bigint; commits: bigint }>(
       db,
@@ -123,12 +132,7 @@ export function postgresDatabase(
         return {
           read,
           async trial(replay) {
-            const deciding = decidingSession(
-              store,
-              standstill(TIMEOUT_MS, false),
-              [patience(RECOVERY_PATIENCE)],
-              (db) => requireInstance(db, instance),
-            );
+            const deciding = writing();
             const { db } = deciding;
             try {
               // A Hub that serves waits meanwhile, and this ends undone.
