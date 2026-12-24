@@ -22,6 +22,8 @@ export const SCOPE_SIGNS = [
   "outside_work",
   "none",
 ] as const;
+/** The fixed values `plan_epic.scope.follow_up_type` accepts beside a mapping. */
+export const SCOPE_FOLLOW_UP_TYPES = ["chosen"] as const;
 
 /**
  * How strictly the planner applies the scope rule. No setting turns off the
@@ -105,7 +107,11 @@ function scopeChoice<T extends string>(
 
 /** `plan_epic.scope.follow_up_type`: `chosen`, or a mapping of the original epic's type to the follow-up's. */
 function followUpType(value: unknown): PlanEpicScope["followUpType"] {
-  if (value === undefined || value === "chosen") return "chosen";
+  if (
+    value === undefined ||
+    (SCOPE_FOLLOW_UP_TYPES as readonly unknown[]).includes(value)
+  )
+    return "chosen";
   const fail = () =>
     new SettingError(
       "plan_epic.scope.follow_up_type must be chosen or a mapping of an epic type to its follow-up's type, each a non-empty string",

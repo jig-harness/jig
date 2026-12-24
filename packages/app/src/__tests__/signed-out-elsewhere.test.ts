@@ -67,6 +67,25 @@ const kept = (): KeptView => ({
     inbox: new Map([[question.inboxId, question]]),
     health: { ...snapshot.health, hosts: [shared] },
   },
+  work: {
+    identified: true,
+    pages: [
+      {
+        group: "pulls",
+        scope: "mine",
+        readAtMs: Date.now() - 60_000,
+        page: {
+          items: [ready],
+          page: snapshot.page,
+          groupCounts: { active: 0, pulls: 1, queue: 0, outsideProgress: 0 },
+          grantRevision: hello.grantRevision,
+          grantExpiresAtMs: hello.grantExpiresAtMs,
+          scopeDigest: hello.scopeDigest,
+          serverTimeMs: NOW - 60_000,
+        },
+      },
+    ],
+  },
   confirmedAtMs: Date.now() - 60_000,
   serverTimeMs: NOW - 60_000,
 });
@@ -88,7 +107,7 @@ function signOutInAnotherTab(): void {
 }
 
 for (const [page, address, secret] of [
-  ["Work", "#work", ready.title ?? ""],
+  ["Work", "#work?work=pulls", ready.title ?? ""],
   ["an open item", `#work/${encodeURIComponent(ready.workId)}`, "#7"],
   ["Inbox", "#inbox", "Retry billing job"],
   ["Health", "#health", shared.displayName],
@@ -119,13 +138,14 @@ for (const [page, address, secret] of [
     const unmount = mountRelay(root, viewer);
     const text = () => root.textContent ?? "";
     try {
-      viewer.setActive(true);
+      viewer.setActive(false, { offline: true });
       await until(() => text().includes(secret));
       expect(text()).toMatch(/as of/i);
       const before = asked;
       signOutInAnotherTab();
       // At once: no wait stands between the sign-out and these lines.
       expect(viewer.state.view).toBeUndefined();
+      expect(viewer.state.keptWork).toBeUndefined();
       expect(viewer.state.confirmedAtMs).toBeUndefined();
       expect(text()).not.toContain(secret);
       expect(text()).not.toMatch(/as of \w/i);

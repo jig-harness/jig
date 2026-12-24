@@ -504,6 +504,14 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
 or when the repository marks Ready only at convergence or never, it prints
 `not-due` and does nothing.
 
+Before the transition and when confirming a prior Ready record, the script
+reads GitHub's closing references (`closingIssuesReferences`). It compares them
+with the issues named by the branch, top-level closing lines and work-batch
+inventory rows. A bare issue reference in the description belongs to the pull
+request's repository. If the merge would close any extra issues, the script
+names them and refuses. Remove the unintended closing references on GitHub
+before retrying.
+
 A standalone successful transition gives back the session leases it acquired, so
 a drive can start immediately in that tree. A call inside a running drive keeps
 its driver's leases; a claim held by another caller and an unconfirmed remote
@@ -575,11 +583,19 @@ reverse it, in one line each. A provisional reply is recorded by
 bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/decision.json -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state record-decision [PR]
 ```
 
-If the base policy is unreadable, `record-decision` returns exit 3 with
-`POLICY_UNREADABLE`. Park a new decision under `human-decision`. Recovery of
-an already-recorded provisional decision passes `recovered: true` with its
-record URL and key; `provisional-reply.ts` supplies that only after it has
-found the standing reply.
+For a new decision, an unreadable base policy makes `record-decision` return
+exit 3 with `POLICY_UNREADABLE`. Park that decision under `human-decision`. Recovery
+(`recovered: true`) is supported only for `provisional-reply`, to finish
+recording an existing trusted provisional reply already posted on a thread of
+this pull request in this repository (`decide-provisional` must be recorded
+under the policy in force). Pass the thread's `key` and the reply's `record`
+URL; any `outcome` supplied must match the posted reply, whose verified
+outcome is recorded idempotently (reconciling any mismatched stored outcome
+while preserving reversal state). When `provisional-reply.ts` records or
+reconciles an existing trusted provisional reply, it passes `recovered: true`
+even if the reply no longer stands. It skips resolving the thread in that
+case, and the boundary sweep can record a person's later comment as a
+reversal.
 
 The level is recorded with it: the level in force when the command runs, or
 the one the object's optional `level` names. Capture the effective level at

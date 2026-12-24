@@ -1,5 +1,11 @@
-import { armProcessDeadline, stopOnCancel } from "./process-deadline.ts";
+import {
+  armProcessDeadline,
+  isDeadlined,
+  onAbort,
+  stopOnCancel,
+} from "./process-deadline.ts";
 import { spawnCommand } from "./windows-command.ts";
+import { currentMs } from "./time.ts";
 export {
   lastBytes,
   MAX_BUFFER_BYTES,
@@ -61,6 +67,7 @@ import { fail } from "./cli.ts";
 import { traceEnv, traceGhRunner, traceRunner } from "./trace.ts";
 import { JigError } from "./errors.ts";
 import { detachedTreeRecord } from "./driven-tree.ts";
+import { endedFailure } from "./outbound/forge-pacing.ts";
 import { type OutboundFailure, outboundFailure } from "./outbound/failure.ts";
 import {
   guardedRunner,
@@ -232,6 +239,8 @@ export function writeChildInput(
 }
 
 export interface RunOptions {
+  /** Absolute deadline in epoch milliseconds, including time spent waiting to start. */
+  deadlineAt?: number;
   /** Seconds before the child is killed. Omit for no deadline. */
   timeoutSec?: number;
   /** A last check right before the start, after any proof of what the run publishes; it throws to stop the run. */
@@ -246,6 +255,8 @@ export interface RunOptions {
   /** Text written to the child's stdin (the pipe closes after it). */
   stdin?: string;
   cwd?: string;
+  /** The child's invocation name when the executable is opened by a different path. */
+  argv0?: string | undefined;
   env?: Record<string, string | undefined>;
   /**
    * Where the child's stderr goes. 'pipe' captures it into the result (the
@@ -279,8 +290,9 @@ export interface RunOptions {
    * When the child exits, kill whatever is still alive in its process group
    * and report it as `groupSurvived`: for a command whose work must be over
    * when it returns, so a background job it left cannot write afterwards.
-   * On POSIX this requires `timeoutSec`, which gives the child its own
-   * group; a descendant that left the group (`setsid`) is not reached.
+   * On POSIX this requires the child's own group, set by `timeoutSec` or
+   * by `signal` when the child does not inherit terminal stdin.
+   * A descendant that left the group (`setsid`) escapes this cleanup.
    * On Windows this reaps the registered foreground runners.
    */
   reapGroup?: boolean;
@@ -588,11 +600,40 @@ export function heldRun(failure: OutboundFailure): RunResult {
  */
 export function spawnOrFailure(
   argv: string[],
-  spawnOpts: SpawnOptions,
-  windows: ReturnType<typeof windowsProcessLifecycle>,
-): { child: ReturnType<typeof spawnCommand> } | { failure: RunResult } {
+  opts: Pick<
+    RunOptions,
+    "argv0" | "cwd" | "env" | "deadlineAt" | "signal" | "timeoutSec"
+  >,
+  spawn: Pick<SpawnOptions, "stdio" | "windowsHide"> & { detached: boolean },
+):
+  | {
+      child: ReturnType<typeof spawnCommand>;
+      windows: ReturnType<typeof windowsProcessLifecycle>;
+      timeoutSec: number | undefined;
+    }
+  | { failure: RunResult } {
+  const { deadlineAt, signal, timeoutSec } = opts;
+  const windows = windowsProcessLifecycle(opts.env);
+  const spawnOpts: SpawnOptions = {
+    cwd: opts.cwd,
+    argv0: opts.argv0,
+    env: traceEnv(windows.env) as NodeJS.ProcessEnv,
+    ...spawn,
+  };
+  if (deadlineAt !== undefined) {
+    const late = endedFailure(
+      deadlineAt,
+      signal,
+      "before starting the process",
+    );
+    if (late !== null) {
+      windows.dispose();
+      return { failure: heldRun(late) };
+    }
+  }
+  let child: ReturnType<typeof spawnCommand>;
   try {
-    return { child: spawnCommand(argv, spawnOpts) };
+    child = spawnCommand(argv, spawnOpts);
   } catch (e) {
     windows.dispose();
     const message = e instanceof Error ? e.message : String(e);
@@ -603,13 +644,25 @@ export function spawnOrFailure(
         stderr: message,
         timedOut: false,
         bufferExceeded: false,
-        // `spawn` threw before any child existed: the synchronous half of the
-        // same fact `child.on('error')` reports asynchronously.
+        // A synchronous throw is the same failure an asynchronous 'error'
+        // event reports when no child exists.
         spawnFailed: true,
         stderrTail: lastBytes(message),
       },
     };
   }
+  windows.bind(child, spawn.detached);
+  return {
+    child,
+    windows,
+    timeoutSec:
+      deadlineAt === undefined
+        ? timeoutSec
+        : Math.min(
+            timeoutSec ?? Infinity,
+            Math.max(0, (deadlineAt - currentMs()) / 1000),
+          ),
+  };
 }
 
 function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
@@ -628,27 +681,27 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
       });
       return;
     }
-    // A DEADLINED child gets its own process group, so the deadline can kill
-    // the whole tree rather than one process. `kill(pid)` reaches the child
-    // only; anything it spawned — `gh`'s credential helpers, a wrapper shell —
-    // survives, and goes on holding resources and running side effects after
-    // this script reports the operation killed.
+    // A DEADLINED or CANCELLABLE child gets its own process group, so the
+    // deadline or the cancellation can kill the whole tree rather than one
+    // process. `kill(pid)` reaches the child only; anything it spawned —
+    // `gh`'s credential helpers, a wrapper shell — survives, and goes on
+    // holding resources and running side effects after this script reports
+    // the operation killed.
     //
-    // ONLY when a deadline is set, and that condition is load-bearing rather
-    // than incidental. Detaching costs terminal signal delivery: a Ctrl-C at
-    // the tty goes to the foreground process group, so a detached child stops
-    // receiving it. For converge.ts's pass command — undeadlined, inherited
-    // stdio, the one child a human actually interrupts — that would mean
-    // Ctrl-C killing the driver and orphaning the agent. Undeadlined children
-    // therefore stay in our group and keep the interrupt; deadlined ones trade
-    // it for a kill that actually reaches the tree, and their deadline is the
-    // thing that ends them anyway.
+    // ONLY when a deadline or a cancellation signal is set, and that
+    // condition is load-bearing rather than incidental. Detaching costs
+    // terminal signal delivery: a Ctrl-C at the tty goes to the foreground
+    // process group, so a detached child stops receiving it. For converge.ts's
+    // pass command — undeadlined and uncancelled, inherited stdio, the one
+    // child a human actually interrupts — that would mean Ctrl-C killing the
+    // driver and orphaning the agent. Plain children therefore stay in our
+    // group and keep the interrupt. A signal alone also keeps the group when
+    // the command inherits terminal stdin, so it can still open /dev/tty.
+    const inheritsTerminal = opts.stdinInherit && process.stdin.isTTY;
     const detached =
-      opts.timeoutSec !== undefined && process.platform !== "win32";
-    const windows = windowsProcessLifecycle(opts.env);
-    const spawnOpts: SpawnOptions = {
-      cwd: opts.cwd,
-      env: traceEnv(windows.env) as NodeJS.ProcessEnv,
+      (isDeadlined(opts) || (opts.signal !== undefined && !inheritsTerminal)) &&
+      process.platform !== "win32";
+    const spawned = spawnOrFailure(argv, opts, {
       detached,
       stdio: [
         opts.stdinInherit
@@ -659,15 +712,12 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
         opts.stdout ?? "pipe",
         accountingStderr(opts.stderr),
       ],
-    };
-    const spawned = spawnOrFailure(argv, spawnOpts, windows);
+    });
     if ("failure" in spawned) {
       resolve(spawned.failure);
       return;
     }
-    const child = spawned.child;
-
-    windows.bind(child, detached);
+    const { child, windows } = spawned;
 
     // Tracked for the whole time it is live, so a signal to this process is
     // forwarded into the group `detached` just put it beyond reach of. Only a
@@ -679,6 +729,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     let spawnFailed = false;
     let groupSurvived = false;
     let terminationSignal: NodeJS.Signals | undefined;
+    let unsubscribe: (() => void) | undefined;
 
     const { timers, output } = captureRun(child, opts, {
       timedOut: () => timedOut,
@@ -690,7 +741,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
       windows.finish(() => {
         output.finish();
         clearProcessTimers(timers);
-        opts.signal?.removeEventListener("abort", stopOnAbort);
+        unsubscribe?.();
         // Untracked here rather than on 'close', because `settle` is also the
         // deadline's own exit path — which fires while the group may still be
         // dying. A stale pgid in the set would have a later cancellation signal
@@ -724,15 +775,14 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     //
     const signalTree = (sig: NodeJS.Signals) =>
       windows.signal(child, detached, sig);
-    const stopOnAbort = () =>
-      stopOnCancel(child, timers, signalTree, () => settle(timedOut ? 124 : 1));
-    if (opts.signal?.aborted) stopOnAbort();
-    else opts.signal?.addEventListener("abort", stopOnAbort, { once: true });
+    unsubscribe = onAbort(opts.signal, () =>
+      stopOnCancel(child, timers, signalTree, () => settle(timedOut ? 124 : 1)),
+    );
 
     armProcessDeadline(
       child,
       timers,
-      opts.timeoutSec,
+      spawned.timeoutSec,
       deadlineGraceMs,
       () => {
         timedOut = true;
@@ -847,4 +897,61 @@ export async function resolvePr(explicit: string): Promise<string> {
   });
   if (r.code !== 0) return "";
   return r.stdout.trim();
+}
+
+/** Result of looking up the current pull request without collapsing errors into absence. */
+export type PrLookup =
+  | { kind: "found"; pr: string }
+  | { kind: "none" }
+  | { kind: "unreadable"; reason: string };
+
+const NO_PR_FOR_BRANCH =
+  /(?:^|\n)(?:gh:\s*)?no pull requests found for branch\s+/i;
+
+function isNoPrForBranch(r: RunResult, stderr: string): boolean {
+  return (
+    r.code === 1 &&
+    !r.timedOut &&
+    !r.spawnFailed &&
+    !r.bufferExceeded &&
+    NO_PR_FOR_BRANCH.test(stderr)
+  );
+}
+
+function classifyPrViewFailure(r: RunResult): PrLookup {
+  const stderr = r.stderr.trim();
+  if (isNoPrForBranch(r, stderr)) return { kind: "none" };
+  if (r.timedOut) return { kind: "unreadable", reason: "gh timed out" };
+  if (r.bufferExceeded)
+    return { kind: "unreadable", reason: "gh output exceeded buffer limit" };
+  if (stderr === "")
+    return { kind: "unreadable", reason: `gh exited ${r.code}` };
+  const line = stderr.split("\n").at(-1)?.trim() ?? stderr;
+  return { kind: "unreadable", reason: `gh exited ${r.code}: ${line}` };
+}
+
+/**
+ * Look up the PR number while telling gh's "no pull request for this branch"
+ * apart from an unreadable lookup: an explicit argument or a drive-attached
+ * detached tree is `found`; exit 0 with digits is `found`; exit 1 reporting
+ * `no pull requests found for branch` is `none`; any other failure (forge
+ * fault, timeout, auth, detached head, malformed output) is `unreadable`.
+ * `none` only means gh's bounded, locally filtered branch search matched
+ * nothing; it does not prove the branch has no pull request, so a caller must
+ * not treat it as a verified local-only context.
+ */
+export async function lookupPr(explicit: string): Promise<PrLookup> {
+  if (explicit !== "") return { kind: "found", pr: explicit };
+  const attached = await attachedTreePr();
+  if (attached !== "") return { kind: "found", pr: attached };
+  const r = await ghCall(["pr", "view", "--json", "number", "-q", ".number"], {
+    stderr: "pipe",
+  });
+  if (r.code !== 0) return classifyPrViewFailure(r);
+  const number = r.stdout.trim();
+  if (/^\d+$/.test(number)) return { kind: "found", pr: number };
+  return {
+    kind: "unreadable",
+    reason: `gh pr view returned ${JSON.stringify(number)}, not a pull request number`,
+  };
 }

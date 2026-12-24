@@ -216,9 +216,11 @@ export async function openExecutionHost(
     fleet?: FleetFixture;
     totalSlots?: number;
     liveRepo?: string;
+    repositories?: NonNullable<Parameters<typeof openHub>[2]>["repositories"];
+    spendCaps?: NonNullable<Parameters<typeof openHub>[2]>["spendCaps"];
   } = {},
 ) {
-  const { fleet, totalSlots, liveRepo } = options;
+  const { fleet, totalSlots, liveRepo, repositories, spendCaps } = options;
   const repo = liveRepo ?? REPO;
   const scratch = enrollmentScratch({ realTime: true });
   const at = (...parts: string[]) => join(scratch.directory, ...parts);
@@ -246,6 +248,8 @@ export async function openExecutionHost(
     fleet?.hub ??
     (await openHub(scratch, "hub", {
       hostPackage,
+      ...(repositories ? { repositories } : {}),
+      ...(spendCaps ? { spendCaps } : {}),
       ...(liveRepo
         ? {}
         : {
@@ -439,6 +443,8 @@ export async function openExecutionHost(
     reportPackages: () =>
       configure({}, undefined, { installation: home.recordFile }),
     manifestDigest: manifest.digest,
+    /** The harness as `jig install` recorded it. */
+    installed: harness,
     configFile,
     planCodex,
     /** What the stand-in for Codex was asked. */

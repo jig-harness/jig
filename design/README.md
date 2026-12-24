@@ -81,6 +81,7 @@ with the review.
 | [The hosted hub](hosted-hub.md), with chapters on [interfaces and integrations](hub-interfaces.md), [protocol examples](hub-protocol-examples.md), [communication protocol (Stage 2)](hub-protocol/README.md), [Stage 3b dashboard inputs](hub-protocol/dashboard-ux-inputs.md), [data and deployment](hub-data.md), [reliability](hub-reliability.md) and [verification](hub-verification.md), with its [test-only controller inventory](hub-controllers/README.md) | 33, 42, 49, proposed extension |
 | [Expanding the hosted Hub after activation](post-hub.md), with [operations](post-hub-operations.md), [policy](post-hub-policy.md), [merge rules](post-hub-merge.md), [accounts and shared tools](post-hub-providers.md) and [notebooks](post-hub-experience.md) | 33, 42, 49, 59, 60 and 63, proposed extensions |
 | [Rolling upgrades after Hub activation](hub-rolling-upgrades.md) | 49, proposed extension |
+| [Installing the hub on one machine with one command](hub-install.md) | 64, proposed extension |
 | [Hosted hub technology choices and experiments](hub-stack/README.md) covering [observability](hub-observability.md), [resilience](hub-resilience.md) and [application boundaries](hub-application.md) | 33, 42, 49, proposed extension |
 | [Mobile access and notifications for the hosted Hub](hub-mobile.md) | 33, 42, 49 and 63, PWA shell built; Web Push proposed |
 | [Delivery Units and delivery economics](hub-delivery-units.md) | 49, proposed measurement study |
@@ -90,7 +91,8 @@ with the review.
 | [Quality of a change](hub-quality-assessment.md) | 49, proposed assessment study |
 | [Sharing one account's slots across hosts](hub-slot-pools.md) | 49, proposed extension |
 | [Hosts as capacity, which host takes work and who sees it](hub-hosts-as-capacity.md) | 49, proposed extension |
-| [Enterprise hub authentication and per-contributor dispatch](hub-enterprise-auth.md) | 63 |
+| [Enterprise hub authentication and per-contributor dispatch](hub-enterprise-auth.md), with the [acceptance scenarios for two people on one repository](hub-two-people.md) | 63 |
+| [Jira Cloud as a source of the hosted Hub](hub-jira.md) | 65 |
 | [Workload identity and isolated execution](hub-workload-identity-research.md) | 49 and 63, research for after cutover |
 | [The line in a team's chat](chat.md) | 54 |
 | [Event-driven reactive remediation, watched workflow failures to draft fix or framed runbook](reactive-remediation.md) | 62 |

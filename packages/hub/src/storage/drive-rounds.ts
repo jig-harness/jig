@@ -1,3 +1,6 @@
+import { itemFacts, lacks } from "./item-facts.ts";
+import { configuredReviewer } from "../core/reviewer-health.ts";
+import { reviewerHold } from "./reviewer-health.ts";
 // Scope: what the database knows of the repair rounds of one pull request that
 // the Hub's own work opened or that an owner handed over. A round is an attempt
 // on the pull request itself, so its attempt number is the number of the round.
@@ -8,27 +11,48 @@ import type {
 } from "../core/pull-readiness.ts";
 import {
   type DriveRound,
-  inRepair,
   nextRound,
+  REPAIR_READ_BOUND_MS,
   repairedItself,
+  type RepairPlace,
+  repairPlace,
   reviewEvidenceAt,
   type RoundDecision,
   type RoundFacts,
+  type RoundWait,
   roundsLike,
 } from "../drives/round.ts";
-import { sql } from "drizzle-orm/sql";
-import { first, type Queries } from "./connection.ts";
+import { type SQL, sql } from "drizzle-orm/sql";
+import { first, type Queries, storedInteger } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
+import { stageOfRound } from "./host-stages.ts";
+import type { RepairServing } from "./host-load.ts";
 import { holdsWork } from "./lapse.ts";
-import { madeEffect, matchesOpeningBase, opensPull } from "./publication.ts";
-import { pullJudgment, readinessFacts } from "./pull-readiness.ts";
+import {
+  type Opening,
+  answeredPoints,
+  madeEffect,
+  matchesOpeningBase,
+  openedPullEffect,
+  openedPullNumber,
+  opensPull,
+  opensPullInRepo,
+} from "./publication.ts";
+import {
+  lastReadAtMs,
+  pullJudgment,
+  readinessFacts,
+  wasSeenStoppedSince,
+} from "./pull-readiness.ts";
 import { failedCommitChecks } from "./source-checks.ts";
 import {
   earlierLineHold,
+  takenNumbers,
   type Takeover,
+  takeoverOf,
   takeoverOfWork,
 } from "./pull-takeover.ts";
-import { canonicalJson, parseStoredJson } from "./records.ts";
+import { canonicalJson, parseStoredJson, repoPartition } from "./records.ts";
 import {
   lastSourceIneligibleAt,
   pullRepositoryId,
@@ -36,21 +60,86 @@ import {
   SOURCE_INELIGIBLE_COOLDOWN_MS,
 } from "./repo-hold-labels.ts";
 import { sourceItemOperations } from "./source-items.ts";
-import type { SourceItemView } from "./source-model.ts";
-import { sourceItemOf } from "./work-id.ts";
+import type { SourceItemRef, SourceItemView } from "./source-model.ts";
+import { RELEASED_BEFORE_START } from "./unstarted.ts";
+import { sourceItemOf, workIdOf } from "./work-id.ts";
+import {
+  observedPlaceWait,
+  recordPlaceWait,
+  roundWaitHandoff,
+} from "./round-waits.ts";
 
 /** An effect that may still act, or whose end only a person can say. */
 const UNSETTLED = sql.raw(
   "status IN ('possibly-started','running','possibly-sent','escalated')",
 );
 
+/** How many rounds in a row may be released before their agent started
+ * without counting. A cause that stays, such as a workspace that cannot be set
+ * up, would else offer the pull request without end; past this the run counts
+ * as started rounds do and reaches a person at the round limits. */
+const FREE_UNSTARTED_ROUNDS = 3;
+
+/** The rounds that count. A release before its agent started is free, unless
+ * it belongs to a run of such releases that grew too long. One because GitHub
+ * showed the pull held or closed never counts here: `refusedAtSource` bounds
+ * those by themselves. */
+function countedRounds(
+  rounds: readonly EarlierRound[],
+): readonly EarlierRound[] {
+  const counted: EarlierRound[] = [];
+  let run: EarlierRound[] = [];
+  const endRun = () => {
+    if (run.length >= FREE_UNSTARTED_ROUNDS) counted.push(...run);
+    run = [];
+  };
+  for (const round of rounds) {
+    if (round.ineligible || round.unfunded) continue;
+    if (round.releasedBeforeStart) {
+      run.push(round);
+      continue;
+    }
+    endRun();
+    counted.push(round);
+  }
+  endRun();
+  return counted;
+}
+
+/** How many rounds in a row a host may refuse because GitHub showed it the
+ * pull held or closed while the Hub's own reads did not. */
+const MAX_SOURCE_REFUSALS = 3;
+
+/** Whether hosts keep refusing this head for a hold or an end that the Hub
+ * does not see. The Hub agrees with them once a read of its own shows the pull
+ * held or closed, and an agent that started shows that a host saw neither: the
+ * count begins again after both, so a hold that ended keeps nothing back. */
+function refusedAtSource(
+  db: Queries,
+  ref: SourceItemRef,
+  rounds: readonly EarlierRound[],
+  headSha: string,
+): boolean {
+  const refusals = rounds
+    .slice(rounds.findLastIndex((round) => !round.releasedBeforeStart) + 1)
+    .filter(({ ineligible, round }) => ineligible && round.headSha === headSha);
+  const earliest = refusals.at(-MAX_SOURCE_REFUSALS);
+  return !!earliest && !wasSeenStoppedSince(db, ref, earliest.grantedAtMs);
+}
+
 interface EarlierRound {
   readonly attempt: number;
+  readonly grantedAtMs: number;
   readonly round: DriveRound;
   readonly unrelatedChecks: readonly string[];
   readonly comparisonRefused: boolean;
-  /** Pre-launch refusal because GitHub showed the pull held or closed. */
+  /** A release before its agent started, so it was no round at all. */
+  readonly releasedBeforeStart: boolean;
+  /** Such a release because GitHub showed the pull held or closed. */
   readonly ineligible: boolean;
+  /** Such a release because the agent's account had no budget left. The hosts
+   * pass over the account until it has, which bounds these. */
+  readonly unfunded: boolean;
 }
 
 function storedUnrelatedChecks(value: unknown): readonly string[] {
@@ -66,78 +155,104 @@ function storedUnrelatedChecks(value: unknown): readonly string[] {
 }
 
 function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
+  if (lacks(db, workId, "attempt")) return [];
   return db
     .all<{
       attempt_no: bigint;
+      granted_ms: bigint;
       round: string;
       moved: bigint | null;
       unrelated: string | null;
+      unstarted: bigint;
       ineligible: bigint;
+      unfunded: bigint;
     }>(
-      sql`SELECT r.attempt_no,json_extract(o.payload,'$.round') AS round,
+      sql`SELECT r.attempt_no,a.granted_ms,json_extract(o.payload,'$.round') AS round,
         json_extract(a.proposal,'$.roundComparisonMoved') AS moved,
         json_extract(a.proposal,'$.unrelatedChecks') AS unrelated,
-        (a.terminal='released:source-ineligible' AND NOT EXISTS (
-          SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
-            AND e.attempt_no=a.attempt_no AND e.effect_kind='launch'
-        )) AS ineligible
+        ${RELEASED_BEFORE_START} AS unstarted,
+        (a.terminal='released:source-ineligible') AS ineligible,
+        (a.terminal='released:runner-budget-exhausted') AS unfunded
         FROM attempt_recovery AS r
         JOIN attempt AS a ON a.p=r.p AND a.work_id=r.work_id AND a.attempt_no=r.attempt_no
         JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
         WHERE r.p='work' AND r.work_id=${workId} AND json_extract(o.payload,'$.round') IS NOT NULL
         ORDER BY r.attempt_no`,
     )
-    .map(({ attempt_no, round, moved, unrelated, ineligible }) => ({
-      attempt: Number(attempt_no),
-      round: parseStoredJson(round) as DriveRound,
-      unrelatedChecks: storedUnrelatedChecks(unrelated),
-      comparisonRefused: Number(moved) === 1,
-      ineligible: ineligible === 1n,
+    .map((row) => ({
+      attempt: Number(row.attempt_no),
+      grantedAtMs: storedInteger(row.granted_ms, "attempt.granted_ms"),
+      round: parseStoredJson(row.round) as DriveRound,
+      unrelatedChecks: storedUnrelatedChecks(row.unrelated),
+      comparisonRefused: Number(row.moved) === 1,
+      releasedBeforeStart: row.unstarted === 1n,
+      ineligible: row.unstarted === 1n && row.ineligible === 1n,
+      unfunded: row.unstarted === 1n && row.unfunded === 1n,
     }));
 }
 
-/** The points that a reply was made to. A reply is a comment of its own, so a
- * thread says something new only once it has more than that one. */
-function answeredPoints(
+const openingFields = sql`e.work_id,lower(json_extract(e.target_body,'$.repo')) AS repo,
+  json_extract(e.target_body,'$.headBranch') AS branch,
+  json_extract(e.target_body,'$.baseBranch') AS baseBranch`;
+
+/** Read the openings of a repository's open pulls together. A taken-over
+ * pull may have no opening effect, and its own record takes precedence. */
+export function openRoundCandidates(
   db: Queries,
-  workId: string,
-): ReadonlyMap<string, number> {
-  return new Map(
-    db
-      .all<{ id: string; revision: bigint }>(
-        sql`SELECT json_extract(target_body,'$.threadId') AS id,
-          max(json_extract(target_body,'$.threadRevision')) AS revision
-          FROM effect WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
-          AND json_extract(target_body,'$.action')='reply-thread' AND ${madeEffect} GROUP BY 1`,
-      )
-      .map(({ id, revision }) => [id, Number(revision) + 1]),
-  );
+  forge: string,
+  repository: string,
+) {
+  const partition = repoPartition(forge, repository);
+  const open = (number: SQL) => sql`i.p=${partition}
+    AND i.item=json_array('pull',CAST(${number} AS INTEGER)) AND i.source_state='open'`;
+  const result = new Map<string, Opening[]>();
+  const id = (number: string) => `pull:${forge}:${repository}:${number}`;
+  for (const { number, ...opening } of db.all<Opening & { number: string }>(
+    sql`SELECT DISTINCT ${openedPullNumber} AS number,${openingFields}
+      FROM effect AS e CROSS JOIN source_item AS i ON ${open(openedPullNumber)}
+      WHERE ${openedPullEffect} AND ${opensPullInRepo(forge, repository)}`,
+  )) {
+    const key = id(number);
+    const entries = result.get(key);
+    if (entries) entries.push(opening);
+    else result.set(key, [opening]);
+  }
+  for (const { number } of db.all<{ number: string }>(
+    sql`SELECT t.number FROM (${takenNumbers(partition)}) AS t
+      CROSS JOIN source_item AS i ON ${open(sql`t.number`)}`,
+  )) {
+    const key = id(number);
+    if (!result.has(key)) result.set(key, []);
+  }
+  return result;
 }
 
-/** The work behind this pull request, and the branches it was opened or taken
- * over with. */
-function openings(db: Queries, workId: string, assumed?: Takeover) {
+/** The work behind a pull request and the branches it was opened with. */
+function openings(
+  db: Queries,
+  workId: string,
+  assumed?: Takeover,
+  found?: readonly Opening[],
+) {
   const taken = takeoverOfWork(db, workId) ?? assumed;
   if (taken) return [{ ...taken, work_id: taken.issue }];
-  return db.all<{
-    work_id: string;
-    repo: string;
-    branch: string;
-    baseBranch: string;
-  }>(
-    sql`SELECT DISTINCT e.work_id,lower(json_extract(e.target_body,'$.repo')) AS repo,
-        json_extract(e.target_body,'$.headBranch') AS branch,
-        json_extract(e.target_body,'$.baseBranch') AS baseBranch FROM effect AS e
-      WHERE ${opensPull(workId)}`,
+  return (
+    found ??
+    itemFacts(db)?.openings.get(workId)?.ways ??
+    db.all<Opening>(
+      sql`SELECT DISTINCT ${openingFields} FROM effect AS e WHERE ${opensPull(db, workId)}`,
+    )
   );
 }
 
 function isHeld(db: Queries, workId: string, nowMs: number) {
   if (repoHoldLabels(db, pullRepositoryId(workId)) === null) return true;
-  const order = first<{ target: string }>(
-    db,
-    sql`SELECT target FROM work_order WHERE p='work' AND work_id=${workId}`,
-  );
+  const order = lacks(db, workId, "order")
+    ? undefined
+    : first<{ target: string }>(
+        db,
+        sql`SELECT target FROM work_order WHERE p='work' AND work_id=${workId}`,
+      );
   const target = order?.target ?? workId;
   return blockingControls(db, workId, target, nowMs).length > 0;
 }
@@ -181,6 +296,8 @@ function changedSince(
     ineligibleAtMs + SOURCE_INELIGIBLE_COOLDOWN_MS > nowMs
   )
     return true;
+  const rows = itemFacts(db)?.work.get(workId);
+  if (rows && !rows.effect && !rows.attempt) return false;
   return !!first(
     db,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND (consumed_ms>=${readAtMs}
@@ -200,8 +317,9 @@ function managedComparison(
   workId: string,
   { partition, item: target }: { partition: string; item: string },
   assumed?: Takeover,
+  found?: readonly Opening[],
 ) {
-  const [opening, ...others] = openings(db, workId, assumed);
+  const [opening, ...others] = openings(db, workId, assumed, found);
   const item = sourceItemOperations(db).sourceItem(partition, target);
   const { prNumber, headSha, baseSha } = item ?? {};
   if (!opening || others.length || !item || !prNumber || !headSha || !baseSha)
@@ -216,18 +334,79 @@ function managedComparison(
   };
 }
 
-/** Where the rounds of a pull request stand, or undefined when it is not one
- * that this Hub looks after. With `assumed`, as if it had been taken over. */
-export function roundState(
+function reviewPermissionFields(
+  read: Parameters<typeof reviewEvidenceAt>[0] | false | undefined,
+  readiness: Parameters<typeof reviewEvidenceAt>[0] | undefined,
+  nowMs: number,
+) {
+  let reviewExpiresAtMs: number | undefined;
+  for (const { expiresAtMs } of (read || undefined)?.reviewPermissionPoints ??
+    []) {
+    if (
+      expiresAtMs > nowMs &&
+      (reviewExpiresAtMs === undefined || expiresAtMs < reviewExpiresAtMs)
+    )
+      reviewExpiresAtMs = expiresAtMs;
+  }
+  return {
+    ...(reviewExpiresAtMs === undefined ? {} : { reviewExpiresAtMs }),
+    ...(readiness?.reviewPermissionSkipped
+      ? { reviewPermissionSkipped: true as const }
+      : {}),
+  };
+}
+
+function decideRound(
+  db: Queries,
+  ref: SourceItemRef,
+  facts: RoundFacts,
+  rounds: readonly EarlierRound[],
+  counted: readonly EarlierRound[],
+): RoundDecision {
+  const next = nextRound(facts);
+  if (next.kind !== "round") return next;
+  const { pull, readiness } = facts;
+  const refused = counted.some(
+    ({ comparisonRefused, round }) =>
+      comparisonRefused &&
+      round.headSha === pull.headSha &&
+      round.baseSha === pull.baseSha &&
+      (round.baseBranch === undefined || round.baseBranch === pull.baseBranch),
+  );
+  if (refused) return { kind: "wait", reason: "comparison-refused" };
+  if (refusedAtSource(db, ref, rounds, pull.headSha))
+    return { kind: "person", reason: "refused-at-source" };
+  const reviewer = configuredReviewer(readiness?.policy);
+  if (
+    next.round.task !== "conflict.resolve" &&
+    reviewer &&
+    reviewerHold(db, ref.partition, pull.baseBranch)?.key === reviewer.key
+  )
+    return { kind: "wait", reason: "reviewer-silent" };
+  return next;
+}
+
+/** Whether any of these has such a row, or undefined when that isn't known of
+ * each of them. */
+function knownOfAny(
+  db: Queries,
+  works: readonly string[],
+  row: "openAttempt" | "unsettled",
+): boolean | undefined {
+  const known = works.map((id) => itemFacts(db)?.work.get(id));
+  return known.every((rows) => rows !== undefined)
+    ? known.some((rows) => rows[row])
+    : undefined;
+}
+
+function roundFactsOf(
   db: Queries,
   workId: string,
+  ref: SourceItemRef,
+  managed: NonNullable<ReturnType<typeof managedComparison>>,
+  counted: readonly EarlierRound[],
   nowMs: number,
-  assumed?: Takeover,
 ) {
-  const ref = sourceItemOf(workId);
-  if (!ref || !workId.startsWith("pull:")) return undefined;
-  const managed = managedComparison(db, workId, ref, assumed);
-  if (!managed) return undefined;
   const { item, pull, origin } = managed;
   const { headSha } = pull;
   const works = [workId, origin];
@@ -243,13 +422,11 @@ export function roundState(
     !changedSince(db, workId, readAtMs, headSha, nowMs);
   const read = isWhole && readinessFacts(db, item, nowMs);
   const readiness = read ? reviewEvidenceAt(read, nowMs) : undefined;
-  const rounds = earlierRounds(db, workId);
-  const counted = rounds.filter(({ ineligible }) => !ineligible);
   const bound = counted.map(({ round, unrelatedChecks }) => ({
     ...round,
     ...(unrelatedChecks.length ? { unrelatedChecks } : {}),
   }));
-  const baseFailedChecks = failedCommitChecks(db, ref.partition, pull.baseSha);
+  let baseFailedChecks: ReturnType<typeof failedCommitChecks> | undefined;
   const facts: RoundFacts = {
     pull,
     isOpen: item.state === "open",
@@ -263,42 +440,127 @@ export function roundState(
       item.labels,
     ),
     elsewhere: heldElsewhere(db, workId, item, nowMs, false),
-    working: !!first(
-      db,
-      sql`SELECT 1 FROM attempt WHERE ${among} AND terminal IS NULL`,
-    ),
-    unsettled: !!first(
-      db,
-      sql`SELECT 1 FROM effect WHERE ${among} AND ${holdsWork}`,
-    ),
+    working:
+      knownOfAny(db, works, "openAttempt") ??
+      !!first(
+        db,
+        sql`SELECT 1 FROM attempt WHERE ${among} AND terminal IS NULL`,
+      ),
+    unsettled:
+      knownOfAny(db, works, "unsettled") ??
+      !!first(db, sql`SELECT 1 FROM effect WHERE ${among} AND ${holdsWork}`),
     ...(readiness ? { readiness } : {}),
-    baseFailedChecks,
+    get baseFailedChecks() {
+      baseFailedChecks ??= failedCommitChecks(db, ref.partition, pull.baseSha);
+      return baseFailedChecks;
+    },
     answered: answeredPoints(db, workId),
     rounds: bound,
   };
-  const decision = nextRound(facts);
-  const refused = counted.some(
-    ({ comparisonRefused, round }) =>
-      comparisonRefused &&
-      round.headSha === pull.headSha &&
-      round.baseSha === pull.baseSha &&
-      (round.baseBranch === undefined || round.baseBranch === pull.baseBranch),
+  return { facts, read, bound };
+}
+
+function placeOfRound(
+  db: Queries,
+  ref: SourceItemRef,
+  facts: RoundFacts,
+  { decision, since }: ReturnType<typeof roundWaitHandoff>,
+  lastReadMs: number,
+  nowMs: number,
+  served: RepairServing,
+) {
+  const active = repairPlace(facts, decision, 0, nowMs, false);
+  if (active) return active;
+  if (decision.kind !== "round" && decision.kind !== "wait") return undefined;
+  const stage =
+    decision.kind === "round" ? stageOfRound(decision.round.task) : undefined;
+  if (!served(db, facts.pull.repo, stage, nowMs)) return undefined;
+  if (decision.kind === "round") return "round";
+  if (lastReadMs <= nowMs - REPAIR_READ_BOUND_MS) return undefined;
+  const prior = since === undefined ? observedPlaceWait(db, ref) : undefined;
+  const waitSince =
+    prior?.body.reason === decision.reason ? prior.occurredAtMs : nowMs;
+  return repairPlace(facts, decision, since ?? waitSince, nowMs, true);
+}
+
+interface RoundStateOptions {
+  readonly assumed?: Takeover;
+  readonly openings?: readonly Opening[] | undefined;
+  readonly served?: RepairServing | undefined;
+}
+
+/** Where the rounds of a pull request stand, or undefined when it is not one
+ * that this Hub looks after. With `assumed`, as if it had been taken over. */
+export function roundState(
+  db: Queries,
+  workId: string,
+  nowMs: number,
+  { assumed, openings, served }: RoundStateOptions = {},
+) {
+  const ref = sourceItemOf(workId);
+  if (!ref || !workId.startsWith("pull:")) return undefined;
+  const managed = managedComparison(db, workId, ref, assumed, openings);
+  if (!managed) return undefined;
+  const rounds = earlierRounds(db, workId);
+  const counted = countedRounds(rounds);
+  const { facts, read, bound } = roundFactsOf(
+    db,
+    workId,
+    ref,
+    managed,
+    counted,
+    nowMs,
   );
+  const waiting = roundWaitHandoff(
+    db,
+    ref,
+    managed.pull.headSha,
+    decideRound(db, ref, facts, rounds, counted),
+    nowMs,
+  );
+  const { decision, since } = waiting;
   const task = counted.at(-1)?.round.task;
   const newest = task && { task, number: roundsLike(task, bound) };
+  const place =
+    served && takeoverOfWork(db, workId)
+      ? placeOfRound(
+          db,
+          ref,
+          facts,
+          waiting,
+          lastReadAtMs(db, managed.item),
+          nowMs,
+          served,
+        )
+      : undefined;
+  const waitToRecord: RoundWait | null =
+    since === undefined &&
+    decision.kind === "wait" &&
+    decision.reason !== "working"
+      ? decision.reason
+      : null;
   return {
     ref,
     rounds: rounds.length,
-    ...(readiness?.reviewPermissionSkipped
-      ? { reviewPermissionSkipped: true as const }
-      : {}),
-    decision:
-      refused && decision.kind === "round"
-        ? ({ kind: "wait", reason: "comparison-refused" } as const)
-        : decision,
-    inRepair: inRepair(facts, decision),
+    ...reviewPermissionFields(read, facts.readiness, nowMs),
+    decision,
+    waitToRecord,
+    ...(place ? { place } : {}),
     ...(newest ? { newest } : {}),
   };
+}
+
+/** Record the decision on a whole pull read, including a wait that ended
+ * between adoption looks. The repository transaction already owns this item. */
+export function observePlaceAfterRead(
+  db: Queries,
+  ref: SourceItemRef,
+  nowMs: number,
+): void {
+  const workId = workIdOf(ref);
+  if (!workId || !takeoverOf(db, ref)) return;
+  const state = roundState(db, workId, nowMs);
+  recordPlaceWait(db, ref, state?.waitToRecord ?? null, nowMs);
 }
 
 export interface RoundView {
@@ -306,11 +568,39 @@ export interface RoundView {
   readonly rounds: number;
   readonly decision: RoundDecision;
   readonly reviewPermissionSkipped?: true;
+  readonly reviewExpiresAtMs?: number;
+  /** Why a taken-over pull request holds one of the bounded repair places. */
+  readonly place?: RepairPlace;
   /** What the newest of them does, and its number among those of its kind. */
   readonly newest?: {
     readonly task: DriveRound["task"];
     readonly number: number;
   };
+}
+
+/** What Work says of the rounds of a pull request. The takeover still owns its
+ * open attempt when the comparison changes. */
+export function roundView(
+  db: Queries,
+  workId: string,
+  nowMs: number,
+  options: RoundStateOptions,
+  newest:
+    | { readonly attempt: { number: number; terminal: unknown } }
+    | undefined,
+): RoundView | undefined {
+  const state = roundState(db, workId, nowMs, options);
+  if (state) {
+    const { ref: _ref, waitToRecord: _waitToRecord, ...view } = state;
+    return view;
+  }
+  return newest?.attempt.terminal === null && takeoverOfWork(db, workId)
+    ? {
+        rounds: newest.attempt.number,
+        decision: { kind: "wait", reason: "working" },
+        place: "attempt",
+      }
+    : undefined;
 }
 
 /** Whether the earlier line keeps the Hub from a pull request that was taken
@@ -346,9 +636,11 @@ export function roundStands(
 /**
  * Whether a round that has started may go on. It needs no fresh read: the push
  * itself is refused when the branch moved. It ends once a read shows a head
- * that is neither the round's nor its own push, a closed pull request, that
- * the checks it repairs passed without it, or that the base moved on from the
- * one it merges. New threads wait for the next round. */
+ * that is neither the round's nor its own push, a closed pull request, or that
+ * the checks it repairs passed without it. A conflict round keeps its merge
+ * against the base commit it was offered for after the base advanced; the
+ * publisher rechecks that the base still contains that commit. New threads
+ * wait for the next round. */
 export function roundRuns(
   db: Queries,
   {
@@ -370,9 +662,7 @@ export function roundRuns(
     !matchesOpeningBase(db, ref, item.approval?.baseRef)
   )
     return false;
-  const hasMoved =
-    item.headSha !== round.headSha ||
-    (round.task === "conflict.resolve" && item.baseSha !== round.baseSha);
+  const hasMoved = item.headSha !== round.headSha;
   // A push that is on its way or arrived lets the round end its work.
   if (hasMoved)
     return !!first(

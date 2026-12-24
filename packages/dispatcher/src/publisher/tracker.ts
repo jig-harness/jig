@@ -11,6 +11,9 @@ const PARK_MS = 20_000;
 export interface ObservedWrite {
   readonly revision: number;
   readonly url?: string;
+  /** What a Linear follow-up issue says. A merge has one, so the issue found
+   * for a filing can hold other work than the filing asked for. */
+  readonly filed?: { readonly title: string; readonly body: string };
 }
 
 export type Written = ObservedWrite | { readonly refused: number };
@@ -43,15 +46,31 @@ export const labelsOf = ({ labels }: Json): string[] =>
       })
     : [];
 
+/** Whether a tracker showed an issue's description: text, or null when it is
+ * empty. An omitted field or a value of another shape was not shown. */
+export const descriptionShown = (value: unknown): boolean =>
+  value === null || typeof value === "string";
+
+/** Whether the issue's labels were not all readable: a label list that is
+ * missing or holds a label without a name is not an empty one. */
+const labelsIncomplete = ({ labels }: Json): boolean =>
+  !Array.isArray(labels) ||
+  labels.some(
+    (label) =>
+      typeof (typeof label === "string" ? label : object(label).name) !==
+      "string",
+  );
+
 /** The old state labels that still need to be removed. */
 export function remainingStateLabels(
   labels: readonly string[],
-  target: string,
+  target: string | null,
   replaces: readonly string[],
 ): string[] {
   return labels.filter(
     (label) =>
-      !isSame(label, target) && replaces.some((name) => isSame(name, label)),
+      (target === null || !isSame(label, target)) &&
+      replaces.some((name) => isSame(name, label)),
   );
 }
 
@@ -157,11 +176,10 @@ export function githubTracker(
       ...observed(shown),
       isClosed,
       labels,
+      ...(labelsIncomplete(shown) ? { labelsIncomplete: true } : {}),
       body: typeof shown.body === "string" ? shown.body : "",
       // GitHub shows an empty description as null.
-      ...(typeof shown.body === "string" || shown.body === null
-        ? {}
-        : { bodyIncomplete: true }),
+      ...(descriptionShown(shown.body) ? {} : { bodyIncomplete: true }),
       ...(targetState === undefined || targetState === CLOSED
         ? {}
         : {
@@ -169,6 +187,32 @@ export function githubTracker(
               !isClosed && labels.some((name) => isSame(name, targetState)),
           }),
     };
+  }
+
+  async function removeStateLabels(
+    number: string,
+    names: readonly string[],
+    stop: AbortSignal,
+    deadline: AbortSignal,
+    whyAborted: string,
+  ): Promise<void> {
+    for (const name of names) {
+      if (stop.aborted) throw new Unanswered(whyAborted);
+      const removed = await ask(
+        `/issues/${number}/labels/${encodeURIComponent(name)}`,
+        undefined,
+        "DELETE",
+        deadline,
+      );
+      if (
+        removed.status !== 200 &&
+        removed.status !== 204 &&
+        removed.status !== 404
+      )
+        throw new Unanswered(
+          `GitHub answered ${removed.status} to label removal`,
+        );
+    }
   }
 
   /** Leave an open issue in the state that the label `state` stands for, and
@@ -189,11 +233,8 @@ export function githubTracker(
 
     // Stop before each mutation. Once sent, wait for its answer within the
     // overall deadline, even when the lease ends.
-    const maySend = () => {
-      if (stop.aborted) throw new Unanswered("The parking move was stopped");
-    };
     if (!before.inTargetState) {
-      maySend();
+      if (stop.aborted) throw new Unanswered("The parking move was stopped");
       const added = await ask(
         `/issues/${number}/labels`,
         { labels: [state] },
@@ -206,29 +247,89 @@ export function githubTracker(
         throw new Unanswered(`GitHub answered ${added.status} to the label`);
     }
 
-    for (const name of remainingStateLabels(before.labels, state, replaces)) {
-      maySend();
-      const removed = await ask(
-        `/issues/${number}/labels/${encodeURIComponent(name)}`,
-        undefined,
-        "DELETE",
-        deadline,
-      );
-      if (
-        removed.status !== 200 &&
-        removed.status !== 204 &&
-        removed.status !== 404
-      )
-        throw new Unanswered(
-          `GitHub answered ${removed.status} to label removal`,
-        );
-    }
+    await removeStateLabels(
+      number,
+      remainingStateLabels(before.labels, state, replaces),
+      stop,
+      deadline,
+      "The parking move was stopped",
+    );
     const shown = await issue(number, state, stop);
     if (
       !shown.inTargetState ||
       remainingStateLabels(shown.labels, state, replaces).length
     )
       throw new Unanswered("GitHub has not confirmed the parking move");
+    return shown;
+  }
+
+  /** Close an issue found open, unless it was forge-closed before and has
+   * been reopened since. */
+  async function closeOpen(
+    number: string,
+    alreadyClosed: boolean,
+    stop: AbortSignal,
+    deadline: AbortSignal,
+  ): Promise<
+    | { readonly written: ObservedWrite; readonly labels: string[] }
+    | { readonly refused: number }
+  > {
+    if (alreadyClosed)
+      throw new StateStays(
+        "The issue was reopened meanwhile, so it stays open",
+      );
+    if (stop.aborted) throw new Unanswered("The closing move was stopped");
+    const patched = await ask(
+      `/issues/${number}`,
+      { state: "closed", state_reason: "completed" },
+      "PATCH",
+      deadline,
+    );
+    if (patched.status >= 400 && patched.status < 500 && patched.status !== 408)
+      return { refused: patched.status };
+    if (patched.status !== 200)
+      throw new Unanswered(`GitHub answered ${patched.status} to the issue`);
+    const body = object(patched.body);
+    return { written: observed(body), labels: labelsOf(body) };
+  }
+
+  /** Close an open issue (or keep a forge-closed one closed) and clear any
+   * leftover workflow state labels. */
+  async function close(
+    number: string,
+    _targetState?: string,
+    clearLabels: readonly string[] = [],
+    signal?: AbortSignal,
+    alreadyClosed = false,
+  ): Promise<Written> {
+    if (clearLabels.length === 0 && !alreadyClosed)
+      return write(
+        `/issues/${number}`,
+        { state: "closed", state_reason: "completed" },
+        "PATCH",
+      );
+    const deadline = AbortSignal.timeout(PARK_MS);
+    const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const before = await issue(number, undefined, stop);
+    const closed = before.isClosed
+      ? { written: before as ObservedWrite, labels: before.labels }
+      : await closeOpen(number, alreadyClosed, stop, deadline);
+    if ("refused" in closed) return closed;
+    const leftover = remainingStateLabels(closed.labels, null, clearLabels);
+    if (leftover.length === 0) return closed.written;
+    await removeStateLabels(
+      number,
+      leftover,
+      stop,
+      deadline,
+      "The closing move was stopped",
+    );
+    const shown = await issue(number, undefined, stop);
+    if (
+      !shown.isClosed ||
+      remainingStateLabels(shown.labels, null, clearLabels).length
+    )
+      throw new Unanswered("GitHub has not confirmed the closing move");
     return shown;
   }
 
@@ -281,12 +382,7 @@ export function githubTracker(
       write(`/issues/${number}/comments`, { body }, "POST"),
     file: (title: string, body: string) =>
       write("/issues", { title, body }, "POST"),
-    close: (number: string) =>
-      write(
-        `/issues/${number}`,
-        { state: "closed", state_reason: "completed" },
-        "PATCH",
-      ),
+    close,
   };
 }
 

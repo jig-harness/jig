@@ -1,6 +1,6 @@
 /**
  * The Linear adapter's facets. Linear keeps priority in its own priority
- * field, which the adapter reads and writes as it always has; type and size
+ * field, which the adapter translates to Jig's priority scale. Type and size
  * are labels, priority too where `issue_tracker.facets.priority` names the
  * label store, and size is kept in the issue's estimate where
  * `issue_tracker.facets.size` names the native store. Linear has no issue
@@ -16,7 +16,8 @@
  * estimates off, a scale with fewer points than the sizes, or a value that
  * is no point of the scale is refused at the first read or write that needs
  * the estimate, before anything is written. The scale is read once, with
- * the first such read.
+ * the first such read, and shared; the read is cancelled once every caller
+ * waiting for it has stopped, and the next caller reads it afresh.
  */
 
 import {
@@ -40,13 +41,14 @@ import {
 import { TrackerConfigError } from "../../../../../plugin/shared/tracker/config-error.ts";
 import {
   readSignal,
-  refuseStopped,
+  stoppedRead,
 } from "../../../../../plugin/shared/tracker/facets/bounds.ts";
 import {
   everyName,
   fold,
   PRIORITY_NAMES,
 } from "../../../../../plugin/shared/tracker/facets/values.ts";
+import { LINEAR_PRIORITIES } from "../../../../../plugin/shared/tracker/facets/linear-priorities.ts";
 import {
   type Facet,
   type Tracker,
@@ -54,6 +56,7 @@ import {
 } from "../../../../../plugin/shared/tracker/port.ts";
 import { ShapeError } from "./linear-shapes.ts";
 import type { LinearTransport } from "./linear.ts";
+import { sharedRead } from "./shared-read.ts";
 import { isRecord } from "../../../../../plugin/shared/guards.ts";
 
 export type { Facets } from "../../../../../plugin/shared/tracker/facets/config.ts";
@@ -125,12 +128,12 @@ const at = "issue_tracker.facets.size";
  * audit refuses what the adapter refuses without opening a tracker.
  */
 export function checkLinearFacets(facets: Facets): void {
-  // Linear's own priority numbers are written and read as they are, so a map
-  // onto other numbers could not be honoured in either direction.
+  // The adapter uses Linear's fixed scale for native writes and reads.
   if (facets.priority.store === "native")
-    for (const [i, name] of PRIORITY_NAMES.entries())
+    for (const name of PRIORITY_NAMES)
       if (
-        facets.priority.map?.toTracker(name) !== String(i + 1) ||
+        facets.priority.map?.toTracker(name) !==
+          String(LINEAR_PRIORITIES[name]) ||
         everyName(facets.priority.map).filter(([v]) => v === name).length !== 1
       )
         throw new TrackerConfigError(
@@ -161,7 +164,7 @@ export function checkLinearFacets(facets: Facets): void {
 async function readScale(
   transport: LinearTransport,
   team: string,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ): Promise<Scale> {
   const data = await transport(ESTIMATES_QUERY, { key: team }, signal);
   const teams = isRecord(data) && isRecord(data.teams) ? data.teams : null;
@@ -255,35 +258,12 @@ export function estimateStore(
     facets.size.store === "native"
       ? facets
       : null;
-  let points: Promise<ReadonlyArray<readonly [string, number]>> | undefined;
-  function map(signal?: AbortSignal) {
-    refuseStopped(signal);
-    // Called only where size is kept in the estimate.
-    const sized = kept as Facets;
-    // The shared read belongs to no caller; each caller's wait is its own.
-    points ??= (async () =>
-      sizePoints(sized, await readScale(transport, team), team))();
-    const shared = points;
-    shared.catch(() => {
-      if (points === shared) points = undefined;
-    });
-    if (signal === undefined) return shared;
-    return new Promise<ReadonlyArray<readonly [string, number]>>(
-      (resolve, reject) => {
-        const stop = () => {
-          try {
-            refuseStopped(signal);
-          } catch (err) {
-            reject(err);
-          }
-        };
-        signal.addEventListener("abort", stop, { once: true });
-        shared
-          .then(resolve, reject)
-          .finally(() => signal.removeEventListener("abort", stop));
-      },
-    );
-  }
+  // Asked only where size is kept in the estimate.
+  const map = sharedRead(
+    async (own) =>
+      sizePoints(kept as Facets, await readScale(transport, team, own), team),
+    stoppedRead,
+  );
 
   /** The size an estimate holds; an estimate no size has is unmapped. */
   async function sizeOf(
@@ -350,9 +330,9 @@ export function estimateStore(
                 ) => pool(await native.project(raw, options), options?.signal),
               },
             }),
-        async getIssue(key) {
-          const issue = await core.getIssue(key);
-          return issue === null ? null : issueOf(issue);
+        async getIssue(key, signal) {
+          const issue = await core.getIssue(key, signal);
+          return issue === null ? null : issueOf(issue, signal);
         },
         openIssues: async (query) => pools(await core.openIssues(query)),
         openChildren: async (key) => pools(await core.openChildren(key)),

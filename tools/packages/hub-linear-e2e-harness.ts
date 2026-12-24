@@ -9,6 +9,7 @@ import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
 import { readHostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
+import type { AttemptRunners } from "../../packages/dispatcher/src/host/runners.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
@@ -100,10 +101,40 @@ for await (const line of rl) {
   return wrapperPath;
 }
 
+/** Runner checks for a test that does not depend on a runner's account limits. */
+export function stubRunners(): AttemptRunners {
+  return {
+    isUsable: () => true,
+    toolRetryAt: () => undefined,
+    canLaunch: () => true,
+    accountWaiting: () => false,
+    spendCapped: () => undefined,
+    spendCapOn: () => undefined,
+    capacityUntil: () => undefined,
+    ready: async () => ({}),
+    start: () => true,
+    ended: () => undefined,
+    learn: () => undefined,
+    savedRefusal:
+      (runner: { readonly name: string }) =>
+      (said: {
+        readonly code: string;
+        readonly reason: string;
+        readonly retryAtMs?: number;
+      }) => ({
+        code: said.code,
+        reason: said.reason,
+        runner: runner.name,
+        ...(said.retryAtMs === undefined ? {} : { retryAtMs: said.retryAtMs }),
+      }),
+  };
+}
+
 /** A host that takes the offers of this world as in production. */
 export function openAttempts(
   world: Awaited<ReturnType<typeof openE2eWorld>>,
   harness: Parameters<typeof makeStubHarness>[3] = {},
+  runnerChecks: Partial<AttemptRunners> = {},
 ) {
   const capture = join(world.dir, "worker-capture.json");
   const raw = JSON.parse(readFileSync(world.hostConfigFile, "utf8"));
@@ -134,23 +165,17 @@ export function openAttempts(
     clock,
     log,
   };
-  const attempts = hostAttempts(
-    ports,
-    openSeats(
-      config,
-      () => true,
-      () => undefined,
-    ),
-    {
-      isUsable: () => true,
-      canLaunch: () => true,
-      ready: async () => ({}),
-      learn: () => undefined,
-    } as never,
-    shutdown.signal,
+  const seats = openSeats(
+    config,
+    () => true,
+    () => undefined,
   );
-  async function newestOffer() {
-    const feed = await hub.feed(null, shutdown.signal);
+  const runners = { ...stubRunners(), ...runnerChecks };
+  const attemptsFor = (signal: AbortSignal) =>
+    hostAttempts(ports, seats, runners, signal);
+  const attempts = attemptsFor(shutdown.signal);
+  async function newestOffer(signal = shutdown.signal) {
+    const feed = await hub.feed(null, signal);
     const offer = feed.events.findLast((e) => e.kind === "work.offered");
     if (offer?.kind !== "work.offered")
       throw new HubFixtureError("No work was offered");
@@ -187,16 +212,18 @@ export function openAttempts(
     /** The text of the issue that the agent was given. */
     issueText: () =>
       JSON.parse(readFileSync(capture, "utf8")).snapshot.tracker.body as string,
-    /** Take the newest offer. */
-    async start() {
-      const taken = await attempts.take(await newestOffer());
+    /** Take the newest offer. A new lifetime can reuse the fixture's journal. */
+    async start(signal = shutdown.signal) {
+      const current =
+        signal === shutdown.signal ? attempts : attemptsFor(signal);
+      const taken = await current.take(await newestOffer(signal));
       if (typeof taken === "string") throw new HubFixtureError(taken);
       if ("reason" in taken) throw new HubFixtureError(taken.reason);
       return taken;
     },
     /** Take the newest offer, and wait until its lease is given back. */
-    async takeNewest() {
-      await (await this.start()).ended;
+    async takeNewest(signal?: AbortSignal) {
+      await (await this.start(signal)).ended;
     },
   };
 }

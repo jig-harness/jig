@@ -6,7 +6,7 @@ import {
   isLeaseRenewRequest,
   isWorkClaimRequest,
   isWorkDeclineRequest,
-  type WorkOfferedEvent,
+  type WorkGrantedReply,
 } from "@jig/protocol/contract";
 import type { IdentityContext } from "../identity/context.ts";
 import { reply } from "../identity/joins.ts";
@@ -15,11 +15,23 @@ import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { Decision } from "../storage/connection.ts";
 import { WORK_LEASE_MS } from "../storage/lease.ts";
 
-export type OfferedTarget = WorkOfferedEvent["payload"]["target"];
+export type OfferedTarget = WorkGrantedReply["payload"]["target"];
 
 export interface LeaseHandlerOptions extends IdentityContext {
   /** What an offer asks for, as the host was told. The offer's writer keeps it. */
   readonly offeredTarget: (offerId: string) => OfferedTarget | undefined;
+}
+
+/** The feed negotiates the pickup label. Every host can read the claim reply. */
+function grantTarget(target: OfferedTarget): OfferedTarget {
+  if (!("targetKind" in target) || target.targetKind !== "followup")
+    return target;
+  const {
+    clearStateLabels: _cleanup,
+    pickupLabel: _label,
+    ...compatible
+  } = target;
+  return compatible;
 }
 
 type Refused = Extract<Decision, { ok: false }>;
@@ -31,15 +43,18 @@ const REFUSED: Partial<Record<Refused["code"], RefusalCode>> = {
   "exclusive-target-conflict": "exclusivity-held",
   "grant-stale": "grant-stale",
   "grant-unavailable": "grant-stale",
+  "incarnation-fenced": "incarnation-fenced",
   "key-reused": "key-reused",
   "lease-expired": "lease-expired",
+  "lease-lost": "lease-expired",
   "not-found": "not-found",
   "outside-scope": "outside-scope",
+  "owner-ineligible": "owner-ineligible",
   "stale-evidence": "stale-revision",
   "work-unavailable": "offer-expired",
 };
 
-function granted<Result extends Decision>(
+export function granted<Result extends Decision>(
   result: Result,
 ): Extract<Result, { ok: true }> {
   if (result.ok) return result as Extract<Result, { ok: true }>;
@@ -53,6 +68,37 @@ function granted<Result extends Decision>(
     : new RequestRefusal("recovery-paused", 2_000);
 }
 
+/** The current enrollment of a caller whose host signature was verified. */
+export function callingEnrollment(
+  hub: IdentityContext["hub"],
+  { principal }: HubRequest,
+) {
+  if (principal.kind !== "host") throw new RequestRefusal("unauthorized");
+  const { credentialId, incarnation, authorityGeneration } = principal;
+  const found = hub.findCredential(credentialId);
+  if (!found?.live) throw new RequestRefusal("credential-revoked");
+  return { enrollment: found.enrollment, incarnation, authorityGeneration };
+}
+
+/** The caller as the Hub knows it: its host, incarnation and enabled grant. */
+export function callingHost(
+  { hub, now }: Pick<IdentityContext, "hub" | "now">,
+  request: HubRequest,
+) {
+  const { enrollment, incarnation, authorityGeneration } = callingEnrollment(
+    hub,
+    request,
+  );
+  const { hostId, grantRevision } = enrollment;
+  return {
+    hostId,
+    boot: incarnation,
+    grantRevision,
+    authorityGeneration,
+    nowMs: now(),
+  };
+}
+
 export function leaseHandlers(
   context: LeaseHandlerOptions,
 ): Record<
@@ -61,27 +107,12 @@ export function leaseHandlers(
 > {
   const { hub, instance, now } = context;
 
-  function callingHost({ principal }: HubRequest) {
-    if (principal.kind !== "host") throw new RequestRefusal("unauthorized");
-    const { credentialId, incarnation, authorityGeneration } = principal;
-    const found = hub.findCredential(credentialId);
-    if (!found?.live) throw new RequestRefusal("credential-revoked");
-    const { hostId, grantRevision } = found.enrollment;
-    return {
-      hostId,
-      boot: incarnation,
-      grantRevision,
-      authorityGeneration,
-      nowMs: now(),
-    };
-  }
-
   return {
     async "work.decline"(request) {
       const { message } = request;
       if (!isWorkDeclineRequest(message))
         throw new RequestRefusal("invalid-request");
-      const host = callingHost(request);
+      const host = callingHost(context, request);
       const { value: recordedAtMs } = granted(
         await hub.declineOffer({ ...host, ...message.payload, id: message.id }),
       );
@@ -95,11 +126,8 @@ export function leaseHandlers(
       const { message } = request;
       if (!isWorkClaimRequest(message))
         throw new RequestRefusal("invalid-request");
-      const { ownerLeaseId, ownerGeneration, ...claim } = message.payload;
-      // Owner duties are claimed under an owner lease, which no host holds yet.
-      if (ownerLeaseId !== undefined || ownerGeneration !== undefined)
-        throw new RequestRefusal("outside-scope");
-      const host = callingHost(request);
+      const { payload: claim } = message;
+      const host = callingHost(context, request);
       // Asked first, so that a claim nobody could answer grants nothing.
       const target = context.offeredTarget(claim.offerId);
       if (!target) throw new RequestRefusal("offer-expired");
@@ -133,7 +161,7 @@ export function leaseHandlers(
         evidenceRevision: value.evidenceRevision,
         evaluationGeneration: value.evaluationGeneration,
         grantRevision: claim.grantRevision,
-        target,
+        target: grantTarget(target),
         serverTimeMs: now(),
         ...(changed ? {} : { replayed: true }),
       });
@@ -146,17 +174,16 @@ export function leaseHandlers(
       const { leases, ownerLeases = [] } = message.payload;
       const asked = leases.length + ownerLeases.length;
       if (asked < 1 || asked > 200) throw new RequestRefusal("invalid-request");
-      const host = callingHost(request);
+      const host = callingHost(context, request);
       const { value } = granted(await hub.renewLeases({ ...host, leases }));
+      const owned =
+        ownerLeases.length > 0
+          ? granted(await hub.renewOwnerLeases({ ...host, ownerLeases })).value
+          : undefined;
       return reply(context, message, "lease.renewed", {
         serverTimeMs: now(),
         results: value,
-        ...(ownerLeases.length > 0 && {
-          ownerResults: ownerLeases.map(({ ownerLeaseId }) => ({
-            ownerLeaseId,
-            status: "lease-lost",
-          })),
-        }),
+        ...(owned ? { ownerResults: owned } : {}),
       });
     },
 
@@ -165,7 +192,7 @@ export function leaseHandlers(
       if (!isLeaseReleaseRequest(message))
         throw new RequestRefusal("invalid-request");
       const { payload } = message;
-      const host = callingHost(request);
+      const host = callingHost(context, request);
       if (!("leaseId" in payload)) throw new RequestRefusal("not-found");
       const { value } = granted(
         await hub.releaseLease({ ...host, ...payload, id: message.id }),

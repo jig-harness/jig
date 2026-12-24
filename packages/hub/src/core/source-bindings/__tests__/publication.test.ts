@@ -17,6 +17,7 @@ import {
   refused,
   START_MS,
   seededStore,
+  seededTrackerStore,
   service,
   TRACKER,
 } from "./fixtures.ts";
@@ -210,14 +211,22 @@ describe("a fresh clone or a reverted policy cannot publish to a managed reposit
 describe("a verified never-enrolled source permits standalone work without hub configuration", () => {
   test("verified absence allows unmanaged publication with no enrollment and no policy", async () => {
     const bindings = service(await seededStore());
+    expect(await bindings.checkPublication(publication())).toMatchObject({
+      allowed: true,
+      mode: "unmanaged",
+      bindings: [{ mode: "unmanaged", proof: "verified-absence" }],
+    });
+    const trackerStore = await seededTrackerStore();
     expect(
-      await bindings.checkPublication(publication({}, { trackers: [TRACKER] })),
+      await service(trackerStore).checkPublication(
+        publication({}, { trackers: [TRACKER] }),
+      ),
     ).toMatchObject({
       allowed: true,
       mode: "unmanaged",
       bindings: [
         { mode: "unmanaged", proof: "verified-absence" },
-        { mode: "unmanaged", proof: "verified-absence" },
+        { mode: "unmanaged", proof: "explicit-record" },
       ],
     });
   });
@@ -365,7 +374,7 @@ describe("the real source branch is verified across repositories", () => {
   });
 
   test("a managed tracker namespace refuses local unmanaged publication through one of its items", async () => {
-    const store = await seededStore();
+    const store = await seededTrackerStore();
     await service(store).activate(TRACKER, {
       instanceId: "hub-a",
       unresolvedSends: 0,

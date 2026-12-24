@@ -6,6 +6,13 @@ import { providerRouting } from "./provider-routing.ts";
 
 export const hostPart1 = {
   ...providerRouting,
+  testPostgresMajors: Type.Array(
+    Type.Ref("common.schema.json#/$defs/postgresMajor"),
+    {
+      maxItems: 90,
+      uniqueItems: true,
+    },
+  ),
   workOfferTarget: OneOf([
     Type.Object(
       {
@@ -18,6 +25,9 @@ export const hostPart1 = {
           }),
         ),
         baseSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
+        testPostgres: Type.Optional(
+          Type.Ref("common.schema.json#/$defs/testPostgres"),
+        ),
         // Offers recorded by earlier Hubs have only the commit.
         baseBranch: Type.Optional(
           Type.Ref("common.schema.json#/$defs/branchName"),
@@ -58,11 +68,13 @@ export const hostPart1 = {
           minItems: 1,
           maxItems: 16,
         }),
-        // Opening tracker work ID for issues tracked outside the forge (e.g.
-        // Linear), and always for a pull request that was taken over. One
-        // without an issue names its own number there.
+        // The originating item for an outside tracker or a taken-over pull.
         issueWorkId: Type.Optional(
           Type.Ref("common.schema.json#/$defs/subjectId"),
+        ),
+        clearStateLabels: Type.Optional(Type.Literal(true)),
+        pickupLabel: Type.Optional(
+          Type.String({ minLength: 1, maxLength: 64 }),
         ),
         takenOver: Type.Optional(Type.Literal(true)),
       },
@@ -729,6 +741,7 @@ export const hostPart1 = {
           publicationEvents: Type.Optional(Type.Literal(true)),
           // The host takes work on pull requests that Jig did not open.
           takenOverPulls: Type.Optional(Type.Literal(true)),
+          followupPickupLabel: Type.Optional(Type.Literal(true)),
           questions: Type.Optional(Type.Literal(true)),
           ackedStreamSeq: Type.Optional(
             Type.Ref("common.schema.json#/$defs/nonNegSeq"),
@@ -909,8 +922,29 @@ export const hostPart1 = {
           accountWalls: Type.Optional(
             Type.Array(Type.Ref("#/$defs/accountWallSample"), { maxItems: 32 }),
           ),
+          runnerToolHolds: Type.Optional(
+            Type.Array(
+              Type.Object(
+                {
+                  scope: Type.Enum(["selected", "installation"], {
+                    type: "string",
+                  }),
+                  name: Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }),
+                  retryAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
+                },
+                { additionalProperties: false },
+              ),
+              { maxItems: 32 },
+            ),
+          ),
           runnerProviderRoutes: Type.Optional(
             Type.Ref("#/$defs/runnerProviderRoutes"),
+          ),
+          testPostgresMajors: Type.Optional(
+            Type.Ref("#/$defs/testPostgresMajors"),
+          ),
+          runnerSettingsRevision: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/posSeq"),
           ),
           accountBudgets: Type.Optional(
             Type.Array(Type.Ref("common.schema.json#/$defs/accountBudget"), {
@@ -953,41 +987,6 @@ export const hostPart1 = {
               pattern: "^[a-z][a-z0-9-]{1,63}$",
             }),
           ),
-        },
-        { additionalProperties: false },
-      ),
-    },
-    { additionalProperties: false },
-  ),
-  hostStatusReply: Type.Object(
-    {
-      kind: Type.Literal("host.status.recorded"),
-      v: Type.Literal(1),
-      id: Type.Ref("common.schema.json#/$defs/idToken"),
-      replyTo: Type.Ref("common.schema.json#/$defs/idToken"),
-      meta: Type.Optional(Type.Ref("common.schema.json#/$defs/replyMeta")),
-      payload: Type.Object(
-        {
-          acceptedSampleSeq: Type.Ref("common.schema.json#/$defs/posSeq"),
-          serverTimeMs: Type.Ref("common.schema.json#/$defs/epochMs"),
-        },
-        { additionalProperties: false },
-      ),
-    },
-    { additionalProperties: false },
-  ),
-  hostHeldStateRequest: Type.Object(
-    {
-      kind: Type.Literal("host.held-state"),
-      v: Type.Literal(1),
-      id: Type.Ref("common.schema.json#/$defs/idToken"),
-      payload: Type.Object(
-        {
-          includePriorIncarnations: Type.Optional(Type.Boolean()),
-          pageCursor: Type.Optional(
-            Type.Ref("common.schema.json#/$defs/cursorToken"),
-          ),
-          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
         },
         { additionalProperties: false },
       ),

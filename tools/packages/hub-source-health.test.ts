@@ -3,8 +3,14 @@
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { configuredSource } from "../../packages/hub/src/intake/index.ts";
+import { initialRecord } from "../../packages/hub/src/core/breaker.ts";
+import type { ViewerHealthSummary } from "../../packages/protocol/src/contract/entry.ts";
 import { createRegistry } from "../../packages/hub/src/core/breaker-registry.ts";
 import { sourceHealth } from "../../packages/hub/src/program/source-health.ts";
+import {
+  createWebhookLedger,
+  withWebhookRefusals,
+} from "../../packages/hub/src/program/webhook-ledger.ts";
 import {
   type RecoveredHubStorage,
   repoPartition,
@@ -151,7 +157,18 @@ async function openHealth(scratch: ReturnType<typeof enrollmentScratch>) {
         }),
       ),
     ).toMatchObject({ ok: true });
-  return { hub, allow, health, missing, hold };
+  const end = async ({ key, destination }: typeof WIDGET_READS) =>
+    expect(
+      await hub.hub.decideBreaker(
+        { key, destination },
+        scratch.clock.now,
+        () => ({
+          next: { ...initialRecord(key, 0), revision: 2 },
+          answer: true,
+        }),
+      ),
+    ).toMatchObject({ ok: true });
+  return { hub, allow, health, missing, hold, end };
 }
 
 test("Health says that nothing is held and no source is short, once somebody looked", async () => {
@@ -217,4 +234,134 @@ test("Health names the held calls and the sources short of facts, and none of a 
     complete: false,
     holds: [],
   });
+});
+
+test("a hold that opens and ends reaches the feed of its own viewers and of nobody else", async () => {
+  using scratch = enrollmentScratch();
+  const { hub, hold, end } = await openHealth(scratch);
+  await using _hub = hub;
+  const viewers = [
+    [asAlice, WIDGETS.repoId],
+    [{ ...asAlice, "x-jig-viewer": "bob@example.com" }, SECRETS.repoId],
+  ] as const;
+  for (const [headers, repository] of viewers)
+    await hub.admin.allowViewer({
+      ...terms,
+      viewer: `front:${headers["x-jig-viewer"].toLowerCase()}`,
+      capabilities: ["work.read", "health.read"],
+      repositories: [repository],
+    });
+  const cursors = new Map<object, string>();
+  /** The holds each viewer's next poll tells, or "silent" when it tells nothing
+   * at all. No poll here may reset the feed or name a row. */
+  async function told(path: "snapshot" | "changes") {
+    const answers: unknown[] = [];
+    for (const [headers] of viewers) {
+      const reply = await ask(
+        hub,
+        "feed",
+        `/feed/${path}`,
+        headers,
+        path === "snapshot"
+          ? frame("viewer.snapshot", { views: ["health"] })
+          : frame("viewer.changes", { cursor: cursors.get(headers) }),
+      );
+      expect(reply.status).toBe(200);
+      if (path === "changes") {
+        expect(reply.payload).toMatchObject({
+          cursor: expect.any(String),
+          updates: [],
+          removals: [],
+        });
+        expect(reply.payload).not.toHaveProperty("reset");
+      }
+      const { cursor, health, healthDelta } = reply.payload as unknown as {
+        cursor: string;
+        health?: ViewerHealthSummary;
+        healthDelta?: ViewerHealthSummary;
+      };
+      cursors.set(headers, cursor);
+      const told = health ?? healthDelta;
+      answers.push(
+        told
+          ? told.hubCircuitBreakers?.holds.map(({ scopeId }) => scopeId)
+          : "silent",
+      );
+    }
+    return answers;
+  }
+
+  expect(await told("snapshot")).toEqual([[], []]);
+  await hold(WIDGET_READS);
+  expect(await told("changes")).toEqual([[WIDGET_READS.scopeId], "silent"]);
+  await hold(SECRET_READS);
+  expect(await told("changes")).toEqual(["silent", [SECRET_READS.scopeId]]);
+  // A viewer who connects during the holds reads the same.
+  expect(await told("snapshot")).toEqual([
+    [WIDGET_READS.scopeId],
+    [SECRET_READS.scopeId],
+  ]);
+  await end(WIDGET_READS);
+  expect(await told("changes")).toEqual([[], "silent"]);
+});
+
+test("Health shows webhook refusals when the Hub reads no sources", async () => {
+  using scratch = enrollmentScratch();
+  const atMs = scratch.clock.now();
+  const ledger = createWebhookLedger({
+    nowMs: scratch.clock.now,
+    log: () => undefined,
+  });
+  const refusal = {
+    code: "unauthorized",
+    status: 401,
+    source: "github",
+    event: "pull_request",
+    check: "signature",
+  } as const;
+  ledger.refused(refusal);
+  await using hub = await openWork(scratch, {
+    sourceHealth: () =>
+      withWebhookRefusals(undefined, [WIDGETS, SECRETS], ledger),
+  });
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+    repositories: ["sample/widgets", "sample/secrets"],
+  });
+  await hub.admin.allowViewer({
+    ...terms,
+    viewer: "front:bob@example.com",
+    capabilities: ["work.read", "health.read"],
+    repositories: ["sample/widgets"],
+  });
+  const displayed = async (headers: Record<string, string>, optIn = true) => {
+    const reply = await ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      {
+        ...headers,
+        ...(optIn ? { "X-Jig-Webhook-Refusals": "1" } : {}),
+      },
+      frame("viewer.snapshot", { views: ["health"] }),
+    );
+    expect(reply.status).toBe(200);
+    return (reply.payload as unknown as { health: Record<string, unknown> })
+      .health;
+  };
+  const health = await displayed(asAlice);
+  expect(health.webhookRefusals).toEqual({
+    total: 1,
+    groups: [{ ...refusal, count: 1, lastAtMs: atMs }],
+  });
+  expect(health.hubCircuitBreakers).toBeUndefined();
+  // An older dashboard asks for none of the field and still accepts the reply.
+  expect(await displayed(asAlice, false)).not.toHaveProperty("webhookRefusals");
+  // A viewer who does not see every repository is told of no refusal.
+  const narrower = await displayed({
+    ...asAlice,
+    "x-jig-viewer": "bob@example.com",
+  });
+  expect(narrower).not.toHaveProperty("webhookRefusals");
 });

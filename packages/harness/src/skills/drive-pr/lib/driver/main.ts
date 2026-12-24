@@ -97,7 +97,13 @@ import {
 import { pickUpDrive } from "./takeover-complete.ts";
 import { stopPickup } from "./stop-pickup.ts";
 
-import { armCommand, quotaRefusal, readDriveState } from "./rearm.ts";
+import {
+  armCommand,
+  quotaRefusal,
+  readDriveState,
+  type RearmPass,
+  type RearmRouting,
+} from "./rearm.ts";
 import { announcePolicyBase } from "./policy-base.ts";
 
 import { armLedger, ledgerIdentity, publishStartup } from "./ledger.ts";
@@ -177,6 +183,7 @@ async function stateUnderLocks(
   pr: string,
   agent: string[],
   windowReopened: boolean,
+  routing?: RearmRouting,
 ): Promise<DriveState | number> {
   const state = await readDriveState(pr);
   if (state === null)
@@ -184,7 +191,7 @@ async function stateUnderLocks(
       1,
       `drive.ts: cannot read PR #${pr}'s drive state now that its locks are held; refusing to pick the drive up without it`,
     );
-  return quotaRefusal(state, agent, windowReopened) ?? state;
+  return quotaRefusal(state, agent, windowReopened, routing) ?? state;
 }
 
 /** What `main` learns of the drive as it starts, for what follows its end. */
@@ -241,10 +248,23 @@ async function drive(ctx: DriveContext): Promise<number> {
   const { maxRounds, dryRun, botsOnly, passTimeout, forward } = options;
   const { takeOver, windowReopened } = options;
   // The pass command as it runs, its model and extra arguments decided
-  // (`pass-model.ts`, `pass-args.ts`): every later use of it — the rounds, a
-  // re-arm or takeover command printed for a person — carries both.
-  const pass = decidePass(options.agent, options.passModel, options.passArgs);
+  // (`pass-model.ts`, `pass-args.ts`). Printed re-arm and takeover commands
+  // carry `rearm`: the decided pass arguments without a synthesized default
+  // model, `--pass-model` when set, and the routing stage, so re-arming
+  // preserves whether the original pass command pinned a model and resolves
+  // an unpinned one through the same row.
+  const pass = decidePass(
+    options.agent,
+    options.passModel,
+    options.passArgs,
+    options.routingStage,
+  );
   const agent = pass.argv;
+  const rearm: RearmPass = {
+    agent: pass.args.argv,
+    passModel: options.passModel,
+    stage: pass.stage,
+  };
   // Whether the command as given named a model (the dispatcher's provider
   // pin). The decided command always carries one — `effectivePassAt` adds the
   // configured default to a command that named none — so a CI-repair pass
@@ -326,7 +346,7 @@ async function drive(ctx: DriveContext): Promise<number> {
   const state = await readDriveState(pr);
   const refusal =
     validatePassCommand(explicitPr, withoutModel(options.agent), botsOnly) ??
-    quotaRefusal(state, agent, windowReopened);
+    quotaRefusal(state, rearm.agent, windowReopened, rearm);
   if (refusal !== undefined) return refusal;
 
   // What this driver publishes about itself into its lock claims — the answer
@@ -410,7 +430,7 @@ async function drive(ctx: DriveContext): Promise<number> {
   const hold = async (lock: DriveLock): Promise<void> => {
     // A refusal names the holder's doctor verdict, and the takeover command
     // when a takeover would be admitted.
-    await explainingRefusal(lock, driveTs, botsOnly, { pr, agent }, () =>
+    await explainingRefusal(lock, driveTs, botsOnly, { pr, ...rearm }, () =>
       acquireAfterPendingPass(lock, pr),
     );
     held.push(lock);
@@ -427,7 +447,7 @@ async function drive(ctx: DriveContext): Promise<number> {
     pr,
     { tree: treeLock, pr: prLock },
     () => hold(treeLock),
-    armCommand(driveTs, pr, botsOnly, "", agent),
+    armCommand(driveTs, pr, botsOnly, "", rearm.agent, rearm),
   );
   // Renewal starts the moment the first lock is held, and runs on its own
   // timer for the rest of the drive — a claim must stay fresh DURING the
@@ -577,7 +597,7 @@ async function drive(ctx: DriveContext): Promise<number> {
 
   // Picking the drive up from its durable state: a quota wall another
   // account may pass, a takeover, parked items a person has answered.
-  const current = await stateUnderLocks(pr, agent, windowReopened);
+  const current = await stateUnderLocks(pr, rearm.agent, windowReopened, rearm);
   if (typeof current === "number") return current;
   // The pull request's drive ledger next: seed this clone's state from it,
   // refuse to drive beside another clone's driver, claim the drive where
@@ -587,7 +607,7 @@ async function drive(ctx: DriveContext): Promise<number> {
     ledger,
     plan,
     current,
-    armCommand(driveTs, pr, botsOnly, " --take-over", agent),
+    armCommand(driveTs, pr, botsOnly, " --take-over", rearm.agent, rearm),
   );
   // Ownership and the seeded state are durable before this driver publishes;
   // every later exit attempts its stopped ledger under the same ownership.
@@ -663,6 +683,8 @@ async function drive(ctx: DriveContext): Promise<number> {
           keepDraft,
           dryRun,
           agent,
+          rearmAgent: rearm.agent,
+          passModel: options.passModel,
           routingStage: pass.stage,
           passModelOverride: options.passModel !== undefined,
           passCommandNamesModel: commandNamesModel,
@@ -693,17 +715,26 @@ function decidePass(
   agent: string[],
   model: string | undefined,
   args: string | undefined,
+  stageFlag: string | undefined,
 ): EffectivePass & {
   args: EffectivePassArgs;
   stage: ReturnType<typeof passStage>;
 } {
   try {
     // Keep the stage in the driver: its child passes do not inherit the variable.
-    const stage = passStage(process.env);
+    const stage =
+      stageFlag === undefined
+        ? passStage()
+        : passStage({ [ROUTING_STAGE_ENV]: stageFlag });
+    if (stageFlag !== undefined && stageFlag !== "all" && stage === undefined)
+      return fail(
+        UNSUPPORTED_CLI_EXIT,
+        "--routing-stage needs a named stage or all",
+      );
     delete process.env[ROUTING_STAGE_ENV];
-    const pass = effectivePassAt(agent, model, stage);
-    const extra = effectivePassArgs(pass.argv, args);
-    return { ...pass, argv: extra.argv, args: extra, stage };
+    const extra = effectivePassArgs(agent, args);
+    const pass = effectivePassAt(extra.argv, model, stage);
+    return { ...pass, args: extra, stage };
   } catch (e) {
     return fail(
       e instanceof PassModelUsageError || e instanceof PassArgsUsageError

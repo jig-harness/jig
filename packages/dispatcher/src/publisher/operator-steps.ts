@@ -1,6 +1,7 @@
 // Scope: whether the issue of a merge closes, or stays open because a step
 // outside the code is still owed: where the repository's configuration says it
 // waits, who is asked, and what the issue is told.
+import { parseHoldLabels } from "@jig/protocol/hold-labels";
 import { isRecord } from "../../../../plugin/shared/guards.ts";
 import {
   type ClosingAnswer,
@@ -13,7 +14,10 @@ import {
 } from "../../../../plugin/shared/ops-check.ts";
 import { parseTrackerConfig } from "../../../../plugin/shared/tracker/config.ts";
 import { gitHubModel } from "../../../../plugin/shared/tracker/github/model.ts";
-import { githubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
+import {
+  githubCloseLabels,
+  githubParking,
+} from "../../../../plugin/shared/tracker/github/parking.ts";
 import type { FollowupTracker } from "./linear-tracker.ts";
 import { PublicationProblem } from "./problem.ts";
 import type { TrackerWrite } from "./publications.ts";
@@ -29,12 +33,33 @@ export interface ClosingRules {
   readonly waitsIn: readonly string[];
   /** The labels of the other open states. */
   readonly replaces: readonly string[];
+  /** All open workflow state labels to clear when closing a GitHub issue. */
+  readonly stateLabels: readonly string[];
   /** Runs the repository's ops check for an issue, where it has one. */
   readonly ask?: (key: string) => Promise<OpsCheck>;
 }
 
+/** Where a GitHub issue waits, the labels parking replaces, and the workflow
+ * state labels a close may clear: never a protected label. */
+function gitHubClosing(
+  isGitHub: boolean,
+  states: ReturnType<typeof parseTrackerConfig>["states"],
+  github: ReturnType<typeof parseTrackerConfig>["github"],
+  protectedLabels: readonly string[],
+) {
+  const model = isGitHub ? gitHubModel(states, github) : undefined;
+  const parking = model ? githubParking(model) : undefined;
+  return {
+    waitsIn: parking ? [parking.targetState] : [],
+    replaces: parking?.removeLabels ?? [],
+    stateLabels:
+      (model ? githubCloseLabels(model, protectedLabels) : undefined) ?? [],
+  };
+}
+
 /** The rules, or why the configuration gives none. `text` is null for a
- * configuration that is no regular file. */
+ * configuration that is no regular file. A close keeps the hold labels and the
+ * Hub's `pickupLabel`, the same set as the Hub's own policy. */
 export function closingRules(
   text: string | null | undefined,
   isLinear: boolean,
@@ -45,6 +70,7 @@ export function closingRules(
     status: "unchecked",
     reason: "this host cannot run it",
   }),
+  pickupLabel?: string,
 ): ClosingRules | { readonly unreadable: string } {
   if (text === null) return { unreadable: "it is not a regular file" };
   try {
@@ -53,19 +79,21 @@ export function closingRules(
     const words = opsCheckFrom(values.plan_epic);
     if (!words.ok) return { unreadable: words.failure.reason };
     const command = words.value;
+    const holdLabels = parseHoldLabels(text);
+    if (!holdLabels) return { unreadable: "its hold labels are invalid" };
     const { adapter, states, labels, github } = parseTrackerConfig(values);
-    const parking =
-      adapter === "github"
-        ? githubParking(gitHubModel(states, github))
-        : undefined;
     return {
       manualOpsLabel: labels.manualOps,
-      waitsIn: isLinear
-        ? [states.ops_pending, states.in_review]
-        : parking
-          ? [parking.targetState]
-          : [],
-      replaces: isLinear ? [] : (parking?.removeLabels ?? []),
+      ...(isLinear
+        ? {
+            waitsIn: [states.ops_pending, states.in_review],
+            replaces: [],
+            stateLabels: [],
+          }
+        : gitHubClosing(adapter === "github", states, github, [
+            ...holdLabels,
+            ...(pickupLabel ? [pickupLabel] : []),
+          ])),
       ...(command ? { ask: (key: string) => ask(command, key) } : {}),
     };
   } catch (error) {
@@ -155,7 +183,14 @@ export async function settleIssue(
       );
   if (answer.closes)
     return {
-      writes: [close],
+      writes: [
+        {
+          ...close,
+          ...(rules.stateLabels.length
+            ? { clearLabels: rules.stateLabels }
+            : {}),
+        },
+      ],
       leftOut: [],
       ...(answer.checked
         ? {

@@ -13,6 +13,7 @@ import {
   writeRequest,
 } from "@jig/protocol/bindings/cli";
 import {
+  ACTIVE_WORK_HEADER,
   type ErrorEnvelope,
   type ViewerHelloReply,
   WORK_TIMING_ACCEPT,
@@ -26,8 +27,14 @@ export type HubCall<R extends Route> =
   | { ok: true; reply: Reply<R>; expiresAt: number }
   | { ok: false; error: ErrorEnvelope };
 
+/** What a greeting asks the Hub to include besides the greeting itself. */
+export interface HelloOptions {
+  /** The repositories this token may see, as the Hub names them. */
+  readonly repositories?: boolean;
+}
+
 export interface HubClient {
-  hello: () => Promise<HubCall<"viewer.hello">>;
+  hello: (options?: HelloOptions) => Promise<HubCall<"viewer.hello">>;
   call: <R extends Route>(route: R, request: unknown) => Promise<HubCall<R>>;
 }
 
@@ -203,6 +210,7 @@ export function connectHub(
   async function call<R extends Route>(
     route: R,
     request: unknown,
+    extraHeaders: Readonly<Record<string, string>> = {},
   ): Promise<HubCall<R>> {
     const invalid = requestProblem(route, request);
     if (invalid) return { ok: false, error: invalid };
@@ -230,6 +238,7 @@ export function connectHub(
           "x-jig-shown-occurrence": "1",
           "x-jig-work-run-facts": "1",
           authorization: `Bearer ${token}`,
+          ...extraHeaders,
           ...(body ? { "content-type": "application/json" } : {}),
           ...(instance === undefined ? {} : { "x-jig-instance-id": instance }),
         },
@@ -261,13 +270,16 @@ export function connectHub(
     }
   }
 
-  async function hello(): Promise<HubCall<"viewer.hello">> {
+  async function hello(
+    options: HelloOptions = {},
+  ): Promise<HubCall<"viewer.hello">> {
     const result = await call(
       "viewer.hello",
       cliRequest("viewer.hello", {
         clientKind: "cli",
         protocolVersions: [1],
       }),
+      options.repositories ? { [ACTIVE_WORK_HEADER]: "1" } : {},
     );
     if (!result.ok) return result;
     const { instanceId, capabilities }: ViewerHelloReply["payload"] =

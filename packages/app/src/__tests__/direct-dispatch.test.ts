@@ -4,7 +4,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { Window } from "happy-dom";
-import { PersonalWrites } from "../personal-write.ts";
+import { issuePlace } from "../direct-dispatch.ts";
+import { hubDispatchIssue, PersonalWrites } from "../personal-write.ts";
 import { ViewerRefusal } from "../protocol.ts";
 import { WorkActions } from "../work-actions.ts";
 import { hello, NOW } from "./fixtures.ts";
@@ -263,6 +264,31 @@ test("a Hub refusal (hold, open blocker, no grant, quarantine) shows its reason 
   }
 });
 
+test("dispatch rereads work that the active roster leaves outside", async () => {
+  const { fixture } = await openHosted();
+  const view = fixture.state.view;
+  if (!view) throw new Error("Missing test view");
+  fixture.set({ view: { ...view, activeWork: true, rows: new Map() } });
+  let calls = 0;
+  Object.defineProperty(fixture.viewer, "show", {
+    value: async () => {
+      calls += 1;
+      return { row: fixture.hub.row };
+    },
+  });
+  await expect(
+    fixture.writes.prepareDispatch(hostedRow, signal),
+  ).resolves.toMatchObject({ row: hostedRow });
+  expect(calls).toBe(2);
+  fixture.hub.row = {
+    ...hostedRow,
+    evidenceRevision: hostedRow.evidenceRevision + 1,
+  };
+  await expect(
+    fixture.writes.prepareDispatch(hostedRow, signal),
+  ).rejects.toThrow("The issue changed");
+});
+
 test("if the label write fails after Hub dispatch, Work says so, survives reload, and adds the label without re-dispatching", async () => {
   const { fixture, actions, calls, confirm, reload } = await openHosted();
   fixture.github.onWrite = () => new Response("", { status: 403 });
@@ -444,10 +470,44 @@ test("Dispatch button is hidden (never disabled) when the person lacks work.oper
     { ...hostedRow, state: "queued" as const },
     { ...hostedRow, state: "closed" as const },
     { ...hostedRow, prNumber: 9, state: "waiting" as const },
+    { ...hostedRow, prNumber: 9, state: "stopped" as const },
+    {
+      ...hostedRow,
+      state: "stopped" as const,
+      driveState: "driving" as const,
+    },
+    {
+      ...hostedRow,
+      state: "running" as const,
+      driveState: "held" as const,
+    },
   ]) {
     fixture.rows(row);
     actions.update(fixture.state, row);
     expect(find(actions.root, "Dispatch")).toBeUndefined();
+    const panel = actions.root.querySelector<HTMLElement>(".send-panel");
+    expect(panel?.hidden).toBe(true);
+    expect(panel?.textContent).toBe("");
+  }
+
+  // Held or stopped unstarted rows -> recovery guidance shown, no Dispatch button
+  for (const row of [
+    { ...hostedRow, state: "stopped" as const },
+    { ...hostedRow, driveState: "held" as const },
+    { ...hostedRow, driveState: "stopped" as const },
+    { ...hostedRow, blockerKinds: ["hold" as const] },
+  ]) {
+    fixture.rows(row);
+    actions.update(fixture.state, row);
+    expect(find(actions.root, "Dispatch")).toBeUndefined();
+    const panel = actions.root.querySelector<HTMLElement>(".send-panel");
+    expect(panel?.hidden).toBe(false);
+    const text = panel?.textContent ?? "";
+    expect(text).toContain("In Work, use Release a hold or stop");
+    expect(text).toContain("release a related or wider control at its source");
+    expect(text).toContain("invalid hold-label policy");
+    expect(text).toContain("Only a person can release a stop.");
+    expect(text).toContain("Then choose Dispatch again.");
   }
 
   // Open blocker -> reason shown, no Dispatch button
@@ -572,7 +632,10 @@ test.each(["confirmed", "unconfirmed"])(
 test.each([
   ["effect-forbidden", "still in Linear’s Triage"],
   ["exclusivity-held", "assigned to it in Linear"],
-  ["work-stopped", "A stop or hold is active"],
+  [
+    "work-stopped",
+    "In Work, use Release a hold or stop, or release a related or wider control at its source",
+  ],
   ["attempt-closed", "closed or already completed"],
 ])("a Linear dispatch refused with %s says why", async (code, reason) => {
   const { fixture, actions, confirm } = await openHosted({ row: linearRow });
@@ -584,4 +647,74 @@ test.each([
   } finally {
     actions.dispose();
   }
+});
+
+const thirdRow = {
+  ...linearRow,
+  workId: "issue:fake.site:10000:10042",
+  issueKey: "PROJ-42",
+  issueRef: {
+    trackerInstanceId: "fake.site",
+    namespace: "10000",
+    issueId: "10042",
+    issueKey: "PROJ-42",
+  },
+};
+
+test.each([
+  ["PROJ-42", "10042"],
+  ["ABC", "abc"],
+])(
+  "issue %s of a source that allows other IDs than UUIDs is dispatched through the Hub alone",
+  async (issueKey, issueId) => {
+    const row = {
+      ...thirdRow,
+      issueKey,
+      workId: `issue:fake.site:10000:${issueId}`,
+      issueRef: { ...thirdRow.issueRef, issueId, issueKey },
+    };
+    const { fixture, actions, calls, confirm } = await openHosted({ row });
+    try {
+      const prepared = await fixture.writes.prepareDispatch(row, signal);
+      expect(prepared).toMatchObject({
+        target: `${issueKey} · ${row.repoId}`,
+        write: "Dispatch through Jig",
+      });
+      await confirm();
+      await until(() => actions.root.textContent.includes("Dispatched by Jig"));
+      expect(calls).toMatchObject([
+        { kind: "work.dispatch", payload: { workId: row.workId } },
+      ]);
+      expect(actions.root.textContent).not.toContain("Linear");
+      expect(fixture.github.writes).toEqual([]);
+    } finally {
+      actions.dispose();
+    }
+  },
+);
+
+test("a Linear issue without a UUID, and one of an unknown source, is not dispatched", () => {
+  expect(hubDispatchIssue(linearRow)).toBe(true);
+  expect(hubDispatchIssue(thirdRow)).toBe(true);
+  for (const trackerInstanceId of ["workspace", "linear.app"])
+    expect(
+      hubDispatchIssue({
+        workId: `issue:${trackerInstanceId}:10000:10042`,
+        issueRef: { ...thirdRow.issueRef, trackerInstanceId },
+      }),
+    ).toBe(false);
+  // Nor does its number pass for that of a GitHub issue.
+  const like = { namespace: REPO, issueId: "I_5", issueKey: "5" };
+  for (const [trackerInstanceId, found] of [
+    ["github.com", true],
+    ["linear.app", false],
+    ["fake.site", false],
+  ] as const)
+    expect(issuePlace({ ...like, trackerInstanceId }) !== undefined).toBe(
+      found,
+    );
+  // The row's work must be the issue it names.
+  expect(
+    hubDispatchIssue({ ...thirdRow, workId: "issue:fake.site:10000:7" }),
+  ).toBe(false);
 });

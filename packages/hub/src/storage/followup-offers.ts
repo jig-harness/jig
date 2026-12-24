@@ -1,38 +1,63 @@
 // Scope: the offer of one follow-up to one host, decided from the stored facts
 // inside the decision that records it.
+import { issueSourceKind } from "@jig/protocol/source-kind";
 import { sql } from "drizzle-orm/sql";
 import {
+  changed,
+  type ClaimKeyConfig,
   type Decision,
   first,
-  identifier,
   type Queries,
   readQuery,
   refuse,
-  safeInteger,
   storedInteger,
 } from "./connection.ts";
 import { FOLLOWUP_ARMS, followupOfAttempt, followupState } from "./followup.ts";
-import { announce, nextEvaluation } from "./offers.ts";
-import { managedNumbers, managedPulls, openingBase } from "./publication.ts";
+import { announce } from "./offers.ts";
+import {
+  managedNumbers,
+  managedPulls,
+  openedPullsIn,
+  openingBase,
+} from "./publication.ts";
 import { takeoverOf } from "./pull-takeover.ts";
-import { canonicalJson, hostGrantMatches, quarantined } from "./records.ts";
-import { type PullOfferTerms, isPullOffered } from "./pull-offer.ts";
+import {
+  decidePullOffer,
+  type PullOfferTerms,
+  isPullOffered,
+  recordPullOffer,
+} from "./pull-offer.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceId, sourceIds } from "./source-bindings.ts";
-import { latestWatermark } from "./source-reads.ts";
-import { insertOffer, offerBody, targetKey } from "./work.ts";
 import { sourceItemOf } from "./work-id.ts";
+
+interface FollowupTerms extends PullOfferTerms {
+  /** The configured GitHub pickup label, which the close must leave alone. */
+  readonly pickupLabel?: string | undefined;
+}
+
+function followupIssueTarget(
+  issue: string,
+  takenOver: boolean,
+  pickupLabel?: string,
+) {
+  const isGitHubIssue = issueSourceKind(issue) === "github";
+  return {
+    ...(takenOver || !isGitHubIssue ? { issueWorkId: issue } : {}),
+    ...(isGitHubIssue ? { clearStateLabels: true as const } : {}),
+    ...(isGitHubIssue && pickupLabel ? { pickupLabel } : {}),
+    ...(takenOver ? { takenOver: true as const } : {}),
+  };
+}
 
 function decide(
   tx: Queries,
-  terms: PullOfferTerms,
+  terms: FollowupTerms,
   nowMs: number,
   held: HeldSources,
+  namesSource?: boolean,
 ): Decision {
-  const { workId, offerId, hostId, boot, grantRevision } = terms;
-  if (quarantined(tx, nowMs)) return refuse("quarantine-active");
-  if (!hostGrantMatches(tx, "work", { ...terms, nowMs }))
-    return refuse("grant-unavailable");
+  const { workId, offerId, grantRevision } = terms;
   const state = followupState(tx, workId, nowMs);
   const ref = sourceItemOf(workId);
   if (state?.kind !== "due" || !ref) return refuse("stale-evidence");
@@ -51,44 +76,19 @@ function decide(
   } as const;
   if (held(tx, [...sourceIds([target]), sourceId(forgeId, repositoryId)]))
     return refuse("recovery-paused");
-  const { kind, id } = targetKey(target);
-  if (
-    first(
-      tx,
-      sql`SELECT 1 FROM exclusive_target WHERE p='work' AND resource_kind=${kind} AND resource_id=${id}`,
-    )
-  )
-    return refuse("already-claimed");
-  const source = { partition: ref.partition, target: ref.item };
-  const evidenceRevision = latestWatermark(tx, source);
-  const inputs = [{ ...source, watermark: evidenceRevision }];
-  const evaluation = nextEvaluation(tx, { workId }) ?? 1;
-  const expiresAtMs = nowMs + terms.lifetimeMs;
-  const stored = insertOffer(
+  const stored = recordPullOffer(
     tx,
-    {
-      workId,
-      target: canonicalJson([ref.partition, ref.item]),
-      targets: [target],
-      inputs,
-      evidenceRevision,
-      evaluation,
-      remaining: 1,
-      offerId,
-      hostId,
-      boot,
-      grantRevision,
-      expiresAtMs,
-    },
-    canonicalJson(offerBody({ targets: [target], inputs, followup })),
+    terms,
+    nowMs,
+    ref,
+    target,
+    { followup },
+    namesSource,
   );
   if (!stored.ok) return stored;
+  const { evidenceRevision, evaluation, expiresAtMs } = stored;
   const baseBranch = openingBase(tx, ref);
   const isTaken = takeoverOf(tx, ref) !== undefined;
-  // An earlier follow-up spent the slot. How many there are is decided above.
-  tx.run(
-    sql`UPDATE work_order SET remaining=1, eligibility='' || json_remove(eligibility,'$.dispatchBaseRefusal') WHERE p='work' AND work_id=${workId}`,
-  );
   announce(tx, terms, {
     offerId,
     workId,
@@ -100,10 +100,7 @@ function decide(
       mergeSha,
       ...(baseBranch === undefined ? {} : { baseBranch }),
       owedArms: [...FOLLOWUP_ARMS],
-      ...(isTaken || !issue.startsWith("issue:github.com:")
-        ? { issueWorkId: issue }
-        : {}),
-      ...(isTaken ? { takenOver: true } : {}),
+      ...followupIssueTarget(issue, isTaken, terms.pickupLabel),
     },
     ...(terms.allowedProviders
       ? { allowedProviders: terms.allowedProviders }
@@ -113,7 +110,7 @@ function decide(
     grantRevision,
     offerExpiresAtMs: expiresAtMs,
   });
-  return stored;
+  return changed;
 }
 
 export function followupOfferOperations(
@@ -121,6 +118,7 @@ export function followupOfferOperations(
   read: Queries,
   now: () => number,
   held: HeldSources,
+  { sourceInstanceClaimKeys: namesSource }: ClaimKeyConfig = {},
 ) {
   return {
     /** The merge this host is currently authorized to follow up. */
@@ -162,25 +160,28 @@ export function followupOfferOperations(
     followupsToOffer(forgeId: string, repositoryId: string): readonly string[] {
       return readQuery(() => {
         const nowMs = now();
+        let opened: ReturnType<typeof openedPullsIn> | undefined;
+        const openings = (workId: string) => {
+          opened ??= openedPullsIn(read, forgeId, repositoryId);
+          return opened.get(workId)?.pulls ?? [];
+        };
         return read
           .all<{ number: string }>(managedNumbers(forgeId, repositoryId))
           .map(({ number }) => `pull:${forgeId}:${repositoryId}:${number}`)
           .filter(
             (workId) =>
-              followupState(read, workId, nowMs)?.kind === "due" &&
-              !isPullOffered(read, workId, nowMs),
+              followupState(read, workId, nowMs, {
+                openings: () => openings(workId),
+                dueOnly: true,
+              })?.kind === "due" && !isPullOffered(read, workId, nowMs),
           );
       });
     },
 
     /** Offer the follow-up of a merged pull request, if it is due now. */
-    offerFollowup(terms: PullOfferTerms) {
-      const { workId, offerId, hostId, boot } = terms;
-      [workId, offerId, hostId, boot].forEach(identifier);
-      const partition = sourceItemOf(workId)?.partition;
-      if (!partition) return Promise.resolve(refuse("not-found"));
-      return mutate("work", ["directory", partition], (tx) =>
-        decide(tx, terms, safeInteger(now(), "Hub clock"), held),
+    offerFollowup(terms: FollowupTerms) {
+      return decidePullOffer(mutate, now, terms, (tx, nowMs) =>
+        decide(tx, terms, nowMs, held, namesSource),
       );
     },
   };

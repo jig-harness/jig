@@ -23,10 +23,11 @@ export function quotaGroup(runner: Runner): QuotaGroup | undefined {
 }
 
 export interface Window {
-  readonly name: "short" | "weekly";
+  readonly name: "short" | "weekly" | "monthly";
   readonly group?: QuotaGroup;
   readonly usedPercent: number;
   readonly resetsAtMs: number;
+  readonly durationMs?: number;
 }
 
 export interface Look {
@@ -34,6 +35,7 @@ export interface Look {
   readonly resetsAtMs: number | null;
   readonly reason: string;
   readonly windows?: unknown;
+  readonly idleWindows?: unknown;
   readonly readAtMs?: number;
   readonly cause?: unknown;
 }
@@ -87,12 +89,12 @@ export function quotaSignIn(profile: string, nowMs: number): QuotaSignIn {
   }
 }
 
-function accountKey({ kind }: Runner, credential: string | undefined): string {
-  if (!credential) return `${kind}:unit-sign-in`;
+function accountKey({ kind }: Runner, signInPath: string | undefined): string {
+  if (!signInPath) return `${kind}:unit-sign-in`;
   try {
-    return `${kind}:${realpathSync(credential)}`;
+    return `${kind}:${realpathSync(signInPath)}`;
   } catch {
-    return `${kind}:${resolve(credential)}`;
+    return `${kind}:${resolve(signInPath)}`;
   }
 }
 
@@ -118,6 +120,9 @@ export function accountDigest(
     .digest("hex");
 }
 
+const isWindowName = (name: unknown): name is Window["name"] =>
+  name === "short" || name === "weekly" || name === "monthly";
+
 function isWindow(value: unknown): value is Window {
   if (!value || typeof value !== "object") return false;
   const { name, group, usedPercent, resetsAtMs } = value as Record<
@@ -125,7 +130,7 @@ function isWindow(value: unknown): value is Window {
     unknown
   >;
   return (
-    (name === "short" || name === "weekly") &&
+    isWindowName(name) &&
     (group === undefined || group === "gemini" || group === "claude-gpt") &&
     typeof usedPercent === "number" &&
     Number.isFinite(usedPercent) &&
@@ -140,11 +145,14 @@ export function activeWindows(value: unknown, nowMs: number): Window[] {
   return value
     .filter(isWindow)
     .filter((window) => window.resetsAtMs > nowMs)
-    .map(({ name, group, usedPercent, resetsAtMs }) => ({
+    .map(({ name, group, usedPercent, resetsAtMs, durationMs }) => ({
       name,
       ...(group ? { group } : {}),
       usedPercent,
       resetsAtMs,
+      ...(durationMs && Number.isSafeInteger(durationMs) && durationMs > 0
+        ? { durationMs }
+        : {}),
     }));
 }
 
@@ -157,7 +165,7 @@ export function windowLimit(
   if (look.state !== "ok") return undefined;
   const group = quotaGroup(runner);
   const reached = activeWindows(look.windows, nowMs).filter((window) => {
-    if (window.group !== group) return false;
+    if (window.group !== group || window.name === "monthly") return false;
     const kept = runner.reserve?.[window.name] ?? (group ? 0 : undefined);
     return kept !== undefined && window.usedPercent >= 100 - kept;
   });
@@ -256,47 +264,99 @@ export function reportLimit(
   return until;
 }
 
-/** The dispatcher is the only writer of learned limits. Keep them separate
- * from reports made by outside consumers, which have no sign-in stamp. */
-export function storedLimits(config: ReportsConfig) {
-  function fileOf(runner: Runner, credential: string | undefined) {
-    const digest = createHash("sha256")
-      .update(accountKey(runner, credential))
-      .update(quotaGroup(runner) ?? "")
-      .digest("hex");
-    return join(config.state, `${config.instance}.learned-limit-${digest}`);
-  }
+export type QuotaWindow = Pick<Window, "name" | "group">;
+type IdleWindow = Pick<Window, "name" | "usedPercent">;
 
-  function read(file: string, stamp: string): number {
-    const [saved, raw] = readPrivate(file)?.split("\n") ?? [];
-    const untilMs = Number(raw);
-    return saved === stamp && isResetTime(untilMs) ? untilMs : 0;
-  }
-
-  return {
-    outside: (runner: Runner) => outsideLimit(config, runner) ?? 0,
-    learnedUntil(
-      runner: Runner,
-      credential: string | undefined,
-      stamp: string,
-    ) {
-      try {
-        return read(fileOf(runner, credential), stamp);
-      } catch (error) {
-        if (fileError(error)) return 0;
-        throw error;
-      }
-    },
-    remember(
-      runner: Runner,
-      credential: string | undefined,
-      stamp: string,
-      untilMs: number,
-    ) {
-      const file = fileOf(runner, credential);
-      const kept = Math.max(read(file, stamp), untilMs);
-      writePrivate(file, `${stamp}\n${kept}`);
-      return kept;
-    },
-  };
+function isIdleWindow(value: unknown): value is IdleWindow {
+  if (!value || typeof value !== "object") return false;
+  const { name, usedPercent } = value as Record<string, unknown>;
+  return (
+    (name === "short" || name === "weekly") &&
+    typeof usedPercent === "number" &&
+    usedPercent >= 0 &&
+    usedPercent < 100
+  );
 }
+
+export function quotaWindows(runner: Runner): QuotaWindow[] {
+  const group = quotaGroup(runner);
+  const names: Window["name"][] = ["short", "weekly"];
+  if (runner.kind === "opencode") names.push("monthly");
+  return names.map((name) => ({ name, ...(group && { group }) }));
+}
+
+const sameWindow = (a: QuotaWindow, b: QuotaWindow) =>
+  a.name === b.name && a.group === b.group;
+
+function quotaEvidence(seen: Look, nowMs: number) {
+  const idle = Array.isArray(seen.idleWindows)
+    ? seen.idleWindows.filter(isIdleWindow)
+    : [];
+  return [...activeWindows(seen.windows, nowMs), ...idle];
+}
+
+/** A reset time is evidence for a particular window only when the reading
+ * from which it came covered all the account's relevant windows. */
+export function refusedWindows(
+  runner: Runner,
+  seen: Look | undefined,
+  reset: number | undefined,
+  nowMs: number,
+) {
+  const needed = quotaWindows(runner);
+  if (!seen || seen.cause || !seen.readAtMs || seen.readAtMs > nowMs)
+    return needed;
+  if (seen.state !== "ok" && seen.state !== "rate-limited") return needed;
+  const coverage = quotaEvidence(seen, nowMs);
+  if (
+    !needed.every(
+      (key) =>
+        coverage.filter((window) => sameWindow(key, window)).length === 1,
+    )
+  )
+    return needed;
+  const active = activeWindows(seen.windows, nowMs);
+  const matching = needed.filter((key) =>
+    active.some(
+      (window) => sameWindow(key, window) && window.resetsAtMs === reset,
+    ),
+  );
+  return matching.length ? matching : needed;
+}
+
+export function hasQuotaRoom(
+  seen: Look,
+  needed: readonly QuotaWindow[],
+  nowMs: number,
+): boolean {
+  if (seen.state !== "ok" || seen.cause !== undefined) return false;
+  const evidence = quotaEvidence(seen, nowMs);
+  return needed.every((key) => {
+    const [match, duplicate] = evidence.filter((window) =>
+      sameWindow(key, window),
+    );
+    return (
+      match !== undefined && duplicate === undefined && match.usedPercent < 100
+    );
+  });
+}
+
+export function accountWaitKey(runner: Runner, signInPath: string | undefined) {
+  return createHash("sha256")
+    .update(accountKey(runner, signInPath))
+    .digest("hex");
+}
+
+export function legacyLimitFile(
+  config: ReportsConfig,
+  runner: Runner,
+  credential: string | undefined,
+) {
+  const digest = createHash("sha256")
+    .update(accountKey(runner, credential))
+    .update(quotaGroup(runner) ?? "")
+    .digest("hex");
+  return join(config.state, `${config.instance}.learned-limit-${digest}`);
+}
+
+export const outsideReportedLimit = outsideLimit;

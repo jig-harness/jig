@@ -12,7 +12,9 @@ the operation is concluded, so reviewers can see what was kept and why.
 
 The skill needs Git 2.41 or newer, to reconstruct the automatic result and to
 read attributes from the index. It
-handles stopped merges, rebases, cherry-picks and reverts. Picking or reverting
+handles stopped merges, rebases, cherry-picks and reverts, and a revert's
+commit message carries one `Repair-Origin` trailer naming the reverted
+change. Picking or reverting
 a merge commit with `-m` requires manual resolution and validation; Git does
 not reliably retain the selected parent, so the mapper refuses to certify it.
 Merge commits recreated by a rebase using `--rebase-merges` are supported. It names
@@ -119,8 +121,9 @@ in alone, as the `serialize: true` lines a person would add so the
 at a time; it writes nothing. With `--rates` it prints, for each path, how
 many merged pull requests of the range changed it and how many of those met
 a conflict before they merged (`merge-conflict-rates/v1` JSON), taking the
-merged pull requests from the forge in one bounded listing; the dispatcher
-refreshes them once a day for each repository it starts pickups in.
+merged pull requests from the forge. Use the same `--cohort-cache` file
+on each run to continue a listing that reaches its bound. The resumed
+listing checks for updates before writing rates.
 The
 [agent procedure](SKILL.md#where-past-merges-conflicted-the-history-report)
 has the flags and the causes, and

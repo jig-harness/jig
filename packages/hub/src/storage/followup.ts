@@ -1,7 +1,9 @@
+import { issueSourceKind, sourceKindOf } from "@jig/protocol/source-kind";
 import type { GitHubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
 // Scope: the one follow-up that a merge of a pull request of this Hub is owed:
 // whether it is due, whether an offered or a running one still stands, and what
 // its attempt may change. All of it is decided again from the stored facts.
+import type { PullReadinessFacts } from "../core/pull-readiness.ts";
 import type { EffectTarget } from "@jig/protocol/contract";
 import {
   DEFAULT_HOLD_LABELS,
@@ -10,11 +12,22 @@ import {
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
+import { FOLLOWUP_WAIT, followupWaitUntil } from "./followup-waits.ts";
 import { holdsWork } from "./lapse.ts";
-import { madeEffect, managedPulls } from "./publication.ts";
-import { readinessFacts } from "./pull-readiness.ts";
-import { settlementOf } from "./pull-settlement.ts";
-import { takeoverOf } from "./pull-takeover.ts";
+import {
+  madeEffect,
+  managedPulls,
+  type OpenedPull,
+  openingsIn,
+  repoScopes,
+} from "./publication.ts";
+import { readinessFacts, storedReadinessBody } from "./pull-readiness.ts";
+import {
+  settlementIn,
+  settlementOf,
+  storedSettlementBody,
+} from "./pull-settlement.ts";
+import { TAKEOVER_FAMILY as TAKEOVER, takeoverOf } from "./pull-takeover.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import {
   pullRepositoryId,
@@ -24,8 +37,10 @@ import {
 } from "./repo-hold-labels.ts";
 import { hasRetrySlot } from "./retry.ts";
 import { sourceItemOperations } from "./source-items.ts";
+import { eventBody } from "./source-events.ts";
 import type { SourceItemRef } from "./source-model.ts";
-import { sourceItemOf } from "./work-id.ts";
+import { sourceItemOf, workIdOf } from "./work-id.ts";
+import type { WorkRepository } from "./work-repositories.ts";
 
 /** Follow-ups of one merge that the Hub offers by itself. A person may ask for
  * another one. */
@@ -35,6 +50,8 @@ const FOLLOWUP_TRIES = 3;
 const THROTTLED = "released:tracker-rate-limited";
 /** How a follow-up ends when the host's pre-launch read found the issue held. */
 const INELIGIBLE = "released:source-ineligible";
+/** And when the agent's account had no budget left before the launch. */
+const UNFUNDED = "released:runner-budget-exhausted";
 /** What a follow-up settles: a comment on the issue and its end, and an issue
  * for everything the change left for later. */
 export const FOLLOWUP_ARMS = ["tracker", "deferrals"] as const;
@@ -50,6 +67,8 @@ export interface Followup {
 
 export type FollowupState =
   | { readonly kind: "due"; readonly followup: Followup; readonly repo: string }
+  /** A request limit kept it from starting, and says until when. */
+  | { readonly kind: "waiting"; readonly untilMs: number }
   /** `person` says that the Hub tried often enough. */
   | {
       readonly kind: "working" | "unsettled" | "held" | "person" | "done";
@@ -102,31 +121,38 @@ export function followupOfAttempt(
   return found ? (parseStoredJson(found) as Followup) : undefined;
 }
 
-/** How every follow-up of this pull request ended, oldest first, and whether
- * any attempt on it is still open. */
+/** Whether this pull's work is still running or already finished, and how
+ * many follow-up tries counted. */
 function attemptsOn(tx: Queries, workId: string) {
   const rows = tx.all<{
     terminal: string | null;
     isFollowup: bigint;
     launched: bigint;
+    waited: bigint;
   }>(
     sql`SELECT a.terminal,json_extract(o.payload,'$.followup') IS NOT NULL AS isFollowup,
       EXISTS (SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
-        AND e.attempt_no=a.attempt_no AND e.effect_kind='launch') AS launched
+        AND e.attempt_no=a.attempt_no AND e.effect_kind='launch') AS launched,
+      EXISTS (SELECT 1 FROM event_record AS v WHERE v.p='work' AND v.family=${FOLLOWUP_WAIT}
+        AND v.entity=a.work_id AND v.revision=a.attempt_no) AS waited
       FROM attempt AS a
       JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
       JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
       WHERE a.p='work' AND a.work_id=${workId} ORDER BY a.attempt_no`,
   );
-  return {
-    isOpen: rows.some(({ terminal }) => terminal === null),
-    ends: rows
-      .filter(({ isFollowup }) => isFollowup === 1n)
-      .map(({ terminal, launched }) => ({
-        terminal,
-        launched: launched === 1n,
-      })),
-  };
+  const ends = rows.filter(({ isFollowup }) => isFollowup === 1n);
+  const prior = rows.some(({ terminal }) => terminal === null)
+    ? ("working" as const)
+    : ends.some(({ terminal }) => terminal === "completed")
+      ? ("done" as const)
+      : undefined;
+  const tries = ends.filter(
+    ({ terminal, launched, waited }) =>
+      waited !== 1n &&
+      terminal !== THROTTLED &&
+      !(launched !== 1n && (terminal === INELIGIBLE || terminal === UNFUNDED)),
+  ).length;
+  return { prior, tries };
 }
 
 /** Whether the earlier line took the follow-up of a pull request that was handed
@@ -140,6 +166,13 @@ function followedUpElsewhere(
   if (!takeoverOf(tx, ref)) return undefined;
   const item = sourceItemOperations(tx).sourceItem(ref.partition, ref.item);
   const facts = item && readinessFacts(tx, item, 0, true);
+  return earlierFollowup(facts, mergeSha);
+}
+
+function earlierFollowup(
+  facts: PullReadinessFacts | undefined,
+  mergeSha: string,
+) {
   if (facts?.mergeSha !== mergeSha || !facts.earlierLine) return "person";
   const { followedUp, followupUnproven } = facts.earlierLine;
   if (followedUp) return "done";
@@ -147,25 +180,30 @@ function followedUpElsewhere(
 }
 
 /** Where the follow-up of a pull request stands. Undefined until a read found
- * it merged, and for one that the Hub does not look after. */
+ * it merged, and for one that the Hub does not look after. The offer sweep
+ * needs only due work and can share its read of opening effects. */
 export function followupState(
   tx: Queries,
   workId: string,
   nowMs: number,
+  options?: {
+    readonly openings: () => readonly OpenedPull[];
+    readonly dueOnly?: boolean;
+  },
 ): FollowupState | undefined {
   const ref = workId.startsWith("pull:") ? sourceItemOf(workId) : undefined;
   const settled = ref && settlementOf(tx, ref);
-  const [opened] = ref ? managedPulls(tx, ref) : [];
-  if (settled?.outcome !== "merged" || !ref || !opened) return undefined;
+  if (settled?.outcome !== "merged" || !ref) return undefined;
+  const { prior, tries } = attemptsOn(tx, workId);
+  if (options?.dueOnly && prior) return undefined;
+  const [opened] = managedPulls(tx, ref, options?.openings());
+  if (!opened) return undefined;
+  if (prior) return { kind: prior };
   const followup: Followup = {
     mergeSha: settled.mergeSha,
     prNumber: Number(workId.split(":").at(-1)),
     issue: opened.workId,
   };
-  const { isOpen, ends } = attemptsOn(tx, workId);
-  if (isOpen) return { kind: "working" };
-  if (ends.some(({ terminal }) => terminal === "completed"))
-    return { kind: "done" };
   const elsewhere = followedUpElsewhere(tx, ref, settled.mergeSha);
   if (elsewhere) return { kind: elsewhere };
   const unsettled = first(
@@ -173,23 +211,123 @@ export function followupState(
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND ${holdsWork} LIMIT 1`,
   );
   if (unsettled) return { kind: "unsettled" };
+  if (followupHeld(tx, workId, ref, followup, nowMs)) return { kind: "held" };
+  if (tries >= FOLLOWUP_TRIES && !hasRetrySlot(tx, workId))
+    return { kind: "person" };
+  const untilMs = followupWaitUntil(tx, workId, nowMs);
+  if (untilMs !== undefined) return { kind: "waiting", untilMs };
+  return { kind: "due", followup, repo: opened.repoId.toLowerCase() };
+}
+
+interface MergeProof extends SourceItemRef {
+  readonly settlement: string | null;
+  readonly readiness: string | null;
+  readonly attempted: bigint;
+  readonly taken: bigint;
+}
+
+/** The managed pulls of every listed repository in one statement. Finding the
+ * openings reads every effect, so it is done once for all of them. */
+export function managedProofs(
+  tx: Queries,
+  repositoryIds: readonly WorkRepository[],
+) {
+  const partitions = repositoryIds.flatMap((binding) =>
+    typeof binding === "string" ? [] : [binding.partition],
+  );
+  const ids = repositoryIds.flatMap((binding) =>
+    typeof binding === "string" ? [binding] : [],
+  );
+  const scopeFilter =
+    partitions.length && ids.length
+      ? sql`(p IN (SELECT value FROM json_each(${JSON.stringify(partitions)}))
+          OR repo IN (SELECT value FROM json_each(${JSON.stringify(ids)})))`
+      : partitions.length
+        ? sql`p IN (SELECT value FROM json_each(${JSON.stringify(partitions)}))`
+        : sql`repo IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+  const scopes = sql`SELECT * FROM (${repoScopes}) WHERE ${scopeFilter}`;
+  return tx.all<MergeProof>(sql`
+    WITH scopes AS MATERIALIZED (${scopes}),
+    managed AS MATERIALIZED (
+      SELECT p,forge,repo,number FROM (${openingsIn(sql`SELECT * FROM scopes`)})
+      UNION
+      SELECT s.p,s.forge,s.repo,CAST(json_extract(t.entity,'$[1]') AS TEXT)
+        FROM scopes AS s CROSS JOIN event_record AS t ON t.p=s.p AND t.family=${TAKEOVER}
+    )
+    SELECT i.p AS partition,i.item,${storedSettlementBody} AS settlement,
+      ${storedReadinessBody} AS readiness,
+      CAST(i.pr_number AS TEXT) IN (SELECT CAST(json_extract(entity,'$[1]') AS TEXT)
+        FROM event_record WHERE p=m.p AND family=${TAKEOVER}) AS taken,
+      EXISTS (SELECT 1 FROM attempt a WHERE a.p='work'
+        AND a.work_id='pull:' || m.forge || ':' || m.repo || ':' || i.pr_number) AS attempted
+    FROM managed AS m
+    CROSS JOIN source_item AS i ON i.p=m.p AND i.repo=m.repo
+      AND i.pr_number=CAST(m.number AS INTEGER)
+      AND CAST(i.pr_number AS TEXT)=CAST(m.number AS TEXT)
+    WHERE i.source_state IS NOT 'closed' OR json_extract(${storedSettlementBody},'$.outcome')='merged'
+    ORDER BY m.p,m.forge,m.repo,m.number
+  `);
+}
+
+/** Read the proofs for managed pulls directly from their openings. The hub
+ * keeps a pull until it closes without a merge or completes its follow-up. */
+export function managedPullRoster(
+  tx: Queries,
+  repositoryIds: readonly WorkRepository[],
+  nowMs: number,
+) {
+  const members: string[] = [];
+  const inbox: string[] = [];
+  let needsFreshSource = false;
+  for (const proof of managedProofs(tx, repositoryIds)) {
+    const id = workIdOf(proof);
+    if (!id) continue;
+    const state = rosterFollowup(tx, id, proof, nowMs);
+    if (state !== "done") {
+      members.push(id);
+      needsFreshSource ||= proof.attempted !== 0n && state !== undefined;
+    }
+    if (state === "person") inbox.push(id);
+  }
+  return { members, inbox, needsFreshSource };
+}
+
+function rosterFollowup(
+  tx: Queries,
+  id: string,
+  proof: MergeProof,
+  nowMs: number,
+) {
+  // Any attempt can change precedence or exhaust the retry budget. Ask the
+  // same decision that would offer the follow-up in that case.
+  if (proof.attempted) return followupState(tx, id, nowMs)?.kind;
+  const settled = settlementIn(
+    proof.settlement ? eventBody(proof.settlement) : undefined,
+  );
+  if (!proof.taken || settled?.outcome !== "merged") return undefined;
+  const facts =
+    proof.readiness &&
+    (eventBody(proof.readiness).facts as PullReadinessFacts | undefined);
+  return earlierFollowup(facts || undefined, settled.mergeSha);
+}
+
+/** A hold or recent refusal of the issue also keeps the follow-up waiting. */
+function followupHeld(
+  tx: Queries,
+  workId: string,
+  ref: SourceItemRef,
+  followup: Followup,
+  nowMs: number,
+): boolean {
   const target = canonicalJson([ref.partition, ref.item]);
   const holdLabels = repoHoldLabels(tx, pullRepositoryId(workId));
   const issueRef = sourceItemOf(followup.issue);
-  if (
-    blockingControls(tx, workId, target, nowMs).length ||
-    issueControls(tx, followup, nowMs, holdLabels).length ||
-    (issueRef &&
+  return (
+    blockingControls(tx, workId, target, nowMs).length > 0 ||
+    issueControls(tx, followup, nowMs, holdLabels).length > 0 ||
+    (issueRef !== undefined &&
       sourceIneligibleUntil(tx, workId, issueRef, nowMs) !== undefined)
-  )
-    return { kind: "held" };
-  const tries = ends.filter(
-    ({ terminal, launched }) =>
-      terminal !== THROTTLED && !(terminal === INELIGIBLE && !launched),
   );
-  if (tries.length >= FOLLOWUP_TRIES && !hasRetrySlot(tx, workId))
-    return { kind: "person" };
-  return { kind: "due", followup, repo: opened.repoId.toLowerCase() };
 }
 
 /** Whether an offered follow-up can still be claimed. */
@@ -244,19 +382,54 @@ export function appliedFollowupWrite(
 type TrackerTarget = Extract<EffectTarget, { sourceInstanceId: string }>;
 
 function withinPickupClaim(workId: string, target: TrackerTarget): boolean {
-  if (!workId.startsWith("issue:") || workId.startsWith("issue:github.com:"))
-    return false;
+  if (issueSourceKind(workId) !== "linear") return false;
   const [, sourceInstanceId, , itemId] = workId.split(":");
   if (target.sourceInstanceId !== sourceInstanceId || target.itemId !== itemId)
     return false;
   if (target.action === "assign")
     return target.assignee !== null && target.assignee.length > 0;
-  return target.action === "state-transition" && target.targetState.length > 0;
+  return (
+    target.action === "state-transition" &&
+    target.targetState.length > 0 &&
+    !target.removeLabels?.length
+  );
 }
 
-/** A generic GitHub state transition is a close. Parking has its own effect. */
-export const mayMoveTo = (source: string, state: string): boolean =>
-  source === "github.com" ? state === "closed" : state.length > 0;
+/** Hub-read managed-branch label policies for GitHub follow-up transitions. */
+export interface GitHubFollowupPolicy {
+  readonly parking?: GitHubParking;
+  readonly closeLabels?: readonly string[];
+}
+
+function sameLabelSet(
+  requested: readonly string[],
+  authorized: readonly string[],
+): boolean {
+  return (
+    requested.length === authorized.length &&
+    new Set(requested).size === requested.length &&
+    requested.every((label) => authorized.includes(label))
+  );
+}
+
+/** A generic GitHub state transition is a close, and any removed labels must
+ * match the Hub's own managed-branch policy. Parking has its own effect. */
+export function mayMoveTo(
+  source: string,
+  state: string,
+  removeLabels: readonly string[] = [],
+  authorizedRemoveLabels?: readonly string[],
+): boolean {
+  const kind = sourceKindOf(source);
+  if (kind !== "github")
+    return kind === "linear" && state.length > 0 && removeLabels.length === 0;
+  if (state !== "closed") return false;
+  if (removeLabels.length === 0) return true;
+  return (
+    authorizedRemoveLabels !== undefined &&
+    sameLabelSet(removeLabels, authorizedRemoveLabels)
+  );
+}
 
 /** The Hub's own managed-branch read must authorize each GitHub label in the move. */
 export function mayPark(
@@ -264,16 +437,20 @@ export function mayPark(
   { targetState, removeLabels }: GitHubParking,
   authorized: GitHubParking | undefined,
 ): boolean {
-  if (source !== "github.com")
-    return targetState.length > 0 && removeLabels.length === 0;
+  const kind = sourceKindOf(source);
+  if (kind !== "github")
+    return (
+      kind === "linear" && targetState.length > 0 && removeLabels.length === 0
+    );
   return (
     authorized !== undefined &&
     targetState === authorized.targetState &&
-    removeLabels.length === authorized.removeLabels.length &&
-    new Set(removeLabels).size === removeLabels.length &&
-    removeLabels.every((label) => authorized.removeLabels.includes(label))
+    sameLabelSet(removeLabels, authorized.removeLabels)
   );
 }
+
+/** The trackers that a host may write to. */
+const WRITABLE: ReadonlySet<string> = new Set(["github", "linear"]);
 
 /** A follow-up launches nothing but a follow-up, pushes nothing, and writes to
  * the tracker only what is listed here, on the issue whose change was merged.
@@ -284,17 +461,26 @@ export function withinFollowup(
   workId: string,
   attempt: number,
   target: EffectTarget,
-  authorizedParking?: GitHubParking,
+  authorized?: GitHubFollowupPolicy,
 ): boolean {
   const followup = followupOfAttempt(tx, workId, attempt);
   if ("workflow" in target)
     return (target.workflow === "followup.execute") === !!followup;
   if (!("sourceInstanceId" in target)) return !followup;
   if (!followup) return withinPickupClaim(workId, target);
-  const issue = issueTargetOf(followup);
+  return mayWrite(issueTargetOf(followup), target, authorized);
+}
+
+/** Whether the follow-up of a merge may make this write on its issue. */
+export function mayWrite(
+  issue: ReturnType<typeof issueTargetOf>,
+  target: TrackerTarget,
+  authorized?: GitHubFollowupPolicy,
+): boolean {
   if (
     target.sourceInstanceId !== issue.sourceInstanceId ||
-    target.itemId !== issue.itemId
+    target.itemId !== issue.itemId ||
+    !WRITABLE.has(sourceKindOf(target.sourceInstanceId))
   )
     return false;
   switch (target.action) {
@@ -302,9 +488,14 @@ export function withinFollowup(
     case "operator-comment":
       return true;
     case "park-issue":
-      return mayPark(issue.sourceInstanceId, target, authorizedParking);
+      return mayPark(target.sourceInstanceId, target, authorized?.parking);
     case "state-transition":
-      return mayMoveTo(issue.sourceInstanceId, target.targetState);
+      return mayMoveTo(
+        target.sourceInstanceId,
+        target.targetState,
+        target.removeLabels,
+        authorized?.closeLabels,
+      );
     case "create-followup":
       return !target.assignee && !target.labels?.length;
     case "assign":

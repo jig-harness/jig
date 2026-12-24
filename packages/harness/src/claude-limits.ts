@@ -58,7 +58,10 @@ interface Reading {
   readonly isRefused?: boolean;
 }
 
-function freshReading(file: string, atMs: number): Reading | undefined {
+function freshReading(
+  file: string,
+  atMs: number,
+): (Reading & { atMs: number }) | undefined {
   const read = readRegularSync(file, "the Claude usage cache", BODY_BYTES);
   if (!read.ok) return undefined;
   const parsed = parseJson(
@@ -70,8 +73,8 @@ function freshReading(file: string, atMs: number): Reading | undefined {
   const { atMs: readAt, windows } = parsed.value;
   return readAt <= atMs &&
     atMs < readAt + REUSE_MS &&
-    windows.every((window) => window.resetsAtMs > atMs)
-    ? { windows }
+    windows.every(({ resetsAtMs }) => resetsAtMs === 0 || resetsAtMs > atMs)
+    ? { windows, atMs: readAt }
     : undefined;
 }
 
@@ -92,19 +95,15 @@ function parseWindow(
   if (!window.ok) return undefined;
   const used = percent(window.value.utilization, "utilization");
   const reset = window.value.resets_at;
-  if (!used.ok || typeof reset !== "string") return undefined;
+  if (!used.ok) return undefined;
+  // A present, unspent window can be idle until its next use starts a timer.
+  if (reset === null && used.value < 100)
+    return { name, usedPercent: used.value, resetsAtMs: 0 };
+  if (typeof reset !== "string") return undefined;
   const resetsAtMs = parseMs(reset);
   return resetsAtMs > atMs && resetsAtMs <= atMs + 8 * 86_400_000
     ? { name, usedPercent: used.value, resetsAtMs }
     : undefined;
-}
-
-/** A window not in use has no reset time yet: it says nothing, and must not hide the others. */
-function isIdle(value: unknown): boolean {
-  const window = fields(value, "usage window");
-  if (!window.ok || window.value.resets_at !== null) return false;
-  const used = percent(window.value.utilization, "utilization");
-  return used.ok && used.value < 100;
 }
 
 function parseWindows(body: string): HttpResult<readonly LimitsWindow[]> {
@@ -114,7 +113,7 @@ function parseWindows(body: string): HttpResult<readonly LimitsWindow[]> {
   const atMs = now();
   for (const [name, field] of Object.entries(WINDOWS)) {
     const value = usage.value[field];
-    if (value === null || value === undefined || isIdle(value)) continue;
+    if (value === null || value === undefined) continue;
     const window = parseWindow(name, value, atMs);
     if (window === undefined) return invalid();
     windows.push(window);
@@ -183,7 +182,7 @@ const pending = new Map<string, Promise<unknown>>();
 async function readUsage(
   token: string,
   fetchImpl: typeof fetch | undefined,
-): Promise<Reading> {
+): Promise<Reading & { atMs: number }> {
   const key = credentialKey(SYSTEM, token);
   const dir = join(dirname(currentLedgerPath()), "claude-usage");
   const file = entryFile(dir, key, DESTINATION);
@@ -197,7 +196,7 @@ async function readUsage(
       // kept, because its reason would be lost.
       if (!reading.isRefused)
         writeJsonFile(dir, file, { atMs, windows: reading.windows });
-      return reading;
+      return { ...reading, atMs };
     } finally {
       pending.delete(file);
     }
@@ -219,30 +218,48 @@ export async function claudeLimits(
       state: "unknown",
       reason: "no Claude subscription sign-in was supplied",
     } as const;
-  const { windows, isRefused } = await readUsage(token, fetchImpl);
+  const {
+    windows: observed,
+    isRefused,
+    atMs,
+  } = await readUsage(token, fetchImpl);
   if (isRefused)
     return {
       state: "unknown",
       reason: "this Claude sign-in may not read its usage",
       cause: "not-permitted",
     } as const;
-  if (windows.length === 0)
+  if (observed.length === 0)
     return {
       state: "unknown",
       reason: "Claude did not report readable usage windows",
     } as const;
+  const idleWindows = observed.flatMap(({ name, usedPercent, resetsAtMs }) =>
+    resetsAtMs === 0 ? [{ name, usedPercent }] : [],
+  );
+  const windows = observed
+    .filter(({ resetsAtMs }) => resetsAtMs > 0)
+    .map((window) => ({
+      ...window,
+      durationMs: (window.name === "weekly" ? 7 * 24 : 5) * 3_600_000,
+    }));
+  const reading = {
+    windows,
+    readAtMs: atMs,
+    ...(idleWindows.length ? { idleWindows } : {}),
+  };
   const spent = windows.filter(({ usedPercent }) => usedPercent >= 100);
   if (spent.length === 0)
     return {
       state: "ok",
       reason: "Claude reports usage remaining",
-      windows,
+      ...reading,
     } as const;
   const resetsAtMs = Math.max(...spent.map((window) => window.resetsAtMs));
   return {
     state: "rate-limited",
     reason: "Claude reports a spent usage window",
     resetsAtMs,
-    windows,
+    ...reading,
   } as const;
 }

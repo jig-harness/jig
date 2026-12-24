@@ -5,7 +5,6 @@ import {
   type OutboundFailure,
 } from "../../../../../plugin/shared/outbound/failure.ts";
 import { isoFromMs } from "../../../../../plugin/shared/time.ts";
-import { claimLockKey, withClaimLock } from "../pickup/claim-lock.ts";
 import { AssignerUnknown } from "./assigner-unknown.ts";
 import {
   assignableFromMs,
@@ -531,23 +530,4 @@ function blankResult(key: string, identity: string): StartResult {
     moved: false,
     assigned: false,
   };
-}
-
-/** Keep the write phase from overlapping a pickup claim on this host. */
-export function startWithClaimLock(
-  tracker: StartTracker & Pick<Tracker, "adapter" | "team">,
-  key: string,
-  identity: string,
-  options: Omit<StartOptions, "serialize">,
-): Promise<StartResult> {
-  const lock = claimLockKey(tracker, key);
-  return startForLine(tracker, key, identity, {
-    ...options,
-    serialize: async (write) => {
-      const result = await withClaimLock(lock, key, write);
-      return result.outcome === "retry"
-        ? { ...blankResult(key, identity), reason: result.reason }
-        : result;
-    },
-  });
 }

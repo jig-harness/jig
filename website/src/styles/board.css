@@ -1,0 +1,164 @@
+/* The board every map and figure under How it works stands on: a dotted
+   field with the drawing, a bar with what the signs mean and the Pause
+   control, and the place where the chosen part is explained. */
+.board {
+  overflow: clip;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--card);
+  box-shadow: 0 12px 50px color-mix(in srgb, var(--shadow) 30%, transparent);
+}
+.field {
+  position: relative;
+  isolation: isolate;
+  background:
+    radial-gradient(circle at center, color-mix(in srgb, var(--line) 78%, transparent) 1px, transparent 1.2px) center / 21px 21px,
+    radial-gradient(ellipse at 50% 40%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 80%),
+    color-mix(in srgb, var(--card) 30%, var(--bg));
+}
+.board .legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px clamp(15px, 3vw, 36px);
+  min-height: 56px;
+  padding: 5px clamp(18px, 2.7vw, 34px);
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--card) 30%, var(--bg));
+  color: var(--muted);
+  font-size: 14px;
+}
+.board .legend > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.board .legend > span::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--sign, var(--accent));
+}
+.board .legend > .dashed::before {
+  width: 16px;
+  height: 0;
+  border-top: 1.5px dashed var(--sign);
+  border-radius: 0;
+  background: none;
+}
+.board .legend .pause {
+  margin-left: auto;
+}
+/* A small word set on a wire. */
+.field .callout {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 4px 11px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--card);
+  color: var(--sign, var(--accent));
+  font: 500 12px/1.3 var(--mono);
+  white-space: nowrap;
+}
+.blue-sign {
+  --sign: var(--blue);
+}
+.amber-sign {
+  --sign: var(--amber);
+}
+.red-sign {
+  --sign: var(--red);
+}
+/* Each map is drawn for a wide page and for a phone. */
+.narrow-only {
+  display: none !important;
+}
+@media (width <= 760px) {
+  .narrow-only {
+    display: block !important;
+  }
+  .wide-only {
+    display: none !important;
+  }
+  .board .legend {
+    padding-block: 8px;
+    font-size: 13px;
+  }
+}
+
+/* On a window wide enough, the chosen part is explained beside the drawing,
+   so a press and its answer are in view together (scripts/check-figures.ts
+   measures it). The last child is the explanation. Without JavaScript every
+   text shows, so they stand under the drawing. */
+.board .stack {
+  container-type: inline-size;
+}
+@media (width > 1080px) and (scripting: enabled) {
+  .board.beside {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(336px, 31%, 384px);
+    grid-template-rows: 1fr;
+  }
+  .board.beside > * {
+    grid-column: 1;
+  }
+  .board.beside > :last-child {
+    grid-area: 1 / 2 / span 3;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+  .board.beside .legend {
+    border-top: 1px solid var(--line);
+    border-bottom: 0;
+    min-height: 48px;
+    column-gap: 24px;
+    padding-inline: 20px;
+  }
+}
+
+/* The opening of a page: its headline beside or over one sentence. It is
+   low, so the figure under it is in view with its explanation. */
+.opening {
+  padding-block: clamp(28px, 2.2vw, 34px) 26px;
+}
+.opening h1.display {
+  max-width: 17ch;
+}
+.opening .lede {
+  margin-top: 18px;
+}
+@media (width > 1000px) {
+  .opening {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: end;
+    gap: 6%;
+  }
+  .opening h1.display {
+    font-size: clamp(42px, 3.55vw, 51px);
+  }
+  .opening .lede {
+    margin: 0;
+    font-size: 17px;
+    line-height: 1.55;
+  }
+}
+/* A heading with a sentence at the left, a figure at the right. */
+.split {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  gap: 8%;
+  align-items: center;
+}
+.split .lede,
+.over .lede {
+  margin-top: 18px;
+}
+@media (width <= 860px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 34px;
+  }
+}

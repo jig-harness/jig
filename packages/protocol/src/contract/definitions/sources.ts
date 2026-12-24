@@ -1,7 +1,7 @@
 // Scope: the sources definitions of the hosted hub contract, the TypeBox
 // declaration of design/hub-protocol/schemas/sources.schema.json.
 import { Type } from "typebox";
-import { type ContractDocument, OneOf } from "../portable.ts";
+import { AssigneeNames, type ContractDocument, OneOf } from "../portable.ts";
 
 export const sources: ContractDocument = {
   file: "sources.schema.json",
@@ -91,6 +91,9 @@ export const sources: ContractDocument = {
         parentIssueId: Type.Optional(
           Type.Ref("common.schema.json#/$defs/nullableSubjectId"),
         ),
+        parentIssueRef: Type.Optional(
+          Type.Ref("common.schema.json#/$defs/issueDependencyRef"),
+        ),
         blockedBy: Type.Optional(
           Type.Array(Type.Ref("common.schema.json#/$defs/issueDependencyRef"), {
             maxItems: 64,
@@ -102,6 +105,7 @@ export const sources: ContractDocument = {
         assignee: Type.Optional(
           Type.Ref("common.schema.json#/$defs/nullableString"),
         ),
+        assignees: Type.Optional(AssigneeNames),
         assigneeId: Type.Optional(
           Type.Ref("common.schema.json#/$defs/nullableString"),
         ),
@@ -158,6 +162,7 @@ export const sources: ContractDocument = {
         title: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
         url: Type.Optional(Type.String({ minLength: 8, maxLength: 512 })),
         author: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+        assignees: Type.Optional(AssigneeNames),
         requestedReviewers: Type.Optional(
           Type.Array(Type.String({ minLength: 1, maxLength: 128 }), {
             maxItems: 64,

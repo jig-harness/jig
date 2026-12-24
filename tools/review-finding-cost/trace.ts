@@ -268,7 +268,6 @@ function detectUnnecessaryChange(
     independentStatus === "refuted" ||
     patchVerdict === "unnecessary" ||
     patchVerdict === "harmful" ||
-    hasRevert ||
     flagged
   );
 }

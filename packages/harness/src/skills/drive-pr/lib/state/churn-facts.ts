@@ -109,9 +109,101 @@ function judgedProblem(judged: unknown): string | null {
   if (!isRecord(judged)) return "judged must be an object";
   if (judged.severe !== undefined && typeof judged.severe !== "boolean")
     return "judged.severe must be true or false";
-  if (judged.blobs !== undefined && !isRecord(judged.blobs))
-    return "judged.blobs must map each path to an object id";
+  if (judged.blobs !== undefined) {
+    if (!isRecord(judged.blobs))
+      return "judged.blobs must map each path to an object id";
+    for (const [path, id] of Object.entries(judged.blobs)) {
+      if (!isObjectId(id))
+        return `judged.blobs gives ${JSON.stringify(path)} ${JSON.stringify(id)}, which is not a git object id`;
+    }
+  }
   return null;
+}
+
+/** Why `withdraw` in `--stdin-json` is malformed, or `null`. */
+function withdrawProblem(value: Record<string, unknown>): string | null {
+  if (value.withdraw === undefined) return null;
+  if (typeof value.withdraw !== "boolean")
+    return "withdraw must be true or false";
+  if (value.withdraw && value.round === undefined)
+    return "withdraw requires round";
+  if (
+    value.withdraw &&
+    (value.judged !== undefined ||
+      value.severe !== undefined ||
+      value.blobs !== undefined)
+  )
+    return "withdraw cannot be combined with judged, severe or blobs";
+  return null;
+}
+
+/** Exact fields a `record-paths --stdin-json` `roundEvidence` object may carry; `round` is stamped from state, never supplied by callers. */
+const RECORDED_ROUND_EVIDENCE_KEYS = new Set([
+  "head",
+  "newComments",
+  "unresolvedThreads",
+  "observedAt",
+  "buildFailed",
+  "hasConflict",
+]);
+
+/** Validate and project a `--stdin-json` `roundEvidence` object to its exact six fields. */
+function parseRecordedRoundEvidence(
+  raw: unknown,
+): { value?: RecordedRoundEvidence } | { problem: string } {
+  if (raw === undefined) return {};
+  if (!isRecord(raw))
+    return { problem: "roundEvidence must be a well-formed round observation" };
+  for (const key of Object.keys(raw)) {
+    if (!RECORDED_ROUND_EVIDENCE_KEYS.has(key))
+      return {
+        problem: `roundEvidence names unexpected field ${JSON.stringify(key)}`,
+      };
+  }
+  const candidate = {
+    head: raw.head,
+    newComments: raw.newComments,
+    unresolvedThreads: raw.unresolvedThreads,
+    observedAt: raw.observedAt,
+    buildFailed: raw.buildFailed,
+    hasConflict: raw.hasConflict,
+    round: 1,
+  };
+  if (!isRoundObservation(candidate))
+    return { problem: "roundEvidence must be a well-formed round observation" };
+  return {
+    value: {
+      head: candidate.head,
+      newComments: candidate.newComments,
+      unresolvedThreads: candidate.unresolvedThreads,
+      observedAt: candidate.observedAt,
+      buildFailed: candidate.buildFailed,
+      hasConflict: candidate.hasConflict,
+    },
+  };
+}
+
+function optionalRoundFields(
+  value: Record<string, unknown>,
+  roundEvidence: RecordedRoundEvidence | undefined,
+): {
+  round?: number;
+  judged?: RoundFacts;
+  withdraw?: boolean;
+  evidence?: RoundObservation;
+  roundEvidence?: RecordedRoundEvidence;
+} {
+  return {
+    ...(value.judged === undefined
+      ? {}
+      : { judged: value.judged as RoundFacts }),
+    ...(value.withdraw === true ? { withdraw: true } : {}),
+    ...(value.round === undefined ? {} : { round: value.round as number }),
+    ...(value.evidence === undefined
+      ? {}
+      : { evidence: value.evidence as RoundObservation }),
+    ...(roundEvidence === undefined ? {} : { roundEvidence }),
+  };
 }
 
 /**
@@ -127,6 +219,7 @@ export function parseRoundInput(text: string):
       facts: RoundFacts;
       round?: number;
       judged?: RoundFacts;
+      withdraw?: boolean;
       evidence?: RoundObservation;
       roundEvidence?: RecordedRoundEvidence;
     }
@@ -142,30 +235,23 @@ export function parseRoundInput(text: string):
   if (!isRecord(value)) return { problem: "not a JSON object" };
   const problem =
     inputProblem(value) ??
+    withdrawProblem(value) ??
     judgedProblem(value.judged) ??
-    observationProblem(value.evidence) ??
-    (value.roundEvidence !== undefined &&
-    (!isRecord(value.roundEvidence) ||
-      !isRoundObservation({ ...value.roundEvidence, round: 1 }))
-      ? "roundEvidence must be a well-formed round observation"
-      : null);
+    (value.judged !== undefined && value.round === undefined
+      ? "judged requires round"
+      : null) ??
+    (value.judged !== undefined &&
+    (value.severe !== undefined || value.blobs !== undefined)
+      ? "judged cannot be combined with severe or blobs"
+      : null) ??
+    observationProblem(value.evidence);
   if (problem !== null) return { problem };
-  const { severe, blobs } = value as RoundFacts & {
-    evidence?: RecordedRoundEvidence;
-  };
-  const judged = value.judged;
+  const roundEvidence = parseRecordedRoundEvidence(value.roundEvidence);
+  if ("problem" in roundEvidence) return roundEvidence;
+  const { severe, blobs } = value as RoundFacts;
   return {
     paths: value.paths as string[],
-    ...(judged === undefined ? {} : { judged: judged as RoundFacts }),
-    ...(value.round === undefined ? {} : { round: value.round as number }),
-    ...(value.evidence === undefined
-      ? {}
-      : { evidence: value.evidence as RoundObservation }),
-    ...(value.roundEvidence === undefined
-      ? {}
-      : {
-          roundEvidence: value.roundEvidence as RecordedRoundEvidence,
-        }),
+    ...optionalRoundFields(value, roundEvidence.value),
     facts: {
       ...(severe === undefined ? {} : { severe }),
       ...(blobs === undefined ? {} : { blobs }),

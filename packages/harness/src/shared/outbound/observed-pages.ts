@@ -5,10 +5,11 @@
  * once.
  *
  * - **Within one evaluation** (`withObservedEvaluation`), every ask for the
- *   same resource (the resolved repository scope and path) shares one reading.
- *   A failed reading is not kept: the next ask
- *   reads again. Outside an evaluation nothing is shared, so a long-lived
- *   process that polls never answers from an earlier poll.
+ *   same resource (the resolved repository scope and path) shares one reading
+ *   unless it guards a write. A cancelled reader stops waiting. If the reader
+ *   that started the request cancels it, a reader still waiting retries it.
+ *   A failed reading is not kept. Outside an evaluation nothing is shared,
+ *   so a long-lived process that polls never answers from an earlier poll.
  * - **Across evaluations**, every page is kept on disk with its URL, ETag,
  *   body and next link, in the forge's conditional-request cache
  *   (`gh-conditional.ts`'s directory, scope and switches). The next reading
@@ -56,6 +57,7 @@ import {
   writeJsonFile,
 } from "../gh-cache-storage.ts";
 import { log } from "../../../../../plugin/shared/log.ts";
+import { onAbort } from "../../../../../plugin/shared/process-deadline.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 import { coalesce } from "./coalesce.ts";
 import {
@@ -117,17 +119,10 @@ export interface ObservedOptions {
   /** The repository the path names (`owner/name`); derived from the path when left out. */
   repository?: string;
   /**
-   * Ends the read: a page or whole read under way is stopped, and none
-   * starts after it fires. The answer is then a failure (`aborted`).
+   * Stops scope probes, budget waits and running requests. The read answers
+   * `aborted` when the signal fires before it completes.
    */
   signal?: AbortSignal;
-}
-
-/** A child the transport hands over as it starts, so the read can end it. */
-interface SpawnedRead {
-  stop(): unknown;
-  /** Resolves when this child is no longer able to service a cancellation. */
-  exited?: Promise<void>;
 }
 
 type GhCall<R extends ObservedRun> = (
@@ -138,7 +133,7 @@ type GhCall<R extends ObservedRun> = (
     timeoutSec?: number;
     pagedWholeSec?: number;
     stderr?: "pipe" | "inherit" | "ignore";
-    onSpawn?: (handle: SpawnedRead) => void;
+    signal?: AbortSignal;
   },
 ) => Promise<R>;
 
@@ -348,34 +343,19 @@ export function namedRepository(path: string): string | null {
   return m === null ? null : `${m[1]}/${m[2]}`;
 }
 
-/**
- * Run `call` with the transport's `onSpawn` stopping the child when
- * `signal` fires; without a signal, `call` runs as it is.
- */
-async function stoppable<T>(
-  signal: AbortSignal | undefined,
-  call: (onSpawn?: (handle: SpawnedRead) => void) => Promise<T>,
-): Promise<T> {
-  if (signal === undefined) return call();
-  // A paged whole read may start one child per page: each gets its own stop.
-  const stops: Array<() => void> = [];
-  try {
-    return await call((handle) => {
-      const stop = () => void handle.stop();
-      stops.push(stop);
-      if (signal.aborted) stop();
-      else signal.addEventListener("abort", stop, { once: true });
-      // A paged transport can start and finish several children before its
-      // enclosing read completes. Do not leave their stop callbacks armed:
-      // their process identifiers may have been reused by a later abort.
-      void handle.exited?.then(
-        () => signal.removeEventListener("abort", stop),
-        () => signal.removeEventListener("abort", stop),
-      );
-    });
-  } finally {
-    for (const stop of stops) signal.removeEventListener("abort", stop);
-  }
+/** A REST read with response headers and a validator when one was kept. */
+export function conditionalArgs(
+  path: string,
+  etag: string | null,
+  caller?: string,
+): string[] {
+  return [
+    "api",
+    "-i",
+    ...(etag === null ? [] : ["-H", `If-None-Match: ${etag}`]),
+    ...(caller ? ["-H", `X-Drive-Pr-Caller: ${caller}`] : []),
+    path,
+  ];
 }
 
 /** Bind observed reads to a conditional-request cache and its process transport. */
@@ -401,22 +381,14 @@ export function createObservedPages<R extends ObservedRun>(
     left: number | undefined,
   ): Promise<PageAnswer | null> {
     if (ctx.signal?.aborted) return null;
-    const r = await stoppable(ctx.signal, (onSpawn) =>
-      ghCall(
-        [
-          "api",
-          "-i",
-          ...(etag ? ["-H", `If-None-Match: ${etag}`] : []),
-          ...(ctx.caller ? ["-H", `X-Drive-Pr-Caller: ${ctx.caller}`] : []),
-          url,
-        ],
-        definedFields({
-          cwd: ctx.cwd,
-          env: ctx.env,
-          timeoutSec: left,
-          onSpawn,
-        }),
-      ),
+    const r = await ghCall(
+      conditionalArgs(url, etag, ctx.caller),
+      definedFields({
+        cwd: ctx.cwd,
+        env: ctx.env,
+        timeoutSec: left,
+        signal: ctx.signal,
+      }),
     );
     if (r.timedOut || r.bufferExceeded || r.spawnFailed)
       return rejectedPage(r, "transport did not complete");
@@ -566,25 +538,22 @@ export function createObservedPages<R extends ObservedRun>(
     startMs: number,
     walked = 0,
   ): Promise<ObservedRun> {
-    if (ctx.signal?.aborted)
-      return aborted(path, walked > 0 ? walked : undefined);
+    if (ctx.signal?.aborted) return aborted(path, walked || undefined);
     const left = leftSec(ctx, startMs);
-    if (left === 0) return spent(path, walked > 0 ? walked : undefined);
+    if (left === 0) return spent(path, walked || undefined);
     const args = ["api", "--paginate", "--slurp", path];
-    const result = await stoppable(ctx.signal, (onSpawn) => {
-      const opts = definedFields({
-        cwd: ctx.cwd,
-        env: ctx.env,
-        stderr: ctx.stderr,
-        timeoutSec: left,
-        pagedWholeSec:
-          left !== undefined && left > deps.defaultTimeoutSec()
-            ? left
-            : undefined,
-        onSpawn,
-      });
-      return Object.keys(opts).length === 0 ? ghCall(args) : ghCall(args, opts);
+    const opts = definedFields({
+      cwd: ctx.cwd,
+      env: ctx.env,
+      stderr: ctx.stderr,
+      timeoutSec: left,
+      pagedWholeSec:
+        left !== undefined && left > deps.defaultTimeoutSec()
+          ? left
+          : undefined,
+      signal: ctx.signal,
     });
+    const result = await ghCall(args, opts);
     if (ctx.signal?.aborted)
       return aborted(
         path,
@@ -611,6 +580,8 @@ export function createObservedPages<R extends ObservedRun>(
     const file = entryFile(dir, scope, request);
     const kept = readEntry(file, request);
     const walked = await walk(path, kept, ctx, startMs, observedProgress);
+    if (ctx.signal?.aborted)
+      return aborted(path, observedProgress.pages || undefined);
     // Past the cap the forge client refuses the whole read too, after sending
     // every page again; a `gh` paging for itself has no cap and may finish.
     if (walked === null && observedProgress.overCap && forgeBudgetOn(ctx.env))
@@ -629,6 +600,39 @@ export function createObservedPages<R extends ObservedRun>(
     );
   }
 
+  /** Retry a shared read only when its original caller cancelled it. */
+  async function readShared(
+    path: string,
+    ctx: ObservedOptions,
+    scope: string,
+    startMs: number,
+    reads: Map<string, Promise<ObservedRun>>,
+  ): Promise<ObservedRun> {
+    const key = memoKey(path, scope);
+    for (;;) {
+      const progress: WalkProgress = { pages: 0, overCap: false };
+      const shared = coalesce(reads, key, async () => {
+        const answer = await read(path, ctx, scope, startMs, progress);
+        if (answer.code !== 0) reads.delete(key);
+        return answer;
+      });
+      const own = !walks.has(shared);
+      if (own) walks.set(shared, progress);
+      const answer = await withinBudget(
+        shared,
+        path,
+        ctx,
+        startMs,
+        own ? OWN_READ_GRACE_MS : 0,
+      );
+      if (ctx.signal?.aborted)
+        return answer.aborted
+          ? answer
+          : aborted(path, walks.get(shared)?.pages || undefined);
+      if (!answer.aborted) return answer;
+    }
+  }
+
   /**
    * `gh api --paginate --slurp <path>`'s answer, read as an observation (see
    * the module comment): shared within the current evaluation, revalidated
@@ -640,6 +644,7 @@ export function createObservedPages<R extends ObservedRun>(
     ctx: ObservedOptions = {},
   ): Promise<ObservedRun> {
     ctx = completed(path, ctx, deps.defaultTimeoutSec());
+    if (ctx.signal?.aborted) return aborted(path);
     const reads = evaluation.getStore();
     if (reads === undefined || ctx.guarding === true) return read(path, ctx);
     const startMs = currentMs();
@@ -647,23 +652,9 @@ export function createObservedPages<R extends ObservedRun>(
     const scopeCtx =
       remaining === undefined ? ctx : { ...ctx, timeoutSec: remaining };
     const scope = await deps.repoScope(scopeCtx);
+    if (ctx.signal?.aborted) return aborted(path);
     if (scope === null) return read(path, ctx, scope, startMs);
-    const key = memoKey(path, scope);
-    const progress: WalkProgress = { pages: 0, overCap: false };
-    const shared = coalesce(reads, key, async () => {
-      const answer = await read(path, ctx, scope, startMs, progress);
-      if (answer.code !== 0) reads.delete(key);
-      return answer;
-    });
-    const own = !walks.has(shared);
-    if (own) walks.set(shared, progress);
-    return withinBudget(
-      shared,
-      path,
-      ctx,
-      startMs,
-      own ? OWN_READ_GRACE_MS : 0,
-    );
+    return readShared(path, ctx, scope, startMs, reads);
   }
 
   return { ghObservedSlurp };
@@ -693,7 +684,7 @@ function completed(
   };
 }
 
-/** A shared reading, waited on no longer than this caller's own budget. */
+/** A shared reading, bounded by this caller's own budget and cancellation. */
 function withinBudget(
   shared: Promise<ObservedRun>,
   path: string,
@@ -707,15 +698,21 @@ function withinBudget(
   const pagesSoFar = () => walks.get(shared)?.pages || undefined;
   if (remainingMs <= 0) return Promise.resolve(spent(path, pagesSoFar()));
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopWaiting: (() => void) | undefined;
   const late = new Promise<ObservedRun>((done) => {
     timer = setTimeout(
       () => done(spent(path, pagesSoFar())),
       remainingMs + graceMs,
     );
+    if (graceMs === 0)
+      stopWaiting = onAbort(ctx.signal, () =>
+        done(aborted(path, pagesSoFar())),
+      );
   });
-  return Promise.race([shared.then((r) => ({ ...r })), late]).finally(() =>
-    clearTimeout(timer),
-  );
+  return Promise.race([shared.then((r) => ({ ...r })), late]).finally(() => {
+    clearTimeout(timer);
+    stopWaiting?.();
+  });
 }
 
 /** Mark a kept entry used, so pruning drops the entries nobody revalidates first. */

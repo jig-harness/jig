@@ -96,7 +96,7 @@ function stageOf(tx: Queries, workId: string, attempt: number) {
 
 /** The report that counts the run: the terminal one, unless only the proposal
  * states its tokens. */
-function countingReport(tx: Queries, workId: string, attempt: number) {
+export function countingReport(tx: Queries, workId: string, attempt: number) {
   const events = ["terminal", "proposal"].map((kind) =>
     canonicalJson(["result", workId, attempt, kind]),
   );
@@ -249,12 +249,23 @@ const startedBefore = (
       (agentRunOf(tx, workId, attempt)?.startedAtMs ?? keptFromMs) < keptFromMs,
   );
 
-/** The first merge of each pull request in the window, as the forge said it. */
-function mergesSince(tx: Queries, sinceMs: number): Evidence[] {
+/** Every partition that holds observations, found by seeking the key once per
+ * partition rather than reading the table. */
+const observedPartitions = sql`WITH RECURSIVE seen(p) AS (
+    SELECT min(p) FROM observation
+    UNION ALL SELECT (SELECT min(p) FROM observation WHERE p>seen.p) FROM seen
+    WHERE seen.p IS NOT NULL
+  ) SELECT p FROM seen WHERE p IS NOT NULL`;
+
+/** The first merge of each pull request in the window, as the forge said it.
+ * Naming every partition lets the key lead to the merges alone; the rows come
+ * in the order the table holds them, as a read of the whole table gave them. */
+export function mergesSince(tx: Queries, sinceMs: number): Evidence[] {
   const first = new Map<string, Evidence>();
   for (const merge of readEvidence(
     tx,
-    sql`o.source='forge-landed' AND o.occurred_ms>=${sinceMs} AND ${newestSql}`,
+    sql`o.p IN (${observedPartitions}) AND o.source='forge-landed'
+      AND o.occurred_ms>=${sinceMs} AND ${newestSql} ORDER BY o.rowid`,
   )) {
     if (isDisputed(merge) || merge.occurredAtMs === null) continue;
     const key = `${merge.partition} ${merge.binding}`;
@@ -286,14 +297,16 @@ function deliveryOf(
   if (!pullId || !opening) return "none";
   const attempts = deliveringAttempts(tx, pullId, opening, openedBy);
   const works = [...new Set(attempts.map(([workId]) => workId))];
-  const boundary: Boundary = union([
-    boundaries.of(merge),
-    ...works.map((workId) => boundaries.ofInputs(workId)),
+  const own = boundaries.of(merge);
+  const scoped: Boundary = union([
+    own,
+    ...works.map((workId) => boundaries.qualifiedInputs(workId)),
   ]);
-  const seen = sight.of(boundary);
+  const seen = sight.of(scoped);
   if (seen === "hidden") return "none";
   if (seen !== "visible") return "withheld";
   const mergedAtMs = merge.occurredAtMs as number;
+  const boundary = union([own, ...works.map(boundaries.ofInputs)]);
   if (isPurged(tx, boundary, mergedAtMs)) return "none";
   if (startedBefore(tx, attempts, keptFromMs)) return "beyond-kept";
   return {
@@ -330,6 +343,11 @@ export function readDeliveredUsage(
   const deliveries: Delivery[] = [];
   const left = { withheld: 0, "beyond-kept": 0, none: 0 };
   for (const merge of mergesSince(tx, nowMs - days * DAY_MS)) {
+    if (
+      merge.partition.startsWith("repo:") &&
+      !sight.seesPartition(merge.partition)
+    )
+      continue;
     const delivery = deliveryOf(tx, merge, joined);
     if (typeof delivery === "string") left[delivery] += 1;
     else deliveries.push(delivery);

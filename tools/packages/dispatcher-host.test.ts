@@ -250,10 +250,12 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       rmSync(world.path("ledger-busy"));
       await loop.ended(0);
       expect(await loop.event("launch-refused")).toMatchObject({
-        state: "refused",
+        state: "not-started",
+        code: "deadline-passed",
       });
       expect(agentLog(suite)).toEqual([]);
-      expect(terminalOf(world)).toEqual(["released:refused-before-launch"]);
+      expect(launchesOf(world)).toEqual([]);
+      expect(terminalOf(world)).toEqual(["released:source-ineligible"]);
     },
     SLOW,
   );
@@ -279,7 +281,10 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       await second.event("following");
       expect(isolatedProcesses(suite)).toEqual([]);
       expect(terminalOf(world)).toEqual(["released:host-shutdown"]);
-      expect(world.leftovers()).toEqual([]);
+      expect(world.slots()).toMatchObject([
+        { phase: "cleanup", cleanup: { exitObserved: true } },
+      ]);
+      expect(world.leftovers().length).toBeGreaterThan(0);
       // The work itself goes on, as a new attempt.
       planAgent(suite, PICKUP);
       await world.offer({ offerId: hex("c"), evaluation: 2 });

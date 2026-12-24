@@ -1,9 +1,10 @@
 // Scope: what the `dispatch` command and the evaluator share when they offer a
 // GitHub issue: its identity as work, the hosts it can go to, the terms of the
 // offer, and the one turn that keeps the two from undoing each other.
-import type { AllowedProviders } from "@jig/protocol/contract";
+import type { AllowedProviders, TestPostgres } from "@jig/protocol/contract";
+import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
 import {
-  sameTargetRepository,
+  confirmsRepository,
   type TrackerBinding,
 } from "../core/source-bindings/mode-record.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
@@ -11,6 +12,9 @@ import {
   type GithubReader,
   type GithubRepository,
   issueTarget,
+  type LabelledRepositories,
+  type RouteRefusal,
+  routeIssue,
   type SourceRefresher,
   type SourceScope,
 } from "../intake/index.ts";
@@ -19,13 +23,55 @@ import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import {
   type ExclusiveTarget,
   type OfferTerms,
+  type SourceItemView,
   trackerPartition,
 } from "../storage/index.ts";
 import { canonicalJson } from "../storage/records.ts";
 
 export interface LinearTeamTarget {
   readonly teamId: string;
+  /** Where every issue of the team goes, or the first of `labelled`. */
   readonly repository: GithubRepository;
+  /** Set when the issue's labels choose among several repositories. */
+  readonly labelled?: {
+    readonly mapping: LabelledRepositories;
+    readonly repositories: readonly GithubRepository[];
+  };
+}
+
+/** Every repository that the team's issues can go to. */
+export const teamRepositories = ({
+  repository,
+  labelled,
+}: LinearTeamTarget): readonly GithubRepository[] =>
+  labelled?.repositories ?? [repository];
+
+/** What the store last read of an issue's labels. */
+type LabelView = Pick<SourceItemView, "labels" | "families">;
+
+/** The repository of one issue of the team by its last read labels, and why it
+ * is not offered there. */
+export function teamRoute(
+  { repository, labelled }: LinearTeamTarget,
+  item: LabelView | undefined,
+  confirmed?: ReadonlySet<string>,
+): { readonly repository: GithubRepository; readonly refusal?: RouteRefusal } {
+  if (!labelled) return { repository };
+  const { issueLabels } = item?.families ?? {};
+  // The item keeps its last known labels when a read could not see them all.
+  const isWhole = !!issueLabels && issueLabels.coverage !== "unknown";
+  const { repositoryId, refusal } = routeIssue(
+    labelled.mapping,
+    item && isWhole ? item.labels : null,
+    confirmed,
+  );
+  return {
+    repository:
+      labelled.repositories.find(
+        (known) => known.repositoryId === repositoryId,
+      ) ?? repository,
+    ...(refusal ? { refusal } : {}),
+  };
 }
 
 export interface LinearIssueSource {
@@ -76,23 +122,31 @@ export const OFFER_MS = 600_000;
 export const repoName = ({ owner, name }: GithubRepository) =>
   `${owner}/${name}`.toLowerCase();
 
-/** Reads the policy only for a repository within the enrolled host's scope. */
+async function readScopedBase(
+  issueSource: IssueSource | undefined,
+  repositoryId: string,
+  scope: readonly string[],
+) {
+  const repository = issueSource?.repositories.find(
+    (one) => one.repositoryId === repositoryId && scope.includes(repoName(one)),
+  );
+  if (!issueSource || !repository) return undefined;
+  const base = await issueSource.reader.base(
+    repository,
+    AbortSignal.timeout(10_000),
+  );
+  return base.ok ? base.value : undefined;
+}
+
+/** Reads the parking policy only for a repository within the enrolled host's scope. */
 export function githubParkingFor(issueSource: IssueSource | undefined) {
   return async (repositoryId: string, scope: readonly string[]) => {
-    const repository = issueSource?.repositories.find(
-      (one) =>
-        one.repositoryId === repositoryId && scope.includes(repoName(one)),
-    );
-    if (!issueSource || !repository) return undefined;
-    const base = await issueSource.reader.base(
-      repository,
-      AbortSignal.timeout(10_000),
-    );
-    if (!base.ok || !base.value.githubParking) return undefined;
-    const { githubParking, holdLabels } = base.value;
+    const base = await readScopedBase(issueSource, repositoryId, scope);
+    if (!base?.githubParking || base.holdLabels === null) return undefined;
+    const { githubParking, holdLabels } = base;
     const protectedLabels = [
-      ...(holdLabels ?? []),
-      issueSource.pickupLabel,
+      ...(holdLabels ?? DEFAULT_HOLD_LABELS),
+      issueSource?.pickupLabel,
     ].map((label) => label?.toLowerCase());
     if (
       [githubParking.targetState, ...githubParking.removeLabels].some((label) =>
@@ -101,6 +155,24 @@ export function githubParkingFor(issueSource: IssueSource | undefined) {
     )
       return undefined;
     return githubParking;
+  };
+}
+
+/** Reads the close label-removal policy only for a repository within the
+ * enrolled host's scope, always keeping hold and pickup labels out. */
+export function githubCloseLabelsFor(issueSource: IssueSource | undefined) {
+  return async (repositoryId: string, scope: readonly string[]) => {
+    const base = await readScopedBase(issueSource, repositoryId, scope);
+    if (!base?.githubCloseLabels || base.holdLabels === null) return undefined;
+    const { githubCloseLabels, holdLabels } = base;
+    const protectedLabels = new Set(
+      [...(holdLabels ?? DEFAULT_HOLD_LABELS), issueSource?.pickupLabel]
+        .filter((label): label is string => typeof label === "string")
+        .map((label) => label.toLowerCase()),
+    );
+    return githubCloseLabels.filter(
+      (label) => !protectedLabels.has(label.toLowerCase()),
+    );
   };
 }
 
@@ -123,13 +195,13 @@ export const trackerSubject = (
   trackerNamespace: teamId,
 });
 
-/** Whether a verified tracker binding pins the configured target repository by stable ID. */
+/** Whether a person confirmed the configured repository for the team, by stable ID. */
 export function trackerBindingMatchesRepository(
   binding: TrackerBinding | undefined,
   forgeId: string,
   repository: Pick<GithubRepository, "ownerId" | "repositoryId">,
 ): boolean {
-  return sameTargetRepository(binding?.targetRepository, {
+  return confirmsRepository(binding, {
     forgeId,
     ownerId: repository.ownerId,
     repoId: repository.repositoryId,
@@ -199,6 +271,7 @@ export function pickupTerms(
     readonly baseSha: string;
     readonly baseBranch: string;
     readonly allowedProviders?: AllowedProviders | null | undefined;
+    readonly testPostgres?: TestPostgres | undefined;
   },
 ): OfferTerms {
   const {
@@ -209,6 +282,7 @@ export function pickupTerms(
     baseSha,
     baseBranch,
     allowedProviders,
+    testPostgres,
   } = offer;
   return {
     ...work,
@@ -221,7 +295,13 @@ export function pickupTerms(
     repo,
     actionKind: "pickup",
     ...(allowedProviders ? { allowedProviders } : {}),
-    offered: { targetKind: "pickup", itemId: number, baseSha, baseBranch },
+    offered: {
+      targetKind: "pickup",
+      itemId: number,
+      baseSha,
+      baseBranch,
+      ...(testPostgres ? { testPostgres } : {}),
+    },
     lifetimeMs: OFFER_MS,
   };
 }

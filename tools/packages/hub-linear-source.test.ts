@@ -41,6 +41,7 @@ import {
   TEAM,
   WORKSPACE,
 } from "./hub-linear-fixture.ts";
+import { stubRunners } from "./hub-linear-e2e-harness.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { sourcesConfig, until } from "./hub-sources-fixture.ts";
 
@@ -100,6 +101,18 @@ describe("Linear source configuration", () => {
       { ...base.linear, teamRepositories: {} },
       { ...base.linear, teamRepositories: { "other-team": REPO_ID } },
       { ...base.linear, teamRepositories: { [TEAM]: "9999" } },
+      { ...base.linear, teamRepositories: { [TEAM]: {} } },
+      { ...base.linear, teamRepositories: { [TEAM]: { byLabel: {} } } },
+      {
+        ...base.linear,
+        teamRepositories: { [TEAM]: { byLabel: { " web": REPO_ID } } },
+      },
+      {
+        ...base.linear,
+        teamRepositories: {
+          [TEAM]: { byLabel: { web: REPO_ID }, others: REPO_ID },
+        },
+      },
       { ...base.linear, callsPerHour: 0 },
     ]) {
       expect(() => readSources({ ...base, linear })).toThrow();
@@ -111,6 +124,47 @@ describe("Linear source configuration", () => {
         linear: { ...base.linear, teamRepositories: { [TEAM]: REPO_ID } },
       }),
     ).toThrow();
+  });
+});
+
+describe("a team whose issues go to repositories by label", () => {
+  test("is read beside one with a single repository, and an unconfigured repository is refused by its setting", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "jig-linear-cfg-label-"));
+    directories.push(cwd);
+    const base = sourcesConfig(cwd);
+    const [first] = base.github.repositories;
+    const github = {
+      ...base.github,
+      repositories: [first, { ...first, name: "other", repositoryId: "1002" }],
+    };
+    const linear = {
+      ...base.linear,
+      teamIds: [TEAM, "team-2"],
+      pickupLabel: PICKUP_LABEL,
+    };
+    const labelled = {
+      default: REPO_ID,
+      byLabel: { "repo:other": "1002", "repo:sample": REPO_ID },
+    };
+    const teamRepositories = { [TEAM]: labelled, "team-2": REPO_ID };
+    expect(
+      readSources({ ...base, github, linear: { ...linear, teamRepositories } })
+        .linear?.teamRepositories,
+    ).toEqual(teamRepositories);
+    for (const wrong of [
+      { ...labelled, default: "9999" },
+      { byLabel: { ...labelled.byLabel, "repo:gone": "9999" } },
+    ])
+      expect(() =>
+        readSources({
+          ...base,
+          github,
+          linear: {
+            ...linear,
+            teamRepositories: { ...teamRepositories, [TEAM]: wrong },
+          },
+        }),
+      ).toThrow("teamRepositories names an unconfigured repository");
   });
 });
 
@@ -842,7 +896,7 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
             events.push({ event, ...(details ? { details } : {}) }),
         },
         seats,
-        { isUsable: () => true, ready: async () => ({}) } as never,
+        stubRunners(),
         new AbortController().signal,
       );
       const result = await attempts.take({

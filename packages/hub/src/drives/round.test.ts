@@ -4,7 +4,13 @@ import type {
   PullCheck,
   PullReadinessFacts,
 } from "../core/pull-readiness.ts";
-import { nextRound, repairedItself, type RoundFacts } from "./round.ts";
+import {
+  nextRound,
+  REPAIR_READ_BOUND_MS,
+  repairedItself,
+  repairPlace,
+  type RoundFacts,
+} from "./round.ts";
 
 const head = "a".repeat(40);
 const other = "b".repeat(40);
@@ -110,6 +116,33 @@ const rounds = (
     baseSha: baseSha ?? other,
   }));
 const conflicting = readiness([], { mergeable: "CONFLICTING", points });
+
+test("a review response can carry failed checks without reading base history", () => {
+  let baseReads = 0;
+  const facts: RoundFacts = {
+    ...open,
+    readiness: readiness([check("failed")], { points }),
+    get baseFailedChecks() {
+      baseReads += 1;
+      return baseGates;
+    },
+  };
+  expect(nextRound(facts)).toMatchObject({
+    kind: "round",
+    round: { task: "review.respond", checks: gatesRun },
+  });
+  expect(baseReads).toBe(0);
+});
+
+test("a repair at its limit still waits when all its checks fail on the base", () => {
+  expect(
+    nextRound({
+      ...open,
+      baseFailedChecks: baseGates,
+      rounds: rounds([head], [head], [head], [head], [head]),
+    }),
+  ).toEqual({ kind: "wait", reason: "base-red" });
+});
 
 const cases: [string, Partial<RoundFacts>, object][] = [
   [
@@ -389,9 +422,9 @@ const cases: [string, Partial<RoundFacts>, object][] = [
     },
   ],
   [
-    "a conflict that the forge has not confirmed asks for nothing",
+    "a comparison the forge has not confirmed waits for evidence",
     { readiness: readiness([check("passed")], { mergeable: "UNKNOWN" }) },
-    { kind: "none" },
+    { kind: "wait", reason: "evidence" },
   ],
   [
     "a conflict waits for the policy that names the labels of a hold",
@@ -492,4 +525,21 @@ test("a conflict is over once the forge can merge the same commits", () => {
     false,
   );
   expect(repairedItself(round, readiness([]))).toBe(true);
+});
+
+test("a required check that never started holds a repair place only as a bounded wait", () => {
+  const facts = { ...open, readiness: readiness([], { points }) };
+  const decision = nextRound(facts);
+  expect(decision).toEqual({ kind: "wait", reason: "checks" });
+  const now = 10 * REPAIR_READ_BOUND_MS;
+  expect(repairPlace(facts, decision, 0, now, true)).toBeUndefined();
+  expect(repairPlace(facts, decision, now - 1, now, false)).toBeUndefined();
+  expect(repairPlace(facts, decision, now - 1, now, true)).toBe("read");
+  const running = {
+    ...open,
+    readiness: readiness([check("pending")], { points }),
+  };
+  expect(repairPlace(running, nextRound(running), 0, now, false)).toBe(
+    "checks",
+  );
 });

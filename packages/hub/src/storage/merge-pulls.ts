@@ -1,3 +1,5 @@
+import { holds, holdsOn, repositoriesWith } from "../core/viewer/access.ts";
+import { publisherBasePending } from "./base-mergeability.ts";
 import type { MergeCheckSummary, MergeControl } from "@jig/protocol/contract";
 import { withWorkControls } from "../core/pull-readiness.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
@@ -9,7 +11,7 @@ import {
   readEnrollments,
   type StoredEnrollment,
 } from "./enrollment-records.ts";
-import { baseAdvanced, branchWishes } from "./merge-branch.ts";
+import { branchWishes } from "./merge-branch.ts";
 import {
   currentMergeWish,
   readMergeWish,
@@ -71,8 +73,9 @@ export function* mergePulls(
   workId: string,
   scope: MergeDecisionScope,
 ): Generator<Pull> {
+  const readable = repositoriesWith(scope.access, "work.read");
   const visible = scope.repositories.filter(({ repoId }) =>
-    scope.access.repositories.includes(repoId),
+    readable.includes(repoId),
   );
   const ids = visible.map(({ repositoryId }) => repositoryId);
   const items = workItemOperations(db, () => scope.nowMs);
@@ -135,19 +138,16 @@ function originsOf(
   ].flatMap((workId) => items.workItem(workId, ids) ?? []);
 }
 
-function waits(
-  db: Queries,
-  { work, pull, origins, repoId }: Pull,
-  nowMs: number,
-) {
+function waits(db: Queries, { work, pull, origins }: Pull, nowMs: number) {
   const relevant = [work, pull, ...origins];
   const pending = relevant.flatMap(({ attempt }) =>
     attempt?.terminal === null ? [attempt] : [],
   );
   const controls = relevant.flatMap((item) => item.controls);
   const reasons = [...(pull.pullJudgment?.reasons ?? ["evidence" as const])];
-  const { baseSha, approval } = pull.item;
-  if (baseAdvanced(db, repoId, approval?.baseRef, baseSha ?? undefined))
+  if (
+    publisherBasePending(db, pull.item.partition, pull.item.approval?.baseRef)
+  )
     reasons.push("evidence");
   if (pending.some(({ leaseExpiresAtMs }) => leaseExpiresAtMs <= nowMs))
     reasons.push("evidence");
@@ -203,7 +203,7 @@ function controlsFor(
   const { state, headSha } = pull.item;
   return evaluateMergeControls(
     {
-      permitted: access.capabilities.includes("work.merge"),
+      permitted: holdsOn(access, "work.merge", target.repoId),
       computer,
       identityReady: readiness?.identityReady === true,
       isolated: readiness?.identityReady === true && hostsIsolated(db, scope),
@@ -296,6 +296,21 @@ export function liveMergeWish(
     : wish;
 }
 
+/** The failed checks and unread facts beside the waits they explain. */
+function blockerDetails(
+  judgment: Pull["pull"]["pullJudgment"],
+): Pick<MergeControl, "failedChecks" | "unread"> {
+  const reasons = judgment?.reasons ?? [];
+  const failedChecks = reasons.includes("check-failed")
+    ? (judgment?.failedChecks ?? [])
+    : [];
+  const unread = reasons.includes("evidence") ? (judgment?.unread ?? []) : [];
+  return {
+    ...(failedChecks.length ? { failedChecks: [...failedChecks] } : {}),
+    ...(unread.length ? { unread: [...unread] } : {}),
+  };
+}
+
 function fullMergeDetails(
   { pull, work, origins }: Pull,
   scope: MergeDecisionScope,
@@ -303,11 +318,18 @@ function fullMergeDetails(
   const judgment = pull.pullJudgment;
   const changed = judgment?.changedFiles;
   const inventory = changed?.files;
-  const releases = scope.access.capabilities.includes("work.operate")
+  const { access, repositories } = scope;
+  const operates = ({ item }: WorkItem) =>
+    repositories.some(
+      ({ repositoryId, repoId }) =>
+        repositoryId === item.repositoryId &&
+        holdsOn(access, "work.operate", repoId),
+    );
+  const releases = holds(access, "work.operate")
     ? [
         ...new Map(
           [work, pull, ...origins]
-            .filter(({ controls }) => controls.length)
+            .filter((held) => held.controls.length && operates(held))
             .map(({ workId, item, order, holds }) => [
               workId,
               {
@@ -323,6 +345,7 @@ function fullMergeDetails(
     : [];
   return {
     ...(releases.length ? { releases } : {}),
+    ...blockerDetails(judgment),
     ...(changed &&
     inventory &&
     inventory.length <= 299 &&
@@ -353,7 +376,7 @@ function baseQueue(
   if (
     !baseRef ||
     !repositoryId ||
-    !scope.access.capabilities.includes("work.merge")
+    !holdsOn(scope.access, "work.merge", target.repoId)
   )
     return undefined;
   const records = branchWishes(db, target.repoId, baseRef, nowMs, epoch);

@@ -127,12 +127,16 @@ Step 2 returned `reuse`, run the scouts it names once item 2 has started the
 issue as subagents using the scout role.
 
 **Deriving the route (`do-item determine_route`).** It prints
-`{ agent, type, tier, effort, model, runtime_model, runtime_effort, runtime, declared, fields, reasons }`:
+`{ agent, type, tier, effort, model, runtime_model, delegation_model, runtime_effort, runtime, declared, fields, reasons }`:
 the agent as above, the type's row of `routing.types` raised one step each by
 a flag label, an area's mandatory review, a size too large to batch and the
-`hitl` label, capped at `max`, and the selected model (`runtime_model` is the
-resolved identifier the runtime would receive); `reasons` names the rule
-behind each part, a configuration rule in the wording of
+`hitl` label, capped at `max`, and the selected model. A compatible CLI
+receives the catalog ID in `runtime_model`. An alias-only launcher receives
+the family alias there. When the route selects a model, `delegation_model`
+gives its subagent spelling. Claude Code's Agent tool receives the family
+alias, Codex receives the model ID, and an ID the configuration names
+passes as written. The `reasons` array names the rule behind each part
+in the wording of
 [the rule matchers' chapter](../../../protocol/rule-matchers.md)
 ([configuration reference](../../../CONFIGURATION.md#routing)). Put the tier,
 the effort, the model and the effort's reasons (its base row and every raise
@@ -142,10 +146,11 @@ in `reasons`) in the status message, e.g.
 The route is forwarded only in a
 [dispatched pass](dispatched-passes.md), whose first prompt carries the line
 `route: rules`, and only when `declared` is `true`: item 4's delegation then
-passes `runtime_model` as the subagent's model and `runtime_effort` as its
-effort, field by field where the harness's subagent tool takes it, and the fix
-loop after the review delegates with the same values; a field the tool does
-not take is not forwarded, and the status message says so.
+passes `delegation_model` as the subagent's model and
+`runtime_effort` as its effort, field by field where the harness's subagent
+tool takes it, and the fix loop after the review delegates with the same
+values; a field the tool does not take is not forwarded, and the status
+message says so.
 `do-item determine_route` accepts provider model identifiers in shared routing for
 compatible CLI launches. Before forwarding to a delegated runtime that accepts
 family aliases only, first resolve the delegated agent's effective definition,
@@ -230,14 +235,16 @@ confirmed it, and an unconfirmed one leaves the claim standing (report it).
 
 A person who knowingly decides to start the item ahead of its open blockers
 may clear an `"overridable": true` refusal by writing the person's exact words
-to a file with the file-writing tool (never interpolating them into shell
-source, so apostrophes, quotes, `$()` and leading `--` pass as literal data in
-both Bash and PowerShell), then claiming again:
+to a file in a newly created private temporary directory outside the
+checkout. Limit access to the current user. Use the file-writing tool so
+apostrophes, quotes, `$()` and leading `--` pass as literal data in Bash and
+PowerShell. Pass the file's path when claiming again.
 
 ```bash
 bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker claim "<KEY>" --override-blockers-file "<reason-file>"
 ```
 
+Delete the file and its temporary directory once the command returns.
 For a short plain-text reason passed directly on the command line,
 `--override-blockers=<reason>` also works; always use
 `--override-blockers-file` whenever the reason comes from a person's free text
@@ -255,44 +262,82 @@ title, state and assignee, an unreadable one with its key alone) and its
 `consequence` text as the JSON gives them, or, for a preflight refusal, its
 reason. Then ask the user as [Asking the user](../SKILL.md#asking-the-user)
 says, with not starting the item as the default, and take the reason in their
-words; with nobody there to answer, stop and report the refusal. An empty
-reason is a usage error; `--override-blockers-file` (and
-`--override-blockers=<reason>`) also handles a reason that begins with `--`.
+words; with nobody there to answer, stop and report the refusal. A reason file
+must be a regular file of at most 8192 bytes. A blank reason, including one
+made only of invisible controls, is a usage error. Both
+`--override-blockers-file` and `--override-blockers=<reason>` accept reasons
+that begin with `--`.
 
 The override clears only those refusals: the item's state, its assignment, the
 `blocked` state, `do_item.claim_from`, another claim's marker and every other
 preflight refusal still refuse. Before it writes, the claim prints the open
 blockers (key, title, state, assignee) and one consequence statement on stderr;
-show both to the person. Once the claim lands it posts one comment recording
-the override with a stable attempt marker
+show both to the person. Once the claim lands Jig tries to post an audit comment
+with a stable attempt marker
 (`<!-- jig:blocker-override {"attempt":"<id>"} -->`), adds the label
 `do_item.override_label` names where the repository sets one (Jig never
 removes it), carries the override in the claim marker with
 `do_item.claim_marker`, and prints it as `"override"` in its JSON (the attempt
 id, the reason, the person, the blockers, and whether the comment and label
 were written). Persistent records (the override comment and the claim marker)
-include a blocker's title, state and assignee only when the tracker adapter
-verifies shared visibility (`sharedVisibility: true`); otherwise they record
-only the blocker's key. Neither failure undoes the claim. Report
+keep blocker keys. Where the tracker adapter verifies shared visibility
+(`sharedVisibility: true`), the comment also records the title, state and
+assignee, and the claim marker records the state. The comment shows dynamic
+text as literal Markdown. For an overridden preflight refusal, the comment
+records a fixed statement and the claim marker stores `preflight: "blockers"`.
+Neither failure undoes the claim. Report
 `"override": {"comment": {"posted": false}}` or
 `"override": {"label": {"added": false}}` to the person with its `status` and
 `reason`. Never blindly repost an override comment without its marker: when
 `override.comment.status` is `"not_posted"` (the write was proven unsent),
-write `<file>` with a `## Blocker override` heading, the person, the reason,
-each blocker (key alone unless `sharedVisibility` is `true`), the consequence,
-and the exact `override.comment.marker` line from the JSON, then run
-`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker comment "<KEY>" --body-file <file>`.
-That command checks existing trusted comments for the attempt id before
-posting, skips posting if it already landed, and exits `1` with
-`"status": "indeterminate"` when comments cannot be read or the write cannot
-be confirmed; on `"indeterminate"` never run `comment` again: the first write
-may have landed but not yet be listed. Report the indeterminate outcome and
-attempt id to the person. The pull request carries the `## Blocker override`
-section [pr-policy.md](pr-policy.md) describes. A person resuming their own
-interrupted pickup of an `in_progress` item tells you so, and you go on from
-here without the claim. Exit `5` is the tracker's rate limit: stderr names the
-time it resets (`RATE-LIMITED until <time>`); stop the pickup and report that
-time, as [dispatched-passes.md](dispatched-passes.md) says for a pass.
+write `<file>` in a private temporary directory with a `## Blocker override`
+heading, the claim identity, the reason, each blocker (key alone unless
+`sharedVisibility` is `true`) and the consequence. Replace control and format characters and Unicode line and
+paragraph separators in dynamic text with spaces. Put each resulting
+value in an inline code span. For values with backticks, use a delimiter
+longer than any backtick run in the value, with a space just inside each
+delimiter. If the JSON has `override.preflight`, add this bullet before
+the consequence.
+
+```markdown
+- the repository's preflight check refused the claim on blockers (its message is not recorded)
+```
+
+End the body with the exact `override.comment.marker` line from the JSON,
+then run the recovery command.
+
+```bash
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker comment "<KEY>" --body-file "<file>"
+```
+
+The command checks existing trusted comments for the attempt before posting.
+Delete the temporary file and directory once it returns. An unreadable listing or a write that cannot be confirmed exits `1` with
+`"status": "indeterminate"`. On that outcome, report the attempt id and
+outcome to the person. The first write may have landed and can still appear
+in the listing, so stop recovery there. Retain the override details for the
+pull request's [Blocker override section](pr-policy.md#opening-arguments-and-body-rules).
+
+**Resume a claim.** When a person confirms they are resuming their own
+interrupted pickup of an `in_progress` item, use their saved claim result,
+the trusted override comment for that claim, or its claim marker to recover
+the override reason and blocker keys before continuing without another claim.
+If the record is unavailable or incomplete, confirm with the claimant
+whether they overrode blockers and recover any missing reason or keys from
+them. Carry those details into the pull request.
+
+Exit `5` is the tracker's rate limit. Report the reset time from stderr
+(`RATE-LIMITED until <time>`) and stop the pickup, as
+[dispatched-passes.md](dispatched-passes.md) says for a pass.
+
+**Native Linear claim.** When using Linear's own tools, read the item's
+incoming blocking relations and the state of each blocker before the claim.
+Use the relation data from `mcp__linear__get_issue` with relations included,
+or the read-only `do-item tracker relations "<KEY>"` command from
+[Tracker operations](config-and-tracker.md#tracker-operations). Follow each
+`blocked_by` relation and verify its issue is completed, canceled or duplicate.
+If a blocker is open or the relations or a blocker's state cannot be verified,
+stop the native claim and use the scripted claim path where authorized.
+An override always uses that scripted path.
 
 ## Delegation, installed dependencies, and footprint
 

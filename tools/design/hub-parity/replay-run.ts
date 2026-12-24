@@ -18,6 +18,7 @@ import { isShipped } from "../../plugin/artifact.ts";
 import {
   readBounded,
   readWithin,
+  settleRooted,
   spawnRooted,
 } from "../../../lib/tree-root.ts";
 import { withoutLeakyGitEnv } from "../../../plugin/shared/guarded-git-spawn.ts";
@@ -27,6 +28,7 @@ import {
   type AreaRun,
   type Deletion,
   deletionRows,
+  provenRuns,
   type ReplayRecord,
   readDeletions,
   replayPath,
@@ -54,6 +56,8 @@ export class ReplayError extends Error {
 export interface ReplayOptions {
   /** Repeat every area's run on the same install to time it warm. */
   warm: boolean;
+  /** Keep each passing archived run of the same release bytes, and run the rest. */
+  missing: boolean;
   /** How long one area's run may take, lock wait included. */
   timeoutMs: number;
   /** Prints progress. */
@@ -73,18 +77,18 @@ export async function spawnOk(
     stderr: "pipe",
     timeoutSec,
   });
+  const settled = settleRooted(tree);
   const output = Promise.all([
-    readBounded(tree.child.stdout, tree.ended),
-    readBounded(tree.child.stderr, tree.ended),
+    readBounded(tree.child.stdout, settled),
+    readBounded(tree.child.stderr, settled),
   ]);
-  const end = await tree.ended;
-  tree.end("SIGKILL");
-  const [stdout, stderr] = await output;
-  const gone = await tree.rootExited();
-  const cleanup = tree.cleanupError();
+  const [
+    { end, rootGone: gone, cleanupError: cleanup, timedOut },
+    [stdout, stderr],
+  ] = await Promise.all([settled, output]);
   tree.release();
   const failed =
-    tree.timedOut() ||
+    timedOut ||
     !end.reported ||
     !gone ||
     cleanup !== undefined ||
@@ -94,7 +98,7 @@ export async function spawnOk(
   if (failed) {
     const reason =
       cleanup ??
-      (tree.timedOut()
+      (timedOut
         ? `timed out after ${timeoutSec}s`
         : end.startError?.message || stderr.text.trim() || `exit ${end.code}`);
     throw new ReplayError(`${what}: ${reason}`);
@@ -261,18 +265,18 @@ export async function runArea(
     stderr: "pipe",
     timeoutSec: timeoutMs / 1000,
   });
+  const settled = settleRooted(tree);
   const output = Promise.all([
-    watch.read(tree.child.stdout, tree.ended),
-    watch.read(tree.child.stderr, tree.ended),
+    watch.read(tree.child.stdout, settled),
+    watch.read(tree.child.stderr, settled),
   ]);
-  const end = await tree.ended;
-  tree.end("SIGKILL");
-  const [stdoutRead, stderrRead] = await output;
-  const gone = await tree.rootExited();
-  const cleanup = tree.cleanupError();
+  const [
+    { end, rootGone: gone, cleanupError: cleanup, timedOut },
+    [stdoutRead, stderrRead],
+  ] = await Promise.all([settled, output]);
   tree.release();
   const failed =
-    tree.timedOut() ||
+    timedOut ||
     !end.reported ||
     !gone ||
     cleanup !== undefined ||
@@ -372,7 +376,11 @@ export async function replayRelease(
   options: ReplayOptions,
 ): Promise<ReplayRecord> {
   const { deletions, captured } = target(parityDir);
-  const areas = runAreas(deletions);
+  const listed = runAreas(deletions);
+  const kept = options.missing
+    ? provenRuns(parityDir, captured, listed, options.warm)
+    : [];
+  const areas = listed.filter((area) => !kept.some((run) => run.area === area));
   const cache = outsideDir(repo, "jig-hub-replay-cache-");
   let root: string | null = null;
   try {
@@ -384,7 +392,8 @@ export async function replayRelease(
       throw new ReplayError(
         `${captured.tag} has no ${missing.join(", ")} to replay`,
       );
-    const runs = await runAll(tree, areas, sessionFreeEnv(cache), options);
+    const ran = await runAll(tree, areas, sessionFreeEnv(cache), options);
+    const runs = [...kept, ...ran].sort((a, b) => a.area.localeCompare(b.area));
     const record: ReplayRecord = {
       tag: captured.tag,
       commit: captured.commit,

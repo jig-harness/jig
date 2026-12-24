@@ -37,6 +37,13 @@ from, beneath the case's own records.
 Matching is closed: an unexpected field, a coerced type (`"5"` for `5`),
 an unexpected state change or an extra effect fails the case.
 
+Duty replies and their delivered events also check the expected values against
+the wire schemas. A matcher must establish the field's constraints. Use a
+literal for fixed fields, and an anchored ASCII character class with a
+repetition bound for hub-chosen strings with length or character constraints.
+If the verifier cannot establish a matcher's domain, it reports the matcher
+and its location.
+
 ## What keeps the cases independent
 
 - Nothing in a case is generated or copied from a generator's output. The

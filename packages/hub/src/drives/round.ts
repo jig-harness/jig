@@ -75,20 +75,30 @@ export interface RoundFacts {
 export type RoundWait =
   | "working"
   | "unsettled"
-  | "evidence"
-  | "checks"
-  | "reviewer"
+  | RepairReadWait
+  | "reviewer-silent"
   | "comparison-refused"
   | "earlier-line"
   | "base-red"
   | "unrelated-check";
+
+export type RepairReadWait = "evidence" | "checks" | "reviewer";
+
 export type RoundDecision =
   /** Nothing asks for a round, or nobody may start one. */
   | { readonly kind: "none" }
   | { readonly kind: "wait"; readonly reason: RoundWait }
   | {
       readonly kind: "person";
-      readonly reason: "round-limit" | "no-progress";
+      /** `refused-at-source` says that hosts keep finding the pull request held
+       * or closed, which the Hub's own reads do not show. */
+      readonly reason: "round-limit" | "no-progress" | "refused-at-source";
+    }
+  | {
+      readonly kind: "person";
+      readonly reason: "wait-expired";
+      readonly waitingFor: RepairReadWait;
+      readonly deadlineAtMs: number;
     }
   | { readonly kind: "round"; readonly round: DriveRound };
 
@@ -121,7 +131,7 @@ export function reviewEvidenceAt(
 function unfinished(
   head: NonNullable<ReturnType<typeof headChecks>>,
   isDraft: boolean,
-): RoundWait | undefined {
+): RepairReadWait | undefined {
   const { required, reviewers, missing, expectsReviewer } = head;
   if (reviewers.some(({ status }) => status === "pending")) return "reviewer";
   if (missing.length || required.some(({ status }) => status === "pending"))
@@ -129,6 +139,39 @@ function unfinished(
   return expectsReviewer && !reviewers.length && !isDraft
     ? "reviewer"
     : undefined;
+}
+
+/** A conflict can be repaired before checks exist. Otherwise wait for the
+ * head's evidence and checks even when no review point or failure is known yet. */
+export function roundReadiness(
+  readiness: PullReadinessFacts | undefined,
+  isDraft: boolean,
+) {
+  if (readiness?.policy && readiness.mergeable === "CONFLICTING")
+    return { kind: "conflict" } as const;
+  const head = readiness && headChecks(readiness);
+  if (!readiness?.points || !head || readiness.mergeable !== "MERGEABLE")
+    return { kind: "wait", reason: "evidence" } as const;
+  const reason = unfinished(
+    head,
+    isDraft && readiness.policy?.reviewerReviewsDrafts !== true,
+  );
+  return reason
+    ? ({ kind: "wait", reason } as const)
+    : ({ kind: "ready", head, points: readiness.points } as const);
+}
+
+/** A required review of this head is still missing, even if its check ended. */
+export function awaitsReviewWitness(
+  readiness: PullReadinessFacts | undefined,
+  isDraft: boolean,
+): boolean {
+  const policy = readiness?.policy;
+  return (
+    policy?.reviewWitness != null &&
+    readiness?.reviewedHead === false &&
+    (!isDraft || policy.reviewerReviewsDrafts === true)
+  );
 }
 
 /** The required checks that ended red. The reviewer's own check is answered
@@ -165,10 +208,8 @@ const isDeclared = (
 
 /** Whether the check also fails on the base. Only the same name from the same
  * app counts, so a check that may be another one stays for a round. */
-function isRedOnBase(
-  { readiness, baseFailedChecks = [] }: RoundFacts,
-  check: PullCheck,
-): boolean {
+function isRedOnBase(facts: RoundFacts, check: PullCheck): boolean {
+  const { readiness } = facts;
   if (readiness?.baseChecks === null) return false;
   const runs = readiness?.baseChecks?.filter((base) =>
     isSameCheck(base, check),
@@ -183,7 +224,7 @@ function isRedOnBase(
   const provider = checkProvider(check.app);
   return (
     provider !== "custom" &&
-    baseFailedChecks.some(
+    (facts.baseFailedChecks ?? []).some(
       (base) => base.name === check.name && base.provider === provider,
     )
   );
@@ -252,29 +293,47 @@ const openPoints = (
     .filter(({ id, revision }) => revision > (answered.get(id) ?? 0))
     .slice(0, MAX_POINTS);
 
-/** The failed checks that a round can repair, leaving out those red on the
- * base and the runs declared outside the change, and why a round waits when
- * none is left. */
-function repairableChecks(
-  facts: RoundFacts,
-  failed: readonly PullCheck[],
-  repairOnly: boolean,
-): { readonly checks: DriveRound["checks"]; readonly excluded: RoundWait } {
-  const excluded = (check: PullCheck) =>
-    isRedOnBase(facts, check) || isDeclared(facts, check);
+type ReadForRepair = Extract<
+  ReturnType<typeof roundReadiness>,
+  { kind: "ready" }
+>;
+
+/** What a complete read asks a round to address before repair limits apply. */
+export function outstandingRoundWork(
+  read: ReadForRepair,
+  answered: RoundFacts["answered"],
+) {
   return {
-    checks: (repairOnly ? failed.filter((check) => !excluded(check)) : failed)
-      .slice(0, MAX_CHECKS)
-      .map(({ id, name, app, startedAtMs }) => ({
-        id,
-        name,
-        app,
-        startedAtMs,
-      })),
-    excluded: failed.some((check) => isRedOnBase(facts, check))
-      ? "base-red"
-      : "unrelated-check",
+    points: openPoints(read.points, answered),
+    failed: failedChecks(read.head),
   };
+}
+
+/** A review response may carry failed checks without deciding whether it
+ * caused them. A repair at its limit still waits if every check is excluded. */
+function roundWithChecks(
+  facts: RoundFacts,
+  points: readonly ReviewPoint[],
+  failed: readonly PullCheck[],
+): RoundDecision {
+  const task = points.length ? "review.respond" : "ci.repair";
+  const limit = limitOf(facts, task);
+  const canRepair = (check: PullCheck) =>
+    !isDeclared(facts, check) && !isRedOnBase(facts, check);
+  if (limit && (points.length || failed.some(canRepair)))
+    return { kind: "person", reason: limit };
+  const eligible = points.length ? failed : failed.filter(canRepair);
+  if (!points.length && !eligible.length)
+    return {
+      kind: "wait",
+      reason: failed.some((check) => isRedOnBase(facts, check))
+        ? "base-red"
+        : "unrelated-check",
+    };
+  const checks = eligible
+    .slice(0, MAX_CHECKS)
+    .map(({ id, name, app, startedAtMs }) => ({ id, name, app, startedAtMs }));
+  return { kind: "round", round: { task, ...facts.pull, points, checks } };
 }
 
 export function nextRound(facts: RoundFacts): RoundDecision {
@@ -282,41 +341,61 @@ export function nextRound(facts: RoundFacts): RoundDecision {
   if (!isOpen || held) return NONE;
   const other = occupied(facts);
   if (other) return { kind: "wait", reason: other };
-  // The policy names the labels that hold a pull request.
-  if (!readiness?.policy) return { kind: "wait", reason: "evidence" };
-  // The forge runs no checks for a pull request that it cannot merge, so this
-  // comes first and waits for none.
-  if (readiness.mergeable === "CONFLICTING") return conflictRound(facts);
-  const head = headChecks(readiness);
-  if (!readiness.points || !head) return { kind: "wait", reason: "evidence" };
-  const points = openPoints(readiness.points, answered);
-  const failed = failedChecks(head);
-  if (!points.length && !failed.length) return NONE;
-  const reason = unfinished(head, facts.isDraft);
-  if (reason) return { kind: "wait", reason };
-  const { checks, excluded } = repairableChecks(facts, failed, !points.length);
-  if (!points.length && !checks.length)
-    return { kind: "wait", reason: excluded };
-  const task = points.length ? "review.respond" : "ci.repair";
-  const limit = limitOf(facts, task);
-  if (limit) return { kind: "person", reason: limit };
-  return { kind: "round", round: { task, ...facts.pull, points, checks } };
+  const read = roundReadiness(readiness, facts.isDraft);
+  if (read.kind === "wait") return read;
+  if (read.kind === "conflict") return conflictRound(facts);
+  const { points, failed } = outstandingRoundWork(read, answered);
+  if (!points.length && !failed.length)
+    return awaitsReviewWitness(readiness, facts.isDraft)
+      ? { kind: "wait", reason: "reviewer" }
+      : NONE;
+  return roundWithChecks(facts, points, failed);
 }
 
-/** Whether more work on the pull request may still come by itself: an attempt
- * runs, a round is due or waits, or the checks of its head are not all over. */
-export function inRepair(facts: RoundFacts, decision: RoundDecision): boolean {
-  if (facts.working || decision.kind === "round" || decision.kind === "wait")
-    return true;
-  if (!facts.isOpen || facts.held || decision.kind === "person") return false;
+/** How long a taken-over pull request keeps its place while a read lapsed or a
+ * wait has stood, since the next read may show a round that a connected host
+ * can claim. */
+export const REPAIR_READ_BOUND_MS = 3_600_000;
+
+/** Why a taken-over pull request holds one of the bounded repair places. */
+export type RepairPlace = "attempt" | "checks" | "round" | "read";
+
+/** Why more work on the pull request may still come by itself: an attempt
+ * runs, a check of its head is running, a round is due and a connected
+ * host's grant lets one be claimed, or it waits and the wait is young enough
+ * that the next read may show a round. A required check that has not appeared
+ * is such a wait, since nothing shows that it will ever start. Without
+ * `served`, a due round and a wait hold nothing, since no host can claim a
+ * round there.
+ * `waitSinceMs` is when the current round wait started, or 0 when no wait
+ * can hold a place. */
+export function repairPlace(
+  facts: RoundFacts,
+  decision: RoundDecision,
+  waitSinceMs: number,
+  nowMs: number,
+  served: boolean,
+): RepairPlace | undefined {
+  if (facts.working) return "attempt";
+  if (!facts.isOpen || facts.held || decision.kind === "person")
+    return undefined;
   const head = facts.readiness && headChecks(facts.readiness);
-  return (
-    !!head &&
-    (head.missing.length > 0 ||
-      [...head.required, ...head.reviewers].some(
-        ({ status }) => status === "pending",
-      ))
-  );
+  if (
+    head &&
+    [...head.required, ...head.reviewers].some(
+      ({ status }) => status === "pending",
+    )
+  )
+    return "checks";
+  if (decision.kind === "round") return served ? "round" : undefined;
+  if (
+    served &&
+    decision.kind === "wait" &&
+    waitSinceMs > 0 &&
+    nowMs - waitSinceMs < REPAIR_READ_BOUND_MS
+  )
+    return "read";
+  return undefined;
 }
 
 /** Whether a round has nothing left to repair: the forge can merge the same two

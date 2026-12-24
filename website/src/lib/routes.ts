@@ -7,8 +7,8 @@
  * becomes that page's route; any other path (a template, a script, a
  * reference gate) becomes its address on GitHub, where the source lives.
  */
+import { REFERENCE } from "./factory-anchors.ts";
 import { posix } from "node:path";
-import { START_ANCHORS } from "./plugin-guide.ts";
 
 export const REPO_URL = "https://github.com/jig-harness/jig";
 const REPO_BLOB = `${REPO_URL}/blob/main/`;
@@ -97,46 +97,29 @@ function repoUrl(path: string, isFile: Exists = () => false): string {
 /**
  * The anchors a designed page gives a document's headings, where they differ
  * from the heading anchors the document's own links use. The roadmap renders
- * as groups (`rm-<name>`) and numbered items (`rm-item-<n>`). FACTORY.md
- * and the plugin README render as several pages, so a heading's anchor may
- * be a whole route.
+ * as groups (`rm-<name>`) and numbered items (`rm-item-<n>`). A link to
+ * FACTORY.md opens the overview, and one to a heading of it the page that
+ * holds the document in full.
  */
-const FACTORY_HEADINGS: Record<string, string> = {
-  "the-line": "/factory/line/#line",
-  "with-nobody-at-the-keyboard": "/factory/unattended/#unattended",
-  "what-it-starts": "/factory/unattended/#unattended-what-it-starts",
-  "what-reaches-a-person":
-    "/factory/unattended/#unattended-what-reaches-a-person",
-  "the-outcome-log-and-its-dashboard":
-    "/factory/unattended/#unattended-the-outcome-log-and-its-dashboard",
-  "accounts-and-their-usage-limits":
-    "/factory/unattended/#unattended-accounts-and-their-usage-limits",
-  "contended-areas-one-at-a-time":
-    "/factory/unattended/#unattended-contended-areas-one-at-a-time",
-  "what-it-never-does": "/factory/unattended/#unattended-what-it-never-does",
-  "deciding-what-to-build": "/factory/design/#design",
-  "what-it-stands-on": "/factory/scaffolding/#scaffolding",
-  "what-jig-provides-to-build-it": "/factory/scaffolding/#provides",
-  "the-loop-that-sharpens-it": "/factory/learning-loop/#learning",
-  "what-stays-with-a-person": "person",
-  "what-the-platform-supplies": "platform",
-  // The headings FACTORY.md had before, for a link written against one.
-  "a-factory-of-agents-runs-on-scaffolding":
-    "/factory/scaffolding/#scaffolding",
-  "two-levels-and-a-loop-around-them": "levels",
-  "design-and-planning-the-feature-pipeline": "/factory/design/#design",
-  "execution-the-work-item-line": "/factory/line/#line",
-  "the-learning-loop-wraps-both": "/factory/learning-loop/#learning",
-  "what-jig-leaves-to-the-platform": "platform",
+/** The headings FACTORY.md had before, for a link written against one. */
+const FORMER_FACTORY_HEADINGS: Readonly<Record<string, string>> = {
+  "with-nobody-at-the-keyboard": "with-a-hub",
+  "the-outcome-log-and-its-dashboard": "what-the-dashboard-shows",
+  "contended-areas-one-at-a-time": "what-it-starts",
+  "a-factory-of-agents-runs-on-scaffolding": "what-it-stands-on",
+  "two-levels-and-a-loop-around-them": "deciding-what-to-build",
+  "design-and-planning-the-feature-pipeline": "deciding-what-to-build",
+  "execution-the-work-item-line": "the-line",
+  "the-learning-loop-wraps-both": "the-loop-that-sharpens-it",
+  "what-jig-leaves-to-the-platform": "what-the-platform-supplies",
 };
 const ANCHORS: Record<string, (anchor: string) => string> = {
   "ROADMAP.md": (anchor) => {
     const n = /^(\d+)-/.exec(anchor)?.[1];
     return n ? `rm-item-${n}` : `rm-${anchor}`;
   },
-  "FACTORY.md": (anchor) => FACTORY_HEADINGS[anchor] ?? anchor,
-  "plugin/README.md": (anchor) =>
-    START_ANCHORS.has(anchor) ? `/adopt/#${anchor}` : anchor,
+  "FACTORY.md": (anchor) =>
+    `${REFERENCE}#${FORMER_FACTORY_HEADINGS[anchor] ?? anchor}`,
 };
 
 /** The anchor on the site for an anchor in the document at `path`. */
@@ -146,7 +129,7 @@ function siteAnchor(path: string, anchor: string): string {
 
 /**
  * Joins a route and an anchor; the anchor replaces one the route carries,
- * and an anchor that is itself a route (`/factory/design/#design`) stands
+ * and an anchor that is itself a route (`/docs/how-it-works/#the-line`) stands
  * alone.
  */
 function withAnchor(route: string, anchor: string): string {

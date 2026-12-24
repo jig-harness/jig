@@ -224,7 +224,7 @@ const refusals: Readonly<Record<string, string>> = {
 /** A retry always names its attempt, so these are about the work itself. */
 const retryRefusals: Readonly<Record<string, string>> = {
   "work-stopped":
-    "Jig refused this: a hold is in force on this work, or its issue has a hold label. Lift that first, then ask again.",
+    "A hold or stop blocks this retry. In Work, use Release a hold or stop, or release a related or wider control at its source (or ask whoever runs the hub). If a label holds the issue, remove it in the tracker, or ask the repository administrator to fix an invalid hold-label policy. Only a person can release a stop. Then choose Evaluate again or retry from Inbox.",
   "budget-exhausted":
     "Jig gives no further attempt now: one is open or running already, or the issue or its pull request has moved on. Look at it again in Work.",
 };
@@ -399,7 +399,10 @@ export class HubActions {
     row: ViewerRowUpdate | undefined,
     settles: Settles | undefined,
   ): void {
-    if (settles && row?.evidenceRevision !== this.#row?.evidenceRevision) {
+    if (
+      (settles || this.#earlyRetry(row?.workId)) &&
+      row?.evidenceRevision !== this.#row?.evidenceRevision
+    ) {
       this.#asking = undefined;
       this.#quickReason.value = "";
     }
@@ -596,13 +599,21 @@ export class HubActions {
     });
   }
 
+  #earlyRetry(id: string | undefined): boolean {
+    return (
+      this.#viewer.state.parallelWork === true &&
+      this.#viewer.openWork.confirmed(id)
+    );
+  }
+
   #paint(): void {
     const live = this.#viewer.state.phase === "live";
     const intent = this.#intent;
     const waiting = intent?.state === "sending" || intent?.state === "unknown";
     const nothing = this.#unnamed !== undefined;
     this.#submit.disabled = !live || this.#task.busy || waiting || nothing;
-    this.#paintQuick(live && !this.#task.busy && !waiting);
+    const early = !this.#settles && this.#earlyRetry(this.#row?.workId);
+    this.#paintQuick((live || early) && !this.#task.busy && !waiting, early);
     const { message, busy } = this.#task;
     const painted = JSON.stringify([live, busy, message, intent]);
     if (painted === this.#painted) return;
@@ -619,14 +630,17 @@ export class HubActions {
     return !this.#settles && !!row && blocked(row) && !row.holds;
   }
 
+  #choices(early: boolean): readonly Choice[] {
+    if (this.#settles) return settling(this.#settles, this.#row);
+    if (!this.#row) return [];
+    const choices = quickChoices(this.#row, this.#human);
+    return early ? choices.filter(({ verb }) => verb === "retry") : choices;
+  }
+
   /** The buttons, or the question one of them asks before it sends. */
-  #paintQuick(ready: boolean): void {
+  #paintQuick(ready: boolean, early = false): void {
     const settles = this.#settles;
-    const choices: readonly Choice[] = settles
-      ? settling(settles, this.#row)
-      : this.#row
-        ? quickChoices(this.#row, this.#human)
-        : [];
+    const choices = this.#choices(early);
     const row = this.#row;
     const issueRetry = settles
       ? settles.inboxId.startsWith("exhausted:")
@@ -642,7 +656,8 @@ export class HubActions {
     const asking = this.#asking;
     const elsewhere = settles && choices.length === 0;
     const unnamed = this.#namesNoHold;
-    const revision = settles && this.#row?.evidenceRevision;
+    const exact = !!settles || early;
+    const revision = exact && this.#row?.evidenceRevision;
     const key = JSON.stringify([
       choices,
       asking && question(asking),
@@ -656,7 +671,7 @@ export class HubActions {
     ]);
     const moved = () =>
       settles?.inboxId !== this.#settles?.inboxId ||
-      (settles && revision !== this.#row?.evidenceRevision);
+      (exact && revision !== this.#row?.evidenceRevision);
     if (key === this.#quickKey) return;
     this.#quickKey = key;
     this.#quick.hidden = choices.length === 0 && !elsewhere && !unnamed;
@@ -677,7 +692,7 @@ export class HubActions {
     };
     const turn = (to: Choice | undefined) => {
       this.#asking = to;
-      this.#paintQuick(ready);
+      this.#paintQuick(ready, early);
     };
     if (!asking) {
       replaceWithFocus(

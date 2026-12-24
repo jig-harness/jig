@@ -4,6 +4,7 @@
 import type {
   CiObservation,
   ForgeObservation,
+  IssueDependencyRef,
   TrackerObservation,
 } from "@jig/protocol/contract";
 
@@ -21,6 +22,9 @@ export interface SourceTarget {
 /** A target with the fence it had before a read started; 0 before any fence. */
 export interface CapturedTarget extends SourceTarget {
   readonly watermark: number;
+  readonly baseRevision?: number;
+  /** Source partition position taken before a tracker read. */
+  readonly trackerRevision?: number;
 }
 
 /** One item, as its own partition and item key name it. */
@@ -77,6 +81,17 @@ export interface ReadThread {
   }[];
 }
 
+/** Read-only census from the trusted tracker. An unread list has no children field. */
+export interface EpicWorkEvidence {
+  readonly summary: string;
+  readonly complete: boolean;
+  readonly retryAtMs?: number;
+  readonly children?: readonly {
+    readonly namespace: string;
+    readonly issueId: string;
+  }[];
+}
+
 /** Every answer about one target, committed together. */
 export interface TrustedReadCommit {
   readonly captured: CapturedTarget;
@@ -90,12 +105,19 @@ export interface TrustedReadCommit {
   readonly reads: readonly TrustedRead[];
   readonly links?: readonly LinkAssertion[];
   readonly pullReadiness?: PullReadinessFacts;
+  readonly readinessRequestAtMs?: number | null;
   /** Every review thread of the pull, or null when the read missed a part or
    * a review is still being written. */
   readonly reviewThreads?: readonly ReadThread[] | null;
   /** When the first thing this read rests on expires. An approval it confirms
    * lives no longer than that, nor than ten minutes from its observation. */
   readonly evidenceExpiresAtMs?: number;
+  readonly epicWork?: EpicWorkEvidence;
+  /** The tracker's own issue type, null when the issue has none; left out
+   * when the read did not ask for it. */
+  readonly issueType?: string | null;
+  /** The read asked for the native type and could not see it. */
+  readonly issueTypeUnread?: true;
 }
 
 /** A direct read that proved an item absent of which no row is kept. */
@@ -139,6 +161,20 @@ export const COVERAGE_GAP_REASONS = [
 ] as const;
 export type CoverageGapReason = (typeof COVERAGE_GAP_REASONS)[number];
 
+/** Failures that happen before any request leaves the Hub, unless the read
+ * says otherwise. */
+export const UNSENT_READ_REASONS: ReadonlySet<CoverageGapReason> = new Set([
+  "budget-exhausted",
+  "budget-unavailable",
+  "breaker-open",
+  "key-unregistered",
+  "local-contention",
+  "outside-scope",
+  "reservation-unknown",
+  "scope-unverified",
+  "store-unavailable",
+]);
+
 /** A target nobody could read, or a whole scope (`inventoryTarget`) whose scan
  * failed. */
 export interface CoverageGap extends SourceTarget {
@@ -151,6 +187,11 @@ export interface CoverageGap extends SourceTarget {
  * moved the target's fence past it. */
 export interface CoverageGapWrite extends CoverageGap {
   readonly watermark?: number;
+  /** The last full readiness send, null if unsent, or false for an ordinary pull read. */
+  readonly readinessRequestAtMs?: number | null | false;
+  /** Whether the failed read actually sent a request. False when the budget
+   * refused it before sending. */
+  readonly sent?: boolean;
 }
 
 export type FieldPresence = "absent" | "null" | "empty" | "value";
@@ -215,8 +256,19 @@ export interface SourceItemView extends SourceItemRef {
   readonly closedAtMs: number | null;
   readonly priority: number | null;
   readonly epicId: string | null;
+  /** The tracker's own issue type, when the last read that asked found one. */
+  readonly issueType?: string;
+  /** The last read that asked for the native type could not see it. */
+  readonly issueTypeUnread?: true;
+  readonly epicWorkSummary?: string;
+  readonly epicWorkRetryAtMs?: number;
+  /** All stable repositories whose child facts prove the epic's work complete. */
+  readonly epicWorkCompleteIn?: readonly string[];
   readonly parentId: string | null;
+  readonly parentIssueRef?: IssueDependencyRef;
   readonly assignee: string | null;
+  readonly assigneeId: string | null;
+  readonly assignees: readonly string[];
   readonly author: string | null;
   readonly isDraft: boolean | null;
   readonly commentCount: number | null;

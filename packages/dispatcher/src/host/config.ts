@@ -7,9 +7,15 @@ import { isAbsolute, join, resolve } from "node:path";
 import {
   isAccountBudgetName,
   isAccountBudgetProvider,
+  isTestPostgresMajors,
   type AccountBudget,
 } from "@jig/protocol/contract";
 import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
+import {
+  CLAUDE_CODE_RUNTIME,
+  CODEX_RUNTIME,
+} from "../../../../plugin/shared/agent-harness/port.ts";
+import { familiesOf } from "../../../../plugin/shared/model-families.ts";
 import { defaultStateDirectory } from "../enrollment/state.ts";
 import type { HarnessRelease } from "./harness.ts";
 import type { MemorySettings } from "./memory.ts";
@@ -77,6 +83,15 @@ export interface Runner extends RunnerQuota {
   readonly baseUrl?: string;
 }
 
+export interface GuidanceConfig {
+  /** Model family alias to the path of its brief profile. */
+  readonly families: Readonly<Record<string, string>>;
+  /** Stage to a path, or to the path of each model family's profile. */
+  readonly stages: Readonly<
+    Record<string, string | Readonly<Record<string, string>>>
+  >;
+}
+
 export interface HostConfig {
   readonly instance: string;
   readonly state: string;
@@ -89,11 +104,19 @@ export interface HostConfig {
   /** Package registries that a repository's setup may reach beside the public
    * ones of its package managers, as `host:port`. */
   readonly registries: Readonly<Record<string, readonly string[]>>;
+  /** PostgreSQL versions the operator enables for isolated pickup tests. */
+  readonly testPostgresMajors?: readonly number[];
+  /** Extra guidance a Hub worker gets, by its model family and stage. */
+  readonly guidance?: GuidanceConfig;
   /** In the order in which a new attempt takes the first free slot. */
   readonly runners: readonly Runner[];
   /** The most attempts this host holds at once, with those whose agent has
    * ended and whose result is not published yet. */
   readonly limit: number;
+  /** The most workspaces this host prepares at once: a preparation checks the
+   * commit out and installs its dependencies, which writes much in a short
+   * time. The next attempt waits for its turn. One when the file says none. */
+  readonly preparations?: number;
   /** Without it the host's memory limits nothing. */
   readonly memory?: MemorySettings;
   /** Without it nothing limits one agent but the unit. */
@@ -137,6 +160,55 @@ function path(from: Fields, name: string): string {
   if (typeof value !== "string" || !isAbsolute(value))
     throw invalid(`"${name}" is an absolute path`);
   return value;
+}
+
+/** The family aliases a runner's model can resolve to (`model-families.ts`). */
+const KNOWN_FAMILIES: readonly string[] = [CLAUDE_CODE_RUNTIME, CODEX_RUNTIME]
+  .flatMap((runtime) => familiesOf(runtime)?.families ?? [])
+  .map(({ alias }) => alias);
+const GUIDANCE_STAGES = ["pickup", "repair", "followup", "review"] as const;
+
+function readGuidanceProfiles(
+  value: unknown,
+  where: string,
+): Record<string, string> {
+  if (value === undefined || value === null) return {};
+  const entries = fields(value, where);
+  return Object.fromEntries(
+    Object.entries(entries).map(([family, raw]) => {
+      if (!KNOWN_FAMILIES.includes(family))
+        throw invalid(
+          `"${where}.${family}" is not a model family (${KNOWN_FAMILIES.join(", ")})`,
+        );
+      if (typeof raw !== "string" || !isAbsolute(raw))
+        throw invalid(`"${where}.${family}" is an absolute path`);
+      return [family, raw];
+    }),
+  );
+}
+
+function readGuidance(value: unknown): GuidanceConfig {
+  const guidance = fields(value, "guidance", ["families", "stages"]);
+  const families = readGuidanceProfiles(guidance.families, "guidance.families");
+  const rawStages =
+    guidance.stages === undefined || guidance.stages === null
+      ? {}
+      : fields(guidance.stages, "guidance.stages");
+  const stages: Record<string, string | Readonly<Record<string, string>>> = {};
+  for (const [stage, entry] of Object.entries(rawStages)) {
+    if (!(GUIDANCE_STAGES as readonly string[]).includes(stage))
+      throw invalid(
+        `"guidance.stages.${stage}" is not a stage (${GUIDANCE_STAGES.join(", ")})`,
+      );
+    if (typeof entry === "string") {
+      if (!isAbsolute(entry))
+        throw invalid(`"guidance.stages.${stage}" is an absolute path`);
+      stages[stage] = entry;
+    } else {
+      stages[stage] = readGuidanceProfiles(entry, `guidance.stages.${stage}`);
+    }
+  }
+  return { families, stages };
 }
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
@@ -430,7 +502,7 @@ function readBaseUrl(from: Fields): string {
   if (url.search !== "" || url.hash !== "" || /[?#]/.test(raw))
     throw invalid('"baseUrl" must not carry a query or fragment');
   checkBaseUrlPath(raw);
-  return raw;
+  return from.kind === "opencode" ? url.href.replace(/\/+$/, "") : raw;
 }
 
 function readRunner(value: unknown, scope: readonly string[]): Runner {
@@ -591,9 +663,12 @@ export function parseHostConfig(value: unknown): HostConfig {
     "installation",
     "repositories",
     "registries",
+    "testPostgresMajors",
+    "guidance",
     "execution",
     "runners",
     "limit",
+    "preparations",
     "memory",
     "agentLimits",
     "git",
@@ -611,6 +686,14 @@ export function parseHostConfig(value: unknown): HostConfig {
       : path(config, "state");
   const repositories = readRepositories(config.repositories);
   const pauseFile = join(state, `${instance}.paused`);
+  const { testPostgresMajors } = config;
+  if (
+    testPostgresMajors !== undefined &&
+    !isTestPostgresMajors(testPostgresMajors)
+  )
+    throw invalid(
+      '"testPostgresMajors" must list distinct PostgreSQL major versions from 10 to 99',
+    );
   return {
     instance,
     state,
@@ -620,7 +703,15 @@ export function parseHostConfig(value: unknown): HostConfig {
       : { installation: path(config, "installation") }),
     repositories,
     registries: readRegistries(config.registries ?? {}, repositories),
+    ...(testPostgresMajors === undefined ? {} : { testPostgresMajors }),
+    ...(config.guidance === undefined
+      ? {}
+      : { guidance: readGuidance(config.guidance) }),
     ...readRunners(config, Object.keys(repositories)),
+    preparations:
+      config.preparations === undefined
+        ? 1
+        : count(config, "preparations", MOST_SLOTS),
     ...(config.memory === undefined
       ? {}
       : { memory: readMemorySettings(config.memory) }),
@@ -654,6 +745,8 @@ interface RunnerQuota {
   /** A full Claude login for quota reads, kept outside every agent mount. */
   readonly quotaSource?: string;
   readonly account?: Pick<AccountBudget, "name" | "provider" | "shared">;
+  /** The account is paid by use. The Hub must have a spend cap for it. */
+  readonly metered?: true;
   readonly reserve?: Readonly<Partial<Record<QuotaWindow, number>>>;
 }
 
@@ -704,10 +797,12 @@ function publicAccount(value: unknown): NonNullable<Runner["account"]> {
 }
 
 function readRunnerWithQuota(value: unknown, scope: readonly string[]): Runner {
-  const { account, quotaSource, reserve, supplier, ...execution } = fields(
-    value,
-    "A runner",
-  );
+  const { account, metered, quotaSource, reserve, supplier, ...execution } =
+    fields(value, "A runner");
+  if (metered !== undefined && typeof metered !== "boolean")
+    throw invalid('"metered" is true or false');
+  if (metered && account === undefined)
+    throw invalid('A "metered" runner needs the public "account" it bills');
   const runner = readRunner(execution, scope);
   return {
     ...runner,
@@ -723,5 +818,6 @@ function readRunnerWithQuota(value: unknown, scope: readonly string[]): Runner {
           ),
         }),
     ...(account === undefined ? {} : { account: publicAccount(account) }),
+    ...(metered ? { metered } : {}),
   };
 }

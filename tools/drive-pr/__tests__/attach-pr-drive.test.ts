@@ -5,7 +5,7 @@
  * off; and a round's commit made on a detached tree reaches the pull
  * request's head branch.
  */
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   mkdirSync,
   readdirSync,
@@ -26,6 +26,13 @@ import {
   plantLiveLock,
   worktreeLock,
 } from "./attach-pr-fixtures.ts";
+
+// Every case builds a clone and runs real git through attach-pr.ts, drive.ts
+// or base-sync.ts. Measured on an idle machine, the slowest case takes about
+// 1 s; a shared runner starved of CPU has taken several cases past 10 s and
+// near the suite's 30s per-test default. This is the end-to-end budget the
+// suite's other driver cases declare.
+setDefaultTimeout(120_000);
 
 const clones: Clone[] = [];
 afterAll(() => {

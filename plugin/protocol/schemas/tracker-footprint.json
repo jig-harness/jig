@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://jig-harness.dev/protocol/comment-markers/v6/schemas/tracker-footprint.json",
+  "$id": "https://jig-harness.dev/protocol/comment-markers/v7/schemas/tracker-footprint.json",
   "allOf": [
     {
       "type": "object",
@@ -89,7 +89,8 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
-        }
+        },
+        "holder": true
       },
       "required": ["source", "base", "paths", "areas"],
       "additionalProperties": true

@@ -6,6 +6,8 @@ import { join } from "node:path";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
 import { randomId } from "@jig/protocol/hub-client";
 import { readPrivate, removePrivate, writePrivate } from "../private-file.ts";
+import type { AccountRefusal } from "./account-waits.ts";
+import type { CleanupIdentity } from "./workspace-cleanup.ts";
 import type { Claim, Grant, ReleaseReason } from "./hub.ts";
 import type { ClaimRecord } from "./linear-claim.ts";
 import type { ProcessName } from "./process.ts";
@@ -13,10 +15,32 @@ import type { Measured } from "./usage.ts";
 
 export type Offer = WorkOfferedEvent["payload"];
 
+export interface CleanupNote {
+  readonly identity?: CleanupIdentity | undefined;
+  readonly exitObserved: boolean;
+}
+
+export interface WorkspacePreparation {
+  readonly identity?: CleanupIdentity | undefined;
+  readonly setupEnded: boolean;
+}
+
 /** What a worker said when it refused its order. */
 export interface Refused {
   readonly code: string;
   readonly reason: string;
+  readonly toolUnavailable?: true;
+  readonly installationTool?: string;
+  /** The runner that could not work, so the next process can learn it
+   * too. */
+  readonly runner?: string;
+  /** When that runner may work again: the harness's time, or the default
+   * counted from the refusal. */
+  readonly retryAtMs?: number;
+  readonly account?: AccountRefusal;
+  /** That runner's sign-in at the refusal. Another one may be another account,
+   * of which the refusal says nothing. */
+  readonly stamp?: string;
 }
 
 export type Held =
@@ -30,6 +54,7 @@ export type Held =
       /** What a Linear claim has written, so that the next host can take it
        * back when this one was killed. */
       readonly claim?: ClaimRecord;
+      readonly workspace?: WorkspacePreparation | undefined;
     }
   /** The harness may run. Until `process` is written it has no order. */
   | {
@@ -37,10 +62,11 @@ export type Held =
       readonly offer: Offer;
       readonly grant: Grant;
       readonly process?: ProcessName;
-      /** The claim, kept until a worker is known to have started: the launch
-       * ledger says whether one did. A refusal brings it back. */
+      readonly workspace?: WorkspacePreparation | undefined;
+      /** The claim, kept through the launch so a refusal or a host shutdown
+       * that ends the worker can take it back. */
       readonly claim?: ClaimRecord;
-      /** A pickup's budget refusal or a claimed issue's refusal, kept so the
+      /** A runner or claimed issue refusal, kept so the
        * next host can take back any claim and tell the Hub. */
       readonly refused?: Refused;
     }
@@ -50,18 +76,41 @@ export type Held =
       readonly offer: Offer;
       readonly grant: Grant;
       readonly reason: ReleaseReason;
+      /** When a request limit lets the work go on, on the Hub's clock. */
+      readonly retryAtMs?: number | undefined;
       /** What the attempt used, if no report of it was made. */
       readonly measured?: Measured | undefined;
+      /** The directory identity and what the dispatcher knows of its exit. */
+      readonly cleanup?: CleanupNote | undefined;
+    }
+  /** No slot is held. A local cleanup and possibly a release receipt are owed. */
+  | {
+      readonly phase: "cleanup";
+      readonly offer: Offer;
+      readonly grant: Grant;
+      readonly cleanup: CleanupNote;
+      readonly reason: ReleaseReason;
+      readonly retryAtMs?: number | undefined;
+      readonly releasedAtMs?: number | undefined;
+      /** The Hub lapses this lease. The cleanup sweep makes no release call. */
+      readonly waitForLapse?: true;
     };
 
-/** What is held as a launch starts: a claim stays until a worker started. */
+/** Keep the claim and workspace with the launch. */
 export const launchedHeld = (
   offer: Offer,
   grant: Grant,
   claim: ClaimRecord | undefined,
-): Held => ({ phase: "launched", offer, grant, ...(claim ? { claim } : {}) });
+  workspace?: WorkspacePreparation,
+): Extract<Held, { phase: "launched" }> => ({
+  phase: "launched",
+  offer,
+  grant,
+  workspace,
+  ...(claim ? { claim } : {}),
+});
 
-const PHASES = ["claiming", "granted", "launched", "ending"];
+const PHASES = ["claiming", "granted", "launched", "ending", "cleanup"];
 
 class SlotError extends Error {}
 
@@ -114,9 +163,15 @@ export function openSlots(directory: string, earlier: string) {
     open: (): Slot => openSlot(join(directory, `${randomId()}.json`)),
     /** The attempts that an earlier process held. */
     held: (): Slot[] =>
+      [earlier, ...files()].map(openSlot).filter((slot) => {
+        const held = slot.read();
+        return held !== undefined && held.phase !== "cleanup";
+      }),
+    /** Released attempts whose directories may remain. */
+    cleanup: (): Slot[] =>
       [earlier, ...files()]
         .map(openSlot)
-        .filter((slot) => slot.read() !== undefined),
+        .filter((slot) => slot.read()?.phase === "cleanup"),
   };
 }
 

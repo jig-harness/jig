@@ -26,6 +26,7 @@ import {
   keepPull,
   openWork,
   PULL,
+  SECRETS,
   storeWork,
 } from "./hub-work-fixture.ts";
 
@@ -372,4 +373,329 @@ test("the dashboard opens with more than 2,000 open items", async () => {
   expect(
     await listed(hub, { sort: [{ field: "priority", direction: "asc" }] }),
   ).toMatchObject({ totalEstimate: 2_402, hasMore: true });
+});
+
+test("Mine groups assigned work, dispatch and its pull requests within the grant", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openVariety(scratch);
+  const now = scratch.clock.now();
+  await hub.admin.allowViewer({
+    ...terms,
+    ...{
+      workIdentities: [
+        { source: FORGE, id: "alice" },
+        { source: FORGE, id: "alice-secondary" },
+        { source: "tracker", id: "stable-user" },
+      ],
+    },
+  });
+  for (const [number, title, assignee, workflowState] of [
+    [40, "Mine with pull", "alice", "in-progress"],
+    [41, "Mine queued", "alice", "queued"],
+    [42, "Mine blocked", "alice", "blocked"],
+    [43, "Someone else's work", "other", "in-progress"],
+    [44, "Outside title", "alice", undefined],
+    [45, "Hub ran this", undefined, undefined],
+  ] as const) {
+    await keepIssue(hub, at(number), now, {
+      title,
+      issueKey: String(number),
+      ...(assignee ? { assignee } : {}),
+      ...(workflowState ? { workflowState } : {}),
+    });
+  }
+  await keepPull(hub, now, undefined, {
+    facts: {
+      prNumber: 8,
+      author: "other",
+      assignees: ["alice-secondary"],
+    },
+  });
+  await keepPull(hub, now, undefined, {
+    facts: {
+      prNumber: 9,
+      author: "automation-bot",
+    },
+  });
+  await keepIssue(hub, at(46), now, {
+    assignee: "alice",
+    workflowState: "in-progress",
+  });
+  const hello = await ask(
+    hub,
+    "feed",
+    "/feed/hello",
+    { ...asAlice, "x-jig-work-identity": "1" },
+    frame("viewer.hello", { clientKind: "browser", protocolVersions: [1] }),
+  );
+  expect(hello.payload).toHaveProperty("workIdentities");
+  storeWork(hub, (db) => {
+    db.run(`UPDATE source_item SET author='alice' WHERE pr_number=7`);
+    db.run(`INSERT INTO source_item (p,item,source_kind,source_state,repo,issue_key,
+      family_revision,evidence_rev,title,workflow,assignee,assignee_id,priority,presence)
+      VALUES ('tracker:tracker','["team","47"]','issue','open','1001','TEAM-47','{}',12,
+        'Tracker queued item','queued','Same name','stable-user',1,'{}')`);
+    db.run(
+      `INSERT INTO work_order (p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
+      VALUES ('work',?, ?,1,1,1,'{"pickupPosition":0}')`,
+      [at(41), at(41)],
+    );
+    db.run(
+      `INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,'opened-lease',1,NULL,NULL,'finished',1)`,
+      [at(46), HOST],
+    );
+    db.run(
+      `INSERT INTO effect VALUES ('work','publication',?,1,?,'forge.write',
+      '{"action":"pr-open","repo":"sample/widgets"}','digest',1,'confirmed-applied',
+      '{"appliedProof":{"forgeRecordId":"9"}}',1)`,
+      [at(46), "a".repeat(32)],
+    );
+    db.run(
+      `INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,'lease',?,NULL,NULL,NULL,1)`,
+      [at(45), HOST, now + 60_000],
+    );
+    db.run(`INSERT INTO item_edge VALUES ('repo:["github.com","1001"]','["pull",7]','closes',
+        'tracker:github.com','["1001","40"]','["forge","1001","closing"]','1')`);
+  });
+  const expected = {
+    active: [at(45)],
+    pulls: [PULL, `pull:${FORGE}:1001:8`, `pull:${FORGE}:1001:9`],
+    queue: [at(41), "issue:tracker:team:47"],
+  };
+  for (const [group, ids] of Object.entries(expected)) {
+    const found = await list(hub, { filter: { group, workScope: "mine" } });
+    expect(found).toMatchObject({
+      status: 200,
+      payload: {
+        items: expect.arrayContaining(
+          ids.map((workId) => expect.objectContaining({ workId })),
+        ),
+        groupCounts: { active: 1, pulls: 3, queue: 2 },
+        page: { totalEstimate: ids.length },
+      },
+    });
+  }
+  expect(
+    await listed(hub, {
+      filter: { group: "queue", workScope: "mine" },
+      sort: [{ field: "priority", direction: "asc" }],
+    }),
+  ).toMatchObject({ ids: expected.queue });
+  expect(
+    await list(hub, {
+      filter: { group: "pulls", workScope: "mine", query: "Mine with pull" },
+    }),
+  ).toMatchObject({
+    payload: { items: [expect.objectContaining({ workId: PULL })] },
+  });
+  expect(
+    await list(hub, {
+      filter: { group: "active", workScope: "mine", query: "Outside" },
+    }),
+  ).toMatchObject({
+    status: 200,
+    payload: {
+      items: [],
+      groupCounts: { active: 0, pulls: 0, queue: 0, outside: 1 },
+    },
+  });
+  expect(
+    await list(hub, {
+      filter: { group: "outside", workScope: "mine", query: "Outside" },
+    }),
+  ).toMatchObject({
+    status: 200,
+    payload: { items: [expect.objectContaining({ workId: at(44) })] },
+  });
+  expect(
+    await list(hub, { filter: { group: "active", workScope: "everyone" } }),
+  ).toMatchObject({
+    payload: { page: { totalEstimate: 1 } },
+  });
+  const legacy = (await list(hub)).payload;
+  expect(legacy).not.toHaveProperty("groupCounts");
+  const assignedPull = `pull:${FORGE}:1001:8`;
+  expect(
+    (legacy as unknown as Listed).items.find(
+      ({ workId }) => workId === assignedPull,
+    ),
+  ).not.toHaveProperty("assignees");
+  const optedIn = await ask(
+    hub,
+    "feed",
+    "/feed/work/list",
+    { ...asAlice, "x-jig-work-identity": "1" },
+    frame("work.list", { filter: { group: "pulls" } }),
+  );
+  expect(optedIn.payload).toMatchObject({
+    items: expect.arrayContaining([
+      expect.objectContaining({
+        workId: assignedPull,
+        assignees: ["alice-secondary"],
+      }),
+    ]),
+  });
+  const started = (legacy as unknown as Listed).items.find(
+    ({ workId }) => workId === at(45),
+  );
+  expect(started).toMatchObject({
+    state: "running",
+    reason: "Attempt 1 is running.",
+  });
+  expect(started).not.toHaveProperty("hostId");
+  await hub.admin.allowViewer({ ...terms, forgeLogins: { sample: "alice" } });
+  expect(
+    await listed(hub, { filter: { group: "pulls", workScope: "mine" } }),
+  ).toMatchObject({
+    ids: expect.arrayContaining([PULL, `pull:${FORGE}:1001:9`]),
+  });
+  expect(
+    (await listed(hub, { filter: { group: "pulls", workScope: "mine" } })).ids,
+  ).not.toContain(`pull:${FORGE}:1001:8`);
+  expect((await listed(hub, { filter: { group: "queue" } })).ids).toEqual([
+    at(41),
+  ]);
+});
+
+test("linked work leaves pre-pull groups even when the pull is outside the chosen view", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const now = scratch.clock.now();
+  await hub.admin.allowViewer({
+    ...terms,
+    repositories: ["sample/widgets", "sample/secrets"],
+    workIdentities: [{ source: FORGE, id: "alice" }],
+  });
+  const teammateIssue = at(55);
+  const crossRepositoryIssue = at(56);
+  for (const id of [teammateIssue, crossRepositoryIssue]) {
+    await keepIssue(hub, id, now, {
+      assignee: "alice",
+      workflowState: "in-progress",
+    });
+  }
+  await keepPull(hub, now, undefined, {
+    facts: { author: "teammate", prNumber: 8 },
+    closes: [teammateIssue],
+  });
+  await keepPull(hub, now, undefined, {
+    facts: { author: "alice", prNumber: 9 },
+    repository: SECRETS,
+    closes: [crossRepositoryIssue],
+  });
+  const pulls = await listed(hub, {
+    filter: { group: "pulls", workScope: "mine" },
+  });
+  expect(pulls.ids).toEqual(
+    expect.arrayContaining([`pull:${FORGE}:1001:8`, `pull:${FORGE}:1002:9`]),
+  );
+  const sourceResults = await listed(hub, {
+    filter: { repoIds: ["sample/widgets"] },
+  });
+  expect(sourceResults.ids).toEqual(
+    expect.arrayContaining([teammateIssue, crossRepositoryIssue]),
+  );
+  const headers = { ...asAlice, "x-jig-work-outside": "1" };
+  for (const group of ["active", "queue", "outside"]) {
+    const answer = await list(
+      hub,
+      { filter: { group, repoIds: ["sample/widgets"] } },
+      headers,
+    );
+    expect(answer).toMatchObject({ status: 200, payload: { items: [] } });
+  }
+});
+
+test("Mine drops a GitHub issue once a complete read gives it to several other people", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const now = scratch.clock.now();
+  await hub.admin.allowViewer({
+    ...terms,
+    workIdentities: [{ source: FORGE, id: "alice" }],
+  });
+  const cases = [
+    [50, "outside", "in-progress"],
+    [51, "queue", "queued"],
+  ] as const;
+  const listedIn = async (group: string, workScope: string) => {
+    const answer = await list(
+      hub,
+      { filter: { group, workScope } },
+      {
+        ...asAlice,
+        "x-jig-work-outside": "1",
+      },
+    );
+    expect(answer.status).toBe(200);
+    return (answer.payload as unknown as Listed).items.map(
+      ({ workId }) => workId,
+    );
+  };
+  for (const [number, group, workflowState] of cases) {
+    await keepIssue(hub, at(number), now, {
+      title: `Shared later ${number}`,
+      assignee: "alice",
+      assignees: ["alice"],
+      workflowState,
+    });
+    expect(await listedIn(group, "mine")).toContain(at(number));
+    // The GitHub reader states no single assignee when several share an
+    // issue, and calls that read partial.
+    await keepIssue(
+      hub,
+      at(number),
+      now + 1_000,
+      {
+        title: `Shared later ${number}`,
+        assignees: ["bob", "carol"],
+        workflowState,
+      },
+      "partial",
+    );
+    expect(await listedIn(group, "mine")).not.toContain(at(number));
+    expect(await listedIn(group, "everyone")).not.toContain(at(number));
+  }
+});
+
+test("the hello names every Work account a valid grant gives, and no grant gives more than it can name", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const stated = (count: number) =>
+    Array.from({ length: count }, (_, n) => ({ source: FORGE, id: `me-${n}` }));
+  const hello = async () =>
+    await ask(
+      hub,
+      "feed",
+      "/feed/hello",
+      { ...asAlice, "x-jig-work-identity": "1" },
+      frame("viewer.hello", { clientKind: "browser", protocolVersions: [1] }),
+    );
+  const named = async () => {
+    const answer = await hello();
+    expect(answer).toMatchObject({ status: 200 });
+    return (answer.payload as { workIdentities?: unknown[] }).workIdentities;
+  };
+  // Stated accounts and the grant's forge login together may not pass 32.
+  await expect(
+    hub.admin.allowViewer({
+      ...terms,
+      forgeLogin: "alice-login",
+      workIdentities: stated(32),
+    }),
+  ).rejects.toThrow();
+  await hub.admin.allowViewer({
+    ...terms,
+    forgeLogin: "alice-login",
+    workIdentities: stated(31),
+  });
+  expect(await named()).toHaveLength(32);
+  // An older grant states none, and names a login for each of 33 owners.
+  const owners = Array.from({ length: 33 }, (_, n) => `owner-${n}`);
+  await hub.admin.allowViewer({
+    ...terms,
+    repositories: [...terms.repositories, ...owners.map((o) => `${o}/repo`)],
+    forgeLogins: Object.fromEntries(owners.map((o) => [o, `${o}-login`])),
+  });
+  expect(await named()).toHaveLength(32);
 });

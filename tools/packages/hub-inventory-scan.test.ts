@@ -110,6 +110,23 @@ describe("a scan that does not see the whole scope", () => {
     expect(gap(reads, PULLS, REPO_PARTITION)).toBe(undefined);
   });
 
+  test("reports the requested scope when a page omits its items", async () => {
+    using reads = await openReads();
+    reads.answer("JigPulls", () => pagelessPulls);
+    expect(await reads.scanner.scan(SCAN)).toEqual({
+      kind: "interrupted",
+      reason: "incomplete-read",
+    });
+    expect(reads.defects).toEqual([
+      {
+        stage: "read",
+        partition: REPO_PARTITION,
+        target: PULLS,
+        cause: "incomplete-read",
+      },
+    ]);
+  });
+
   test("because its boundary ran out deletes nothing", async () => {
     let nowMs = CLOCK_MS;
     using reads = await openReads({ nowMs: () => nowMs });
@@ -146,14 +163,15 @@ describe("a scan that does not see the whole scope", () => {
     expect(rows(reads)).toEqual({ 1: "current", 2: "current" });
   });
 
-  test("of a source nobody bound here reads nothing", async () => {
+  test("of a tracker namespace without a record reads nothing", async () => {
     using reads = await openReads();
+    // A registry's silence proves nothing about a tracker namespace.
     expect(
       await reads.scanner.scan({
         partition: LINEAR_PARTITION,
         scope: { kind: "issues", namespace: "team-2" },
       }),
-    ).toEqual({ kind: "interrupted", reason: "outside-scope" });
+    ).toEqual({ kind: "interrupted", reason: "scope-unverified" });
     expect(reads.requests).toEqual([]);
   });
 });

@@ -101,9 +101,9 @@ is the contract; this table is its held operational restatement, and
 gives each state in full, with CI between rounds;
 [references/terminal-states.md](references/terminal-states.md) gives the evidence
 behind each verdict. `PASS_DEADLINE`,
-`QUOTA_PARKED`, `MAILBOX_STOPPED`, `MAILBOX_PAUSE_TIMEOUT`, `TAKEN_OVER`,
-`CI_REPAIR_SPENT` and `CI_INFRA_PERSISTED` are `drive.ts`'s own exits, never
-in the status report.
+`QUOTA_PARKED`, `MAILBOX_STOPPED`, `MAILBOX_PAUSE_TIMEOUT`,
+`PUSH_HOLD_TIMEOUT`, `TAKEN_OVER`, `CI_REPAIR_SPENT` and `CI_INFRA_PERSISTED`
+are `drive.ts`'s own exits, never in the status report.
 
 | State | Exit | Meaning |
 |---|---|---|
@@ -118,6 +118,7 @@ in the status report.
 | `QUOTA_PARKED` | 16 | A usage wall beyond the sleep bound, or an account refusal; not a loop failure |
 | `MAILBOX_STOPPED` | 18 | A mailbox `stop` ended the drive at a round boundary |
 | `MAILBOX_PAUSE_TIMEOUT` | 19 | A mailbox `pause` outlived `$DRIVE_PR_PAUSE_MAX_SEC` |
+| `PUSH_HOLD_TIMEOUT` | 27 | A mailbox `hold-push` outlived the same wait after a pass's push was refused |
 | `CI_REPAIR_SPENT` | 21 | CI repair and the diagnosing session pushed no repair on the failing head |
 | `CI_INFRA_PERSISTED` | 23 | Every failing check failed on the infrastructure through the re-runs |
 | `FORGE_RATE_LIMITED` | 24 | The forge's rate limit outlasted `DRIVE_PR_RATE_LIMIT_WAIT` |
@@ -256,7 +257,7 @@ question ("is there new reviewer work") — report it and stop *this round*.
 For a driver pass carrying a `WORKTREE_UNCLEAN` notice, exit `3`
 (`CONVERGED`) still leaves the requested settlement to do, and in an
 interactive round a `CONVERGED` draft may still owe § 7's Ready transition. Read the report's
-advisory fields (`reflectDue`, `structuralEscalationDue`) for § 3
+advisory fields (`reflectDue`, `structuralEscalationDue`, `growthEscalationDue`, `sizeBudget`) for § 3
 ([§ 1 in full](references/round-gate.md#1-gate)).
 
 ### 2. Enumerate — threads **and** summary-only findings
@@ -285,7 +286,17 @@ accepted, then reply and record in one call:
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file .context/scratch/thread-reply.md -- bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread <threadId> [PR]
 ```
 
-A summary-only finding is held through `drive-state.ts`'s `hold` verb as a finding. When
+A summary-only finding is held through `drive-state.ts`'s `hold` verb as a finding.
+**Repeated summary-only findings: no third identical answer; verify, then park.**
+Drive state records each fix-dependent summary answer's head and whether its fix
+verified against the tree. On a retry at the same head, the trusted comment's
+explicit verification marker restores a missing history entry. A re-emitted
+finding with verified answers at two distinct heads, or a body-sourced finding
+whose verified answer cannot count at its reviewed head, needs another check on
+the current tree. If the fix still verifies, park the finding with that history
+(`answer-summary-finding.ts` routes verified repeats to
+`drive-state.ts`'s `park-verified-finding` verb); if verification fails, it stays
+actionable. When
 `structuralEscalationDue` is set, step back as
 [The structural-churn park](references/round-triage.md#the-structural-churn-park)
 says. The intent-chain scope question, holds, moot replies and
@@ -372,6 +383,8 @@ or under `--keep-draft`:
 bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr mark-ready [PR] --round N --reason "round N completed"
 ```
 
+Before marking a PR Ready or confirming a prior Ready record, `mark-ready.ts` reads GitHub's closing references and compares them with the issues the pull request delivers. If the merge would close an unrelated issue, the script names it and refuses. Remove the unintended closing references before retrying.
+
 Merge-readiness and Orca's board: [§ 7 in full](references/round-validate.md#7-mark-the-pr-ready-for-review).
 
 ### 8. Report and hand off
@@ -409,6 +422,8 @@ Fields and limits: [§ 8 in full](references/round-validate.md#8-report-and-hand
 **exact** — With no dispatcher and no hub, a person drives an unmanaged pull
 request with the local loop instead of the driver:
 `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr drive-local <PR> [--max-rounds N] [--model M] [--pass-args "W"] [--dry-run]`.
+Use `--detach` for a local loop that runs in its own session; it reports
+whether the loop was admitted.
 Each round it reads the pull request and runs one
 [round task](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#round-task),
 in this order: conflict repair, CI repair, review comments. It publishes the
@@ -418,8 +433,9 @@ round task and before each push, reply and thread resolution. An unreadable
 ledger or a refused ledger write stops the loop. It honours the mailbox's
 `hold-push` before each push and its `pause` and `stop` at each round
 boundary, and parks when a review round leaves threads to a person. The
-agent gets `drive.pass_args` (or `--pass-args`) and no permission mode of its
-own. Its exits are the driver's (`0` converged, `5` not open, `6` round
+agent uses the current harness unless `--harness` overrides it. Claude Code
+reads `drive.pass_args` (or `--pass-args`). Codex uses the host's
+`drive.codex_pass_args`. Its exits are the driver's (`0` converged, `5` not open, `6` round
 budget spent, `8` parked, `11` or `13` held by another session or tree, `18`
 stopped; the script's header lists them all). Its exit `0` means no conflict,
 no failed or pending check and no unresolved thread on the head it last

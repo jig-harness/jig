@@ -20,6 +20,7 @@ import {
   currentHostLabel,
   takenHostNames,
 } from "./host-names.ts";
+import { lastReports } from "./host-reports.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
   decidedNow,
@@ -33,9 +34,8 @@ type Report = HostStatusRequest["payload"];
 function evidence(read: Queries, hostId: string) {
   const row = first<{ details: string; observed_ms: bigint; event_id: string }>(
     read,
-    sql`SELECT details,observed_ms,event_id FROM observation
-      WHERE p=${hostPartition(hostId)} AND source='host-status'
-      ORDER BY observed_ms DESC,rowid DESC LIMIT 1`,
+    sql`SELECT o.details,o.observed_ms,o.event_id FROM ${lastReports(hostId)}
+      ORDER BY o.observed_ms DESC,o.rowid DESC LIMIT 1`,
   );
   return (
     row && {

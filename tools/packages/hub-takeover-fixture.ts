@@ -25,7 +25,10 @@ export const MERGE = "c".repeat(40);
 const LABELS = "dispatch:\n  labels:\n    enabled: true\n";
 
 /** A comment of a member, or of somebody that GitHub vouches for otherwise. */
-type Comments = readonly (string | { body: string; by: string })[];
+type Comments = readonly (
+  | string
+  | { body: string; by: string; createdAt?: string }
+)[];
 
 /** How the pull request is now. */
 export interface Shown {
@@ -48,12 +51,19 @@ export function show(
   const pageOf = (from: number, isWhole: boolean) =>
     list(
       comments.slice(from, from + PAGE).map((comment) => {
-        const { body, by } =
-          typeof comment === "string"
-            ? { body: comment, by: "MEMBER" }
-            : comment;
+        const {
+          body,
+          by,
+          createdAt = "2026-12-16T11:00:00Z",
+        } = typeof comment === "string"
+          ? { body: comment, by: "MEMBER" }
+          : comment;
         // The first page comes with the pull request, and does not say it.
-        return { body, ...(isWhole ? { authorAssociation: by } : {}) };
+        return {
+          body,
+          createdAt,
+          ...(isWhole ? { authorAssociation: by } : {}),
+        };
       }),
       from + PAGE < comments.length ? String(from + PAGE) : undefined,
     );
@@ -162,6 +172,8 @@ export async function openTakeover(
     ...on,
     store,
     host,
+    /** The enrolled host as the feed fixture signs for it. */
+    hostState: on.host,
     offer,
     at: (seconds = 0) =>
       Temporal.Instant.fromEpochMilliseconds(

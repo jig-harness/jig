@@ -291,8 +291,10 @@ repository keeps and the process adapter applies at startup.
 
 The [database review in stage 3a](hub-data.md#database-design) follows the
 full protocol review and runs alongside the dashboard review. Design one
-logical model with separate SQLite and PostgreSQL schemas, indexes,
-queries and migrations. Specify how to transfer data between them.
+logical model with concrete SQLite and PostgreSQL schemas and indexes.
+Both engines run the same operations
+([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v120)).
+Specify how to transfer data between them.
 Prototype the hardest atomic operations on PostgreSQL, including
 competing attempts to consume a permission. Check both dialects against
 the same [models and replay cases](hub-verification.md#checking-storage-adapters).
@@ -631,11 +633,13 @@ through the scheduling port.
   delivery for an issue outside every served queue is dropped before it is
   admitted, counted as filtered, unless the hub already holds that issue:
   then it is admitted, the move out of every queue is applied as a
-  departure, and the issue's content is purged. On Jira it is a service account with
-  read access to the served projects only, which the change probe's small
-  question reads with. Provision the account when a team asks the hub to
-  serve its Jira queue. An Atlassian OAuth application replaces it if
-  Jira's webhooks become verifiable and the hub takes them. The hub writes nothing on the forge or the tracker:
+  departure, and the issue's content is purged. On Jira it is the read credential of a
+  [service account](../GLOSSARY.md#service-account) limited to the served
+  projects, which the change probe's small question reads with; the
+  account's read-and-write credential is the dispatcher's alone
+  ([Jira as a source](hub-jira.md)). Provision the account when a team asks
+  the hub to serve its Jira queue. Jira's webhooks can be verified; the hub
+  polls first and may take them later. The hub writes nothing on the forge or the tracker:
   the forge claim and the tracker claim are written by the hosts, as
   today. A hub that is later given a write (a notice on the forge, say)
   names that write and its permission here first. The one named is the
@@ -860,7 +864,16 @@ hub serves the copies the hosts reported.
   retries after one minute, doubling the delay for that target up to 15
   minutes, while the job reads the other due targets. A read the forge
   rate-limits waits for the reset time it names, backing off like a
-  timeout when it names none. A new mark resets the delay.
+  timeout when it names none. A new mark while a read is already pending
+  keeps the pending due time and its retry delay; a mark with no read
+  pending, or a completed read, resets the delay. On the hosted hub that
+  replaced this service, intake refresh retries and holds live in
+  [`packages/hub/src/intake/refresh.ts`](../packages/hub/src/intake/refresh.ts)
+  and
+  [`packages/hub/src/storage/source-reads.ts`](../packages/hub/src/storage/source-reads.ts):
+  a newer delivery ends a target's wait, while the in-memory failure
+  count behind a pull request's retry backoff resets on a completed
+  read, confirmed absence, or restart.
 - **Every delivery is verified, then admitted, then applied.** The hub
   checks the delivery's signature with the secret its configuration holds
   (GitHub's and Linear's both sign the body with a shared secret) and
@@ -927,7 +940,7 @@ hub serves the copies the hosts reported.
   thread-state transition or deletion the sweep finds that no
   delivery brought is counted as drift
   ([Observability](#observability)). A tracker whose deliveries the hub
-  cannot verify (Jira, until it can) is read by the change probe's small
+  does not take (Jira, until it does) is read by the change probe's small
   question at the dispatcher's own interval instead of by webhook.
 - **Every budget is watched.** The hub keeps a budget per credential for
   every bucket it spends, GitHub's GraphQL points included, and stops

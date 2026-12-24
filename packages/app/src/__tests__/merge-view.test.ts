@@ -421,6 +421,7 @@ test("the details of one that cannot merge say what it waits for", async () => {
   expect(await state({ reason: "Waiting for checks to finish." })).toEqual([
     "Waiting",
     "Waiting for checks to finish.",
+    "Nobody needs to act: this settles by itself.",
   ]);
   expect(await state({ blockerKinds: ["hold", "conflict"] })).toEqual([
     "On hold",
@@ -428,7 +429,11 @@ test("the details of one that cannot merge say what it waits for", async () => {
   ]);
   expect(
     await state({ readinessExpiresAtMs: NOW, reason: "A check failed." }),
-  ).toEqual(["Waiting", "Waiting for fresh facts from GitHub."]);
+  ).toEqual([
+    "Waiting",
+    "Waiting for fresh facts from GitHub.",
+    "Nobody needs to act: this settles by itself.",
+  ]);
   expect(mergeStatus(pull(1, waiting), NOW)).toBe("blocked");
 });
 

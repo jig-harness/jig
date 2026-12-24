@@ -1,3 +1,9 @@
+import { latestWatermark } from "./source-fence.ts";
+import {
+  baseMovedWhileReading,
+  baseMoveRevision,
+  invalidateBase,
+} from "./base-mergeability.ts";
 // Scope: governed reads and their gaps. A read names the fence it started
 // from, so a delivery that landed meanwhile refuses it instead of being
 // certified by an older answer.
@@ -9,6 +15,7 @@ import {
   identifier,
   type Mutate,
   type Queries,
+  readHead,
   readQuery,
   refuse,
   safeInteger,
@@ -16,7 +23,10 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
-import { canonicalJson } from "./records.ts";
+import { observePlaceAfterRead } from "./drive-rounds.ts";
+import { completeDeliveryRefresh } from "./delivery-receipts.ts";
+import { canonicalJson, parseStoredJson } from "./records.ts";
+import { checksReported } from "./measurement/checks.ts";
 import { foldReviewRead } from "./measurement/review.ts";
 import { commitOf } from "./source-checks.ts";
 import {
@@ -26,8 +36,13 @@ import {
   type Provenance,
   recordProvenance,
 } from "./source-events.ts";
+import {
+  epicWorkChildRead,
+  keepEpicWork,
+  overtakenEpicWork,
+} from "./source-epic-work.ts";
 import { CHECKS_FAMILY, reportedFamilies } from "./source-facts.ts";
-import { pageLimit } from "./source-items.ts";
+import { pageLimit, sourceItemOperations } from "./source-items.ts";
 import { isLinkRelation, replaceAssertions } from "./source-links.ts";
 import {
   type CapturedTarget,
@@ -42,11 +57,13 @@ import {
   type TrustedAbsence,
   type TrustedRead,
   type TrustedReadCommit,
+  UNSENT_READ_REASONS,
 } from "./source-model.ts";
 import {
   recordPullReadiness,
   withholdPullReadiness,
 } from "./pull-readiness.ts";
+import { noteReadinessAttempt } from "./readiness-attempt.ts";
 import { projectChecks, projectObservation } from "./source-projection.ts";
 import { readRow } from "./source-row.ts";
 import {
@@ -54,6 +71,7 @@ import {
   checkSourcePartition,
   observationEntity,
   type RecordedObservation,
+  newerTrustedWatermark,
   sourceEvidenceMatches,
   sourceKeys,
   type SourceObservation,
@@ -61,6 +79,8 @@ import {
   startedEvidenceMatches,
   type SourcePosition,
 } from "./source.ts";
+
+export { latestWatermark } from "./source-fence.ts";
 
 const MAX_READS = 100;
 
@@ -75,23 +95,27 @@ function checkedTarget(input: SourceTarget): SourceTarget {
   };
 }
 
-/** The target's newest watermark, or 0 when nothing was ever recorded. */
-export function latestWatermark(
-  db: Queries,
-  { partition, target }: SourceTarget,
-): number {
-  const fence = first<{ latest: bigint }>(
-    db,
-    sql`SELECT latest FROM source_fence WHERE p=${partition} AND target=${target}`,
-  );
-  return fence ? storedInteger(fence.latest, "source_fence.latest", 1) : 0;
-}
-
 /** Check a capture a caller hands back with its write. */
 export function checkedCapture(captured: CapturedTarget): CapturedTarget {
   return {
     ...checkedTarget(captured),
     watermark: safeInteger(captured.watermark, "captured watermark"),
+    ...(captured.trackerRevision === undefined
+      ? {}
+      : {
+          trackerRevision: safeInteger(
+            captured.trackerRevision,
+            "captured tracker revision",
+          ),
+        }),
+    ...(captured.baseRevision === undefined
+      ? {}
+      : {
+          baseRevision: safeInteger(
+            captured.baseRevision,
+            "captured repository revision",
+          ),
+        }),
   };
 }
 
@@ -225,15 +249,21 @@ function bindingOf(
 /** Keep every answer as its own observation, all at one revision. */
 function keepAnswers(
   tx: Queries,
-  { coverage, reads }: TrustedReadCommit,
+  { captured: { partition }, coverage, reads }: TrustedReadCommit,
   revision: number,
 ): readonly StoredAnswer[] {
   const recorded: StoredAnswer[] = [];
+  const checks: string[] = [];
+  let checkedAtMs = 0;
   const source = sourceOperations(
     tx,
     (_partition, _alsoLock, decide) => decide(tx),
     (_tx, observation, delta) => {
       recorded.push({ observation, delta });
+    },
+    (_tx, _partition, eventId, observedAtMs) => {
+      checks.push(eventId);
+      checkedAtMs = Math.max(checkedAtMs, observedAtMs);
     },
   );
   for (const read of reads)
@@ -243,6 +273,7 @@ function keepAnswers(
       "invalid-database",
       "a stored observation is ahead of its target",
     );
+  checksReported(tx, partition, checks, checkedAtMs);
   return recorded;
 }
 
@@ -309,6 +340,32 @@ function overtakenReadiness(tx: Queries, read: TrustedReadCommit): boolean {
   return !!gap?.open && gap.observedAtMs > observed;
 }
 
+function provenMergeability({ reads, pullReadiness }: TrustedReadCommit) {
+  const read = reads[0];
+  if (read?.kind !== "forge") return false;
+  const state = read.observation.mergeableState;
+  return (
+    !!state &&
+    state !== "unknown" &&
+    (!pullReadiness ||
+      pullReadiness.mergeable === "MERGEABLE" ||
+      pullReadiness.mergeable === "CONFLICTING")
+  );
+}
+
+function learnMerge(
+  tx: Queries,
+  input: TrustedReadCommit,
+  observedAtMs: number,
+) {
+  const read = input.reads[0];
+  if (read?.kind !== "forge" || read.observation.state !== "merged") return;
+  const { partition, target } = input.captured;
+  const ref = read.observation.approvalEvidence?.baseRef;
+  if (ref && readRow(tx, partition, target)?.columns.source_state === "open")
+    invalidateBase(tx, partition, { ref }, observedAtMs);
+}
+
 /** Commit every answer, the links and one work obligation in one decision. */
 function commitRead(
   tx: Queries,
@@ -318,6 +375,9 @@ function commitRead(
 ) {
   const { captured, coverage, reads, links = [], sourceUpdatedAtMs } = input;
   const { partition, target, watermark } = captured;
+  epicWorkChildRead(tx, input, () =>
+    sourceItemOperations(tx).sourceItem(partition, target),
+  );
   const sourceRevision = allocateRevision(tx, input, entities);
   const answers = keepAnswers(tx, input, sourceRevision);
   const { kind, observedAtMs, factFamilies, delta } = confirmationOf(
@@ -339,6 +399,7 @@ function commitRead(
     },
     { sourceUpdatedAtMs, capturedWatermark: watermark },
   );
+  learnMerge(tx, input, observedAtMs);
   const headSha = commitOf(target);
   if (headSha) projectChecks(tx, partition, headSha);
   else
@@ -357,14 +418,44 @@ function commitRead(
     },
     links,
   );
+  keepEpicWork(tx, input);
   recordPullReadiness(tx, input, now);
   foldReviewRead(tx, input);
   closeGap(tx, captured, observedAtMs);
-  addInvalidation(tx, partition, target, delta);
+  completeDeliveryRefresh(tx, captured, observedAtMs);
+  const { issueTypeUnread, issueType = issueTypeUnread && "" } = input;
+  const confirmed = canonicalJson({
+    ...JSON.parse(delta),
+    ...(provenMergeability(input) ? { mergeabilityResolved: true } : {}),
+    // The type is no part of the observation, so an offer compares it here.
+    // An empty name is a type the read could not see.
+    ...(issueType === undefined ? {} : { issueType }),
+  });
+  addInvalidation(tx, partition, target, confirmed);
+  if (input.pullReadiness && coverage === "complete")
+    observePlaceAfterRead(
+      tx,
+      { partition, item: target },
+      now?.() ?? observedAtMs,
+    );
 }
 
 function isGapReason(value: unknown): value is CoverageGapReason {
   return COVERAGE_GAP_REASONS.some((reason) => reason === value);
+}
+
+function requestedAtForGap(
+  input: CoverageGapWrite,
+  observedAtMs: number,
+): number | null | false {
+  if (input.sent !== undefined && typeof input.sent !== "boolean")
+    invalid("invalid coverage gap send flag");
+  const requested = input.readinessRequestAtMs;
+  if (requested === null || requested === false) return requested;
+  if (requested !== undefined)
+    return safeInteger(requested, "readiness request time");
+  const sent = input.sent ?? !UNSENT_READ_REASONS.has(input.reason);
+  return sent ? observedAtMs : null;
 }
 
 interface GapBody {
@@ -442,6 +533,34 @@ export function readUpToDate(db: Queries, item: SourceTarget): boolean {
   return watermark > 0 && offerEvidenceMatches(db, { ...item, watermark });
 }
 
+/** Whether a later read found another native type than the read an automatic
+ * offer was made on. A type can make the issue an epic, as a label can. A
+ * person's own dispatch goes ahead whatever the type. */
+export const pickupTypeMoved = (
+  tx: Queries,
+  inputs: readonly SourcePosition[],
+  automatic: boolean | undefined,
+) =>
+  automatic === true && inputs.some((position) => issueTypeMoved(tx, position));
+
+function issueTypeMoved(tx: Queries, input: SourcePosition): boolean {
+  const { partition, target, watermark } = input;
+  const current = newerTrustedWatermark(tx, input);
+  if (current === undefined) return false;
+  const typeAt = (position: number) => {
+    const read = first<{ delta: string }>(
+      tx,
+      sql`SELECT delta FROM invalidation
+      WHERE p=${partition} AND target=${target} AND watermark=${position}`,
+    );
+    const delta = parseStoredJson(read?.delta) as
+      | { issueType?: string | null }
+      | undefined;
+    return delta?.issueType ?? null;
+  };
+  return typeAt(watermark) !== typeAt(current);
+}
+
 /** Whether a dependency of the issue is not known to be closed. A delivery
  * since the last read can have opened it again. */
 export const pickupBlocked = (tx: Queries, inputs: readonly SourceTarget[]) =>
@@ -514,6 +633,15 @@ export function settleAbsence(
   verifiedAtMs: number,
 ) {
   closeGap(tx, { partition, target }, verifiedAtMs);
+  completeDeliveryRefresh(
+    tx,
+    {
+      partition,
+      target,
+      watermark: latestWatermark(tx, { partition, target }),
+    },
+    verifiedAtMs,
+  );
   addInvalidation(
     tx,
     partition,
@@ -547,19 +675,64 @@ export const openGap = (alias: string) =>
     AND ${alias}.revision=(SELECT MAX(g.revision) FROM event_record AS g
       WHERE g.p=${alias}.p AND g.family=${alias}.family AND g.entity=${alias}.entity)`);
 
+function overtakenBase(db: Queries, { captured, reads }: TrustedReadCommit) {
+  const answer = reads[0];
+  const ref =
+    answer?.kind === "forge"
+      ? answer.observation.approvalEvidence?.baseRef
+      : undefined;
+  return ref !== undefined && baseMovedWhileReading(db, captured, ref);
+}
+
+interface RefreshPage {
+  readonly operationId: string | null;
+  readonly sequence: number;
+  readonly size: number;
+  readonly since: number;
+  readonly until: number;
+  readonly rows: readonly PendingSourceRefresh[];
+}
+
+function pageStillDue(
+  page: RefreshPage | undefined,
+  head: ReturnType<typeof readHead>,
+  size: number,
+  now: number,
+): page is RefreshPage {
+  return (
+    !!page &&
+    !!head &&
+    page.size === size &&
+    page.sequence === head.sequence &&
+    page.operationId === head.operationId &&
+    now >= page.since &&
+    now < page.until
+  );
+}
+
 export function sourceReadOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
   now?: () => number,
 ) {
+  const firstPages = new Map<string, RefreshPage>();
   return {
     /** Take the target's fence before reading its source. */
     captureSourceTarget(input: SourceTarget): CapturedTarget {
       const target = checkedTarget(input);
-      return readQuery(() => ({
-        ...target,
-        watermark: latestWatermark(db, target),
-      }));
+      return readQuery(() => {
+        const baseRevision = target.target.startsWith('["pull",')
+          ? baseMoveRevision(db, target.partition)
+          : 0;
+        return {
+          ...target,
+          watermark: latestWatermark(db, target),
+          ...(baseRevision ? { baseRevision } : {}),
+          ...(target.partition.startsWith("tracker:")
+            ? { trackerRevision: readHead(db, target.partition)?.sequence ?? 0 }
+            : {}),
+        };
+      });
     },
 
     /** Commit what one governed read found. Refuses `stale-evidence` when the
@@ -567,6 +740,8 @@ export function sourceReadOperations<Result>(
     recordTrustedRead(input: TrustedReadCommit): Result {
       const read = { ...input, captured: checkedCapture(input.captured) };
       safeInteger(read.sourceUpdatedAtMs, "source update time");
+      if (read.readinessRequestAtMs != null)
+        safeInteger(read.readinessRequestAtMs, "readiness request time");
       if (read.evidenceExpiresAtMs !== undefined)
         safeInteger(read.evidenceExpiresAtMs, "evidence expiry");
       const entities = checkAnswers(read);
@@ -577,7 +752,12 @@ export function sourceReadOperations<Result>(
         (tx) => {
           if (latestWatermark(tx, read.captured) !== read.captured.watermark)
             return refuse("stale-evidence");
-          if (answeredBefore(tx, read) || overtakenReadiness(tx, read))
+          if (
+            answeredBefore(tx, read) ||
+            overtakenReadiness(tx, read) ||
+            overtakenBase(tx, read) ||
+            overtakenEpicWork(tx, read)
+          )
             return refuse("stale-evidence");
           commitRead(tx, read, entities, now);
           return changed;
@@ -621,10 +801,18 @@ export function sourceReadOperations<Result>(
       // The cross join keeps SQLite on one fence per target, instead of every
       // invalidation the partition ever wrote. The entity range
       // holds every pull request, of which only the newest gap is read whole.
-      return readQuery(() =>
-        db
-          .all<{ target: string; gap: string | null }>(
-            sql`WITH stale AS (
+      return readQuery(() => {
+        // Every change to these rows also advances this partition's durable
+        // head. Holds can end independently as wall time advances.
+        const head = from === 0 ? readHead(db, p) : undefined;
+        const saved = firstPages.get(p);
+        if (pageStillDue(saved, head, size, now)) return saved.rows;
+        const [hold, ...page] = db.all<{
+          target: string;
+          gap: string | null;
+          next_at: number | bigint | null;
+        }>(
+          sql`WITH stale AS (
                 SELECT f.target,f.latest,COALESCE((SELECT t.watermark FROM invalidation AS t
                     WHERE t.p=f.p AND t.target=f.target AND ${trustedDelta("t")}='trusted'
                     ORDER BY t.watermark DESC LIMIT 1),0) AS confirmed
@@ -635,7 +823,10 @@ export function sourceReadOperations<Result>(
                 SELECT s.target,s.latest,e.body AS gap,e.occurred_ms AS attempted_ms,
                   MAX(s.confirmed,COALESCE(json_extract(e.body,'$.watermark'),0)) AS seen
                 FROM stale AS s LEFT JOIN event_record AS e
-                  ON e.p=${p} AND e.entity=s.target AND ${openGap("e")}),
+                  ON e.p=${p} AND e.entity=s.target AND ${openGap("e")}
+                WHERE EXISTS (SELECT 1 FROM invalidation AS k
+                  WHERE k.p=${p} AND k.target=s.target AND k.watermark>s.confirmed
+                    AND json_extract(k.delta,'$.kind') IS NOT 'mergeability')),
               due AS (
                 SELECT target,seen,CASE WHEN seen<latest THEN NULL ELSE gap END AS gap,
                   CASE WHEN seen<latest THEN NULL ELSE attempted_ms END AS attempted_ms
@@ -651,20 +842,44 @@ export function sourceReadOperations<Result>(
                   LEFT JOIN source_item AS i ON i.p=e.p AND i.item=e.entity
                 WHERE json_extract(e.body,'$.status')='open'
                   AND COALESCE(i.source_state,'open')='open'
-                  AND e.entity NOT IN (SELECT target FROM stale))
-              SELECT d.target,d.gap FROM due AS d LEFT JOIN invalidation AS untried
-                ON untried.p=${p} AND untried.target=d.target AND untried.watermark=d.seen+1
-              WHERE COALESCE(json_extract(d.gap,'$.holdUntilAtMs'),0)<=${now}
-              ORDER BY d.attempted_ms NULLS FIRST,untried.rowid,d.target
-              LIMIT ${size} OFFSET ${from}`,
-          )
-          .map(({ target, gap }) => ({
-            partition: p,
-            target: storedIdentifier(target),
-            holdUntilAtMs:
-              gap === null ? null : gapBody(eventBody(gap)).holdUntilAtMs,
-          })),
-      );
+                  AND e.entity NOT IN (SELECT target FROM stale)),
+              timed AS (
+                SELECT target,gap,attempted_ms,seen,
+                  COALESCE(json_extract(gap,'$.holdUntilAtMs'),0) AS hold_until
+                FROM due),
+              page AS (
+                SELECT d.target,d.gap,d.attempted_ms,untried.rowid AS untried_at
+                FROM timed AS d LEFT JOIN invalidation AS untried
+                  ON untried.p=${p} AND untried.target=d.target AND untried.watermark=d.seen+1
+                WHERE d.hold_until<=${now}
+                ORDER BY d.attempted_ms NULLS FIRST,untried_at,d.target
+                LIMIT ${size} OFFSET ${from})
+              SELECT target,gap,attempted_ms,untried_at,NULL AS next_at FROM page
+              UNION ALL
+              SELECT NULL,NULL,NULL,NULL,MIN(hold_until) FROM timed WHERE hold_until>${now}
+              ORDER BY attempted_ms NULLS FIRST,untried_at,target`,
+        );
+        // The first row is the earliest future hold, with a null target. A
+        // real target sorts after it and always names an item or commit.
+        const rows = page.map(({ target, gap }) => ({
+          partition: p,
+          target: storedIdentifier(target),
+          holdUntilAtMs:
+            gap === null ? null : gapBody(eventBody(gap)).holdUntilAtMs,
+        }));
+        if (head)
+          firstPages.set(p, {
+            ...head,
+            size,
+            since: now,
+            until:
+              hold?.next_at == null
+                ? Infinity
+                : storedInteger(hold.next_at, "next refresh"),
+            rows,
+          });
+        return rows;
+      });
     },
 
     /** Record that a target, or the scan of a whole scope, could not be read.
@@ -675,6 +890,7 @@ export function sourceReadOperations<Result>(
       if (!isGapReason(reason)) invalid("unknown coverage gap reason");
       if (holdUntilAtMs !== null) safeInteger(holdUntilAtMs, "retry time");
       const observedAtMs = safeInteger(input.observedAtMs, "gap time");
+      const askedAtMs = requestedAtForGap(input, observedAtMs);
       const { watermark } = input;
       if (watermark !== undefined) safeInteger(watermark, "gap watermark");
       return mutate(target.partition, [], (tx) => {
@@ -694,7 +910,15 @@ export function sourceReadOperations<Result>(
           prior?.observedAtMs ?? 0,
           confirmedAt(tx, target),
         );
-        if (repeated || known > observedAtMs) return unchanged;
+        if (known > observedAtMs) return unchanged;
+        const recorded =
+          askedAtMs !== false &&
+          noteReadinessAttempt(tx, target, {
+            atMs: observedAtMs,
+            askedAtMs,
+            failed: true,
+          });
+        if (repeated) return recorded ? changed : unchanged;
         withholdPullReadiness(tx, target);
         appendGap(
           tx,
@@ -703,6 +927,34 @@ export function sourceReadOperations<Result>(
           observedAtMs,
         );
         return changed;
+      });
+    },
+
+    /** Record one full readiness read of a pull that did not confirm it,
+     * without writing a coverage gap: a background budget refusal holds no
+     * pending refresh. */
+    recordReadinessAttempt(
+      input: CapturedTarget & {
+        readonly atMs: number;
+        readonly sent: boolean;
+        readonly askedAtMs?: number;
+      },
+    ): Result {
+      const captured = checkedCapture(input);
+      const atMs = safeInteger(input.atMs, "readiness attempt time");
+      if (typeof input.sent !== "boolean") invalid("invalid readiness attempt");
+      if (input.askedAtMs !== undefined)
+        safeInteger(input.askedAtMs, "readiness request time");
+      return mutate(captured.partition, [], (tx) => {
+        if (latestWatermark(tx, captured) !== captured.watermark)
+          return refuse("stale-evidence");
+        return noteReadinessAttempt(tx, captured, {
+          atMs,
+          askedAtMs: input.askedAtMs ?? (input.sent ? atMs : null),
+          failed: true,
+        })
+          ? changed
+          : unchanged;
       });
     },
 

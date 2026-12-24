@@ -10,6 +10,7 @@ import {
   type LinearTransport,
   linearTracker,
 } from "../../../../packages/harness/src/shared/tracker/linear.ts";
+import { parseMs } from "../../../../plugin/shared/time.ts";
 
 import { failureExit } from "../../../../packages/harness/src/shared/pickup/failure-exit.ts";
 import { issueResult } from "../../../../packages/harness/src/skills/do-item/get_issue.ts";
@@ -95,6 +96,60 @@ describe("Linear adapter: comment authors", () => {
     expect(comments[0]?.editedAt).toBe("not-a-time");
   });
 
+  it("rejects a present non-string editedAt in issueComments and commentsContaining", async () => {
+    const { t } = tracker([
+      {
+        id: "c1",
+        body: "<!-- epic-acceptance-verdict: ACCEPT -->",
+        createdAt: "2026-09-02T00:00:00.000Z",
+        editedAt: 12345,
+        user: {
+          id: "u-dana",
+          name: "Dana Lee",
+          guest: false,
+          teams: { nodes: [{ key: "ENG" }] },
+        },
+      },
+    ]);
+    await expect(t.issueComments("ENG-1")).rejects.toThrow(
+      /unreadable comment node/,
+    );
+    const searchTracker = linearTracker({
+      team: "ENG",
+      states: STATES,
+      transport: async () => ({
+        comments: {
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: [
+            {
+              id: "c1",
+              body: "<!-- epic-acceptance-verdict: ACCEPT -->",
+              createdAt: "2026-09-02T00:00:00.000Z",
+              editedAt: { at: "2026-09-02T01:00:00.000Z" },
+              issue: { identifier: "ENG-1" },
+              user: {
+                id: "u-dana",
+                name: "Dana Lee",
+                guest: false,
+                teams: { nodes: [{ key: "ENG" }] },
+              },
+            },
+          ],
+        },
+      }),
+    });
+    await expect(
+      searchTracker.commentsContaining({
+        text: "epic-acceptance-verdict",
+        issueLabel: "epic",
+        createdIn: {
+          sinceMs: parseMs("2026-09-01T00:00:00Z"),
+          untilMs: parseMs("2026-09-10T00:00:00Z"),
+        },
+      }),
+    ).rejects.toThrow(/unreadable node/);
+  });
+
   it("names each comment's author, its link and its last edit, in one request", async () => {
     const { t, queries } = tracker([
       {
@@ -172,6 +227,7 @@ describe("Linear adapter: commenting on references", () => {
             children: page,
             labels: page,
             archivedAt,
+            completedAt: "2026-01-14T00:00:00Z",
           },
         };
       },
@@ -188,10 +244,11 @@ describe("Linear adapter: commenting on references", () => {
     expect(issue && issueResult(issue).archivedAt).toBe(archivedAt);
   });
 
-  it("reads only archive status before a reference comment", async () => {
+  it("reads only the archive and completion times before a reference comment", async () => {
     const { t, queries } = reference("2026-01-15T00:00:00Z");
     expect(await t.archiveStatus?.("ENG-1")).toEqual({
       archivedAt: "2026-01-15T00:00:00Z",
+      completedAt: "2026-01-14T00:00:00Z",
     });
     expect(queries).toHaveLength(1);
     expect(queries[0]).toContain("TrackerIssueArchiveStatus");

@@ -1,4 +1,4 @@
-// The runner's kind of work, pickup tier and share are independent of its sign-in.
+// The runner's kind of work, tier and share are independent of its sign-in.
 import type { AllowedProviders } from "@jig/protocol/contract";
 import { dispatchProvider } from "./dispatch-provider.ts";
 import { readPrivate, writePrivate } from "../private-file.ts";
@@ -28,7 +28,7 @@ export function choiceReason(
   decision: string,
   passed: readonly string[],
 ): string {
-  const work = route.tier ? `${route.tier} pickup` : route.stage;
+  const work = route.tier ? `${route.tier} ${route.stage}` : route.stage;
   if (!runner)
     return clip(
       `No agent is available for ${work}${passed.length ? ` because ${passed.join(", ")}` : ""}.`,
@@ -79,7 +79,7 @@ export function outsideRoute(
   if (stage === "pickup" && runnerModelTier(runner) === "scout")
     return scoutPickupRefusal(runner);
   if (tier && runner.tiers && !runner.tiers.includes(tier))
-    return `${runner.name} does not serve ${tier} pickups`;
+    return `${runner.name} does not serve ${tier} ${stage}s`;
   if (runner.weight === 0) return `${runner.name} has weight 0`;
   return undefined;
 }
@@ -106,14 +106,14 @@ function savedCredits(file: string | undefined): Map<string, number> {
  * chosen runner spends the total. An unavailable runner earns nothing. */
 export function runnerTurn(file?: string) {
   const credits = savedCredits(file);
-  const pending = new Map<Runner, number>();
+  const pending = new Map<string, number>();
   const weight = (runner: Runner) => runner.weight ?? 1;
   const totalOf = (eligible: readonly Runner[]) =>
     eligible.reduce((sum, runner) => sum + weight(runner), 0);
   const credit = (runner: Runner) => credits.get(runner.name) ?? 0;
   return {
     reserve(runner: Runner, change: 1 | -1) {
-      pending.set(runner, (pending.get(runner) ?? 0) + change);
+      pending.set(runner.name, (pending.get(runner.name) ?? 0) + change);
     },
     started(chosen: Runner, eligible: readonly Runner[]) {
       const total = totalOf(eligible);
@@ -127,7 +127,9 @@ export function runnerTurn(file?: string) {
     choose(eligible: readonly Runner[]) {
       const total = totalOf(eligible);
       const score = (runner: Runner) =>
-        credit(runner) + weight(runner) - (pending.get(runner) ?? 0) * total;
+        credit(runner) +
+        weight(runner) -
+        (pending.get(runner.name) ?? 0) * total;
       return eligible.reduce<Runner | undefined>(
         (best, runner) =>
           !best || score(runner) > score(best) ? runner : best,

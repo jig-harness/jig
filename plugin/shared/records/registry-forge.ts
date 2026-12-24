@@ -8,6 +8,7 @@
 import { plain, type RecordKind } from "./registry-kind.ts";
 import {
   ADDRESSED_MARKER,
+  ANSWER_VERIFIED_MARKER,
   SUMMARY_ANSWER_MARKER,
 } from "../summary-answer-blocks.ts";
 
@@ -80,10 +81,10 @@ export const FORGE: RecordKind[] = [
     medium: "forge",
     owner: `${DRIVE}answer-summary-finding.ts`,
     at: "a comment on the pull request answering a summary finding",
-    markers: [ADDRESSED_MARKER, SUMMARY_ANSWER_MARKER],
+    markers: [ADDRESSED_MARKER, SUMMARY_ANSWER_MARKER, ANSWER_VERIFIED_MARKER],
     version: 0,
     meaning:
-      "The drive's answer to a review finding the reviewer could not anchor to a line of the diff. A round groups its answers in one comment, with a distinct outcome, reason and fingerprint marker for each finding. Trusted markers let a retry skip delivered answers.",
+      "The drive's answer to a review finding the reviewer could not anchor to a line of the diff. A round groups its answers in one comment, with a distinct outcome, reason and fingerprint marker for each finding. Trusted markers let a retry skip delivered answers. A verification marker immediately after a fix-dependent fingerprint marker lets a retry restore missing verified-answer history.",
   },
   {
     name: "thread-reply",
@@ -98,6 +99,16 @@ export const FORGE: RecordKind[] = [
     version: 0,
     meaning:
       "A reply on a review thread. Its last-line marker says the thread was answered and is deliberately left unresolved, the reply asks a question and carries no outcome, or its outcome is provisional and a person may reverse it. A marker counts only as the reply's last line, and does not prove who wrote it.",
+  },
+  {
+    name: "agent-review-comment",
+    medium: "forge",
+    owner: `${RRC}open-thread.ts`,
+    at: "the last line of a review comment that `open-thread` posted",
+    markers: ["jig:agent-comment"],
+    version: 0,
+    meaning:
+      "The station and run that opened a review thread with a finding, for a reader who asks where it came from. It proves nothing: a person can copy it. Whether an agent posted the comment, `resolve-thread` reads from the receipt on its machine.",
   },
   {
     name: "deferred-section",
@@ -214,7 +225,18 @@ export const TRACKER: RecordKind[] = [
     version: 1,
     key: TRACKER_ITEM_KEY,
     meaning:
-      "An item's predicted repository paths and change areas, its source and base commit. The running pickup's newest prediction stands; otherwise the newest trusted record stands, with labels or unknown when absent.",
+      "An item's predicted repository paths and change areas, its source and base commit. A pickup prediction also records its holder. The running pickup's newest prediction stands; otherwise the newest trusted record stands, with labels or unknown when absent.",
+  },
+  {
+    name: "tracker-pickup-holder",
+    medium: "tracker",
+    owner: "harness:shared/pickup/pickup-holder.ts",
+    at: "a comment on an item after an interactive claim succeeds with claim markers disabled",
+    markers: ["jig:pickup-holder"],
+    version: 1,
+    key: TRACKER_ITEM_KEY,
+    meaning:
+      "An observation of the interactive pickup's harness, session or process id when available, and workspace digest. The envelope names the host and observation time. This record supplies no claim authority.",
   },
   {
     name: "do-item-pr-association",
@@ -235,7 +257,7 @@ export const TRACKER: RecordKind[] = [
     markers: ["plan-epic:move"],
     version: 0,
     meaning:
-      "The epic planner's record of a move a person approved, with the reason, the destination, the approved digest and a token every run of that move shares; a second comment names the follow-up epic once it is filed, and a third withdraws the record when the move was refused before the child was reparented. Only a comment the planner's own credential or a trusted author wrote counts, and an issue found by the token counts only with the epic label. A rerun posts no second record, finds the follow-up epic by the recorded key first, and treats a withdrawn record as none.",
+      "The epic planner's record of a move a person approved, with the reason, the destination, the approved digest and a token every run of that move shares; a second comment names the follow-up epic once it is filed, and a third withdraws the record when the move was refused before the child was reparented. Only a comment the planner's own credential or a trusted author wrote counts, and an issue found by the token counts only with the epic label and the description the planner writes. A rerun posts no second record, finds the follow-up epic by the recorded key first, and treats a withdrawn record as none.",
   },
   plain(
     "tracker",
@@ -271,7 +293,7 @@ export const TRACKER: RecordKind[] = [
     markers: ["jig:blocker-override"],
     version: 0,
     meaning:
-      "Identifies one blocker-override comment by its attempt id, so a retry checks trusted comments before posting and never duplicates a comment whose response was lost.",
+      "Identifies one blocker-override comment by its attempt id, so a retry checks trusted comments before posting. The check and the write are separate tracker calls, so another host or a lagging listing can still allow a duplicate.",
   },
   {
     name: "followup-reference-comment",
@@ -293,7 +315,7 @@ export const TRACKER: RecordKind[] = [
     version: 1,
     key: CLAIM_MARKER_KEY,
     meaning:
-      "The token a claim posts on an item before it writes the item, naming the claim's attempt, its session, its branch and the claimant, so another tool sees which session holds the item, and of two hosts claiming it at once the earliest marker wins; a claim a person started ahead of the item's open blockers adds an override naming their reason, the person and each blocker's key and state, which never decides who holds the item; beside it, each attempt records once how it ended (claimed, released or unresolved), and a marker whose attempt recorded released or unresolved holds nothing.",
+      "The token a claim posts on an item before it writes the item, naming the claim's attempt, its session, its branch and the claimant, with a holder observation for interactive pickups. Of two hosts claiming it at once the earliest marker wins; a claim a person started ahead of the item's open blockers adds an override naming their reason, the person and each blocker's key and state, which never decides who holds the item; beside it, each attempt records once how it ended (claimed, released or unresolved), and a marker whose attempt recorded released or unresolved holds nothing.",
   },
   {
     name: "tracker-related",

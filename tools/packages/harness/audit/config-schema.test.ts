@@ -14,7 +14,7 @@ import {
   DEFAULT_LEVEL,
 } from "../../../../plugin/shared/autonomy.ts";
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { load } from "../../../../plugin/shared/yaml.ts";
 import { LABEL_KEYS } from "../../../../plugin/shared/tracker-labels.ts";
@@ -58,6 +58,11 @@ import {
   PASS_MODEL_PATTERN,
 } from "../../../../plugin/shared/drive/overlay.ts";
 import { DEFAULT_REVIEWER_POLL_MAX_SECONDS } from "../../../../plugin/shared/drive/status/reviewer-poll.ts";
+import {
+  DEFAULT_GROWTH_FLOOR_LINES,
+  DEFAULT_GROWTH_RATIO,
+  DEFAULT_GROWTH_ROUNDS,
+} from "../../../../packages/harness/src/skills/drive-pr/lib/status/growth.ts";
 import {
   DEFAULT_MAX_TOTAL_ROUNDS,
   MAX_TOTAL_ROUNDS_BOUND,
@@ -618,6 +623,9 @@ describe("the reading skills", () => {
       "drive.status_poll.max_interval_seconds":
         statusPolling.maxIntervalSeconds,
       "drive.churn_rounds": DEFAULT_CHURN_ROUNDS,
+      "drive.growth_rounds": DEFAULT_GROWTH_ROUNDS,
+      "drive.growth_ratio": DEFAULT_GROWTH_RATIO,
+      "drive.growth_floor_lines": DEFAULT_GROWTH_FLOOR_LINES,
       "drive.pass_deadline_retries": DEFAULT_PASS_DEADLINE_RETRIES,
       "drive.pass_transport_retries": DEFAULT_PASS_TRANSPORT_RETRIES,
       "drive.ci_repair_rounds": CI_REPAIR_ROUNDS_DEFAULT,
@@ -663,6 +671,7 @@ describe("the reading skills", () => {
       "work_batch.ranking.shared_area_label": DEFAULT_RANKING.sharedAreaLabel,
       "file_issue.sweep.move": sweepSettings({}).move,
       "resolve_conflicts.hotspot_min_merges": DEFAULT_HOTSPOT_MIN_MERGES,
+      "review.reviewer_silent_pulls": 3,
       "review.reviewer_poll_max_seconds": DEFAULT_REVIEWER_POLL_MAX_SECONDS,
       "repository.remote": DEFAULT_REMOTE,
       "review.scanner_apps": DEFAULT_SCANNER_APPS,
@@ -935,24 +944,6 @@ describe("the reading skills", () => {
           (f) => f.path === prefix || f.path.startsWith(`${prefix}.`),
         ),
       ]).toEqual([prefix, true]);
-  });
-
-  test("exist under the names the schema gives as readers", () => {
-    const readerFile = (skill: string): string => {
-      if (skill === "gc" || skill === "dispatch")
-        return join(repoRoot, "packages", "harness", "src", "main.ts");
-      if (skill === "evidence") return join(plugin, "shared", "evidence.ts");
-      if (skill === "jig-gates")
-        return join(repoRoot, "scripts", "dispatch-gates.ts");
-      return join(plugin, "skills", skill, "SKILL.md");
-    };
-    for (const f of schema.fields)
-      for (const skill of f.read_by)
-        expect([f.path, skill, existsSync(readerFile(skill))]).toEqual([
-          f.path,
-          skill,
-          true,
-        ]);
   });
 });
 

@@ -1,6 +1,7 @@
 // Scope: which issues of one repository need a read after its source listed the
 // open ones: those the Hub never read, those that changed since it did, and
 // those it still holds as open although the source no longer lists them.
+import type { IssueDependencyRef } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import {
   first,
@@ -12,9 +13,10 @@ import {
   storedIdentifier,
   storedInteger,
 } from "./connection.ts";
+import { canonicalJson, trackerPartition } from "./records.ts";
 import { issueItem } from "./source-facts.ts";
 import { sourceItemOperations } from "./source-items.ts";
-import type { CapturedTarget } from "./source-model.ts";
+import type { CapturedTarget, SourceItemView } from "./source-model.ts";
 import { latestGap, latestWatermark } from "./source-reads.ts";
 import { checkSourcePartition } from "./source.ts";
 
@@ -26,6 +28,19 @@ export interface ListedIssue {
   readonly labels: readonly string[] | null;
   readonly priority?: number | null;
   readonly state?: string;
+  /** An open GitHub epic's lightweight child counts, carried by the listing. */
+  readonly epicSummary?: string;
+  /** The native type, null when it has none. */
+  readonly issueType?: string | null;
+  /** The native type makes it an epic under the repository's policy. */
+  readonly epicType?: boolean;
+  readonly parentIssueId?: string | null;
+  readonly parentIssueRef?: IssueDependencyRef;
+  /** Null when the listing could not show the whole blocker set. */
+  readonly blockedBy?: readonly IssueDependencyRef[] | null;
+  /** The repository it belongs to by its listed labels, or null for none. An
+   * issue that is stored for another one is read again. */
+  readonly expectedRepositoryId?: string | null;
   /** A closed issue discovered by the change poll only matters if we knew it. */
   readonly closed?: boolean;
 }
@@ -47,16 +62,120 @@ export interface IssueListing {
   readonly expectedRepositoryId?: string | null;
 }
 
-/** The update time of the newest trusted answer about a target. */
-function confirmedUpdate(db: Queries, p: string, target: string) {
-  const row = first<{ at: bigint | null }>(
+const INCOMPLETE_BLOCKER_RECHECK_MS = 3_600_000;
+
+/** The newest source update and when the Hub last read the target. */
+function confirmedRead(db: Queries, p: string, target: string) {
+  const row = first<{ updated: bigint | null; observed: bigint | null }>(
     db,
-    sql`SELECT MAX(json_extract(body,'$.sourceUpdatedAtMs')) AS at FROM event_record
+    sql`SELECT MAX(json_extract(body,'$.sourceUpdatedAtMs')) AS updated,
+      MAX(occurred_ms) AS observed FROM event_record
       WHERE p=${p} AND family='trusted-confirmation' AND entity=${target}`,
   );
-  return row?.at == null
-    ? undefined
-    : storedInteger(row.at, "source update time");
+  if (row?.updated == null || row.observed === null) return undefined;
+  return {
+    updated: storedInteger(row.updated, "source update time"),
+    observed: storedInteger(row.observed, "source read time"),
+  };
+}
+
+function labelsChanged(
+  item: SourceItemView,
+  labels: ListedIssue["labels"],
+): boolean {
+  const { issueLabels } = item.families;
+  return (
+    !!issueLabels &&
+    issueLabels.coverage !== "unknown" &&
+    (labels === null ||
+      new Set(labels).symmetricDifference(new Set(item.labels)).size > 0)
+  );
+}
+
+function parentChanged(
+  item: SourceItemView,
+  { parentIssueId, parentIssueRef }: ListedIssue,
+): boolean {
+  if (parentIssueRef === undefined)
+    return (
+      parentIssueId !== undefined &&
+      (item.presence.parentIssueId === "absent" ||
+        item.parentIssueRef !== undefined ||
+        item.parentId !== parentIssueId)
+    );
+  const stored = item.parentIssueRef;
+  return (
+    stored?.trackerInstanceId !== parentIssueRef.trackerInstanceId ||
+    stored.namespace !== parentIssueRef.namespace ||
+    stored.issueId !== parentIssueRef.issueId
+  );
+}
+
+function blockersChanged(
+  db: Queries,
+  item: SourceItemView,
+  { blockedBy }: ListedIssue,
+  recheckIncomplete: boolean,
+): boolean {
+  if (blockedBy === undefined) return false;
+  if (blockedBy === null) return recheckIncomplete;
+  if (item.presence.blockedBy === "absent") return true;
+  const expected = new Set(
+    blockedBy.map(({ trackerInstanceId, namespace, issueId }) =>
+      canonicalJson([
+        trackerPartition(trackerInstanceId),
+        issueItem(namespace, issueId),
+      ]),
+    ),
+  );
+  const source = canonicalJson(["observation", item.partition, "blockedBy"]);
+  const stored = db.all<{ peer_p: string; peer: string }>(
+    sql`SELECT peer_p,peer FROM item_edge WHERE p=${item.partition}
+      AND item=${item.item} AND relation='blocked-by' AND assertion_source=${source}`,
+  );
+  return (
+    stored.length !== expected.size ||
+    stored.some(
+      ({ peer_p, peer }) => !expected.has(canonicalJson([peer_p, peer])),
+    )
+  );
+}
+
+/** A kept type that differs from the listed one, or was unread, is read
+ * again. With none kept, only a type that makes the issue an epic is. */
+function typeChanged(
+  item: SourceItemView,
+  { issueType, epicType }: Pick<ListedIssue, "issueType" | "epicType">,
+): boolean {
+  if (issueType === undefined) return false;
+  if (item.issueTypeUnread) return true;
+  return item.issueType === undefined
+    ? epicType === true
+    : item.issueType !== issueType;
+}
+
+function listedStateChanged(
+  item: SourceItemView,
+  {
+    state,
+    closed,
+    epicSummary,
+  }: Pick<ListedIssue, "state" | "closed" | "epicSummary">,
+): boolean {
+  if (state !== undefined && state !== item.state) return true;
+  if (
+    epicSummary !== undefined &&
+    epicSummary !== item.epicWorkSummary &&
+    (item.epicWorkSummary !== undefined || epicSummary !== "0:0")
+  )
+    return true;
+  return (
+    !closed &&
+    (item.state === "closed" ||
+      item.closedAtMs !== null ||
+      item.workflow === "done" ||
+      item.workflow === "cancelled")
+  );
 }
 
 export function sourceListingOperations(db: Queries) {
@@ -101,35 +220,38 @@ export function sourceListingOperations(db: Queries) {
         }),
       );
       const since = safeInteger(listing.since, "listing start");
-      /** State and labels can change within the same source timestamp. */
+      /** Listed facts can change within the same source timestamp. */
       const changedFacts = (
         target: string,
-        { labels, priority, state, closed }: ListedIssue,
+        issue: ListedIssue,
+        observed: number,
       ): boolean => {
+        const { labels, priority } = issue;
         const item = items.sourceItem(p, target);
         if (!item || item.evidenceRevision > since) return false;
-        if (state !== undefined && state !== item.state) return true;
         if (
-          !closed &&
-          (item.state === "closed" ||
-            item.closedAtMs !== null ||
-            item.workflow === "done" ||
-            item.workflow === "cancelled")
+          listedStateChanged(item, issue) ||
+          typeChanged(item, issue) ||
+          (!issue.closed && (item.epicWorkRetryAtMs ?? Infinity) <= now)
         )
           return true;
+        const { expectedRepositoryId = listing.expectedRepositoryId } = issue;
         if (
-          listing.expectedRepositoryId !== undefined &&
-          (item.repositoryId !== listing.expectedRepositoryId ||
+          expectedRepositoryId !== undefined &&
+          (item.repositoryId !== expectedRepositoryId ||
             latestGap(db, { partition: p, target })?.open)
         )
           return true;
         if (priority !== undefined && priority !== item.priority) return true;
-        const { issueLabels } = item.families;
         return (
-          !!issueLabels &&
-          issueLabels.coverage !== "unknown" &&
-          (labels === null ||
-            new Set(labels).symmetricDifference(new Set(item.labels)).size > 0)
+          labelsChanged(item, labels) ||
+          parentChanged(item, issue) ||
+          blockersChanged(
+            db,
+            item,
+            issue,
+            now - observed >= INCOMPLETE_BLOCKER_RECHECK_MS,
+          )
         );
       };
       const held = (target: string) => {
@@ -142,7 +264,7 @@ export function sourceListingOperations(db: Queries) {
       };
       return readQuery(() => {
         const changed = [...listed].flatMap(([target, issue]) => {
-          const known = confirmedUpdate(db, p, target);
+          const known = confirmedRead(db, p, target);
           if (
             known === undefined &&
             issue.closed &&
@@ -150,8 +272,8 @@ export function sourceListingOperations(db: Queries) {
           )
             return [];
           return known === undefined ||
-            known < issue.updatedAtMs ||
-            changedFacts(target, issue)
+            known.updated < issue.updatedAtMs ||
+            changedFacts(target, issue, known.observed)
             ? [target]
             : [];
         });

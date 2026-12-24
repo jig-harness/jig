@@ -165,9 +165,15 @@ export function unwrapResponse(
         outboundFailure("invalid", "GitHub returned a non-object body"),
     );
   if (Array.isArray(body.errors) && body.errors.length > 0) {
-    const types = body.errors.map((e) =>
-      isRecord(e) && typeof e.type === "string" ? e.type : "",
-    );
+    const types = body.errors.map((e) => {
+      if (!isRecord(e)) return "";
+      if (
+        typeof e.message === "string" &&
+        /secondary rate limit|^was submitted too quickly$/i.test(e.message)
+      )
+        return "RATE_LIMITED";
+      return typeof e.type === "string" ? e.type : "";
+    });
     const message = `GitHub API errors: ${JSON.stringify(body.errors).slice(0, 500)}`;
     const code = failure?.code ?? graphQLErrorsClass(types);
     // A spent limit named in a successful response still clears at the reset
@@ -741,11 +747,20 @@ export function httpTransport(
     );
   return (query, variables, signal, idempotent = false, target) =>
     call(
-      (bound, deadlineAt) => {
-        const governance = httpsGovernance(token, env);
+      async (bound, deadlineAt) => {
+        const governance = await httpsGovernance(token, env, {
+          deadlineAt,
+          signal: bound,
+        });
+        const credential = credentialKey(GITHUB, token);
         const observation: Attempt = {
           system: GITHUB,
-          credential: credentialKey(GITHUB, token),
+          credential,
+          owner:
+            governance?.owner === credential
+              ? null
+              : (governance?.owner ?? null),
+          window: "complexity",
           operation: operationName(query),
           requests: 0,
           cost: null,

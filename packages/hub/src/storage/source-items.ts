@@ -1,4 +1,6 @@
 // Scope: reads of the projected source items, their facets and their links.
+import { decoded, itemFacts, sourceKey } from "./item-facts.ts";
+import { isIssueDependencyRef } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import {
   first,
@@ -12,9 +14,15 @@ import {
 import { parseStoredJson } from "./records.ts";
 import {
   APPROVAL_FAMILY,
+  EPIC_CHILD_FACET,
+  EPIC_COMPLETE_FACET,
+  EPIC_RETRY_FACET,
+  EPIC_SUMMARY_FACET,
   FACT_COLUMNS,
   type FactColumn,
   HISTORY_FAMILY,
+  ISSUE_TYPE_FACET,
+  ISSUE_TYPE_UNREAD_FACET,
   type ItemFacet,
 } from "./source-facts.ts";
 import { itemLinks } from "./source-links.ts";
@@ -113,6 +121,8 @@ const FIELDS = {
     "epicId",
     "parentIssueId",
     "assignee",
+    "assigneeId",
+    "assignees",
     "issueLabels",
     "blockedBy",
     "deliveryHistory",
@@ -126,6 +136,7 @@ const FIELDS = {
     "unresolvedThreadCount",
     "title",
     "author",
+    "assignees",
     "isDraft",
     "commentCount",
     "additions",
@@ -137,6 +148,19 @@ const FIELDS = {
     "checks",
   ],
 } as const;
+
+/** An older Hub can update the local parent without changing the facet. */
+function parentRefOf(row: ItemRow, value: string | undefined) {
+  const prefix = `${row.families.parentIssueId?.revision}:`;
+  if (!value?.startsWith(prefix)) return {};
+  const parent = parseStoredJson(value.slice(prefix.length));
+  if (!isIssueDependencyRef(parent))
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid stored issue parent",
+    );
+  return { parentIssueRef: parent };
+}
 
 function viewOf(
   row: ItemRow,
@@ -164,8 +188,13 @@ function viewOf(
     closedAtMs: whole(row, "closed_ms"),
     priority: whole(row, "priority"),
     epicId: text(row, "epic_id"),
+    ...issueTypeOf(facets),
+    ...epicWorkOf(facets),
     parentId: text(row, "parent_id"),
+    ...parentRefOf(row, facet("issue-parent")[0]),
     assignee: text(row, "assignee"),
+    assigneeId: text(row, "assignee_id"),
+    assignees: facet("assignee"),
     author: text(row, "author"),
     isDraft: draft === null ? null : draft === 1,
     commentCount: whole(row, "comments"),
@@ -184,12 +213,38 @@ function viewOf(
   };
 }
 
+function issueTypeOf(facets: ReadonlyMap<string, readonly string[]>) {
+  const issueType = facets.get(ISSUE_TYPE_FACET)?.[0];
+  return {
+    ...(issueType === undefined ? {} : { issueType }),
+    ...(facets.has(ISSUE_TYPE_UNREAD_FACET)
+      ? { issueTypeUnread: true as const }
+      : {}),
+  };
+}
+
+function epicWorkOf(facets: ReadonlyMap<string, readonly string[]>) {
+  const summary = facets.get(EPIC_SUMMARY_FACET)?.[0];
+  const completeIn = facets.get(EPIC_COMPLETE_FACET);
+  const retryAt = facets.get(EPIC_RETRY_FACET)?.[0];
+  return {
+    ...(summary === undefined ? {} : { epicWorkSummary: summary }),
+    ...(completeIn?.length ? { epicWorkCompleteIn: completeIn } : {}),
+    ...(retryAt === undefined
+      ? {}
+      : {
+          epicWorkRetryAtMs: storedInteger(Number(retryAt), "epic work retry"),
+        }),
+  };
+}
+
 export type FacetedRow = StoredRow & { readonly facets: string };
 
 /** One statement reads the row and its facets, so a writer cannot come between. */
 const facets = sql`(SELECT COALESCE(json_group_array(json_array(facet,value_text)),'[]')
   FROM (SELECT facet,value_text FROM item_facet AS f
-    WHERE f.p=i.p AND f.item=i.item ORDER BY facet,value_text)) AS facets`;
+    WHERE f.p=i.p AND f.item=i.item AND f.facet<>${EPIC_CHILD_FACET}
+    ORDER BY facet,value_text)) AS facets`;
 const columns = sql.raw(
   [
     "p",
@@ -300,6 +355,9 @@ export function sourceItemOperations(db: Queries) {
     sourceItem(partition: string, item: string): SourceItemView | undefined {
       const p = checkSourcePartition(partition);
       const key = identifier(item);
+      const known = itemFacts(db)?.items.get(sourceKey(p, key));
+      if (known !== undefined)
+        return known ? readQuery(() => decoded(known, decodeItem)) : undefined;
       return readQuery(() => {
         const row = first<FacetedRow>(
           db,

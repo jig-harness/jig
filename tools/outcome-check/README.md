@@ -115,6 +115,7 @@ may be ISO 8601 strings or milliseconds since the epoch. It names either a
   "findings": [],
   "review": {
     "reviewer": "independent-reviewer",
+    "teams": ["example/product-review"],
     "evidence": ["outcome record", "comparison window"],
     "recommendation": "retain"
   }
@@ -151,15 +152,22 @@ incomparable window, prevents a verdict.
   change identity; a replay within the run adds no second record. No
   Procedures store is read or written.
 - **The verdict**: pending or overdue without a live observation, or
-  improved, regressed or inconclusive after a comparable comparison
-  window. A historical replay never settles a live obligation.
+  improved (movement in the expected direction beyond tolerance), regressed
+  (movement the wrong way beyond tolerance) or inconclusive (within
+  tolerance of the baseline, or prevented by incomparable windows or more
+  than one live value) after a comparable comparison window. A historical
+  replay never settles a live obligation.
 - **Reopened findings**: a closed finding a repeat observation names,
   with no fix triggered.
-- **The reviewer's recommendation**: the retain, revisit or revert that an
-  independent reviewer, who is not the goal's owner and names the evidence
-  they read (free text, at least one), recorded in `recommendation`. The
-  action the verdict alone suggests is shown apart from it; no automatic
-  reversal follows.
+- **The reviewer's recommendation**: the retain, revisit or revert that a
+  reviewer recorded in `recommendation` with evidence (free text, at least
+  one). It compares `reviewer`, optional `review.teams`, and `goal.owner`
+  after ignoring case, leading at signs, and surrounding whitespace. A
+  match refutes independence. A team entry must still have a name after
+  normalization. Because this local tool consults no directory to verify
+  team membership or aliases, independence is reported as unverified when
+  no conflict is found. The action the verdict alone suggests is shown
+  separately. The study never reverses a change automatically.
 
 ## Layout
 

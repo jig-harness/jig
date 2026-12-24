@@ -1,6 +1,7 @@
 // Scope: the `sources` part of the configuration file: which repositories and
 // teams the Hub reads, the registries that bind them, and the files that hold
 // each source's secrets. A problem names the field, never its value.
+import { sourceKindOf } from "@jig/protocol/source-kind";
 import type { TargetRepository } from "../core/source-bindings/mode-record.ts";
 import { createPrivateKey, sign } from "node:crypto";
 import { resolve } from "node:path";
@@ -15,6 +16,10 @@ import {
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { ConnectorRepository } from "../identity/connector-grant.ts";
 import type { GithubRepository } from "../intake/github-reader.ts";
+import {
+  mappedRepositories,
+  type TeamRepositories,
+} from "../intake/team-repositories.ts";
 import {
   endsWithin,
   LAST_USE_MS,
@@ -33,6 +38,7 @@ export const GITHUB_FORGE = "github.com";
 const LABEL = /^(?=.{1,64}$)[^\s\p{Cc}](?:[^\p{Cc}]*[^\s\p{Cc}])?$/u;
 /** Every source adds to the time a verified binding is reused. */
 const MAX_SUBJECTS = 50;
+const MAX_REPOSITORY_LABELS = 100;
 /** Each owner takes two breaker keys, and one Hub registers 64 at most. */
 const MAX_OWNERS = 20;
 const MAX_CHECKPOINT_KEYS = 50;
@@ -91,10 +97,26 @@ export interface SourcesConfig {
     readonly teamIds: readonly string[];
     /** An open Linear issue with this label may be offered without a command. */
     readonly pickupLabel?: string;
-    /** Target GitHub repository ID per team ID, for Work and offers. */
-    readonly teamRepositories?: Readonly<Record<string, string>>;
+    /** Target GitHub repository per team ID, for Work and offers: one ID, or
+     * one chosen by the issue's label. */
+    readonly teamRepositories?: Readonly<Record<string, TeamRepositories>>;
   };
 }
+
+/** One configured source, with its kind. */
+export type TypedSource =
+  | ({ readonly kind: "github" } & NonNullable<SourcesConfig["github"]>)
+  | ({ readonly kind: "linear" } & NonNullable<SourcesConfig["linear"]>);
+
+/** The configured sources as a list. What the Hub does for every source goes
+ * over this list and chooses by kind, so another kind is added here once. */
+export const typedSources = ({
+  github,
+  linear,
+}: Pick<SourcesConfig, "github" | "linear">): readonly TypedSource[] => [
+  ...(github ? [{ kind: "github", ...github } as const] : []),
+  ...(linear ? [{ kind: "linear", ...linear } as const] : []),
+];
 
 const same = (value: string) => value;
 
@@ -240,6 +262,12 @@ function githubSource(value: unknown) {
     repository,
     ({ repositoryId }) => repositoryId,
   );
+  if (
+    new Set(
+      repositories.map(({ owner, name }) => `${owner}/${name}`.toLowerCase()),
+    ).size !== repositories.length
+  )
+    return fail("Two GitHub repositories share a name");
   if (app !== undefined && repositories.length !== 1)
     return fail("GitHub delivery repair requires one repository");
   const named = githubOwners({ tokenFile, owners }, repositories);
@@ -255,20 +283,46 @@ function githubSource(value: unknown) {
   };
 }
 
+/** One team's repository, or its repositories by label. */
+function teamMapping(value: unknown): TeamRepositories {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return contractId(value, "repositoryId");
+  const { default: fallback, ...rest } = value as Record<string, unknown>;
+  exact(rest, ["byLabel"]);
+  const { byLabel } = rest;
+  if (!byLabel || typeof byLabel !== "object" || Array.isArray(byLabel))
+    return fail("Invalid teamRepositories byLabel");
+  const labels = Object.entries(byLabel);
+  if (labels.length === 0 || labels.length > MAX_REPOSITORY_LABELS)
+    return fail("Invalid teamRepositories byLabel");
+  return {
+    ...(fallback === undefined
+      ? {}
+      : { default: contractId(fallback, "teamRepositories default") }),
+    byLabel: Object.fromEntries(
+      labels.map(([label, repoId]) =>
+        LABEL.test(label)
+          ? [label, contractId(repoId, "teamRepositories byLabel repositoryId")]
+          : fail("Invalid teamRepositories byLabel label"),
+      ),
+    ),
+  };
+}
+
 function teamRepositoriesOf(
   value: unknown,
   teamIds: readonly string[],
-): Readonly<Record<string, string>> {
+): Readonly<Record<string, TeamRepositories>> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     return fail("Invalid teamRepositories");
   const entries = Object.entries(value as Record<string, unknown>);
   if (entries.length === 0 || entries.length > MAX_SUBJECTS)
     return fail("Invalid teamRepositories");
-  const mapped: Record<string, string> = {};
+  const mapped: Record<string, TeamRepositories> = {};
   for (const [teamId, repoId] of entries) {
     if (!teamIds.includes(contractId(teamId, "team ID")))
       return fail("teamRepositories names an unconfigured team");
-    mapped[teamId] = contractId(repoId, "repositoryId");
+    mapped[teamId] = teamMapping(repoId);
   }
   return mapped;
 }
@@ -284,6 +338,9 @@ function linearSource(value: unknown) {
     (id) => contractId(id, "team ID"),
     same,
   );
+  const organizationId = contractId(source.organizationId, "organizationId");
+  if (sourceKindOf(organizationId) !== "linear")
+    return fail("organizationId is not the ID of a Linear organization");
   const mapped =
     teamRepositories === undefined
       ? undefined
@@ -303,7 +360,7 @@ function linearSource(value: unknown) {
           ),
     tokenFile: path(source.tokenFile),
     callsPerHour: callsPerHourOf(source.callsPerHour),
-    organizationId: contractId(source.organizationId, "organizationId"),
+    organizationId,
     teamIds,
     ...(pickupLabel === undefined
       ? {}
@@ -394,10 +451,10 @@ function checkLinear(config: SourcesConfig): void {
   const knownRepos = new Set(
     (config.github?.repositories ?? []).map(({ repositoryId }) => repositoryId),
   );
-  for (const repoId of Object.values(config.linear?.teamRepositories ?? {})) {
-    if (!knownRepos.has(repoId))
-      fail("teamRepositories names an unconfigured repository");
-  }
+  for (const mapping of Object.values(config.linear?.teamRepositories ?? {}))
+    for (const repoId of mappedRepositories(mapping))
+      if (!knownRepos.has(repoId))
+        fail("teamRepositories names an unconfigured repository");
 }
 
 export function readSources(value: unknown): SourcesConfig {
@@ -434,50 +491,58 @@ export function readSources(value: unknown): SourcesConfig {
   return config;
 }
 
-/** Every source the configuration names, by its stable IDs. */
-export function configuredSubjects({
-  github,
-  linear,
-}: SourcesConfig): readonly SourceSubject[] {
-  return [
-    ...(github?.repositories ?? []).map(
-      ({ ownerId, repositoryId }) =>
-        ({
-          kind: "repository",
-          forgeId: GITHUB_FORGE,
-          ownerId,
-          repoId: repositoryId,
-        }) as const,
-    ),
-    ...(linear?.teamIds ?? []).map(
-      (trackerNamespace) =>
-        ({
-          kind: "tracker",
-          trackerInstanceId: linear?.organizationId ?? "",
-          trackerNamespace,
-        }) as const,
-    ),
-  ];
+function subjectsOf(source: TypedSource): readonly SourceSubject[] {
+  switch (source.kind) {
+    case "github":
+      return source.repositories.map(({ ownerId, repositoryId }) => ({
+        kind: "repository",
+        forgeId: GITHUB_FORGE,
+        ownerId,
+        repoId: repositoryId,
+      }));
+    case "linear":
+      return source.teamIds.map((trackerNamespace) => ({
+        kind: "tracker",
+        trackerInstanceId: source.organizationId,
+        trackerNamespace,
+      }));
+  }
 }
 
-/** Expected target repository for a mapped tracker subject, if configured. */
-export function targetRepositoryOf(
+/** Every source the configuration names, by its stable IDs. */
+export const configuredSubjects = (
+  config: SourcesConfig,
+): readonly SourceSubject[] => typedSources(config).flatMap(subjectsOf);
+
+export const targetOf = ({
+  ownerId,
+  repositoryId,
+}: Pick<GithubRepository, "ownerId" | "repositoryId">): TargetRepository => ({
+  forgeId: GITHUB_FORGE,
+  ownerId,
+  repoId: repositoryId,
+});
+
+/** The configured repositories a team maps to: the default first, then by label. */
+export const teamTargets = (
+  { github, linear }: Pick<SourcesConfig, "github" | "linear">,
+  teamId: string,
+): readonly GithubRepository[] =>
+  mappedRepositories(linear?.teamRepositories?.[teamId]).flatMap(
+    (id) =>
+      github?.repositories.find(({ repositoryId }) => repositoryId === id) ??
+      [],
+  );
+
+/** The target repositories of a mapped tracker subject: undefined when it is
+ * not mapped. Its binding has to name at least one of them. */
+export function targetRepositoriesOf(
   config: SourcesConfig,
   subject: SourceSubject,
-): TargetRepository | undefined {
+): readonly TargetRepository[] | undefined {
   if (subject.kind !== "tracker") return undefined;
-  const repoId = config.linear?.teamRepositories?.[subject.trackerNamespace];
-  if (repoId === undefined) return undefined;
-  const repo = config.github?.repositories.find(
-    (known) => known.repositoryId === repoId,
-  );
-  return repo
-    ? {
-        forgeId: GITHUB_FORGE,
-        ownerId: repo.ownerId,
-        repoId: repo.repositoryId,
-      }
-    : undefined;
+  const targets = teamTargets(config, subject.trackerNamespace).map(targetOf);
+  return targets.length > 0 ? targets : undefined;
 }
 
 /** Whether the operator named a registry that holds this source's binding. */

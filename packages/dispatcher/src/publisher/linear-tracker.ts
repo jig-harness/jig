@@ -1,6 +1,7 @@
 // Scope: Linear-backed follow-up tracker adapter and Linear pickup title helper
 // for the publisher. Keeps GitHub merge verification alongside Linear reads,
 // comments (with pull request link + HMAC mark), and workflow state transitions.
+import { issueSourceKind } from "@jig/protocol/source-kind";
 import { issueItemOfBranch } from "@jig/protocol/attempt-branch";
 import { githubApi } from "./forge.ts";
 import {
@@ -17,9 +18,22 @@ import { type PublisherSettings, tokenUse } from "./settings.ts";
 import {
   githubMergeReader,
   githubTracker,
+  type ObservedWrite,
   type Tracker,
   type Written,
 } from "./tracker.ts";
+
+/** Whether the work is a Linear issue. One of a source without a tracker here
+ * is refused, so it never reads as GitHub's. */
+function isLinearIssue(workId: string): boolean {
+  const kind = issueSourceKind(workId);
+  if (kind === undefined || kind === "github") return false;
+  if (kind === "linear") return parseLinearWorkId(workId) !== undefined;
+  throw person(
+    "linear-work-invalid",
+    `Unsupported source: this host has no tracker of kind ${kind}`,
+  );
+}
 
 /** Resolve and validate a Linear route for a pickup or follow-up claim. */
 function requireLinearRoute(
@@ -27,7 +41,7 @@ function requireLinearRoute(
   workId: string,
   repo: string,
 ): LinearRoute | undefined {
-  if (!parseLinearWorkId(workId)) return undefined;
+  if (!isLinearIssue(workId)) return undefined;
   const checked = linearRoute(settings.linear, workId, repo);
   if ("refusal" in checked) throw person(checked.code, checked.detail);
   return checked.route;
@@ -99,6 +113,7 @@ function linearFollowupTracker(
         labels: state.labels,
         labelsIncomplete: state.labelsIncomplete,
         body: state.body,
+        bodyIncomplete: state.bodyIncomplete,
         ...(state.url ? { url: state.url } : {}),
       };
     },
@@ -109,12 +124,25 @@ function linearFollowupTracker(
     commented: (number: string, mark: string, _sinceMs: number) =>
       client.commented(teamId, number, mark),
 
-    filed: async () => undefined,
+    filed: (mark: string, sinceMs: number, signal?: AbortSignal) =>
+      client.filed(teamId, itemId, mark, sinceMs, signal),
+
+    incompleteFiling: (mark: string, _sinceMs: number, signal?: AbortSignal) =>
+      client.incompleteFiling(teamId, itemId, mark, signal),
 
     comment: (number: string, body: string, mark: string): Promise<Written> =>
       client.comment(teamId, number, body, mark),
 
-    file: async (): Promise<Written> => ({ refused: 400 }),
+    file: (
+      title: string,
+      body: string,
+      mark: string,
+      signal?: AbortSignal,
+    ): Promise<Written> =>
+      client.createFollowup(teamId, itemId, title, body, mark, signal),
+
+    relateFiling: (mark: string, signal?: AbortSignal): Promise<Written> =>
+      client.relateFollowup(teamId, itemId, mark, signal),
 
     canPark: (number: string, state: string) =>
       client.canPark(teamId, number, state),
@@ -169,7 +197,8 @@ export function linearAllowed(
   },
 ): boolean {
   const id = prepared.followup?.issueWorkId ?? prepared.workId;
-  if (!parseLinearWorkId(id)) return true;
+  const kind = issueSourceKind(id);
+  if (kind === undefined || kind === "github") return true;
   return !("refusal" in linearRoute(settings.linear, id, prepared.repo));
 }
 
@@ -219,7 +248,33 @@ export function followupTrackerFor(
   };
 }
 
-export type FollowupTracker = Omit<Tracker, "issue" | "close" | "comment"> & {
+export type FollowupTracker = Omit<
+  Tracker,
+  "issue" | "close" | "comment" | "filed" | "file"
+> & {
+  readonly filed: (
+    mark: string,
+    sinceMs: number,
+    signal?: AbortSignal,
+  ) => Promise<ObservedWrite | undefined>;
+  readonly incompleteFiling?: (
+    mark: string,
+    sinceMs: number,
+    signal?: AbortSignal,
+  ) => Promise<
+    { readonly title: string; readonly description: string } | undefined
+  >;
+  /** Relate the filing that `incompleteFiling` found. It never files one. */
+  readonly relateFiling?: (
+    mark: string,
+    signal?: AbortSignal,
+  ) => Promise<Written>;
+  readonly file: (
+    title: string,
+    body: string,
+    mark: string,
+    signal?: AbortSignal,
+  ) => Promise<Written>;
   readonly comment: (
     number: string,
     body: string,
@@ -239,6 +294,13 @@ export type FollowupTracker = Omit<Tracker, "issue" | "close" | "comment"> & {
     readonly labels: readonly string[];
     readonly labelsIncomplete?: boolean;
     readonly body: string;
+    readonly bodyIncomplete?: boolean;
   }>;
-  readonly close: (number: string, targetState?: string) => Promise<Written>;
+  readonly close: (
+    number: string,
+    targetState?: string,
+    clearLabels?: readonly string[],
+    signal?: AbortSignal,
+    alreadyClosed?: boolean,
+  ) => Promise<Written>;
 };

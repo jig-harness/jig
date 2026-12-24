@@ -1,4 +1,8 @@
-import type { PackageShard, ShardPhase } from "./ci-shards-manifest.ts";
+import {
+  type PackageShard,
+  type ShardPhase,
+  shardOfUnnamed,
+} from "./ci-shards-manifest.ts";
 
 interface CaseSelection {
   readonly names: readonly string[];
@@ -11,7 +15,8 @@ export interface PackageTestBatch extends ShardPhase {
 
 type PackageHalves = [PackageTestBatch[], PackageTestBatch[]];
 
-// Medians from the hosted serial package runs in #4289, summed by case.
+// Medians from hosted package runs, summed by case: #4289, and for
+// repair-rounds and after-merge the runs of 2026-12-23 and 2026-12-24.
 // A new case in a split file belongs to the complement of the named cases.
 const splitFiles: Readonly<
   Record<
@@ -52,9 +57,19 @@ const splitFiles: Readonly<
     names: [
       "Chromium approves installed repair rounds and refuses a moved head",
       "answer a review and repair the checks, one bounded round after the other",
+      "a conflict merge against an older base starts another round when the base still conflicts",
       "repair the original base after changing the setting and refuse a retargeted pull",
     ],
-    seconds: [223, 221],
+    seconds: [292, 292],
+  },
+  "tools/packages/after-merge.test.ts": {
+    names: [
+      "settle five queued merges through one host slot",
+      "write nothing twice when the host dies, and nothing after a stop or a revert",
+      "a follow-up killed at every step after its agent files, comments and closes once (reserve)",
+      "a follow-up killed at every step after its agent files, comments and closes once (consume)",
+    ],
+    seconds: [234, 180],
   },
 };
 
@@ -66,12 +81,15 @@ export function withDiscoveredPackageTests(
     shards.flatMap((shard) => shard.phases.flatMap((phase) => phase.files)),
   );
   const files = discovered.filter((file) => !declared.has(file));
-  if (files.length === 0) return shards;
-  return shards.map((shard) =>
-    shard.name === "program"
-      ? { ...shard, phases: [...shard.phases, { kind: "walkthrough", files }] }
-      : shard,
-  );
+  return shards.map((shard) => {
+    const own = files.filter((file) => shardOfUnnamed(file) === shard.name);
+    return own.length > 0
+      ? {
+          ...shard,
+          phases: [...shard.phases, { kind: "walkthrough", files: own }],
+        }
+      : shard;
+  });
 }
 
 function fileBatch(phase: ShardPhase, file: string): PackageTestBatch {
@@ -106,20 +124,29 @@ function splitBatch(
   };
 }
 
-// The same runs supply whole-file estimates. Unknown files start at 30 seconds.
+// Whole-file medians from eleven hosted runs of 2026-12-23 and 2026-12-24.
+// Unknown files start at 30 seconds.
 const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/first-run-owners.test.ts": 27,
-  "tools/packages/hub-program.test.ts": 28,
-  "tools/packages/hub-sources-program.test.ts": 116,
+  "tools/packages/hub-program.test.ts": 32,
+  "tools/packages/hub-sources-program.test.ts": 141,
   "tools/packages/hub-connector-program.test.ts": 27,
-  "tools/packages/hub-dispatch-program.test.ts": 8,
+  "tools/packages/hub-dispatch-program.test.ts": 10,
+  "tools/packages/hub-shipped-routes.test.ts": 3,
   "tools/packages/hub-restore-bindings.test.ts": 3,
-  "tools/packages/after-merge.test.ts": 365,
-  "tools/packages/hub-takeover-program.test.ts": 115,
-  "tools/packages/hub-merge-readiness.test.ts": 8,
+  "tools/packages/hub-takeover-program.test.ts": 111,
+  "tools/packages/hub-merge-readiness.test.ts": 13,
   "tools/packages/hub-retry.test.ts": 10,
-  "tools/packages/recovery-log/hub-start.test.ts": 103,
-  "tools/packages/recovery-log/postgres-checkpoint.test.ts": 8,
+  "tools/packages/hub-postgres-store.test.ts": 69,
+  "tools/packages/hub-postgres-schema.test.ts": 26,
+  "tools/packages/hub-postgres-storage.test.ts": 231,
+  "tools/packages/hub-postgres-recovery.test.ts": 54,
+  "tools/packages/hub-postgres-dialect.test.ts": 5,
+  "tools/packages/hub-postgres-redo.test.ts": 5,
+  "tools/packages/postgres-own-databases.test.ts": 1,
+  "tools/packages/agent-question.test.ts": 26,
+  "tools/packages/recovery-log/hub-start.test.ts": 67,
+  "tools/packages/recovery-log/postgres-checkpoint.test.ts": 6,
 };
 
 export function planPackageHalves(

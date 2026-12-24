@@ -228,10 +228,13 @@ export function githubForge(api: string, repo: string, token: () => string) {
         const shown = readable(await ask(path, undefined, "GET", signal));
         if (!Array.isArray(shown)) throw new Unanswered("GitHub sent no list");
         comments.push(
-          ...shown.map(object).map(({ body, author_association, user }) => ({
-            body: String(body ?? ""),
-            vouched: isVouched(author_association, object(user).type),
-          })),
+          ...shown
+            .map(object)
+            .map(({ body, created_at, author_association, user }) => ({
+              body: String(body ?? ""),
+              createdAt: String(created_at ?? ""),
+              vouched: isVouched(author_association, object(user).type),
+            })),
         );
         if (shown.length < COMMENTS) return earlierLineOf(comments);
       }
@@ -239,7 +242,7 @@ export function githubForge(api: string, repo: string, token: () => string) {
     },
 
     async roundComparison(prNumber: number, signal?: AbortSignal) {
-      const { state, base, head } = object(
+      const { state, base, head, labels } = object(
         readable(await ask(`/pulls/${prNumber}`, undefined, "GET", signal)),
       );
       const { ref: baseBranch, sha: baseSha } = object(base);
@@ -261,7 +264,12 @@ export function githubForge(api: string, repo: string, token: () => string) {
         throw new Unanswered(
           "GitHub did not describe the pull request comparison",
         );
-      return { baseBranch, baseSha, branch, headSha };
+      const names = Array.isArray(labels)
+        ? labels.map((label) => object(label).name)
+        : undefined;
+      if (!names?.every((name) => typeof name === "string"))
+        throw new Unanswered("GitHub did not list the pull request's labels");
+      return { baseBranch, baseSha, branch, headSha, labels: names };
     },
 
     /** Open the draft, unless the branch already has a pull request. Throws

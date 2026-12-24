@@ -397,20 +397,26 @@ describe("GitHub pickup refusal lifecycle with real Hub storage", () => {
       repositories: [{ repositoryId: REPO_ID, repoId: REPO }],
     });
     expect((await hub.hub.addPartition(PARTITION)).ok).toBe(true);
-    const observed = await hub.hub.recordSourceObservation({
-      kind: "tracker",
-      trust: "trusted",
+    const own = issueWork(GITHUB_FORGE, REPO_ID, "12");
+    const observed = await hub.hub.recordTrustedRead({
+      captured: hub.hub.captureSourceTarget(own.source),
+      sourceUpdatedAtMs: hubScratch.clock.now(),
       coverage: "complete",
-      observation: {
-        sourceInstanceId: GITHUB_FORGE,
-        namespace: REPO_ID,
-        itemId: "12",
-        sourceRevision: 1,
-        observedAtMs: hubScratch.clock.now(),
-        state: "open",
-        title: "Fix bug",
-        issueLabels: ["ready-for-hub"],
-      },
+      reads: [
+        {
+          kind: "tracker",
+          verifiedRepositoryId: REPO_ID,
+          observation: {
+            sourceInstanceId: GITHUB_FORGE,
+            namespace: REPO_ID,
+            itemId: "12",
+            observedAtMs: hubScratch.clock.now(),
+            state: "open",
+            title: "Fix bug",
+            issueLabels: ["ready-for-hub"],
+          },
+        },
+      ],
     });
     expect(observed.ok).toBe(true);
     const position = hub.hub.nextSourceInvalidation(PARTITION);
@@ -564,7 +570,6 @@ exec cat "$f"`,
       shutdown,
     );
 
-    const own = issueWork(GITHUB_FORGE, REPO_ID, "12");
     const offerWork = async () => {
       const { hostId, incarnation: boot, grantRevision } = host.state.current();
       const offerId = randomBytes(16).toString("hex");

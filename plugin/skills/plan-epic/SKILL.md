@@ -305,9 +305,10 @@ nothing. The section is written only once nothing awaits approval, and only
 over relations it has read back. Afterwards `apply` checks the result: if the
 tracker saved the rendered section in a form whose canonical hash does not match
 the stamp just written, `apply` stops with exit `15` (listing the section as
-written, unverified, and posting one audit comment) instead of leaving residue
-for a retry loop; any other residue exits `4`. A run stopped halfway is safe to
-repeat, because every row is recomputed from the tracker.
+written, unverified, and attempting one audit comment; if that comment also
+fails to post, it prints a warning and still exits `15`) instead of leaving
+residue for a retry loop; any other residue exits `4`. A run stopped halfway is
+safe to repeat, because every row is recomputed from the tracker.
 
 An approved move is written in an order a rerun
 completes without filing twice: before the run's first write it checks every
@@ -321,8 +322,11 @@ matches writes nothing (exit `3`), so a fresh proposal and approval follow.
 
 Each run that writes leaves one audit comment on
 the epic, and each closure leaves its reason on the closed issue. If that
-comment fails to post, `apply` exits `14`: it will not be retried, so post the
-printed row list on the epic by hand.
+comment fails to post, `apply` prints a warning and exits `14` unless a stop
+error or residue takes precedence (for example, a render mismatch exits `15`,
+residue or another partial failure exits `4`, drift exits `3`, and a tracker
+failure exits `5` to `12`): it will not be retried, so post the printed row
+list on the epic by hand.
 
 ### 6. Report
 
@@ -365,7 +369,13 @@ propose a closure of a child waiting on an operator step, as an approval row.
 Any other answer (`false`, an empty or malformed line, a non-zero exit, a
 timeout) keeps the child open and is reported by `lint`. With no command, the
 planner never closes such a child. The post-merge move to `done` asks the same
-command about each merged issue.
+command only when the issue's own evidence shows a step is owed: its
+`issue_tracker.labels.manual_ops` label, an unticked box under its
+`Operator Checklist` or `Manual Steps` heading, or labels or a description
+the tracker did not show.
+An issue that owes no such step closes without asking the command; one that
+owes a step waits in `ops_pending` unless the check answers complete with
+evidence.
 
 ## Sweep
 
@@ -392,8 +402,8 @@ label that does not exist refuses rather than ranking a partial population.
 | `4` | `apply` stopped partway, or left residue: the report says what was written and what is left |
 | `5` to `12` | A failed call to the tracker, with the failure class passed through unchanged ([Tracker operations](../do-item/SKILL.md#tracker-operations); `12` is local contention, which the table there does not list) |
 | `13` | `lint` found a blocking (`error`) finding |
-| `14` | `apply`'s rows landed but the audit comment failed to post |
-| `15` | The tracker changed the rendered plan section on save so its read-back did not match what was written; do not retry blindly |
+| `14` | `apply`'s rows landed with no stop error or residue, but the audit comment failed to post |
+| `15` | The tracker changed the rendered plan section on save so its read-back did not match what was written; do not retry blindly (takes precedence over `14` when the audit comment also fails to post; the warning is still printed) |
 
 A tracker failure (`5` to `12`) from `apply` may follow rows that already
 landed: the report lists the rows applied, and those written but not verified,

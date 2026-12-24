@@ -40,15 +40,26 @@ const MAX_PROOF_LINKS = 256;
 const UNSEEN_EXIT = 255;
 
 /** What the hub granted the attempt, as the claim or renewal last said it. */
-export interface AttemptLease {
+export interface AttemptLease extends OwnerProof {
   readonly workId: string;
   readonly attempt: number;
   readonly leaseId: string;
   readonly grantRevision: number;
   readonly evidenceRevision: number;
+  /** Stop asking about a pickup launch reservation in time to undo its claim. */
+  readonly reservationSignal?: AbortSignal | undefined;
 }
 
 type Reserve = EffectReserveRequest["payload"];
+type OwnerProof = Pick<Reserve, "ownerLeaseId" | "ownerGeneration">;
+
+function ownerProof({ ownerLeaseId, ownerGeneration }: OwnerProof): OwnerProof {
+  return {
+    ...(ownerLeaseId === undefined ? {} : { ownerLeaseId }),
+    ...(ownerGeneration === undefined ? {} : { ownerGeneration }),
+  };
+}
+
 /** What to do, with the same closed kinds and targets as the hub's. */
 export type Effect = Reserve extends infer Each
   ? Each extends Reserve
@@ -58,8 +69,14 @@ export type Effect = Reserve extends infer Each
 
 /** How a hand-over ended. If it throws, nobody knows. */
 export type HandedOver =
-  | { readonly applied: AppliedProof }
+  | {
+      readonly applied: AppliedProof;
+      readonly code?: typeof TRACKER_WRITE_RECEIPT;
+    }
   | { readonly refused: RefusalProof };
+
+/** Local evidence that the tracker answered a mutation, rather than a read. */
+export const TRACKER_WRITE_RECEIPT = "tracker-write-receipt";
 
 /** What the destination shows of an effect that may have happened. Say nothing
  * unless it proves something: a branch that has not moved proves nothing. The
@@ -80,6 +97,10 @@ type EffectOutcome =
       readonly state: "not-started" | "uncertain";
       readonly code: string;
       readonly reported: boolean;
+      /** Why the hub refused the reservation, in its own words. */
+      readonly reason?: string;
+      /** When the hub says that asking again can help. */
+      readonly retryMs?: number;
     }
   /** Every try failed. Only a person decides on another. */
   | { readonly state: "waiting-for-person"; readonly tries: number };
@@ -195,6 +216,15 @@ function outcome(effect: EffectTry): EffectOutcome {
   return { state: "not-started", code: code ?? step, reported };
 }
 
+/** The outcome with what the hub said of its refusal. The journal keeps only
+ * the code, so a later look at the same try has no more than that. */
+function explained(ended: EffectOutcome, refusal?: HubRefusal): EffectOutcome {
+  if (ended.state !== "not-started" || refusal?.code !== ended.code)
+    return ended;
+  const { message: reason, retryMs } = refusal;
+  return { ...ended, reason, ...(retryMs === undefined ? {} : { retryMs }) };
+}
+
 export function effectLedger(options: LedgerOptions) {
   const { journal, hub, now, runtime = linuxRuntime() } = options;
   let turn: Promise<unknown> = Promise.resolve();
@@ -232,15 +262,22 @@ export function effectLedger(options: LedgerOptions) {
     });
   }
 
-  async function abandon(effect: EffectTry, reservationId: string) {
+  async function abandon(
+    effect: EffectTry,
+    reservationId: string,
+    signal?: AbortSignal,
+  ) {
     const { workId, attempt } = effect.request;
-    await hub.abandon({
-      idempotencyKey: `abandon:${reservationId}`,
-      reservationId,
-      workId,
-      attempt,
-      reason: "superseded-before-consume",
-    });
+    await hub.abandon(
+      {
+        idempotencyKey: `abandon:${reservationId}`,
+        reservationId,
+        workId,
+        attempt,
+        reason: "superseded-before-consume",
+      },
+      signal,
+    );
     return journal.reported(effect);
   }
 
@@ -315,11 +352,15 @@ export function effectLedger(options: LedgerOptions) {
   }
 
   /** Free the targets of an effect this host knows it never handed over. */
-  async function settleUnstarted(effect: EffectTry): Promise<EffectTry> {
+  async function settleUnstarted(
+    effect: EffectTry,
+    signal?: AbortSignal,
+  ): Promise<EffectTry> {
     const { reservationId } = effect;
     if (!reservationId) return journal.reported(effect);
-    const status = await hub.status({ reservationId });
-    if (status.state === "reserved") return abandon(effect, reservationId);
+    const status = await hub.status({ reservationId }, signal);
+    if (status.state === "reserved")
+      return abandon(effect, reservationId, signal);
     if (status.state !== "possibly-started" && status.state !== "possibly-sent")
       return journal.reported(effect);
     const proof = attestation(effect, status);
@@ -353,7 +394,10 @@ export function effectLedger(options: LedgerOptions) {
 
   /** Tell the hub an outcome this host knows. Every key is fixed, so an answer
    * that was lost is simply asked for again. */
-  async function report(effect: EffectTry): Promise<EffectTry> {
+  async function report(
+    effect: EffectTry,
+    signal?: AbortSignal,
+  ): Promise<EffectTry> {
     switch (effect.step) {
       case "running":
       case "applied":
@@ -373,14 +417,18 @@ export function effectLedger(options: LedgerOptions) {
       case "uncertain":
         return await escalate(effect);
       default:
-        return await settleUnstarted(effect);
+        return await settleUnstarted(effect, signal);
     }
   }
 
-  function applied(effect: EffectTry, proof: AppliedProof): EffectTry {
+  function applied(
+    effect: EffectTry,
+    proof: AppliedProof,
+    code?: typeof TRACKER_WRITE_RECEIPT,
+  ): EffectTry {
     return proof.kind === "launch-started"
       ? journal.move(effect, "running", { proof, started: proof })
-      : journal.move(effect, "applied", { proof });
+      : journal.move(effect, "applied", { proof, ...(code && { code }) });
   }
 
   /** A launch by an earlier incarnation whose place has ended. Its worker and
@@ -440,12 +488,18 @@ export function effectLedger(options: LedgerOptions) {
 
   /** Give an effect that a crash or a lost answer left open its outcome. This
    * changes only the journal; `report` tells the hub. */
-  async function resolve(effect: EffectTry): Promise<EffectTry> {
+  async function resolve(
+    effect: EffectTry,
+    signal?: AbortSignal,
+  ): Promise<EffectTry> {
     switch (effect.step) {
       case "reserving": {
         const { idempotencyKey } = effect.request;
         try {
-          const { reservationId } = await hub.status({ idempotencyKey });
+          const { reservationId } = await hub.status(
+            { idempotencyKey },
+            signal,
+          );
           return journal.move(effect, "not-started", {
             reservation: reservationId,
             code: effect.code ?? "never-consumed",
@@ -480,12 +534,23 @@ export function effectLedger(options: LedgerOptions) {
   }
 
   /** Resolve and report, as far as the hub can be reached. */
-  async function close(effect: EffectTry): Promise<EffectTry> {
+  async function close(
+    effect: EffectTry,
+    signal?: AbortSignal,
+  ): Promise<EffectTry> {
     let latest = effect;
     try {
-      latest = await resolve(effect);
-      return await report(latest);
+      latest = await resolve(effect, signal);
+      return await report(latest, signal);
     } catch (error) {
+      // A signed refusal ends this pickup's reservation wait. Keep the
+      // journal open so release can replay any unfinished settlement.
+      if (
+        signal &&
+        error instanceof HubRefusal &&
+        (effect.step === "reserving" || latest.code === "never-consumed")
+      )
+        return { ...latest, code: error.code };
       if (
         hubCode(error) !== "reconciliation-proof-invalid" ||
         !latest.proof ||
@@ -519,13 +584,21 @@ export function effectLedger(options: LedgerOptions) {
   async function admit(
     begun: EffectTry,
     digest: string,
-  ): Promise<{ expiresAtMs?: number; effect: EffectTry }> {
+    signal?: AbortSignal,
+  ): Promise<{
+    expiresAtMs?: number;
+    effect: EffectTry;
+    refusal?: HubRefusal;
+  }> {
     let effect = begun;
     try {
       const { request } = begun;
-      const { reservationId } = await hub.reserve(request);
+      const { reservationId } = await hub.reserve(request, signal);
       effect = journal.move(effect, "reserved", { reservation: reservationId });
-      const { lastAnchoredJournalSeq } = await hub.status({ reservationId });
+      const { lastAnchoredJournalSeq } = await hub.status(
+        { reservationId },
+        signal,
+      );
       const invocationId = hex();
       effect = journal.pending(effect, invocationId, now());
       const { incarnation } = effect;
@@ -542,6 +615,7 @@ export function effectLedger(options: LedgerOptions) {
         journalTipSeq: tip.seq,
         journalTipDigest: tip.digest,
         anchorExtension: journal.links(incarnation, lastAnchoredJournalSeq),
+        ...ownerProof(request),
         ...("patchDigest" in target ? { patchDigest: target.patchDigest } : {}),
       });
       const { instanceId, hostId } = options.identity();
@@ -560,9 +634,13 @@ export function effectLedger(options: LedgerOptions) {
     } catch (error) {
       const code = hubCode(error);
       const { step } = effect;
-      if (step === "reserving" && error instanceof HubRefusal)
+      if (
+        error instanceof HubRefusal &&
+        (step === "reserving" || (signal && step === "reserved"))
+      )
         return {
           effect: journal.move(effect, "not-started", { code }),
+          refusal: error,
         };
       if (step === "consuming")
         return { effect: journal.burn(effect, now(), code) };
@@ -574,13 +652,14 @@ export function effectLedger(options: LedgerOptions) {
   async function earlier(
     tries: readonly EffectTry[],
     digest: string,
+    signal?: AbortSignal,
   ): Promise<EffectOutcome | undefined> {
     const last = tries.at(-1);
     if (!last) return undefined;
     const closed =
       last.reported && (last.step !== "uncertain" || last.code === DECIDED)
         ? last
-        : await close(last);
+        : await close(last, signal);
     const result = outcome(closed);
     if (
       result.state === "running" ||
@@ -599,7 +678,10 @@ export function effectLedger(options: LedgerOptions) {
       return undefined;
     }
     const charged = [...tries.slice(0, -1), closed].filter(
-      (prior) => !costsNothing(prior),
+      (prior) =>
+        !costsNothing(prior) &&
+        // A pickup still waiting on its reservation has had no launch try.
+        !(signal && prior.code === "never-consumed"),
     ).length;
     return charged >= MAX_TRIES
       ? { state: "waiting-for-person", tries: charged }
@@ -613,12 +695,18 @@ export function effectLedger(options: LedgerOptions) {
     beforeHandOver?: () => Promise<void>,
     beforeReserve?: () => Promise<void>,
   ): Promise<EffectOutcome> {
-    const { workId, attempt } = lease;
+    const { workId, attempt, reservationSignal } = lease;
     const slot = slotOf(asked);
     const digest = effectDigest({ ...asked, workId, attempt });
-    const before = await earlier(journal.tries(workId, attempt, slot), digest);
+    const before = await earlier(
+      journal.tries(workId, attempt, slot),
+      digest,
+      reservationSignal,
+    );
     if (before) return before;
     if (beforeReserve) await beforeReserve();
+    if (reservationSignal?.aborted)
+      return { state: "not-started", code: "deadline-passed", reported: true };
     const request = {
       ...asked,
       workId,
@@ -627,14 +715,20 @@ export function effectLedger(options: LedgerOptions) {
       leaseId: lease.leaseId,
       grantRevision: lease.grantRevision,
       expectedEvidenceRevision: lease.evidenceRevision,
+      ...ownerProof(lease),
       effectDigest: digest,
     } as Reserve;
     const { incarnation } = options.identity();
-    const { expiresAtMs, effect } = await admit(
+    const { expiresAtMs, effect, refusal } = await admit(
       journal.begin(slot, incarnation, request),
       digest,
+      reservationSignal,
     );
-    if (expiresAtMs === undefined) return outcome(await close(effect));
+    if (expiresAtMs === undefined)
+      return explained(
+        outcome(await close(effect, reservationSignal)),
+        refusal,
+      );
     try {
       if (beforeHandOver) await beforeHandOver();
     } catch (error) {
@@ -658,7 +752,7 @@ export function effectLedger(options: LedgerOptions) {
       const result = await handOver(spent);
       ended =
         "applied" in result
-          ? applied(spent, result.applied)
+          ? applied(spent, result.applied, result.code)
           : journal.move(spent, "refused", { proof: result.refused });
     } catch (error) {
       if (
@@ -730,6 +824,23 @@ export function effectLedger(options: LedgerOptions) {
     /** Every effect this host tried in an attempt, oldest first. */
     history: (workId: string, attempt: number) =>
       journal.tries(workId, attempt),
+
+    /** A released lease or vanished harness alone says nothing about a worker. */
+    launchEnded(workId: string, attempt: number): boolean {
+      const tries = journal.tries(workId, attempt, "launch");
+      return (
+        tries.length > 0 &&
+        tries.every(
+          ({ step, proof }) =>
+            step === "not-started" ||
+            (step === "applied" &&
+              proof?.kind === "launch-exited" &&
+              proof.zeroLiveProcesses) ||
+            (step === "absent" && proof?.kind === "runtime-fence") ||
+            (step === "refused" && proof?.kind === "launch-spawn-failed"),
+        )
+      );
+    },
   };
 }
 

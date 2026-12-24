@@ -1,7 +1,9 @@
 import { expect } from "bun:test";
 import { SQL } from "bun";
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
+import { once } from "node:events";
 import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -13,11 +15,13 @@ import {
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
+import { readProgramLine, waitForProgramOutput } from "./hub-program-output.ts";
 import { signInInside } from "./hub-program-sign-in.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import { within } from "./hub-server-inbox.ts";
 import { disposableDatabase } from "./postgres-test-database.ts";
+import { documentedGrants } from "./recovery-log/documented-grants.ts";
 
 const root = join(import.meta.dirname, "../..");
 const loopback = { hostname: "127.0.0.1", port: 0 };
@@ -45,11 +49,7 @@ export async function provisionAnchor(address: string) {
     const { owner } = database;
     for (const file of SQL_FILES)
       await owner.unsafe(await Bun.file(join(root, file)).text()).simple();
-    const readme = await Bun.file(join(root, "packages/hub/README.md")).text();
-    const grants = readme.match(/```sql\n([\s\S]*?)\n```/)?.[1];
-    if (!grants)
-      throw new HubFixtureError("Missing documented PostgreSQL grants");
-    await owner.unsafe(grants).simple();
+    await owner.unsafe(await documentedGrants()).simple();
     await owner`INSERT INTO public.coordinator VALUES ('hub', 1, 0)`;
     for (const partition of ["directory", "work"])
       await owner`INSERT INTO public.anchor_head VALUES ('hub', ${partition}, 0, ${EMPTY_RECOVERY_CHECKPOINT.digest})`;
@@ -104,10 +104,51 @@ export async function readCoordinator(ownerUrl: string) {
   }
 }
 
+/** An enrolled host keeps its URL while the installed program restarts.
+ * Hold that loopback port in the fixture and forward to the current process. */
+async function openHostForwarder() {
+  let target: URL | undefined;
+  const clients = new Set<Socket>();
+  const server = createServer((client) => {
+    if (!target) {
+      client.destroy();
+      return;
+    }
+    const hub = connect(Number(target.port), target.hostname);
+    clients.add(client);
+    client.once("error", () => client.destroy());
+    hub.once("error", () => hub.destroy());
+    client.once("close", () => {
+      clients.delete(client);
+      hub.destroy();
+    });
+    hub.once("close", () => client.destroy());
+    client.pipe(hub).pipe(client);
+  });
+  server.listen(loopback.port, loopback.hostname);
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  const origin = `http://${loopback.hostname}:${port}`;
+
+  function forwardTo(host?: string) {
+    for (const client of clients) client.destroy();
+    target = host === undefined ? undefined : new URL(host);
+  }
+  return {
+    origin,
+    forwardTo,
+    [Symbol.asyncDispose]() {
+      forwardTo();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
 export async function withProgram(check: (hub: Program) => Promise<void>) {
   const cwd = mkdtempSync(join(tmpdir(), "jig-hub-program-"));
   try {
-    await check(await install(cwd));
+    await using forwarder = await openHostForwarder();
+    await check(await install(cwd, forwarder));
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -142,9 +183,13 @@ function logRows(stderr: string): LogRow[] {
     .map((line) => JSON.parse(line));
 }
 
+type ProgramListeners = Record<"auth" | "feed" | "host" | "webhooks", string>;
 export type Program = Awaited<ReturnType<typeof install>>;
 
-async function install(cwd: string) {
+async function install(
+  cwd: string,
+  forwarder: Awaited<ReturnType<typeof openHostForwarder>>,
+) {
   await prepareProtocol();
   const relayPath = join(cwd, "relay");
   const installed = join(cwd, "hub");
@@ -225,9 +270,8 @@ async function install(cwd: string) {
     error?: string,
     args?: readonly string[],
   ) {
-    // A start reserves its listeners before most of its checks. The ports a
-    // killed Hub held are free for any process, so a refusal that is not about
-    // them is checked on ports nothing else holds.
+    // Startup reserves listeners before checking recovery. A refusal about
+    // recovery or configuration uses ephemeral ports unless overridden.
     const ports =
       error && error !== "listener-bind-failed" ? freeListeners : {};
     const configured = { ...ports, ...overrides };
@@ -267,14 +311,35 @@ async function install(cwd: string) {
     expect(stdout + stderr).not.toMatch(/PRIVATE KEY|postgres:\/\//);
     return { stdout, stderr, exitCode };
   }
+  let activeHost: string | undefined;
+  function exposeListeners(listeners: ProgramListeners) {
+    const previousHost = activeHost;
+    const previousListeners = { ...config.listeners };
+    activeHost = new URL(listeners.host).origin;
+    forwarder.forwardTo(activeHost);
+    // Commands inside the walk can deliberately contend with this Hub.
+    for (const listener of ["auth", "feed", "host", "webhooks"] as const) {
+      config.listeners[listener] = {
+        ...loopback,
+        port: Number(new URL(listeners[listener]).port),
+      };
+    }
+    return {
+      [Symbol.dispose]() {
+        forwarder.forwardTo(previousHost);
+        activeHost = previousHost;
+        Object.assign(config.listeners, previousListeners);
+      },
+    };
+  }
   async function serve(
-    walk: (
-      listeners: Record<"auth" | "feed" | "host" | "webhooks", string>,
-    ) => Promise<void>,
+    walk: (listeners: ProgramListeners) => Promise<void>,
     options: ServeOptions = {},
   ): Promise<LogRow[]> {
     const before = clock.now();
     const { overrides, preload } = options;
+    const primary =
+      { ...config, ...overrides }.databasePath === config.databasePath;
     const child = Bun.spawn(command("start", overrides, preload), {
       cwd,
       env: { ...env, ...options.env },
@@ -283,13 +348,13 @@ async function install(cwd: string) {
     });
     const errors = child.stderr.text();
     try {
-      const first = await within(readLine(child.stdout), 10000);
-      if (!first) {
-        if (first === undefined)
-          throw new HubFixtureError("Timed out waiting for listeners");
-        throw new HubFixtureError(await errors);
-      }
-      const stdout = first;
+      const stdout = await waitForProgramOutput(
+        child,
+        readProgramLine(child.stdout),
+        errors,
+        "Hub start before listeners",
+        10_000,
+      );
       const { listeners, keyFingerprint } = JSON.parse(stdout);
       expect(keyFingerprint).toBe(hubKeyFingerprint);
       expect(Object.keys(listeners).sort()).toEqual([
@@ -298,13 +363,7 @@ async function install(cwd: string) {
         "host",
         "webhooks",
       ]);
-      // Require a restart to bind every original port again.
-      for (const listener of ["auth", "feed", "host", "webhooks"] as const) {
-        config.listeners[listener] = {
-          ...loopback,
-          port: Number(new URL(listeners[listener]).port),
-        };
-      }
+      using _listeners = primary ? exposeListeners(listeners) : undefined;
       await walk(listeners);
       if (options.fault) {
         await options.fault(child, errors);
@@ -338,26 +397,40 @@ async function install(cwd: string) {
       }
       return logs;
     } finally {
-      if (child.exitCode === null) child.kill("SIGKILL");
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill("SIGKILL");
       await child.exited;
       await errors;
     }
   }
   /** The installed programs of one host that trusts this Hub's key. */
-  const enrollment = (hubUrl: string, repository?: string, state?: string) =>
-    enrollmentPrograms(
+  const enrollment = (hubUrl: string, repository?: string, state?: string) => {
+    const origin = new URL(hubUrl).origin;
+    return enrollmentPrograms(
       cwd,
       env,
       clock.preload,
       {
         instanceId: config.instanceId,
-        hubUrl: new URL(hubUrl).origin,
+        hubUrl: origin === activeHost ? forwarder.origin : origin,
         hubKeyFingerprint,
       },
       repository,
       state,
     );
-  return { cwd, config, run, runBeside, serve, enrollment, clock, signIn };
+  };
+  return {
+    cwd,
+    config,
+    run,
+    runBeside,
+    serve,
+    enrollment,
+    clock,
+    signIn,
+    hostConnection: (connected: boolean) =>
+      forwarder.forwardTo(connected ? activeHost : undefined),
+  };
 }
 
 /** The wall clock of the installed programs, set from outside them: a preload
@@ -413,16 +486,4 @@ Date.now = read;
     freeze,
     now: () => now(),
   };
-}
-
-async function readLine(output: ReadableStream<Uint8Array>) {
-  const reader = output.getReader();
-  const decoder = new TextDecoder();
-  let text = "";
-  while (!text.includes("\n")) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    text += decoder.decode(value, { stream: true });
-  }
-  return text;
 }

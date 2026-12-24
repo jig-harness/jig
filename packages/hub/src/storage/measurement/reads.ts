@@ -16,6 +16,8 @@ import {
   boundaryReader,
   maySee,
   type MeasurementReader,
+  ofRepository,
+  repositoryPartitions,
   type Sight,
   sightOf,
   TOTALS_CAPABILITIES,
@@ -252,15 +254,41 @@ export function readTotals(
   const { dailyMs, monthlyMs } = horizons(nowMs);
   const keptFromMs = isDay ? dailyMs : monthlyMs;
   const kind = MEASURES[measure];
+  // Totals can outlive their evidence. A bare ID shared with an unauthorized
+  // partition cannot tell us which forge contributed to the total.
+  const ambiguous = new Set(
+    repositoryPartitions(tx)
+      .filter((partition) => !sight.seesPartition(partition))
+      .flatMap(ofRepository)
+      .filter((id) => sight.of([id]) === "visible"),
+  );
+  const totalSight: Sight = {
+    ...sight,
+    of: (boundary) =>
+      boundary.some((id) => ambiguous.has(id)) ? "mixed" : sight.of(boundary),
+  };
   const totals = partitionsOf(tx, kind)
-    .flatMap((partition) =>
-      isDay
+    .flatMap((partition) => {
+      const hidden =
+        partition.startsWith("repo:") && !sight.seesPartition(partition);
+      if (hidden && ofRepository(partition).some((id) => ambiguous.has(id)))
+        return [];
+      const values = isDay
         ? ofDay(tx, partition, startMs, kind)
-        : ofMonth(tx, partition, startMs, nowMs, kind),
+        : ofMonth(tx, partition, startMs, nowMs, kind);
+      // A mixed total can withhold an incomplete answer for an authorized
+      // repository. A hidden partition can never contribute a measured total.
+      return hidden
+        ? values.filter(
+            ({ boundary }) => sight.of(boundaryOf(boundary)) === "mixed",
+          )
+        : values;
+    })
+    .filter(
+      (total) => total.measure === measure && saysSomething(totalSight, total),
     )
-    .filter((total) => total.measure === measure && saysSomething(sight, total))
     .map((total) => withPurges(tx, total, startMs));
-  const shown = shownTo(sight, measure, totals);
+  const shown = shownTo(totalSight, measure, totals);
   const nothing = nothingStored(measure, startMs >= keptFromMs);
   const answer: PeriodAnswer = {
     ok: true,
@@ -282,6 +310,8 @@ export function readFirstMerge(
   if ("ok" in sight) return sight;
   const boundaries = boundaryReader(tx);
   const seen = partitionsOf(tx, "merge").flatMap((partition) => {
+    if (partition.startsWith("repo:") && !sight.seesPartition(partition))
+      return [];
     const own = boundaries.of({
       partition,
       binding: "",

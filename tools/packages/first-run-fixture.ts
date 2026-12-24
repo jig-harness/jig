@@ -8,11 +8,17 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import type { Runner } from "../../packages/dispatcher/src/host/config.ts";
+import {
+  attemptsDir,
+  readAttempt,
+} from "../../packages/harness/src/attempts.ts";
+import { VERDICT } from "../../packages/harness/src/isolation.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { openForge } from "./first-run-forge.ts";
@@ -221,16 +227,36 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
   const killPushAt = at("kill-push-at");
   const cutsFile = at("cuts.json");
   const restartGate = at("restart-gate");
+  const exitReport = at("exit-report");
+  const heldReads = at("held-hub-reads");
   writeFileSync(
     clock,
     `delete process.env.BUN_OPTIONS;
 require(${JSON.stringify(at("clock.js"))});
-const { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } = require("node:fs");
+const { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } = require("node:fs");
 const restartGate = ${JSON.stringify(restartGate)};
 const restartBy = performance.now() + 20_000;
 while (existsSync(restartGate) && performance.now() < restartBy) await Bun.sleep(20);
 const fetch = globalThis.fetch;
 globalThis.fetch = Object.assign((url, options) => {
+  const heldReads = ${JSON.stringify(heldReads)};
+  if (String(url).endsWith("/v1/read") && existsSync(heldReads)) {
+    return (async () => {
+      appendFileSync(heldReads, ".");
+      while (existsSync(heldReads) && !options?.signal?.aborted) await Bun.sleep(20);
+      return fetch(url, options);
+    })();
+  }
+  const exitReport = ${JSON.stringify(exitReport)};
+  if (String(url).endsWith("/v1/effect/reconcile") &&
+      String(options?.body).includes('"kind":"launch-started"') &&
+      existsSync(exitReport)) {
+    return (async () => {
+      writeFileSync(exitReport + ".waiting", "");
+      while (existsSync(exitReport) && !options?.signal?.aborted) await Bun.sleep(20);
+      return fetch(url, options);
+    })();
+  }
   const marker = ${JSON.stringify(killPushAt)};
   if (existsSync(marker)) {
     const step = readFileSync(marker, "utf8");
@@ -396,6 +422,21 @@ globalThis.setTimeout = Object.assign(
     forge,
     proposals,
     events,
+    /** What the harness itself says of its launches: the record of each attempt
+     * under way, and what every isolation check so far found. */
+    launches: () => {
+      const dir = attemptsDir(home.recordFile);
+      return {
+        underWay: readdirSync(dir).flatMap((name) => {
+          const read = readAttempt(join(dir, name));
+          assert(read.ok, "the launch record can be read");
+          return read.value ?? [];
+        }),
+        verdicts: readFileSync(at("dispatcher.err"), "utf8")
+          .split("\n")
+          .filter((line) => VERDICT.test(line)),
+      };
+    },
     control,
     startUnit,
     sources: sourcesConfig(cwd, apis.registry),
@@ -599,6 +640,17 @@ globalThis.setTimeout = Object.assign(
       }
     },
     killBeforePullReport: () => writeFileSync(killBeforeReport, ""),
+    holdExitReport: () => writeFileSync(exitReport, ""),
+    releaseExitReport: () => rmSync(exitReport, { force: true }),
+    exitReportWaiting: () => existsSync(`${exitReport}.waiting`),
+    /** Hold world reads until their real request deadlines or until released. */
+    holdHubReads() {
+      writeFileSync(heldReads, "");
+      return {
+        attempts: () => readFileSync(heldReads, "utf8").length,
+        [Symbol.dispose]: () => rmSync(heldReads, { force: true }),
+      };
+    },
     killRoundPushBefore: (step: "consume" | "reconcile" | "work/result") =>
       writeFileSync(killPushAt, step),
     /** Kill the dispatcher at each of these, one after the other. */

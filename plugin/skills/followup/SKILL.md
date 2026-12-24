@@ -64,7 +64,7 @@ pull request starts over):
 | `policyBranch`, `policyCommit` | `policyBranch` is present when the follow-up's settings come from a branch other than `integrationBranch`: an integration branch the forge leaves open to direct pushes keeps the default branch's settings. `policyCommit` is the commit they were read at |
 | `mergeSha`, `range` | The merge commit, and the range it brought in, from its parents: `squash` (one parent) or `merge-commit` (two; `branchHead` is the branch's own head), `base..head`; a preview's `open` range is the branch since it left its base |
 | `changedFiles`, `changeAreas` | The files the range changes, and the change areas they touch with their `postDeploy` actions (from `drive.validation_plan_command`, else the change-area catalog); `known: false` says why they could not be read |
-| `links` | Every tracker item the pull request names, with how it links it (`kind`), the sources that close it (`closedBy`) and the ones that only name it (`namedBy`: `description`, `title`, `branch`, `forge`), and why (`reason`). `closes`: a closing keyword in the description, a `Refs <key>` line under `pull_requests.issue_link: refs`, a work-batch inventory row, a closing keyword in the title on Linear (after any Conventional Commits type, so `fix: ENG-12 …` closes nothing), or the forge's own closing link (GitHub Issues). `contributes`: named without a closing keyword (`References`, `Related to`, a bare mention; on GitHub Issues only after a referencing word, since a bare `#123` may be a pull request), or carried only by the branch name, which never closes an item. `ambiguous`: one source closes it while the description only references it, or, on GitHub Issues, the forge's closing links could not be read for an item no text closes. The tracker's own link is read on GitHub Issues only; on Linear and Jira the description, title and branch decide |
+| `links` | Every tracker item the pull request names, with how it links it (`kind`), the sources that close it (`closedBy`) and the ones that only name it (`namedBy`: `description`, `title`, `branch`, `forge`), and why (`reason`). `closes`: a closing keyword in the description, a `Refs <key>` line under `pull_requests.issue_link: refs`, a work-batch inventory row, a closing keyword in the title on Linear (after any Conventional Commits type, so `fix: ENG-12 …` closes nothing), or the forge's own closing link (GitHub Issues). `contributes`: named without a closing keyword (`References`, `Related to`, a bare mention; on GitHub Issues only after a referencing word, since a bare `#123` may be a pull request), or carried only by the branch name, which is no closing link. `ambiguous`: one source closes it while the description only references it, or, on GitHub Issues, the forge's closing links could not be read for an item no text closes. The tracker's own link is read on GitHub Issues only; on Linear and Jira the description, title and branch decide |
 | `items`, `item`, `epics` | Every tracker item the merge closes: the `links` of kind `closes`, so a batch lists them all; `item` is the first of them. A key only the branch name carries is never one. The epics a `Part of <key>` names; an epic is never an item |
 | `outOfTree` | The `## Out-of-tree follow-ups` section: whether it is `declared`, and each step with whether it is checked off |
 | `scaffolding` | Added lines that look like temporary scaffolding, as candidates |
@@ -165,14 +165,14 @@ is still reconciled by step 4, and the deferred findings still apply. Record
 (`links` is empty) too.
 
 **Only a closing link moves an item.** An item the pull request names
-without closing it is never planned, moved or closed here. `references`
+without closing it is never planned, moved or closed here; a hosted Hub work order instead verifies the acceptance criteria of its snapshot's `tracker` issue, the pickup's bound issue, against the merged work and requests its settlement even when the pull request only says `Refs` (a `Refs` link or checked box alone is no delivery), leaving it open with why when unmet or unproven. `references`
 lists each such item, with the comment to post on it:
 
 ```bash
 bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill followup followup references
 ```
 
-- Each `contributes` item keeps its state. After a merge, `references` checks each Linear issue for an archive time.
+- Each `contributes` item keeps its state. After a merge, `references` checks each Linear issue for an archive time and for a completion since the merge: one the branch name carries is then `ambiguous`, since Linear's integration may have closed it.
   An archived issue is read-only: skip it, record its reason as evidence, and preserve failed reads or comments as errors.
   Otherwise read its comments (`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item list_comments <KEY>`);
   when none holds its `marker` line, an earlier run has not commented, so
@@ -185,7 +185,7 @@ bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CL
   item passed with `--item`.
 - Each item of kind `ambiguous` is left for a person: move nothing, post
   nothing, and record the tracker arm `unread`, naming the item and its
-  `reason` (what disagreed). `settle` ends a run with an ambiguous item
+  `reason` (what disagreed). For one completed since the merge, first run step 5's reconciliation when it has sub-issues, and `references` again after a `reopen_parent`. `settle` ends a run with an ambiguous item
   `failed` whatever the arm recorded, and its report lists the item and
   why.
 
@@ -222,12 +222,12 @@ reconciliation.
 3. **Status**: move each writable item to its plan's `state` with
    `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker transition <KEY> <state> --post-merge`.
    Report a refused close and leave the item where it is. If exit 3 includes
-   `moveTo: "ops_pending"`, save the refusal JSON and park the issue there.
-   Move to `in_review` if parking prints `skipped`. Before commenting or filing
-   steps, rerun `item` with every issue file and a `--operator-refusal <file>`
-   for each saved refusal. For each fallback also pass `--park-in-review <KEY>`.
-   Use the revised plan for both arms and include the refusal in the closing
-   comment. Leave already closed issues closed. Use the epic rule below for epics.
+   `moveTo: "ops_pending"`, save the refusal JSON and park it there (or
+   `in_review` if parking prints `skipped`); rerun `item` with every issue file,
+   `--operator-refusal <file>` and any `--park-in-review <KEY>`, then use the
+   revised plan and note the refusal in the closing comment. Transition any
+   `clearStateLabels` item (closed as done in GitHub label mode) to `done` to
+   clear state labels; never reopen or re-close other closed items. Epics: step 5.
 4. **Closing comment** (writable items only): the merge commit; for an item left open, the steps
    it waits on as unchecked boxes and the plan's `closing`, which names who
    closes it; for one that ends done, each owed step's own item, so post it
@@ -239,7 +239,7 @@ reconciliation.
    `../do-item/SKILL.md` Step 5a feeds it, with the epic's comments from `do-item list_comments` with `--verified`). Closure
    needs verified scope and a clean `ACCEPT` or waiver: `acceptance_required` leaves the
    epic open for `/jig:accept-epic`, `followups_required` for the sweep's `--settle-followups`
-   and a fresh one. When eligible, direct the coordinator to assess the scope, then sweep (Step 5a).
+   and a fresh one. On `reopen_parent` (the merge closed it over open sub-issues), revert it as Step 5a's table says. When eligible, direct the coordinator to assess the scope, then sweep (Step 5a).
    Before recommending closure, read the instructions file of each of the
    repository's own arms (`followup.arms`) that this run applies and that
    has one (the `instructions` command, § The repository's own arms)

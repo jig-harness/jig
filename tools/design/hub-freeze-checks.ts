@@ -6,12 +6,13 @@
  */
 import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import {
   checkFactMatrix,
   factMatrixContext,
 } from "../../design/hub-storage/check-fact-matrix.ts";
-import { EVENT_FAMILIES } from "../../design/hub-storage/families.ts";
+import type { EventFamily } from "../../design/hub-storage/families.ts";
 import { isRecord } from "../../lib/record.ts";
 import { type InputSet, PAGE_CASES, staleFields } from "./hub-freeze-inputs.ts";
 import {
@@ -22,6 +23,7 @@ import {
 } from "./hub-page-cases.ts";
 
 const STORAGE = "design/hub-storage";
+type Families = Readonly<Record<string, EventFamily>>;
 const read = (root: string, path: string) =>
   readFileSync(join(root, path), "utf8");
 const ticked = (cell: string) =>
@@ -204,15 +206,15 @@ const FAMILY_MENTION =
   /`([a-z][a-z-]*)` (?:`event_record` )?family|family `([a-z][a-z-]*)`|family='([a-z][a-z-]*)'/g;
 
 /** Resolve one SQL family expression to its name, when it names the registry. */
-function familyExpression(token: string): string | undefined {
+function familyExpression(
+  token: string,
+  families: Families,
+): string | undefined {
   const value = token.trim().replace(/^'|'$/g, "");
   const dynamic =
     /^\$\{EVENT_FAMILIES\.([A-Za-z0-9_-]+)\.name\}$/.exec(value) ??
     /^\$\{EVENT_FAMILIES\["([^"]+)"\]\.name\}$/.exec(value);
-  if (dynamic) {
-    const key = dynamic[1] as keyof typeof EVENT_FAMILIES;
-    return EVENT_FAMILIES[key]?.name;
-  }
+  if (dynamic) return familyIn(families, dynamic[1] ?? "")?.name;
   return /^[a-z][a-z-]*$/.test(value) ? value : undefined;
 }
 
@@ -245,11 +247,12 @@ export function familiesNamed(root: string): Set<string> {
 function eventWriteProblems(
   root: string,
   registered: ReadonlyMap<string, string[][]>,
+  families: Families,
 ): string[] {
   const known = (family: string | undefined) =>
     family !== undefined &&
     registered.has(family) &&
-    Object.hasOwn(EVENT_FAMILIES, family);
+    Object.hasOwn(families, family);
   const dir = join(root, STORAGE);
   const problems: string[] = [];
   for (const file of new Bun.Glob("*.ts").scanSync(dir)) {
@@ -257,7 +260,7 @@ function eventWriteProblems(
     let at = text.indexOf("INSERT INTO event_record");
     while (at >= 0) {
       const values = sqlValues(text, at) ?? [];
-      const family = familyExpression(values[1] ?? "");
+      const family = familyExpression(values[1] ?? "", families);
       if (!known(family))
         problems.push(
           `event_record write in ${file}: does not name a registered family`,
@@ -265,7 +268,7 @@ function eventWriteProblems(
       at = text.indexOf("INSERT INTO event_record", at + 1);
     }
     for (const m of text.matchAll(/family\s*=\s*'([^']*)'/g)) {
-      const family = familyExpression(m[1] ?? "");
+      const family = familyExpression(m[1] ?? "", families);
       if (known(family)) continue;
       problems.push(
         `event_record query in ${file}: does not name a registered family`,
@@ -275,11 +278,30 @@ function eventWriteProblems(
   return problems;
 }
 
-function familyBodyProblems(family: string, body: string): string[] {
-  const definition =
-    family in EVENT_FAMILIES
-      ? EVENT_FAMILIES[family as keyof typeof EVENT_FAMILIES]
-      : undefined;
+/** The registry's entry for `family`, when it has one of its own. */
+function familyIn(families: Families, family: string): EventFamily | undefined {
+  return Object.hasOwn(families, family) ? families[family] : undefined;
+}
+
+/**
+ * The shared family registry of the tree at `root`, so a tree is checked
+ * against its own registry; a string when the file does not export one.
+ */
+function familyRegistry(root: string): Families | string {
+  const path = join(root, STORAGE, "families.ts");
+  const module: unknown = createRequire(import.meta.url)(path);
+  const families = isRecord(module) ? module.EVENT_FAMILIES : undefined;
+  return isRecord(families)
+    ? (families as Families)
+    : `${STORAGE}/families.ts: does not export EVENT_FAMILIES`;
+}
+
+function familyBodyProblems(
+  family: string,
+  body: string,
+  families: Families,
+): string[] {
+  const definition = familyIn(families, family);
   if (definition === undefined) return ["not in the shared family registry"];
   return definition.bodyFields
     .filter((field) => !body.includes(`\`${field}\``))
@@ -287,16 +309,36 @@ function familyBodyProblems(family: string, body: string): string[] {
 }
 
 function familySideProblems(
+  family: string,
   side: "writer" | "reader",
   cell: string,
-  operations: Set<string>,
+  context: { operations: Set<string>; families: Families },
 ): string[] {
-  const ops = cell.match(/OP-[A-Z]+-\d+/g) ?? [];
-  const problems = ops
-    .filter((op) => !operations.has(op))
-    .map((op) => `unknown ${side} ${op}`);
-  if (ops.length === 0 && !/\bhub\b/i.test(cell))
+  const { operations } = context;
+  const tokens = [...new Set(cell.match(/\bOP-[\w-]*/g) ?? [])];
+  const ops = tokens.filter((token) => /^OP-[A-Z]+-\d+$/.test(token));
+  const problems = tokens
+    .filter((token) => !ops.includes(token))
+    .map((token) => `malformed ${side} ${token}`);
+  problems.push(
+    ...ops
+      .filter((op) => !operations.has(op))
+      .map((op) => `unknown ${side} ${op}`),
+  );
+  if (tokens.length === 0 && !/\bhub\b/i.test(cell))
     problems.push(`names no ${side}`);
+  const definition = familyIn(context.families, family);
+  if (definition === undefined) return problems;
+  const listed = new Set(ops);
+  const registered: ReadonlySet<string> = new Set(
+    side === "writer" ? definition.writers : definition.readers,
+  );
+  for (const op of registered)
+    if (!listed.has(op))
+      problems.push(`missing ${side} ${op} from the README family table`);
+  for (const op of listed)
+    if (operations.has(op) && !registered.has(op))
+      problems.push(`${side} ${op} is not in the shared family registry`);
   return problems;
 }
 
@@ -304,23 +346,27 @@ function familySideProblems(
 function familyRowProblems(
   family: string,
   row: string[],
-  operations: Set<string>,
+  context: { operations: Set<string>; families: Families },
 ): string[] {
   const problems =
     row.length !== 6 || row.some((cell) => cell.length === 0)
       ? ["empty cell"]
       : [];
-  problems.push(...familyBodyProblems(family, row[3] ?? ""));
+  problems.push(...familyBodyProblems(family, row[3] ?? "", context.families));
   for (const [side, index] of [
     ["writer", 4],
     ["reader", 5],
   ] as const)
-    problems.push(...familySideProblems(side, row[index] ?? "", operations));
+    problems.push(
+      ...familySideProblems(family, side, row[index] ?? "", context),
+    );
   return problems.map((p) => `event_record family ${family}: ${p}`);
 }
 
 /** Check c: each named family has its entity, binding, body and writers. */
 export function checkFamilies(root: string, operations: Set<string>): string[] {
+  const families = familyRegistry(root);
+  if (typeof families === "string") return [families];
   const rows = tableRows(read(root, `${STORAGE}/README.md`), "Family");
   const registered = new Map<string, string[][]>();
   for (const row of rows) {
@@ -336,7 +382,7 @@ export function checkFamilies(root: string, operations: Set<string>): string[] {
   const duplicated = [...registered]
     .filter(([, list]) => list.length > 1)
     .map(([family]) => `event_record family ${family}: registered twice`);
-  const unlisted = Object.keys(EVENT_FAMILIES)
+  const unlisted = Object.keys(families)
     .filter((family) => !registered.has(family))
     .map(
       (family) =>
@@ -346,9 +392,9 @@ export function checkFamilies(root: string, operations: Set<string>): string[] {
     ...missing,
     ...duplicated,
     ...unlisted,
-    ...eventWriteProblems(root, registered),
+    ...eventWriteProblems(root, registered, families),
     ...[...registered].flatMap(([family, list]) =>
-      familyRowProblems(family, list[0] ?? [], operations),
+      familyRowProblems(family, list[0] ?? [], { operations, families }),
     ),
   ];
 }

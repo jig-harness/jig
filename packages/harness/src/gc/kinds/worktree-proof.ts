@@ -31,6 +31,7 @@ import type { Proof } from "../types.ts";
 import { guardLabel } from "./worktree-guard.ts";
 import {
   classifyWorktree,
+  historyVeto,
   localWorktreeVeto,
   namedPaths,
   type WorktreeEvidence,
@@ -454,7 +455,7 @@ const IGNORED_LIST_ARGS = [
   "-z",
 ] as const;
 /** The worktree's ignored content, as git lists it and the rules account for it. */
-async function ignoredContentOf(
+export async function ignoredContentOf(
   path: string,
   policy: WorktreeContentPolicy,
   processOwned: boolean,
@@ -530,7 +531,7 @@ async function trackedAtHead(path: string): Promise<Outcome<Set<string>>> {
   return ok(tracked);
 }
 /** Uncommitted changes, index flags that hide them, and an operation in progress. */
-async function trackedState(
+export async function trackedState(
   path: string,
   admin: string,
 ): Promise<
@@ -586,6 +587,25 @@ async function historyEvidence(
   identity: WorktreeIdentity,
   facts: WorktreeEvidence & { requests: WorktreeRequest[] },
 ): Promise<Outcome<void>> {
+  const commits = await commitEvidence(path, policy, identity, facts);
+  if (!commits.ok) return commits;
+  const holders = await holderOf(path);
+  facts.held = holders.held;
+  if (holders.held === null) facts.heldUnknown = holders.unknown;
+  else if (holders.shells !== undefined) facts.heldByShells = holders.shells;
+  const idle = await verifiedWorktreeActivity(path, identity.admin);
+  if (!idle.ok) return idle;
+  facts.idleMs = idle.value.idleMs;
+  facts.emptyHeadReflog = idle.value.emptyHeadReflog;
+  return ok(undefined);
+}
+/** Commits no remote branch holds, a merged head's cover, and how far a tree with no pull request is ahead of the base. */
+async function commitEvidence(
+  path: string,
+  policy: WorktreePolicy,
+  identity: WorktreeIdentity,
+  facts: WorktreeEvidence & { requests: WorktreeRequest[] },
+): Promise<Outcome<void>> {
   const localOnly = await localOnlyCommits(path, identity.head);
   if (!localOnly.ok) return localOnly;
   facts.localOnlyCommits = localOnly.value;
@@ -600,15 +620,35 @@ async function historyEvidence(
     if (!ahead.ok) return ahead;
     facts.aheadOfBase = ahead.value;
   }
-  const holders = await holderOf(path);
-  facts.held = holders.held;
-  if (holders.held === null) facts.heldUnknown = holders.unknown;
-  else if (holders.shells !== undefined) facts.heldByShells = holders.shells;
-  const idle = await verifiedWorktreeActivity(path, identity.admin);
-  if (!idle.ok) return idle;
-  facts.idleMs = idle.value.idleMs;
-  facts.emptyHeadReflog = idle.value.emptyHeadReflog;
   return ok(undefined);
+}
+/**
+ * A finding keeps its tree for the content; pruning it still needs history's
+ * word. An open pull request, commits outside remote branches, a merged head
+ * and the base, or history that cannot be read keep every file, named under
+ * `details.keptBy`. Only a finding with something to prune is asked.
+ */
+async function keptByHistory(
+  path: string,
+  policy: WorktreePolicy,
+  identity: WorktreeIdentity,
+  facts: WorktreeEvidence,
+  proof: Proof,
+): Promise<Proof> {
+  const { rebuildable, setAside } = facts.ignoredContent;
+  if (proof.state !== "finding" || rebuildable.length + setAside.length === 0)
+    return proof;
+  const found = await treeRequests(path, policy, identity);
+  const proved = { ...facts, requests: found.ok ? found.value.found : [] };
+  const commits = found.ok
+    ? await commitEvidence(path, policy, identity, proved)
+    : found;
+  const keptBy = commits.ok
+    ? historyVeto(proved)?.reason
+    : `history unreadable: ${commits.failure.reason}`;
+  if (keptBy === undefined) return proof;
+  const details = isMapping(proof.details) ? proof.details : {};
+  return { ...proof, details: { ...details, keptBy } };
 }
 /** A `changed` failure when the tree's commit or branch moved while it was proved. */
 async function identityUnchanged(
@@ -779,6 +819,7 @@ export async function worktreeProof(
   coordinated = false,
   agentTool = false,
   processOwned = false,
+  inactive = false,
 ): Promise<Outcome<Proof>> {
   if (!lstatSync(path).isDirectory())
     return ok({ state: "finding", reason: "worktree root is not a directory" });
@@ -792,7 +833,13 @@ export async function worktreeProof(
     processOwned,
   );
   if (!local.ok) return local;
-  const facts = { ...local.value, agentTool, processOwned };
+  const facts = {
+    ...local.value,
+    detachedHead: identity.value.name === "HEAD",
+    agentTool,
+    processOwned,
+    inactive,
+  };
   const verification = policy.verifiedFiles?.evidence;
   const receipt = (proof: Proof, source?: string | null) =>
     withSetAside(facts, proof, source, verification?.results);
@@ -803,8 +850,14 @@ export async function worktreeProof(
     ignoredContent: { ...facts.ignoredContent, other: [] },
   });
   if (unarchivable) return receipt(unarchivable);
+  const kept = async (proof: Outcome<Proof>): Promise<Outcome<Proof>> =>
+    proof.ok
+      ? ok(
+          await keptByHistory(path, policy, identity.value, facts, proof.value),
+        )
+      : proof;
   const verified = verifiedContentProof(facts, policy.verifiedFiles);
-  if (verified !== null) return verified;
+  if (verified !== null) return kept(verified);
   const planned = legacyArchivePlan(
     path,
     identity.value.admin,
@@ -812,9 +865,9 @@ export async function worktreeProof(
     policy.legacy,
   );
   if (!planned.ok) return planned;
-  if (planned.value) return receipt(planned.value);
+  if (planned.value) return kept(receipt(planned.value));
   const veto = localWorktreeVeto(facts);
-  if (veto) return receipt(veto);
+  if (veto) return kept(receipt(veto));
   const found = await treeRequests(path, policy, identity.value);
   if (!found.ok) return found;
   const { source } = found.value;

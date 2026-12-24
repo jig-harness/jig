@@ -3,6 +3,7 @@
 // pull request, and then the next issue does. Whatever is killed, stopped or
 // held on the way, there are never two agents, two pushes or two pull requests.
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { strict as assert } from "node:assert";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeSignIn } from "./harness/codex-account.ts";
@@ -12,7 +13,10 @@ import { skipsIsolation } from "./harness/isolated-host.ts";
 import {
   agentEvent,
   agentLog,
+  ancestorsOf,
+  isolatedAgents,
   isolatedProcesses,
+  namespaceOf,
   planAgent,
   signalIsolatedAgent,
   USAGE_LINE,
@@ -27,6 +31,9 @@ import {
 } from "./hub-program-install.ts";
 
 const SLOW = 240_000;
+/** What the check inside an isolation says when each of its properties holds. */
+const VERIFIED =
+  "jig: isolation verified: process boundary, file system view, private places, environment, network";
 /** The Hub admits nothing in its first six minutes. */
 const HOLD_MS = 360_000;
 
@@ -75,7 +82,7 @@ async function withFirstRun(
     world: FirstRun,
     serve: (
       walk: () => Promise<void>,
-      options?: { crash: boolean },
+      options?: { crash?: boolean; clockOffsetMs?: number },
     ) => Promise<unknown>,
     program: Program,
   ) => Promise<void>,
@@ -96,11 +103,11 @@ async function withFirstRun(
     clock.set(-HOLD_MS);
     await run(
       world,
-      (walk, options) =>
+      (walk, { clockOffsetMs = 0, ...options } = {}) =>
         program.serve(
           async (listeners) => {
             world.hubIsAt(listeners);
-            clock.set(0);
+            clock.set(clockOffsetMs);
             await walk();
           },
           { ...world.apis.start, overrides: { sources }, ...options },
@@ -137,6 +144,97 @@ const withLimitedCodex = (run: Parameters<typeof withFirstRun>[0]) => {
     },
   });
 };
+
+test.skipIf(isSkipped).each(["host link", "Hub restart"] as const)(
+  "publish one draft when the agent finishes during a %s outage",
+  async (outage) => {
+    const tenMinutes = 10 * 60_000;
+    await withFirstRun(async (world, serve, program) => {
+      const { forge } = world;
+      const issue = 12;
+      const text = "Kept through the outage.\n";
+      const launch = async () => {
+        await world.enroll();
+        world.startUnit();
+        await world.event("following");
+        world.openIssue(issue);
+        plan(world, text, true);
+        await world.dispatch(issue);
+        await agentEvent(suite, "staying");
+        world.holdExitReport();
+      };
+      const finishOffline = async () => {
+        signalIsolatedAgent(suite);
+        try {
+          await eventually(
+            "the launch exit report is pending",
+            world.exitReportWaiting,
+          );
+          expect(world.unpublished()).toEqual([forge.patchOf(text)]);
+          expect(forge.pulls).toEqual([]);
+        } finally {
+          world.releaseExitReport();
+        }
+        await world.event("hub-disconnected");
+        await world.waiting(issue, "hub");
+      };
+      const publish = async () => {
+        world.approve(await world.waiting(issue, "approval"));
+        await world.event("released", issue);
+        await world.event("hub-reconnected");
+        expect(world.attempts(issue)).toEqual(["completed"]);
+        expect(forge.pushes).toBe(1);
+        expect(forge.pulls).toMatchObject([
+          { draft: true, head: "jig/issue-12-1" },
+        ]);
+        expect(world.unpublished()).toEqual([]);
+        expect(
+          world
+            .events()
+            .map(({ event }) => event)
+            .filter(
+              (event) =>
+                event === "hub-disconnected" || event === "hub-reconnected",
+            ),
+        ).toEqual(["hub-disconnected", "hub-reconnected"]);
+      };
+      if (outage === "host link") {
+        await serve(async () => {
+          await launch();
+          const pid = world.mainPid();
+          program.hostConnection(false);
+          try {
+            await world.event("hub-disconnected");
+            program.clock.set(120_000);
+            expect(world.leaseExpiry(issue)).toBeGreaterThan(
+              program.clock.now(),
+            );
+            expect(world.mainPid()).toBe(pid);
+            expect(world.events().map(({ event }) => event)).not.toContain(
+              "stopping",
+            );
+            await finishOffline();
+            expect(await world.dispatch(issue, 1)).toStartWith(
+              "already-claimed:",
+            );
+          } finally {
+            program.hostConnection(true);
+          }
+          await publish();
+          expect(world.mainPid()).toBe(pid);
+        });
+      } else {
+        await serve(launch, { crash: true });
+        await finishOffline();
+        const leaseExpiry = world.leaseExpiry(issue);
+        program.clock.set(tenMinutes);
+        expect(program.clock.now()).toBeGreaterThan(leaseExpiry);
+        await serve(publish, { clockOffsetMs: tenMinutes });
+      }
+    });
+  },
+  SLOW,
+);
 
 test.skipIf(isSkipped)(
   "take an issue from dispatch to one draft pull request, and then the next issue",
@@ -240,6 +338,23 @@ test.skipIf(isSkipped)(
         plan(world, "The sample, once more.\n", true);
         await world.dispatch(15);
         await agentEvent(suite, "staying");
+        // Each launch so far was a real one: the agent runs below the process
+        // on the launch record, in namespaces of its own, and the check inside
+        // found the isolation whole before it started.
+        const { underWay, verdicts } = world.launches();
+        expect(underWay).toMatchObject([
+          { workId: "issue:github.com:1001:15" },
+        ]);
+        const [agent] = isolatedAgents(suite);
+        const launched = underWay[0]?.agent?.pid;
+        assert(agent && launched, "the agent is on the launch record");
+        expect(ancestorsOf(agent)).toContain(launched);
+        for (const kind of ["mnt", "net", "pid", "user"] as const)
+          expect(namespaceOf(agent, kind)).not.toBe(
+            namespaceOf(process.pid, kind),
+          );
+        // One verdict for each of the four issues whose agent was started.
+        expect(verdicts).toEqual(Array(4).fill(VERIFIED));
         await world.control("stop", 15);
         await world.event("released", 15);
         expect(isolatedProcesses(suite)).toEqual([]);

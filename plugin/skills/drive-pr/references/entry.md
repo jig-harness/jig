@@ -60,8 +60,9 @@ could forge or forget.
    attaches the PR there: this session's own tree; from the clone's primary
    checkout, the tree that already holds the PR, else a new one it creates
    with git's `worktree add --detach` under the first root `gc.worktree_roots`
-   names; for a PR in another repository, the same in the clone the user
-   file's `clones` map names for it.
+   names. A new checkout must be outside the directories in
+   `gc.inactive_worktree_roots`. For a PR in another repository, apply the
+   same rules in the clone the user file's `clones` map names for it.
    - exit `0` → it prints `{"pr", "repo", "tree", "created", "otherClone",
      "env"}`: arm in `tree`, with the number `pr`. `env.unset` names the
      variables the attach ran without, usually none. When it names any,
@@ -74,9 +75,9 @@ could forge or forget.
      repository, and stop.
    - exit `2` → the attach refused and names what is in the way (uncommitted
      changes, an unfinished operation, unpushed commits in the tree holding
-     the branch, a fork, no `gc.worktree_roots`). Report it and stop: never
-     create a branch for the PR, move another tree, or discard changes to get
-     past it.
+     the branch, a fork, a missing or inactive worktree destination). Report
+     it and stop: never create a branch for the PR, move another tree, or
+     discard changes to get past it.
    - exit `11` → a live driver already holds that tree or the PR: report it
      with its details, as step 5 does for a refused spawn, and stop.
    - exit `4` → `$DRIVE_PR_TARGET` names this PR: you are a pass of its

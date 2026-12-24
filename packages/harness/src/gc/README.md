@@ -58,9 +58,9 @@ user's own fetches. See
 
 | Kind         | Behavior                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `tool-state` | Runs drive-pr's state reaper in report mode for each configured clone: the files a clone keeps beside the drive's database that the reaper would retire. Receipts retain its full per-family proof. Collection remains disabled until state creators hold shared admission across every state use; the reaper's lock excludes only other reapers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `tool-state` | Runs drive-pr's state reaper in report mode for each configured clone: the files a clone keeps beside the drive's database that the reaper would retire. Receipts retain its full per-family proof. See [expired drive state](#expired-drive-state) for the collection boundary.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `scratch`    | Inventories only declared directory prefixes. Owner records include captured process creation identities; a live owner anywhere in the subtree keeps the root. Where the identity cannot be captured (no readable process table), the record says so and the root is kept as unverified. Missing ownership is a finding. Registered test scopes can be collected only when their persistent registration proves every holder gone; incomplete registrations and other scratch remain report-only.                                                                                                                                                                                                                                                                                                                  |
-| `worktrees`  | Reports Git changes, hidden index flags, operations, pull request state, remote commit coverage, process holders and idleness. The primary checkout and paths outside declared roots are excluded, except the worktrees an agent tool makes inside the clone ([below](#worktrees-an-agent-tool-makes)) and the process opener's runs root. Ignored local content needs preservation evidence unless a rule accounts for it ([below](#ignored-content)); the receipt lists every path set aside and the rule that set it aside. A worktree [Orca](https://www.onorca.dev) manages is marked `runtime: orca` and collected through Orca ([below](#worktrees-orca-manages)); an agent tool's worktree is marked `runtime: agent-tool` and collected with git; a process opener's worktree is marked `runtime: process` and collected with git under shared session admission; any other eligible worktree remains report-only. |
+| `worktrees`  | Reports Git changes, hidden index flags, operations, pull request state, remote commit coverage, process holders and idleness. The primary checkout and paths outside declared roots are excluded, except the worktrees an agent tool makes inside the clone ([below](#worktrees-an-agent-tool-makes)) and the process opener's runs root. Ignored local content needs preservation evidence unless a rule accounts for it ([below](#ignored-content)); the receipt lists every path set aside and the rule that set it aside. A worktree [Orca](https://www.onorca.dev) manages is marked `runtime: orca` and collected through Orca ([below](#worktrees-orca-manages)); an agent tool's worktree is marked `runtime: agent-tool` and collected with git; a process opener's worktree is marked `runtime: process` and collected with git under shared session admission; other worktrees can only be collected under [declared inactive roots](#worktrees-from-inactive-openers). A worktree the run keeps can lose the content rules prove rebuildable, and the receipt measures the space kept worktrees hold ([below](#pruning-kept-worktrees)). |
 | `receipts`   | Machine kind; removes receipts past retention while preserving the latest completed report for each repository and kind. Unfinished receipts and runs whose inventory failed never take that place. Removes the one-time archives of collected worktrees' ignored content past the same retention.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `orca-terminals` | Machine kind, planned when the machine entry names Orca's command (`orca.command`); closes [run tabs](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) whose run was killed before it closed its own tab, and parked run tabs nobody returned to ([below](#run-tabs)). |
 
@@ -81,9 +81,7 @@ cannot be read. The refusal names the creator and why it counts as gone.
 Such a token that is known gone, or that has stood for thirty minutes with its
 holder unknown, is reported by `jig doctor` (the `gc:admission-tokens` check), which names the
 token; a person inspects its holder and removes the file only once no process of that holder can still run.
-The process worktree opener uses the same protocol. Other worktree openers
-remain report-only, except those a workspace runtime manages and those an
-agent tool makes.
+The process worktree opener uses the same protocol.
 
 The process-holder check asks `lsof` which processes have files open under
 the worktree. `lsof` warns about every mount it cannot read, whatever path
@@ -108,6 +106,101 @@ terminal and has no live child process, the reason names them by process ID and
 command line, so a person can check their terminals and close the idle ones.
 The reason names at most five shells and counts the rest. After closing idle
 terminals, run the report again to see which processes still hold the tree.
+
+### Worktrees from inactive openers
+
+Use `gc.inactive_worktree_roots` for directories whose opener has been retired
+or otherwise cannot start new sessions there. Each entry must name a physical
+directory also listed in `gc.worktree_roots`. The base branch and the
+confirmed machine installation must both name the root before collection can
+act. The drive refuses to create a checkout inside any inactive root, and to
+drive a checkout it finds there (the tree holding the pull request's branch,
+the tree its record names, or the session's own tree), since the collector may
+remove it without the drive's admission. Keep an active destination first in
+`gc.worktree_roots` if the drive should create worktrees for this repository.
+With no opt-in, eligible worktrees from unsupported managers are report-only.
+
+Before reactivating a root, pause scheduled collections and prevent manual
+collections. Remove the opt-in from the base branch and the machine's bounds,
+then wait for any collection that already loaded the old bounds to finish.
+Resume the opener and collections once both conditions are met.
+
+The collector still requires the usual pull request, commit, file, process,
+and idle evidence. Worktrees known to Orca, the process opener or the agent
+tool keep their existing handling. For an eligible worktree under an inactive
+root, the collector takes exclusive worktree admission, uses the base branch's
+remove hook, checks that the worktree is still in scope and has no process
+holder or newly registered owner, and removes it with Git without forcing.
+This removes the Git worktree. Records in the retired manager remain with
+that manager. A worktree under an inactive root never gets the one-time
+archive of [worktrees made before marking](#ignored-content): its retired
+opener never marked its files, so ignored content no rule accounts for keeps
+the worktree in place.
+
+### Pruning kept worktrees
+
+Most worktrees a run keeps are kept for ignored content no rule accounts for,
+not for anything in their checkout. Such a worktree can still lose what a rule
+proves rebuildable, and keep its checkout and everything else:
+
+- a dependency directory (rule `dependency`), rebuilt from the root
+  `package.json` and the tracked lockfile;
+- a path in `gc.regenerable_paths` (rule `regenerable-path`), from the base
+  branch within the installed bounds;
+- a directory carrying a cache directory tag (rule `cache-tag`).
+
+Nothing under `.context/` is pruned, tagged or not: Jig's working records,
+such as the drive's mailbox and the intent chain, live there. Nothing a
+`gc.verified_files` rule covers is pruned, nor a path holding one. A
+verified file, a drive handoff, a tracked link and every path no rule
+accounts for stay.
+
+Only a worktree whose proof is a `finding`, or eligible but report-only, is
+pruned; a live or unverified checkout keeps everything. A `finding` kept for
+its content still asks history: an open pull request, commits outside remote
+branches, a merged pull request's head and the base, or history that cannot
+be read keep every file, named under `details.keptBy`. The worktree must also
+have no uncommitted or index-hidden changes and no Git operation, and must
+have been idle for the pruning guard: the machine's `gc.prune_idle_days` (7 to
+365; 0 turns pruning off), or the `worktrees` idle guard when unset. A report
+run names the paths a collecting run would prune under
+`details.prune.targets`, each with its rule, or the reason they stay under
+`details.prune.protected`; it deletes nothing. A collecting run checks again
+under the `worktrees` lock: the same commit and branch, still idle and
+unchanged, each path still listed as ignored and proved rebuildable by the
+same rule, and no process holding the tree. The receipt records that pruning
+started before anything is removed. Each path is then removed by name from
+inside its parent directory, which the collector enters one real directory at
+a time, checking each is the directory it inspected and lies inside the
+worktree. The removal follows no link, and replacing a directory above the
+path with a link cannot redirect it; a path below a link or outside the
+worktree is skipped. A removal cut short leaves the rest of the path in place,
+still ignored and rebuildable, for a later run. One run spends at most 20
+minutes checking kept worktrees for pruning; the rest wait for the next run,
+which finds nothing left to prune in the worktrees already pruned. The
+receipt's `details.pruned` lists what it removed and what it skipped.
+
+Pruning cannot exclude writers either, so a process that starts in the
+worktree during pruning can lose a write. It touches only content the rules
+prove rebuildable, so what such a write loses can be rebuilt as well.
+
+**Space kept worktrees hold.** The receipt measures each kept worktree's
+allocated blocks (`details.space`: its allocated bytes, and those under the
+paths it would prune) and records totals across the run on the kind's entry
+(`space`): the kept worktrees measured, their allocated bytes with each
+hard-linked file counted once, the bytes of files with more than one link
+(`sharedBytes`), and the bytes pruning would free (`reclaimableBytes`). A file
+counts as freed only when every one of its links is inside a path to prune, so
+a package store or another worktree sharing its blocks keeps it out of the
+total. Each walk stops after 30 seconds and the run's after 10 minutes; the
+totals then name how many worktrees were not fully measured.
+
+### Expired drive state
+
+The `tool-state` kind always reports. The reaper takes its lock only for
+deletion. Drive processes can still open or update the files
+after the reaper checks them. Collection would need the state creators to
+hold shared admission across every use, so the collector keeps the files.
 
 ### Ignored content
 
@@ -180,7 +273,7 @@ earlier holds unmarked files of the same kind. The first run of a `jig gc`
 that knows the marks records the time in `~/.local/state/jig/gc/marking-since`;
 a worktree whose creation (the time of its `commondir` file in git's
 administrative directory) is older than that gets a one-time archive instead
-of the veto. Right before removal, after the remove hook, the park and the
+of the veto, except under an [inactive root](#worktrees-from-inactive-openers). Right before removal, after the remove hook, the park and the
 last registry read, gc copies the ignored content no rule accounts for into
 `~/.local/state/jig/gc/archives/<date>/<archive>/`, links as links, checks
 that the copy holds as many entries and bytes as the source, and writes the
@@ -302,8 +395,18 @@ and the configured idle guard. Process cleanup and directory removal are
 separate receipt entries. Once the registered runner has exited, collection
 can reap its registered children. The directory stays until another proof
 confirms every holder gone. The collector checks again under exclusive
-scratch admission before each action. It does not sweep at test startup or
-use age as ownership evidence.
+scratch admission before each action. It does not use age as ownership
+evidence. The test preload gives its sweep a short proof budget under the
+same scratch admission. It detaches abandoned scratch only when every owner
+record in the tree is a regular file whose PID and process start identity match
+a durable registration at that same path, and the closed fixture membership of
+the tree and of every registration inside it proves every holder gone. Before
+moving a tree into a detached staging directory beside the test scopes, it
+records that staging path and its own process identity under
+`<store>.detached`, then releases admission before recursively removing the
+detached tree and clearing the record. If startup is killed before removal
+finishes, the killed run's own scope stays clean and a later startup sweep
+recovers the detached staging directory once its recorded sweeper has exited.
 
 The fixture registry caps new registrations at the
 [host's configured limit](../../../../plugin/CONFIGURATION.md#the-machines-collection-policy).
@@ -503,8 +606,8 @@ read with the machine entry's `orca.command`, and proves each tab:
   (a command someone typed into it), or while its last output in Orca's
   listing, or its opening when Orca has no output time, falls inside the
   guard: `orca.terminal_idle_hours`, 24 hours by default, which the machine
-  can lengthen and never shorten. A process table that cannot be read counts
-  every tab as busy.
+  can lengthen and never shorten. A process table that cannot be read leaves
+  every tab unverified.
 - **closed** once it is idle past the guard. Collection reads Orca's listing
   and the process table again, then closes the recorded terminal with
   `orca terminal close --terminal <handle>`, never the whole tab, so a pane a

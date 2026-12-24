@@ -6,7 +6,7 @@
  *     jig skill do-item tracker children <issue-key>
  *     jig skill do-item tracker transition <issue-key> <canonical-state> [--post-merge]
  *     jig skill do-item tracker post-merge                   # where the post-merge rule stops
- *     jig skill do-item tracker claim <issue-key> [--override-blockers <reason>] [--work-batch]
+ *     jig skill do-item tracker claim <issue-key> [--override-blockers <reason> | --override-blockers-file <path>] [--work-batch]
  *     jig skill do-item tracker comment <issue-key> --body-file body.md
  *     jig skill do-item tracker states                       # canonical → tracker names
  *     jig skill do-item tracker issue-states                 # item keys on stdin → open/closed
@@ -102,11 +102,13 @@
  * prints `removed`: `false`, with nothing written, when the tracker holds
  * none, the same on every adapter.
  *
- * `migrate-relations` converts the relations an adapter once kept as text
- * into the tracker's own (GitHub: the `related` comments become related
- * links and are marked superseded), and reports what it converted; with
- * `--dry-run` it writes nothing. Run it again after a failure: it only does
- * what is left.
+ * `migrate-relations` converts legacy GitHub comment links to native related
+ * links, posts separate supersession comments and reports what it converted.
+ * `--dry-run` writes nothing and reports how many writes a real run would
+ * send (`writes`) and how long their pacing takes (`expectedDurationMs`).
+ * A real run spaces writes at least nine seconds apart. A rate-limit refusal
+ * stops the run and reports `stopped` with the issue, related keys, comment
+ * when known, reason and retry time (`retryAt`) when available.
  *
  * `attach` attaches a file in the form the tracker offers (`form`: Linear
  * and Jira `upload`; GitHub Issues a `comment` carrying a text file that
@@ -161,8 +163,9 @@ import {
   type BlockerGate,
   type BlockerOverride,
   blockerGate,
-  postCommentChecked,
+  overrideAttemptInBody,
   preflightRefusal,
+  retryOverrideComment,
   withOverrideRecorded,
 } from "../../shared/pickup/blocker-override.ts";
 import {
@@ -182,6 +185,11 @@ import {
   type ClaimSettings,
   claimSettingsFromBase,
 } from "../../shared/pickup/claim-settings.ts";
+import {
+  pickupHolder,
+  pickupObservation,
+  recordPickupHolder,
+} from "../../shared/pickup/pickup-holder.ts";
 import { claimWithMarkerFor } from "../../shared/pickup/claim-token.ts";
 import {
   consumerRoot,
@@ -199,6 +207,11 @@ import { ATTACHMENT_OPERATIONS } from "./lib/attachment-ops.ts";
 import { RELATION_OPERATIONS } from "./lib/relation-ops.ts";
 import { footprintOperations } from "./lib/footprint-ops.ts";
 import { ownTrackerConfig } from "../../../../../plugin/shared/tracker/config.ts";
+import {
+  homeRepo,
+  repoFromRemote,
+  slug,
+} from "../../../../../plugin/shared/tracker/github/refs.ts";
 import {
   closerSentence,
   parsePostMerge,
@@ -229,17 +242,21 @@ import {
   type Outcome,
 } from "../../../../../plugin/shared/outcome.ts";
 import {
+  type BranchConfig,
   type MergeTarget,
+  type PolicyFailure,
   policySnapshot,
 } from "../../../../../plugin/shared/repo-command.ts";
 import { reviewedBranchOf } from "../../shared/drive/default-branch.ts";
 import { owedBeforeClosing } from "./lib/owed-before-closing.ts";
+import { trustedPolicyRemote } from "../../shared/pickup/policy-remote.ts";
+import { claimKey, claimTrackerBinding } from "./lib/claim-policy.ts";
 
 const USAGE = `usage:
   jig skill do-item tracker children <issue-key>
   jig skill do-item tracker transition <issue-key> <canonical-state>
   jig skill do-item tracker start <issue-key> ... | --stdin  --to <identity|factory> [--no-wait]
-  jig skill do-item tracker claim <issue-key> [--override-blockers <reason>] [--work-batch]
+  jig skill do-item tracker claim <issue-key> [--override-blockers <reason> | --override-blockers-file <path>] [--work-batch]
                    (--override-blockers=<reason> for a reason that begins with --)
   jig skill do-item tracker comment <issue-key>   (body on stdin)
   jig skill do-item tracker states
@@ -461,11 +478,14 @@ interface ItemTarget extends MergeTarget {
  * cannot be read leaves that base unknown, so the read fails rather than
  * fall back to the default branch. `moved` reads the labels again where
  * they chose the base: an item relabelled since may merge elsewhere.
+ * `bound` checks the settings the labels are read with against the branch
+ * that routes by them.
  */
 function itemTarget(
   tracker: ReturnType<typeof openTracker>,
   key: string,
-  root: string,
+  reviewed: ReturnType<typeof reviewedBranchOf>,
+  bound: (routing: BranchConfig) => Outcome<void, PolicyFailure>,
 ): ItemTarget {
   let labels: Promise<Outcome<readonly string[], "unreadable">> | undefined;
   const read = async (): Promise<Outcome<readonly string[], "unreadable">> => {
@@ -482,8 +502,13 @@ function itemTarget(
     }
   };
   return {
-    itemLabels: () => (labels ??= read()),
-    reviewed: reviewedBranchOf(root),
+    itemLabels: async (routing) => {
+      const checked = bound(routing);
+      if (!checked.ok) return checked;
+      labels ??= read();
+      return labels;
+    },
+    reviewed,
     moved: async () => {
       const first = await labels;
       if (first === undefined || !first.ok) return null;
@@ -507,44 +532,68 @@ async function claim(
   key: string,
   { overrideBlockers, workBatch }: ClaimOptions,
 ): Promise<unknown> {
+  const root = consumerRoot();
+  const remote = await trustedPolicyRemote(root);
+  if (!remote.ok) return unreadablePreflight(key, remote.failure.reason);
+  const { name, url } = remote.value;
+  const repo = url === null ? null : repoFromRemote(url);
+  const remoteRepository = repo === null ? null : slug(repo);
   const config = ownTrackerConfig();
+  if (config.adapter === "github" && config.github.repository === null)
+    config.github.repository = slug(homeRepo(null, () => url));
   const shape = issueKeysOf(config);
-  const normalized = shape?.normalize(key) ?? key;
-  const tracker = openTracker();
+  const named = claimKey(key, config);
+  if (!named.ok) return unreadablePreflight(key, named.failure.reason);
+  const normalized = named.value;
+  const tracker = openTracker(config, root);
   const overlay = readOverlay();
   // A post-merge policy the issue link cannot honour is refused before the claim writes.
   parsePostMerge(overlay);
-  const root = consumerRoot();
-  const target = itemTarget(tracker, normalized, root);
-  // The claim's settings and its preflight command are one decision: both
-  // come from this one snapshot.
-  const policy = await policySnapshot(root, target);
-  const read = claimSettingsFromBase(policy, overlay);
+  const bound = (policy: BranchConfig) =>
+    claimTrackerBinding(policy, config, remoteRepository);
+  const target = itemTarget(
+    tracker,
+    normalized,
+    reviewedBranchOf(root, remoteRepository),
+    bound,
+  );
+  const policy = await policySnapshot(root, {
+    ...target,
+    remote: { name, cachedOnly: url === null },
+  });
+  const checked = policy.ok ? bound(policy.value) : policy;
+  if (!checked.ok)
+    return unreadablePreflight(normalized, checked.failure.reason);
+  const read = claimSettingsFromBase(policy);
   if (!read.ok) return unreadablePreflight(normalized, read.failure.reason);
   const settings = read.value;
-  const rules = await startRules(tracker, root, overlay, normalized, shape, {
+  const rules = await startRules(tracker, root, normalized, shape, {
     applies: !workBatch,
     overrideBlockers,
     claimFrom: settings.claimFrom,
     policy,
   });
   if ("refusal" in rules) return rules.refusal;
-  const result = await withClaimLock(
+  return withClaimLock(
     claimLockKey(tracker, normalized),
     normalized,
     async () => {
       const moved = await target.moved();
-      return moved === null
-        ? writeNewClaim(tracker, root, normalized, rules.override, settings)
-        : unreadablePreflight(normalized, moved);
+      if (moved !== null) return unreadablePreflight(normalized, moved);
+      const result = await writeNewClaim(
+        tracker,
+        root,
+        normalized,
+        rules.override,
+        settings,
+      );
+      return withOverrideRecorded(
+        tracker,
+        result,
+        rules.override,
+        settings.overrideLabel,
+      );
     },
-  );
-  if (result.outcome === "retry") return result;
-  return withOverrideRecorded(
-    tracker,
-    result,
-    rules.override,
-    settings.overrideLabel,
   );
 }
 
@@ -560,9 +609,17 @@ async function writeNewClaim(
   if (blocked !== null) return blocked;
   const body = () =>
     claimIssue(tracker, key, { claimFrom: settings.claimFrom ?? null });
-  return settings.claimMarker
-    ? claimWithMarkerFor(tracker, root, key, override, body)
-    : body();
+  const interactive = launchOf() === null;
+  if (settings.claimMarker) {
+    const observed = interactive ? await pickupObservation(root) : null;
+    return claimWithMarkerFor(tracker, root, key, override, observed, body);
+  }
+  const result = await body();
+  if (result.outcome === "claimed" && interactive) {
+    const holder = await pickupHolder(root);
+    if (holder.harness !== null) await recordPickupHolder(tracker, key, holder);
+  }
+  return result;
 }
 
 /**
@@ -573,7 +630,6 @@ async function writeNewClaim(
 async function startRules(
   tracker: ReturnType<typeof openTracker>,
   root: string,
-  overlay: Record<string, unknown> | null,
   key: string,
   shape: ReturnType<typeof issueKeysOf>,
   options: {
@@ -591,7 +647,7 @@ async function startRules(
         claimFrom: options.claimFrom ?? null,
       }),
   };
-  const command = claimPreflightCommand(options.policy, overlay);
+  const command = claimPreflightCommand(options.policy);
   if (!command.ok)
     return { refusal: unreadablePreflight(key, command.failure.reason) };
   const preflight =
@@ -636,6 +692,19 @@ async function moveIssue(
     };
   await tracker.transition(key, state);
   return { issue: key, state, name };
+}
+
+/** Ordinary comments use the adapter directly, while recovery uses the claim's canonical key. */
+async function comment(key: string, body: string) {
+  const attempt = overrideAttemptInBody(body);
+  const tracker = openTracker();
+  if (attempt === null) {
+    await tracker.postComment(key, body);
+    return { issue: key, commented: true };
+  }
+  const normalized = issueKeysOf(ownTrackerConfig())?.normalize(key) ?? key;
+  const result = await retryOverrideComment(tracker, normalized, body, attempt);
+  return { issue: normalized, commented: result.posted, ...result };
 }
 
 const OPERATIONS: Record<string, Operation> = {
@@ -738,7 +807,7 @@ const OPERATIONS: Record<string, Operation> = {
       const body =
         input === undefined ? await readStdin() : await readFile(input, "utf8");
       if (body.trim() === "") throw new UsageError("the comment body is empty");
-      return postCommentChecked(openTracker(), key as string, body);
+      return comment(key as string, body);
     },
     exitOf: (out) => {
       const result = out as { commented: boolean; reason?: string };

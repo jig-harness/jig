@@ -88,21 +88,24 @@ in the order the relations and the block allow. The stage is described in
   unexamined. Its rule priority, and any edge a session gives it, wait for the
   approval. While they wait, `apply` still writes the rest and a section that
   leaves them out, holding every child they touch; the approved run lifts the
-  hold. `propose` and `apply` name each placed child, so a person can give it an
-  edge.
+  hold. `propose` and `apply` name each [placed child](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#placed-child), so a person can give it an
+  edge. The field is described in
+  [references/plan-schema.md](references/plan-schema.md#children-added-after-planning-placed).
 - **A child the plan leaves out** is reported by `lint` as `not-in-plan`: the
   dispatcher holds it until the epic is planned again.
 - **Work the epic's scope does not need** ([ADR-0031](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
   `lint` and `propose` list a not-started child that carries a mechanical sign
-  (its priority is below what the rule gives the epic's children, or it waits on
-  an unfinished issue outside the epic) as a scope candidate. Whether the epic's
-  goal is met without it is the session's judgment. A move to a follow-up epic
+  (its live priority is set and both its live and rule-derived priorities are
+  below the rule's baseline for the epic's children, or it waits on
+  an unfinished issue outside the epic) as a [scope candidate](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#scope-candidate). Whether the epic's
+  goal is met without it is the session's judgment. A move to a [follow-up epic](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#follow-up-epic)
   (or the backlog) is always an approval row, never applied on a rule alone, and
   `apply` writes it only for a child that has still not started: it records the
   move on the epic, links the follow-up epic and the child with `related`, and
   reparents last, so a rerun finishes it without filing a second epic. A new
   follow-up epic is filed unassigned and without a priority: a person sets its
-  priority and decides when it starts.
+  priority and decides when it starts. The field is described in
+  [references/plan-schema.md](references/plan-schema.md#moving-work-out-moves).
 
 A dispatched pass has nobody to approve: it applies the mechanical rows and parks
 the rest as one decision that names the digest (`decision` writes it). The answer
@@ -110,11 +113,15 @@ the rest as one decision that names the digest (`decision` writes it). The answe
 moved since; after two such mismatches the pass asks a person to run the planner
 instead.
 
+When an epic was filed with its sub-issues and has no rendered plan yet, the
+handoff is described in
+[references/filing-handoff.md](references/filing-handoff.md).
+
 ## Configuration
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `plan_epic.ops_check_command` | none | Checks that an operator's step after a merge is complete, for a child waiting on one. Runs without a shell, gets the child's key as its one argument, is stopped after 60 seconds, and prints one JSON line `{"complete": true, "evidence": "..."}`. Only `complete: true` with evidence lets the planner propose closing such a child; without the command it never closes one |
+| `plan_epic.ops_check_command` | none | Checks that an operator's step after a merge is complete, for a child waiting on one. Runs without a shell, gets the child's key as its one argument, is stopped after 60 seconds, and prints one JSON line `{"complete": true, "evidence": "..."}`. Only `complete: true` with evidence lets the planner propose closing such a child; without the command it never closes one. For a merged issue, the post-merge close asks it only when the issue's own label, operator checklist or an unread label or description shows a step is owed; an issue that owes none closes without asking, and an answer short of complete with evidence keeps it open |
 | `plan_epic.max_plan_age_days` | 30 | Age after which `lint` calls a plan old |
 | `plan_epic.scope.candidates` | `propose` | `propose` accepts a `moves` entry for a child the scope does not need; `report` only lists candidates |
 | `plan_epic.scope.destination` | `follow_up_epic` | Where a moved child goes: a follow-up epic, or `backlog` with no parent |

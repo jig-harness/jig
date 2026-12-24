@@ -19,6 +19,7 @@ import { isLeftOpenThread } from "../../../packages/harness/src/skills/drive-pr/
 import {
   HEAD,
   PREV,
+  gitCleanEnv,
   writeFixture,
   probeIn,
   park,
@@ -783,7 +784,7 @@ describe("record-paths withdrawal bound to the judged facts", () => {
         "--stdin-json",
       ),
       {
-        env: { ...process.env, DRIVE_PR_STATE_DIR: stateDir },
+        env: { ...gitCleanEnv(), DRIVE_PR_STATE_DIR: stateDir },
         stdin: new Blob([JSON.stringify(body)]),
         stdout: "pipe",
         stderr: "pipe",
@@ -812,18 +813,129 @@ describe("record-paths withdrawal bound to the judged facts", () => {
         round: 1,
       }),
     ).toBe(0);
-    // A delayed withdrawal of facts another gate replaced writes nothing.
-    await withdraw(stateDir, {
-      paths: ["a.ts"],
-      round: 1,
-      judged: { severe: false, blobs: { "a.ts": other } },
-    });
+    // A delayed withdrawal of facts another gate replaced writes nothing
+    // and reports a distinct status from a completed withdrawal.
+    expect(
+      await withdraw(stateDir, {
+        paths: ["a.ts"],
+        round: 1,
+        judged: { severe: false, blobs: { "a.ts": other } },
+      }),
+    ).toBe(5);
     expect((await read())[0].blobs).toEqual({ "a.ts": id });
-    await withdraw(stateDir, {
-      paths: ["a.ts"],
-      round: 1,
-      judged: { severe: false, blobs: { "a.ts": id } },
-    });
+    expect(
+      await withdraw(stateDir, {
+        paths: ["a.ts"],
+        round: 1,
+        judged: { severe: false, blobs: { "a.ts": id } },
+      }),
+    ).toBe(4);
     expect((await read())[0].blobs).toBeUndefined();
+  });
+
+  it("strips the stored facts in place without folding the caller's paths", async () => {
+    const { stateDir } = writeFixture({
+      threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
+    });
+    await driveState(stateDir, ["bump-round", "999", "--head", HEAD]);
+    const id = "a".repeat(40);
+    expect(
+      await withdraw(stateDir, {
+        paths: ["a.ts", "b.ts"],
+        severe: false,
+        blobs: { "a.ts": id },
+        round: 1,
+      }),
+    ).toBe(0);
+    expect(
+      await withdraw(stateDir, {
+        paths: ["z.ts"],
+        round: 1,
+        judged: { severe: false, blobs: { "a.ts": id } },
+      }),
+    ).toBe(4);
+    const entry = (
+      JSON.parse(
+        (await driveState(stateDir, ["round-paths", "999"])).stdout,
+      ) as Array<{
+        paths: string[];
+        blobs?: Record<string, string>;
+      }>
+    )[0];
+    expect(entry?.paths).toEqual(["a.ts", "b.ts"]);
+    expect(entry?.blobs).toBeUndefined();
+  });
+
+  it("withdraws every measured entry, including a replacement, when asked", async () => {
+    const { stateDir } = writeFixture({
+      threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
+    });
+    await driveState(stateDir, ["bump-round", "999", "--head", HEAD]);
+    const id = "a".repeat(40);
+    const other = "b".repeat(40);
+    expect(
+      await withdraw(stateDir, {
+        paths: ["a.ts"],
+        severe: false,
+        blobs: { "a.ts": id },
+        round: 1,
+      }),
+    ).toBe(0);
+    expect(
+      await withdraw(stateDir, {
+        paths: ["a.ts"],
+        round: 1,
+        judged: { severe: false, blobs: { "a.ts": other } },
+      }),
+    ).toBe(5);
+    expect(
+      await withdraw(stateDir, {
+        paths: ["a.ts"],
+        round: 1,
+        withdraw: true,
+      }),
+    ).toBe(4);
+    const entry = (
+      JSON.parse(
+        (await driveState(stateDir, ["round-paths", "999"])).stdout,
+      ) as Array<{
+        blobs?: Record<string, string>;
+      }>
+    )[0];
+    expect(entry?.blobs).toBeUndefined();
+  });
+
+  it("leaves stored facts alone on a stale bound write that records its own facts", async () => {
+    const { stateDir } = writeFixture({
+      threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
+    });
+    await driveState(stateDir, ["bump-round", "999", "--head", HEAD]);
+    const id = "a".repeat(40);
+    const other = "b".repeat(40);
+    expect(
+      await withdraw(stateDir, {
+        paths: ["a.ts"],
+        severe: false,
+        blobs: { "a.ts": id },
+        round: 1,
+      }),
+    ).toBe(0);
+    await driveState(stateDir, ["bump-round", "999", "--head", PREV]);
+    expect(
+      await withdraw(stateDir, {
+        paths: ["a.ts"],
+        severe: false,
+        blobs: { "a.ts": other },
+        round: 1,
+      }),
+    ).toBe(3);
+    const entry = (
+      JSON.parse(
+        (await driveState(stateDir, ["round-paths", "999"])).stdout,
+      ) as Array<{
+        blobs?: Record<string, string>;
+      }>
+    )[0];
+    expect(entry?.blobs).toEqual({ "a.ts": id });
   });
 });

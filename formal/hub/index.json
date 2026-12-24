@@ -1295,6 +1295,299 @@
         "issue": "#3560",
         "obligation": "Replay design/hub-protocol/page-admission-cases.json against effect.reserve, consume, reconcile and work.result."
       }
+    },
+    {
+      "id": "publication-rerun",
+      "boundary": "Publication",
+      "origin": "design/hub-verification.md#which-rules-to-prove",
+      "statement": "A counted release authorization admits at most one more re-run of each covered failed run at its pinned attempt.",
+      "owner": "hub-verification",
+      "model": {
+        "path": "formal/quint/hub/publicationRerun.qnt",
+        "module": "hubPublicationRerun",
+        "sha256": "bceba148d67d24ea11c0420d4c5fddf7ab6b6ad35e128b37ba5579a1623e2cba"
+      },
+      "bounds": {
+        "maxSteps": 4,
+        "actors": "two releases, two runs that may pass or fail, one target owner and two jobs per run",
+        "values": "run attempts 1 and 2; owner generations 1 and 2; two jobs per run; releases ready, held, waiting or tagged"
+      },
+      "assumptions": [
+        {
+          "id": "A-run-attempt",
+          "text": "The source shows a run's current attempt; a run's attempt never moves back, including after a cancelled check's retry or the release workflow's automatic retries. Release membership is fixed per trace; each new attempt may pass or fail with any subset of jobs.",
+          "testedAt": "design/hub-parity/cases/release-rerun.json run events; replay owed (#3560)"
+        },
+        {
+          "id": "A-release-offer",
+          "text": "A gates answer is available only where the release decision offers a re-run. The model combines the host's source recheck and the hub's reservation check in one step.",
+          "testedAt": "planned: release tagging, hold and decision observations in handler replay (#3560)"
+        },
+        {
+          "id": "A-steward-evidence",
+          "text": "For the named run, source evidence identifies which jobs passed in another run on the releasing commit and which jobs the failure log covers, including whether the log identifies an infrastructure failure.",
+          "testedAt": "planned: steward source evidence in handler replay (#3560)"
+        }
+      ],
+      "transitions": [
+        {
+          "action": "init",
+          "kind": "init",
+          "operations": [],
+          "note": "Each run starts at attempt 1 with an observed set of failed jobs (or empty if passed) and no authorization."
+        },
+        {
+          "action": "observeReleaseStatus",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-release-offer",
+          "note": "The release can be held, await a decision, return to readiness or become tagged."
+        },
+        {
+          "action": "observeStewardEvidence",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-steward-evidence",
+          "note": "Observe the passing history and failure log coverage for the steward submission's named run."
+        },
+        {
+          "action": "authorizeGates",
+          "kind": "transition",
+          "operations": ["OP-HOST-16"],
+          "note": "A person's gates answer counts the release's authorization and pins only failed runs belonging to that release to their observed attempts at write time."
+        },
+        {
+          "action": "authorizeSteward",
+          "kind": "transition",
+          "operations": ["OP-HOST-16"],
+          "note": "A steward record counts its named failed run at attempt 1, once per repository and run, if either evidence source covers every failed job."
+        },
+        {
+          "action": "advanceRun",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-run-attempt",
+          "note": "The source shows a run at its next attempt, which may pass or fail with any subset of jobs."
+        },
+        {
+          "action": "newOwner",
+          "kind": "transition",
+          "operations": ["OP-HOST-09"],
+          "note": "A new owner lease moves the target's owner generation."
+        },
+        {
+          "action": "reserveRerun",
+          "kind": "transition",
+          "operations": ["OP-HOST-16", "OP-EFF-01"],
+          "note": "The owner host rechecks membership, the tag and run attempt. The hub checks holds, pending decisions, the reserving release's authorization, the attempt pin, owner generation and cross-release (run, attempt) exclusivity."
+        },
+        {
+          "action": "rest",
+          "kind": "driver",
+          "operations": [],
+          "note": "Steps shared by the safe and faulty drivers."
+        },
+        {
+          "action": "step",
+          "kind": "driver",
+          "operations": [],
+          "note": "The safe driver."
+        },
+        {
+          "action": "unauthorizedRerunStep",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: reserves a re-run with no authorization of its release."
+        },
+        {
+          "action": "otherReleaseAuthorization",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: accepts the other release's authorization when reserving a shared run."
+        },
+        {
+          "action": "rerunPastAuthorization",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: admits a re-run past its pinned authorization."
+        },
+        {
+          "action": "rivalReleaseRerun",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: enforces (run, attempt) exclusivity only within a single release so another release reserves the same shared run and attempt."
+        },
+        {
+          "action": "staleOwnerRerun",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: admits a re-run from a stale owner generation."
+        },
+        {
+          "action": "staleAttemptRerun",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: admits a re-run naming an attempt the run moved past."
+        },
+        {
+          "action": "gatesIgnoreMembership",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver pins a failed run belonging to another release."
+        },
+        {
+          "action": "gatesIgnoreOutcome",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver pins a run that passed."
+        },
+        {
+          "action": "gatesWrongPin",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver pins each covered run to the observed attempt plus one."
+        },
+        {
+          "action": "rerunAfterTag",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver reserves after a tag intervenes."
+        },
+        {
+          "action": "rerunWhileHeld",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver reserves while the release is held."
+        },
+        {
+          "action": "rerunWhileWaiting",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver reserves while a decision is pending."
+        },
+        {
+          "action": "stewardScope",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: counts a steward record past its scope."
+        },
+        {
+          "action": "stewardEvidence",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver counts a steward record with evidence covering only some failed jobs."
+        }
+      ],
+      "safety": [
+        "rerunWithinAuthorization",
+        "oneReservationPerRunAttempt",
+        "rerunFromCurrentOwner",
+        "rerunAtCurrentAttempt",
+        "stewardWithinScope",
+        "onlyOwnRunsAuthorized",
+        "onlyFailedRunsAuthorized",
+        "pinMatchesObservedAttempt",
+        "rerunOnlyUntagged",
+        "rerunOnlyUnheld",
+        "rerunWithoutPendingDecision"
+      ],
+      "witness": "notCompleted",
+      "faults": [
+        {
+          "id": "unauthorized-rerun",
+          "fault": "Reserve a run's re-run without an authorization of its release.",
+          "step": "unauthorizedRerunStep",
+          "invariant": "rerunWithinAuthorization"
+        },
+        {
+          "id": "cross-release-authorization",
+          "fault": "Accept the other release's authorization when reserving a shared run.",
+          "step": "otherReleaseAuthorization",
+          "invariant": "rerunWithinAuthorization"
+        },
+        {
+          "id": "rerun-past-authorization",
+          "fault": "Admit a re-run past its pinned authorization.",
+          "step": "rerunPastAuthorization",
+          "invariant": "rerunWithinAuthorization"
+        },
+        {
+          "id": "cross-release-reservation",
+          "fault": "Enforce (run, attempt) exclusivity only within a single release so another release reserves the same shared run and attempt.",
+          "step": "rivalReleaseRerun",
+          "invariant": "oneReservationPerRunAttempt"
+        },
+        {
+          "id": "stale-owner-generation",
+          "fault": "Admit a re-run from a stale owner generation.",
+          "step": "staleOwnerRerun",
+          "invariant": "rerunFromCurrentOwner"
+        },
+        {
+          "id": "stale-run-attempt",
+          "fault": "Admit a re-run naming an attempt the run has moved past.",
+          "step": "staleAttemptRerun",
+          "invariant": "rerunAtCurrentAttempt"
+        },
+        {
+          "id": "gates-pin-foreign-run",
+          "fault": "Pin a failed run that belongs only to another release.",
+          "step": "gatesIgnoreMembership",
+          "invariant": "onlyOwnRunsAuthorized"
+        },
+        {
+          "id": "gates-pin-successful-run",
+          "fault": "Pin a run that passed.",
+          "step": "gatesIgnoreOutcome",
+          "invariant": "onlyFailedRunsAuthorized"
+        },
+        {
+          "id": "gates-wrong-pin",
+          "fault": "Pin a covered run to the observed attempt plus one.",
+          "step": "gatesWrongPin",
+          "invariant": "pinMatchesObservedAttempt"
+        },
+        {
+          "id": "rerun-after-tag",
+          "fault": "Reserve after an authorized release becomes tagged.",
+          "step": "rerunAfterTag",
+          "invariant": "rerunOnlyUntagged"
+        },
+        {
+          "id": "rerun-while-held",
+          "fault": "Reserve while an authorized release is held.",
+          "step": "rerunWhileHeld",
+          "invariant": "rerunOnlyUnheld"
+        },
+        {
+          "id": "rerun-with-decision-pending",
+          "fault": "Reserve while an authorized release waits for a decision.",
+          "step": "rerunWhileWaiting",
+          "invariant": "rerunWithoutPendingDecision"
+        },
+        {
+          "id": "steward-out-of-scope",
+          "fault": "Count a steward record for a run past its first attempt or after one was already counted.",
+          "step": "stewardScope",
+          "invariant": "stewardWithinScope"
+        },
+        {
+          "id": "steward-without-evidence",
+          "fault": "Count a steward record with only partial passing history or partial infrastructure failure log coverage.",
+          "step": "stewardEvidence",
+          "invariant": "stewardWithinScope"
+        }
+      ],
+      "proof": {
+        "status": "planned",
+        "issue": "#3517",
+        "obligation": "A counted release authorization admits at most one more re-run of each covered failed run at its pinned attempt, over arbitrary reachable histories."
+      },
+      "replay": {
+        "status": "planned",
+        "issue": "#3560",
+        "obligation": "Replay counted release re-run authorizations and reservations through handlers, SQLite and a controlled peer."
+      }
     }
   ],
   "operations": [
@@ -1304,10 +1597,16 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "dbe143770a99a6252c017fe694fa5dc8db559a84c16738df431f0963e9c274fa",
+      "specSha256": "e0cc7f56030481a75a77f8f5e8cc85db2cf2a06536f16394c48e48bf716ddaf2",
       "disposition": "modeled",
-      "rules": ["access", "publication", "recovery", "review-pages"],
-      "unchangedReason": "The route fields, including the configured account alias, carry optional measurements. The model binds the abstract effect to the same attempt, lease and target and uses the same admission and recovery transitions."
+      "rules": [
+        "access",
+        "publication",
+        "publication-rerun",
+        "recovery",
+        "review-pages"
+      ],
+      "unchangedReason": "The route fields, including the configured account alias and the brief guidance digest, carry optional measurements. The added text states which facts the publisher rechecks at their sources before a conflict round's push (head, hold labels, protected paths, base ancestry) and lets that round reserve after a base advance that keeps its merged base commit. The model abstracts source rechecks into the host precondition and binds the effect to the same attempt, lease, target and admission transitions, with the same recovery transitions. A spend cap only refuses more reservations; an admitted one takes the same transitions."
     },
     {
       "id": "OP-EFF-02",
@@ -1315,7 +1614,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "32c0532d8a1384ec5100d46da6c4a959fafffc610356ac459f530c0dc02bf37f",
+      "specSha256": "b59251c88c1f0ccb63c8d77e23ac8a49f7a092be6007082f70390fc9e25171e3",
       "disposition": "modeled",
       "rules": [
         "access",
@@ -1323,7 +1622,8 @@
         "publication",
         "review-pages",
         "source-intake"
-      ]
+      ],
+      "unchangedReason": "The added text lets a conflict round consume its push after a base advance that keeps its merged base commit, once the publisher rechecked the head and gating policy facts at their sources. The model abstracts those source rechecks and keeps the same consume, admission and recovery transitions."
     },
     {
       "id": "OP-EFF-03",
@@ -1538,10 +1838,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "0a21973007e6c51d8d1db912cd39554e7555708161bc9fee69f4786101028152",
+      "specSha256": "621cd8f9bf2b1ccae0621f7512b80075c3be9d44b643e7ae6139bbc4f4b6b46f",
       "disposition": "not-modeled",
       "rules": [],
-      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+      "reason": "Built on feed and auth as context only: a message answers no decision, authorizes no write and changes no eligibility, so no modeled rule reads it; the host route is not built.",
+      "unchangedReason": "A message stays context only: it answers no decision, authorizes no write and changes no eligibility, so no modeled rule reads it"
     },
     {
       "id": "OP-EXT-13",
@@ -1549,10 +1850,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "31f8e58544c353ea422d30b89fbadcc6651a9112e8cbf99eea8a1a595d41046c",
+      "specSha256": "b6b429d0ddea1c0c0a5551424d13de341c768e66672bdeab7ae40e462b5f7945",
       "disposition": "not-modeled",
       "rules": [],
-      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+      "reason": "Built on feed and auth as a read of untrusted context within the viewer's grant; no modeled rule reads it; the host route is not built.",
+      "unchangedReason": "A read of untrusted context within the viewer's grant; no modeled rule reads it"
     },
     {
       "id": "OP-EXT-14",
@@ -1627,7 +1929,7 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "7b38a992c1c404fa5019a32f99e799b2cb02d9f24a29622b58c80edf0b766ee6",
+      "specSha256": "8bfd5a605b22f29126a1ec802244f7f4c033bcf4747bb3d104e6cb01f94dd39f",
       "disposition": "modeled",
       "rules": [
         "instance-boundary",
@@ -1635,7 +1937,7 @@
         "decisions",
         "source-intake"
       ],
-      "unchangedReason": "A host states that it takes work on pull requests that Jig did not open. This narrows which hosts an offer goes to. Offer ordering and grant fencing stay the same. A host that carries questions gets optional offer fields, and an answered item is withheld from other hosts. Eligibility, generations and offers keep their transitions."
+      "unchangedReason": "A host states that it takes work on pull requests that Jig did not open. This narrows which hosts an offer goes to. Offer ordering and grant fencing stay the same. A host that carries questions gets optional offer fields, and an answered item is withheld from other hosts. Eligibility, generations and offers keep their transitions. The negotiated follow-up fields describe the labels the publisher can remove. Offer eligibility, offer order, claims and grants keep their existing transitions."
     },
     {
       "id": "OP-HOST-02",
@@ -1655,10 +1957,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "296b2a5a3fa0c62436a1ea449c8e781662e9b8c1f29168789126fcf0b524d2d9",
+      "specSha256": "e4f94f04c75c55fa88071e7de2806470b2cd61e435c534de98152cfff04e738f",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
-      "unchangedReason": "The dependency recovery model checks enrollment and incarnation for status reports. Stage capacity guides offer selection, and account details are display metadata. The hub uses the same rules to authorize, replace and acknowledge status samples."
+      "unchangedReason": "An OpenCode Go account adds a monthly usage window, which a Hub that refuses it receives without. Health only displays it; scheduling and recovery use the same status fields as before."
     },
     {
       "id": "OP-HOST-04",
@@ -1677,10 +1979,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "1bbbfeb1b350bd515c3f3afabb061c4028de51b5dfb7da545a5c45a1ca7c9de6",
+      "specSha256": "9b4c1276a34299daad2461ce295144573d094642b62937e4470e9b118c9aa79c",
       "disposition": "modeled",
       "rules": ["access"],
-      "unchangedReason": "The bounded access model checks the active grant on renewal. It has no publication state or grant history, so a successor that renews an unexpired proposal of an issue or a pull request under unchanged grant terms, and then makes the writes of that result, leaves the grant check unchanged. The model still fences the retired incarnation."
+      "unchangedReason": "A conflict round that keeps its lease after a base advance that keeps its merged base commit takes the existing renewed outcome. The model's renewal outcomes and their transitions stay as they are."
     },
     {
       "id": "OP-HOST-06",
@@ -1688,10 +1990,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "a9502a8a887fc80b40ca5097188756b235691fdcbcfff20d83d49c7e4212b03d",
+      "specSha256": "4c1554636443a96c81fdd4f759e88071c506d7b3329b48dbcd541b936ea23230",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "A new release reason only decides whether the pickup gets its try back. The publication model has no count of tries, and the release still closes the lease and frees the targets in the same way."
+      "unchangedReason": "The release returns a pickup try after a known startup refusal, and can name when a follow-up may be offered again. The publication model only tracks the close of the lease and settlement of effects. The same reason after a refusal by the Hub itself changes only which tries are counted."
     },
     {
       "id": "OP-HOST-07",
@@ -1723,7 +2025,7 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "48608c2089ca626266281d8994caa8b327f5d5d3bfcf12239e49d1e9302ff054",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": ["publication", "publication-rerun"]
     },
     {
       "id": "OP-HOST-10",
@@ -1792,10 +2094,8 @@
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "11d61b8e5175c4cb621d91cf0d3a11cbc34d30ddf0d5255383d6319826cb5c02",
-      "disposition": "deferred",
-      "rules": [],
-      "issue": "#3754",
-      "reason": "The publication model covers one handoff per permission but not the counted release re-run obligations: per-release and per-run authorizations, attempt pins, cross-release exclusivity and stale-owner refusal."
+      "disposition": "modeled",
+      "rules": ["publication-rerun"]
     },
     {
       "id": "OP-HOST-17",
@@ -1845,10 +2145,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "2d4c624b48d87d05f6407fd2131f8af789937e38854034eda95e6bf1aa27926e",
+      "specSha256": "88de9fb3e3231bfd41e6255c7ee9abf43f1607603376758fd08000e62e6e3789",
       "disposition": "modeled",
       "rules": ["scheduling"],
-      "unchangedReason": "Stage room refines when a host can receive a stage again. The scheduling model abstracts host eligibility as an input, so its evaluation generation and single-claim transitions are unchanged."
+      "unchangedReason": "The tool retry delay bounds the existing decline. The scheduling model treats the host as ineligible until its decline is lifted."
     },
     {
       "id": "OP-ID-01",
@@ -1924,9 +2224,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "e5a7e04d4a0a5988e393a4a4e1c12d3b340f2047f5ffff8ecd9908457f3d7aa1",
+      "specSha256": "0242fec253a9f31ed85854b39247320d6ad47f01e58b4780f23494edf4d0195e",
       "disposition": "modeled",
-      "rules": ["access"]
+      "rules": ["access"],
+      "unchangedReason": "The access model does not model timed quarantine or staged credentials. Activation still creates and propagates a new grant revision with the same scope."
     },
     {
       "id": "OP-ID-08",
@@ -1934,9 +2235,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "e016a79605e24c9d4241dec2785dbbcfa712f0d2ce6fbe172801d47b78981ac7",
+      "specSha256": "3918e180f90cee2c1ba1b7229a05cb7823bf9cab665ad0544bfaabe8d461ebf8",
       "disposition": "modeled",
-      "rules": ["access"]
+      "rules": ["access"],
+      "unchangedReason": "The catalog section now states that host.leave stays allowed during quarantine-active and a long recovery hold because it revokes the enrollment and releases leases without admitting work or an effect. The access model covers grant-revision checks at admission and partition closure on revocation, not quarantine or recovery holds."
     },
     {
       "id": "OP-ID-09",
@@ -2013,10 +2315,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "bbfe49bdd9850942e3c9ce3eb39029c52c25a5adb092174ff69bc1cdea1a47f5",
+      "specSha256": "29d7e18fb3357882b47737273dcf1b38787f205562236d74666b0d6b554114bc",
       "disposition": "modeled",
       "rules": ["decisions", "source-intake"],
-      "unchangedReason": "The section now says that a delivery records its event, the watermark and the obligation, and that the governed read updates the source facts. The model already keeps deliveries and reads apart."
+      "unchangedReason": "The section now names two cases the handler already had and the source-intake model leaves out: a duplicate delivery adds no obligation, and a tracked branch push takes the base-move decision. The model's watermark and obligation steps are unchanged."
     },
     {
       "id": "OP-SRC-02",
@@ -2024,10 +2326,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "74077d78bef9731c73869150e033e409a0f10ec450c5c68316854b7a9956e359",
+      "specSha256": "6ca8deee01790c710d6ea6fdc6bd9174e5a71aec99ff6ae5210fc432914bbe68",
       "disposition": "modeled",
       "rules": ["decisions", "source-intake"],
-      "unchangedReason": "The section now says that a delivery records its event, the watermark and the obligation, and that the governed read updates the tracker facts. The model already keeps deliveries and reads apart, and covers when the acknowledgement follows the commit, not its status code."
+      "unchangedReason": "The section now says that a duplicate delivery adds no obligation and that the source scheduler carries unapplied obligations over, also at startup. The source-intake model has no duplicate step, and its watermark and obligation steps are unchanged."
     },
     {
       "id": "OP-SRC-03",
@@ -2056,10 +2358,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "0c7bbaad7869ca3b047a71fab16d4c41811c0783268031df9baf73b025b5a1e6",
+      "specSha256": "fab3cc1831f27790544f77f098918ce346d285d54d2e6e470262a516351bbb58",
       "disposition": "modeled",
       "rules": ["scheduling", "source-intake"],
-      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state. The Lean models treat a source change as one abstract transition that moves the watermark and the invalidation obligation; none models how an equal revision's observation digest is compared or which fields it leaves out, so a narrower comparison changes no modeled step"
+      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state; the digest comparison rule is unmodeled. The catalog section now also states that tracker.observed stays allowed during quarantine-active and a long recovery hold because it records observations only and admits no work, grant, lease or effect. The scheduling and source-intake models do not model quarantine or recovery holds."
     },
     {
       "id": "OP-SRC-06",
@@ -2067,10 +2369,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "71cc60186808724eda57cdd85dd881cf3b6885544c0f0e13649c3b66ba4e2390",
+      "specSha256": "bd4248967460185185acfad771b65c2281e77ae813593a13fc6220a00558f04d",
       "disposition": "modeled",
       "rules": ["scheduling", "decisions", "source-intake"],
-      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state. The Lean models treat a source change as one abstract transition that moves the watermark and the invalidation obligation; none models how an equal revision's observation digest is compared or which fields it leaves out, so a narrower comparison changes no modeled step"
+      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state; the digest comparison rule is unmodeled. The catalog section now also states that forge.observed stays allowed during quarantine-active and a long recovery hold because it records observations only and admits no work, grant, lease or effect. The scheduling, decisions and source-intake models do not model quarantine or recovery holds."
     },
     {
       "id": "OP-SRC-07",
@@ -2078,10 +2380,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "50dd1f6944f873f39cbf0b61671d5f2dbd603fcd12381131c8010e2ffe676b1a",
+      "specSha256": "9ffcd31c4f3ac1bcb462504aeb6b685f7dd9e93453b9afc0e7cb697a4f1748a1",
       "disposition": "modeled",
       "rules": ["scheduling", "source-intake"],
-      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state; the decisions the models cover are unchanged."
+      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state. The catalog section now also states that ci.observed stays allowed during quarantine-active and a long recovery hold because it records observations only and admits no work, grant, lease or effect. The scheduling and source-intake models do not model quarantine or recovery holds."
     },
     {
       "id": "OP-SRC-08",
@@ -2089,10 +2391,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "e7360e800e6e18ba8b48b898fa013a6abfed0a0df866d29ddc4585ba5a25ccf6",
+      "specSha256": "1a115affc7eabe893825ff6a4f049fbed54ad233f5abbb45a2e125ac70a67c38",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "Viewer row timing, model, account, last contact, repair rounds, review rounds, newest attempt and named holds are optional and their HTTP opt-ins leave source-binding models unchanged. The Inbox opt-in for agent questions is viewer presentation and leaves source intake unchanged."
+      "unchangedReason": "Optional viewer fields and HTTP opt-ins, including the change areas read from the repository's catalog at a pinned base commit, leave source-binding models unchanged. The catalog section now also states that intake.inventory stays allowed during quarantine-active and a long recovery hold because it records or reconciles observations only and admits no work, grant, lease or effect. The source-intake model does not model quarantine or recovery holds."
     },
     {
       "id": "OP-VIEW-01",
@@ -2100,10 +2402,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "7f74b8f2def319e56414188a7d657d665e95b61351fd8d06e2a82be9708104d9",
+      "specSha256": "3541457d059858654beda5d187e8582175784389fc96277ea66b968c531b43b8",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "Only the client's deadline changes. The greeting reads the same grant and adds no transition."
+      "unchangedReason": "The greeting names the optional work.list filters a reader of the whole fleet may ask for. It reads the same grant and adds no transition."
     },
     {
       "id": "OP-VIEW-02",
@@ -2111,10 +2413,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "7350fdc868a819ea56d6b36667f433aeded7c6c35a7ad7c0ed8f15568b7cb8fa",
+      "specSha256": "f89e9e773977299a9ea39c9b6cde6446072ff3a1ec9bdf4bd5cf4ba5a9b79170",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "The capacity wait details summarize only the repositories and accounts already within the viewer grant and add no transition."
+      "unchangedReason": "Linking what a follow-up already wrote, to viewers who may see its host, adds no permission or state transition."
     },
     {
       "id": "OP-VIEW-03",
@@ -2133,9 +2435,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "6e752c99fc7ff56274e8f71172da8b8e18a41b064c505cd78e56156d06b4766d",
+      "specSha256": "4dead8c53b7dc4a145e312517235f2379c94f7502bc952e1a296525552de4bc3",
       "disposition": "modeled",
-      "rules": ["instance-boundary"]
+      "rules": ["instance-boundary"],
+      "unchangedReason": "The added filter lists the items of a machine's ended attempts in the last day and counts them only within what the grant shows. It is a read inside the same instance boundary and adds no transition."
     },
     {
       "id": "OP-VIEW-05",
@@ -2286,11 +2589,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "24af7229f196ba682093b6ecf7251d8dd7164aeb34737f07f5bd2997b41580b1",
+      "specSha256": "d7d675cd23c6319aab7e4771037abe6feaf99f30a8a164573cca391ac024080d",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "The read-only answer leaves the wait reason, the Inbox item and the named holds out for a viewer that did not ask for them; no decision or stored state changes."
+      "unchangedReason": "Naming the failed checks and the unread facts of the last read, for a viewer that asks for them, adds no permission, decision or stored state change."
     },
     {
       "id": "OP-VIEW-19",
@@ -2362,10 +2665,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "e4716cb5aa5c5fa47a74998a5a1c1ac1c322d56d25db91dbc74a9b448bb11726",
+      "specSha256": "5c796c298aceac669bb653fba86bd3c5d7eeccc1b8ed483a88adf14d4758cab5",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "A refusal can now name the reset time of the account. The publication model has no account limits, and a refusal still ends the attempt without a proposal. A question ends the attempt without a proposal too, so nothing of it is published, and an answer is data for the agent."
+      "unchangedReason": "The refusal names a runner or installation tool that could not start. The publication model treats it as an attempt ending without a proposal."
     },
     {
       "id": "OP-WORK-03",

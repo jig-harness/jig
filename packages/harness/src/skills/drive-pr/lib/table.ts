@@ -8,7 +8,7 @@ export const DRIVE_PR: Scripts = {
     (await import("../announce-merge-ready.ts")).main,
   "answer-summary-finding": async () =>
     (await import("../answer-summary-finding.ts")).main,
-  "arm-drive": async () => (await import("../arm-drive.ts")).main,
+  "arm-drive": async () => (await import("../arm-drive.ts")).runArmDrive,
   "assert-post-allowed": async () =>
     (await import("../assert-post-allowed.ts")).main,
   "attach-pr": async () => (await import("../attach-pr.ts")).main,
@@ -20,7 +20,8 @@ export const DRIVE_PR: Scripts = {
   "defect-escape": async () => (await import("../defect-escape.ts")).main,
   "dependency-install": async () =>
     (await import("../dependency-install.ts")).main,
-  "drive-local": async () => (await import("../drive-local.ts")).main,
+  "drive-local": async () =>
+    (await import("../drive-local.ts")).executeDriveLocal,
   "driver-presence": async () => {
     const { main } = await import("../driver-presence.ts");
     return () => main(process.argv.slice(2));
@@ -33,14 +34,16 @@ export const DRIVE_PR: Scripts = {
   "drive-status": async () =>
     (await import("../drive-status.ts")).executeDriveStatus,
   drives: async () => {
-    const { main } = await import("../drives.ts");
-    return () => main(process.argv.slice(2));
+    const { runDrives } = await import("../drives.ts");
+    return () => runDrives(process.argv.slice(2));
   },
   drive: async () => (await import("../drive.ts")).driveMain,
   "finish-round": async () => (await import("../finish-round.ts")).main,
   "fleet-health": async () => (await import("../fleet-health.ts")).main,
   "foreground-wait": async () => (await import("../foreground-wait.ts")).main,
   "fractal-metrics": async () => (await import("../fractal-metrics.ts")).main,
+  "growth-replay": async () =>
+    (await import("../growth-replay.ts")).executeGrowthReplay,
   "guarded-push": async () => (await import("../guarded-push.ts")).main,
   "loop-metrics": async () =>
     (await import("../loop-metrics.ts")).executeLoopMetrics,

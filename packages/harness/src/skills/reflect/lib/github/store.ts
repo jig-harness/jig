@@ -4,8 +4,13 @@
  * to their change's issue, recomputing each issue's title and description,
  * and reporting what disagrees with the events.
  *
- * Only a comment whose author can write to the repository (an owner,
- * member or collaborator) is read as a record: an event-shaped comment by
+ * Only a comment whose author can write to the repository is read as a
+ * record, as the author's effective repository permission is verified;
+ * GitHub's author association alone is not enough. A permission lookup that
+ * fails in any way fails the read; an author GitHub cannot vouch for (an
+ * app's bot) is withheld. Only an issue opened by a writer has its title and
+ * description rewritten. The signed-in credential's own
+ * comments are trusted without that lookup. An event-shaped comment by
  * anyone else is ignored, and `diagnose` reports it.
  */
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
@@ -26,6 +31,12 @@ import {
   parseEvent,
   type ReflectionEvent,
 } from "../../../../shared/reflection/events.ts";
+import { collaboratorPermission } from "../../../../shared/tracker/github/assigner.ts";
+import {
+  type RepositoryAuthorTrust,
+  repositoryAuthorTrust,
+  verifyGitHubComment,
+} from "../../../../shared/trusted-authors.ts";
 import { type GitHubClient, GitHubApiError } from "./api.ts";
 import {
   type Comment,
@@ -38,9 +49,6 @@ import {
   UNFILED_KEY,
 } from "./model.ts";
 import { type Repository, stringOr } from "./repository.ts";
-
-/** Author associations of people who can write to the repository. */
-const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 /** Issues per page; each brings its first `COMMENT_PAGE` comments along. */
 const ISSUE_PAGE = 25;
@@ -87,14 +95,15 @@ export interface IssueRead {
   ignored: Ignored[];
 }
 
-const COMMENT_FIELDS = `nodes { id url body authorAssociation author { login } }
+const COMMENT_FIELDS = `nodes { id url body authorAssociation viewerDidAuthor author { __typename login } }
       pageInfo { hasNextPage endCursor }`;
 
 const ISSUES_QUERY = `query JigReflectionIssues($owner: String!, $name: String!, $labels: [String!], $first: Int!, $comments: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     issues(first: $first, after: $after, labels: $labels, states: [OPEN, CLOSED], orderBy: {field: CREATED_AT, direction: ASC}) {
       nodes {
-        id number url title body createdAt authorAssociation
+        id number url title body createdAt authorAssociation viewerDidAuthor
+        author { __typename login }
         comments(first: $comments) {
       ${COMMENT_FIELDS}
         }
@@ -203,12 +212,18 @@ function copiesIn(comment: CommentRead, issue: string): Copy[] {
 }
 
 /** Take a comment in: its records when its author is trusted. */
-function takeComment(issue: IssueRead, node: unknown): void {
+async function takeComment(
+  issue: IssueRead,
+  node: unknown,
+  trust: RepositoryAuthorTrust,
+): Promise<void> {
   if (!isRecord(node)) return;
   const comment = commentOf(node, issue.url);
-  if (TRUSTED.has(comment.association))
+  if (!isStoreComment(comment.body)) return;
+  const verified = await verifyGitHubComment(node, trust);
+  if (verified.authorRepositoryWriter === true)
     issue.copies.push(...copiesIn(comment, issue.id));
-  else if (isStoreComment(comment.body))
+  else
     issue.ignored.push({
       ref: comment.ref,
       author: comment.author,
@@ -216,11 +231,10 @@ function takeComment(issue: IssueRead, node: unknown): void {
     });
 }
 
-function issueOf(node: unknown): IssueRead {
+function issueOf(node: unknown, trusted: boolean): IssueRead {
   if (!isRecord(node) || typeof node.id !== "string")
     throw new GitHubApiError("GitHub returned an issue without an id");
   const body = stringOr(node.body, "");
-  const trusted = TRUSTED.has(stringOr(node.authorAssociation, ""));
   return {
     id: node.id,
     number: Number(node.number),
@@ -235,17 +249,86 @@ function issueOf(node: unknown): IssueRead {
   };
 }
 
+/**
+ * Whether an author can write to the repository, read afresh for each read
+ * of the store and shared per login within it: no permission is kept
+ * between reads, so a revoked writer's records stop counting at the next
+ * read. Each lookup goes through the client's read retries. A lookup that
+ * fails in any way (GitHub could not answer even then, refused the query,
+ * or answered in a shape that names no definite permission) fails the
+ * read, as any incomplete read does, rather than withholding the author's
+ * records from a listing that `append` and `list` rely on being whole. Only
+ * a definite permission decides: a non-writer's records are withheld, as
+ * are those of an app's bot, whose permission GitHub cannot vouch for
+ * (`repositoryAuthorTrust` answers it without a lookup); `diagnose` shows
+ * both.
+ */
+function storeTrust(
+  client: GitHubClient,
+  repo: Repository,
+): RepositoryAuthorTrust {
+  let failure: { login: string; error: GitHubApiError } | null = null;
+  const trust = repositoryAuthorTrust(repo.nameWithOwner, {
+    permissionStore: null,
+    readPermission: async (_repo, login, options) => {
+      let permission: string | null;
+      try {
+        permission = await collaboratorPermission(
+          {
+            home: { owner: repo.owner, name: repo.name },
+            transport: (query, variables) => client.read(query, variables),
+          },
+          login,
+          options.signal,
+        );
+      } catch (error) {
+        failure ??= {
+          login,
+          error:
+            error instanceof GitHubApiError
+              ? error
+              : new GitHubApiError(messageOf(error), { cause: error }),
+        };
+        throw error;
+      }
+      if (permission === null)
+        failure ??= {
+          login,
+          error: new GitHubApiError(
+            "GitHub named no definite repository permission",
+          ),
+        };
+      return permission;
+    },
+  });
+  return async (...args) => {
+    const writer = await trust(...args);
+    if (failure !== null)
+      throw new GitHubApiError(
+        `the repository permission of ${failure.login}, a record's author, could not be read: ${failure.error.message}`,
+        {
+          code: failure.error.code,
+          until: failure.error.until,
+          cause: failure.error,
+        },
+      );
+    return writer;
+  };
+}
+
 async function readIssue(
   client: GitHubClient,
   node: unknown,
+  trust: RepositoryAuthorTrust,
 ): Promise<IssueRead> {
-  const issue = issueOf(node);
+  const verified = await verifyGitHubComment(node, trust);
+  const issue = issueOf(node, verified.authorRepositoryWriter === true);
   const comments = await commentsOf(
     client,
     node as Record<string, unknown>,
     issue.url,
   );
-  for (const comment of comments) takeComment(issue, comment);
+  for (const comment of comments) await takeComment(issue, comment, trust);
   return issue;
 }
 
@@ -270,8 +353,9 @@ export async function readStore(
     picker(["repository", "issues"]),
     `the ${STORE_LABEL} issues of ${repo.nameWithOwner}`,
   );
+  const trust = storeTrust(client, repo);
   const issues: IssueRead[] = [];
-  for (const node of nodes) issues.push(await readIssue(client, node));
+  for (const node of nodes) issues.push(await readIssue(client, node, trust));
   return issues;
 }
 
@@ -338,7 +422,10 @@ class AppendPlan {
 
   private holdCopy(copy: Copy, target: Target): void {
     this.stored.set(copy.text, copy);
-    if (copy.event.type === "finding") this.settle(copy.id, copy.text, target);
+    // An issue opened by someone who cannot write is no finding's home, so
+    // no decision is written to it either.
+    if (copy.event.type === "finding" && target.issue?.trusted === true)
+      this.settle(copy.id, copy.text, target);
   }
 
   /** A finding's home is the issue of its copy whose text sorts first. */
@@ -488,6 +575,9 @@ interface ToSync {
 function syncOf(target: Target): ToSync[] {
   const added = target.lines.map((line) => line.event.id);
   const { issue, created, key } = target;
+  // An issue opened by someone who cannot write is not the store's to
+  // describe, whatever records a writer left on it.
+  if (issue !== null && !issue.trusted) return [];
   if (issue !== null)
     return [
       {

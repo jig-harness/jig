@@ -10,6 +10,7 @@ import type { GithubRepository, ScopeAnswer } from "../intake/index.ts";
 import {
   type IssueSource,
   repositorySubject,
+  teamRepositories,
   trackerBindingMatchesRepository,
   trackerSubject,
 } from "./issue-offers.ts";
@@ -30,7 +31,8 @@ interface BindingCheck {
 
 export interface PickupBindings {
   readonly served: ReadonlySet<GithubRepository>;
-  readonly servedTeams: ReadonlySet<string>;
+  /** The teams bound here, each with the repositories confirmed for it. */
+  readonly servedTeams: ReadonlyMap<string, ReadonlySet<string>>;
   /** A binding could not be verified now. */
   readonly unsure: boolean;
   /** A check still runs, and a later evaluation takes its answer. */
@@ -125,17 +127,20 @@ export function createPickupBindings({
     return answers;
   }
 
-  function servesTeam(teamId: string, answer: ScopeAnswer | undefined) {
+  /** The mapped repositories that the team's binding names, if there are any. */
+  function confirmedOf(teamId: string, answer: ScopeAnswer | undefined) {
     const target = linear?.teams.find((team) => team.teamId === teamId);
-    return (
-      answer?.kind === "served" &&
-      target !== undefined &&
+    if (answer?.kind !== "served" || !target) return undefined;
+    const confirmed = teamRepositories(target).filter((repository) =>
       trackerBindingMatchesRepository(
         answer.trackerBinding,
         source.forgeId,
-        target.repository,
-      )
+        repository,
+      ),
     );
+    return confirmed.length > 0
+      ? new Set(confirmed.map(({ repositoryId }) => repositoryId))
+      : undefined;
   }
 
   /** What the bindings say of the repositories and Linear teams with a marked issue. */
@@ -145,7 +150,7 @@ export function createPickupBindings({
   ): Promise<PickupBindings> => {
     const repositories = new Map(
       candidates.map(({ names, issue }) => {
-        const { repository } = names.resolve(issue.item.item);
+        const { repository } = names.resolve(issue.item);
         return [repository, repositorySubject(source, repository)] as const;
       }),
     );
@@ -166,10 +171,11 @@ export function createPickupBindings({
           .filter(([, subject]) => answerTo(subject)?.kind === "served")
           .map(([repository]) => repository),
       ),
-      servedTeams: new Set(
-        [...teams]
-          .filter(([teamId, subject]) => servesTeam(teamId, answerTo(subject)))
-          .map(([teamId]) => teamId),
+      servedTeams: new Map(
+        [...teams].flatMap(([teamId, subject]) => {
+          const confirmed = confirmedOf(teamId, answerTo(subject));
+          return confirmed ? [[teamId, confirmed] as const] : [];
+        }),
       ),
       unsure: [...answers.values()].some(({ kind }) => kind === "unavailable"),
       pending: subjects.some((subject) => answerTo(subject) === undefined),

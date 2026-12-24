@@ -23,12 +23,12 @@ import { recordCiAttempt } from "./ci-attempt-record.ts";
 import { afterTakeover, repairCommand } from "./ci-repair-pass.ts";
 import { stopFinalCi } from "./failure-stop.ts";
 import { mirrorNow } from "./ledger.ts";
-import { readDriveState } from "./rearm.ts";
+import { readDriveState, rearmPass } from "./rearm.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
 import { handleRepairProviderWall } from "./review-quota.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { driverRuntime } from "./runtime.ts";
-import { CI_REPAIR_SPENT_EXIT } from "./settings.ts";
+import { CI_REPAIR_SPENT_EXIT, type RepairDispatch } from "./settings.ts";
 import {
   namedThreads,
   readStandDown,
@@ -194,6 +194,7 @@ async function standDownsAt(pr: string, head: string): Promise<number | null> {
 
 const INCOMPLETE =
   "The diagnosing repair report must contain a diagnosis and either a tracker issue key or an open park key.";
+const PROVIDER_WALL_SKIP = "the diagnosing pass stopped at a provider wall";
 
 /** A receipt the driver accepted, a refused one, or a report of a moved head. */
 export type Receipt =
@@ -270,9 +271,10 @@ async function stopWithDiagnosis(
 ): Promise<number> {
   return (await record(pr, head, detail))
     ? CI_REPAIR_SPENT_EXIT
-    : // The receipt is a local drive-state write; a re-drive re-reads the
-      // head's attempts and records it again.
-      stopFinalCi("record CI diagnosis", detail, "tool", true);
+    : // Leaving the started reservation in place makes a re-drive read the
+      // diagnosis as interrupted instead of reconstructing this outcome, so a
+      // failed write stops for a person rather than advertising retry-safe.
+      stopFinalCi("record CI diagnosis", detail, "tool");
 }
 
 /**
@@ -374,6 +376,9 @@ export async function diagnoseCi(
       names,
       context.mailboxCheckpoint,
       { ...channel, diagnosisReport: report, diagnosisHead: head },
+      undefined,
+      undefined,
+      rearmPass(context),
     );
     if (driverRuntime.compromised !== "") return await afterTakeover(context);
     if (!result.dispatched) {
@@ -387,38 +392,15 @@ export async function diagnoseCi(
           "record CI diagnosis",
           "could not record the skipped pass",
           "tool",
-          true,
         );
       return result.resumed ? "continue" : result.code;
     }
     const receipt = await judgeReceipt(context.pr, readDiagnosis(report));
-    if (result.providerWall != null) {
-      // The reservation prevents a crashed diagnosis from being repeated, but
-      // a provider wall is recoverable on a different account. Replace it
-      // before parking so a re-arm does not mistake this pass for a crash.
-      if (
-        !(await recordSkipped(
-          context.pr,
-          head,
-          "the diagnosing pass stopped at a provider credit wall",
-        ))
-      )
-        return stopFinalCi(
-          "record CI diagnosis",
-          "could not release the diagnosis reservation after a provider credit wall",
-          "tool",
-        );
-      return await handleRepairProviderWall(
-        result.providerWall,
-        context,
-        result.providerIdentity,
-      );
-    }
     // A stand-down is judged against the driver's own read of the head, taken
     // with the round gate's view, before anything is recorded for it.
     if ("standDown" in receipt && result.timedOut !== true)
       receipt.read = await readStandDown(context, head);
-    return await settleDiagnosis(context.pr, head, result, receipt);
+    return await settleDiagnosis(context, head, result, receipt);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -430,6 +412,7 @@ async function settleMailboxExit(
   head: string,
   exit: number,
   receipt: Receipt,
+  providerWall: boolean,
 ): Promise<number> {
   if ("standDown" in receipt) {
     const taken = await standDownsAt(pr, head);
@@ -437,34 +420,64 @@ async function settleMailboxExit(
     const counted = receipt.read?.reviewWork === true ? 0 : 1;
     if (taken !== null)
       await recordSkipped(pr, head, STOOD_DOWN, taken + counted);
+    return exit;
   }
-  if ("text" in receipt)
-    await reportOutcome(
+  if ("text" in receipt) {
+    const recorded = await reportOutcome(
       pr,
       head,
       `${receipt.text} The diagnosing pass completed before the mailbox stopped the drive.`,
     );
+    if (!recorded)
+      console.error(
+        `  The drive could not save the completed CI diagnosis on head ${head}. The receipt is in the driver log above.`,
+      );
+    return exit;
+  }
+  if (providerWall && !(await recordSkipped(pr, head, PROVIDER_WALL_SKIP)))
+    console.error(
+      `  The drive could not release the CI diagnosis reservation on head ${head} after the provider wall.`,
+    );
   return exit;
 }
 
-/** The step for a receipt that carries no diagnosis, or null when it carries one. */
+/** The next step when the pass ended without a diagnosis. */
 async function settleUndiagnosed(
   pr: string,
   head: string,
   code: number,
-  receipt: Receipt,
-): Promise<number | "continue" | null> {
+  receipt: Exclude<Receipt, { text: string }>,
+): Promise<number | "continue"> {
   if ("refused" in receipt)
     return await stopWithDiagnosis(pr, head, receipt.refused);
   // A stand-down is settled by what the driver's read finds, whatever the
   // pass's exit: a pass that stood down and then exited nonzero still left a
   // head with nothing diagnosed on it.
   if ("standDown" in receipt) return await standDownOutcome(pr, head, receipt);
-  if ("staleHead" in receipt)
-    return code === 0
-      ? await staleHeadOutcome(pr, head)
-      : await stopWithDiagnosis(pr, head, INCOMPLETE);
-  return null;
+  return code === 0
+    ? await staleHeadOutcome(pr, head)
+    : await stopWithDiagnosis(pr, head, INCOMPLETE);
+}
+
+/** Keep a completed diagnosis and verify any replacement head it reports. */
+async function settleAcceptedDiagnosis(
+  pr: string,
+  head: string,
+  code: number,
+  receipt: Extract<Receipt, { text: string }>,
+): Promise<number | "continue"> {
+  const replaced =
+    receipt.pushedHead !== undefined && receipt.pushedHead !== head;
+  if (code !== 0 && !replaced) {
+    const detail = `${receipt.text} (pass exit ${code}; no replacement head pushed)`;
+    if (!receipt.parked) return await stopWithDiagnosis(pr, head, detail);
+    // The decision the receipt names stays open: hand it back, not a failure.
+    return (await reportOutcome(pr, head, detail))
+      ? DRIVE_EXIT.HITL_PARKED
+      : stopFinalCi("record CI diagnosis park", detail, "tool");
+  }
+  const note = code === 0 ? "" : ` (pass exit ${code})`;
+  return await pushedHeadOutcome(pr, head, receipt, note);
 }
 
 /** A permission stop keeps a completed diagnosis, or releases its reservation for a re-arm. */
@@ -537,17 +550,12 @@ async function settleDeadline(
 
 /** The drive's next step once the diagnosing pass ran and left `receipt`. */
 async function settleDiagnosis(
-  pr: string,
+  context: DriveRoundContext,
   head: string,
-  result: {
-    code: number;
-    timedOut?: boolean;
-    unwitnessed?: boolean;
-    postPassMailboxExit: number | null;
-    postPassStop?: number;
-  },
+  result: Extract<RepairDispatch, { dispatched: true }>,
   receipt: Receipt,
 ): Promise<number | "continue"> {
+  const { pr } = context;
   const atDeadline = await settleDeadline(result, receipt);
   if (atDeadline !== null) return atDeadline;
   if (result.postPassMailboxExit !== null)
@@ -556,6 +564,7 @@ async function settleDiagnosis(
       head,
       result.postPassMailboxExit,
       receipt,
+      result.providerWall != null,
     );
   if (result.code === 5) return 5;
   if (result.postPassStop !== undefined)
@@ -565,23 +574,23 @@ async function settleDiagnosis(
       result.postPassStop,
       receipt,
     );
-  const undiagnosed = await settleUndiagnosed(pr, head, result.code, receipt);
-  if (undiagnosed !== null) return undiagnosed;
-  if (!("text" in receipt))
-    // The receipt is a local file read.
-    return stopFinalCi("read CI diagnosis", INCOMPLETE, "tool", true);
-  const replaced =
-    receipt.pushedHead !== undefined && receipt.pushedHead !== head;
-  if (result.code !== 0 && !replaced) {
-    const detail = `${receipt.text} (pass exit ${result.code}; no replacement head pushed)`;
-    if (!receipt.parked) return await stopWithDiagnosis(pr, head, detail);
-    // The decision the receipt names stays open: hand it back, not a failure.
-    return (await reportOutcome(pr, head, detail))
-      ? DRIVE_EXIT.HITL_PARKED
-      : stopFinalCi("record CI diagnosis park", detail, "tool", true);
-  }
-  const note = result.code === 0 ? "" : ` (pass exit ${result.code})`;
-  return await pushedHeadOutcome(pr, head, receipt, note);
+  if ("text" in receipt)
+    return await settleAcceptedDiagnosis(pr, head, result.code, receipt);
+  if (result.providerWall == null)
+    return await settleUndiagnosed(pr, head, result.code, receipt);
+
+  // Release the unfinished reservation before parking so a re-arm can try again.
+  if (!(await recordSkipped(pr, head, PROVIDER_WALL_SKIP)))
+    return stopFinalCi(
+      "release CI diagnosis reservation",
+      PROVIDER_WALL_SKIP,
+      "tool",
+    );
+  return await handleRepairProviderWall(
+    result.providerWall,
+    context,
+    result.providerIdentity,
+  );
 }
 
 /**
@@ -620,7 +629,7 @@ async function standDownOutcome(
     );
     return recorded
       ? "continue"
-      : stopFinalCi("record CI diagnosis", STOOD_DOWN_FOR_REVIEW, "tool", true);
+      : stopFinalCi("record CI diagnosis", STOOD_DOWN_FOR_REVIEW, "tool");
   }
   const disagreement = `its gate read open review work (threads: ${namedThreads(receipt.threads)}) that the driver's read (${read?.state ?? "not taken"}) does not count`;
   if (earlier + 1 >= STAND_DOWN_LIMIT)
@@ -637,7 +646,7 @@ async function standDownOutcome(
   );
   return recorded
     ? "continue"
-    : stopFinalCi("record CI diagnosis", STOOD_DOWN, "tool", true);
+    : stopFinalCi("record CI diagnosis", STOOD_DOWN, "tool");
 }
 
 /** The pass reported that the pull request left the failing head. */
@@ -659,7 +668,6 @@ async function staleHeadOutcome(
           "record CI diagnosis",
           `could not record the move to ${current.value.head}`,
           "tool",
-          true,
         );
   }
   return await stopWithDiagnosis(
@@ -706,7 +714,6 @@ async function pushedHeadOutcome(
           "record CI diagnosis",
           "could not record the pass's report of no replacement head",
           "tool",
-          true,
         );
   }
   const current = await readPrSnapshot(pr, null);
@@ -718,8 +725,7 @@ async function pushedHeadOutcome(
     `${diagnosis} ${redactReportText(outcome)}`,
   );
   if (current.ok && current.value.state !== "OPEN") return 5;
-  if (!recorded)
-    return stopFinalCi("record CI diagnosis", outcome, "tool", true);
+  if (!recorded) return stopFinalCi("record CI diagnosis", outcome, "tool");
   // An open park outranks a verified push: the decision the receipt names is
   // still a person's to make.
   return verified && !parked ? "continue" : exit;

@@ -162,12 +162,24 @@ if [ "$1" = "login" ] && [ "$2" = "status" ]; then
   exit 0
 fi
 OUT=""
+LEGACY_EFFORT=""
+EFFORT=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --add-dir) OUT="$2"; shift 2 ;;
+    --effort) EFFORT="$2"; shift 2 ;;
+    model_reasoning_effort=*) LEGACY_EFFORT="$1"; shift ;;
     *) shift ;;
   esac
 done
+if [ "${mode}" = "no-legacy-effort" ] && [ -n "$LEGACY_EFFORT" ]; then
+  echo "error: unknown configuration field 'model_reasoning_effort' for -c/--config. Use --effort <LEVEL>." >&2
+  exit 2
+fi
+if [ "${mode}" = "no-legacy-effort" ] && [ "$EFFORT" != "low" ]; then
+  echo "error: the smoke run asked for effort low and got '$EFFORT'" >&2
+  exit 2
+fi
 if [ "${mode}" = "bad-settings" ]; then
   echo "error: --strict-config: unknown key skills.include_instructions" >&2
   exit 2
@@ -339,6 +351,27 @@ describe.skipIf(skipsIsolation("client-checks"))(
 
       const codexDir = join(scratch, "cand-codex-ok");
       const codexBin = writeCandidate(codexDir, "codex", codexScript("ok"));
+      writeCandidate(codexDir, "codex-code-mode-host", "#!/bin/sh\nexit 0\n");
+      writeCandidate(codexDir, "codex-exec-server", "#!/bin/sh\nexit 0\n");
+      const codexRes = await checkCandidate({
+        tool: "codex",
+        version: "0.180.0",
+        program: codexBin,
+        pluginRoot,
+        harnessPath: installedHarness,
+        forges: [{ host: "github.com", apiBase: "https://api.github.com" }],
+        env: baseEnv("codex"),
+      });
+      expect(codexRes).toMatchObject({ ok: true });
+    }, 60_000);
+
+    test("smoke-runs a Codex candidate with the effort spelling its version takes (#4915)", async () => {
+      const codexDir = join(scratch, "cand-codex-effort");
+      const codexBin = writeCandidate(
+        codexDir,
+        "codex",
+        codexScript("no-legacy-effort"),
+      );
       writeCandidate(codexDir, "codex-code-mode-host", "#!/bin/sh\nexit 0\n");
       writeCandidate(codexDir, "codex-exec-server", "#!/bin/sh\nexit 0\n");
       const codexRes = await checkCandidate({

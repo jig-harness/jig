@@ -12,6 +12,8 @@ import type {
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
 import { isRepoIconDataUrl } from "@jig/protocol/repo-icon";
+import { iconStillKnown } from "./icon-keep.ts";
+import { type KeptWork, readKeptWork } from "./kept-work.ts";
 import type { CommittedView } from "./viewer-state.ts";
 import { deviceNow } from "./wall-time.ts";
 
@@ -29,6 +31,7 @@ export interface KeptView {
   readonly scope: KeptScope;
   readonly view: CommittedView;
   /** When the Hub last confirmed these rows, by this device's clock. */
+  readonly work?: KeptWork | undefined;
   readonly confirmedAtMs: number;
   /** The same moment by the Hub's clock. */
   readonly serverTimeMs: number;
@@ -44,11 +47,18 @@ export interface KeptHead {
   readonly signIn: string;
   readonly scope: KeptScope;
   readonly cursor: string;
+  readonly activeWork?: boolean;
   readonly streamSeq: number;
   readonly rowCount: number;
   readonly inbox: readonly ViewerInboxItem[];
   readonly health: ViewerHealthSummary;
-  readonly repoIcons?: readonly (readonly [string, string])[];
+  /** The icons shown, each the Hub no longer names with when it last did
+   * (`withKnownIcons`); one without a time is the Hub's own. */
+  readonly repoIcons?: readonly (
+    | readonly [string, string]
+    | readonly [string, string, number]
+  )[];
+  readonly work?: KeptWork | undefined;
   readonly confirmedAtMs: number;
   readonly serverTimeMs: number;
 }
@@ -197,18 +207,32 @@ function newestFirst(a: ViewerRowUpdate, b: ViewerRowUpdate): number {
   );
 }
 
-function icons(
-  raw: KeptHead["repoIcons"],
-): ReadonlyMap<string, string> | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const kept = new Map<string, string>();
-  for (const entry of raw) {
-    if (!Array.isArray(entry)) continue;
-    const [repoId, uri] = entry;
-    if (typeof repoId === "string" && isRepoIconDataUrl(uri))
-      kept.set(repoId, uri);
+/** One kept icon, or undefined when it is malformed or carried for a day. */
+function keptIcon(
+  entry: unknown,
+  now: number,
+): readonly [string, string, number?] | undefined {
+  if (!Array.isArray(entry)) return undefined;
+  const [repoId, uri, named] = entry as unknown[];
+  if (typeof repoId !== "string" || !isRepoIconDataUrl(uri)) return undefined;
+  if (named === undefined) return [repoId, uri];
+  const fresh =
+    Number.isSafeInteger(named) && iconStillKnown(Number(named), now);
+  return fresh ? [repoId, uri, Number(named)] : undefined;
+}
+
+/** The kept icons: the Hub's own, and those it last named within a day. */
+function icons(head: KeptHead, now: number) {
+  if (!Array.isArray(head.repoIcons)) return undefined;
+  const repoIcons = new Map<string, string>();
+  const repoIconsAt = new Map<string, number>();
+  for (const [repoId, uri, at] of head.repoIcons
+    .map((entry) => keptIcon(entry, now))
+    .filter((icon) => icon !== undefined)) {
+    repoIcons.set(repoId, uri);
+    if (at !== undefined) repoIconsAt.set(repoId, at);
   }
-  return kept;
+  return { repoIcons, ...(repoIconsAt.size > 0 ? { repoIconsAt } : {}) };
 }
 
 /** The kept list as a view, or undefined when it may not be shown. */
@@ -223,20 +247,33 @@ export function keptView(
     [...rows].sort(newestFirst).map((row) => [row.workId, row]),
   );
   if (sorted.size !== rows.length) return undefined;
-  const repoIcons = icons(head.repoIcons);
+  const kept = icons(head, now);
   return {
     scope: head.scope,
     view: {
       cursor: head.cursor,
+      ...(head.activeWork === true ? { activeWork: true } : {}),
       streamSeq: head.streamSeq,
       rows: sorted,
       inbox: new Map(head.inbox.map((item) => [item.inboxId, item])),
       health: head.health,
-      ...(repoIcons ? { repoIcons } : {}),
+      ...kept,
     },
+    work: readKeptWork(head.work, head.scope, now),
     confirmedAtMs: head.confirmedAtMs,
     serverTimeMs: head.serverTimeMs,
   };
+}
+
+/** The icons, a carried one with its time in whole milliseconds as a head
+ * holds them. */
+function keptIcons(view: CommittedView): NonNullable<KeptHead["repoIcons"]> {
+  return [...(view.repoIcons ?? [])].map(([repoId, uri]) => {
+    const at = view.repoIconsAt?.get(repoId);
+    return at === undefined
+      ? ([repoId, uri] as const)
+      : ([repoId, uri, Math.floor(at)] as const);
+  });
 }
 
 function headOf(
@@ -259,11 +296,13 @@ function headOf(
       grantExpiresAtMs: kept.scope.grantExpiresAtMs,
     },
     cursor: view.cursor,
+    ...(view.activeWork ? { activeWork: true } : {}),
     streamSeq: view.streamSeq,
     rowCount: view.rows.size,
     inbox: [...view.inbox.values()],
     health: view.health,
-    ...(view.repoIcons ? { repoIcons: [...view.repoIcons] } : {}),
+    ...(view.repoIcons ? { repoIcons: keptIcons(view) } : {}),
+    ...(kept.work ? { work: kept.work } : {}),
     // The page's clocks are fractional; a head holds whole milliseconds.
     confirmedAtMs: Math.floor(kept.confirmedAtMs),
     serverTimeMs: Math.floor(kept.serverTimeMs),
@@ -284,6 +323,7 @@ function changesSince(
 }
 
 interface Written {
+  readonly work: KeptWork | undefined;
   readonly gen: string;
   readonly scope: KeptScope;
   readonly view: CommittedView;
@@ -361,9 +401,9 @@ export class ViewStore {
     if (!this.#records || this.#broken || this.#signIn() === undefined) return;
     const last = this.#pending ?? this.#written;
     if (
-      last?.view === kept.view ||
-      (last?.view.cursor === kept.view.cursor &&
-        last.view.rows === kept.view.rows)
+      last?.work === kept.work &&
+      last?.view.cursor === kept.view.cursor &&
+      last.view.rows === kept.view.rows
     )
       return;
     this.#pending = kept;
@@ -439,7 +479,12 @@ export class ViewStore {
     const owner = { gen: written.gen, writer: this.#writer };
     const head = headOf(kept, signIn, written.gen, this.#writer);
     if (!(await records.apply(head, put, remove, owner))) return false;
-    this.#written = { gen: written.gen, scope: kept.scope, view: kept.view };
+    this.#written = {
+      gen: written.gen,
+      scope: kept.scope,
+      view: kept.view,
+      work: kept.work,
+    };
     return true;
   }
 
@@ -454,7 +499,12 @@ export class ViewStore {
     for (let at = 0; at < rows.length; at += CHUNK)
       await records.stage(gen, rows.slice(at, at + CHUNK));
     await records.apply(headOf(kept, signIn, gen, this.#writer), [], []);
-    this.#written = { gen, scope: kept.scope, view: kept.view };
+    this.#written = {
+      gen,
+      scope: kept.scope,
+      view: kept.view,
+      work: kept.work,
+    };
     await records.sweep(gen);
   }
 }

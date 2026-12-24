@@ -220,14 +220,7 @@ describe("the pass arguments", () => {
 
   it("prints a re-arm command that carries the words, and running it keeps them after the setting is gone", async () => {
     const printed = await parkedRearm(["claude", "-p", PROMPT], SETTING);
-    expect(printed.agent).toEqual([
-      "claude",
-      "--model",
-      "sonnet",
-      ...BYPASS,
-      "-p",
-      PROMPT,
-    ]);
+    expect(printed.agent).toEqual(["claude", ...BYPASS, "-p", PROMPT]);
     const again = await dryRun(printed.agent, printed.flags);
     expect(wouldRun(again.stderr)).toBe(
       `claude --model sonnet --permission-mode bypassPermissions -p ${PROMPT}`,
@@ -239,7 +232,12 @@ describe("the pass arguments", () => {
       "--pass-args",
       "",
     ]);
-    expect(printed.flags).toEqual(["--pass-args", ""]);
+    expect(printed.flags).toEqual([
+      "--routing-stage",
+      "all",
+      "--pass-args",
+      "",
+    ]);
     const again = await dryRun(printed.agent, printed.flags, SETTING);
     expect(wouldRun(again.stderr)).toBe(`claude --model sonnet -p ${PROMPT}`);
     expect(again.stderr).toContain("pass args: none (--pass-args)");
@@ -251,11 +249,11 @@ describe("the pass arguments", () => {
   it("prints a re-arm command for a Codex pass that pins its empty list, and one that carries drive.codex_pass_args's words", async () => {
     const codex = ["codex", "exec", "/jig:drive-pr 999"];
     const empty = await parkedRearm(codex, {});
-    expect(empty.flags).toEqual(["--pass-args", ""]);
+    expect(empty.flags).toEqual(["--routing-stage", "all", "--pass-args", ""]);
     const words = await parkedRearm(codex, {
       JIG__DRIVE__CODEX_PASS_ARGS: "[--dangerously-bypass-hook-trust]",
     });
-    expect(words.flags).toEqual([]);
+    expect(words.flags).toEqual(["--routing-stage", "all"]);
     expect(words.agent.slice(-2)).toEqual([
       "--dangerously-bypass-hook-trust",
       "/jig:drive-pr 999",
@@ -280,6 +278,7 @@ describe("the pass arguments", () => {
       [
         "#!/usr/bin/env bun",
         "import { writeFileSync } from 'node:fs';",
+        "if (process.argv[2] === '--version') process.exit(0);",
         `writeFileSync(${JSON.stringify(record)}, JSON.stringify(process.argv.slice(2)));`,
       ].join("\n"),
     );

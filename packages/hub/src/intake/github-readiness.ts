@@ -1,3 +1,4 @@
+import { configuredReviewer } from "../core/reviewer-health.ts";
 import {
   DEFAULT_HOLD_LABELS,
   holdLabelsFromConfig,
@@ -56,7 +57,12 @@ function reviewPattern(
   )
     return undefined;
   const source = configured.replaceAll("[:space:]", "\\s");
-  return new RegExp(source, "i").source;
+  try {
+    return new RegExp(source, "i").source;
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
 }
 
 function reviewWitness(
@@ -126,6 +132,29 @@ function dashboardMerge(root: Json): Pick<MergePolicy, "dashboardMerge"> {
   };
 }
 
+function reviewerHealthSettings(
+  root: Json,
+  review: Json | undefined,
+):
+  | Pick<MergePolicy, "reviewerSilentPulls" | "reviewerReviewsDrafts">
+  | undefined {
+  const silentPulls = review?.reviewer_silent_pulls;
+  if (
+    silentPulls !== undefined &&
+    (typeof silentPulls !== "number" ||
+      !Number.isInteger(silentPulls) ||
+      silentPulls < 2 ||
+      silentPulls > 100)
+  )
+    return undefined;
+  return {
+    ...(silentPulls === undefined ? {} : { reviewerSilentPulls: silentPulls }),
+    ...(object(root.drive)?.reviews_drafts === true
+      ? { reviewerReviewsDrafts: true }
+      : {}),
+  };
+}
+
 function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
   const root = object(value);
   if (!root) return undefined;
@@ -140,6 +169,8 @@ function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
     review?.reviewer_app === undefined ? null : text(review.reviewer_app, 128);
   if (!requiredChecks || !holds || app === undefined || app?.trim() === "")
     return undefined;
+  const health = reviewerHealthSettings(root, review);
+  if (!health) return undefined;
   const pattern = reviewPattern(app, review?.reviewer_check_pattern);
   if (pattern === undefined) return undefined;
   const witness = pattern === null ? null : reviewWitness(review, app);
@@ -149,10 +180,19 @@ function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
     requiredChecks,
     reviewerApp: app,
     reviewerPattern: pattern,
+    ...health,
     reviewWitness: witness,
     holdLabels: holds,
     ...driveLabels(root),
   };
+}
+
+/** Reviewer settings already read from the repository's managed base. */
+export function managedReviewerPolicy(doc: unknown) {
+  const policy = doc === null ? DEFAULT_POLICY : settings(doc);
+  return policy
+    ? (configuredReviewer({ ...policy, revision: null }) ?? null)
+    : undefined;
 }
 
 function readPolicy(value: unknown): MergePolicy | null {
@@ -186,6 +226,7 @@ function pullCheck(check: Json): PullCheck | undefined {
   if (!id || !name || !status || typeof check.isRequired !== "boolean")
     return undefined;
   const app = object(object(check.checkSuite)?.app)?.slug;
+  const completedAtMs = instantMs(check.completedAt);
   return {
     id,
     kind: check.__typename,
@@ -199,6 +240,7 @@ function pullCheck(check: Json): PullCheck | undefined {
           ? "failed"
           : "pending",
     startedAtMs: instantMs(check.startedAt ?? check.createdAt) ?? null,
+    ...(completedAtMs === undefined ? {} : { completedAtMs }),
     reviewSkipped:
       check.conclusion === "SKIPPED" ||
       (typeof check.title === "string" &&
@@ -223,6 +265,9 @@ function baseCheck(check: Json): BaseCheck | undefined {
   };
 }
 
+/** Most check runs or review threads a read carries across the pages it reads. */
+const MAX_PAGED_NODES = 2_000;
+
 /** Only the checks that failed on the head are compared with the base. */
 function baseChecksOf(
   pull: Json,
@@ -232,7 +277,7 @@ function baseChecksOf(
   if (!failed.length) return {};
   const rollup = object(object(pull.baseChecksRef)?.target)?.statusCheckRollup;
   if (rollup === null) return { baseChecks: [] };
-  const found = members(object(rollup)?.contexts, baseCheck, 100);
+  const found = members(object(rollup)?.contexts, baseCheck, MAX_PAGED_NODES);
   return {
     baseChecks: found.complete
       ? found.values.filter((base) =>
@@ -244,7 +289,7 @@ function baseChecksOf(
 
 function completeThreads(connection: unknown): boolean {
   const threads = wholeList(
-    members(connection, (thread) => text(thread.id, 128), 100),
+    members(connection, (thread) => text(thread.id, 128), MAX_PAGED_NODES),
   );
   return (
     !!threads &&
@@ -408,7 +453,7 @@ export function readReadiness(
 ): Omit<PullReadinessFacts, "points" | keyof ReviewPermissionEvidence> {
   const head = object(object(pull.headRef)?.target);
   const rollup = head?.statusCheckRollup;
-  const read = members(object(rollup)?.contexts, pullCheck, 100);
+  const read = members(object(rollup)?.contexts, pullCheck, MAX_PAGED_NODES);
   const checks = rollup === null ? [] : read.complete ? read.values : null;
   const mergeable = pull.mergeable;
   const parsedPolicy = readPolicy(policy);
@@ -446,11 +491,35 @@ export function sameAcrossPages({
   return same;
 }
 
+export const MERGE_COMPARISON_FIELDS =
+  "baseRefOid potentialMergeCommit { parents(first: 2) { nodes { oid } } }";
+
+/** Compare the provider's evidence with the actual ref in the same response.
+ * A generated test merge can establish the comparison when baseRefOid lags. */
+export function currentMergeComparison(pull: Json): boolean {
+  const tip = commitSha(object(object(pull.baseRef)?.target)?.oid);
+  if (!tip) return false;
+  const parents = object(object(pull.potentialMergeCommit)?.parents)?.nodes;
+  if (Array.isArray(parents) && parents.length > 0)
+    return (
+      object(parents[0])?.oid === tip &&
+      object(parents[1])?.oid === pull.headRefOid
+    );
+  return pull.baseRefOid === tip;
+}
+
 /** The pull against the tip of its base branch, which a merge would meet.
  * GitHub's `baseRefOid` stays behind when another pull merges first. */
 export function againstBaseTip(pull: Json): Json {
   const tip = object(object(pull.baseRef)?.target)?.oid;
-  return pull.state === "OPEN" ? { ...pull, baseRefOid: tip } : pull;
+  if (pull.state !== "OPEN") return pull;
+  return {
+    ...pull,
+    baseRefOid: tip,
+    ...(currentMergeComparison(pull)
+      ? {}
+      : { mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" }),
+  };
 }
 
 export function comparisonMoved(pull: Json): boolean {

@@ -480,6 +480,9 @@
         "reviewRounds": {
           "$ref": "#/$defs/rowReviewRounds"
         },
+        "changeAreas": {
+          "$ref": "#/$defs/rowChangeAreas"
+        },
         "holds": {
           "type": "array",
           "items": {
@@ -506,6 +509,17 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256
+        },
+        "pausedLane": {
+          "$ref": "common.schema.json#/$defs/weightedLane"
+        },
+        "attemptDecline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "followupWrites": {
+          "$ref": "#/$defs/followupWrites"
         },
         "checking": {
           "type": "boolean"
@@ -538,6 +552,14 @@
           },
           "maxItems": 64
         },
+        "trackerState": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "parentIssueRef": {
+          "$ref": "common.schema.json#/$defs/issueDependencyRef"
+        },
         "workflowState": {
           "$ref": "common.schema.json#/$defs/workflowState"
         },
@@ -551,6 +573,18 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "assignees": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "maxItems": 64
+        },
+        "assigneeId": {
+          "$ref": "common.schema.json#/$defs/nullableString"
         },
         "approval": {
           "$ref": "#/$defs/viewerApproval"
@@ -705,6 +739,11 @@
           "minLength": 1,
           "maxLength": 256
         },
+        "attemptDecline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
         "createdAtMs": {
           "$ref": "common.schema.json#/$defs/epochMs"
         },
@@ -770,12 +809,26 @@
           "$ref": "common.schema.json#/$defs/nonNegSeq"
         },
         "medianAttemptDurationMs": {
-          "$ref": "common.schema.json#/$defs/durationMs"
+          "oneOf": [
+            {
+              "$ref": "common.schema.json#/$defs/durationMs"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "slotUtilizationPct": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 100
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "tokenSummary": {
           "type": "object",
@@ -1565,6 +1618,169 @@
           },
           "maxItems": 250
         },
+        "webhookRefusals": {
+          "type": "object",
+          "required": ["total", "groups"],
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "groups": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "source",
+                  "event",
+                  "check",
+                  "code",
+                  "status",
+                  "count",
+                  "lastAtMs"
+                ],
+                "properties": {
+                  "source": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "const": "github"
+                      },
+                      {
+                        "type": "string",
+                        "const": "linear"
+                      },
+                      {
+                        "type": "string",
+                        "const": "unknown"
+                      }
+                    ]
+                  },
+                  "event": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                  },
+                  "check": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "const": "http"
+                      },
+                      {
+                        "type": "string",
+                        "const": "route"
+                      },
+                      {
+                        "type": "string",
+                        "const": "size"
+                      },
+                      {
+                        "type": "string",
+                        "const": "signature"
+                      },
+                      {
+                        "type": "string",
+                        "const": "body"
+                      },
+                      {
+                        "type": "string",
+                        "const": "shape"
+                      },
+                      {
+                        "type": "string",
+                        "const": "scope"
+                      },
+                      {
+                        "type": "string",
+                        "const": "busy"
+                      },
+                      {
+                        "type": "string",
+                        "const": "deadline"
+                      },
+                      {
+                        "type": "string",
+                        "const": "sender-left"
+                      },
+                      {
+                        "type": "string",
+                        "const": "other"
+                      }
+                    ]
+                  },
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z-]{0,63}$"
+                  },
+                  "status": {
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 599
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "lastAtMs": {
+                    "$ref": "common.schema.json#/$defs/epochMs"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "maxItems": 32
+            }
+          },
+          "additionalProperties": false
+        },
+        "reviewersOmitted": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "reviewers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "repo",
+              "reviewer",
+              "waitingHeads",
+              "lastReportAtMs",
+              "silentSinceMs",
+              "recoveredAtMs"
+            ],
+            "properties": {
+              "repo": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "reviewer": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "waitingHeads": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "lastReportAtMs": {
+                "$ref": "common.schema.json#/$defs/nullableEpochMs"
+              },
+              "silentSinceMs": {
+                "$ref": "common.schema.json#/$defs/nullableEpochMs"
+              },
+              "recoveredAtMs": {
+                "$ref": "common.schema.json#/$defs/nullableEpochMs"
+              }
+            },
+            "additionalProperties": false
+          },
+          "maxItems": 64
+        },
         "escalatedEffects": {
           "type": "integer",
           "minimum": 0,
@@ -1681,6 +1897,24 @@
       },
       "additionalProperties": false
     },
+    "workIdentities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source", "id"],
+        "properties": {
+          "source": {
+            "$ref": "common.schema.json#/$defs/subjectId"
+          },
+          "id": {
+            "$ref": "common.schema.json#/$defs/subjectId"
+          }
+        },
+        "additionalProperties": false
+      },
+      "maxItems": 32,
+      "uniqueItems": true
+    },
     "viewerHelloReply": {
       "type": "object",
       "required": ["kind", "v", "id", "replyTo", "payload"],
@@ -1756,10 +1990,29 @@
             "csrfToken": {
               "$ref": "common.schema.json#/$defs/base64UrlToken"
             },
+            "workIdentities": {
+              "$ref": "#/$defs/workIdentities"
+            },
+            "repositories": {
+              "type": "array",
+              "items": {
+                "$ref": "common.schema.json#/$defs/repoSlug"
+              },
+              "maxItems": 500
+            },
             "githubPickupLabel": {
               "type": "string",
               "minLength": 1,
               "maxLength": 64
+            },
+            "workFilters": {
+              "type": "array",
+              "items": {
+                "enum": ["endedOn"],
+                "type": "string"
+              },
+              "minItems": 1,
+              "maxItems": 8
             }
           },
           "additionalProperties": false
@@ -2077,6 +2330,13 @@
     "workListFilter": {
       "type": "object",
       "properties": {
+        "group": {
+          "$ref": "#/$defs/workGroup"
+        },
+        "workScope": {
+          "enum": ["mine", "everyone"],
+          "type": "string"
+        },
         "repoIds": {
           "type": "array",
           "items": {
@@ -2095,6 +2355,20 @@
         },
         "unclaimedOnly": {
           "type": "boolean"
+        },
+        "endedOn": {
+          "type": "object",
+          "required": ["hostId", "outcome"],
+          "properties": {
+            "hostId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "outcome": {
+              "enum": ["completed", "failed", "aborted"],
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
         },
         "issueKeys": {
           "type": "array",
@@ -2252,6 +2526,14 @@
           "minItems": 1,
           "maxItems": 20
         },
+        "openComments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/roundCount"
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
         "comments": {
           "$ref": "#/$defs/roundCount"
         },
@@ -2269,6 +2551,99 @@
         }
       },
       "additionalProperties": false
+    },
+    "rowAreaLines": {
+      "type": "object",
+      "required": ["area", "additions", "deletions", "highRisk"],
+      "properties": {
+        "area": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "additions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "deletions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "highRisk": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "rowChangeAreas": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "headSha",
+            "state",
+            "revision",
+            "areas",
+            "highRiskAdditions",
+            "highRiskDeletions"
+          ],
+          "properties": {
+            "headSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "state": {
+              "type": "string",
+              "const": "known"
+            },
+            "revision": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "areas": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/rowAreaLines"
+              },
+              "maxItems": 256
+            },
+            "highRiskAdditions": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "highRiskDeletions": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["headSha", "state", "reason"],
+          "properties": {
+            "headSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "state": {
+              "type": "string",
+              "const": "unknown"
+            },
+            "reason": {
+              "enum": [
+                "no-declaration",
+                "invalid-declaration",
+                "declaration-unread",
+                "files-unread"
+              ],
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
     },
     "workHold": {
       "type": "object",
@@ -2293,6 +2668,28 @@
         }
       },
       "additionalProperties": false
+    },
+    "followupWrites": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["what", "url"],
+        "properties": {
+          "what": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 8
     },
     "workListSortSpec": {
       "type": "object",
@@ -2358,6 +2755,10 @@
       },
       "additionalProperties": false
     },
+    "workGroup": {
+      "enum": ["active", "pulls", "queue", "outside"],
+      "type": "string"
+    },
     "workListReply": {
       "type": "object",
       "required": ["kind", "v", "id", "replyTo", "payload"],
@@ -2411,6 +2812,45 @@
             },
             "page": {
               "$ref": "common.schema.json#/$defs/pageInfo"
+            },
+            "endedAttempts": {
+              "type": "object",
+              "required": ["attempts", "items"],
+              "properties": {
+                "attempts": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "items": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "partial": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "additionalProperties": false
+            },
+            "groupCounts": {
+              "type": "object",
+              "required": ["active", "pulls", "queue"],
+              "properties": {
+                "active": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "pulls": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "queue": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "outsideProgress": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "outside": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false
@@ -3658,6 +4098,36 @@
               "additionalProperties": false
             }
           ]
+        },
+        "failedChecks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true
+        },
+        "unread": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "comparison",
+              "pull",
+              "checks",
+              "policy",
+              "threads",
+              "reviews",
+              "mergeability",
+              "branch-rules"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
         },
         "comparison": {
           "type": "object",

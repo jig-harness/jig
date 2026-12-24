@@ -281,10 +281,13 @@ function loggedSize(stored: object): number {
 /** What settling a row adds to the recovery entry. A mark logs the row before
  * and after. A removal logs it once with all that goes with it, each link again
  * in the event that retracts it, and the history kept of the item before and
- * after it is given the repository. The deletion marker and the notice to work
- * are left out: they take a few KiB for each row, whatever it holds. */
-function settledSize(tx: Queries, stored: StoredRow, removes: boolean): number {
-  if (!removes) return 2 * loggedSize(stored);
+ * after it is given the repository. */
+function settledSize(
+  tx: Queries,
+  stored: StoredRow,
+  removalBoundary: string | undefined,
+): number {
+  if (removalBoundary === undefined) return 2 * loggedSize(stored);
   const { p, item } = stored;
   const facets = tx.all<object>(
     sql`SELECT * FROM item_facet WHERE p=${p} AND item=${item}`,
@@ -295,9 +298,18 @@ function settledSize(tx: Queries, stored: StoredRow, removes: boolean): number {
   const history = tx.all<object>(
     sql`SELECT * FROM observation WHERE p=${p} AND source='tracker-history' AND binding=${item}`,
   );
+  // Size the variable fields in the deletion marker, invalidation, both
+  // images of the source fence and a possible coverage-gap closure. Reserve
+  // room in each row for its bounded fields, including the marker's digest.
+  const marker =
+    loggedSize([p, item, removalBoundary, JSON.stringify(removalBoundary)]) +
+    384;
+  const invalidation = loggedSize([p, item, JSON.stringify(item)]) + 96;
+  const fence = 2 * (loggedSize([p, item]) + 16);
+  const gap = loggedSize([p, item, item]) + 192;
   return [stored, ...facets, ...links, ...links, ...history, ...history]
     .map(loggedSize)
-    .reduce((total, size) => total + size, 0);
+    .reduce((total, size) => total + size, marker + invalidation + fence + gap);
 }
 
 /** Settle a bounded part of what a complete scan says about its scope: remove
@@ -329,7 +341,7 @@ function settleRows(
   let bytes = 0;
   for (const [index, stored] of [...missed, ...seen].entries()) {
     const removes = settling === "remove" && index < missed.length;
-    bytes += settledSize(tx, stored, removes);
+    bytes += settledSize(tx, stored, removes ? scan.scanBoundaryId : undefined);
     if (index > 0 && bytes > SETTLED_BYTES) return false;
     if (removes) removeUnattested(tx, scan, decodeRow(stored), verifiedAtMs);
     else write(stored, index < missed.length);

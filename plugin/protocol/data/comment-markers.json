@@ -1,7 +1,7 @@
 {
   "chapter": "comment-markers",
   "title": "Hidden comment markers on the forge and the tracker",
-  "version": 6,
+  "version": 7,
   "status": "stable",
   "fields": {
     "kind": {
@@ -131,7 +131,7 @@
       "version": 0,
       "key": null,
       "writtenBy": "Jig",
-      "meaning": "The drive's answer to a review finding the reviewer could not anchor to a line of the diff. A round groups its answers in one comment, with a distinct outcome, reason and fingerprint marker for each finding. Trusted markers let a retry skip delivered answers."
+      "meaning": "The drive's answer to a review finding the reviewer could not anchor to a line of the diff. A round groups its answers in one comment, with a distinct outcome, reason and fingerprint marker for each finding. Trusted markers let a retry skip delivered answers. A verification marker immediately after a fix-dependent fingerprint marker lets a retry restore missing verified-answer history."
     },
     {
       "kind": "active",
@@ -144,7 +144,20 @@
       "version": 0,
       "key": null,
       "writtenBy": "Jig",
-      "meaning": "The drive's answer to a review finding the reviewer could not anchor to a line of the diff. A round groups its answers in one comment, with a distinct outcome, reason and fingerprint marker for each finding. Trusted markers let a retry skip delivered answers."
+      "meaning": "The drive's answer to a review finding the reviewer could not anchor to a line of the diff. A round groups its answers in one comment, with a distinct outcome, reason and fingerprint marker for each finding. Trusted markers let a retry skip delivered answers. A verification marker immediately after a fix-dependent fingerprint marker lets a retry restore missing verified-answer history."
+    },
+    {
+      "kind": "active",
+      "name": "summary-answer",
+      "part": "marker",
+      "marker": "drive-pr-summary-answer-verified",
+      "fieldType": null,
+      "fieldRequired": null,
+      "medium": "forge",
+      "version": 0,
+      "key": null,
+      "writtenBy": "Jig",
+      "meaning": "The drive's answer to a review finding the reviewer could not anchor to a line of the diff. A round groups its answers in one comment, with a distinct outcome, reason and fingerprint marker for each finding. Trusted markers let a retry skip delivered answers. A verification marker immediately after a fix-dependent fingerprint marker lets a retry restore missing verified-answer history."
     },
     {
       "kind": "active",
@@ -184,6 +197,19 @@
       "key": null,
       "writtenBy": "Jig",
       "meaning": "A reply on a review thread. Its last-line marker says the thread was answered and is deliberately left unresolved, the reply asks a question and carries no outcome, or its outcome is provisional and a person may reverse it. A marker counts only as the reply's last line, and does not prove who wrote it."
+    },
+    {
+      "kind": "active",
+      "name": "agent-review-comment",
+      "part": "marker",
+      "marker": "jig:agent-comment",
+      "fieldType": null,
+      "fieldRequired": null,
+      "medium": "forge",
+      "version": 0,
+      "key": null,
+      "writtenBy": "Jig",
+      "meaning": "The station and run that opened a review thread with a finding, for a reader who asks where it came from. It proves nothing: a person can copy it. Whether an agent posted the comment, `resolve-thread` reads from the receipt on its machine."
     },
     {
       "kind": "active",
@@ -313,7 +339,20 @@
       "version": 1,
       "key": "^(?:#[1-9]\\d*|[A-Za-z][A-Za-z0-9]*-[1-9]\\d*)$",
       "writtenBy": "Jig",
-      "meaning": "An item's predicted repository paths and change areas, its source and base commit. The running pickup's newest prediction stands; otherwise the newest trusted record stands, with labels or unknown when absent."
+      "meaning": "An item's predicted repository paths and change areas, its source and base commit. A pickup prediction also records its holder. The running pickup's newest prediction stands; otherwise the newest trusted record stands, with labels or unknown when absent."
+    },
+    {
+      "kind": "active",
+      "name": "tracker-pickup-holder",
+      "part": "marker",
+      "marker": "jig:pickup-holder",
+      "fieldType": null,
+      "fieldRequired": null,
+      "medium": "tracker",
+      "version": 1,
+      "key": "^(?:#[1-9]\\d*|[A-Za-z][A-Za-z0-9]*-[1-9]\\d*)$",
+      "writtenBy": "Jig",
+      "meaning": "An observation of the interactive pickup's harness, session or process id when available, and workspace digest. The envelope names the host and observation time. This record supplies no claim authority."
     },
     {
       "kind": "active",
@@ -339,7 +378,7 @@
       "version": 0,
       "key": null,
       "writtenBy": "Jig",
-      "meaning": "The epic planner's record of a move a person approved, with the reason, the destination, the approved digest and a token every run of that move shares; a second comment names the follow-up epic once it is filed, and a third withdraws the record when the move was refused before the child was reparented. Only a comment the planner's own credential or a trusted author wrote counts, and an issue found by the token counts only with the epic label. A rerun posts no second record, finds the follow-up epic by the recorded key first, and treats a withdrawn record as none."
+      "meaning": "The epic planner's record of a move a person approved, with the reason, the destination, the approved digest and a token every run of that move shares; a second comment names the follow-up epic once it is filed, and a third withdraws the record when the move was refused before the child was reparented. Only a comment the planner's own credential or a trusted author wrote counts, and an issue found by the token counts only with the epic label and the description the planner writes. A rerun posts no second record, finds the follow-up epic by the recorded key first, and treats a withdrawn record as none."
     },
     {
       "kind": "active",
@@ -365,7 +404,7 @@
       "version": 0,
       "key": null,
       "writtenBy": "Jig",
-      "meaning": "Identifies one blocker-override comment by its attempt id, so a retry checks trusted comments before posting and never duplicates a comment whose response was lost."
+      "meaning": "Identifies one blocker-override comment by its attempt id, so a retry checks trusted comments before posting. The check and the write are separate tracker calls, so another host or a lagging listing can still allow a duplicate."
     },
     {
       "kind": "active",
@@ -391,7 +430,7 @@
       "version": 1,
       "key": "^claim$",
       "writtenBy": "Jig",
-      "meaning": "The token a claim posts on an item before it writes the item, naming the claim's attempt, its session, its branch and the claimant, so another tool sees which session holds the item, and of two hosts claiming it at once the earliest marker wins; a claim a person started ahead of the item's open blockers adds an override naming their reason, the person and each blocker's key and state, which never decides who holds the item; beside it, each attempt records once how it ended (claimed, released or unresolved), and a marker whose attempt recorded released or unresolved holds nothing."
+      "meaning": "The token a claim posts on an item before it writes the item, naming the claim's attempt, its session, its branch and the claimant, with a holder observation for interactive pickups. Of two hosts claiming it at once the earliest marker wins; a claim a person started ahead of the item's open blockers adds an override naming their reason, the person and each blocker's key and state, which never decides who holds the item; beside it, each attempt records once how it ended (claimed, released or unresolved), and a marker whose attempt recorded released or unresolved holds nothing."
     },
     {
       "kind": "active",
@@ -404,7 +443,7 @@
       "version": 1,
       "key": "^claim$",
       "writtenBy": "Jig",
-      "meaning": "The token a claim posts on an item before it writes the item, naming the claim's attempt, its session, its branch and the claimant, so another tool sees which session holds the item, and of two hosts claiming it at once the earliest marker wins; a claim a person started ahead of the item's open blockers adds an override naming their reason, the person and each blocker's key and state, which never decides who holds the item; beside it, each attempt records once how it ended (claimed, released or unresolved), and a marker whose attempt recorded released or unresolved holds nothing."
+      "meaning": "The token a claim posts on an item before it writes the item, naming the claim's attempt, its session, its branch and the claimant, with a holder observation for interactive pickups. Of two hosts claiming it at once the earliest marker wins; a claim a person started ahead of the item's open blockers adds an override naming their reason, the person and each blocker's key and state, which never decides who holds the item; beside it, each attempt records once how it ended (claimed, released or unresolved), and a marker whose attempt recorded released or unresolved holds nothing."
     },
     {
       "kind": "active",
@@ -417,7 +456,7 @@
       "version": 1,
       "key": "^claim$",
       "writtenBy": "Jig",
-      "meaning": "The token a claim posts on an item before it writes the item, naming the claim's attempt, its session, its branch and the claimant, so another tool sees which session holds the item, and of two hosts claiming it at once the earliest marker wins; a claim a person started ahead of the item's open blockers adds an override naming their reason, the person and each blocker's key and state, which never decides who holds the item; beside it, each attempt records once how it ended (claimed, released or unresolved), and a marker whose attempt recorded released or unresolved holds nothing."
+      "meaning": "The token a claim posts on an item before it writes the item, naming the claim's attempt, its session, its branch and the claimant, with a holder observation for interactive pickups. Of two hosts claiming it at once the earliest marker wins; a claim a person started ahead of the item's open blockers adds an override naming their reason, the person and each blocker's key and state, which never decides who holds the item; beside it, each attempt records once how it ended (claimed, released or unresolved), and a marker whose attempt recorded released or unresolved holds nothing."
     },
     {
       "kind": "active",
@@ -862,9 +901,110 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200
-            }
+            },
+            "holder": true
           },
           "required": ["source", "base", "paths", "areas"],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "tracker-pickup-holder": {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "tracker-pickup-holder"
+            },
+            "v": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1
+            },
+            "key": {
+              "type": "string",
+              "pattern": "^(?:#[1-9]\\d*|[A-Za-z][A-Za-z0-9]*-[1-9]\\d*)$"
+            },
+            "writer": {
+              "type": "object",
+              "properties": {
+                "login": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "host": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "bootId": {
+                  "type": "string"
+                },
+                "pid": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "start": {
+                  "type": "string"
+                }
+              },
+              "required": ["host"],
+              "additionalProperties": true
+            },
+            "at": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$"
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": ["kind", "v", "key", "writer", "at"],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "holder": {
+              "type": "object",
+              "properties": {
+                "harness": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "session": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])",
+                      "maxLength": 200
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "workspace": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{16}(?![\\s\\S])"
+                }
+              },
+              "required": ["harness", "session", "workspace"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["holder"],
           "additionalProperties": true
         }
       ]
@@ -1606,6 +1746,7 @@
                     ]
                   }
                 },
+                "summaryAnswers": true,
                 "resolvedParks": {
                   "type": "array",
                   "items": {
@@ -1709,7 +1850,9 @@
                   }
                 },
                 "roundPaths": true,
+                "olderRoundPaths": true,
                 "churnAckRound": true,
+                "cutEscalationRound": true,
                 "roundRecords": true,
                 "roundRecordsLost": true,
                 "roundEvidence": true,
@@ -2541,6 +2684,7 @@
                     ]
                   }
                 },
+                "summaryAnswers": true,
                 "resolvedParks": {
                   "type": "array",
                   "items": {
@@ -2644,7 +2788,9 @@
                   }
                 },
                 "roundPaths": true,
+                "olderRoundPaths": true,
                 "churnAckRound": true,
+                "cutEscalationRound": true,
                 "roundRecords": true,
                 "roundRecordsLost": true,
                 "roundEvidence": true,
@@ -3420,6 +3566,7 @@
                 ]
               }
             },
+            "summaryAnswers": true,
             "resolvedParks": {
               "type": "array",
               "items": {
@@ -3523,7 +3670,9 @@
               }
             },
             "roundPaths": true,
+            "olderRoundPaths": true,
             "churnAckRound": true,
+            "cutEscalationRound": true,
             "roundRecords": true,
             "roundRecordsLost": true,
             "roundEvidence": true,
@@ -4295,6 +4444,7 @@
                 ]
               }
             },
+            "summaryAnswers": true,
             "resolvedParks": {
               "type": "array",
               "items": {
@@ -4398,7 +4548,9 @@
               }
             },
             "roundPaths": true,
+            "olderRoundPaths": true,
             "churnAckRound": true,
+            "cutEscalationRound": true,
             "roundRecords": true,
             "roundRecordsLost": true,
             "roundEvidence": true,
@@ -4631,7 +4783,49 @@
             "claimant": {
               "type": "string"
             },
-            "override": true
+            "holder": true,
+            "override": {
+              "type": "object",
+              "properties": {
+                "attempt": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "person": {
+                  "type": "string"
+                },
+                "blockers": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": ["key", "state"],
+                    "additionalProperties": true
+                  }
+                },
+                "preflight": {
+                  "const": "blockers"
+                }
+              },
+              "required": ["reason", "person", "blockers"],
+              "additionalProperties": true
+            }
           },
           "required": ["session", "branch", "claimant"],
           "additionalProperties": true
@@ -5731,6 +5925,105 @@
           },
           "required": ["childWatermark", "epicDescHash"],
           "additionalProperties": true
+        }
+      ]
+    },
+    "plan-epic-move-record": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string",
+              "minLength": 1
+            },
+            "issue": {
+              "type": "string",
+              "minLength": 1
+            },
+            "digest": {
+              "type": "string",
+              "minLength": 1
+            },
+            "to": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "epic": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": ["epic"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "newEpic": {
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "type": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": ["title"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["newEpic"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "backlog": {
+                      "const": true
+                    }
+                  },
+                  "required": ["backlog"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": ["token", "issue", "digest", "to"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string",
+              "minLength": 1
+            },
+            "destination": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": ["token", "destination"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string",
+              "minLength": 1
+            },
+            "retracted": {
+              "const": true
+            }
+          },
+          "required": ["token", "retracted"],
+          "additionalProperties": false
         }
       ]
     }

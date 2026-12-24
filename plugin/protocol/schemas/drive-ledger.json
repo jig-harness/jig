@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://jig-harness.dev/protocol/comment-markers/v6/schemas/drive-ledger.json",
+  "$id": "https://jig-harness.dev/protocol/comment-markers/v7/schemas/drive-ledger.json",
   "anyOf": [
     {
       "allOf": [
@@ -737,6 +737,7 @@
                 ]
               }
             },
+            "summaryAnswers": true,
             "resolvedParks": {
               "type": "array",
               "items": {
@@ -840,7 +841,9 @@
               }
             },
             "roundPaths": true,
+            "olderRoundPaths": true,
             "churnAckRound": true,
+            "cutEscalationRound": true,
             "roundRecords": true,
             "roundRecordsLost": true,
             "roundEvidence": true,
@@ -1672,6 +1675,7 @@
                 ]
               }
             },
+            "summaryAnswers": true,
             "resolvedParks": {
               "type": "array",
               "items": {
@@ -1775,7 +1779,9 @@
               }
             },
             "roundPaths": true,
+            "olderRoundPaths": true,
             "churnAckRound": true,
+            "cutEscalationRound": true,
             "roundRecords": true,
             "roundRecordsLost": true,
             "roundEvidence": true,
@@ -2539,6 +2545,7 @@
             ]
           }
         },
+        "summaryAnswers": true,
         "resolvedParks": {
           "type": "array",
           "items": {
@@ -2642,7 +2649,9 @@
           }
         },
         "roundPaths": true,
+        "olderRoundPaths": true,
         "churnAckRound": true,
+        "cutEscalationRound": true,
         "roundRecords": true,
         "roundRecordsLost": true,
         "roundEvidence": true,
@@ -3402,6 +3411,7 @@
             ]
           }
         },
+        "summaryAnswers": true,
         "resolvedParks": {
           "type": "array",
           "items": {
@@ -3505,7 +3515,9 @@
           }
         },
         "roundPaths": true,
+        "olderRoundPaths": true,
         "churnAckRound": true,
+        "cutEscalationRound": true,
         "roundRecords": true,
         "roundRecordsLost": true,
         "roundEvidence": true,

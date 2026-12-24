@@ -19,6 +19,7 @@ import { reply } from "../identity/joins.ts";
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
 import type { StorageRefusal } from "../storage/connection.ts";
+import type { SpendRefusal } from "../storage/launch-spend.ts";
 import { UNREAD_PROVIDER_POLICY } from "../intake/github-provider-policy.ts";
 import { keepWorkProviderRefusal } from "../storage/provider-refusal.ts";
 import { pullRepositoryId } from "../storage/repo-hold-labels.ts";
@@ -58,6 +59,8 @@ function requestRefusal(code: StorageRefusal): RequestRefusal {
     "already-consumed": "already-consumed",
     "key-reused": "key-reused",
     "grant-stale": "grant-stale",
+    "incarnation-fenced": "incarnation-fenced",
+    "owner-ineligible": "owner-ineligible",
     "combination-refused": "version-incompatible",
     "reconciliation-proof-invalid": "reconciliation-proof-invalid",
     "escalation-required": "reconciliation-proof-invalid",
@@ -136,6 +139,23 @@ export function effectHandlers(
     };
   }
 
+  /** An account that is out of budget can pay again later, so the host is told
+   * why and when. Any other refusal is about the effect. */
+  function notReserved(
+    message: Parameters<typeof refused>[0],
+    asked: Parameters<typeof refused>[1],
+    result: SpendRefusal | { readonly code: StorageRefusal },
+  ): HubReply {
+    if ("reason" in result)
+      throw new RequestRefusal(
+        "budget-exhausted",
+        result.retryMs,
+        undefined,
+        result.reason,
+      );
+    return refused(message, asked, result.code);
+  }
+
   /** One of this host's own effects. Another host's does not exist for it. */
   function owned(hostId: string, reservationId: string | undefined) {
     const effect =
@@ -154,15 +174,9 @@ export function effectHandlers(
     const repository = targetRepository(target);
     if (repository !== undefined && !repositories.includes(repository))
       throw new RequestRefusal("outside-scope");
-    if (
-      payload.ownerLeaseId !== undefined ||
-      payload.ownerGeneration !== undefined ||
-      "reviewAssignment" in target
-    )
-      return false;
+    if ("reviewAssignment" in target) return false;
     switch (payload.effectKind) {
       case "launch":
-        return payload.target.workflow !== "owner.duty";
       case "git.push":
         return true;
       case "forge.write":
@@ -218,6 +232,17 @@ export function effectHandlers(
         repo
           ? await context.githubParking?.(repo, enrollment.scope.repositories)
           : undefined;
+      const authorizedCloseLabels =
+        "action" in target &&
+        target.action === "state-transition" &&
+        target.sourceInstanceId === "github.com" &&
+        target.removeLabels?.length &&
+        repo
+          ? await context.githubCloseLabels?.(
+              repo,
+              enrollment.scope.repositories,
+            )
+          : undefined;
       const result = await hub.reserveEffect(
         {
           ...host,
@@ -227,9 +252,14 @@ export function effectHandlers(
           evidenceDeadlineAtMs: host.nowMs + EVIDENCE_MS,
         },
         dashboardApprovalHosts,
-        authorizedParking,
+        {
+          ...(authorizedParking ? { parking: authorizedParking } : {}),
+          ...(authorizedCloseLabels
+            ? { closeLabels: authorizedCloseLabels }
+            : {}),
+        },
       );
-      if (!result.ok) return refused(message, payload, result.code);
+      if (!result.ok) return notReserved(message, payload, result);
       const { workId, attempt, effectKind } = payload;
       return reply(context, message, "effect.reserved", {
         ...result.value,

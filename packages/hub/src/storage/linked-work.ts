@@ -8,6 +8,7 @@ import {
 import { type AssertedEdge, collapseItemLinks } from "./source-links.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import type { LinkedItems, PublishedLink } from "./work-items.ts";
+import { type WorkRepository, within } from "./work-repositories.ts";
 import type { WorkReadRows } from "./work-read-rows.ts";
 
 type Ref = SourceItemRef & { readonly workId: string };
@@ -53,8 +54,10 @@ export function* linkedWork(
   readRows: WorkReadRows,
   refs: readonly Ref[],
   managed: PublicationLinks,
-  repositoryIds: readonly string[],
+  repositoryIds: readonly WorkRepository[],
+  includeBlockers = true,
 ): Generator<void, ReadonlyMap<string, LinkedItems>> {
+  const relation = includeBlockers ? sql`1` : sql`e.relation<>'blocked-by'`;
   const rows = readRows<
     PeerRow & FacetedRow
   >(sql`WITH requested AS MATERIALIZED (
@@ -64,17 +67,17 @@ export function* linkedWork(
     ), edges AS (
       SELECT r.work_id,e.relation,0 AS incoming,e.peer_p AS partition,e.peer AS peer_item,
         e.assertion_source,e.source_rev
-      FROM requested AS r CROSS JOIN item_edge AS e WHERE e.p=r.p AND e.item=r.item
+      FROM requested AS r CROSS JOIN item_edge AS e WHERE e.p=r.p AND e.item=r.item AND ${relation}
       UNION ALL
       SELECT r.work_id,e.relation,1,e.p,e.item,e.assertion_source,e.source_rev
-      FROM requested AS r CROSS JOIN item_edge AS e WHERE e.peer_p=r.p AND e.peer=r.item
+      FROM requested AS r CROSS JOIN item_edge AS e WHERE e.peer_p=r.p AND e.peer=r.item AND ${relation}
       UNION ALL
       SELECT NULL,'',0,json_extract(value,'$[0]'),json_extract(value,'$[1]'),'',''
       FROM json_each(${`[${[...new Set([...managed.values()].flatMap((links) => links.map(({ peer }) => key(peer))))].join(",")}]`})
     )
     SELECT edges.*,${sourceItemFields} FROM edges LEFT JOIN source_item AS i
       ON i.p=edges.partition AND i.item=edges.peer_item
-      AND i.repo IN (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))
+      AND ${within(repositoryIds)}
     ORDER BY work_id,relation,incoming,partition,peer_item,assertion_source`);
   const peers = new Map<string, SourceItemView>();
   const asserted = new Map<string, AssertedEdge[]>();

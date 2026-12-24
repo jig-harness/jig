@@ -1,5 +1,5 @@
 import type { Socket } from "node:net";
-import { type RefusalCode, RequestRefusal } from "./refusal.ts";
+import { failedCheck, RequestRefusal } from "./refusal.ts";
 import type { HubRequestDeadline } from "./types.ts";
 
 export interface RequestScope {
@@ -28,14 +28,15 @@ export async function withinRequestDeadline<T>(
   const signal = controller.signal;
   const deadlineAt = performance.now() + timeoutMs;
   const deadlineAtMs = Math.min(now + timeoutMs, Number.MAX_SAFE_INTEGER);
-  function cancel(code: RefusalCode): void {
+  function cancel(error: RequestRefusal): void {
     if (signal.aborted) return;
-    const error = new RequestRefusal(code);
     controller.abort(error);
     reject(error);
   }
-  const expire = () => cancel("deadline-passed");
-  const disconnected = () => cancel("invalid-request");
+  const expire = () => cancel(new RequestRefusal("deadline-passed"));
+  // The sender hung up before the reply: it learns nothing, whatever is framed.
+  const disconnected = () =>
+    cancel(failedCheck("sender-left", "invalid-request"));
   function check(): void {
     if (performance.now() >= deadlineAt) expire();
     signal.throwIfAborted();

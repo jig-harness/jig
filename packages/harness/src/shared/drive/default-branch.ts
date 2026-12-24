@@ -46,6 +46,7 @@ async function ghAnswer(
   cwd?: string,
   timeoutSec?: number,
   repository?: string,
+  signal?: AbortSignal,
 ): Promise<
   | { ok: true; value: string }
   | { ok: false; reason: string; outbound: OutboundFailure }
@@ -56,6 +57,7 @@ async function ghAnswer(
     env: ghRepoEnvFor(repository ?? null),
     ...(cwd === undefined ? {} : { cwd }),
     ...(timeoutSec === undefined ? {} : { timeoutSec }),
+    ...(signal === undefined ? {} : { signal }),
   });
   const outbound = ghRunFailure(r, currentMs() - began);
   if (outbound === null) return ok(r.stdout);
@@ -74,10 +76,11 @@ async function gh<Code extends string>(
   cwd?: string,
   timeoutSec?: number,
   repository?: string,
+  signal?: AbortSignal,
 ): Promise<
   { ok: true; value: string } | { ok: false; failure: CausedFailure<Code> }
 > {
-  const answer = await ghAnswer(args, cwd, timeoutSec, repository);
+  const answer = await ghAnswer(args, cwd, timeoutSec, repository, signal);
   return answer.ok ? answer : failedBy(code, answer.outbound, answer.reason);
 }
 
@@ -96,8 +99,16 @@ async function ghJson(
   cwd?: string,
   timeoutSec?: number,
   repository?: string,
+  signal?: AbortSignal,
 ): Promise<Outcome<unknown, "unreadable">> {
-  const text = await gh(args, "unreadable", cwd, timeoutSec, repository);
+  const text = await gh(
+    args,
+    "unreadable",
+    cwd,
+    timeoutSec,
+    repository,
+    signal,
+  );
   return text.ok ? parsed(text.value, what) : text;
 }
 
@@ -105,6 +116,7 @@ async function ghJson(
 export async function repoTarget(
   path: string,
   slug?: string,
+  signal?: AbortSignal,
 ): Promise<Outcome<ForgeRepo, "unreadable">> {
   const read = await ghJson(
     [
@@ -116,6 +128,9 @@ export async function repoTarget(
     ],
     "the repository view",
     path,
+    undefined,
+    undefined,
+    signal,
   );
   if (!read.ok) return read;
   const out = read.value;
@@ -139,8 +154,9 @@ const pathPart = (path: string) =>
 async function pullBase(
   repo: ForgeRepo,
   pr: number,
+  signal?: AbortSignal,
 ): Promise<Outcome<string, "unreadable">> {
-  const view = await repoJson(repo, `pulls/${pr}`, "the pull request");
+  const view = await repoJson(repo, `pulls/${pr}`, "the pull request", signal);
   if (!view.ok) return view;
   const base =
     isRecord(view.value) && isRecord(view.value.base)
@@ -156,6 +172,7 @@ function repoJson(
   repo: ForgeRepo,
   path: string,
   what: string,
+  signal?: AbortSignal,
 ): Promise<Outcome<unknown, "unreadable">> {
   return ghJson(
     ["api", `repos/${repo.slug}/${path}`],
@@ -163,6 +180,7 @@ function repoJson(
     undefined,
     undefined,
     repo.slug,
+    signal,
   );
 }
 
@@ -174,9 +192,15 @@ function repoJson(
 async function branchCommit(
   repo: ForgeRepo,
   branch: string,
+  signal?: AbortSignal,
 ): Promise<Outcome<string, "unreadable">> {
   const where = `the branch ${branch} of ${repo.slug}`;
-  const read = await repoJson(repo, `git/ref/heads/${pathPart(branch)}`, where);
+  const read = await repoJson(
+    repo,
+    `git/ref/heads/${pathPart(branch)}`,
+    where,
+    signal,
+  );
   if (!read.ok)
     return failed(
       "unreadable",
@@ -194,11 +218,13 @@ async function branchCommit(
 async function pullRequestRules(
   repo: ForgeRepo,
   branch: string,
+  signal?: AbortSignal,
 ): Promise<Outcome<Record<string, unknown>[], "unreadable">> {
   const rules = await repoJson(
     repo,
     `rules/branches/${pathPart(branch)}?per_page=100`,
     `the rules of ${branch}`,
+    signal,
   );
   if (!rules.ok) return rules;
   return Array.isArray(rules.value)
@@ -220,15 +246,16 @@ async function pullRequestRules(
 async function requiresPullRequest(
   repo: ForgeRepo,
   branch: string,
+  signal?: AbortSignal,
 ): Promise<Outcome<boolean, "unreadable">> {
-  const rules = await pullRequestRules(repo, branch);
+  const rules = await pullRequestRules(repo, branch, signal);
   if (!rules.ok) return rules;
   if (rules.value.length > 0) {
-    await warnOfBypass(repo, branch, rules.value);
+    await warnOfBypass(repo, branch, rules.value, signal);
     return ok(true);
   }
   // No rule applies to a branch that does not exist either.
-  const exists = await branchCommit(repo, branch);
+  const exists = await branchCommit(repo, branch, signal);
   return exists.ok ? ok(false) : exists;
 }
 
@@ -236,6 +263,7 @@ async function requiresPullRequest(
 async function bypassActors(
   repo: ForgeRepo,
   rules: readonly Record<string, unknown>[],
+  signal?: AbortSignal,
 ): Promise<{ actors: Set<string>; hidden: boolean }> {
   const actors = new Set<string>();
   let hidden = false;
@@ -243,7 +271,7 @@ async function bypassActors(
     // The forge leaves the list out for a reader without write access to the ruleset.
     const read =
       typeof id === "number"
-        ? await repoJson(repo, `rulesets/${id}`, `ruleset ${id}`)
+        ? await repoJson(repo, `rulesets/${id}`, `ruleset ${id}`, signal)
         : null;
     const listed =
       read?.ok && isRecord(read.value) ? read.value.bypass_actors : undefined;
@@ -270,15 +298,16 @@ async function warnOfBypass(
   repo: ForgeRepo,
   branch: string,
   rules: readonly Record<string, unknown>[],
+  signal?: AbortSignal,
 ): Promise<void> {
   const key = `${repo.slug}@${branch}`;
   if (branch === repo.defaultBranch || compared.has(key)) return;
   compared.add(key);
-  const own = await bypassActors(repo, rules);
+  const own = await bypassActors(repo, rules, signal);
   if (own.actors.size === 0) return;
-  const defaults = await pullRequestRules(repo, repo.defaultBranch);
+  const defaults = await pullRequestRules(repo, repo.defaultBranch, signal);
   if (!defaults.ok) return;
-  const theirs = await bypassActors(repo, defaults.value);
+  const theirs = await bypassActors(repo, defaults.value, signal);
   if (theirs.hidden) return;
   const extra = [...own.actors].filter((actor) => !theirs.actors.has(actor));
   if (extra.length > 0)
@@ -289,20 +318,26 @@ async function warnOfBypass(
 
 /**
  * `requiresPullRequest` for the repository the checkout at `path` belongs
- * to, as a policy read's guard of a base other than the default branch.
+ * to (or the explicitly named repository), as a policy read's guard of a
+ * base other than the default branch.
  */
 export function reviewedBranchOf(
   path: string,
+  slug?: string | null,
 ): (branch: string) => Promise<Outcome<boolean, "unreadable">> {
   let repo: Promise<Outcome<ForgeRepo, "unreadable">> | undefined;
   return async (branch) => {
-    repo ??= repoTarget(path);
+    if (slug === null)
+      return unreadable(
+        "the claim policy remote does not name a GitHub repository",
+      );
+    repo ??= repoTarget(path, slug);
     const target = await repo;
     return target.ok ? requiresPullRequest(target.value, branch) : target;
   };
 }
 
-/** The configuration file one commit of one branch holds; `null` when it has none. */
+/** The file one commit of one branch holds; `null` when it has none. */
 export interface BranchPolicy {
   branch: string;
   commit: string;
@@ -310,35 +345,40 @@ export interface BranchPolicy {
 }
 
 /**
- * Pull request `pr`'s policy: the configuration of the branch it merges
- * into, never its head's. A pull request chooses its own base, so a base
- * other than the default branch counts only when the forge requires a pull
- * request for changes into it (`requiresPullRequest`). A base the forge
- * leaves open to direct pushes, such as a stacked layer's branch, gives way
- * to the default branch's policy.
+ * Pull request `pr`'s policy: the file at `path` (`.config/jig.yaml` by
+ * default) on the branch it merges into, never its head's. A pull request
+ * chooses its own base, so a base other than the
+ * default branch counts only when the forge requires a pull request for
+ * changes into it (`requiresPullRequest`). A base the forge leaves open to
+ * direct pushes, such as a stacked layer's branch, gives way to the default
+ * branch's policy.
  *
  * The base is read once and the policy at one commit, then the base is read
  * again: a pull request retargeted meanwhile is refused, so the caller never
  * applies one base's policy to work that merges into another. A read that
- * fails fails the whole: the caller fails closed.
+ * fails, one `signal` ends included, fails the whole: the caller fails closed.
  */
 export async function pullPolicy(
   repo: ForgeRepo,
   pr: number,
+  path: string = OVERLAY_RELPATH,
+  signal?: AbortSignal,
 ): Promise<Outcome<BranchPolicy, "unreadable">> {
-  const base = await pullBase(repo, pr);
+  const base = await pullBase(repo, pr, signal);
   if (!base.ok) return base;
   const own =
     base.value === repo.defaultBranch
       ? ok(true)
-      : await requiresPullRequest(repo, base.value);
+      : await requiresPullRequest(repo, base.value, signal);
   if (!own.ok) return own;
   const policy = await branchPolicy(
     repo,
     own.value ? base.value : repo.defaultBranch,
+    path,
+    signal,
   );
   if (!policy.ok) return policy;
-  const now = await pullBase(repo, pr);
+  const now = await pullBase(repo, pr, signal);
   if (!now.ok) return now;
   return now.value === base.value
     ? policy
@@ -348,17 +388,19 @@ export async function pullPolicy(
 }
 
 /**
- * The repository's configuration file as `branch` holds it on the forge at
- * its tip, never a checkout's copy. The branch is resolved to a commit
- * first, so a missing file is told apart from a missing branch.
+ * The file at `path` (`.config/jig.yaml` by default) as `branch` holds it
+ * on the forge at its tip, never a checkout's copy. The branch is resolved
+ * to a commit first, so a missing file is told apart from a missing branch.
  */
 export async function branchPolicy(
   repo: ForgeRepo,
   branch: string,
+  path: string = OVERLAY_RELPATH,
+  signal?: AbortSignal,
 ): Promise<Outcome<BranchPolicy, "unreadable">> {
-  const commit = await branchCommit(repo, branch);
+  const commit = await branchCommit(repo, branch, signal);
   if (!commit.ok) return commit;
-  const config = await fileAt(repo, commit.value, OVERLAY_RELPATH);
+  const config = await fileAt(repo, commit.value, path, signal);
   return config.ok
     ? ok({ branch, commit: commit.value, config: config.value })
     : config;
@@ -372,11 +414,16 @@ async function fileAt(
   repo: ForgeRepo,
   commit: string,
   path: string,
+  signal?: AbortSignal,
 ): Promise<Outcome<string | null, "unreadable">> {
   const where = `${path} on ${repo.slug}@${commit}`;
   const r = await ghCall(
     ["api", `repos/${repo.slug}/contents/${pathPart(path)}?ref=${commit}`],
-    { stderr: "pipe", env: ghRepoEnv() },
+    {
+      stderr: "pipe",
+      env: ghRepoEnv(),
+      ...(signal === undefined ? {} : { signal }),
+    },
   );
   const outbound = ghRunFailure(r);
   if (outbound !== null) {

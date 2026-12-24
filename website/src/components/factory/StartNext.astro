@@ -1,0 +1,210 @@
+---
+// "What starts next?": a reader sets the situation of one issue and sees what
+// the hub does with it, and why. The rule is lib/start-next.ts's. Without
+// JavaScript the possible results stand under each other.
+import { OUTCOMES } from "../../lib/start-next.ts";
+
+const INPUTS = [
+  { id: "label", name: "It has the label your team chose", note: "Anyone who can label issues can start work this way.", on: true },
+  { id: "blocked", name: "Another open issue blocks it", note: "The tracker shows which issue has to come first.", on: false },
+  { id: "held", name: "A person has put it on hold", note: "Someone wants to look at it before an agent does.", on: false },
+  { id: "room", name: "A machine has a free place", note: "Each machine says how many agents it can run.", on: true },
+];
+const READS = [
+  { says: "It finds the label, so the issue is meant for an agent.", when: "label" },
+  { says: "It finds no label and stops here.", when: "none" },
+];
+const LOOKS = [
+  { says: "The issue is not on hold, and nothing has to be done first.", when: "free" },
+  { says: "The issue is on hold.", when: "held" },
+  { says: "Another issue has to be closed first.", when: "blocked" },
+  { says: "It does not look any further.", when: "none" },
+];
+---
+
+<div class="board next" data-next role="group" aria-label="What the hub does with an issue">
+  <form class="inputs">
+    <p class="eyebrow">An issue in your tracker</p>
+    <p class="name display">Shorten the sign-up form</p>
+    {
+      INPUTS.map((i) => (
+        <label>
+          <input type="checkbox" name={i.id} checked={i.on} />
+          <span>{i.name}<small>{i.note}</small></span>
+        </label>
+      ))
+    }
+  </form>
+  <div class="results" aria-live="polite">
+    <p class="eyebrow">What the hub does</p>
+    <ol>
+      <li class="checking"><strong>It reads the issue</strong><div class="stack">{READS.map((r) => <p data-reads={r.when}>{r.says}</p>)}</div></li>
+      <li class="checking"><strong>It looks for a reason to wait</strong><div class="stack">{LOOKS.map((r) => <p data-looks={r.when}>{r.says}</p>)}</div></li>
+      <li class="outcome"><div class="stack">{Object.entries(OUTCOMES).map(([id, o]) => <div data-outcome={id} class={o.tone}><strong>{o.title}</strong><p>{o.text}</p></div>)}</div></li>
+    </ol>
+  </div>
+</div>
+
+<script>
+  import { outcomeOf } from "../../lib/start-next.ts";
+
+  for (const figure of document.querySelectorAll<HTMLElement>("[data-next]")) {
+    const form = figure.querySelector("form");
+    if (!form) continue;
+    const show = (part: "reads" | "looks" | "outcome", name: string) => {
+      for (const text of figure.querySelectorAll<HTMLElement>(`[data-${part}]`))
+        text.classList.toggle("now", text.dataset[part] === name);
+    };
+    const decide = () => {
+      const set = new FormData(form);
+      const is = (name: string) => set.has(name);
+      const s = { label: is("label"), blocked: is("blocked"), held: is("held"), room: is("room") };
+      const reason = s.held ? "held" : s.blocked ? "blocked" : "free";
+      show("reads", s.label ? "label" : "none");
+      show("looks", s.label ? reason : "none");
+      show("outcome", outcomeOf(s));
+    };
+    form.addEventListener("change", decide);
+    form.addEventListener("submit", (event) => event.preventDefault());
+    figure.classList.add("live");
+    decide();
+  }
+</script>
+
+<style>
+  .next {
+    display: grid;
+    grid-template-columns: 1fr 1.15fr;
+  }
+  .inputs,
+  .results {
+    padding: clamp(24px, 3vw, 48px);
+  }
+  .inputs {
+    border-right: 1px solid var(--line);
+  }
+  .results {
+    background: linear-gradient(125deg, color-mix(in srgb, var(--accent) 5%, transparent), transparent);
+  }
+  .eyebrow {
+    margin: 0;
+  }
+  .name {
+    max-width: 22ch;
+    margin: 14px 0 18px;
+    font-size: clamp(23px, 2.1vw, 30px);
+    line-height: 1.16;
+  }
+  label {
+    display: flex;
+    align-items: start;
+    gap: 14px;
+    padding: 9px 0;
+    font-weight: 680;
+    line-height: 1.4;
+    cursor: pointer;
+  }
+  .next:not(:global(.live)) label {
+    cursor: default;
+  }
+  .next:not(:global(.live)) :is(input, .checking) {
+    display: none;
+  }
+  input {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    margin: 1px 0 0;
+    accent-color: var(--accent);
+  }
+  small {
+    display: block;
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 500;
+  }
+  ol {
+    margin: 26px 0 0;
+    padding: 0 0 0 10px;
+    list-style: none;
+  }
+  li {
+    position: relative;
+    padding: 0 0 26px 32px;
+  }
+  li:last-child {
+    padding-bottom: 0;
+  }
+  /* The hub looks from the top down, along one wire. */
+  li::before {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    left: -7px;
+    top: 5px;
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--accent);
+    border-radius: 50%;
+    background: var(--card);
+    box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 48%, transparent);
+  }
+  li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    inset: 12px auto -8px -1px;
+    width: 2px;
+    background: color-mix(in srgb, var(--accent) 45%, var(--card));
+  }
+  li p {
+    margin: 4px 0 0;
+    color: var(--muted);
+  }
+  strong {
+    font-size: 17px;
+  }
+  .outcome strong {
+    font-size: clamp(22px, 1.9vw, 27px);
+    letter-spacing: -0.035em;
+    line-height: 1.2;
+  }
+  .begins strong {
+    color: var(--accent);
+  }
+  .wait strong {
+    color: var(--amber);
+  }
+  .outcome:has(.wait:global(.now))::before {
+    border-color: var(--amber);
+    box-shadow: 0 0 14px color-mix(in srgb, var(--amber) 48%, transparent);
+  }
+  .next:not(:global(.live)) .outcome .stack > * + * {
+    margin-top: 16px;
+  }
+  @media (width <= 860px) {
+    .next {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .inputs,
+    .results {
+      padding-block: 14px;
+    }
+    .name {
+      margin: 6px 0 8px;
+    }
+    label {
+      padding: 5px 0;
+    }
+    ol {
+      margin-top: 14px;
+    }
+    li {
+      padding-bottom: 12px;
+    }
+    .inputs {
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+    }
+  }
+</style>

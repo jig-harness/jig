@@ -54,6 +54,10 @@
             "account": {
               "$ref": "common.schema.json#/$defs/accountBudgetName"
             },
+            "metered": {
+              "const": true,
+              "type": "boolean"
+            },
             "effort": {
               "enum": ["low", "medium", "high", "max"],
               "type": "string"
@@ -65,6 +69,9 @@
             "supplier": {
               "type": "string",
               "pattern": "^[a-z][a-z0-9-]{0,63}$"
+            },
+            "briefProfile": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
             }
           },
           "additionalProperties": false
@@ -413,6 +420,16 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 64
+            },
+            "removeLabels": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "maxItems": 64,
+              "uniqueItems": true
             },
             "bodyDigest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"

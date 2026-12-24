@@ -51,7 +51,6 @@ import { now } from "../time.ts";
 import { TOOL_IDS, TOOLS, type ToolId } from "../tools.ts";
 import {
   type Admission,
-  LAUNCH_PROOF,
   type Proof,
   provenTargets,
   type VerifierMemory,
@@ -64,6 +63,7 @@ import {
   githubToken,
   machineTransport,
 } from "./github.ts";
+import { LAUNCH_PROOF } from "./launch-proof.ts";
 import { operatorRegistries } from "./registries.ts";
 import { runTargets } from "./run-targets.ts";
 import { WORKFLOW_NAMES, type WorkflowName, WORKFLOWS } from "./workflows.ts";
@@ -177,8 +177,9 @@ export function admissionFor(
   const read = githubToken(record.programs, place.caller.cwd, env);
   return "token" in read
     ? ok({
-        github: githubAs(read.token, machineTransport(), signal),
+        github: githubAs(read.token, machineTransport(read.token, env), signal),
         registries: registries.value,
+        env,
       })
     : refuse(
         "authority-unverified",
@@ -231,7 +232,7 @@ async function targetsProblem(
   if (!Bun.deepEquals(again.value, proof.value))
     return refuse(
       "authority-unverified",
-      "what GitHub shows of the repositories this run writes to changed while it was being proven (an ID, an owner or a fork's parent); start it again",
+      "what GitHub shows of the repositories this run writes to changed while it was being proven (an ID, an owner, a fork's parent or a pull request's head); start it again",
     );
   // The second proof took its time as well.
   const last = seen();

@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  renameSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -79,6 +80,43 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     signIn: codexHome,
   };
   const claude: Runner = { ...RUNNER, name: "claude", kind: "claude" };
+
+  test("a tool hold is local to one runner, is logged once, and expires for a retry", () => {
+    let atMs = nowMs;
+    const events: string[] = [];
+    const peer = { ...codex, name: "peer" };
+    const runners = openRunners({
+      config: {
+        harness: harness("exit 2"),
+        runners: [codex, peer],
+      },
+      unitSignIn: {},
+      clock: { ...clock, now: () => atMs },
+      log: (event) => events.push(event),
+      changed: () => undefined,
+    });
+    const refusal = {
+      kind: "refused" as const,
+      code: "dependency-unavailable",
+      reason: "The installed program could not be started",
+      toolUnavailable: true as const,
+    };
+    runners.learnSaved(runners.savedRefusal(codex)(refusal));
+    runners.learn(codex, refusal);
+    expect(runners.isUsable(codex)).toBe(false);
+    expect(runners.isUsable(peer)).toBe(true);
+    expect(runners.toolHolds()).toEqual([
+      { scope: "selected", name: codex.name, retryAtMs: nowMs + 300_000 },
+    ]);
+    expect(events.filter((event) => event === "runner-skipped")).toHaveLength(
+      1,
+    );
+    atMs += 300_000;
+    runners.lookAgain();
+    expect(runners.isUsable(codex)).toBe(true);
+    expect(runners.toolHolds()).toEqual([]);
+    expect(events).toContain("runner-tool-recheck");
+  });
 
   test.each([
     [
@@ -186,6 +224,99 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     ]);
   });
 
+  describe("a refusal saved before a restart", () => {
+    const HOUR_MS = 3_600_000;
+    const keyFile = join(scratch, "saved-refusal.key");
+    const provider: Runner = {
+      ...RUNNER,
+      name: "provider",
+      model: "vendor/model-v1",
+      baseUrl: "https://provider.example/anthropic",
+      signIn: keyFile,
+    };
+    const unit: Runner = { ...RUNNER, name: "unit" };
+    let atMs = nowMs;
+    const open = (token = "first") => {
+      let skipped: readonly Skip[] = [];
+      const runners = openRunners({
+        config: {
+          state: mkdtempSync(join(scratch, "saved-refusal-")),
+          instance: "hub",
+          harness: harness("exit 2"),
+          runners: [provider, unit],
+        },
+        unitSignIn: { [CLAUDE_SIGN_IN]: token },
+        clock: { ...clock, now: () => atMs },
+        elapsed: () => atMs - nowMs,
+        log: () => undefined,
+        changed: (now) => {
+          skipped = now;
+        },
+      });
+      return { runners, skipped: () => skipped };
+    };
+    /** What the next process reads from the slot. */
+    const refuse = (runner: Runner, code: string, retryAtMs?: number) => {
+      atMs = nowMs;
+      writeFileSync(keyFile, "first-key\n");
+      const said = { kind: "refused" as const, code, reason: "Refused" };
+      return JSON.parse(
+        JSON.stringify(
+          open().runners.savedRefusal(runner)({
+            ...said,
+            ...(retryAtMs === undefined ? {} : { retryAtMs }),
+          }),
+        ),
+      );
+    };
+
+    test.each([
+      ["budget-exhausted", "limit"],
+      ["credential-revoked", "sign-in"],
+    ] as const)("without a time counts from the refusal (%s)", (code, why) => {
+      const saved = refuse(provider, code);
+      const untilMs = nowMs + HOUR_MS;
+      atMs = untilMs - 600_000;
+      const early = open();
+      early.runners.learnSaved(saved);
+      expect(early.skipped()).toEqual([{ runner: "provider", why, untilMs }]);
+      atMs = untilMs;
+      const late = open();
+      late.runners.learnSaved(saved);
+      expect(late.skipped()).toEqual([]);
+      expect(late.runners.canLaunch(provider)).toBe(true);
+    });
+
+    test("a renewed credential at the same sign-in retains its saved wait", () => {
+      const untilMs = nowMs + 2 * HOUR_MS;
+      const ofFile = refuse(provider, "budget-exhausted", untilMs);
+      const ofUnit = refuse(unit, "budget-exhausted", untilMs);
+      const next = `${keyFile}.next`;
+      writeFileSync(next, "second-key\n");
+      renameSync(next, keyFile);
+      const replaced = open("second");
+      replaced.runners.learnSaved(ofFile);
+      replaced.runners.learnSaved(ofUnit);
+      expect(replaced.skipped()).toEqual([
+        { runner: "provider", why: "limit", untilMs },
+        { runner: "unit", why: "limit", untilMs },
+      ]);
+      expect(replaced.runners.canLaunch(provider)).toBe(false);
+      const kept = open("first");
+      kept.runners.learnSaved(ofUnit);
+      expect(kept.skipped()).toEqual([
+        { runner: "unit", why: "limit", untilMs },
+      ]);
+    });
+
+    test("keeps nothing of the runner when its account is not the reason", () => {
+      expect(refuse(provider, "dependency-unavailable")).toEqual({
+        code: "dependency-unavailable",
+        reason: "Refused",
+      });
+    });
+  });
+
   test("isolates Antigravity sign-in, accepts unknown limits, and recovers when its token file changes", async () => {
     const agyHome = join(scratch, "agy-home");
     const tokenDir = join(agyHome, ".gemini", "antigravity-cli");
@@ -241,7 +372,7 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     });
     expect(revoked.isUsable(antigravity)).toBe(false);
     utimesSync(tokenFile, 3, 3);
-    expect(revoked.isUsable(antigravity)).toBe(true);
+    expect(revoked.isUsable(antigravity)).toBe(false);
   });
 
   test("isolates OpenCode key file and baseUrl, skips on limit or revoked key, and recovers when key changes", async () => {
@@ -420,7 +551,7 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     });
     expect(runners.isUsable(custom)).toBe(false);
     utimesSync(keyFile, 3, 3);
-    expect(runners.isUsable(custom)).toBe(true);
+    expect(runners.isUsable(custom)).toBe(false);
   });
 });
 

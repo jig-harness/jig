@@ -52,12 +52,160 @@ function readHarnessCalls(world: World): HarnessCall[] {
     .map((line) => JSON.parse(line) as HarnessCall);
 }
 
+function currentToolHolds(world: World) {
+  const { hub } = world.hub;
+  const [host] = hub.enrollments();
+  if (!host) return undefined;
+  const { sample } = hub.hostCapacityFacts(host.hostId, world.clock.now());
+  return sample?.boot === host.boot ? sample.report.runnerToolHolds : undefined;
+}
+
 describe("dispatcher runner kinds", () => {
   let suite: Suite;
   beforeAll(async () => {
     suite = await startSuite({ managed: false });
   }, SLOW);
   afterAll(() => suite?.stop());
+
+  test(
+    "a tool that cannot start leaves the pickup try for another runner",
+    async () => {
+      await using world = await openExecutionHost(suite, "tool-unavailable");
+      const wrapper = installStandIn(world, {
+        refusals: {
+          "gpt-5.3-codex": {
+            code: "dependency-unavailable",
+            reason: "Codex could not be started",
+            toolUnavailable: true,
+          },
+        },
+      });
+      world.configure(
+        { program: wrapper },
+        {
+          runners: [
+            {
+              name: "primary",
+              kind: "codex",
+              model: "gpt-5.3-codex",
+              procedure: "do-item",
+              minutes: 15,
+              slots: 1,
+            },
+            {
+              name: "backup",
+              kind: "codex",
+              model: "gpt-5.4",
+              procedure: "do-item",
+              minutes: 15,
+              slots: 1,
+            },
+          ],
+        },
+      );
+      const loop = world.start();
+      await loop.event("following");
+      await world.offer({ item: 26, offerId: hex("1"), remaining: 1 });
+      expect(await loop.event("released")).toMatchObject({
+        workId: workIdOf(26),
+        reason: "runner-tool-unavailable",
+      });
+      expect(await loop.event("runner-skipped")).toMatchObject({
+        runner: "primary",
+        why: "tool",
+        reason: "Codex could not be started",
+      });
+      using db = new Database(world.hub.config.databasePath, {
+        readonly: true,
+      });
+      const pickup = db
+        .query<{ remaining: number; evaluation: number }, [string]>(
+          "SELECT remaining,evaluation FROM work_order WHERE p='work' AND work_id=?",
+        )
+        .get(workIdOf(26));
+      assert(pickup);
+      expect(pickup.remaining).toBe(1);
+      loop.child.kill("SIGTERM");
+      await loop.ended(0);
+      const restarted = world.start();
+      await restarted.event("following");
+      await eventually("the released pickup's tool hold survives restart", () =>
+        currentToolHolds(world)?.find(
+          ({ scope, name }) => scope === "selected" && name === "primary",
+        ),
+      );
+      await world.offer({
+        item: 26,
+        offerId: hex("2"),
+        evaluation: pickup.evaluation + 1,
+      });
+      await eventually("the backup takes the same issue", () =>
+        readHarnessCalls(world).find(
+          ({ call, model }) => call === "order" && model === "gpt-5.4",
+        ),
+      );
+      expect(
+        readHarnessCalls(world)
+          .filter(({ call }) => call === "order")
+          .map(({ model }) => model),
+      ).toEqual(["gpt-5.3-codex", "gpt-5.4"]);
+      await eventually("the backup finishes the pickup", () =>
+        world.calls().find(({ call }) => call === "finish"),
+      );
+      writeFileSync(
+        world.path("runner-kind-plan.json"),
+        JSON.stringify({
+          refusals: {
+            "gpt-5.4": {
+              code: "dependency-unavailable",
+              reason: "The agent exited with code 1",
+            },
+          },
+        }),
+      );
+      await world.offer({ item: 27, offerId: hex("3"), remaining: 1 });
+      await eventually(
+        "a failure after launch still consumes the try",
+        () =>
+          db
+            .query<{ terminal: string }, [string]>(
+              "SELECT terminal FROM attempt WHERE p='work' AND work_id=?",
+            )
+            .get(workIdOf(27))?.terminal === "released:completed",
+      );
+      expect(
+        db
+          .query<{ remaining: number }, [string]>(
+            "SELECT remaining FROM work_order WHERE p='work' AND work_id=?",
+          )
+          .get(workIdOf(27))?.remaining,
+      ).toBe(0);
+    },
+    SLOW,
+  );
+
+  test(
+    "a pre-claim installation tool failure reports the broken tool on Health",
+    async () => {
+      await using world = await openExecutionHost(suite, "installation-tool");
+      world.configure({
+        program: installStandIn(world, { installationTool: "opencode" }),
+      });
+      const loop = world.start();
+      await loop.event("following");
+      await world.offer({ item: 28, offerId: hex("4"), remaining: 1 });
+      await eventually("the missing tool is visible in the host sample", () =>
+        currentToolHolds(world)?.find(
+          ({ scope, name }) => scope === "installation" && name === "opencode",
+        ),
+      );
+      expect(world.slots()).toEqual([]);
+      expect(
+        readHarnessCalls(world).filter(({ call }) => call === "order"),
+      ).toEqual([]);
+    },
+    SLOW,
+  );
 
   test(
     "restart gives back a launched pickup without a saved refusal as host-shutdown",
@@ -409,6 +557,139 @@ describe("dispatcher runner kinds", () => {
       });
       expect(allOrders[2]?.env).toEqual({
         CLAUDE_CODE_OAUTH_TOKEN: "claude-only-secret",
+      });
+    },
+    SLOW,
+  );
+
+  test(
+    "a saved refusal restores the provider's limit when the dispatcher stops before session end",
+    async () => {
+      await using world = await openExecutionHost(suite, "saved-refusal-end");
+      const providerKey = world.path("provider.key");
+      writeFileSync(providerKey, "provider-only-secret\n", { mode: 0o600 });
+      const claudeFile = world.path("claude.env");
+      writeFileSync(claudeFile, "CLAUDE_CODE_OAUTH_TOKEN=claude-only-secret\n");
+      const wrapper = installStandIn(world, {
+        limits: {
+          claude: { state: "unknown", reason: "no subscription scope" },
+        },
+      });
+      world.configure(
+        { program: wrapper },
+        {
+          runners: [
+            {
+              name: "provider",
+              kind: "claude",
+              model: "vendor/model-v1",
+              baseUrl: "https://provider.example/anthropic",
+              procedure: "do-item",
+              minutes: 15,
+              slots: 1,
+              signIn: providerKey,
+            },
+            {
+              name: "claude",
+              kind: "claude",
+              model: "claude-sonnet-5-5",
+              procedure: "do-item",
+              minutes: 15,
+              slots: 1,
+              signIn: claudeFile,
+            },
+          ],
+        },
+      );
+      const loop = world.start({
+        CLAUDE_CODE_OAUTH_TOKEN: "unit-claude-secret",
+        ANTHROPIC_AUTH_TOKEN: "unit-provider-secret",
+        ANTHROPIC_BASE_URL: "https://unit-endpoint.example/anthropic",
+        ANTHROPIC_API_KEY: "unit-api-key",
+        CODEX_HOME: world.path("unit-codex"),
+      });
+      await loop.event("following");
+
+      const resetsAtMs = world.clock.now() + 13 * 86_400_000;
+      const until =
+        Temporal.Instant.fromEpochMilliseconds(resetsAtMs).toString();
+      writeFileSync(
+        world.path("runner-kind-plan.json"),
+        JSON.stringify({
+          limits: {
+            claude: { state: "unknown", reason: "no subscription scope" },
+          },
+          refusals: {
+            "vendor/model-v1": {
+              code: "budget-exhausted",
+              retryMs: 86_400_000,
+              resetsAtMs,
+              reason: "provider rate limit",
+            },
+          },
+          endBusy: "end-busy",
+        }),
+      );
+      const busy = world.path("end-busy");
+      writeFileSync(busy, "");
+      await world.offer({ item: 62, offerId: hex("8"), remaining: 1 });
+      await eventually("the refused worker's session waits to end", () =>
+        readHarnessCalls(world).find(({ call }) => call === "end-waiting"),
+      );
+      loop.child.kill("SIGKILL");
+      await loop.child.exited;
+      expect(world.slots()).toMatchObject([
+        {
+          phase: "launched",
+          refused: {
+            code: "budget-exhausted",
+            runner: "provider",
+            account: {
+              untilMs: resetsAtMs,
+              revision: 0,
+              key: expect.any(String),
+            },
+          },
+        },
+      ]);
+      rmSync(busy);
+      const next = world.start();
+      expect(await next.event("released")).toMatchObject({
+        workId: workIdOf(62),
+        reason: "runner-budget-exhausted",
+      });
+      await next.event("following");
+      expect(await next.event("runner-skipped")).toMatchObject({
+        runner: "provider",
+        why: "limit",
+        until,
+      });
+      using db = new Database(world.hub.config.databasePath, {
+        readonly: true,
+      });
+      const pickup = db
+        .query<{ remaining: number; evaluation: number }, [string]>(
+          "SELECT remaining,evaluation FROM work_order WHERE p='work' AND work_id=?",
+        )
+        .get(workIdOf(62));
+      assert(pickup);
+      expect(pickup.remaining).toBe(1);
+      await world.offer({
+        item: 62,
+        offerId: hex("9"),
+        evaluation: pickup.evaluation + 1,
+      });
+      await eventually(
+        "second order finished on standard claude",
+        () =>
+          readHarnessCalls(world).filter((c) => c.call === "order").length ===
+          2,
+      );
+      const orders = readHarnessCalls(world).filter((c) => c.call === "order");
+      expect(orders[1]).toMatchObject({
+        workId: workIdOf(62),
+        attempt: 2,
+        model: "claude-sonnet-5-5",
       });
     },
     SLOW,

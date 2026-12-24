@@ -3,11 +3,16 @@
 // what ends it (docs/adr/ADR-0036).
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import type {
+  ViewerBatchReply,
+  ViewerSnapshotReply,
+} from "../../packages/protocol/src/contract/entry.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { holdIdOf } from "../../packages/hub/src/storage/work-id.ts";
 import { deliver, stop } from "./hub-offers-fixture.ts";
 import {
   asked,
+  FORGE,
   openQuestions,
   type Questions,
   questionOf,
@@ -113,6 +118,87 @@ test("a dashboard that does not know the question sees nothing of it", async () 
   await askOnce(on);
   expect(await on.inbox({})).toEqual([]);
   expect(await on.inbox()).toHaveLength(1);
+});
+
+test("an outside issue stays visible while claimed, parked, or owed another try", async () => {
+  await using on = await openQuestions();
+  await on.hub.admin.allowViewer({
+    ...terms,
+    viewer: "front:bob@example.com",
+    repositories: [REPO],
+    workIdentities: [{ source: FORGE, id: "bob" }],
+  });
+  const headers = {
+    ...asAlice,
+    "x-jig-viewer": "Bob@example.com",
+    "x-jig-active-work": "1",
+    "x-jig-hub-questions": "1",
+  };
+  async function snapshot() {
+    const result = await ask(
+      on.hub,
+      "feed",
+      "/feed/snapshot",
+      headers,
+      frame("viewer.snapshot", { views: ["work", "inbox"] }),
+    );
+    expect(result.status).toBe(200);
+    return result.payload as unknown as ViewerSnapshotReply["payload"];
+  }
+  async function changes(cursor: string) {
+    const result = await ask(
+      on.hub,
+      "feed",
+      "/feed/changes",
+      headers,
+      frame("viewer.changes", { cursor }),
+    );
+    expect(result.status).toBe(200);
+    return result.payload as unknown as ViewerBatchReply["payload"];
+  }
+  await on.readIssue({ assignees: list([{ login: "another-person" }]) });
+  const before = await snapshot();
+  expect(before.rows.map(({ workId }) => workId)).not.toContain(WORK_ID);
+  const attempt = await on.start();
+  const running = await changes(before.cursor);
+  expect(running.updates.map(({ workId }) => workId)).toContain(WORK_ID);
+  const claimed = await snapshot();
+  expect(claimed.rows.map(({ workId }) => workId)).toContain(WORK_ID);
+  expect(await on.report(attempt)).toMatchObject(closed);
+  const entered = await changes(claimed.cursor);
+  expect(entered.updates.map(({ workId }) => workId)).toContain(WORK_ID);
+  const waiting = await snapshot();
+  expect(waiting.rows.map(({ workId }) => workId)).toContain(WORK_ID);
+  expect(waiting.inbox).toContainEqual(
+    expect.objectContaining({ workId: WORK_ID, category: "needs-decision" }),
+  );
+  expect(await on.send(await on.intent())).toEqual(recorded);
+  const answered = await changes(waiting.cursor);
+  expect(answered.removals).not.toContain(WORK_ID);
+  expect(answered.inboxRemovals).toContain(waiting.inbox[0]?.inboxId);
+  const queued = await snapshot();
+  expect(queued.rows.map(({ workId }) => workId)).toContain(WORK_ID);
+  expect(queued.inbox).toEqual([]);
+
+  await on.settle();
+  const resumed = await on.take(await on.next());
+  expect(await on.report(resumed, { outcome: "completed" })).toMatchObject(
+    closed,
+  );
+  const exhausted = await snapshot();
+  expect(exhausted.inbox).toContainEqual(
+    expect.objectContaining({ workId: WORK_ID, category: "budget-exhausted" }),
+  );
+  await on.readIssue({
+    state: "CLOSED",
+    updatedAt: "2026-12-16T12:00:00Z",
+    closedAt: "2026-12-16T12:00:00Z",
+    assignees: list([{ login: "another-person" }]),
+  });
+  expect((await changes(exhausted.cursor)).removals).toContain(WORK_ID);
+  expect((await snapshot()).rows.map(({ workId }) => workId)).not.toContain(
+    WORK_ID,
+  );
 });
 
 test("an answer names the question that waits, and a repeat gets the same receipt", async () => {

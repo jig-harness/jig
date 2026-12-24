@@ -685,12 +685,14 @@ and the closing report names them and takes its cause from the state
 (`CI_HOLD_WAIT` reads `environment`) instead of `unknown`. The drive's `stop`
 event records that state and reason as its `finish`, and the ledger's summary
 names them. If every pass ended on `CI_HOLD_WAIT`, the local branch is
-ahead of the pull request head, and the gate's fresh CI read names a
-failing check on that head, the stop records `CI_HOLD_DEADLOCK` with
-cause `tool-failed`: the failed required check is what kept the hold
-refusing the repair push. A wait on checks that are merely queued or
-running — whose stall clears on its own once they complete — stays
-`CI_HOLD_WAIT` and reads `environment`, so the dispatcher re-drives it.
+ahead of the pull request head, the gate's fresh CI read shows a required
+check failed on that head and every required check has completed (none is
+still queued, running, cancelled or unobserved), the stop records
+`CI_HOLD_DEADLOCK` with cause `tool-failed`: the failed required check is what
+kept the hold refusing the repair push. An optional failure, or a wait while
+another required check is still queued, running or not yet completed — whose
+stall clears on its own once the required checks finish — stays `CI_HOLD_WAIT`
+and reads `environment`, so the dispatcher re-drives it.
 Its report and the dispatcher's reason direct the
 reader to re-arm on a build with the fix or push the local commits.
 When the passes did not all end on one state, the stop prints how
@@ -769,7 +771,9 @@ or when a file's blob returned to an earlier value after a different one
 `drive-state.ts`) and `churnAckRound`, which consumes the evidence up to that round, land in
 one state update; a park that does not land, or a round whose evidence
 `record-paths` did not record, ends the gate
-[`INDETERMINATE`](../../../protocol/drive-exits.md). An unanswered
+[`INDETERMINATE`](../../../protocol/drive-exits.md). A
+forge reread certifies the pull request's head and base before the gate
+stores severity and blobs. An unanswered
 `structural-churn` park reports `HITL_PARKED` even with live work, so a
 re-arm without an answer runs no round; on a pull request that conflicts
 with its base it reports [`PR_CONFLICTING`](../../../protocol/drive-exits.md)
@@ -1789,10 +1793,18 @@ false "green":
   the same workflow on the head, started no earlier, has completed with a
   result: by start time, because a concurrency group can cancel the higher run
   id in favour of a lower one started in the same second; with a job that
-  ran, because a run that skipped everything has looked at nothing. A cancelled
-  job stays unknown when the replacing run reports its name as skipped, or
-  reports it only under its matrix's expanded names and any of them has no
-  result. A
+  ran (for a re-run, in its latest attempt, or carried from an earlier one
+  by a job that started no earlier than the cancelled run), because a run that skipped
+  everything has looked at nothing. A cancelled job stays unknown when the
+  replacing run reports its name as skipped without completing successfully,
+  when a partial re-run leaves out any known leg, including legs that have the
+  same name, or when it reports a plain name only under prefix-extending names
+  and any of them has no result. A successful replacing run's skip of an ordinary cancelled job
+  replaces it by exact name or by matching expanded legs of an unexpanded
+  matrix template, since that run left the job out by design; a failed,
+  cancelled or never-started replacing run does not, and timeout evidence and
+  post-request cancellations are preserved before a skip can retire the check.
+  A
   failed job in a cancelled run still counts as failing, regardless of when it
   started; when every failing check is such a job, with no failing commit
   status beside them, and at least one cancelled job still lacks a replacement,
@@ -1805,11 +1817,12 @@ false "green":
   `timeout-minutes` and the forge reports it `cancelled`; the annotation the
   runner leaves on its check run ("has exceeded the maximum execution time
   of 30 minutes", or "of 5m0s") is what tells it apart (`lib/job-timeout.ts`).
-  The recovery reads the annotations of each unreplaced cancelled job whose
-  check run carries any and whose workflow has no run still going on the
-  head (a queued re-run of it is waited for as any replacement is), page by page, once
-  per job and driver process, and keeps a
-  timed-out job's workflow run out of the once-per-head recovery: not
+  The recovery reads annotations once per job and driver process for each
+  unreplaced cancelled job with a positive or unknown annotation count.
+  It waits when the workflow still has a run going on the head, including
+  a queued re-run. It keeps a
+  [timed-out job](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s
+  workflow run out of the once-per-head recovery: not
   re-run, not counted, not parked `cancelled-ci`. Its answer names the job,
   its limit and its run time (completion less start). The final CI repairs
   it through the CI-repair path as a failing check, its run named in
