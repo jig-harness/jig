@@ -138,12 +138,13 @@ const INCOMPLETE_ARGV = (pid: number) =>
 const LINE = /^(\d+)\s+(?:<\.\.\. (\w+) resumed>|(\w+)\()(.*)$/;
 /**
  * What strace writes for a process whose call it never decoded:
- * `???( <unfinished ...>`, `???( <detached ...>` or `???() = ?`. The call
- * names no path the audit can read, and a process ending says nothing about
- * what the call did first, so the trace is incomplete whatever followed.
+ * `???( <unfinished ...>`, `???( <detached ...>`, `???() = ?`, or the
+ * resumed half of such a call, `<... ??? resumed>) = ?`. The call names no
+ * path the audit can read, and a process ending says nothing about what the
+ * call did first, so the trace is incomplete whatever followed.
  */
 const LOST_CALL =
-  /^(\d+)\s+\?\?\?\((?: <(?:unfinished|detached) \.\.\.>|\) += \?)\s*$/;
+  /^(\d+)\s+(?:\?\?\?\((?: <(?:unfinished|detached) \.\.\.>|\) += \?(?: <unavailable>)?)|<\.\.\. \?\?\? resumed>\) += \?(?: <unavailable>)?)\s*$/;
 /** strace can also lose the arguments or result of a call it could name. */
 const LOST_NAMED_CALL = /(?: <detached \.\.\.>| += \?(?: <unavailable>)?)\s*$/;
 const UNFINISHED = / <unfinished \.\.\.>\s*$/;

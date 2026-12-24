@@ -259,10 +259,37 @@ describe("parsing a trace", () => {
     ]);
   });
 
+  test("an interrupted call whose entry strace lost is a lost call", () => {
+    const lost = (pid: number) =>
+      `strace lost a call of process ${pid}, so what that call read is unknown`;
+    expect(
+      parseTrace(
+        [
+          `10 ???( <unfinished ...>`,
+          `10  <... ??? resumed>)                = ?`,
+          `10 +++ exited with 0 +++`,
+        ].join("\n"),
+        ROOT,
+      ).blind,
+    ).toEqual([lost(10)]);
+    // The resumed half alone is as lost as the entry half.
+    expect(
+      parseTrace(`11  <... ??? resumed>)                = ?`, ROOT).blind,
+    ).toEqual([lost(11)]);
+    expect(
+      parseTrace(`12 <... ??? resumed>) = ? <unavailable>`, ROOT).blind,
+    ).toEqual([lost(12)]);
+    // A malformed spelling of it stays unread rather than passing as lost.
+    expect(parseTrace(`10 <... ??? resumed>) =?`, ROOT).blind).toEqual([
+      'the trace held 1 line(s) the audit could not read, the first: "10 <... ??? resumed>) =?"',
+    ]);
+  });
+
   test.each([
     ["10 openat( <unavailable>) = ? <unavailable>", 10],
     ["10 openat() = ?", 10],
     ["10 openat( <detached ...>", 10],
+    ["10 openat( <unfinished ...>", 10],
     ["10 openat( <unfinished ...>\n10 +++ exited with 0 +++", 10],
     ["10 <... openat resumed>) = 3", 10],
     ["10 <... openat resumed>) = ? <unavailable>", 10],
@@ -730,6 +757,49 @@ describe("the audit around a real check", () => {
       reruns: 0,
     });
     expect(await run([[]])).toEqual({ violations: [], reruns: 0 });
+  });
+
+  test("a trace whose only fault is a lost resumed call is retried, and a persistent one fails", async () => {
+    const audit = (log: string) =>
+      auditTrace(
+        parseTrace(log, ROOT),
+        inputs(["a.ts"]),
+        tree(["a.ts"]),
+        ROOT,
+        none,
+      );
+    const clean = [
+      `10 openat(AT_FDCWD</repo>, "a.ts", O_RDONLY) = 3`,
+      `10 +++ exited with 0 +++`,
+    ].join("\n");
+    const lost = [
+      `10 openat(AT_FDCWD</repo>, "a.ts", O_RDONLY) = 3`,
+      `11  <... ??? resumed>)                = ?`,
+      `10 +++ exited with 0 +++`,
+    ].join("\n");
+    let reruns = 0;
+    expect(
+      await auditWithRetries(
+        () => audit(reruns === 0 ? lost : clean),
+        async () => {
+          reruns += 1;
+          return undefined;
+        },
+      ),
+    ).toEqual([]);
+    expect(reruns).toBe(1);
+    let attempts = 0;
+    const persistent = await auditWithRetries(
+      () => audit(lost),
+      async () => {
+        attempts += 1;
+        return undefined;
+      },
+    );
+    expect(attempts).toBe(2);
+    expect(persistent.map((v) => v.problem)).toEqual([
+      `${LOST_CALL_PROBLEM} 11, so what that call read is unknown`,
+    ]);
   });
 
   test("a repeat that cannot stand in for the first run leaves the lost call reported", async () => {
