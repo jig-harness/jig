@@ -24,11 +24,12 @@ import {
   mergeRepositories,
   readRepositories,
   readSources,
+  typedSources,
   readSourceSecrets,
   type SourceSecrets,
   registrySources,
 } from "./sources-config.ts";
-import { breakerRegistry } from "./sources.ts";
+import { breakerRegistry } from "./source-breakers.ts";
 
 function digest(value: unknown): string {
   if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value))
@@ -276,10 +277,9 @@ function readBase(value: unknown) {
         manifestDigest: expectedManifestDigest,
       },
       registrySources: registrySources(sources),
-      pickupLabels: [
-        sources?.github?.pickupLabel,
-        sources?.linear?.pickupLabel,
-      ].filter((label) => label !== undefined),
+      pickupLabels: typedSources(sources ?? {}).flatMap(
+        ({ pickupLabel = [] }) => pickupLabel,
+      ),
       repositories: mergeRepositories(sources),
       sourceInstanceClaimKeys,
     },
