@@ -80,8 +80,8 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
   "unknown-write": {
     label: "Unknown write",
     ask: (name, lead) => `Did the ${lowerFirst(lead)} for ${name} arrive?`,
-    why: "Jig could not confirm whether this write succeeded.",
-    next: "Check the destination on GitHub or your tracker before resolving it on the hub with resolve-effect.",
+    why: "The connection ended before Jig heard whether this write succeeded. Until that is settled, Jig holds this work and sends nothing twice.",
+    next: "Jig looks at the destination again and shows you what is there. Your answer is recorded with your name. If it did not arrive, Jig may offer the same write to a machine once more.",
   },
   publication: {
     label: "Needs approval",

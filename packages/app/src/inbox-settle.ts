@@ -1,5 +1,6 @@
 // Scope: settling an Inbox item on its own card, with the controls Work and
-// Merge use: Publish, Retry and Merge. Each is bound to what the item showed.
+// Merge use: Publish, Retry and Merge, and with the answer to a write whose
+// outcome nobody saw. Each is bound to what the item showed.
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
 import { HubActions } from "./hub-actions.ts";
 import { kindOf } from "./inbox-words.ts";
@@ -7,8 +8,9 @@ import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { MergeActions } from "./merge-actions.ts";
 import { PublicationReview } from "./publication-review.ts";
 import { relayHref } from "./routes.ts";
+import { UnknownWrite } from "./unknown-write.ts";
 
-export type Press = "Publish" | "Retry" | "Release" | "Merge";
+export type Press = "Publish" | "Retry" | "Release" | "Merge" | "Answer";
 
 type RowRead = {
   key: string;
@@ -30,6 +32,8 @@ export function pressOf(item: ViewerInboxItem | undefined): Press | undefined {
       return "Release";
     case "merge-ready":
       return "Merge";
+    case "unknown-write":
+      return "Answer";
     default:
       return undefined;
   }
@@ -43,7 +47,8 @@ export function mayPress(state: LiveState, press: Press): boolean {
   return (
     capabilities.includes("work.operate") &&
     (press === "Retry" || principalKind === "human") &&
-    (press !== "Publish" || capabilities.includes("work.read"))
+    ((press !== "Publish" && press !== "Answer") ||
+      capabilities.includes("work.read"))
   );
 }
 
@@ -64,12 +69,13 @@ export class InboxSettlement {
   readonly #publication: PublicationReview;
   readonly #actions: HubActions;
   readonly #merge: MergeActions;
+  readonly #write: UnknownWrite;
   #rowRead: RowRead | undefined;
 
   /** `recorded` hears of each press the Hub has recorded. */
   constructor(
     viewer: LiveViewer,
-    recorded: (workId: string, press: Press) => void,
+    recorded: (workId: string, press: Press, said?: string) => void,
   ) {
     this.#viewer = viewer;
     this.#publication = new PublicationReview(viewer, (workId) =>
@@ -80,6 +86,9 @@ export class InboxSettlement {
     );
     this.#merge = new MergeActions(viewer, (workId) =>
       recorded(workId, "Merge"),
+    );
+    this.#write = new UnknownWrite(viewer, (workId, said) =>
+      recorded(workId, "Answer", said),
     );
   }
 
@@ -92,12 +101,19 @@ export class InboxSettlement {
         return [this.#actions.root];
       case "Merge":
         return [this.#merge.root, this.#merge.dialog];
+      case "Answer":
+        return [this.#write.root];
     }
   }
 
   /** A press on the open card waits for the Hub's reply. */
   get busy(): boolean {
-    return this.#publication.busy || this.#actions.busy || this.#merge.busy;
+    return (
+      this.#publication.busy ||
+      this.#actions.busy ||
+      this.#merge.busy ||
+      this.#write.busy
+    );
   }
 
   /** `item` is the open one while it waits and the Hub has confirmed it. */
@@ -112,6 +128,7 @@ export class InboxSettlement {
       publish,
       publication?.occurrenceId ?? publication?.inboxId,
     );
+    this.#write.update(state, on("Answer"));
     const asked = on("Retry") ?? on("Release");
     this.#actions.update(
       state,
@@ -139,6 +156,7 @@ export class InboxSettlement {
     this.#publication.dispose();
     this.#actions.dispose();
     this.#merge.dispose();
+    this.#write.dispose();
     this.#rowRead?.controller.abort();
   }
 
