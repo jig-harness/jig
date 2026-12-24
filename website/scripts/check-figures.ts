@@ -270,54 +270,57 @@ async function pressAll(page: Page, path: string, window: Window) {
   }
 }
 
-/** The choices of every figure that lie under the figure's own explanation. */
-const covered = (page: Page) =>
-  page.evaluate(
-    ([figures, controls]) => {
-      const to = (top: number) => scrollTo({ top, behavior: "instant" });
-      const found: string[] = [];
-      for (const [f, root] of [
-        ...document.querySelectorAll<HTMLElement>(figures),
-      ].entries()) {
-        const groups = root.querySelector("fieldset");
-        for (const choice of root.querySelectorAll<HTMLElement>(controls)) {
-          if (!choice.checkVisibility({ visibilityProperty: true })) continue;
-          // All that moves with the text: the largest part without the choice.
-          let said = root.querySelector(
-            root.matches("[data-next]") ? "ol" : ".stack > .now",
-          );
-          while (said?.parentElement && !said.parentElement.contains(choice))
-            said = said.parentElement;
-          if (!said) continue;
-          const under = () => {
-            const a = choice.getBoundingClientRect();
-            const b = said.getBoundingClientRect();
-            const top = Math.max(a.top, b.top, 0);
-            const bottom = Math.min(a.bottom, b.bottom, innerHeight);
-            const side =
-              Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1;
-            return side && bottom - top > 1;
-          };
-          const name = (choice.getAttribute("aria-label") ?? choice.textContent)
-            .trim()
-            .replace(/\s+/g, " ")
-            .slice(0, 40);
-          const says = (when: string) =>
-            found.push(
-              `figure ${f + 1}: its explanation lies over "${name}" ${when}`,
-            );
-          to(0);
-          if ((!groups || groups.contains(choice)) && under())
-            says("when the page opens");
-          choice.scrollIntoView({ block: "center", behavior: "instant" });
-          if (under()) says("in the middle of the window");
-        }
-      }
-      to(0);
-      return found;
+/** Whether a choice lies under its figure's explanation, with the page at its
+ * top or with the choice in the middle of the window. Of a form in groups only
+ * the first group is asked about at the top. */
+const isUnder = (choice: Locator, middle: boolean) =>
+  choice.evaluate(
+    (e, [figures, atMiddle]) => {
+      const root = e.closest(figures);
+      let said = root?.querySelector(".stack > .now, .results ol");
+      // All that moves with the text: the largest part without the choice.
+      while (said?.parentElement && !said.parentElement.contains(e))
+        said = said.parentElement;
+      if (!said) return false;
+      scrollTo({ top: 0, behavior: "instant" });
+      if (atMiddle) e.scrollIntoView({ block: "center", behavior: "instant" });
+      const group = root?.querySelector("fieldset") ?? root;
+      if (!atMiddle && !group?.contains(e)) return false;
+      const [a, b] = [e.getBoundingClientRect(), said.getBoundingClientRect()];
+      const wide = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const tall =
+        Math.min(a.bottom, b.bottom, innerHeight) - Math.max(a.top, b.top, 0);
+      return wide > 1 && tall > 1;
     },
-    [FIGURES, CONTROLS] as const,
+    [FIGURES, middle] as const,
   );
+
+/** The choices a phone hides under the explanation of their own figure. */
+async function covered(page: Page): Promise<string[]> {
+  const found: string[] = [];
+  for (const choice of await page.locator(FIGURES).locator(CONTROLS).all()) {
+    if (!(await choice.isVisible())) continue;
+    const label =
+      (await choice.getAttribute("aria-label")) ?? (await choice.textContent());
+    if (await isUnder(choice, false))
+      found.push(`"${label}" lies under its explanation when the page opens`);
+    if (await isUnder(choice, true))
+      found.push(`"${label}" lies under its explanation when scrolled to`);
+  }
+  await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+  return found;
+}
+
+/** Every phone in PHONES, then back to the window the visit has. */
+async function checkCover(page: Page, path: string) {
+  const window = page.viewportSize();
+  for (const phone of PHONES) {
+    await page.setViewportSize(phone);
+    for (const what of await covered(page))
+      problems.push(`${path} at ${phone.width}x${phone.height}, ${what}`);
+  }
+  if (window) await page.setViewportSize(window);
+}
 
 async function visit(
   browser: Browser,
@@ -335,13 +338,7 @@ async function visit(
   page.on("pageerror", (error) => problems.push(`${path}: ${error.message}`));
   await page.goto(origin + path);
   await page.evaluate(() => document.fonts.ready);
-  if (window.name === "phone")
-    for (const phone of PHONES) {
-      await page.setViewportSize(phone);
-      for (const what of await covered(page))
-        problems.push(`${path} at ${phone.width}x${phone.height}, ${what}`);
-    }
-  await page.setViewportSize({ width, height });
+  if (window.name === "phone") await checkCover(page, path);
   await pressAll(page, path, window);
   await context.close();
 }
