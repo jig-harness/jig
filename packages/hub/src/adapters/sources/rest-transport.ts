@@ -32,6 +32,9 @@ export interface RestTransportOptions extends HttpOptions {
   readonly longestWaitMs: number;
 }
 
+/** A source was wired with an address its credential may not be sent to. */
+export class UnsafeSourceAddress extends Error {}
+
 /** The address of a path, or undefined when it would leave `base`: the
  * credential goes to no other place. */
 function addressOf(
@@ -71,7 +74,9 @@ export function createRestTransport(options: RestTransportOptions): {
   const { base, key } = options;
   const probeUrl = addressOf(base, options.probePath);
   if (!isSafeBase(base) || probeUrl === undefined)
-    throw new TypeError("A REST source needs an https address and safe paths");
+    throw new UnsafeSourceAddress(
+      "A REST source needs an https address and safe paths",
+    );
   const quota = createQuotaWindow(options.clock, options.longestWaitMs);
   const request = (
     url: string,

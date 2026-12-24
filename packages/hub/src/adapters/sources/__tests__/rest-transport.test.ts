@@ -11,7 +11,7 @@ import {
 } from "../../../intake/read.ts";
 import { startDeadline } from "../../../core/clock.ts";
 import type { Fetch } from "../http.ts";
-import { createRestTransport } from "../rest-transport.ts";
+import { createRestTransport, UnsafeSourceAddress } from "../rest-transport.ts";
 
 // The address is the one the harness registers for its key.
 // A tracker of no kind the Hub knows, whose API is REST under a base path and
@@ -270,9 +270,13 @@ describe("a REST source through the Hub's transport", () => {
       "https://tracker.internal.example/a/../b",
       "nowhere",
     ])
-      expect(() => createRestTransport({ ...options, base })).toThrow();
+      expect(() => createRestTransport({ ...options, base })).toThrow(
+        UnsafeSourceAddress,
+      );
     for (const probePath of ["/../two/me", "me", "/me?all=1"])
-      expect(() => createRestTransport({ ...options, probePath })).toThrow();
+      expect(() => createRestTransport({ ...options, probePath })).toThrow(
+        UnsafeSourceAddress,
+      );
   });
 
   test("a request that is not sent costs none of the budget", async () => {
