@@ -456,6 +456,18 @@ test("a cap that is set while agents run counts them", async () => {
   expect((await m.ask()).reply).toMatchObject(admitted);
 });
 
+test("reports that each know another kind of tokens add up", async () => {
+  using f = recoveryFixture();
+  const m = await cappedHub(f, capsOf(17.4));
+  const run = await m.start();
+  const partial = { coverage: "partial" } as const;
+  await m.report(run, { input: 3_000_000 }, { ...partial, key: "one" });
+  await m.report(run, { output: 3_000_000 }, { ...partial, key: "two" });
+  await m.exit(run);
+  // $3 and $12 of $17.40 leave no room for $2.50.
+  expect((await m.ask()).reply).toEqual(reached(12 * HOUR));
+});
+
 test("reports of two starts of one run add up", async () => {
   using f = recoveryFixture();
   const m = await cappedHub(f, capsOf(7.4));

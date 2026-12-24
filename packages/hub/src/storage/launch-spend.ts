@@ -43,11 +43,14 @@ const ROOM_RETRY_MS = 600_000;
 /** Only the owner's settings end these refusals. */
 const SETTINGS_RETRY_MS = 3_600_000;
 
-/** One line of usage: the most tokens of each kind (input, output, cache read,
- * cache write) that a report named for it, and the most they cost. */
+/** Input, output, cache read and cache write. */
+type ByKind = readonly [number, number, number, number];
+
+/** One line of usage: the most tokens of each kind that a report named for it,
+ * and the most that they cost. */
 interface LineCost {
-  readonly tokens: readonly [number, number, number, number];
-  readonly micros: number;
+  readonly tokens: ByKind;
+  readonly micros: ByKind;
 }
 
 interface RunCost {
@@ -270,11 +273,23 @@ export function reserveSpend(
   return undefined;
 }
 
+const NOTHING: ByKind = [0, 0, 0, 0];
+
+const eachKind = (
+  one: ByKind,
+  other: ByKind,
+  pick: (a: number, b: number) => number,
+): ByKind => [
+  pick(one[0], other[0]),
+  pick(one[1], other[1]),
+  pick(one[2], other[2]),
+  pick(one[3], other[3]),
+];
+
+const plus = (a: number, b: number) => Math.min(a + b, Number.MAX_SAFE_INTEGER);
+
 const totalOf = (lines: Iterable<LineCost>) =>
-  Math.min(
-    [...lines].reduce((sum, { micros }) => sum + micros, 0),
-    Number.MAX_SAFE_INTEGER,
-  );
+  [...lines].flatMap(({ micros }) => micros).reduce(plus, 0);
 
 /** What the reported tokens cost at the prices of `cap`. A line without a price
  * leaves the cost open. A report repeats a line with more tokens while its run
@@ -296,25 +311,22 @@ function pricedRun(cap: SpendCap, result: Reported): RunCost {
     ]);
     const price = priceOf(cap, model, provider);
     if (!price) whole = false;
-    const units = price
-      ? line.inputTokens * price.input +
-        line.outputTokens * price.output +
-        cacheReadTokens * price.cacheRead +
-        cacheWriteTokens * price.cacheWrite
-      : 0;
+    const tokens: ByKind = [
+      line.inputTokens,
+      line.outputTokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+    ];
+    const prices: ByKind = price
+      ? [price.input, price.output, price.cacheRead, price.cacheWrite]
+      : NOTHING;
+    const micros = eachKind(tokens, prices, (count, perMillion) =>
+      Math.ceil((count * perMillion) / TOKENS_PER_PRICE),
+    );
     const before = lines.get(key);
-    const [input, output, read, write] = before?.tokens ?? [0, 0, 0, 0];
     lines.set(key, {
-      tokens: [
-        input + line.inputTokens,
-        output + line.outputTokens,
-        read + cacheReadTokens,
-        write + cacheWriteTokens,
-      ],
-      micros: Math.min(
-        (before?.micros ?? 0) + Math.ceil(units / TOKENS_PER_PRICE),
-        Number.MAX_SAFE_INTEGER,
-      ),
+      tokens: eachKind(before?.tokens ?? NOTHING, tokens, plus),
+      micros: eachKind(before?.micros ?? NOTHING, micros, plus),
     });
   }
   return {
@@ -330,16 +342,10 @@ function merged(one: RunCost, other: RunCost | undefined): RunCost {
   if (!other) return one;
   const lines = new Map(Object.entries(one.lines));
   for (const [key, line] of Object.entries(other.lines)) {
-    const { tokens, micros } = lines.get(key) ?? line;
-    const [input, output, read, write] = line.tokens;
+    const before = lines.get(key) ?? line;
     lines.set(key, {
-      tokens: [
-        Math.max(tokens[0], input),
-        Math.max(tokens[1], output),
-        Math.max(tokens[2], read),
-        Math.max(tokens[3], write),
-      ],
-      micros: Math.max(micros, line.micros),
+      tokens: eachKind(before.tokens, line.tokens, Math.max),
+      micros: eachKind(before.micros, line.micros, Math.max),
     });
   }
   const covers = (run: RunCost) =>
@@ -356,7 +362,7 @@ function merged(one: RunCost, other: RunCost | undefined): RunCost {
 }
 
 /** Keep what a reported run cost, at the prices of now. Reports repeat and may
- * come late or out of order, so the larger amount of each line stands and is
+ * come late or out of order, so the largest amount of each line and kind stands and is
  * never added twice. */
 export function recordSpend(
   tx: Queries,
