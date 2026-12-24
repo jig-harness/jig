@@ -355,3 +355,58 @@ console.log(JSON.stringify({ dead, alive1, alive2, countBefore, totalCalls: line
     },
   );
 });
+
+describe("own identity", () => {
+  it.skipIf(process.platform === "win32")(
+    "reads once per process even when the process table is unreadable at first",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "jig-liveness-own-"));
+      try {
+        const psLog = join(dir, "ps.log");
+        const readable = join(dir, "readable");
+        const realPs = Bun.which("ps") ?? "/bin/ps";
+        writeFakeProgram(
+          join(dir, "ps"),
+          `#!/bin/sh
+printf '%s\\n' "$*" >> ${JSON.stringify(psLog)}
+if [ ! -e ${JSON.stringify(readable)} ]; then
+  printf 'transient process-table failure\\n' >&2
+  exit 2
+fi
+exec ${JSON.stringify(realPs)} "$@"
+`,
+        );
+        const child = Bun.spawnSync(
+          [
+            process.execPath,
+            "-e",
+            `
+import { readFileSync, writeFileSync } from "node:fs";
+import { ownIdentity } from ${JSON.stringify(fileURLToPath(new URL("../liveness.ts", import.meta.url)))};
+const first = ownIdentity();
+writeFileSync(${JSON.stringify(readable)}, "1");
+const second = ownIdentity();
+const calls = readFileSync(${JSON.stringify(psLog)}, "utf8").trim().split("\\n").filter(Boolean);
+console.log(JSON.stringify({ first, second, calls: calls.length }));
+`,
+          ],
+          {
+            env: {
+              ...process.env,
+              PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
+            },
+            stdout: "pipe",
+            stderr: "pipe",
+          },
+        );
+        expectSpawnExit(child, 0);
+        const seen = JSON.parse(child.stdout.toString().trim());
+        expect(seen.first.start).toBe("");
+        expect(seen.second).toEqual(seen.first);
+        expect(seen.calls).toBe(1);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+});
