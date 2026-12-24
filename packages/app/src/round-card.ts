@@ -1,7 +1,6 @@
 // Scope: the Inbox card of a pull request whose repair rounds stopped: why they
 // stopped, in words, and what a person can ask for there.
 import type { ViewerInboxItem } from "@jig/protocol/contract";
-import { timestamp } from "./dom.ts";
 
 /** What a request for one more round names. The Hub sends it as the item's
  * occurrence only while one more round could start. */
@@ -41,10 +40,10 @@ const NO_REASON = "The repair rounds stopped, and Jig recorded no reason.";
 
 /** Since when Jig could not read the pull request, where that is the reason. */
 const UNREAD =
-  /^Jig could not read enough of it from GitHub since (\d{4}-\d\d-\d\dT[\d:.]+Z)/;
+  /^Jig could not read enough of it from GitHub since (\d{4}-\d\d-\d\d)T(\d\d:\d\d)[\d:.]*Z/;
 const unreadSince = ({ summary }: ViewerInboxItem): string | undefined => {
-  const [, since] = UNREAD.exec(summary) ?? [];
-  return since && (timestamp(Date.parse(since)).textContent ?? since);
+  const [, day, minute] = UNREAD.exec(summary) ?? [];
+  return day && `${day} ${minute} UTC`;
 };
 
 export const isUnread = (item: ViewerInboxItem): boolean =>

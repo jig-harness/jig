@@ -25,11 +25,7 @@ import {
   stageOf,
   stageText,
 } from "./inbox-card.ts";
-import {
-  InboxSettlement,
-  mayPress,
-  pressOf,
-} from "./inbox-settle.ts";
+import { InboxSettlement, mayPress, pressOf } from "./inbox-settle.ts";
 import { InboxMessages } from "./inbox-messages.ts";
 import { nextOf, titleOf, whyOf } from "./inbox-words.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";

@@ -85,7 +85,6 @@ async function redPull() {
   const asked: string[] = [];
   const hub = await openWork(scratch, {
     merge: {
-      repositories: [WIDGETS],
       looked: (repo, pull, again) => {
         asked.push(`${repo}#${pull}${again ? " now" : ""}`);
       },

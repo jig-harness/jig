@@ -251,6 +251,31 @@ function encodeControlBody(
   });
 }
 
+/** The round that a person's "One more round" names, if this request is one. */
+function roundAsked({
+  action,
+  arguments: { expectedInboxId },
+}: ViewerWorkRecord): string | undefined {
+  return action === "retry" && asksOneMoreRound(expectedInboxId)
+    ? expectedInboxId
+    : undefined;
+}
+
+/** The attempt a request stands on, or why it cannot be taken. */
+function attemptFor(
+  tx: Queries,
+  request: ViewerWorkRecord,
+  moreRound: string | undefined,
+  nowMs: number,
+) {
+  const { action, workId, attempt } = request;
+  if (moreRound !== undefined)
+    return admitOneMoreRound(tx, workId, moreRound, nowMs);
+  return action === "retry"
+    ? grantRetrySlot(tx, workId, request.arguments)
+    : ({ ok: true, attempt } as const);
+}
+
 function recordRequest(
   tx: Queries,
   opId: string,
@@ -264,12 +289,9 @@ function recordRequest(
       "invalid-input",
       "a request's reason is no stored argument",
     );
-  const { expectedInboxId } = request.arguments;
-  const moreRound = action === "retry" && asksOneMoreRound(expectedInboxId);
-  if (
-    (action === "stop" || action === "release" || moreRound) &&
-    request.principalKind !== "human"
-  )
+  const moreRound = roundAsked(request);
+  const forPeople = action === "stop" || action === "release" || moreRound;
+  if (forPeople && request.principalKind !== "human")
     return refuse("person-required");
   identifier(requestId);
   safeInteger(request.requestRevision, "request revision", 1);
@@ -283,15 +305,9 @@ function recordRequest(
   const kept =
     action === "release" ? liftHold(tx, workId, nowMs, request) : undefined;
   if (kept) return kept;
-  let attempt = request.attempt;
-  if (action === "retry") {
-    const granted = moreRound
-      ? admitOneMoreRound(tx, workId, expectedInboxId, nowMs)
-      : grantRetrySlot(tx, workId, request.arguments);
-    if (!granted.ok) return granted;
-    attempt = granted.attempt;
-  }
-  const body = encodeControlBody(request, attempt, reasonDigest, nowMs);
+  const granted = attemptFor(tx, request, moreRound, nowMs);
+  if (!granted.ok) return granted;
+  const body = encodeControlBody(request, granted.attempt, reasonDigest, nowMs);
   tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments,disposition)
     VALUES ('work',${requestId},${workId},${action},${request.principalId},${request.requestRevision},${body},NULL)`);
   if (action === "hold" || action === "stop") endHeldWishes(tx, workId, action);
