@@ -640,6 +640,7 @@ test("checkpoint and retry phases exist explicitly and every required case match
       "tools/packages/recovery-log/postgres-checkpoint.test.ts",
       "tools/packages/recovery-log/hub-start.test.ts",
       "tools/packages/hub-postgres-schema.test.ts",
+      "tools/packages/hub-head-changes.test.ts",
     ],
   ]);
   for (const file of checkpoint[0]?.files ?? []) {
