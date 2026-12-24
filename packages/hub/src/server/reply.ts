@@ -442,6 +442,7 @@ export function frameReply(
   reply: HubReply,
   permitSigning = true,
 ): ReplyFrame {
+  if (reply.page) return pageFrame(reply.status, reply.page);
   const bytes =
     correlation.method === "HEAD"
       ? Buffer.alloc(0)
@@ -455,6 +456,8 @@ export function frameReply(
     }),
     bytes,
   };
+  // The address of a sign-in's answer carries its code.
+  if (listener === "auth") frame.headers.set("Referrer-Policy", "no-referrer");
   if (reply.activeWork) frame.headers.set(ACTIVE_WORK_HEADER, reply.activeWork);
   if (replyKind(reply.message).kind === "viewer.hello") {
     frame.headers.set(ACTIVE_WORK_HEADER, "1");
@@ -472,6 +475,19 @@ export function frameReply(
   return listener === "host" && permitSigning
     ? signFrame(context, correlation, frame, replyKind(reply.message))
     : frame;
+}
+
+function pageFrame(
+  status: number,
+  { headers, cookies, body }: NonNullable<HubReply["page"]>,
+): ReplyFrame {
+  const bytes = Buffer.from(body, "utf8");
+  const sent = new Headers({
+    ...headers,
+    "Content-Length": String(bytes.length),
+  });
+  for (const cookie of cookies) sent.append("Set-Cookie", cookie);
+  return { status, headers: sent, bytes };
 }
 
 function replyKind(value: unknown) {

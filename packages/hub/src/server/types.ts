@@ -119,7 +119,9 @@ export type HubPrincipal =
       readonly session?: ViewerSession;
     }
   | { readonly kind: "webhook"; readonly source: WebhookSource }
-  | { readonly kind: "challenge" };
+  | { readonly kind: "challenge" }
+  /** A browser on a sign-in route, before anybody knows whose it is. */
+  | { readonly kind: "anonymous" };
 
 export interface HubRequestDeadline {
   /** Absolute deadline in epoch milliseconds for the whole request. */
@@ -246,6 +248,11 @@ export interface HubRequest extends HubRateLimitRequest {
    * shown. */
   readonly shownOccurrence?: boolean;
   readonly query: string;
+  /** On a sign-in route only: the browser's own cookies, unchecked. */
+  readonly cookies?: {
+    readonly flow?: string | undefined;
+    readonly session?: string | undefined;
+  };
   readonly recoveryEpoch: number;
   /** The delivery ID a webhook source put in a header. No signature covers it,
    * so it only helps to find a delivery and never identifies one. */
@@ -273,6 +280,13 @@ export interface HubReply {
   readonly linearPickupLabel?: "confirmed" | "unconfirmed";
   /** Tell the browser to drop its session cookie. */
   readonly clearSession?: true;
+  /** A page or a redirect for the browser, sent as it is and in place of the
+   * message. */
+  readonly page?: {
+    readonly headers: Readonly<Record<string, string>>;
+    readonly cookies: readonly string[];
+    readonly body: string;
+  };
 }
 
 export type HubHandler = (request: HubRequest) => Awaitable<HubReply>;
@@ -291,6 +305,7 @@ export interface HubLanes {
   readonly result?: number;
   readonly challenge?: number;
   readonly webhooks?: number;
+  readonly signIn?: number;
   readonly retryMs?: number;
 }
 
