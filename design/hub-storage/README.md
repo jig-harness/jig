@@ -62,7 +62,11 @@ Define the storage interface around complete operations. Both engines run the
 same ones
 ([ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v120)):
 the PostgreSQL connection runs in a worker thread that the Hub waits on under
-a deadline, and one place holds the statements it needs in other words. The
+a deadline, and one place holds the statements it needs in other words. One
+coordinator serves both engines too: it opens a transaction, asks what the
+decision wrote, appends that to the recovery log and commits, through the same
+small interface. [PostgreSQL under the coordinator](#postgresql-under-the-coordinator)
+says what stands behind it there. The
 adapter owns the [Drizzle](../../GLOSSARY.md#drizzle) queries, decoding,
 constraints and transaction handle. Expose decisions such as claim,
 consume and apply-source-change. No caller supplies a table name or
@@ -74,6 +78,34 @@ join challenge, proof, request arguments and delivery receipt in
 restricted bodies or independently sealed payloads. Keep signing keys
 outside the restored database. Never log raw viewer tokens, local
 personal credentials or worker secrets.
+
+### PostgreSQL under the coordinator
+
+- **One Hub writes.** Each transaction first locks the table of the recovery
+  position, which keeps every other Hub out and lets everybody read. A Hub that
+  starts beside one that is about to commit waits a short time, then gives up,
+  so it never compares its log with a store that is still changing.
+- **Three kinds of sessions.** Decisions have one. Reads of what is committed
+  have another, so they never see a decision that still waits for its log.
+  Each read of one moment holds a third, in a read-only transaction.
+- **Every commit counts itself** in the database, as in a SQLite file. A
+  server that took over without the last commits, or was restored, has another
+  count. The Hub then pauses and decides nothing on it.
+- **The deadline holds while the Hub serves.** All waits of one turn share it.
+  A decision that doesn't fit is undone as a whole and answered as busy. A
+  recovery serves nobody and may write back thousands of entries, so there
+  each single wait has the deadline alone.
+- **A lost answer to a `COMMIT`** is found out as
+  [ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v120)
+  says. When the entry stands in the log and the database lacks it, the Hub
+  pauses, and the next start applies the entry once.
+- **A Hub that is gone frees its locks.** The server ends its transaction when
+  the connection closes, within about 25 seconds when the machine vanished,
+  and after a minute when the Hub stands still.
+
+A rehearsal of a recovery, and proof after a crash that this is the database the
+last run wrote, still need a SQLite file. No Hub can be configured to open
+PostgreSQL yet.
 
 ### Durable records from first use
 

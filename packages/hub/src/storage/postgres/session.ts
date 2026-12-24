@@ -90,6 +90,11 @@ export function openSession(
     lock_timeout: `${Math.max(1, Math.min(1_000, Math.floor(timeoutMs / 4)))}ms`,
     idle_in_transaction_session_timeout: `${2 * timeoutMs}ms`,
     client_connection_check_interval: "1s",
+    // A Hub whose machine is gone sends no goodbye, and its transaction holds
+    // the lock that the next Hub needs.
+    tcp_keepalives_idle: "10",
+    tcp_keepalives_interval: "5",
+    tcp_keepalives_count: "3",
     // The Hub's statements are short: compiling one costs more than it saves.
     jit: "off",
     // Planning anew for each set of parameters costs more than it saves too.
