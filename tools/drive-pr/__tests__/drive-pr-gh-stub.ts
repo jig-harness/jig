@@ -84,7 +84,7 @@ validate_flags() {
   [[ "$needs_value" -eq 0 ]] || { echo 'gh: missing flag value' >&2; return 2; }
   if [[ "$requires_json" -eq 1 ]]; then
     case "$command:$json_fields" in
-      'pr checks:name,bucket,state'|'repo view:owner,name'|'repo view:owner,name,url'|'repo view:nameWithOwner,defaultBranchRef'|\\
+      'pr checks:name,bucket,state'|'repo view:owner,name'|'repo view:owner,name,url'|'repo view:nameWithOwner'|'repo view:nameWithOwner,defaultBranchRef'|\\
       'pr view:number'|'pr view:state'|'pr view:headRefOid'|'pr view:mergeable'|\\
       'pr view:baseRefName'|'pr view:baseRefName,url'|'pr view:state,isDraft'|\\
       'pr view:labels'|'pr view:state,headRefOid,labels'|\\
@@ -109,7 +109,7 @@ validate_flags() {
       'pr view:number')
         [[ -z "\${DRIVE_PR_FIXTURES:-}" ]] || printf '%s\\n' "\${selector:-}" >> "$DRIVE_PR_FIXTURES/number-selectors"
         [[ "$has_positional" -eq 0 || "$selector" == 'feature-branch' || "$selector" =~ /pull/999$ ]] || { echo "gh: no pull request found for: $selector" >&2; return 1; } ;;
-      'repo view:owner,name'|'repo view:owner,name,url'|'repo view:nameWithOwner,defaultBranchRef')
+      'repo view:owner,name'|'repo view:owner,name,url'|'repo view:nameWithOwner'|'repo view:nameWithOwner,defaultBranchRef')
         [[ "$has_positional" -eq 0 ]] || { echo "gh: unexpected selector: $selector" >&2; return 2; } ;;
       'run view:'|'run view:headSha,status,attempt'|'run rerun:')
         [[ "$has_positional" -eq 1 && "$selector" =~ ^[0-9]+$ ]] || { echo "gh: expected a run id, got: $selector" >&2; return 2; } ;;
@@ -154,6 +154,13 @@ done
 # The board query (merge-facts.ts), no head read: board.json, else fixtures/board-answer.jq.
 if [[ "$query" == *"query DispatchBoard"* ]]; then
   if [ -f "$F/board.json" ]; then cat "$F/board.json"; else jq -c -f ${JSON.stringify(BOARD_ANSWER_JQ)} "$F/pr-view.json"; fi; exit 0
+fi
+
+# Closing-reference check (lib/closing-references.ts): the pull request's
+# description, branch and forge closing issues, from pr-view.json.
+if [[ "$query" == *"query DriveClosingReferences"* ]]; then
+  jq -c '{data:{repository:{nameWithOwner:(.nameWithOwner // "example-org/example-repo"),pullRequest:{body:(.body // ""),headRefName:(.headRefName // "feature/ENG-9999-probe"),closingIssuesReferences:{pageInfo:{hasNextPage:((.closingIssuesReferencesPageNext // false) == true)},nodes:(.closingIssuesReferences // [])}}}}}' "$F/pr-view.json"
+  exit 0
 fi
 
 # Stall mode, for probing a deadline.

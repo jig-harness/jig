@@ -87,6 +87,7 @@
  */
 
 import { writeFileSync } from "node:fs";
+import { enforcePullClosingReferences } from "./lib/closing-references.ts";
 import { standaloneReadyCleanup } from "./lib/standalone-ready-cleanup.ts";
 import {
   fail,
@@ -299,12 +300,9 @@ function unusableMarkWhy(res: RunResult): string {
 }
 
 async function readDurableMark(pr: string): Promise<string> {
-  // The durable claim is read FIRST, before the PR is even looked at. A drive
-  // that already marked this PR owes nothing regardless of what the live flag
-  // now says — and "what the live flag now says" is exactly the case that must
-  // not re-fire: a human who converted the PR back to draft made a deliberate
-  // decision. Retry an unreadable record before deciding whether there is any
-  // transition to perform.
+  // Read the durable mark before checking the live PR. A recorded transition
+  // rules out firing it again, including after a human returns the PR to draft.
+  // Retry an unreadable record before deciding whether a transition is due.
   const readMark = () =>
     runDriveState(["ready-marked", pr], {
       stderr: "inherit",
@@ -370,11 +368,24 @@ async function confirmDurableMark(
   // leases behind. Reconcile those leases on the durable-success path; the
   // cleanup verifies their current holder before removing either row.
   await (await standaloneReadyCleanup(pr))();
+  await guardClosingReferences(pr);
   printCliErr(
     `mark-ready.ts: PR #${pr} was already marked Ready by this drive (round ${markedRaw}) — not re-marking.`,
   );
   writeCliStdout("already-marked\n");
   return 0;
+}
+
+/** Check the live forge links before reporting a successful Ready result. */
+async function guardClosingReferences(pr: string): Promise<void> {
+  const result = await enforcePullClosingReferences(pr);
+  if (!result.ok) {
+    fail(
+      1,
+      `mark-ready.ts: ${result.failure.reason}.`,
+      `Refusing to mark PR #${pr} Ready while its merge could close an issue it does not deliver.`,
+    );
+  }
 }
 
 export function executeMarkReady(
@@ -475,6 +486,8 @@ async function main(
       writeCliStdout("claimed-by-other\n");
       return 0;
     }
+    // Checked after the record, so a forge blip here never leaves it at 0.
+    await guardClosingReferences(pr);
     printCliErr(
       `mark-ready.ts: PR #${pr} is already Ready for review — nothing to do.`,
     );
@@ -512,6 +525,8 @@ async function main(
   //     the PR had been handled while it stayed a draft forever. The lease
   //     expires on its own instead, so a later round retries; the mark, once
   //     written, is the truth.
+  await guardClosingReferences(pr);
+
   const lease = await takeLease(pr);
   if (lease === "error") {
     fail(1, `mark-ready.ts: cannot claim the ready-mark for PR #${pr}.`);
