@@ -707,14 +707,23 @@ describe("records an earlier release kept", () => {
         return store.update(key, change, nonblocking);
       },
     };
+    // The 60 ms deadline runs on a pinned clock that only the carry's wait
+    // moves: on a slow runner real time could spend it before discovery
+    // answers, and the first resolve would name the unverified record.
+    let now = currentMs();
     const owners = githubOwnerResolver({
-      owners: sqliteOwnerStore(path, currentMs),
+      owners: sqliteOwnerStore(path, () => now),
       budget: flaky,
       discover: discovery({ "token-a": 3 }).discover,
+      clock: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
     });
-    const until = currentMs() + 600_000;
+    const until = now + 600_000;
     store.update(legacyGithubCredential(env), () => held(until));
     const found = await owners.resolve(env, 60);
+    expect(found.verified).toBe(true);
     expect(store.read(found.owner)).toBeNull();
     busy = false;
     expect((await owners.resolve(env)).owner).toBe(found.owner);
@@ -736,14 +745,23 @@ describe("records an earlier release kept", () => {
         return store.update(key, change, nonblocking);
       },
     };
+    // The 60 ms deadline runs on a pinned clock that only the carry's wait
+    // moves: on a slow runner real time could spend it before discovery
+    // answers, and the first resolve would name the unverified record.
+    let now = currentMs();
     const owners = githubOwnerResolver({
-      owners: sqliteOwnerStore(path, currentMs),
+      owners: sqliteOwnerStore(path, () => now),
       budget: flaky,
       discover: discovery({ "token-a": 3 }).discover,
+      clock: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
     });
-    const until = currentMs() + 600_000;
+    const until = now + 600_000;
     store.update(legacyGithubCredential(env), () => held(until));
     const found = await owners.resolve(env, 60);
+    expect(found.verified).toBe(true);
     expect(store.read(found.owner)).toBeNull();
     busy = false;
     expect((await owners.resolve(env)).owner).toBe(found.owner);
