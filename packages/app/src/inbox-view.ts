@@ -516,6 +516,7 @@ export class InboxView {
                     entryRow(entry, this.#originOf(entry.item), {
                       opened: entry.item.inboxId === shown,
                       now,
+                      title: this.#titleOf(entry.item),
                     }),
                   ),
                 )
@@ -603,7 +604,11 @@ export class InboxView {
     if (!item || item.category === "needs-decision") return;
     const may = this.#mayPress(item);
     const press = this.#settlement && pressOf(item);
-    const withheld = may ? this.#settlement?.withheld(press) : undefined;
+    const withheld = may
+      ? this.#settlement?.withheld(press)
+      : this.#mayNotMerge(item)
+        ? "stated"
+        : undefined;
     const title = withheld ? withheldTitleOf(item, withheld) : titleOf(item);
     paint(this.#ask, [
       h("h2", "", revealProse(title)),
@@ -627,6 +632,22 @@ export class InboxView {
   #mayPress(item: ViewerInboxItem): boolean {
     const press = pressOf(item);
     return press !== undefined && mayPress(this.#state, press);
+  }
+
+  /** A ready pull request whose Merge button can't come for this person. */
+  #mayNotMerge(item: ViewerInboxItem): boolean {
+    return (
+      pressOf(item) === "Merge" &&
+      this.#state.authority !== undefined &&
+      !mayPress(this.#state, "Merge")
+    );
+  }
+
+  /** An item's line in the list, asking nothing a person may not do. */
+  #titleOf(item: ViewerInboxItem): string {
+    return this.#mayNotMerge(item)
+      ? withheldTitleOf(item, "stated")
+      : titleOf(item);
   }
 
   /** What settles an action: the press on this card, or where to go. */

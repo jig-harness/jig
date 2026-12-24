@@ -6,3 +6,4 @@
   it. Where merging through Jig is off for the repository, the card says that
   and links to GitHub. Where the button is missing for another reason, such as
   the person's access, a hold or a newer commit, the card gives that reason.
+  A person who may not merge is not asked to, in the list or on the card.

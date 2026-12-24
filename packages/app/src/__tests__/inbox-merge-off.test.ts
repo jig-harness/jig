@@ -56,6 +56,9 @@ test("a ready card keeps its words and its button where merging is on", () =>
   withStorage(async () => {
     const { view, standing, guidance } = await answered({});
     expect(guidance()).toStartWith(PROMISE);
+    expect(
+      view.root.querySelector(".inbox-row .record-title")?.textContent,
+    ).toBe("Merge “Export report”?");
     expect(standing()?.querySelector("button")?.textContent).toBe("Merge");
     view.dispose();
   }));
@@ -167,5 +170,23 @@ test("a card whose merge is under way keeps its question", () =>
     });
     expect(text()).toContain("Merge “Export report”?");
     expect(text()).toContain("Cancel merge");
+    view.dispose();
+  }));
+
+test("a person who may not merge is asked nothing, in the list or on the card", () =>
+  withStorage(async () => {
+    const { view } = await inbox(["work.read"], ready, {
+      ...pull,
+      url: PULL_URL,
+    });
+    const line = view.root.querySelector(".inbox-row .record-title");
+    expect(line?.textContent).toBe("“Export report” can’t be merged here now");
+    expect(view.detail.querySelector("h2")?.textContent).toBe(
+      "“Export report” can’t be merged here now",
+    );
+    expect(view.detail.querySelector(".inbox-guidance")?.textContent).toBe(
+      "Your access does not allow this here. Someone who may act on this repository has to.",
+    );
+    expect(view.detail.textContent).not.toContain("Merge “");
     view.dispose();
   }));

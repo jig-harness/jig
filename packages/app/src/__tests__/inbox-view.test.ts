@@ -8,6 +8,9 @@ import { until, useDocument } from "./dom.ts";
 import { NOW } from "./fixtures.ts";
 import { question, REPO, writesFixture } from "./personal-fixtures.ts";
 
+/** A person who may operate and merge. */
+const MERGES = ["work.read", "work.operate", "work.merge"];
+
 useDocument();
 
 type Decision = NonNullable<ViewerInboxItem["decision"]>;
@@ -47,13 +50,19 @@ async function open(
   items: ViewerInboxItem[],
   rows: ViewerRowUpdate[] = [],
   selected?: string,
+  capabilities?: readonly string[],
 ) {
   const fixture = await writesFixture();
   fixture.rows(...rows);
-  const { view: seen } = fixture.state;
+  const { view: seen, authority } = fixture.state;
   if (!seen) throw new Error("No view");
   const inbox = new Map(items.map((item) => [item.inboxId, item]));
-  fixture.set({ view: { ...seen, inbox } });
+  fixture.set({
+    view: { ...seen, inbox },
+    ...(capabilities && authority
+      ? { authority: { ...authority, capabilities: [...capabilities] } }
+      : {}),
+  });
   const view = new InboxView(fixture.state, fixture.writes);
   const show = (first = true, chosen = selected) =>
     view.update(fixture.state, chosen, first);
@@ -454,7 +463,7 @@ test("action items appear in priority order with plain-language labels and direc
       createdAtMs: NOW - 5 * 60_000,
     },
   ];
-  const { view, show, said } = await open(items);
+  const { view, show, said } = await open(items, [], undefined, MERGES);
   // Action items come first when present, in strict priority order.
   expect(said(view.root, "h2")).toEqual([
     "Needs your action · 5",
@@ -688,10 +697,12 @@ test("an action says why it waits before the evidence, and an unknown summary st
     summary: "Ready to merge: PR #5 · Fix: keep the theme",
     createdAtMs: NOW - 60_000,
   };
-  const { view, show, said } = await open([
-    ready,
-    { ...ready, inboxId: "merge-ready:y", summary: "A later wording" },
-  ]);
+  const { view, show, said } = await open(
+    [ready, { ...ready, inboxId: "merge-ready:y", summary: "A later wording" }],
+    [],
+    undefined,
+    MERGES,
+  );
   expect(said(view.detail, "h2")).toEqual(["Merge “Fix: keep the theme”?"]);
   expect(view.detail.querySelector(".inbox-why")?.textContent).toBe(
     "Its checks and review requirements are met for this commit.",
