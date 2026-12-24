@@ -28,6 +28,12 @@ import {
 import type { RecoveryStore } from "./recovery-store.ts";
 import { recoveryRows } from "./row-changes.ts";
 
+/** What a rehearsal that succeeded has tried. */
+export interface Rehearsed {
+  /** The decisions of the log that the database misses. */
+  readonly replayed: number;
+}
+
 /** The database that a rehearsal leaves as it is. */
 export interface RehearsedStore {
   read<Result>(read: (db: Queries) => Result): Result;
@@ -80,7 +86,7 @@ export async function rehearseStore(
   config: Pick<ListenerStorageConfig, "instance">,
   options: HubRecoveryOptions,
   open: OpenRehearsedStore,
-): Promise<RecoveryResult<void>> {
+): Promise<RecoveryResult<Rehearsed>> {
   const place = new RecoveryPlace();
   try {
     const { previous, next } = fences(config, options);
@@ -107,7 +113,7 @@ export async function rehearseStore(
         onRehearsed?.(trial.db);
       });
     else if (onRehearsed) store.read(onRehearsed);
-    return success(undefined);
+    return success({ replayed: replay.entries.length });
   } catch (error) {
     diagnose(options.onFailure, error, place.of(error));
     return stopped(error);

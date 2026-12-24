@@ -24,7 +24,7 @@ Its message starts with "Switched on by Kit until 27 Dec." for the switch or
 | `unavailable: held` | On hold | A person must lift the hold before this can merge. · Held on GitHub: "Remove the hold label on GitHub first." | Lift hold, or the link |
 | `unavailable: failed-check` | Problems found | Nothing merged. An agent will fix these problems. Check the next commit. Then the findings. · Without an agent: "Fix these problems, then check the next commit." | None |
 | `unavailable: not-permitted` · | As the state above | You can follow this pull request. Merging needs permission. | None |
-| `unavailable: no-merge-identity` · | As the state above | This Hub is not set up to merge. Merge on GitHub. | Link |
+| `unavailable: no-merge-identity` · | Merge on GitHub | Merging through Jig is off for this repository. Merge this pull request on GitHub. | Link |
 | `unavailable: pull-closed` · | Closed | Closed on GitHub. | None |
 | **Stage of a wish** | | | |
 | `waiting`, switch | Auto-merge on | Waiting for, then the reasons below | Merge when ready · On |
@@ -37,7 +37,7 @@ Its message starts with "Switched on by Kit until 27 Dec." for the switch or
 | `merged` | Merged | GitHub confirmed 9f8e7d6. | None |
 | `ended` | Switch ended, Changed or Not merged | The end reason below | What is on offer now |
 | **Waiting for** (heading Waiting or Auto-merge on) | | | |
-| `evidence` | Checking again | The main branch changed. Waiting for fresh checks. · Otherwise: "Waiting for fresh facts from GitHub." Then what the Hub's last read could not see, where it says: "Jig could not read the checks and which branch rule on GitHub holds it back." | The switch |
+| `evidence` | Checking again | The main branch changed. Waiting for fresh checks. · Otherwise: "Waiting for fresh facts from GitHub." Then what the Hub's last read could not see, where it says: "Jig could not read the checks and which branch rule on GitHub holds it back." | The switch, or the link |
 | `checks` | | checks to finish; after a push, checks on the new commit | The switch |
 | `check-failed` | | a failed check to be fixed; then the failed checks by name, where the Hub names them: "Failed checks: gates, lint." | The switch |
 | `conflict` | | a conflict to be fixed | The switch |

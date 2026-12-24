@@ -1,13 +1,26 @@
 import { expect, test } from "bun:test";
+import { dlopen, ptr } from "bun:ffi";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { existsSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdtempSync,
+  readSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { connect } from "node:net";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
 import { reserveListeners } from "../../packages/hub/src/program/ports.ts";
-import { listenerDrainMs } from "../../packages/hub/src/program/shutdown.ts";
+import {
+  LAST_LINES_MS,
+  listenerDrainMs,
+} from "../../packages/hub/src/program/shutdown.ts";
 import { startHub } from "../../packages/hub/src/server.ts";
 import { HUB_SCHEMA_VERSION } from "../../packages/hub/src/storage/version.ts";
+import { openPipe } from "../procedures/pipe.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { signedBy } from "./hub-enrollment-fixture.ts";
 import { withProgram } from "./hub-program-install.ts";
@@ -26,6 +39,17 @@ const EMPTY_HEAD = {
   seq: 0,
   digest: `sha256:${createHash("sha256").digest("hex")}`,
 };
+
+function recordOf(line: string | undefined) {
+  try {
+    const value: unknown = JSON.parse(line ?? "");
+    return typeof value === "object" && value !== null
+      ? (value as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 const logAt = (recoveryLogPath: string) => ({
   recoveryLogPath,
@@ -321,7 +345,7 @@ test("installed Hub preserves the full post-listener reserve for storage close a
   });
 }, 30_000);
 
-test("installed Hub enforces the shutdown deadline when teardown outlives shutdownMs", async () => {
+test("installed Hub names the stop step still running when the shutdown deadline fires", async () => {
   await withProgram(async ({ config, run, serve }) => {
     const dir = dirname(config.databasePath);
     const overrides = {
@@ -350,12 +374,20 @@ http.Server.prototype.close = function(cb) {
       (error: unknown) => error,
     );
     expect(failure).toBeInstanceOf(Error);
-    expect((failure as Error).message).toContain(
-      "stop: expected exit 0, got 137",
+    const message = (failure as Error).message;
+    expect(message).toContain("stop: expected exit 0, got 137");
+    // The step must be the very line before the deadline, with nothing between.
+    const lines = message.split("\n");
+    const deadlineAt = lines.findIndex(
+      (line) => recordOf(line)?.event === "hub.shutdown-deadline",
     );
-    expect((failure as Error).message).toContain(
-      '{"event":"hub.shutdown-deadline"}',
-    );
+    expect(deadlineAt).toBeGreaterThan(0);
+    const step = recordOf(lines[deadlineAt - 1]);
+    expect(step).toMatchObject({
+      event: "hub.shutdown-step",
+      step: "shutdown.close-administration",
+    });
+    expect(step?.milliseconds).toBeGreaterThanOrEqual(400);
   });
 }, 30_000);
 
@@ -384,3 +416,174 @@ process.stderr.write = function(chunk, ...rest) {
     await serve(async () => undefined, { overrides, preload });
   });
 }, 30_000);
+
+// A child that fills its standard error, then writes the deadline's records
+// and kills itself the way the Hub's deadline does. "blocking" leaves the
+// inherited descriptor as it came (a shell's pipe), "non-blocking" sets it so,
+// as the runtime does to a socket (the journal's).
+const LAST_WORDS_CHILD = `
+import { dlopen } from "bun:ffi";
+import { constants, openSync, writeSync } from "node:fs";
+import { reportShutdownDeadline } from ${JSON.stringify(
+  join(import.meta.dir, "../../packages/hub/src/program/shutdown.ts"),
+)};
+let fill = 2;
+if (process.argv[2] === "non-blocking") {
+  const { symbols } = dlopen("libc.so.6", {
+    fcntl: { args: ["int", "int", "int"], returns: "int" },
+  });
+  const F_GETFL = 3, F_SETFL = 4;
+  symbols.fcntl(2, F_SETFL, symbols.fcntl(2, F_GETFL, 0) | constants.O_NONBLOCK);
+} else {
+  fill = openSync("/proc/self/fd/2", constants.O_WRONLY | constants.O_NONBLOCK);
+}
+// Only line ends, so a partly written chunk cannot run into the records.
+const filler = Buffer.alloc(4096, 10);
+for (;;) {
+  try { writeSync(fill, filler); } catch { break; }
+}
+writeSync(1, "full\\n");
+const written = reportShutdownDeadline("shutdown.close-administration", 2_000);
+writeSync(1, \`written \${written}\\n\`);
+process.kill(process.pid, "SIGKILL");
+`;
+
+/** A connected pair of local sockets, as the journal or the runtime hands a
+ * child for its standard error. */
+function openSocketPair(): { read: number; write: number } {
+  const { symbols, close } = dlopen("libc.so.6", {
+    socketpair: { args: ["int", "int", "int", "ptr"], returns: "int" },
+  });
+  try {
+    const ends = new Int32Array(2);
+    const AF_UNIX = 1;
+    const SOCK_STREAM_CLOEXEC = 1 | 0o2000000;
+    const made = symbols.socketpair(AF_UNIX, SOCK_STREAM_CLOEXEC, 0, ptr(ends));
+    const [read, write] = ends;
+    if (made !== 0 || read === undefined || write === undefined)
+      throw new Error("a socket pair could not be made");
+    return { read, write };
+  } finally {
+    close();
+  }
+}
+
+/** A terminal's two ends: a person's Hub writes to one, and Ctrl+S stops it. */
+function openTerminal(): { read: number; write: number } {
+  const { symbols, close } = dlopen("libc.so.6", {
+    openpty: { args: ["ptr", "ptr", "ptr", "ptr", "ptr"], returns: "int" },
+  });
+  try {
+    const ends = new Int32Array(2);
+    const made = symbols.openpty(ptr(ends), ptr(ends, 4), null, null, null);
+    const [read, write] = ends;
+    if (made !== 0 || read === undefined || write === undefined)
+      throw new Error("a terminal could not be made");
+    return { read, write };
+  } finally {
+    close();
+  }
+}
+
+/** Read once. A terminal whose writer is gone answers EIO, not an end. */
+function readSome(fd: number, buffer: Buffer): number {
+  try {
+    return readSync(fd, buffer);
+  } catch (error) {
+    if ((error as { code?: unknown }).code === "EIO") return 0;
+    throw error;
+  }
+}
+
+const STDERR_KINDS = [
+  { kind: "blocking pipe", mode: "blocking", open: openPipe },
+  { kind: "non-blocking socket", mode: "non-blocking", open: openSocketPair },
+  { kind: "terminal", mode: "blocking", open: openTerminal },
+] as const;
+
+async function withFullStderr(
+  stderr: (typeof STDERR_KINDS)[number],
+  readAfterMs: number,
+  check: (seen: {
+    lines: string[];
+    diedBeforeRead: boolean;
+    out: string;
+  }) => void,
+) {
+  const dir = mkdtempSync(join(tmpdir(), "jig-hub-last-words-"));
+  const pipe = stderr.open();
+  try {
+    const script = join(dir, "child.ts");
+    writeFileSync(script, LAST_WORDS_CHILD);
+    const child = Bun.spawn([process.execPath, script, stderr.mode], {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: pipe.write,
+    });
+    closeSync(pipe.write);
+    const stdout = child.stdout.getReader();
+    let out = "";
+    while (!out.includes("full\n")) {
+      const { done, value } = await stdout.read();
+      if (done) break;
+      out += new TextDecoder().decode(value);
+    }
+    expect(out).toContain("full\n");
+    await Bun.sleep(readAfterMs);
+    const diedBeforeRead = child.signalCode !== null || child.exitCode !== null;
+    let text = "";
+    const buffer = Buffer.alloc(1 << 16);
+    for (;;) {
+      const read = readSome(pipe.read, buffer);
+      if (read === 0) break;
+      text += buffer.toString("utf8", 0, read);
+    }
+    await child.exited;
+    for (;;) {
+      const { done, value } = await stdout.read();
+      if (done) break;
+      out += new TextDecoder().decode(value);
+    }
+    expect(child.signalCode).toBe("SIGKILL");
+    check({ lines: text.split("\n"), diedBeforeRead, out });
+  } finally {
+    closeSync(pipe.read);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+for (const stderr of STDERR_KINDS) {
+  test.skipIf(process.platform !== "linux")(
+    `the deadline's records reach a lagging reader of a ${stderr.kind} before the kill`,
+    async () => {
+      await withFullStderr(stderr, 100, ({ lines, diedBeforeRead, out }) => {
+        expect(diedBeforeRead).toBe(false);
+        expect(out).toContain("written true");
+        const deadlineAt = lines.findIndex(
+          (line) => recordOf(line)?.event === "hub.shutdown-deadline",
+        );
+        expect(deadlineAt).toBeGreaterThan(0);
+        expect(recordOf(lines[deadlineAt - 1])).toEqual({
+          event: "hub.shutdown-step",
+          step: "shutdown.close-administration",
+          milliseconds: 2_000,
+        });
+      });
+    },
+    30_000,
+  );
+
+  test.skipIf(process.platform !== "linux")(
+    `a stalled reader of a ${stderr.kind} does not hold back the deadline's kill`,
+    async () => {
+      await withFullStderr(
+        stderr,
+        LAST_LINES_MS + 2_000,
+        ({ diedBeforeRead }) => {
+          expect(diedBeforeRead).toBe(true);
+        },
+      );
+    },
+    30_000,
+  );
+}

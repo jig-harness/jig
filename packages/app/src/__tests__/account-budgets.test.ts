@@ -281,6 +281,48 @@ test("capacity wait banner names what waits and what account or limit it waits f
   }
 });
 
+test("Health shows one mark per provider in the rows and in its sentences", async () => {
+  const view = setup({
+    fleetScope: "all",
+    health: {
+      accounts: [
+        gateway,
+        { ...gateway, name: "Second Gateway" },
+        { ...subscription, readAtMs: NOW },
+      ],
+      capacityWaitUntilMs: NOW + 3_600_000,
+      capacityWait: {
+        items: 1,
+        repositories: ["sample/widgets"],
+        accounts: ["Gateway", "Team Claude", "Unlisted"],
+      },
+    },
+  });
+  try {
+    await view.settled();
+    const marks = (within: string) =>
+      [...view.fleet.root.querySelectorAll(`${within} .provider-mark`)].map(
+        (mark) => [
+          mark.getAttribute("data-letters"),
+          mark.parentElement?.textContent,
+        ],
+      );
+    expect(marks("summary").toSorted()).toEqual([
+      ["A", "Team Claude"],
+      ["OS", "Gateway"],
+      ["OS", "Second Gateway"],
+    ]);
+    expect(marks(".notice")).toEqual([["OS", "Gateway"]]);
+    expect(marks(".budget-highlights")).toEqual([
+      ["A", "Team Claude"],
+      ["OS", "Gateway"],
+    ]);
+    expect(view.text()).toContain("for Gateway and 2 other accounts to reset");
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
 test("a projected crossing is presented as an estimate until it is observed", async () => {
   const account = {
     ...subscription,

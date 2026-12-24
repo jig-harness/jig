@@ -6,4 +6,5 @@
   queries where it took 408. The first start after the upgrade brings the
   database to schema 13, which no release before this one can open. To go back,
   stop the Hub and run `provision <configuration> --schema 12` first.
+  Way back after serving: yes.
   **Consumer action:** none.
