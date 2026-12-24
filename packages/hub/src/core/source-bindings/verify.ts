@@ -21,6 +21,7 @@ import { sha256Hex } from "./digest.ts";
 import type { GitRefStore } from "./git-ref-store.ts";
 import {
   type Continuity,
+  type ContinuityPass,
   type DeclarationBaseline,
   firstParentSegment,
   type ModeBaseline,
@@ -43,7 +44,13 @@ import {
   read,
   startPass,
 } from "./reader.ts";
-import { refuse } from "./refusals.ts";
+import {
+  authorityUnverified,
+  isRefusal,
+  type Refusal,
+  refuse,
+  settle,
+} from "./refusals.ts";
 import {
   coverageProblem,
   locationProblem,
@@ -56,6 +63,7 @@ import {
   type RepositorySubject,
   registryPath,
   type SourceSubject,
+  subjectKey,
   subjectProblem,
 } from "./subjects.ts";
 
@@ -125,21 +133,36 @@ export function newPass(
   );
 }
 
-/** Checks that the registry location and configured checkpoint authority keys are valid. */
-export function checkRegistryConfig(registry: Registry): void {
+/** Why the registry location or configured checkpoint authority keys are invalid, or null when they are valid. */
+function registryConfigProblem(registry: Registry): string | null {
   const locationIssue = locationProblem(registry.location);
   if (locationIssue !== null)
-    refuse(`registry-location-invalid: ${locationIssue}`);
+    return `registry-location-invalid: ${locationIssue}`;
   const keysIssue = checkpointKeysProblem(registry.checkpointKeys);
-  if (keysIssue !== null) refuse(`checkpoint-keys-invalid: ${keysIssue}`);
+  return keysIssue === null ? null : `checkpoint-keys-invalid: ${keysIssue}`;
+}
+
+/** Checks that the registry location and configured checkpoint authority keys are valid. */
+export function checkRegistryConfig(registry: Registry): void {
+  const problem = registryConfigProblem(registry);
+  if (problem !== null) refuse(problem);
+}
+
+function scopeProblem(
+  registry: Registry,
+  subject: SourceSubject,
+): string | null {
+  const subjectIssue = subjectProblem(subject);
+  if (subjectIssue !== null) return `invalid-subject: ${subjectIssue}`;
+  const configIssue = registryConfigProblem(registry);
+  if (configIssue !== null) return configIssue;
+  const outside = coverageProblem(registry.location, subject);
+  return outside === null ? null : `outside-registry: ${outside}`;
 }
 
 function checkScope(registry: Registry, subject: SourceSubject): void {
-  const subjectIssue = subjectProblem(subject);
-  if (subjectIssue !== null) refuse(`invalid-subject: ${subjectIssue}`);
-  checkRegistryConfig(registry);
-  const outside = coverageProblem(registry.location, subject);
-  if (outside !== null) refuse(`outside-registry: ${outside}`);
+  const problem = scopeProblem(registry, subject);
+  if (problem !== null) refuse(problem);
 }
 
 /** The registry branch's head, once its protection makes it append-only. */
@@ -584,19 +607,14 @@ async function bindingOf(
   return unmanaged("namespace-never-enrolled");
 }
 
-/** Verifies `subject` from the latest signed checkpoint (or root) to head, or throws its refusal. */
-export async function readSubjectState(
-  registry: Registry,
+/** Verifies a subject's history from a head already loaded and verified for this registry. */
+async function readSubjectStateAtHead(
+  pass: Pass,
+  loaded: LoadedHead,
+  continuity: ContinuityPass,
   subject: SourceSubject,
-  signal?: AbortSignal,
 ): Promise<SubjectState> {
-  checkScope(registry, subject);
-  const continuity = registry.continuity.begin();
-  const pass = newPass(registry, undefined, signal);
-  const loaded = await loadVerifiedHead(registry, pass);
   const atCommit = loaded.checkpoint?.checkpoint.atCommit ?? null;
-  await continuity.verify(pass, loaded.head, loaded.chain, atCommit);
-
   const path = await registryPath(subject);
   const modeBaseline = await baselineForSubject(pass, loaded.checkpoint, path);
   const recordVersions = await versionsOf(
@@ -666,6 +684,77 @@ export async function readSubjectState(
     declarationDigest: declaration.digest,
     neverEnrolled: declaration.latest !== null,
   };
+}
+
+/** Verifies `subject` from the latest signed checkpoint (or root) to head, or throws its refusal. */
+export async function readSubjectState(
+  registry: Registry,
+  subject: SourceSubject,
+  signal?: AbortSignal,
+): Promise<SubjectState> {
+  checkScope(registry, subject);
+  const continuity = registry.continuity.begin();
+  const pass = newPass(registry, undefined, signal);
+  const loaded = await loadVerifiedHead(registry, pass);
+  const atCommit = loaded.checkpoint?.checkpoint.atCommit ?? null;
+  await continuity.verify(pass, loaded.head, loaded.chain, atCommit);
+  return readSubjectStateAtHead(pass, loaded, continuity, subject);
+}
+
+/**
+ * Verifies several subjects of one registry in one pass: the protection, head
+ * and checkpoint are read and verified once, then each subject's history is
+ * read concurrently. A registry-level refusal is returned for every subject;
+ * a subject's own refusal stays its own. Results keep the input's order, and
+ * a repeated subject is verified once.
+ */
+export async function verifySubjects(
+  registry: Registry,
+  subjects: readonly SourceSubject[],
+  signal?: AbortSignal,
+): Promise<readonly (VerifiedBinding | Refusal)[]> {
+  const results = new Array<VerifiedBinding | Refusal>(subjects.length);
+  const unique = new Map<string, { subject: SourceSubject; at: number[] }>();
+  for (const [index, subject] of subjects.entries()) {
+    const problem = scopeProblem(registry, subject);
+    if (problem !== null) {
+      results[index] = authorityUnverified(problem);
+      continue;
+    }
+    const key = subjectKey(subject);
+    const seen = unique.get(key);
+    if (seen === undefined) unique.set(key, { subject, at: [index] });
+    else seen.at.push(index);
+  }
+  if (unique.size === 0) return results;
+  const continuity = registry.continuity.begin();
+  const pass = newPass(registry, undefined, signal);
+  const shared = await settle(async () => {
+    const loaded = await loadVerifiedHead(registry, pass);
+    await continuity.verify(
+      pass,
+      loaded.head,
+      loaded.chain,
+      loaded.checkpoint?.checkpoint.atCommit ?? null,
+    );
+    return loaded;
+  });
+  if (isRefusal(shared)) {
+    for (const { at } of unique.values())
+      for (const index of at) results[index] = shared;
+    return results;
+  }
+  await Promise.all(
+    [...unique.values()].map(async ({ subject, at }) => {
+      const result = await settle(async () =>
+        requireBinding(
+          await readSubjectStateAtHead(pass, shared, continuity, subject),
+        ),
+      );
+      for (const index of at) results[index] = result;
+    }),
+  );
+  return results;
 }
 
 /** An empty history needs further evidence before it proves a binding. */
