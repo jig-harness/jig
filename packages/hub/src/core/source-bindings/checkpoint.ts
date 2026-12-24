@@ -85,7 +85,7 @@ export interface CheckpointAuthority {
   signature: string;
 }
 
-/** One complete `checkpoint.json` document. */
+/** The complete signed checkpoint, before splitting it into files for storage. */
 export interface Checkpoint extends CheckpointPayload {
   authority: CheckpointAuthority;
 }

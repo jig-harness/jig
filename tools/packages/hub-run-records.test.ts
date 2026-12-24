@@ -164,6 +164,7 @@ function charge(
 /** A reader's sight as the caller resolves it from a current grant. */
 const sees = (seen: (workRepos: readonly string[]) => boolean): Sight => ({
   covers: ["example/app"],
+  visible: { names: ["example/app"], partitions: [] },
   of: (boundary) => (seen(boundary) ? "visible" : "mixed"),
   seesPartition: () => true,
 });

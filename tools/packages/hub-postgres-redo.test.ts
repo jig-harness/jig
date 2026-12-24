@@ -84,6 +84,12 @@ const charge = sql.raw(
   "(p,provider,account_id,charge_id,revision,binding,work_id,occurred_ms,merge_ms,amount_micro,currency,conflicted,boundary)",
 );
 
+/** A trusted read of a pull request's head, which the schema's triggers see. */
+const headRead = (revision: number, observedMs: number, digit: string) =>
+  sql`INSERT INTO observation(p,source,event_id,revision,binding,observed_ms,coverage,details)
+    VALUES ('work','forge','pull',${revision},'pull',${observedMs},'complete',
+      ${JSON.stringify({ trust: "trusted", observation: { headSha: digit.repeat(40), state: "open" } })})`;
+
 /** One decision after another: its partition and what it writes. */
 const decisions: readonly (readonly [string, readonly SQL[]])[] = [
   [
@@ -130,6 +136,11 @@ const decisions: readonly (readonly [string, readonly SQL[]])[] = [
       ] as const,
   ),
   ["directory", [sql`DELETE FROM pending_delivery WHERE delivery_id='d3'`]],
+  // The kept changes of a head are no part of an entry, also where a read comes
+  // late or goes and the triggers write more rows than the decision did.
+  ["work", [headRead(1, 10, "a"), headRead(2, 20, "b"), headRead(3, 30, "b")]],
+  ["work", [headRead(4, 25, "a")]],
+  ["work", [sql`DELETE FROM observation WHERE source='forge' AND revision<4`]],
   [
     "work",
     [

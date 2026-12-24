@@ -1,14 +1,17 @@
 // The Hub's store on PostgreSQL. Both engines run the same contract cases. The
 // rest breaks the connection at each statement of a decision and asks what is
 // known afterwards.
+import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import {
   connect,
   gatedWriter,
+  type Queries,
   readHead,
 } from "../../packages/hub/src/storage/connection.ts";
 import { directoryOperations } from "../../packages/hub/src/storage/directory.ts";
+import { readEndedWork } from "../../packages/hub/src/storage/measurement/host-metrics.ts";
 import {
   openPostgresStorage,
   provisionPostgres,
@@ -20,6 +23,10 @@ import {
   orders,
 } from "../design/hub-storage-contract-cases.ts";
 import { accepted, fixture, instance } from "../design/hub-storage-fixture.ts";
+import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
+import { terms } from "./hub-viewer-requests.ts";
+import { openWork, SECRETS, WIDGETS } from "./hub-work-fixture.ts";
+import { endAttempts, seedWorkList } from "./hub-work-list-scale-fixture.ts";
 import { type Break, cutProxy } from "./postgres-cut-proxy.ts";
 import { disposableDatabase } from "./postgres-test-database.ts";
 
@@ -442,6 +449,80 @@ test.skipIf(!address)(
     expect(
       await openPostgresStorage(store.config).then(() => "opened", String),
     ).toMatch(/invalid Hub integer: partition_head/);
+  },
+  60_000,
+);
+
+/** The rows that a machine's day is read from, as SQLite holds them. */
+const DAY_ROWS = {
+  access_revision: "1",
+  partition_head: "kind='repo'",
+  source_item: "evidence_rev BETWEEN 4848 AND 4851",
+  offer: "1",
+  observation: "1",
+} as const;
+
+test.skipIf(!address)(
+  "PostgreSQL reads a machine's day as SQLite does",
+  async () => {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    seedWorkList(hub);
+    const machine = "e".repeat(32);
+    // 4848 and 4849 belong to the first repository, 4850 and 4851 to the other.
+    endAttempts(hub, machine, scratch.clock.now(), 4848, 4851, 2);
+    await hub.admin.allowViewer({
+      ...terms,
+      repositories: [WIDGETS.repoId, SECRETS.repoId],
+      capabilities: ["work.read", "health.read"],
+      fleetScope: "all",
+    });
+    await using store = await postgres();
+    using lite = new Database(hub.config.databasePath, { safeIntegers: true });
+    // The fixture's offers stand without their work orders, as SQLite lets
+    // them; the copy keeps them so.
+    await store.database.owner.begin(async (tx) => {
+      await tx`SET LOCAL session_replication_role=replica`;
+      for (const [table, where] of Object.entries(DAY_ROWS)) {
+        const rows = lite
+          .query<Record<string, unknown>, []>(
+            `SELECT * FROM ${table} WHERE ${where}`,
+          )
+          .all();
+        if (!rows[0]) continue;
+        const columns = Object.keys(rows[0]).join(",");
+        const body = JSON.stringify(rows, (_key, value) =>
+          typeof value === "bigint" ? String(value) : value,
+        );
+        await tx.unsafe(
+          `INSERT INTO ${table} (${columns}) SELECT ${columns}
+          FROM json_populate_recordset(NULL::${table},$1::text::json) ON CONFLICT DO NOTHING`,
+          [body],
+        );
+      }
+    });
+    using pg = await openPostgresStorage(store.config);
+    const grant = lite
+      .query<{ subject: string; grant_rev: bigint }, []>(
+        "SELECT subject,grant_rev FROM access_revision WHERE p='work'",
+      )
+      .get();
+    for (const repositories of [[WIDGETS, SECRETS], [WIDGETS]])
+      for (const outcome of ["failed", "completed", "aborted"] as const) {
+        const reader = {
+          subject: grant?.subject ?? "",
+          grantRevision: Number(grant?.grant_rev),
+          repositories,
+        };
+        const day = (tx: Queries) =>
+          readEndedWork(tx, reader, machine, outcome, scratch.clock.now());
+        const want = day(drizzle(lite));
+        expect(want).toMatchObject({ ok: true });
+        expect("attempts" in want && want.attempts.size).toBe(
+          outcome === "aborted" ? 0 : 2 * repositories.length,
+        );
+        expect(day(pg.db), `${outcome} ${repositories.length}`).toEqual(want);
+      }
   },
   60_000,
 );
