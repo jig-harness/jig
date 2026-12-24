@@ -99,10 +99,16 @@ and that its recovery would succeed. A start refused by one of these checks
 leaves the log's fence alone, so it cannot stop a Hub that is serving. After
 them startup fences the independent log, replays the decisions this database
 missed and passes the recovered authority to the listeners, which sign host
-replies under that fence. Each start verifies every entry and payload of the
-log, and keeps only those after the local checkpoint in memory. An entry or a
-payload that was lost or changed on either side of the checkpoint refuses the
-start. A pause or a stopped recovery logs `hub.recovery-failure` once, with a
+replies under that fence. Each start logs `hub.start-step` for every step of
+the start, with its fixed name and elapsed milliseconds, and `hub.started` with
+the whole start's milliseconds once the listeners are reported; a step is
+logged whether or not it crossed the loop-stall threshold. Each start verifies
+every entry and payload of the log, and keeps only those after the local
+checkpoint in memory. The rehearsal before the fence verifies the retained
+chain once; the recovery after it reads only the checkpoint's own entry and
+what follows, unless the database changed meanwhile. An entry or a payload
+that was lost or changed on either side of the checkpoint refuses the start. A
+pause or a stopped recovery logs `hub.recovery-failure` once, with a
 closed code, the kind of partition and the entry it concerns, and never a
 message or a connection string. A cause that concerns no single entry, such as
 a fence that another start moved, names the last decision this Hub recorded.
@@ -3858,7 +3864,9 @@ for the operator, each with its own connection credentials.
   part up to the checkpoint is verified by queries inside PostgreSQL, which
   recompute each entry digest and, because that covers only the payload's
   digest, hash each payload as well. Only the rest crosses the network. A
-  refused chain names the missing or damaged entry.
+  checkpoint whose chain an earlier tail read of the same start verified skips
+  the retained part, so a start reads it once. A refused chain names the
+  missing or damaged entry.
   A newer [authority generation](../../GLOSSARY.md#authority-generation)
   cannot substitute for a verified chain.
 

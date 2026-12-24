@@ -59,6 +59,62 @@ test("a slow shutdown commit is logged before the Hub reports its stop", async (
   });
 }, 30_000);
 
+test("a start logs every step and the whole start before its listeners", async () => {
+  await withProgram(async ({ cwd, run, serve }) => {
+    const recovery = {
+      recoveryLogPath: join(cwd, "recovery.sqlite"),
+      recoveryUrlFile: undefined,
+      recoveryOperatorUrlFile: undefined,
+    };
+    run("provision", recovery);
+    const logs = await serve(async () => undefined, { overrides: recovery });
+    const steps = logs.filter(({ event }) => event === "hub.start-step");
+    for (const { fields } of steps) {
+      expect(Object.keys(fields).sort()).toEqual(["milliseconds", "name"]);
+      expect(Number.isSafeInteger(fields.milliseconds)).toBe(true);
+      expect(fields.milliseconds as number).toBeGreaterThanOrEqual(0);
+    }
+    expect(steps.map(({ fields }) => fields.name)).toEqual([
+      "startup.config",
+      "startup.verify",
+      "startup.package",
+      "startup.relay",
+      "startup.listeners",
+      "startup.repositories",
+      "startup.recovery",
+      "startup.push-store",
+      "startup.push-seed",
+      "startup.admission",
+      "startup.projection",
+      "startup.webhooks",
+      "startup.sources",
+      "startup.connectors",
+      "startup.identity",
+      "startup.handlers",
+      "startup.server",
+      "startup.administration",
+      "startup.intake",
+      "startup.connector-sweep",
+      "startup.pickups",
+      "startup.adoptions",
+      "startup.rounds",
+      "startup.followups",
+      "startup.lapses",
+      "startup.inbox-upkeep",
+      "startup.measurement-upkeep",
+      "startup.push",
+    ]);
+    const started = logs.find(({ event }) => event === "hub.started");
+    expect(Object.keys(started?.fields ?? {})).toEqual(["milliseconds"]);
+    expect(started?.fields.milliseconds as number).toBeGreaterThanOrEqual(
+      steps.reduce(
+        (sum, { fields }) => sum + (fields.milliseconds as number),
+        0,
+      ),
+    );
+  });
+}, 60_000);
+
 test("a Hub still running at the listener deadline reports its state and stderr", async () => {
   await withProgram(async ({ cwd, serve }) => {
     const preload = join(cwd, "held.js");

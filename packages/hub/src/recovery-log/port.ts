@@ -42,6 +42,10 @@ export interface ReadRecoveryTail extends RecoveryPartition {
   readonly localHead: RecoveryCheckpoint;
   /** Request verified operation metadata for a non-genesis local checkpoint. */
   readonly includeLocalEntry?: boolean;
+  /** A checkpoint whose chain an earlier tail read of this start verified for
+   * this partition. When it equals localHead, the adapter verifies only from
+   * it onward instead of reading the retained chain below it again. */
+  readonly verifiedThrough?: RecoveryCheckpoint;
 }
 
 export interface RecoveryTail {

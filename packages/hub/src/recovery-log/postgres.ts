@@ -395,14 +395,21 @@ async function readVerifiedTail(
   nextPage: () => void,
 ) {
   // The entries up to the checkpoint are verified inside PostgreSQL, and those
-  // from the checkpoint on, which replay needs, as they arrive.
-  const retained = await verifyRetainedChain(
-    query,
-    deadline,
-    request,
-    nextPage,
-  );
-  if (!retained.ok) return retained;
+  // from the checkpoint on, which replay needs, as they arrive. A checkpoint
+  // this start already verified skips the retained part.
+  const trusted =
+    request.verifiedThrough !== undefined &&
+    request.verifiedThrough.seq === request.localHead.seq &&
+    request.verifiedThrough.digest === request.localHead.digest;
+  if (!trusted) {
+    const retained = await verifyRetainedChain(
+      query,
+      deadline,
+      request,
+      nextPage,
+    );
+    if (!retained.ok) return retained;
+  }
   const verifier = tailVerifier(request, head, true);
   let tailBytes = 0;
   for await (const row of tailRows(

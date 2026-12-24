@@ -1,3 +1,5 @@
+import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
+import { recoverAuthority } from "../../packages/hub/src/program/recovery.ts";
 import { startHub } from "../../packages/hub/src/server.ts";
 import { HUB_SCHEMA_VERSION } from "../../packages/hub/src/storage/version.ts";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
@@ -30,6 +32,39 @@ import {
   reserveLaunch,
 } from "./hub-storage-recovery-fixture.ts";
 import { join } from "node:path";
+
+test("a recovery reuses the checkpoints its rehearsal verified", async () => {
+  using f = recoveryFixture();
+  const requests: { partition: string; verified: boolean }[] = [];
+  const log = new Proxy(f.anchor, {
+    get(target, property, receiver) {
+      if (property === "readTail")
+        return (request: Parameters<typeof target.readTail>[0]) => {
+          requests.push({
+            partition: request.partition,
+            verified: request.verifiedThrough !== undefined,
+          });
+          return target.readTail(request);
+        };
+      return Reflect.get(target, property, receiver);
+    },
+  });
+  const recovered = await recoverAuthority(
+    { log, coordinator: f.anchor },
+    f.config,
+    createSystemClock(),
+    "reconcile",
+  );
+  await recovered.authority.stop();
+  const partitions = [...new Set(requests.map(({ partition }) => partition))];
+  expect(partitions.length).toBeGreaterThan(0);
+  for (const partition of partitions)
+    expect(
+      requests
+        .filter((one) => one.partition === partition)
+        .map(({ verified }) => verified),
+    ).toEqual([false, true]);
+});
 
 test("recovers a confirmed directory decision after the local COMMIT fails", async () => {
   using f = recoveryFixture();
