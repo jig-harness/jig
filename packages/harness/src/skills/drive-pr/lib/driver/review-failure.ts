@@ -207,6 +207,7 @@ export async function handleFailedReviewPass(
         since: passStartedAt,
         now,
         preexistingSessions,
+        preexistingTranscripts: preexistingSnapshot.transcripts,
         ...(prepared !== null ? { correlation: prepared.correlation } : {}),
         onScanTruncated: (vendor) => {
           driverRuntime.quotaScanTruncated.push(vendor);
