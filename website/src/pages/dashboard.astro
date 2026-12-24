@@ -18,7 +18,7 @@ const tries = [
     <FormerAnchors ids={["work", "merge", "inbox", "queue", "health"]} />
     <header class="head-row">
       <h1 class="display">Try the <em>dashboard</em></h1>
-      <p class="lede">This is the dashboard in which a team follows its agents, answers their questions and asks for merges. The team is invented, and both screens show it: answer on the phone, and the desktop changes.</p>
+      <p class="lede">This is the dashboard in which a team follows its agents, answers their questions and asks for merges. <span class="both">The team is invented, and both screens show it: answer on the phone, and the desktop changes.</span><span class="one">The team is invented, and what you do here changes only this sample.</span></p>
     </header>
     <a class="past" href="#limits">Skip past the demo</a>
     <div class="screens">
@@ -32,11 +32,11 @@ const tries = [
       </DeviceFrame>
     </div>
     <noscript><p class="said">The live dashboard needs JavaScript. These pictures show it with the same sample data.</p></noscript>
+    <p class="said" role="status" data-demo-said>Press anything in the dashboard, or start with one of these.</p>
     <div class="tries">
       {tries.map(({ id, text }) => <button type="button" class="btn outline" data-demo-try={id} aria-pressed="false" disabled>{text}</button>)}
       <a class="alone go" href="/dashboard/demo/">Open the demo on its own</a>
     </div>
-    <p class="said" role="status" data-demo-said></p>
   </section>
 
   <section class="band wrap" id="limits">
@@ -96,7 +96,8 @@ const tries = [
   .screens :global(.device) {
     height: var(--tall);
   }
-  .small-bar {
+  .small-bar,
+  .one {
     display: none;
   }
   .tries {
@@ -104,11 +105,11 @@ const tries = [
     flex-wrap: wrap;
     align-items: center;
     gap: 10px 14px;
-    margin-top: 22px;
+    margin-top: 12px;
   }
   .tries .btn {
     min-height: 44px;
-    padding: 0 16px;
+    padding: 6px 16px;
     font-size: 14.5px;
   }
   .tries .btn[aria-pressed="true"] {
@@ -124,7 +125,7 @@ const tries = [
   }
   .said {
     min-height: 1.6em;
-    margin: 10px 0 0;
+    margin: 14px 0 0;
     color: var(--muted);
     font-size: 15px;
   }
@@ -137,6 +138,9 @@ const tries = [
   .limits p {
     margin: 12px 0 0;
     text-wrap: pretty;
+  }
+  .limits :global(.display + :not(p)) {
+    margin-top: 14px;
   }
   @media (width <= 1000px) {
     .limits {
@@ -151,8 +155,12 @@ const tries = [
       grid-template-columns: minmax(0, 1fr);
       gap: 0;
     }
-    .screens :global(.wide) {
+    .screens :global(.wide),
+    .both {
       display: none;
+    }
+    .one {
+      display: inline;
     }
     .small-bar {
       display: flex;
@@ -188,6 +196,7 @@ const tries = [
     }
     .said {
       min-height: 4.8em;
+      line-height: 1.6;
     }
   }
 </style>

@@ -146,6 +146,7 @@ class Demo {
     if (view.location.hash === href)
       view.dispatchEvent(new HashChangeEvent("hashchange"));
     else view.location.replace(APP + href);
+    view.dispatchEvent(new Event("demo-open"));
     this.#holders.get(screen)?.animate([{ opacity: 0.55 }, { opacity: 1 }], {
       duration: motion() === "none" ? 0 : 320,
     });

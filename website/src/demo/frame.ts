@@ -49,16 +49,20 @@ function withoutTheBrowser() {
     Reflect.deleteProperty(Navigator.prototype, name);
 }
 
+/** Work opens with the past day's figures. The list is what moves here, and
+ * the figures are one scroll above it. */
+function toTheList() {
+  if (!location.hash.startsWith("#work/") || innerWidth <= 980) return;
+  const list = document.querySelector(".work-list, .work-groups");
+  scrollBy({ top: (list?.getBoundingClientRect().top ?? 76) - 76 });
+}
+
 /** The page shows the frame in place of its picture once it has something to
  * show. */
 function shown() {
   const frame = window.frameElement;
   if (!frame || frame.hasAttribute("data-ready")) return;
-  // Work opens with the past day's figures. The list is what moves here, and
-  // the figures are one scroll above it.
-  const list = document.querySelector(".work-list, .work-groups");
-  if (location.hash.startsWith("#work/") && innerWidth > 980)
-    scrollTo({ top: (list?.getBoundingClientRect().top ?? 0) - 76 });
+  toTheList();
   frame.setAttribute("data-ready", "");
 }
 
@@ -222,4 +226,6 @@ if (demo) {
   );
   scrollHere();
   tellTheHub(demo);
+  // The page around the frame opened a place in it.
+  addEventListener("demo-open", () => setTimeout(toTheList, 200));
 } else location.replace("/dashboard/demo/");
