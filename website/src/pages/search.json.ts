@@ -1,6 +1,6 @@
 // The search index: pages, modules and their levels, the factory's stations
 // and scaffolding jobs, skills and terms. Built at build time; the browser
-// filters it (scripts/site.ts).
+// filters it (scripts/header.ts).
 import {
   factory,
   features,
@@ -17,6 +17,7 @@ import {
 } from "../lib/data/factory.ts";
 import { LEVEL_NAME, LEVELS } from "../lib/data/modules.ts";
 import { protocolChapters } from "../lib/protocol-source.ts";
+import type { SearchEntry } from "../lib/search.ts";
 import { headingId } from "../lib/view.ts";
 
 const plain = (md: string) =>
@@ -38,14 +39,24 @@ const JOB_LABEL: Record<string, string> = {
 
 const PAGES: [string, string, string][] = [
   [
+    "From issue to merge",
+    "/",
+    "home jig overview start issue build check repair review merge in your session with a hub steps",
+  ],
+  [
+    "Docs",
+    "/docs/",
+    "docs documentation reference index all pages guides llms.txt markdown agent",
+  ],
+  [
     "What you get",
     "/features/",
-    "features what you get tooling skills gates audit learning loop reflection change notes changelog tracker configuration launcher",
+    "features what you get tooling skills gates audit learning loop reflection change notes changelog tracker configuration",
   ],
   [
     "Get started with Jig",
     "/adopt/",
-    "get started getting started install claude code codex agent prompt setup jig.yaml configure requirements bun first audit",
+    "get started getting started ways to use template upgrade reference shared tooling install claude code codex agent prompt setup jig.yaml configure requirements bun first audit",
   ],
   [
     "The jig plugin",
@@ -60,12 +71,12 @@ const PAGES: [string, string, string][] = [
   [
     "Extending and adapting Jig",
     "/adopt/extending/",
-    "extend adapt interface adapter tracker linear jira store reflection notion command hook forge github gitlab ci github actions windows macos linux operating system wsl launcher provider requirements",
+    "extend adapt interface adapter tracker linear jira store reflection notion command hook forge github gitlab ci github actions windows macos linux operating system wsl provider requirements",
   ],
   [
     "Where the model is in the loop",
     "/adopt/mechanisms/",
-    "mechanisms deterministic reasoned model script boundary ledger marker receipt outcome log dispatcher tick drive pass implementer arbiter audit probe judgement failure",
+    "mechanisms deterministic reasoned model script boundary ledger marker receipt outcome log drive pass implementer arbiter audit probe judgement failure",
   ],
   [
     "Adoption guide · existing repository",
@@ -80,7 +91,7 @@ const PAGES: [string, string, string][] = [
   [
     "Jig as a software factory",
     "/factory/",
-    "software factory line dispatcher scaffolding context verification guides catches knowledge stations design planning pipeline pr loop learning loop flywheel platform person merge",
+    "software factory line hub scaffolding context verification guides catches knowledge stations design planning pipeline pr loop learning loop flywheel platform person merge",
   ],
   [
     "Architecture: what runs where, and who decides",
@@ -93,9 +104,9 @@ const PAGES: [string, string, string][] = [
     "line execution work item pull request loop pick up build open drive repair merge follow up stations rails",
   ],
   [
-    "With nobody at the keyboard: the dispatcher",
+    "With a hub: work that starts by itself",
     "/factory/unattended/",
-    "dispatcher unattended nobody at the keyboard tick timer pickup re-arm re-drive follow-up notification phone morning outcome log dashboard account slot wall usage limit nudge serialized area held labels drift",
+    "hub server machine unattended nobody at the keyboard pickup review round repair follow-up inbox queue merge health notification phone dashboard account usage limit reserve lease isolated agent publisher webhook",
   ],
   [
     "Deciding what to build: the feature pipeline",
@@ -127,15 +138,7 @@ const PAGES: [string, string, string][] = [
   ["Glossary", "/glossary/", "glossary terms"],
 ];
 
-interface Entry {
-  kind: string;
-  label: string;
-  sub: string;
-  href: string;
-  key: string;
-}
-
-const pageEntries = (): Entry[] =>
+const pageEntries = (): SearchEntry[] =>
   PAGES.map(([label, href, words]) => ({
     kind: "Page",
     label,
@@ -144,7 +147,7 @@ const pageEntries = (): Entry[] =>
     key: `${label} ${words}`.toLowerCase(),
   }));
 
-function moduleEntries(): Entry[] {
+function moduleEntries(): SearchEntry[] {
   const jobs = jobsByModule(factory());
   return modules().flatMap((m) => {
     const jl = (jobs.get(m.id) ?? []).map((j) => JOB_LABEL[j]).join(", ");
@@ -183,7 +186,7 @@ const actorText = (a: Actor) =>
         ? `${a.name} (opt-in)`
         : a.name;
 
-function stationEntries(): Entry[] {
+function stationEntries(): SearchEntry[] {
   const f = factory();
   return [...f.pipeline, ...f.line].map((s) => {
     const who = s.actors.map(actorText).join(" · ");
@@ -197,7 +200,7 @@ function stationEntries(): Entry[] {
   });
 }
 
-const jobEntries = (): Entry[] =>
+const jobEntries = (): SearchEntry[] =>
   factory().jobs.map((j) => {
     const ver = j.id === "verification";
     return {
@@ -209,7 +212,7 @@ const jobEntries = (): Entry[] =>
     };
   });
 
-const featureEntries = (): Entry[] =>
+const featureEntries = (): SearchEntry[] =>
   features().features.map((x) => ({
     kind: "Feature",
     label: x.title,
@@ -218,7 +221,7 @@ const featureEntries = (): Entry[] =>
     key: `${x.title} ${plain(x.body)} ${x.skills.join(" ")} ${x.modules.join(" ")}`.toLowerCase(),
   }));
 
-const skillEntries = (): Entry[] =>
+const skillEntries = (): SearchEntry[] =>
   skills().map((s) => ({
     kind: s.agent ? "Agent" : "Skill",
     label: s.command,
@@ -227,7 +230,7 @@ const skillEntries = (): Entry[] =>
     key: `${s.name} ${s.command} ${plain(s.purpose)}`.toLowerCase(),
   }));
 
-const termEntries = (): Entry[] =>
+const termEntries = (): SearchEntry[] =>
   glossary().map((e) => ({
     kind: "Term",
     label: e.term,

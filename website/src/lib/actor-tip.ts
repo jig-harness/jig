@@ -31,44 +31,28 @@ type ToolActor = Extract<Actor, { kind: "tool" }>;
 type PersonActor = Extract<Actor, { kind: "person" }>;
 type TodoActor = Extract<Actor, { kind: "todo" }>;
 
-/** The dispatcher: on a timer by default, or a policy a team opts into. */
-function dispatcherTip(a: ToolActor): ActorTip {
-  const optIn = a.mode === "opt-in";
-  return optIn
-    ? {
-        href: a.href ?? "/factory/unattended/",
-        head: "dispatcher",
-        kind: "Tool · opt-in, outside the agent",
-        body: a.note,
-        more: "Read how it runs →",
-        said: "Opt-in tool: ",
-      }
-    : {
-        href: "/factory/unattended/",
-        head: "dispatcher",
-        kind: "Tool · runs on a timer, outside the agent",
-        body: clip(plain(factory().unattended.lead.join(" ")), 220),
-        more: "With nobody at the keyboard →",
-        said: "Started by a tool: ",
-      };
-}
-
 function hubTip(a: ToolActor): ActorTip {
-  const optIn = a.mode === "opt-in";
-  return {
-    href: a.href ?? `${REPO_URL}/blob/main/packages/hub/README.md`,
+  const page = {
+    href: "/factory/unattended/",
     head: "hub",
-    kind: optIn
-      ? "Tool · opt-in, server a team runs"
-      : "Tool · server a team runs",
-    body: a.note,
-    more: "Open its README →",
-    said: optIn ? "Opt-in tool: " : "Run by a tool: ",
+    more: "With a hub →",
+  };
+  if (a.mode === "opt-in")
+    return {
+      ...page,
+      kind: "Tool · opt-in, server a team runs",
+      body: a.note,
+      said: "Opt-in tool: ",
+    };
+  return {
+    ...page,
+    kind: "Tool · server a team runs",
+    body: clip(plain(factory().unattended.lead[1] ?? a.note), 220),
+    said: "Started by a tool: ",
   };
 }
 
 function toolTip(a: ToolActor): ActorTip {
-  if (a.name === "dispatcher") return dispatcherTip(a);
   if (a.name === "hub") return hubTip(a);
   return {
     href: a.href ?? `${REPO_URL}/blob/main/tools/${a.name}/README.md`,

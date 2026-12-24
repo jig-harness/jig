@@ -2,11 +2,17 @@
 
 # Jig Harness
 
-Jig is the rules a repository's AI coding agents follow, the step-by-step
-procedures they run and the checks their work must pass. As a
-[harness](GLOSSARY.md), it carries each change from pickup to merge. What one session learns, the next one keeps.
+**From issue to merge.**
 
-**A jig for AI coding agents: modular delivery practices, shared skills and gates, and an auditor that scores your repository.**
+Jig is a toolkit you add to a repository so that AI coding agents, such as
+Claude Code or Codex, can take an issue to a pull request that is ready to
+merge. It brings your team's rules, tests and review to every change. The agent
+fixes what fails, or stops and asks you a question. You decide when to merge.
+
+The toolkit is the rules the agents follow, the step-by-step procedures they
+run and the checks their work must pass. Together they are a
+[harness](GLOSSARY.md): it carries each change from pickup to merge, and what
+one session learns, the next one keeps.
 
 Jig Harness, Jig for short, takes its name from the workshop: a jig holds
 the work and guides the tool so every cut comes out the same. Jig does that
@@ -14,6 +20,22 @@ for agents with checks every change must pass,
 called [gates](GLOSSARY.md#quality-gate), and instructions an agent loads for one job,
 called [skills](GLOSSARY.md). Every practice is a tool-independent rule
 first, mapped to your tools second. You adopt it one module at a time.
+
+## How a team runs it
+
+A team starts its agents by hand, or lets a server hand out the work.
+
+- **In your session.** You start an agent on your own machine. It follows
+  your repository's rules, builds the change and works through review. No
+  server runs.
+- **With a hub.** A server your team runs hands out the work, on one
+  [machine](GLOSSARY.md#machine) or many. It starts work by itself and brings
+  you the decisions that are yours.
+
+The [hub](GLOSSARY.md#hub) runs Jig's own development and has no public
+release. The [version you can install](CHANGELOG.md) runs Jig in your session.
+Where a hub runs, and how it hears of a change, are
+[settings of the hub](FACTORY.md#with-a-hub).
 
 ## Jig as a software factory
 
@@ -23,26 +45,7 @@ out. Jig's factory is one line, and agents run most of its stations. An
 agent takes a work item from the issue tracker, builds it and opens a pull
 request. The review rounds then run with nobody watching, and a bounded
 repair round settles a red build or a conflict with the base. A person
-merges. A follow-up then settles what the merge leaves open.
-
-Jig comes in two steps. In the first, Jig runs in your session: on a
-repository no hub manages, you start the skills yourself, and no server
-runs. In the second, Jig runs with a [hub](GLOSSARY.md#hub), a server your
-team runs. It starts the work by itself, on one
-[machine](GLOSSARY.md#machine) or many. It restarts a review that stopped on
-something a machine can settle. It tells a person about each stop only a
-person can settle.
-
-Two settings shape the second step, and neither is a level above the other.
-One is where the hub runs: on your machine or on your server. The other is
-how it hears of a change for each source: at once through
-[webhooks](GLOSSARY.md), or by looking on a schedule. A private hub can take
-webhooks too.
-
-The published release is v0.442.6, from the line before the new hub. Its
-skills run in your session, a timer program runs them on one machine, and
-its optional service does not schedule work. The hub on `main` that schedules
-work has no public release.
+merges by default. A follow-up then settles what the merge leaves open.
 
 The line stands on agent [scaffolding](GLOSSARY.md), and building it is most
 of what Jig provides:

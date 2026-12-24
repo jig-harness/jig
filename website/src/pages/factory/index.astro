@@ -2,12 +2,13 @@
 import CrossSection from "../../components/CrossSection.astro";
 import Boundary from "../../components/factory/Boundary.astro";
 import Stations from "../../components/factory/Stations.astro";
+import HubStatus from "../../components/HubStatus.astro";
 import Plate from "../../components/Plate.astro";
 import Relay from "../../layouts/Relay.astro";
 import { factory } from "../../lib/data/index.ts";
 import { forwardHref, movedFactoryAnchors } from "../../lib/factory-anchors.ts";
 import { md, mdInline } from "../../lib/markdown.ts";
-import { NAV } from "../../lib/site.ts";
+import { shownMenu } from "../../lib/site.ts";
 import { FACTORY_PAGE_NOTES } from "../../lib/llms.ts";
 import "../../styles/factory.css";
 
@@ -19,15 +20,15 @@ const [problem = "", ...frame] = f.intro.slice(0, -1);
 const problemHtml = await mdInline(problem, "FACTORY.md");
 const frameHtml = await md(frame.join("\n\n"), "FACTORY.md");
 const mapHtml = await mdInline(f.intro[f.intro.length - 1] ?? "", "FACTORY.md");
-const pages = (NAV.find((n) => n.href === "/factory/")?.pages ?? []).slice(1);
+const pages = (shownMenu().find((n) => n.href === "/factory/")?.pages ?? []).slice(1);
 ---
 
-<Relay title="Jig as a software factory" description="The line every work item travels, what keeps it moving with nobody at the keyboard, and the scaffolding every station stands on.">
+<Relay title="Jig as a software factory" description="The line every work item travels, what a hub adds to it, and the scaffolding every station stands on.">
   <section class="page wrap">
     <div class="intro-row bleed">
       <div class="intro">
         <span class="eyebrow">Jig as a software factory · FACTORY.md</span>
-        <h1 class="display">One line for every change, kept moving when nobody is there.</h1>
+        <h1 class="display">One line for every change, from pickup to follow-up.</h1>
         <p class="problem" set:html={problemHtml} />
         <div class="prose" set:html={frameHtml} />
         <p class="muted small" set:html={mapHtml} />
@@ -36,6 +37,7 @@ const pages = (NAV.find((n) => n.href === "/factory/")?.pages ?? []).slice(1);
       <span class="intro-plate"><Plate name="hall" tone={0.72} /></span>
     </div>
     <CrossSection variant="full" />
+    <div class="status"><HubStatus /></div>
     <section class="factory-pages" aria-labelledby="fp-head">
       <h2 id="fp-head" class="label">The factory, page by page</h2>
       <ol>
@@ -76,6 +78,9 @@ const pages = (NAV.find((n) => n.href === "/factory/")?.pages ?? []).slice(1);
 
 <style>
   /* The overview's list of the factory's pages, after figure 1. */
+  .status {
+    margin-top: 18px;
+  }
   .factory-pages {
     margin: 28px 0 0;
   }

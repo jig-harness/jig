@@ -7,13 +7,23 @@ import SkillCommand from "../components/SkillCommand.astro";
 import Relay from "../layouts/Relay.astro";
 import { glossary, modules, principles, skills } from "../lib/data/index.ts";
 import { protocolChapters } from "../lib/protocol-source.ts";
-import { currentRelease } from "../lib/site.ts";
+import { currentRelease, shownMenu } from "../lib/site.ts";
 
 const { version } = currentRelease();
 const mods = modules();
 const all = skills();
 const rules = principles();
 const chapters = protocolChapters();
+
+const hasContract = (s: (typeof all)[number]) => s.source.endsWith("/README.md");
+/** How Jig works, page by page: the menu's pages, then those only this index lists. */
+const works = [
+  ...(shownMenu().find((n) => n.href === "/factory/")?.pages ?? []),
+  { label: "Deciding what to build", href: "/factory/design/" },
+  { label: "What it stands on", href: "/factory/scaffolding/" },
+  { label: "The learning loop", href: "/factory/learning-loop/" },
+  { label: "What you get", href: "/features/" },
+];
 
 const TASKS = [
   { href: "/adopt/", title: "Set Jig up and run a first audit", note: "From nothing installed to a list of what to do first." },
@@ -59,16 +69,16 @@ const TASKS = [
     <div class="ref">
       <section aria-labelledby="ref-modules">
         <h3 id="ref-modules"><a href="/modules/">Modules</a></h3>
-        <p>One practice each, at three levels. Adopt any of them alone.</p>
+        <p>One practice each, at three levels. Its mappings name the tools that carry it out.</p>
         <ul class="list">
-          {mods.map((m) => <li><a href={`/modules/${m.id}/`}><span class="id">{m.id}</span>{m.title}</a></li>)}
+          {mods.map((m) => <li><a href={`/modules/${m.id}/`}><span class="id">{m.id}</span>{m.title}</a> <a class="also" href={`/modules/${m.id}/mappings/`} aria-label={`${m.id} mappings`}>mappings</a></li>)}
         </ul>
       </section>
       <section aria-labelledby="ref-skills">
         <h3 id="ref-skills"><a href="/skills/">Skills</a></h3>
-        <p>The instructions an agent loads for one job, and what each runs.</p>
+        <p>What each does for you, and the contract its agent follows.</p>
         <ul class="list names">
-          {all.map((s) => <li><a href={`/skills/${s.name}/`}>{s.name}</a></li>)}
+          {all.map((s) => <li><a href={`/skills/${s.name}/`}>{s.name}</a>{hasContract(s) && <a class="also" href={`/skills/${s.name}/skill/`} aria-label={`${s.name} contract`}>contract</a>}</li>)}
         </ul>
       </section>
       <section aria-labelledby="ref-principles">
@@ -83,11 +93,14 @@ const TASKS = [
           {chapters.map((c) => <li><a href={`/protocol/${c.chapter}/`}>{c.title}</a></li>)}
         </ul>
       </section>
-      <section aria-labelledby="ref-more">
+      <section aria-labelledby="ref-works">
+        <h3 id="ref-works"><a href="/factory/">How it works</a></h3>
+        <p>The line a change travels, and what holds it up.</p>
+        <ul class="list">
+          {works.map((p) => <li><a href={p.href}>{p.label}</a></li>)}
+        </ul>
         <h3 id="ref-more"><a href="/glossary/">Glossary</a></h3>
         <p>{glossary().length} terms in plain words. Point at a dotted term on any page to read its definition there.</p>
-        <h3><a href="/features/">What you get</a></h3>
-        <p>Each feature, the problem it answers and the skills that run it.</p>
         <h3><a href="/whats-new/#roadmap">Roadmap</a></h3>
         <p>The open work, in priority order.</p>
         <h3><a href="/stats/">Code statistics</a></h3>
@@ -99,7 +112,7 @@ const TASKS = [
     <div class="agents">
       <p>
         An agent reads this site as Markdown. Each page has a copy at its address with <code>index.md</code> added, and
-        the index at <a href="/llms.txt">llms.txt</a> links to all of them. The search index is at <a
+        the index at <a href="/llms.txt">llms.txt</a> leads to the guides, modules, skills and principles. The search index is at <a
           href="/search.json">search.json</a
         >, and the glossary at <a href="/glossary.json">glossary.json</a>.
       </p>
@@ -180,6 +193,16 @@ const TASKS = [
     font-size: 15px;
     line-height: 1.45;
     text-decoration: none;
+  }
+  .list li {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .list .also {
+    flex: none;
+    font: 500 13px/1.7 var(--sans);
+    color: var(--muted);
   }
   .list a:hover {
     text-decoration: underline;

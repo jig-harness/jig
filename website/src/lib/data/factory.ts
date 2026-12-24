@@ -1,7 +1,7 @@
 /**
  * FACTORY.md in the parts the factory pages and figures lay out, in the
  * document's order: the line, its stations and who runs each station; what
- * the dispatcher starts with nobody at the keyboard; deciding what to build;
+ * a hub starts by itself; deciding what to build;
  * the scaffolding's three jobs, the modules that build each and what Jig
  * provides; the learning loop; what stays with a person and what the
  * platform supplies. A section is found by the start of its heading, and a
@@ -28,7 +28,7 @@ export type Actor =
       name: string;
       note: string;
       href?: string;
-      /** Whether the tool runs by default or only under an approved opt-in policy. */
+      /** Whether the tool runs by default or only once a team opts in. */
       mode?: "default" | "opt-in";
     }
   | { kind: "person"; note?: string; mode?: "default" | "opt-in" }
@@ -90,25 +90,25 @@ export interface RoadmapRef {
   section: string;
 }
 
-/** One thing the dispatcher starts, as "What it starts" lists it. */
-export interface DispatcherStart {
+/** One thing the hub starts, as "What it starts" lists it. */
+export interface HubStart {
   /** The item's bold lead: "A pickup". */
   lead: string;
   /** The item's text, Markdown. */
   body: string;
-  /** The line station it starts, from `DISPATCHER_STARTS`. */
+  /** The line station it starts, from `HUB_STARTS`. */
   station?: string;
 }
 
-/** The dispatcher's section, "With nobody at the keyboard". */
+/** The hub's section, "With a hub". */
 export interface Unattended {
   /** The paragraphs before the first subsection. */
   lead: string[];
   /** Each subsection: its anchor, its title and its Markdown, in order. */
   parts: { id: string; title: string; body: string }[];
-  /** What each tick reads, as "What it starts" lists it in its first sentence. */
+  /** What the hub reads, as "What it starts" lists it in its first sentence. */
   reads: string[];
-  starts: DispatcherStart[];
+  starts: HubStart[];
   /** The stops only a person settles, as "What reaches a person" lists them first. */
   tells: string[];
   /** "What it never does": each item's bold lead and its text. */
@@ -176,7 +176,7 @@ export const NOT_BUILT: Record<string, Actor[]> = {
       kind: "todo",
       item: "9",
       text: "hardening delegated merge against branch edits and settling merge labels",
-      note: "the hub and release v0.442.6 support certified-head opt-in; item 9 binds policy and labels at the forge",
+      note: "an opt-in of release v0.442.6; item 9 binds policy and labels at the forge",
     },
   ],
 };
@@ -207,28 +207,38 @@ export const EVERY_STAGE: Actor[] = [
 ];
 
 /**
- * The line stations the dispatcher starts when nobody does, by the bold lead
+ * The line stations the hub starts by itself, by the bold lead
  * of the "What it starts" item that names each start. The line figure draws
- * each as a tap of the dispatcher's rail, and the who-works-where grid marks
- * the dispatcher in each station's column; the test checks every lead here
+ * each as a tap of the hub's rail, and the who-works-where grid marks
+ * the hub in each station's column; the test checks every lead here
  * is an item of that list, and every item has a station.
  */
-export const DISPATCHER_STARTS: Readonly<Record<string, string>> = {
+export const HUB_STARTS: Readonly<Record<string, string>> = {
   "A pickup": "b1",
-  "A re-arm": "b4",
-  "A re-drive": "b4",
+  "A review round": "b4",
+  "A conflict round": "b5",
   "The follow-up": "b7",
 };
 
-/** The dispatcher, as the tool the who-works-where grid gives a row. */
-export const DISPATCHER: Actor = {
+/** The hub section's subsections, whose anchors other pages link to. */
+const HUB_PARTS = [
+  "What it starts",
+  "What reaches a person",
+  "What the dashboard shows",
+  "Accounts and their usage limits",
+  "When contact is lost",
+  "What it never does",
+];
+
+/** The hub, as the tool the who-works-where grid gives a row. */
+export const HUB: Actor = {
   kind: "tool",
-  name: "dispatcher",
-  note: "starts a station when nobody does",
+  name: "hub",
+  note: "starts a station by itself",
 };
 
-/** What the dispatcher's rail says at each station it starts: "pickup". */
-export function dispatcherTaps(f: Factory): Map<string, string[]> {
+/** What the hub's rail says at each station it starts: "pickup". */
+export function hubTaps(f: Factory): Map<string, string[]> {
   const taps = new Map<string, string[]>();
   for (const s of f.unattended.starts) {
     if (!s.station) continue;
@@ -292,7 +302,7 @@ export const VERIFY_WHEN: Record<string, { at: number[]; what: string }> = {
   M10: { at: [3], what: "verification before deployment" },
 };
 
-/** Whether `m`'s semicolon-delimited clause before the match marks an opt-in policy. */
+/** Whether `m`'s semicolon-delimited clause before the match marks an opt-in. */
 function isOptInClause(cell: string, index = 0): boolean {
   const before = cell.slice(0, index);
   const clause = before.slice(before.lastIndexOf(";") + 1);
@@ -301,33 +311,13 @@ function isOptInClause(cell: string, index = 0): boolean {
 
 /** The hub a "Run by" cell names, opt-in when its clause says so. */
 function hubActor(optIn: boolean, isMerge: boolean): Actor {
-  if (!optIn) return { kind: "tool", name: "hub", note: "runs the station" };
+  if (!optIn) return { kind: "tool", name: "hub", note: "starts the station" };
   return {
     kind: "tool",
     name: "hub",
     note: isMerge
-      ? "merges an eligible certified head under an approved opt-in policy"
-      : "runs under an approved opt-in policy",
-    mode: "opt-in",
-  };
-}
-
-/** The dispatcher a "Run by" cell names, opt-in when its clause says so. */
-function dispatcherActor(optIn: boolean, isMerge: boolean): Actor {
-  if (!optIn)
-    return {
-      kind: "tool",
-      name: "dispatcher",
-      note: "starts the repository's follow-up command",
-      href: "/adopt/plugin/#the-dispatcher",
-    };
-  return {
-    kind: "tool",
-    name: "dispatcher",
-    note: isMerge
-      ? "in release v0.442.6, merges an eligible certified head under an approved opt-in policy"
-      : "runs under an approved opt-in policy",
-    href: "/adopt/plugin/#the-dispatcher",
+      ? "merges what a person asked for in the dashboard, once a team turns that on"
+      : "runs once a team turns it on",
     mode: "opt-in",
   };
 }
@@ -350,12 +340,10 @@ function actorFromMatch(
     return {
       kind: "tool",
       name: "repository follow-up",
-      note: "the plugin's followup skill unless the repository names its own; started by a person or the dispatcher",
+      note: "the plugin's followup skill unless the repository names its own; started by a person or the hub",
       href: "/factory/line/#line",
     };
   if (m[0] === "[hub]") return hubActor(isOptInClause(cell, m.index), isMerge);
-  if (m[0] === "[dispatcher]")
-    return dispatcherActor(isOptInClause(cell, m.index), isMerge);
   const name = m[1] ?? m[3] ?? "";
   const agent = m[2] === "agents" || name === "review-arbiter";
   return {
@@ -371,7 +359,7 @@ const actorKey = (a: Actor) =>
 /** The actors a "Run by" cell names, in order, each once. */
 function actorsOf(cell: string, stationId?: string): Actor[] {
   const re =
-    /\[`([a-z-]+)`\]\(plugin\/(skills|agents)\/|`([a-z-]+)`('\s*deferral)?|\ba person by default\b|\ba person\b|The repository's follow-up command|\[hub\]|\[dispatcher\]/g;
+    /\[`([a-z-]+)`\]\(plugin\/(skills|agents)\/|`([a-z-]+)`('\s*deferral)?|\ba person by default\b|\ba person\b|The repository's follow-up command|\[hub\]/g;
   const all = [...cell.matchAll(re)].map((m) =>
     actorFromMatch(m, cell, stationId),
   );
@@ -459,7 +447,7 @@ const partId = (title: string) =>
     .replace(/^-|-$/g, "")}`;
 
 /**
- * The items of the list a sentence opens with, after `verb`: "Each tick
+ * The items of the list a sentence opens with, after `verb`: "The hub
  * reads the tracker, the pull requests and the sessions" gives the three.
  */
 function listAfter(text: string, verb: RegExp): string[] {
@@ -472,10 +460,38 @@ function listAfter(text: string, verb: RegExp): string[] {
     .filter(Boolean);
 }
 
+/** FACTORY.md's section on the hub lost a part its page and figures draw. */
+class HubShapeError extends Error {}
+
+/** Refuses a section that would draw an empty figure or lose a start. */
+function checkedUnattended(u: Unattended): Unattended {
+  const lists = {
+    "opening paragraphs": u.lead,
+    'list of what the hub reads, after "reads" in "What it starts"': u.reads,
+    'items of "What it starts"': u.starts,
+    'list after "settle:" in "What reaches a person"': u.tells,
+    'items of "What it never does"': u.never,
+  };
+  for (const [what, list] of Object.entries(lists))
+    if (list.length === 0)
+      throw new HubShapeError(`FACTORY.md: "With a hub" has no ${what}`);
+  const unmapped = u.starts.find((s) => !s.station);
+  if (unmapped)
+    throw new HubShapeError(
+      `FACTORY.md: "What it starts" lists "${unmapped.lead}", which HUB_STARTS maps to no station`,
+    );
+  const has = [...u.parts.map((p) => p.title), ...u.starts.map((s) => s.lead)];
+  const lost = [...HUB_PARTS, ...Object.keys(HUB_STARTS)].find(
+    (name) => !has.includes(name),
+  );
+  if (lost) throw new HubShapeError(`FACTORY.md: "With a hub" lost "${lost}"`);
+  return u;
+}
+
 function unattendedParts(body: string): Unattended {
   const [own, ...subs] = sections(body, 3);
   const starting = section(subs, "What it starts");
-  return {
+  return checkedUnattended({
     lead: paragraphs(own?.body ?? ""),
     parts: subs.map((p) => ({
       id: partId(p.title),
@@ -489,14 +505,14 @@ function unattendedParts(body: string): Unattended {
     ),
     starts: listItems(starting).map((i) => {
       const lead = leadOf(i.text).replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
-      const station = DISPATCHER_STARTS[lead];
+      const station = HUB_STARTS[lead];
       return { lead, body: i.body, ...(station ? { station } : {}) };
     }),
     never: listItems(section(subs, "What it never does")).map((i) => ({
       lead: leadOf(i.text),
       body: i.body,
     })),
-  };
+  });
 }
 
 function designStation(item: {
@@ -631,7 +647,7 @@ export function parseFactory(markdown: string): Factory {
   return {
     intro: paragraphs(withoutTitle(parts[0]?.body ?? "")),
     ...lineParts(of("The line")),
-    unattended: unattendedParts(of("With nobody at the keyboard")),
+    unattended: unattendedParts(of("With a hub")),
     ...designParts(of("Deciding what to build")),
     ...scaffoldParts(of("What it stands on")),
     ...learningParts(of("The loop that sharpens it")),

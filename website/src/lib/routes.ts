@@ -103,16 +103,16 @@ function repoUrl(path: string, isFile: Exists = () => false): string {
  */
 const FACTORY_HEADINGS: Record<string, string> = {
   "the-line": "/factory/line/#line",
-  "with-nobody-at-the-keyboard": "/factory/unattended/#unattended",
+  "with-a-hub": "/factory/unattended/#unattended",
   "what-it-starts": "/factory/unattended/#unattended-what-it-starts",
   "what-reaches-a-person":
     "/factory/unattended/#unattended-what-reaches-a-person",
-  "the-outcome-log-and-its-dashboard":
-    "/factory/unattended/#unattended-the-outcome-log-and-its-dashboard",
+  "what-the-dashboard-shows":
+    "/factory/unattended/#unattended-what-the-dashboard-shows",
   "accounts-and-their-usage-limits":
     "/factory/unattended/#unattended-accounts-and-their-usage-limits",
-  "contended-areas-one-at-a-time":
-    "/factory/unattended/#unattended-contended-areas-one-at-a-time",
+  "when-contact-is-lost":
+    "/factory/unattended/#unattended-when-contact-is-lost",
   "what-it-never-does": "/factory/unattended/#unattended-what-it-never-does",
   "deciding-what-to-build": "/factory/design/#design",
   "what-it-stands-on": "/factory/scaffolding/#scaffolding",
@@ -121,6 +121,11 @@ const FACTORY_HEADINGS: Record<string, string> = {
   "what-stays-with-a-person": "person",
   "what-the-platform-supplies": "platform",
   // The headings FACTORY.md had before, for a link written against one.
+  "with-nobody-at-the-keyboard": "/factory/unattended/#unattended",
+  "the-outcome-log-and-its-dashboard":
+    "/factory/unattended/#unattended-what-the-dashboard-shows",
+  "contended-areas-one-at-a-time":
+    "/factory/unattended/#unattended-what-it-starts",
   "a-factory-of-agents-runs-on-scaffolding":
     "/factory/scaffolding/#scaffolding",
   "two-levels-and-a-loop-around-them": "levels",

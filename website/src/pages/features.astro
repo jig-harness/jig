@@ -1,5 +1,7 @@
 ---
 import ActorChip from "../components/ActorChip.astro";
+import FormerAnchors from "../components/FormerAnchors.astro";
+import HubStatus from "../components/HubStatus.astro";
 import ModChip from "../components/ModChip.astro";
 import Plate from "../components/Plate.astro";
 import SideIndex from "../components/SideIndex.astro";
@@ -8,11 +10,17 @@ import type { Actor } from "../lib/data/factory.ts";
 import { FEATURE_PLATES } from "../lib/data/features.ts";
 import { features, skillActor } from "../lib/data/index.ts";
 import { md, mdInline } from "../lib/markdown.ts";
+import { isHubStatus } from "../lib/hub-status.ts";
 import { REPO_URL } from "../lib/routes.ts";
 import { stationsRunBy } from "../lib/skills-view.ts";
+import { paragraphs } from "../lib/source.ts";
 import { headingId } from "../lib/view.ts";
 
 const FROM = "FEATURES.md";
+/** The feature that needs a hub, whose status stands under it. */
+const HUB = "work-that-starts-by-itself-with-a-hub";
+/** Anchors a feature had under an earlier heading. */
+const FORMER: Record<string, string[]> = { [HUB]: ["a-line-that-runs-with-nobody-at-the-keyboard"] };
 const f = features();
 const introHtml = await md(f.intro, FROM);
 // The Practice field beside its module chips: what it says besides the module
@@ -32,8 +40,9 @@ const list = await Promise.all(
       n: i + 1,
       id,
       plate,
+      former: FORMER[id] ?? [],
       problemHtml: `“${await mdInline(x.problem, FROM)}”`,
-      bodyHtml: await md(x.body, FROM),
+      bodyHtml: await md(paragraphs(x.body).filter((p) => !isHubStatus(p)).join("\n\n"), FROM),
       practiceHtml: await mdInline(besideModules(x.practice), FROM),
       runs: x.skills.map(skillActor),
       stations: stationsRunBy(...x.skills),
@@ -91,6 +100,7 @@ const list = await Promise.all(
       {
         list.map((x) => (
           <section class="feature" id={x.id}>
+            <FormerAnchors ids={x.former} />
             <div class="feature-head">
               <h2>
                 <span class="num">{x.n}</span>
@@ -102,6 +112,7 @@ const list = await Promise.all(
               <p set:html={x.problemHtml} />
             </blockquote>
             <div class="prose" set:html={x.bodyHtml} />
+            {x.id === HUB && <HubStatus />}
             <dl class="rail">
               {x.runs.length > 0 && (
                 <div class="row">
@@ -119,7 +130,7 @@ const list = await Promise.all(
                   {x.modules.map((m) => (
                     <ModChip id={m} />
                   ))}
-                  {x.practiceHtml && <span class="practice" set:html={x.practiceHtml} />}
+                  <span class="practice" hidden={!x.practiceHtml} set:html={x.practiceHtml} />
                 </dd>
               </div>
               {x.stations.length > 0 && (

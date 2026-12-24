@@ -2,15 +2,15 @@
 // Who works where, as one grid: a row per actor, a column per station, a
 // mark where the actor runs the station. Derived from the stations' actors,
 // so it cannot disagree with figure 2, and from the stations the
-// dispatcher starts, which figure 2 draws as its rail.
+// hub starts, which figure 2 draws as its rail.
 import "../../styles/factory.css";
-import { type Actor, DISPATCHER, dispatcherTaps, EVERY_STAGE } from "../../lib/data/factory.ts";
+import { type Actor, HUB, hubTaps, EVERY_STAGE } from "../../lib/data/factory.ts";
 import { factory, isRoadmapGroup, roadmapHref } from "../../lib/data/index.ts";
 import ActorChip from "../ActorChip.astro";
 import StatusMark from "../StatusMark.astro";
 
 const f = factory();
-const started = dispatcherTaps(f);
+const started = hubTaps(f);
 interface Column {
   id: string;
   n: string;
@@ -26,7 +26,8 @@ const columns: Column[] = [
       id: s.id,
       n: String(s.n),
       name: s.name,
-      actors: started.has(s.id) ? [...s.actors, DISPATCHER] : s.actors,
+      actors:
+        started.has(s.id) && !s.actors.some((a) => a.kind === "tool" && a.name === "hub") ? [...s.actors, HUB] : s.actors,
       part: "line",
     }),
   ),
@@ -34,7 +35,7 @@ const columns: Column[] = [
 const key = (a: Actor) => (a.kind === "person" || a.kind === "todo" ? a.kind : `${a.kind}:${a.name}`);
 const RANK: Record<Actor["kind"], number> = { skill: 0, agent: 1, tool: 2, person: 3, todo: 4 };
 const rowActor = (a: Actor): Actor =>
-  a.kind === "tool" && a.name === "dispatcher" ? DISPATCHER : a;
+  a.kind === "tool" && a.name === "hub" ? HUB : a;
 const rows = new Map<string, Actor>();
 for (const c of columns) for (const a of c.actors) if (!rows.has(key(a))) rows.set(key(a), rowActor(a));
 const ordered = [...rows.entries()].sort(([, a], [, b]) => RANK[a.kind] - RANK[b.kind]);
@@ -50,7 +51,7 @@ function cellLabel(row: Actor, at: Actor, c: Column): string {
   if (at.kind === "person") return at.note ? `a person ${at.note} at ${c.name}` : `a person at ${c.name}`;
   if (at.kind === "todo") return `on the roadmap: ${at.text} at ${c.name}`;
   if (at.kind === "tool" && at.mode === "opt-in") return `${at.name}: ${at.note} at ${c.name}`;
-  if (row === DISPATCHER) return `the dispatcher starts ${c.name}`;
+  if (row === HUB) return `the hub starts ${c.name}`;
   return `${"name" in row ? row.name : ""} at ${c.name}`;
 }
 ---
@@ -107,6 +108,6 @@ function cellLabel(row: Actor, at: Actor, c: Column): string {
     </table>
   </div>
   <figcaption id="mx-cap">
-    Figure 3: who works where. A row per skill, agent, tool and person, and a column per station. The dispatcher's row marks the stations it starts when nobody does. Cells marked opt-in perform delegated merge under an approved policy; by default a person works the Merge column. A dashed cell holds the roadmap item of work to build.
+    Figure 3: who works where. A row per skill, agent, tool and person, and a column per station. The hub's row marks the stations it starts by itself. In your session, a person starts them. A cell marked opt-in is a merge a person asked for in the dashboard; by default a person works the Merge column. A dashed cell holds the roadmap item of work to build.
   </figcaption>
 </figure>

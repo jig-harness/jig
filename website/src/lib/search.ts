@@ -13,6 +13,23 @@ export interface SearchEntry {
   key: string;
 }
 
+const FIELDS = ["kind", "label", "sub", "href", "key"] as const;
+
+/** Whether a parsed `/search.json` is an index: a list whose entries all have their fields. */
+export function isSearchIndex(body: unknown): body is SearchEntry[] {
+  return (
+    Array.isArray(body) &&
+    body.every(
+      (entry: unknown) =>
+        typeof entry === "object" &&
+        entry !== null &&
+        FIELDS.every(
+          (f) => typeof (entry as Record<string, unknown>)[f] === "string",
+        ),
+    )
+  );
+}
+
 const KIND_RANK: Record<string, number> = {
   Page: 0,
   Feature: 1,
@@ -52,4 +69,40 @@ export function search(
     .sort((a, b) => a.s - b.s)
     .slice(0, limit)
     .map((x) => x.e);
+}
+
+/** The line under the results: what to type, what the keys do, or that nothing matched. */
+export function searchStatus(
+  loaded: boolean,
+  query: string,
+  found: number,
+): string {
+  const typed = query.trim();
+  if (!loaded)
+    return "Search did not load. Docs, in the menu, lists every page.";
+  if (!typed) return "Type a word, a module id (M7) or a skill (drive-pr).";
+  return found
+    ? "↑ ↓ move · Enter open · Esc close"
+    : `Nothing matches “${typed}”. Try a broader word, such as review.`;
+}
+
+/** The result an arrow key moves to, around the ends; undefined for any other key. */
+export function movedTo(
+  key: string,
+  selected: number,
+  count: number,
+): number | undefined {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[key];
+  if (step === undefined) return undefined;
+  return count === 0 ? 0 : (selected + step + count) % count;
+}
+
+/** Whether a key opens search: Command or Control and K, or `/` outside a field. */
+export function opensSearch(
+  event: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean },
+  typing: boolean,
+): boolean {
+  const command = event.metaKey || event.ctrlKey;
+  if (event.key === "k") return command;
+  return event.key === "/" && !command && !event.altKey && !typing;
 }
