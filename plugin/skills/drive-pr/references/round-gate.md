@@ -430,10 +430,12 @@ read it as what to expect after the push rather than as permission to start.
 double the spacing up to `review.reviewer_poll_max_seconds` (default 300
 seconds). A completed neutral check titled `Review did not complete…`, or
 one that says the reviewer will not retry (in its title, or in its summary
-under a failure title), with no review of the current head ends the wait
-with `REVIEWER_FAILED`; the stop records that the reviewer gave up, and the
-dispatcher then waits for a review of that head or a new head instead of
-re-arming it.
+under a [failure title](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#failure-title)),
+with no review of the current head ends the wait with `REVIEWER_FAILED`;
+when the check says it will not retry, the stop records the
+[reviewer-gave-up mark](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#reviewer-gave-up-mark),
+and the dispatcher then waits for a review of that head or a new head instead
+of re-arming it.
 
 **Unchanged waiting polls use conditional REST detectors.**
 `evaluate()` reuses only an `AWAITING_REVIEWER` observation with a reviewer

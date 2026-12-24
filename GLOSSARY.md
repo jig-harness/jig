@@ -2455,6 +2455,22 @@ make, use the entry's term instead.
   the drive, whoever wrote it
   ([ADR-0027](docs/adr/ADR-0027-jig-ships-a-reference-reviewer.md),
   [drive-pr](plugin/skills/drive-pr/README.md)).
+- <a id="failure-title"></a>**Failure title** — a check-run title that says
+  the check run ended without its review, excluding a title that names no
+  failure, such as `No error found`. The drive reads a reviewer check run's
+  summary for gave-up words only under a failure title, since a review's own
+  summary may quote them
+  ([drive-pr](plugin/skills/drive-pr/README.md),
+  [round gate](plugin/skills/drive-pr/references/round-gate.md)).
+- <a id="reviewer-gave-up-mark"></a>**Reviewer-gave-up mark** — what the drive
+  records when the reviewer's check run says it will not retry, in its title
+  or in its summary under a *failure title*: `reviewerGaveUp: true` on the stop
+  event, and `reviewer.gaveUp` in the status JSON. The drive then stops with
+  `REVIEWER_FAILED` (exit `7`) on its first read when the reviewer has no
+  review of that head, and the dispatcher raises the need at that first stop
+  instead of re-arming the head
+  ([drive-pr](plugin/skills/drive-pr/README.md),
+  [round gate](plugin/skills/drive-pr/references/round-gate.md)).
 - <a id="managed-review"></a>**Managed review** — a proposed mode in which
   the hosted hub schedules a review and reserves its budget. A separate
   reviewer analyzes the change. The *drive* handles the findings alongside
