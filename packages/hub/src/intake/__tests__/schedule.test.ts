@@ -402,8 +402,19 @@ test("a tracker nothing lists is as old as its last whole scan", async () => {
     scan: async () => result,
   });
   expect(schedule.readAt(TEAM)).toBeUndefined();
+  expect(schedule.short()).toEqual([TEAM]);
   result = COMPLETED;
   await clock.advance(5 * MINUTE_MS);
-  expect(schedule.readAt(TEAM)).toBe(clock.wallMs());
+  const read = schedule.readAt(TEAM);
+  expect(read).toBe(clock.wallMs());
+  expect(schedule.short()).toEqual([]);
+  // A later scan that fails makes it short again, and its age stands still.
+  result = { kind: "interrupted", reason: "incomplete-read" };
+  await clock.advance(60 * MINUTE_MS);
+  expect(schedule.short()).toEqual([TEAM]);
+  expect(schedule.readAt(TEAM)).toBe(read);
+  result = COMPLETED;
+  await clock.advance(5 * MINUTE_MS);
+  expect(schedule.short()).toEqual([]);
   await schedule[Symbol.asyncDispose]();
 });

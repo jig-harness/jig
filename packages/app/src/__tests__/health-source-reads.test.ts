@@ -53,7 +53,7 @@ test("Health shows whether each source's reads work, how old they are and what d
       view.fleet.root.querySelector(".health-alerts")?.textContent ?? "";
     expect(alerts()).toContain("Linear refuses the key.");
 
-    view.change({}, { sourceReads: undefined });
+    view.change({}, { sourceReads: [] });
     expect(view.text()).not.toContain("Source reads");
     expect(alerts()).not.toContain("Linear refuses");
   } finally {

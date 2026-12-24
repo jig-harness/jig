@@ -39,6 +39,9 @@ test("each time runs from the delivery's own receipt, and the last hour counts w
   expect(times.lastHour([KEY])?.slowestMs).toBe(10_000);
   expect(times.lastHour([itemsKey(PARTITION, "team")])).toBeUndefined();
 
+  // A minute counts until all of it is older than an hour.
+  clock.now = START + 60 * MINUTE + 30_000;
+  expect(times.lastHour([KEY])?.count).toBe(50_002);
   clock.now = START + 61 * MINUTE;
   expect(times.lastHour([KEY])).toBeUndefined();
 });

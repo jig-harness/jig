@@ -102,7 +102,8 @@ export function createSourceReads({
   nowMs,
 }: SourceReadsOptions) {
   const groups = groupsOf(config, sources);
-  /** The scans an earlier run completed, asked for once. */
+  /** The last scans that storage knows, with the time each one ended. Asked for
+   * once, so an age that rests on them stands still. */
   const earlier = new Map<ConfiguredSource, number | null>();
 
   function scannedAt(source: ConfiguredSource): number | null {
@@ -166,8 +167,9 @@ export function createSourceReads({
     };
   }
 
-  /** Health is asked for often and sent again when it changed. The times move
-   * with every read, so they are renewed once a minute, or with a state. */
+  /** Health is asked for often and sent again when it changed. The ages and the
+   * delivery times move with every read, so they are renewed once a minute, or
+   * with a state. */
   let kept:
     | { readonly key: string; readonly entries: readonly SourceRead[] }
     | undefined;

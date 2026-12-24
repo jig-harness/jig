@@ -55,7 +55,8 @@ export interface SourceSchedule extends AsyncDisposable {
   /** A connector listed a whole scope: ask about the rows it missed. */
   confirmMissing(scan: EnumeratedScan): void;
   /** The sources that nothing is read from, because the last check did not find
-   * them served, and those that refused or put off their last listing. */
+   * them served, and those that refused or put off their last listing, or their
+   * last scan when nothing lists them. */
   short(): readonly ConfiguredSource[];
   /** When every listing of a source last came through, the oldest of them.
    * Undefined until each has once since the start. */
@@ -110,8 +111,9 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   /** The sources no check has found served yet, with their next check. */
   const unbound = new Map(sources.map((source) => [source, 0]));
   const refused = new Set<ConfiguredSource>();
-  /** The sources whose last listing by a lister came to nothing. */
-  const unlisted = new Map<IssueLister, Set<ConfiguredSource>>();
+  /** The sources whose last listing, or scan when nothing lists them, came to
+   * nothing. */
+  const unlisted = new Map<IssueLister | ScanTarget, Set<ConfiguredSource>>();
   /** When each listing or scan last came through, by source. */
   const readTimes = new Map<
     IssueLister | ScanTarget,
@@ -184,14 +186,30 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     }
   }
 
-  function noteRead(part: IssueLister | ScanTarget, source: ConfiguredSource) {
+  /** A listing or scan ended. One that did not come through leaves the source
+   * short until the next one does. */
+  function noteRead(
+    part: IssueLister | ScanTarget,
+    source: ConfiguredSource,
+    whole: boolean,
+  ) {
+    const behind = unlisted.get(part) ?? new Set();
+    unlisted.set(part, behind);
+    if (!whole) {
+      behind.add(source);
+      return;
+    }
+    behind.delete(source);
     const times = readTimes.get(part) ?? new Map<ConfiguredSource, number>();
     readTimes.set(part, times.set(source, options.nowMs()));
   }
 
   /** What tells how old a source's facts are: its listings, or its hourly
    * scans when nothing lists it. */
-  function readParts({ subject, scans }: ConfiguredSource) {
+  function readParts({
+    subject,
+    scans,
+  }: ConfiguredSource): readonly (IssueLister | ScanTarget)[] {
     const listers =
       subject.kind === "repository"
         ? [options.lister, options.pulls]
@@ -242,6 +260,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     const { partition, scope } = target;
     const startedAtMs = clock.monotonicMs();
     let dueAtMs = startedAtMs + RETRY_MS;
+    let whole = false;
     await step(partition, async () => {
       const result = await scanner.scan({
         partition,
@@ -252,7 +271,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
       });
       if (result.kind === "completed") {
         dueAtMs = startedAtMs + SCAN_MS;
-        noteRead(target, source);
+        whole = true;
       } else if (result.kind === "refused")
         onDefect({ stage: "refresh", partition, cause: result.code });
       else if (result.holdUntilAtMs !== undefined)
@@ -264,6 +283,8 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
           ),
         );
     });
+    if (!signal.aborted && readParts(source).includes(target))
+      noteRead(target, source, whole);
     return Math.max(0, dueAtMs - clock.monotonicMs());
   }
 
@@ -291,13 +312,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     let hold = 0;
     await step(partition, async () => {
       const { holdUntilAtMs, short } = await lister.list(repositoryId, signal);
-      const behind = unlisted.get(lister) ?? new Set();
-      unlisted.set(lister, behind);
-      if (short) behind.add(source);
-      else {
-        behind.delete(source);
-        noteRead(lister, source);
-      }
+      noteRead(lister, source, !short);
       if (holdUntilAtMs !== null) hold = holdUntilAtMs - options.nowMs();
     });
     return Math.min(Math.max(0, due - clock.monotonicMs(), hold), SCAN_MS);

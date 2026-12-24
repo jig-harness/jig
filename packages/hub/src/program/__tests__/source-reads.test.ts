@@ -100,7 +100,7 @@ test("a kind of tracker nothing here names is shown like the others", () => {
   const LOOSE = tracker("workspace-1", "team-2");
   const { hub, refusals, of } = open([JIRA, LOOSE]);
   hub.read.set(JIRA, NOW).set(LOOSE, NOW);
-  refusals.of("jira" as Parameters<typeof refusals.of>[0])("refused");
+  refusals.of("jira")("refused");
   const [jira, loose] = of("102");
   expect(jira).toMatchObject({
     source: "jira",
@@ -123,6 +123,11 @@ test("after a restart the age is that of the last scan, asked for once", () => {
   hub.now += 5 * MINUTE;
   of("101");
   expect(hub.asked).toBe(asked);
+  // A listing that then fails leaves the age at that scan's own end.
+  hub.short = [WIDGETS];
+  expect(of("101")).toMatchObject([
+    { state: "failing", readAtMs: NOW - 30 * MINUTE },
+  ]);
 });
 
 test("the ages change once a minute at most, a state at once", () => {

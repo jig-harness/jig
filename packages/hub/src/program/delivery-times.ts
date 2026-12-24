@@ -73,13 +73,14 @@ export function createDeliveryTimes({
         // storage closes.
       }
     },
-    /** The last hour of these sources together, if any delivery took effect. */
+    /** The last hour of these sources together, if any delivery took effect. A
+     * minute counts until it is wholly older than an hour. */
     lastHour(keys: Iterable<string>): DeliveryTimes | undefined {
       const since = nowMs() - HOUR_MS;
       const all = { count: 0, totalMs: 0, slowestMs: 0 };
       for (const key of keys)
         for (const [start, minute] of sources.get(key) ?? []) {
-          if (start <= since) continue;
+          if (start <= since - MINUTE_MS) continue;
           all.count += minute.count;
           all.totalMs += minute.totalMs;
           all.slowestMs = Math.max(all.slowestMs, minute.slowestMs);

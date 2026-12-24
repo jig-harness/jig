@@ -3590,9 +3590,9 @@ repository (`sourceReads`, requested with `X-Jig-Source-Reads: 1`):
 
 | State | Meaning |
 | --- | --- |
-| `ok` | The last check and listings came through. |
+| `ok` | The last check and listings came through. Just after a restart it rests on the last whole scan until the first listing ends. |
 | `waiting` | The source was never read whole. |
-| `failing` | The last check or listing did not come through. The Hub tries again by itself. |
+| `failing` | The last check or listing did not come through, or the last scan of a source that nothing lists. The Hub tries again by itself. |
 | `refused` | The source refuses the Hub's token or key. The reason says what to replace. |
 
 `readAtMs` is when the source was last read whole: the oldest of its last good
@@ -3606,7 +3606,8 @@ the delivery until the read that covered it was durable, so a wait over a
 restart counts whole. A delivery that still waits is not counted; the state and
 the age show why. The times are kept in memory and begin anew with a start.
 Measuring starts no timer and is never waited for, so it cannot hold up a stop.
-The numbers are renewed once a minute, a changed state at once.
+The ages and the delivery times are renewed once a minute together, a changed
+state at once.
 
 ### Reviewer health
 

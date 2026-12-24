@@ -9,8 +9,8 @@ import type { SourceKind } from "@jig/protocol/source-kind";
 import type { CredentialVerdict } from "../adapters/sources/http.ts";
 
 /** GitHub reads, the registry read for one owner or for all of them through a
- * shared token, or Linear's one key. */
-export type CredentialSource = "github" | "registry" | "linear";
+ * shared token, or a tracker's one key. */
+export type CredentialSource = SourceKind | "registry";
 
 /** A credential's refusal began or ended. It names no token or file. */
 export interface CredentialChange {
