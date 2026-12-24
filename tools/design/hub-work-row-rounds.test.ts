@@ -780,19 +780,22 @@ test("reads of one moment and revision count in the order of their events", asyn
     ["c", "1"],
     ["b", "2"],
   ] as const;
-  const rows = stored
-    .query<{ rowid: bigint }, []>(
-      "SELECT rowid FROM observation WHERE source='forge' ORDER BY observed_ms",
-    )
-    .all();
-  expect(rows).toHaveLength(events.length);
+  // A stored read never changes, so they are stored once more as these.
+  stored.run(
+    "CREATE TEMP TABLE read AS SELECT * FROM observation WHERE source='forge' ORDER BY observed_ms",
+  );
+  stored.run("DELETE FROM observation WHERE source='forge'");
   for (const [index, [event, head]] of events.entries())
     stored
       .query(
-        `UPDATE observation SET occurred_ms=?,observed_ms=?,revision=1,event_id=?,
+        `UPDATE read SET occurred_ms=?,observed_ms=?,revision=1,event_id=?,
           details=json_set(details,'$.observation.headSha',?) WHERE rowid=?`,
       )
-      .run(index, base + HOUR, event, sha(head), rows[index]?.rowid ?? 0n);
+      .run(index, base + HOUR, event, sha(head), index + 1);
+  const { changes } = stored.run(
+    "INSERT INTO observation SELECT * FROM read ORDER BY rowid",
+  );
+  expect(changes).toBe(events.length);
   const grant = stored
     .query<{ subject: string; revision: bigint }, []>(
       "SELECT subject,grant_rev AS revision FROM access_revision WHERE p='work'",
