@@ -48,7 +48,8 @@ const FAMILIES: readonly SourceEventFamily[] = [
 const PREPARED_ITEMS = 200;
 
 /** Of how many items one read keeps the facts. The lists of a page show mostly
- * the same ones. A longer list starts again, so that they stay few. */
+ * the same ones. A longer list starts again, so that they stay few. Items
+ * beyond that in one call are read one by one. */
 const KEPT_ITEMS = 2_000;
 
 const listed = (values: readonly unknown[]) =>
@@ -248,9 +249,9 @@ export function* prepareItems(
 ): Generator<void, void> {
   if (!db.pinned) return;
   const kept = itemFacts(db);
-  const ids = workIds.filter(
-    (id) => !kept?.prepared.has(id) && sourceItemOf(id),
-  );
+  const ids = workIds
+    .filter((id) => !kept?.prepared.has(id) && sourceItemOf(id))
+    .slice(0, KEPT_ITEMS);
   if (!ids.length) return;
   const facts =
     kept && kept.prepared.size + ids.length <= KEPT_ITEMS ? kept : noFacts();

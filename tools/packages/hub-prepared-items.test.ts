@@ -605,3 +605,29 @@ test("items read together are the items read one by one", async () => {
     ].sort(),
   );
 }, 60_000);
+
+test("one read keeps the facts of a bounded number of items", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  using db = new Database(hub.config.databasePath, {
+    readonly: true,
+    strict: true,
+    safeIntegers: true,
+  });
+  db.run("BEGIN");
+  const plain = drizzle(db);
+  const pinned = {
+    all: plain.all.bind(plain),
+    run: plain.run.bind(plain),
+    pinned: new Map<string, unknown>(),
+  };
+  const { prepareItems } = workItemOperations(pinned, () => NOW);
+  const ids = Array.from(
+    { length: 2_500 },
+    (_, n) => `pull:github.com:1001:${n + 1}`,
+  );
+  completeWorkRead(prepareItems(ids));
+  expect(itemFacts(pinned)?.prepared.size).toBe(2_000);
+  completeWorkRead(prepareItems(ids));
+  expect(itemFacts(pinned)?.prepared.size).toBe(500);
+});
