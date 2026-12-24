@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { MESSAGE_KINDS, PROTOCOL_VERSION, type WorkOrder } from "@jig/protocol";
 import { enroll, isEnrollment } from "./enrollment/cli.ts";
+import { ghWrapper } from "./gh-wrapper.ts";
 import {
   parseAntigravityFixtureScenario,
   runAntigravityFixtureScenario,
@@ -71,6 +72,8 @@ if (isEnrollment(steps)) await enroll(steps, process.argv.slice(3));
 else if (isPublication(steps)) publication(steps, process.argv.slice(3));
 else if (isHostCommand(steps)) await host(steps, process.argv.slice(3));
 else if (steps === "switch") await switchPackages(process.argv.slice(3));
+else if (steps === "gh-wrapper")
+  process.exitCode = ghWrapper(process.argv.slice(3));
 else if (steps === undefined)
   console.log(
     JSON.stringify({
