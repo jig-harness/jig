@@ -726,6 +726,23 @@ and disables the corresponding action. Never infer permission from a field.
   snapshot and changes send the same value, and a new review page sends the
   row again. A round reads `absent` until a source records its review pages.
   Clients request the field with `X-Jig-Work-Rounds: 1`.
+- **Change areas.** `changeAreas` describes the areas a pull row's head
+  changes, for a pull whose merge readiness the Hub reads. The areas are
+  those of the change-area catalog that `.config/jig.yaml` names as
+  `drive.change_areas_catalog`, both read at the comparison's base commit,
+  named in `revision`; a repository that names none has `no-declaration`. The
+  Hub reads each area's `paths` and `reviewRisk: high`, never guessing from
+  path names. Each entry gives an area's added and removed
+  lines, a renamed file counting under both of its names, and whether the
+  area is high-risk. `highRiskAdditions` and `highRiskDeletions` count each
+  file in a high-risk area once, whatever its other areas. `headSha` names
+  the head the facts belong to: facts read at another head are not sent, and
+  the row says `unknown` instead. `state: unknown` carries a `reason`
+  (`no-declaration`, `invalid-declaration`, `declaration-unread`, or
+  `files-unread` when the file list was not read in full or belongs to
+  another head), carries no counts, and is never zero areas or zero
+  high-risk lines. Clients
+  request the field with `X-Jig-Work-Change-Areas: 1`.
 - **Inbox.** For an actionable `needs-decision` card, project `decision`
   with matching `occurrenceId` and `questionDigest`, the station address
   (`receiver`), decision `key`, typed `destination` (pull in the card's
@@ -1040,9 +1057,9 @@ contains no host ID.
 - **Hub instance / Subject:** Listener-bound `instanceId` · up to 50 `workId`s
 - **Permission:** `work.read`. A viewer without `work.merge` gets `button: "none"`, `whenReady: "unavailable"` and `unavailable: "not-permitted"`, with the waiting reasons still shown
 - **Preconditions:** 1 to 50 distinct `workIds`
-- **State transition / Durable decision point:** Read-only answer `merge.status` with one `mergeControl` for each pull request of the requested items: the button and switch on offer, what it waits for, the protected paths it changes, its live or most recent wish and its last merge check with whether that still holds (`current`). Only an answer for a single `workId` carries the check's findings and the protected paths themselves; a longer one carries their counts (`findingCount`, `total`). `protectedPaths` holds the whole list or only its count, never both, and above 50 paths only the count. `digest` is the SHA-256 of the list as canonical JSON, sorted by code point; the app recomputes it and offers no confirmation when it differs
+- **State transition / Durable decision point:** Read-only answer `merge.status` with one `mergeControl` for each pull request of the requested items: the button and switch on offer, what it waits for, the protected paths it changes, its live or most recent wish and its last merge check with whether that still holds (`current`). Only an answer for a single `workId` carries the check's findings and the protected paths themselves; a longer one carries their counts (`findingCount`, `total`). An answer for a single `workId` also names, beside `check-failed`, the failed checks the merge waits for (`failedChecks`, at most 20), and beside `evidence`, what the Hub's last read of the pull request could not see (`unread`): a complete, trusted comparison with its base, the pull request's own state, its checks, the merge settings on its base, its review threads or reviews, whether GitHub can merge it, or a branch rule the read cannot list. `protectedPaths` holds the whole list or only its count, never both, and above 50 paths only the count. `digest` is the SHA-256 of the list as canonical JSON, sorted by code point; the app recomputes it and offers no confirmation when it differs
 - **Allowed effects:** Display only. A shown button admits nothing; `merge.wish` evaluates everything again
-- **Transport / Route & Proof:** `POST /feed/merge/show` (`feed`/`auth`). A wish or check changes without a new `evidenceRevision`, so the app asks again after every `viewer.changes` answer for the rows on screen that have a live wish, at most 30 seconds apart, and after each of its own commands. No feed message changes. Viewers that send `X-Jig-Merge-Wait-Reason: 1` may receive `waitReason` in a control's wish; others get the same answer without it, because an older app refuses the field. Viewers that send `X-Jig-Shown-Occurrence: 1` receive `occurrenceId`, the Inbox item that a merge of this head answers, and the `holds` of each entry in `releases`
+- **Transport / Route & Proof:** `POST /feed/merge/show` (`feed`/`auth`). A wish or check changes without a new `evidenceRevision`, so the app asks again after every `viewer.changes` answer for the rows on screen that have a live wish, at most 30 seconds apart, and after each of its own commands. No feed message changes. Viewers that send `X-Jig-Merge-Wait-Reason: 1` may receive `waitReason` in a control's wish; others get the same answer without it, because an older app refuses the field. Viewers that send `X-Jig-Merge-Blockers: 1` may receive `failedChecks` and `unread`; others get the same answer without them, for the same reason. Viewers that send `X-Jig-Shown-Occurrence: 1` receive `occurrenceId`, the Inbox item that a merge of this head answers, and the `holds` of each entry in `releases`
 - **Limits, Timeouts & Retries:** Response max 1 MiB and 50 controls; 2s deadline; safe idempotent retry. `truncated: true` marks a cut answer. Items the grant does not cover are left out
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `outside-scope`, `grant-stale`, `rate-limited`, `recovery-paused`, `internal-defect`
 

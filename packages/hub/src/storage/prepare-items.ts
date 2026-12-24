@@ -44,7 +44,7 @@ const FAMILIES: readonly SourceEventFamily[] = [
 ];
 
 /** How many items are read together. More would hold the loop for longer. */
-const PREPARED_ITEMS = 100;
+const PREPARED_ITEMS = 200;
 
 const listed = (values: readonly unknown[]) =>
   sql`json_each(${JSON.stringify(values)})`;
