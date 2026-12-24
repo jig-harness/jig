@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
@@ -116,6 +122,95 @@ test("an enrollment subprocess that exits silently reports its exit before the j
     rmSync(cwd, { force: true, recursive: true });
   }
 });
+
+/** A dispatcher whose join ends with `refusal` after the approval until its
+ * `succeedsOn`th start, and the Hub's commands that list and approve its
+ * joins. Each start counts itself in the file `tries`. */
+function joinStandIns(cwd: string, refusal: string, succeedsOn: number) {
+  for (const name of ["dispatcher", "hub"]) mkdirSync(join(cwd, name));
+  writeFileSync(
+    join(cwd, "dispatcher", "main.js"),
+    `const fs = require("node:fs");
+const tries = (fs.existsSync("tries") ? Number(fs.readFileSync("tries", "utf8")) : 0) + 1;
+fs.writeFileSync("tries", String(tries));
+const userCode = "CODE-" + tries;
+console.log(JSON.stringify({ userCode, keyFingerprint: "key", encryptionKeyFingerprint: "box" }));
+const approval = setInterval(() => {
+  if (!fs.existsSync("approved-" + userCode)) return;
+  clearInterval(approval);
+  if (tries < ${succeedsOn}) {
+    process.stderr.write(${JSON.stringify(`${refusal}\n`)});
+    process.exit(1);
+  }
+  console.log(JSON.stringify({ hostId: "host-" + tries, grantRevision: 1 }));
+}, 10);`,
+  );
+  writeFileSync(
+    join(cwd, "hub", "main.js"),
+    `const fs = require("node:fs");
+const [command, , userCode, , key] = process.argv.slice(2);
+const tries = Number(fs.readFileSync("tries", "utf8"));
+// The Hub's commands escape what a host named, so no control character shows.
+const show = (value) => console.log(JSON.stringify(value).replace(/[\\u007f-\\uffff]/g, (c) => "\\\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")));
+if (command === "joins")
+  show(Array.from({ length: tries }, (_, index) => ({
+    userCode: "CODE-" + (index + 1),
+    label: "runner \\u009b31m\\u202e\\u{e0041}",
+    status: index + 1 === tries ? "pending" : "approved",
+  })));
+else if (key !== "key") {
+  process.stderr.write("invalid-request: the fingerprints do not match (attempt 1)\\n");
+  process.exit(1);
+} else {
+  fs.writeFileSync("approved-" + userCode, "");
+  show({ status: "approved", hostId: "host-" + tries });
+}`,
+  );
+  return enrollmentPrograms(cwd, {}, [], {
+    instanceId: "hub",
+    hubUrl: "http://127.0.0.1:1",
+    hubKeyFingerprint: "unused",
+  });
+}
+
+const DEADLINE_PASSED = "deadline-passed: The request deadline has passed";
+
+test("a join whose redeem passed the Hub's request deadline joins again", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "jig-join-deadline-"));
+  try {
+    const programs = joinStandIns(cwd, DEADLINE_PASSED, 2);
+    expect(await programs.join()).toMatchObject({ hostId: "host-2" });
+    expect(readFileSync(join(cwd, "tries"), "utf8")).toBe("2");
+  } finally {
+    rmSync(cwd, { force: true, recursive: true });
+  }
+}, 30_000);
+
+test("a join that passes the Hub's request deadline on every try reports the deadline", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "jig-join-deadline-"));
+  try {
+    const programs = joinStandIns(cwd, DEADLINE_PASSED, 99);
+    await expect(programs.join()).rejects.toThrow(
+      /the Hub's request deadline passed on 3 joins[\s\S]*stderr: deadline-passed:/,
+    );
+    expect(readFileSync(join(cwd, "tries"), "utf8")).toBe("3");
+  } finally {
+    rmSync(cwd, { force: true, recursive: true });
+  }
+}, 30_000);
+
+test("a join the Hub refused for another reason is not tried again", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "jig-join-denied-"));
+  try {
+    const programs = joinStandIns(cwd, "join-denied: The join was denied", 2);
+    await expect(programs.join()).rejects.toThrow(
+      /dispatcher join before approval result: stdout closed \(exit 1\)\nstderr: join-denied:/,
+    );
+    expect(readFileSync(join(cwd, "tries"), "utf8")).toBe("1");
+  } finally {
+    rmSync(cwd, { force: true, recursive: true });
+  }
+}, 30_000);
 
 for (const name of ["auth", "feed", "host", "webhooks"] as const) {
   test(`restart on a fresh ${name} port and still refuse an explicitly occupied port`, async () => {

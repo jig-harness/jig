@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type { HostScope } from "../../packages/protocol/src/contract/entry.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { waitForProgramOutput } from "./hub-program-output.ts";
+import { HubFixtureError } from "./hub-server-data.ts";
 
 /** What a host asks for when it joins. */
 export interface JoinAs {
@@ -30,6 +31,16 @@ async function* lines(output: ReadableStream<Uint8Array>) {
 }
 
 const VIEWER = "front:alice@example.com";
+
+/** How many joins a host starts while the Hub refuses them for its request
+ * deadline. A stalled runner can hold a request past that deadline; the join
+ * program then ends, and only a new join gets the host its credential. */
+const JOIN_TRIES = 3;
+
+/** Whether a join ended because a request passed the Hub's deadline. */
+const passedDeadline = (error: unknown): error is HubFixtureError =>
+  error instanceof HubFixtureError &&
+  error.message.includes("\nstderr: deadline-passed:");
 
 export function enrollmentPrograms(
   cwd: string,
@@ -108,8 +119,26 @@ export function enrollmentPrograms(
       }),
     );
 
-  /** Join as a person does it: read the host's screen, approve on the server. */
+  /** Join as a person does it: read the host's screen, approve on the server.
+   * A join the Hub refused for its request deadline is started again. */
   async function join_(as = runner) {
+    const passed: string[] = [];
+    for (;;) {
+      try {
+        return await joinOnce(as, passed.length);
+      } catch (error) {
+        if (!passedDeadline(error)) throw error;
+        passed.push(error.message);
+        if (passed.length === JOIN_TRIES)
+          throw new HubFixtureError(
+            `the Hub's request deadline passed on ${JOIN_TRIES} joins\n${passed.join("\n")}`,
+          );
+      }
+    }
+  }
+
+  /** One join; `earlier` joins passed the deadline and may still be open. */
+  async function joinOnce(as: JoinAs, earlier: number) {
     writeScope(as.scope);
     const child = Bun.spawn(
       command("dispatcher", ["join", ...hostArguments, ...joinArguments(as)]),
@@ -130,9 +159,14 @@ export function enrollmentPrograms(
         15_000,
       );
       const notice = JSON.parse(shown);
-      expect(await administer(["joins"])).toMatchObject([
-        { userCode: notice.userCode, label: as.label, status: "pending" },
-      ]);
+      const open = await administer(["joins"]);
+      const pending = {
+        userCode: notice.userCode,
+        label: as.label,
+        status: "pending",
+      };
+      if (earlier === 0) expect(open).toMatchObject([pending]);
+      else expect(open).toContainEqual(expect.objectContaining(pending));
       const approve = (keyFingerprint: string, code?: number) =>
         administer(
           [
