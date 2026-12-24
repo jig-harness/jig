@@ -241,6 +241,8 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly mergeWaitReason?: boolean;
   /** Asks for the failed checks and unread facts a merge control names. */
   readonly mergeBlockers?: boolean;
+  /** Asks for the open findings too, which came after the other names. */
+  readonly mergeFindings?: boolean;
   readonly askMergeAgain?: boolean;
   /** Asks for the names that a press brings back, so that it acts on what was
    * shown. */

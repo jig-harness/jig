@@ -9,7 +9,7 @@ export type ReviewWitness = NonNullable<MergePolicy["reviewWitness"]>;
 
 const loginOf = (value: string) => value.toLowerCase().replace(/\[bot\]$/, "");
 
-function isReviewer(author: unknown, witness: ReviewWitness): boolean {
+export function isReviewer(author: unknown, witness: ReviewWitness): boolean {
   const actor = object(author);
   if (typeof actor?.login !== "string") return false;
   return witness.requireBot
@@ -18,8 +18,8 @@ function isReviewer(author: unknown, witness: ReviewWitness): boolean {
     : witness.logins.includes(actor.login.toLowerCase());
 }
 
-function summarySha(body: string, marker: string): string | undefined {
-  let sha: string | undefined;
+/** The lines of a comment that stand in no fenced code block. */
+export function* unfencedLines(body: string) {
   let fence: string | undefined;
   for (const line of body.split("\n")) {
     const boundary = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
@@ -29,9 +29,16 @@ function summarySha(body: string, marker: string): string | undefined {
         fence = undefined;
       continue;
     }
+    if (!fence) yield line;
+  }
+}
+
+function summarySha(body: string, marker: string): string | undefined {
+  let sha: string | undefined;
+  for (const line of unfencedLines(body)) {
     const candidate = /^ {0,3}<!--\s*(.*?)\s*-->\s*$/.exec(line)?.[1];
     const prefix = `${marker}:`;
-    if (!fence && candidate?.startsWith(prefix))
+    if (candidate?.startsWith(prefix))
       sha = commitSha(candidate.slice(prefix.length).trim());
   }
   return sha;
@@ -46,27 +53,57 @@ function stickySummary(comment: Json, witness: ReviewWitness) {
     return [];
   return [
     {
+      comment,
       sha: summarySha(comment.body, witness.shaMarker),
       updated: instantMs(comment.updatedAt),
     },
   ];
 }
 
-function stickyReviewed(pull: Json, witness: ReviewWitness): boolean {
+/** The reviewer's newest summary, or each of those that share its time. */
+function newestSummaries(pull: Json, witness: ReviewWitness) {
   const comments = wholeList(
     members(pull.witnessComments, (comment) => comment, 100),
   );
-  if (!comments) return false;
+  if (!comments) return [];
   const summaries = comments.flatMap((comment) =>
     stickySummary(comment, witness),
   );
-  if (summaries.some(({ updated }) => updated === undefined)) return false;
+  if (summaries.some(({ updated }) => updated === undefined)) return [];
   const latest = Math.max(...summaries.map(({ updated }) => updated ?? 0));
-  const current = summaries.filter(({ updated }) => updated === latest);
+  return summaries.filter(({ updated }) => updated === latest);
+}
+
+export const currentSummaries = (pull: Json, witness: ReviewWitness) =>
+  newestSummaries(pull, witness).map(({ comment }) => comment);
+
+function stickyReviewed(pull: Json, witness: ReviewWitness): boolean {
+  const current = newestSummaries(pull, witness);
   return (
     current.length > 0 && current.every(({ sha }) => sha === pull.headRefOid)
   );
 }
+
+const isOfHead = (review: Json, pull: Json): boolean =>
+  review.state !== "DISMISSED" &&
+  commitSha(object(review.commit)?.oid) === pull.headRefOid;
+
+/** Every review of this head that the reviewer submitted and nobody
+ * dismissed. A later one, such as a reply, does not take an earlier one back. */
+export const reviewsAtHead = (
+  pull: Json,
+  timeline: readonly unknown[],
+  witness: ReviewWitness,
+): readonly Json[] =>
+  timeline
+    .map((entry) => object(entry) ?? {})
+    .filter(
+      (entry) =>
+        entry.__typename === "PullRequestReview" &&
+        isReviewer(entry.author, witness) &&
+        entry.state !== "PENDING" &&
+        isOfHead(entry, pull),
+    );
 
 function reviewObjectReviewed(pull: Json, witness: ReviewWitness): boolean {
   const events = wholeList(members(pull.timelineItems, (entry) => entry, 100));
@@ -76,11 +113,7 @@ function reviewObjectReviewed(pull: Json, witness: ReviewWitness): boolean {
       isReviewer(entry.author, witness) &&
       entry.state !== "PENDING",
   );
-  return (
-    !!review &&
-    review.state !== "DISMISSED" &&
-    commitSha(object(review.commit)?.oid) === pull.headRefOid
-  );
+  return !!review && isOfHead(review, pull);
 }
 
 export function reviewedHead(

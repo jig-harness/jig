@@ -481,7 +481,7 @@ export class ViewerProtocol {
       [PAUSED_LANE_HEADER]: "1",
       [FOLLOWUP_WRITES_HEADER]: "1",
       "x-jig-merge-wait-reason": "1",
-      "x-jig-merge-blockers": "1",
+      "x-jig-merge-blockers": "2",
       [ROUND_READS_HEADER]: "1",
       [OPEN_COMMENTS_HEADER]: "1",
       "x-jig-partial-machine-metrics": "1",

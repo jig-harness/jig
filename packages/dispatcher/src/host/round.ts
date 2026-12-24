@@ -74,6 +74,29 @@ function comment({ author, body, createdAt }: Json): Comment {
   };
 }
 
+const SUMMARY_NOTE =
+  "[The reviewer's summary, not a thread. Answer the blocker and high findings in it that no review thread carries.]";
+
+/** A summary can be longer than one comment of the snapshot. It is cut into
+ * parts, so that a finding near its end reaches the worker too. What a reader
+ * of the page does not see, such as the reviewer's own records, stays out. */
+function summaryParts(node: Json): readonly Comment[] {
+  const written = typeof node.body === "string" ? node.body : "";
+  const shown = `${SUMMARY_NOTE}\n\n${written
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .trim()}`;
+  const parts: string[] = [];
+  let part = "";
+  for (const line of shown.split(/(?<=\n)/)) {
+    if (part && part.length + line.length > BODY_LIMIT) {
+      parts.push(part);
+      part = "";
+    }
+    part += line;
+  }
+  return [...parts, part].map((body) => comment({ ...node, body }));
+}
+
 function pullLabelNames(raw: unknown): readonly string[] {
   if (!Array.isArray(raw))
     throw new ToolFailed("The pull request's labels could not be read");
@@ -128,11 +151,12 @@ function threadOf(
     throw new ProgramFailed("A thread of the round is not on the pull request");
   checkGraphqlPull(pull, holdLabels);
   const { path, line, comments } = node;
-  const written = comments ? list(object(comments).nodes) : [node];
-  const kept = written
-    .slice(0, threadRevision)
-    .map(comment)
-    .slice(-MAX_COMMENTS);
+  const kept = comments
+    ? list(object(comments).nodes)
+        .slice(0, threadRevision)
+        .map(comment)
+        .slice(-MAX_COMMENTS)
+    : summaryParts(node).slice(0, MAX_COMMENTS);
   const isPath = typeof path === "string" && PATH.test(path);
   return {
     threadId,

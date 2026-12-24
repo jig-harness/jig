@@ -104,6 +104,48 @@ test("a path that no snapshot takes is told in the comment", async () => {
   expect(found?.comments?.[0]?.body).toBe(`[On the file ${path}]\none`);
 });
 
+test("a reviewer's summary is read whole, without what a reader does not see", async () => {
+  const body = [
+    "<!-- ai-code-review -->",
+    ...Array.from({ length: 300 }, (_, at) => `- note ${at} ${"x".repeat(40)}`),
+    "- `src/a.ts:12` — **high** — The lock is never released.",
+    "<!-- ai-review-backlog: W3siaGlkZGVuIjp0cnVlfV0= -->",
+  ].join("\n");
+  const { pullRequest } = thread([]);
+  const asked = world({
+    threads: [
+      {
+        threadId: "comment-1",
+        threadRevision: 1_797_508_800_000,
+        resolved: false,
+      },
+    ],
+  });
+  const { threads } = await read(asked, [
+    { id: "comment-1", pullRequest, ...comment(body) },
+  ]);
+  const [summary] = threads ?? [];
+  expect(summary).not.toHaveProperty("path");
+  const parts = summary?.comments?.map((one) => one.body) ?? [];
+  expect(parts.length).toBeGreaterThan(1);
+  expect(Math.max(...parts.map((part) => part.length))).toBeLessThanOrEqual(
+    8_192,
+  );
+  expect(parts[0]).toStartWith("[The reviewer's summary, not a thread.");
+  expect(parts.join("\n")).toContain("note 150 ");
+  expect(parts.at(-1)).toEndWith("The lock is never released.");
+  expect(parts.join("\n")).not.toContain("<!--");
+  await expect(
+    read(asked, [
+      {
+        id: "comment-1",
+        pullRequest: { ...pullRequest, number: 8 },
+        ...comment(body),
+      },
+    ]),
+  ).rejects.toThrow("not on the pull request");
+});
+
 test("a thread of another pull request or repository starts no round", async () => {
   for (const pullRequest of [
     { number: 8, repository: { nameWithOwner: REPO } },

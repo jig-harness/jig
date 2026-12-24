@@ -60,6 +60,7 @@ import {
   readEpicChildFacts,
   readGithubEpicWork,
 } from "./github-epic-work.ts";
+import { withSummaryFindings } from "./github-review-findings.ts";
 import { authorOf, readEarlierLine } from "./github-earlier-line.ts";
 import { listOpenIssues } from "./github-open-issues.ts";
 import { hubMarkOf } from "./github-hub-mark.ts";
@@ -460,13 +461,22 @@ async function finishPullFacts(
     };
     answer = ok({ ...answer.value, pullReadiness: readiness });
   }
-  if (!readiness?.points || found.item.state !== "OPEN") return answer;
+  if (!readiness || found.item.state !== "OPEN") return answer;
   const permission = session.permissions(
     session.repository.repositoryId,
     session.pages,
     number,
   );
-  const evidence = await reviewEvidence(read.threads.nodes, permission);
+  readiness = await withSummaryFindings(
+    readiness,
+    found.item,
+    read.threads.nodes,
+    read.timeline,
+    permission,
+  );
+  const evidence = readiness.points
+    ? await reviewEvidence(read.threads.nodes, permission)
+    : {};
   return ok({ ...answer.value, pullReadiness: { ...readiness, ...evidence } });
 }
 
