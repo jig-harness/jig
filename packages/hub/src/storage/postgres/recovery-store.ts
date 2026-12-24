@@ -10,11 +10,7 @@ import {
 } from "../connection.ts";
 import type { HubRecoveryOptions, OpenRecoveryStore } from "../recover.ts";
 import { recoverStorage } from "../recovered.ts";
-import type {
-  RecoveryStore,
-  RunCommits,
-  StoreReader,
-} from "../recovery-store.ts";
+import type { RecoveryStore, StoreReader } from "../recovery-store.ts";
 import {
   type PostgresStoreConfig,
   requireConfig,
@@ -43,21 +39,25 @@ type Deciding = ReturnType<typeof decidingSession>;
 /** Every commit counts itself in the database, as in a SQLite file. A server
  * that took over without the last commits, or a restored one, has another
  * count, and the Hub then decides nothing on it. */
-function countedCommits(
-  deciding: Deciding,
-  read: Queries,
-  fence: number,
-): RunCommits {
+function countedCommits(deciding: Deciding, read: Queries, fence: number) {
   let commits = -1;
-  function has(count: number) {
+  function has(count: number, db = deciding.isOpen ? deciding.db : read) {
     const row = first<{ fence: bigint; commits: bigint }>(
-      deciding.isOpen ? deciding.db : read,
+      db,
       sql`SELECT fence,commits FROM database_origin WHERE singleton=1`,
     );
     return Number(row?.fence) === fence && Number(row?.commits) === count;
   }
   return {
     unchanged: () => commits < 0 || has(commits),
+    /** Refuse a new read session on another database than the last commit's. */
+    requireLast(db: Queries) {
+      if (commits >= 0 && !has(commits, db))
+        throw new HubStorageError(
+          "invalid-database",
+          "The Hub database was replaced",
+        );
+    },
     // The server looks after its own log.
     isLogFull: () => false,
     foldFullLog: () => undefined,
@@ -139,9 +139,13 @@ function postgresStore(
   const waits = standstill(server.timeoutMs, false);
   const verify = (db: Queries) => requireInstance(db, server.instance);
   const deciding = decidingSession(server, waits, [patience("10min")], verify);
-  const sessions = readingSessions(server, waits, verify);
+  const sessions = readingSessions(server, waits, (db) => {
+    verify(db);
+    run.requireLast(db);
+  });
   const committed = sessions.kept();
   const read = queriesOf(committed.send);
+  const run = countedCommits(deciding, read, fence);
   const readers = momentReaders(sessions);
   const { db, prepare, rollback } = deciding;
   const rows = postgresRecoveryRows(db);
@@ -153,7 +157,7 @@ function postgresStore(
       return deciding.isOpen;
     },
     rollback,
-    run: countedCommits(deciding, read, fence),
+    run,
     apply: rows.apply,
     writes: rows.writes,
     capture() {

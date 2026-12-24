@@ -100,8 +100,8 @@ personal credentials or worker secrets.
   says. When the entry stands in the log and the database lacks it, the Hub
   pauses, and the next start applies the entry once.
 - **Each new session is checked** before it decides or reads: its database must
-  be this Hub's instance. After a lost answer to a `COMMIT` the count of commits
-  must be the new one too, because a server that took over can have given the
+  be this Hub's instance, and for a read it must hold the last commit. After a
+  lost answer to a `COMMIT` the count of commits must be the new one, because a server that took over can have given the
   transaction's number to another.
 - **After a read without an answer** the Hub refuses new read sessions for the
   length of one deadline, so a slow server can't stop it on every request.
