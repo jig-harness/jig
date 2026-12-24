@@ -13,14 +13,14 @@ const HTML_COMMENT = /(?:<|&lt;)!--[\s\S]*?-->/g;
 
 /**
  * `text` without HTML comments and Markdown emphasis or code marks, on one
- * line. A comment opener that removing them leaves or forms is escaped, as in
- * the section, so a heading never hides the lines after it.
+ * line. A comment opener left in it is unescaped, so that shortening the text
+ * never cuts an escape in two; `entrySubject` escapes it again.
  */
 function plain(text: string): string {
   return text
     .replace(HTML_COMMENT, "")
     .replace(/[*_`]/g, "")
-    .replaceAll("<!--", "&lt;!--")
+    .replaceAll("&lt;!--", "<!--")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -39,7 +39,8 @@ function severityLine(line: string): boolean {
  * The subject an entry is filed under: its first quoted line that is prose,
  * once HTML comments (a reviewer's markers, on one line or several) are gone
  * and past the reviewer's severity line; else the reason the entry records
- * for its deferral.
+ * for its deferral. A comment opener still in the shortened subject is
+ * escaped, as in the section, so a heading never hides the lines after it.
  */
 export function entrySubject(entry: DeferredEntry): string {
   const quote = entry.text
@@ -58,7 +59,8 @@ export function entrySubject(entry: DeferredEntry): string {
   const subject =
     prose ??
     ((reason === null ? "" : plain(reason)) || "a deferred review finding");
-  return subject.length > 80 ? `${subject.slice(0, 79)}…` : subject;
+  const short = subject.length > 80 ? `${subject.slice(0, 79)}…` : subject;
+  return short.replaceAll("<!--", "&lt;!--");
 }
 
 /**

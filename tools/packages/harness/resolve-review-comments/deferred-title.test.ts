@@ -128,3 +128,11 @@ test("a heading never opens a comment that hides the entry's identity", () => {
     ).toContain(identity);
   }
 });
+
+test("shortening a heading never cuts an escaped comment opener in two", () => {
+  const cut = (lead: number) =>
+    entrySubject(entry(`${"a".repeat(lead)}<!-- a longer text`));
+  expect(cut(78)).toBe(`${"a".repeat(78)}<…`);
+  expect(cut(76)).toBe(`${"a".repeat(76)}<!-…`);
+  expect(cut(75)).toBe(`${"a".repeat(75)}&lt;!--…`);
+});
