@@ -562,9 +562,9 @@ export const SECURITY_EVIDENCE = {
       holds: "Grants exactly this scope for `--days` (90)",
     },
     {
-      says: "Company sign-in is designed and not built",
+      says: "Nobody can sign in to the hub with a company account yet",
       file: "design/hub-enterprise-auth.md",
-      holds: "Not built: any OpenID Connect",
+      holds: "Not built: the check of an OpenID Connect",
     },
     {
       says: "Each decision goes to the log before the database",
