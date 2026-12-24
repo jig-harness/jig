@@ -293,14 +293,14 @@ describe("observed paged reads", () => {
     const read = reader();
     await withObservedEvaluation(async () => {
       const answers = await Promise.all([
-        read(COMMENTS),
-        read(COMMENTS),
+        read(COMMENTS, { signal: new AbortController().signal }),
+        read(COMMENTS, { signal: new AbortController().signal }),
         read(CHECKS("a".repeat(40))),
         read(CHECKS("a".repeat(40))),
       ]);
       expect(answers.every((a) => a.code === 0)).toBe(true);
       expect(json(answers[0] as Run)).toEqual(json(answers[1] as Run));
-      await read(COMMENTS);
+      await read(COMMENTS, { signal: new AbortController().signal });
     });
     const comments = github.sent.filter((s) => s.url.includes("/comments"));
     const checks = github.sent.filter((s) => s.url.includes("/check-runs"));
@@ -710,6 +710,39 @@ describe("guarding reads", () => {
       const pending = read(COMMENTS, { signal: controller.signal });
       controller.abort();
       expect(await pending).toMatchObject({ code: 130, aborted: true });
+    });
+  });
+
+  it("retries a shared observation for the reader that is still waiting", async () => {
+    github.lists.set(route(COMMENTS), items("c", 1));
+    const controller = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const { ghObservedSlurp: read } = createObservedPages({
+      defaultTimeoutSec: () => 30,
+      cacheDir: () => dir,
+      repoScope: async () => "scope",
+      ghCall: async (argv, opts) => {
+        if (opts?.signal === controller.signal) {
+          started.resolve();
+          await release.promise;
+        }
+        return github.answer(argv);
+      },
+    });
+    await withObservedEvaluation(async () => {
+      const first = read(COMMENTS, { signal: controller.signal });
+      await started.promise;
+      const second = read(COMMENTS);
+      const peer = new AbortController();
+      const stopped = read(COMMENTS, { signal: peer.signal });
+      await Promise.resolve();
+      peer.abort();
+      expect(await stopped).toMatchObject({ code: 130, aborted: true });
+      controller.abort();
+      release.resolve();
+      expect(await first).toMatchObject({ code: 130, aborted: true });
+      expect(await second).toMatchObject({ code: 0 });
     });
   });
 });

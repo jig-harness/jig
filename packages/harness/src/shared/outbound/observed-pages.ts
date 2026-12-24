@@ -6,10 +6,10 @@
  *
  * - **Within one evaluation** (`withObservedEvaluation`), every ask for the
  *   same resource (the resolved repository scope and path) shares one reading
- *   unless it guards a write or has its own cancellation signal.
- *   A failed reading is not kept: the next ask
- *   reads again. Outside an evaluation nothing is shared, so a long-lived
- *   process that polls never answers from an earlier poll.
+ *   unless it guards a write. A cancelled reader stops waiting. If the reader
+ *   that started the request cancels it, a reader still waiting retries it.
+ *   A failed reading is not kept. Outside an evaluation nothing is shared,
+ *   so a long-lived process that polls never answers from an earlier poll.
  * - **Across evaluations**, every page is kept on disk with its URL, ETag,
  *   body and next link, in the forge's conditional-request cache
  *   (`gh-conditional.ts`'s directory, scope and switches). The next reading
@@ -57,6 +57,7 @@ import {
   writeJsonFile,
 } from "../gh-cache-storage.ts";
 import { log } from "../../../../../plugin/shared/log.ts";
+import { onAbort } from "../../../../../plugin/shared/process-deadline.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 import { coalesce } from "./coalesce.ts";
 import {
@@ -599,6 +600,39 @@ export function createObservedPages<R extends ObservedRun>(
     );
   }
 
+  /** Retry a shared read only when its original caller cancelled it. */
+  async function readShared(
+    path: string,
+    ctx: ObservedOptions,
+    scope: string,
+    startMs: number,
+    reads: Map<string, Promise<ObservedRun>>,
+  ): Promise<ObservedRun> {
+    const key = memoKey(path, scope);
+    for (;;) {
+      const progress: WalkProgress = { pages: 0, overCap: false };
+      const shared = coalesce(reads, key, async () => {
+        const answer = await read(path, ctx, scope, startMs, progress);
+        if (answer.code !== 0) reads.delete(key);
+        return answer;
+      });
+      const own = !walks.has(shared);
+      if (own) walks.set(shared, progress);
+      const answer = await withinBudget(
+        shared,
+        path,
+        ctx,
+        startMs,
+        own ? OWN_READ_GRACE_MS : 0,
+      );
+      if (ctx.signal?.aborted)
+        return answer.aborted
+          ? answer
+          : aborted(path, walks.get(shared)?.pages || undefined);
+      if (!answer.aborted) return answer;
+    }
+  }
+
   /**
    * `gh api --paginate --slurp <path>`'s answer, read as an observation (see
    * the module comment): shared within the current evaluation, revalidated
@@ -612,36 +646,15 @@ export function createObservedPages<R extends ObservedRun>(
     ctx = completed(path, ctx, deps.defaultTimeoutSec());
     if (ctx.signal?.aborted) return aborted(path);
     const reads = evaluation.getStore();
-    // Independent cancellation owns every stage of this call. Keep sharing
-    // revalidated pages through the disk cache.
-    if (
-      reads === undefined ||
-      ctx.guarding === true ||
-      ctx.signal !== undefined
-    )
-      return read(path, ctx);
+    if (reads === undefined || ctx.guarding === true) return read(path, ctx);
     const startMs = currentMs();
     const remaining = leftSec(ctx, startMs);
     const scopeCtx =
       remaining === undefined ? ctx : { ...ctx, timeoutSec: remaining };
     const scope = await deps.repoScope(scopeCtx);
+    if (ctx.signal?.aborted) return aborted(path);
     if (scope === null) return read(path, ctx, scope, startMs);
-    const key = memoKey(path, scope);
-    const progress: WalkProgress = { pages: 0, overCap: false };
-    const shared = coalesce(reads, key, async () => {
-      const answer = await read(path, ctx, scope, startMs, progress);
-      if (answer.code !== 0) reads.delete(key);
-      return answer;
-    });
-    const own = !walks.has(shared);
-    if (own) walks.set(shared, progress);
-    return withinBudget(
-      shared,
-      path,
-      ctx,
-      startMs,
-      own ? OWN_READ_GRACE_MS : 0,
-    );
+    return readShared(path, ctx, scope, startMs, reads);
   }
 
   return { ghObservedSlurp };
@@ -671,7 +684,7 @@ function completed(
   };
 }
 
-/** A shared reading, waited on no longer than this caller's own budget. */
+/** A shared reading, bounded by this caller's own budget and cancellation. */
 function withinBudget(
   shared: Promise<ObservedRun>,
   path: string,
@@ -685,15 +698,21 @@ function withinBudget(
   const pagesSoFar = () => walks.get(shared)?.pages || undefined;
   if (remainingMs <= 0) return Promise.resolve(spent(path, pagesSoFar()));
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopWaiting: (() => void) | undefined;
   const late = new Promise<ObservedRun>((done) => {
     timer = setTimeout(
       () => done(spent(path, pagesSoFar())),
       remainingMs + graceMs,
     );
+    if (graceMs === 0)
+      stopWaiting = onAbort(ctx.signal, () =>
+        done(aborted(path, pagesSoFar())),
+      );
   });
-  return Promise.race([shared.then((r) => ({ ...r })), late]).finally(() =>
-    clearTimeout(timer),
-  );
+  return Promise.race([shared.then((r) => ({ ...r })), late]).finally(() => {
+    clearTimeout(timer);
+    stopWaiting?.();
+  });
 }
 
 /** Mark a kept entry used, so pruning drops the entries nobody revalidates first. */
