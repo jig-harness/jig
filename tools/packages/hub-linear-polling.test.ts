@@ -140,6 +140,8 @@ test("a passed wall-clock deadline reports how far the listing got", async () =>
   await using env = await openLinearHub({ pageSize: 50 });
   seed(env, 120);
   await using _running = env.intake.start();
+  // Let the listing settle first: the deadline also ends a settle.
+  await env.pass(() => true);
   let message = "";
   try {
     await env.pass(() => false, 60_000, { untilMs: performance.now() });
@@ -148,6 +150,31 @@ test("a passed wall-clock deadline reports how far the listing got", async () =>
   }
   expect(message).toContain("wall-clock deadline passed after 0ms");
   expect(message).toContain('"lastOpenCursor":"page-100"');
+});
+
+test("a passed wall-clock deadline also ends a network settle that never quiets", async () => {
+  const held = Promise.withResolvers<undefined>();
+  await using env = await openLinearHub({
+    pageSize: 50,
+    overrideLinear({ operation, variables }) {
+      // A held page keeps a request in flight: the network never quiets.
+      if (operation === "JigLinearOpenIssues" && variables.cursor === "page-50")
+        return held.promise;
+      return undefined;
+    },
+  });
+  seed(env, 120);
+  await using _running = env.intake.start();
+  let message = "";
+  try {
+    await env.pass(() => false, 60_000, { untilMs: performance.now() });
+  } catch (error) {
+    message = String(error);
+  }
+  held.resolve(undefined);
+  expect(message).toContain("wall-clock deadline passed after 0ms");
+  // Ended on its first tick, not after the settle's 1,500.
+  expect(env.work().ticks).toBeLessThan(100);
 });
 
 test("a missed listing deadline counts a failed page as a request, not a page", async () => {
@@ -159,6 +186,26 @@ test("a missed listing deadline counts a failed page as a request, not a page", 
           { errors: [{ message: "busy" }] },
           { status: 500 },
         );
+      return undefined;
+    },
+  });
+  seed(env, 120);
+  await using _running = env.intake.start();
+  const { listing } = await missedDeadline(env);
+  expect(listing.pages.openIssue).toBe(1);
+  expect(listing.requests.openIssue).toBeGreaterThan(1);
+  expect(listing.lastOpenCursor).toBeNull();
+});
+
+test("a missed listing deadline counts an incomplete page as a request, not a page", async () => {
+  await using env = await openLinearHub({
+    pageSize: 50,
+    overrideLinear({ operation, variables }) {
+      // Data without the issues connection: the Hub refuses it as a page.
+      if (operation === "JigLinearOpenIssues" && variables.cursor === "page-50")
+        return Response.json({
+          data: { organization: { id: WORKSPACE }, team: { id: TEAM } },
+        });
       return undefined;
     },
   });

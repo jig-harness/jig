@@ -252,28 +252,38 @@ function issueReply(
   });
 }
 
-/** Whether a reply is a successful GraphQL answer: data and no errors. */
-async function carriesData(reply: Response) {
-  if (!reply.ok) return false;
-  const body: unknown = await reply
-    .clone()
-    .json()
-    .catch(() => undefined);
-  return (
-    typeof body === "object" &&
-    body !== null &&
-    "data" in body &&
-    body.data !== null &&
-    !("errors" in body)
-  );
-}
-
 const LISTING_OPERATIONS = {
   JigLinearOpenIssues: "openIssue",
   JigLinearMarkedIssues: "marked",
   JigLinearChangedIssues: "changed",
   JigLinearIssues: "inventory",
 } as const;
+
+/**
+ * Whether a reply is a successful GraphQL answer: data and no errors, and for
+ * a listing also its issues connection (the Hub refuses a listing reply
+ * without one and lists again, so it is no page).
+ */
+async function carriesData(reply: Response, operation: string) {
+  if (!reply.ok) return false;
+  const body: unknown = await reply
+    .clone()
+    .json()
+    .catch(() => undefined);
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    !("data" in body) ||
+    body.data === null ||
+    "errors" in body
+  )
+    return false;
+  if (!(operation in LISTING_OPERATIONS)) return true;
+  const { team } = body.data as {
+    team?: { issues?: { nodes?: unknown } } | null;
+  };
+  return Array.isArray(team?.issues?.nodes);
+}
 
 /** Count listing requests per operation. */
 function listingCounts(records: readonly LinearRequest[]) {
@@ -362,7 +372,7 @@ export function startStandInLinear(
 
       const answer = () => answerOperation(operation, variables, query);
       const reply = (await options.override?.(recorded, answer)) ?? answer();
-      if (await carriesData(reply)) answered.push(recorded);
+      if (await carriesData(reply, operation)) answered.push(recorded);
       return reply;
     },
   });
@@ -560,13 +570,28 @@ export async function openLinearHub(
   // The wall-clock work of `pass`: fake-clock steps, waits for the network to
   // settle, and the 10 ms ticks those waits slept.
   const work = { steps: 0, settles: 0, ticks: 0 };
-  async function waitForNetworkQuiet(idleTicks = 15, maxTicks = 1_500) {
+  const deadlinePassed = (elapsed: number) =>
+    new HubFixtureError(
+      `wall-clock deadline passed after ${elapsed}ms of fake time; work=${JSON.stringify(work)}; listing=${JSON.stringify(listingProgress())}`,
+    );
+  // A settle can last its 1,500 ticks and more on a slow host, so a wall-clock
+  // deadline is checked on every tick, not only between fake-clock steps.
+  async function waitForNetworkQuiet(
+    deadline: { untilMs?: number | undefined; elapsed: number },
+    idleTicks = 15,
+    maxTicks = 1_500,
+  ) {
     work.settles += 1;
     let seen = activity();
     let quietTicks = 0;
     for (let tick = 0; tick < maxTicks; tick += 1) {
       await Bun.sleep(10);
       work.ticks += 1;
+      if (
+        deadline.untilMs !== undefined &&
+        performance.now() > deadline.untilMs
+      )
+        throw deadlinePassed(deadline.elapsed);
       if (inFlight > 0 || activity() !== seen) {
         seen = activity();
         quietTicks = 0;
@@ -665,19 +690,17 @@ export async function openLinearHub(
       limitMs = 60_000,
       { untilMs }: { untilMs?: number } = {},
     ) {
-      await waitForNetworkQuiet();
+      await waitForNetworkQuiet({ untilMs, elapsed: 0 });
       for (let elapsed = 0; elapsed < limitMs; elapsed += 1_000) {
         if (check()) return elapsed;
         if (untilMs !== undefined && performance.now() > untilMs)
-          throw new HubFixtureError(
-            `wall-clock deadline passed after ${elapsed}ms of fake time; work=${JSON.stringify(work)}; listing=${JSON.stringify(listingProgress())}`,
-          );
+          throw deadlinePassed(elapsed);
         const before = activity();
         work.steps += 1;
         await clock.advance(1_000);
         await Bun.sleep(0);
         if (inFlight > 0 || activity() !== before) {
-          await waitForNetworkQuiet();
+          await waitForNetworkQuiet({ untilMs, elapsed: elapsed + 1_000 });
         }
       }
       if (check()) return limitMs;
