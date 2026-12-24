@@ -119,7 +119,7 @@ stated accounts of the grant.
 | B4 | The Hub started an issue by its label, and nobody is assigned to it. | It is in both people's My work, so nobody overlooks it. If Alice dispatched it, it is in hers only. Before the Hub has it, it is in nobody's. | Seen. | [Acceptance run](#the-acceptance-run), step 2 |
 | B5 | An issue has two assignees, Alice and Bob. | It is in both people's My work. The Hub states no single assignee for it. | Holds for one of the two (`hub-active-dashboard.test.ts`) and for the missing single assignee (`hub-source-facts.test.ts`). Seen for both at once. | [Acceptance run](#the-acceptance-run), step 2 |
 | B6 | A read of the issue fails, or leaves the assignees out. | The Hub keeps what the last read stated, and calls the field unknown when none did. It never fills in the author. | Holds for the kept value (`hub-source-facts.test.ts`, `hub-tracker-assignees.test.ts`). By design for the author: a separate field. | — |
-| B7 | A webhook about an assignment is lost, or an older one arrives late. | The periodic read finds the new assignee: within five minutes for an open GitHub issue, within an hour for a pull request. The older one changes nothing. | Holds for lost and late deliveries in general (`hub-live-state.test.ts`, `hub-webhook-intake.test.ts`). No test loses an assignment. | [Acceptance run](#the-acceptance-run), step 2 |
+| B7 | A webhook about an assignment is lost, or an older one arrives late. | The next completed periodic read finds the new assignee. One is due every five minutes for open GitHub issues and every hour for pull requests; a rate limit or an outage delays it. The older one changes nothing. | Holds for lost and late deliveries in general (`hub-live-state.test.ts`, `hub-webhook-intake.test.ts`). No test loses an assignment. | [Acceptance run](#the-acceptance-run), step 2 |
 | B8 | Alice and Bob dispatch the same issue at the same moment, while the Hub would pick it up by its label. | One offer, one claim, one attempt, also after a restart. | Holds for Linear (`hub-linear-dispatch.test.ts`). GitHub issues share the same offer and claim. | — |
 | B9 | North and South both have room for one issue. North dies while it works. | One host gets it. South gets it only after North's lease has ended. | Holds (`hub-several-hosts.test.ts`). | — |
 | B10 | Alice and Bob answer the same question of an agent at the same moment, differently. | One answer counts. The other person is told that it was already decided. | Holds (`hub-question.test.ts`). | — |
@@ -249,7 +249,7 @@ These are the ones the scenarios need, so they come first:
 
 | Setting | Who decides | What the scenarios ask |
 | --- | --- | --- |
-| Working set (A7, A8) | A default for the team; the person chooses otherwise | It only filters lists, their totals and the picker, never Inbox or notifications, so nobody misses a question. The Hub keeps the choice and applies the current grant to it at each request, so the end of a session or of a grant loses nothing of it. Before a first choice the team's default applies, for several teams all of theirs together, and without one every repository |
+| Working set (A7, A8) | A default for the team; the person chooses otherwise | It only filters lists and their totals, never the picker, Inbox or notifications, so nobody misses a question. The Hub keeps the choice and applies the current grant to it at each request, so the end of a session or of a grant loses nothing of it. Before a first choice the team's default applies, for several teams all of theirs together, and without one every repository |
 | Accounts a person may choose (C5) | The administrator bounds; the host and the provider restrict; the person picks | Without a pick, work runs on the shared accounts as today, and never on a personal one |
 | Payer when a runner cannot start (D5) | The administrator says in the Hub's settings which accounts may stand in for which | Default: the shared accounts of one payer stand in for each other. None stands in for a personal account or the other way round, and a route someone picked waits |
 | Data destination of a run | The administrator locks | A removed destination stops the next launch |
@@ -351,10 +351,12 @@ hosts, against a fake provider and a fake forge, in this order:
 
 1. Alice and Bob sign in, in one browser after the other (A1 to A4).
 2. Work is assigned, shared and left unassigned, and a review is requested from
-   Alice on Bob's pull request (B1 to B7, B11).
+   Alice on Bob's pull request. One assignment's webhook is dropped, and an
+   older one is delivered after it (B1 to B7, B11).
 3. Both dispatch one issue. It is reassigned once at each moment of the
    [reassignment table](#reassignment). Each time at most one attempt runs and
-   at most one pull request opens (B8, B9, B12).
+   at most one pull request opens. Then Bob dispatches the issue again while
+   that pull request, which closes it, is still open (B8, B9, B12).
 4. The metered account runs out of its day on two hosts (D1 to D3).
 5. Carol narrows Bob, and then revokes him, while his page waits (A9, A10).
 

@@ -40,7 +40,8 @@ cannot stand in for proof. Unlinking stops dependent routes immediately.
 For each selected identity intersect current GitHub access, organization
 and repository grants, viewer scope and any required team restriction.
 A tracker fact also needs current tracker access. A personal working set
-filters the result. The picker offers all eligible repositories, including
+then filters lists and their totals, never Inbox or notifications.
+The picker offers all eligible repositories, including
 permitted extras outside the team default. An empty selection shows none.
 Use stable repository IDs across renames and reverify transfers. Show a
 configured repository logo, then a verified repository social preview where the
@@ -48,7 +49,7 @@ Hub reads one, then a deterministic monogram. Serve images through an authorized
 approved origins and bounded media types and sizes. Avoid external browser
 requests that expose private selections.
 
-Filter before pagination, search, ranking, totals, manager aggregation,
+Apply the access filter before pagination, search, ranking, totals, manager aggregation,
 notifications, reports, image lookup and direct reads. Give inaccessible
 IDs the same response as absent ones. Key caches and watch cursors by
 principal, organization, grants and selection revisions. On narrowing, drop
@@ -119,7 +120,7 @@ time. Keep personal display changes private. Never log tokens or prompts.
 | Personal identity links and account consent | Person only with verification | Unlinked | Self sees proofs' status. Stop dependent actions. |
 | Repository enrollment, publisher and write targets | Repository and host reserved within Admin bounds | No implicit publication | Authorized operators see binding. Fence writes. |
 | Group membership, team scope and management reads | Delegated Admin locks or bounds | No inherited management | Members see own scope. Recompute descendants and totals. |
-| Working set, layout, bookmarks and read state | Team default selection, personal overrides and display | Eligible team set or explicit selection, private state | Self only. Remove inaccessible entries. |
+| Working set, layout, bookmarks and read state | Team default selection, personal overrides and display | Eligible team set or explicit selection, private state | Self only. Never show or use an inaccessible entry. The stored choice may keep it, so regained access restores the view. |
 | Assignment sources and claim mode | Admin locks or defaults within repository policy | Explicit claim for ambiguous work | Participants see route. Invalidate outdated claims. |
 | Personal schedule, quiet hours and routines | Person reserved on host | Existing local profile | Host only. Keep [profile rules](../docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md). |
 | Enrollment, host owner, overlays and concurrency | Owner delegates fleet settings, host bounds resources | Local limits, no overlay | Operator and host see effective limits. Refuse incompatible changes. |
