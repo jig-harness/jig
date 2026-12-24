@@ -31,6 +31,23 @@ async function build(directory: string) {
     import { WorkDetail } from "${source}/work-detail.ts";
     import { WorkRoundsSection } from "${source}/work-rounds-section.ts";
     const NOW = ${NOW};
+    // An item asks for its publication again 15 seconds after each answer. The
+    // page holds those timers, so that a check says when they run.
+    const rereads = new Map();
+    const { setTimeout: later, clearTimeout: forget } = window;
+    let rereadId = -1;
+    window.setTimeout = (run, ms, ...rest) => {
+      if (ms !== 15_000) return later(run, ms, ...rest);
+      rereads.set(--rereadId, run);
+      return rereadId;
+    };
+    window.clearTimeout = (id) => { if (!rereads.delete(id)) forget(id); };
+    window.publicationsRead = () => rereads.size;
+    window.rereadPublications = () => {
+      const due = [...rereads.values()];
+      rereads.clear();
+      for (const run of due) run();
+    };
     const host = (id, name, metrics) => ({
       hostId: id.repeat(32), displayName: name, hostKind: "shared",
       ownership: "fleet", ownerPrincipalId: null, status: "online",
@@ -110,7 +127,7 @@ async function build(directory: string) {
     state.view.rows.set(pendingFull.workId, pendingFull);
     state.authority = { ...state.authority, principalKind: "human",
       capabilities: ["work.read", "work.operate"] };
-    let publishCount = 0;
+    const published = new Set();
     const preview = { commit: "a".repeat(40), title: "Change a file", body: "",
       files: ["README.md"], protectedFiles: [] };
     const history = {
@@ -131,16 +148,16 @@ async function build(directory: string) {
       show: async (workId) => ({ row: state.view.rows.get(workId),
         approvalHistory: history }),
       workRounds: (workId) => new Promise((done) => (answers[workId] = done)),
-      publication: async () => {
+      publication: async (workId) => {
         const digest = new Uint8Array(await crypto.subtle.digest(
           "SHA-256", publicationPreviewBytes(preview)));
         const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
-        return { attempt: 1, canApprove: !publishCount, canWithdraw: false,
+        return { attempt: 1, canApprove: !published.has(workId), canWithdraw: false,
           preview: { ...preview, digest: "sha256:" + hex } };
       },
       change: async (method, intent) => {
         if (method === "work.publication.decide" && intent.action === "approve")
-          publishCount++;
+          published.add(intent.workId);
       },
     };
     const pendingDetail = (id, row) => {
@@ -498,6 +515,14 @@ async function checkPendingApproval(
     ))
   )
     fail("the original Publish target no longer approves");
+  // The answer to the recorded decision takes the button away.
+  await publish
+    .waitFor({ state: "detached", timeout: 10_000 })
+    .catch((cause) => {
+      throw new Error("waiting for Publish to leave the approved item", {
+        cause,
+      });
+    });
 }
 
 async function checkPendingEmpty(page: Page, fail: (message: string) => void) {
@@ -527,6 +552,28 @@ async function checkPendingEmpty(page: Page, fail: (message: string) => void) {
     fail("the empty pending item puts rounds after approval history");
 }
 
+/** Every pending item shows its approval history and its answered publication,
+ * so nothing but the rounds is still to arrive. */
+const pendingSettled = (page: Page, when: string) =>
+  page
+    .waitForFunction(
+      () =>
+        (
+          globalThis as unknown as { publicationsRead(): number }
+        ).publicationsRead() === 3 &&
+        (globalThis as unknown as Window).document.querySelectorAll(
+          ".work-detail .detail-later h3",
+        ).length === 5,
+      undefined,
+      { timeout: 10_000 },
+    )
+    .catch((cause) => {
+      throw new Error(
+        `waiting for the pending items' approval history and publication ${when}`,
+        { cause },
+      );
+    });
+
 async function checkPendingFull(page: Page, fail: (message: string) => void) {
   if (!(await page.$("#pending-full .wr-hold")))
     fail("the combined pending row without a count holds no room");
@@ -540,6 +587,14 @@ async function checkPendingFull(page: Page, fail: (message: string) => void) {
         (globalThis as unknown as Window).scrollY,
     );
   const historyBefore = await historyTop();
+  // A slow run reaches the items' next publication read here. The Publish
+  // recorded on another item leaves this one as it is.
+  await page.evaluate(() =>
+    (
+      globalThis as unknown as { rereadPublications(): void }
+    ).rereadPublications(),
+  );
+  await pendingSettled(page, "after they were read again");
   await page.evaluate(() =>
     (
       globalThis as unknown as { answerPendingFull(): void }
@@ -778,10 +833,13 @@ async function check(
 
     await checkFigures(page, name, width, theme, evidence, fail);
     await checkItemsLink(page, name, width, theme, evidence, fail);
+    await pendingSettled(page, "before measuring their rounds");
     await checkPendingApproval(page, name, width, theme, evidence, fail);
     await checkPendingEmpty(page, fail);
     await checkPendingFull(page, fail);
     await checkBottomEdge(page, width, fail);
+  } catch (cause) {
+    throw new Error(`${name} ${width} ${theme}`, { cause });
   } finally {
     await context.close();
   }
