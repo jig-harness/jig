@@ -187,9 +187,10 @@ function setUp(root: HTMLElement): void {
   function name(): void {
     const runs = auto && motion() === "on";
     root.classList.toggle("halted", !runs);
-    run!.hidden = motion() === "none";
-    run!.title = runs ? "Pause motion" : "Play motion";
-    run!.setAttribute("aria-label", run!.title);
+    if (!run) return;
+    run.hidden = motion() === "none";
+    run.title = runs ? "Pause motion" : "Play motion";
+    run.setAttribute("aria-label", run.title);
   }
 
   run.addEventListener("click", () => {
