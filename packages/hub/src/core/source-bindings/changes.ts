@@ -266,7 +266,9 @@ function swap(
   });
 }
 
-/** Refuses a change when its commits would make the segment too long to read, for a later checkpoint too. */
+const CHECKPOINT_RESERVE_COMMITS = 100;
+
+/** Keeps a recovery margin for a checkpoint operator even if no signer is available. */
 export function requireRoom(
   { chain, checkpoint }: Pick<SubjectState, "chain" | "checkpoint">,
   adding = 1,
@@ -275,6 +277,10 @@ export function requireRoom(
   if (commits + adding > MAX_SEGMENT_COMMITS)
     refuse(
       `checkpoint-required: the registry holds ${commits} commits since its ${checkpoint === null ? "start" : "latest checkpoint"}, and takes no change until a checkpoint is written`,
+    );
+  if (commits + adding > MAX_SEGMENT_COMMITS - CHECKPOINT_RESERVE_COMMITS)
+    refuse(
+      `checkpoint-required-soon: the change would leave fewer than ${CHECKPOINT_RESERVE_COMMITS} commits before the ${MAX_SEGMENT_COMMITS}-commit limit. Write a checkpoint before changing bindings`,
     );
 }
 
