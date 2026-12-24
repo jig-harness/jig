@@ -24,6 +24,8 @@ export interface TestFailure {
   file: string;
   name: string;
   job?: string;
+  /** The test ran into a time limit ({@link timedOut}); absent for any other failure. */
+  timedOut?: true;
 }
 
 /** JSON payload written by a failing test or package invocation. */
@@ -69,22 +71,45 @@ function writeRecord(
   writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
 }
 
+/** How long a test may run before bun stops it, unless it sets its own limit. */
+export const TEST_TIMEOUT_MS = 30_000;
+
+/**
+ * What a test that ran into a time limit fails with: bun's message for a test
+ * it stopped, the hub client's for a request past its deadline, and that of
+ * the dispatcher fixture's `eventually`, whose wait ran out. A long test is
+ * none by its length alone: a wrong value found late is no timeout.
+ */
+const TIMEOUT_MESSAGE =
+  /^test timed out$|\bdeadline-passed: |\bThe request deadline has passed\b|^never saw: /;
+
+/** Whether a failed case's message says it ran into a time limit. */
+export const timedOut = (message: string): boolean =>
+  TIMEOUT_MESSAGE.test(message);
+
 /** The distinct failing tests of a parsed JUnit report, each attributed to `job`. */
 function failedTests(
   report: ReturnType<typeof parseJunitReport>,
   job: string | undefined,
 ): TestFailure[] {
-  const seen = new Set<string>();
-  const tests: TestFailure[] = [];
+  const tests = new Map<string, TestFailure>();
   for (const outcome of outcomes(report)) {
     if (outcome.result !== "failed") continue;
     const file = normalizePath(outcome.file);
     const key = `${file}\0${outcome.name}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    tests.push({ file, name: outcome.name, ...(job ? { job } : {}) });
+    const late = timedOut(outcome.message);
+    const seen = tests.get(key);
+    // Two failures under one name are a timeout only when both are.
+    if (seen && !late) delete seen.timedOut;
+    if (seen) continue;
+    tests.set(key, {
+      file,
+      name: outcome.name,
+      ...(job ? { job } : {}),
+      ...(late ? { timedOut: true } : {}),
+    });
   }
-  return tests;
+  return [...tests.values()];
 }
 
 /**
