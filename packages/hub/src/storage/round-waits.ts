@@ -159,16 +159,22 @@ export function recordPlaceWait(
   reason: RoundWait | null,
   nowMs: number,
 ): boolean {
-  if ((observedPlaceWait(db, ref)?.body.reason ?? null) === reason)
-    return false;
-  appendEvent(db, {
-    partition: ref.partition,
-    family: REPAIR_PLACE_WAIT,
-    entity: ref.item,
-    binding: ref.item,
-    occurredAtMs: nowMs,
-    body: { reason },
-  });
+  const prior = observedPlaceWait(db, ref);
+  if ((prior?.body.reason ?? null) === reason) return false;
+  if (reason !== null)
+    appendEvent(db, {
+      partition: ref.partition,
+      family: REPAIR_PLACE_WAIT,
+      entity: ref.item,
+      binding: ref.item,
+      occurredAtMs: nowMs,
+      body: { reason },
+    });
+  if (prior)
+    db.run(sql`DELETE FROM event_record WHERE p=${ref.partition}
+      AND family=${REPAIR_PLACE_WAIT} AND entity=${ref.item}
+      AND revision<=${prior.revision}`);
+
   return true;
 }
 

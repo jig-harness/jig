@@ -95,6 +95,19 @@ export function logAdoption(
     });
 }
 
+async function countRepairHolders(
+  { forgeId, repositories }: IssueSource,
+  storage: Pick<RecoveredHubStorage, "observeRepairPlaces">,
+  stopping: AbortSignal,
+) {
+  let count = 0;
+  for (const { repositoryId } of repositories) {
+    if (stopping.aborted) break;
+    count += (await storage.observeRepairPlaces(forgeId, repositoryId)).length;
+  }
+  return count;
+}
+
 /** Look at the listed authors' pull requests of every repository once. */
 export function createAdoptions({
   storage,
@@ -157,15 +170,9 @@ export function createAdoptions({
   return async (stopping: AbortSignal): Promise<void> => {
     if (!source || storage.quarantine().active) return;
     const { forgeId, repositories } = source;
-    const holders = [];
-    for (const { repositoryId } of repositories) {
-      if (stopping.aborted) return;
-      holders.push(
-        ...(await storage.observeRepairPlaces(forgeId, repositoryId)),
-      );
-    }
+    let room =
+      MAX_IN_REPAIR - (await countRepairHolders(source, storage, stopping));
     // A refused one uses up a place in this look, since it was read as well.
-    let room = MAX_IN_REPAIR - holders.length;
     let blocked: string | undefined;
     for (const repository of repositories) {
       const { takeOverAuthors: authors = [] } = repository;

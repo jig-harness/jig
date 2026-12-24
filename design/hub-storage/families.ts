@@ -150,7 +150,7 @@ export const EVENT_FAMILIES = {
     name: "repair-place-wait",
     entity: "Taken-over pull, in its repository partition",
     binding: "The pull",
-    body: "The reason a round currently waits, or null once the wait ends. The occurrence time is when this wait was first observed.",
+    body: "The reason of the current repair wait and its first observation time. Only the current wait is kept.",
     bodyFields: ["reason"],
     writers: [],
     readers: ["OP-VIEW-02", "OP-VIEW-03"],

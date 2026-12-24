@@ -531,10 +531,11 @@ export function workItemOperations(
     const newest = has("attempted")
       ? newestAttempt(db, workId, nowMs)
       : undefined;
-    const running = newest?.attempt.terminal === null;
+    const attempt = newest?.attempt;
+    const running = attempt?.terminal === null;
     const judgment = pullJudgment(db, item, nowMs);
     const published = managed?.has(workId) ?? has("published");
-    const repair = repairOf(workId, nowMs, newest?.attempt);
+    const repair = repairOf(workId, nowMs, attempt);
     return {
       workId,
       item,

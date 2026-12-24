@@ -104,6 +104,14 @@ export function hostChoice(storage: Storage, nowMs: number) {
     (!several && !takenOver) ||
     recentHostFeed(storage.feedAskedAt(hostId), nowMs);
 
+  const connectedFor = (
+    host: StoredEnrollment,
+    takenOver: boolean,
+    stage: HostStage,
+  ) =>
+    loadOf(host.hostId).ready &&
+    present(host, takenOver && (stage === "repair" || stage === "review"));
+
   /** Apply repository requirements before ranking the hosts with free slots. */
   function capableHosts(
     ready: readonly StoredEnrollment[],
@@ -150,10 +158,8 @@ export function hostChoice(storage: Storage, nowMs: number) {
     if (!hosts.length) return { why: "no-host" };
     const serving = servingRepo(repo);
     if (!serving.length) return { why: "outside-scope" };
-    const takenOverRound =
-      takenOver && (stage === "repair" || stage === "review");
-    const connected = serving.filter(
-      (host) => loadOf(host.hostId).ready && present(host, takenOverRound),
+    const connected = serving.filter((host) =>
+      connectedFor(host, takenOver, stage),
     );
     if (!connected.length) return { why: "grant-unavailable" };
     const answers = workId !== undefined && storage.hasAnswers(workId);

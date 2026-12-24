@@ -10,7 +10,7 @@ import {
   type PullReadinessFacts,
 } from "../core/pull-readiness.ts";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
-import { canonicalJson, decidedNow } from "./records.ts";
+import { decidedNow } from "./records.ts";
 import { recordReviewerHealth, reviewerReadFields } from "./reviewer-health.ts";
 import { APPROVAL_FAMILY } from "./source-facts.ts";
 import { readRow } from "./source-row.ts";
