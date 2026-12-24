@@ -1,7 +1,10 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
-import type { Sight } from "../../packages/hub/src/storage/measurement/boundary.ts";
+import {
+  type Sight,
+  sightOf,
+} from "../../packages/hub/src/storage/measurement/boundary.ts";
 import { purgeObject } from "../../packages/hub/src/storage/measurement/erased.ts";
 import { readRunRecords } from "../../packages/hub/src/storage/measurement/run-records.ts";
 import { migrateHub } from "../../packages/hub/src/storage/schema.ts";
@@ -540,4 +543,93 @@ test("a report purged with its earlier repository stays out of a surviving run",
   // The other repository's report is untouched.
   expect(repair?.streams).toHaveLength(1);
   expect(repair?.observed.models).toEqual([MODEL]);
+});
+
+/** The sight of a real grant on the issue's repository, as a caller gets it. */
+function granted(db: Database): Sight {
+  for (const partition of ["directory", "work"])
+    db.run(
+      `INSERT INTO access_revision(p,subject,grant_rev,incarnation,expires_ms,scope_digest,scope_body,enabled)
+      VALUES(?,'viewer:one',1,'grant',9999999,'scope',?,1)`,
+      [
+        partition,
+        JSON.stringify({
+          scope: ["capability:work.read", "repository:example/app"],
+        }),
+      ],
+    );
+  const sight = sightOf(
+    drizzle(db),
+    {
+      subject: "viewer:one",
+      grantRevision: 1,
+      repositories: [
+        {
+          repositoryId: REPOSITORY,
+          repoId: "example/app",
+          workPartition: PARTITION,
+        },
+      ],
+    },
+    600_000,
+  );
+  if (!("of" in sight)) throw new Error("the grant was refused");
+  return sight;
+}
+
+test("a pull request merged without a repair keeps its link and merge", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  launch(db, ISSUE, 1, "pickup");
+  offered(db, ISSUE);
+  // No run ever worked on the pull request, so nothing was offered on it.
+  openPull(db, ISSUE, 1, 41);
+  settle(db, 41);
+  const [pickup] = readOf(db, granted(db))().runs;
+  expect(pickup).toMatchObject({
+    pull: { repo: "example/app", number: 41 },
+    firstAttemptPublished: true,
+    merge: { mergeSha: "a".repeat(40) },
+    repairRounds: 0,
+  });
+});
+
+test("a run that survives a purge takes nothing over from the purged one", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  launch(db, ISSUE, 1, "pickup");
+  launch(db, ISSUE, 2, "pickup");
+  offered(db, ISSUE);
+  openPull(db, ISSUE, 2, 41);
+  charge(db, "c-issue", ISSUE, 1_000);
+  // Covers the first run, but neither the second nor the charge.
+  purge(db, REPOSITORY, 101);
+  const read = readOf(db, granted(db));
+  const record = read();
+  expect(record.runs.map(({ attempt }) => attempt)).toEqual([2]);
+  expect(record.runs[0]).toMatchObject({
+    firstAttemptPublished: null,
+    cost: { confirmed: null },
+    unknown: { firstAttemptPublished: "purged", confirmed: "unapportioned" },
+  });
+  expect(record.unassignedCharges).toEqual([
+    { workId: ISSUE, amountMicros: 1_000, currency: "USD" },
+  ]);
+  // Once every run is purged, the work's later charge is gone with them.
+  db.run("UPDATE applied_purge SET through_rev=102");
+  expect(read()).toMatchObject({
+    runs: [],
+    withheld: 0,
+    unassignedCharges: [],
+  });
+});
+
+test("a run from before the evidence the Hub keeps says so, and is no zero", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  launch(db, ISSUE, 1, "pickup");
+  const yearLater = 365 * 86_400_000;
+  const [run] = readRunRecords(drizzle(db), everything, ISSUE, yearLater).runs;
+  expect(run?.streams).toBeNull();
+  expect(run?.unknown.streams).toBe("beyond-kept");
 });

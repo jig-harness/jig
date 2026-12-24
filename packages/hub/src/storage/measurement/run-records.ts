@@ -23,6 +23,8 @@ import {
   boundaryReader,
   maySee,
   type Sight,
+  union,
+  workInputs,
 } from "./boundary.ts";
 import { readCharges } from "./charge-row.ts";
 import { countingReport } from "./delivered.ts";
@@ -190,9 +192,12 @@ function sumByCurrency(amounts: readonly Amount[]): Amount[] {
 interface Scope {
   readonly issue: string;
   readonly openings: readonly OpenedPull[];
-  readonly firstAttempt: number | undefined;
+  /** Whether this was the issue's first started run, or purged when only purged
+   * runs came before it. */
+  readonly startedFirst: (attempt: number) => boolean | "purged";
   readonly keptFromMs: number;
-  /** Every started run of each work order, whether the reader gets it or not. */
+  /** Every started run of each work order that still has one, purged ones
+   * included: a charge from after the purge may belong to any of them. */
   readonly runsOf: ReadonlyMap<string, number>;
   /** The visible charges of each work order, or withheld when any is hidden. */
   readonly charges: ReadonlyMap<string, readonly Amount[] | "withheld">;
@@ -264,9 +269,11 @@ function publication(
     });
     return { pull: null, ...UNPUBLISHED };
   }
+  const first = scope.startedFirst(attempt);
+  if (first === "purged") unknown.firstAttemptPublished = first;
   return {
     pull,
-    firstAttemptPublished: attempt === scope.firstAttempt,
+    firstAttemptPublished: first === "purged" ? null : first,
     merge: mergeOf(db, opening, pull, unknown),
     repairRounds: startedRepairRounds(db, opening.pullId).count,
   };
@@ -328,7 +335,7 @@ function observedOf(
         tokenLines(db, report).map(({ model }) => model),
       ),
     ),
-  ].sort((a, b) => a.localeCompare(b));
+  ].sort((a, b) => (a < b ? -1 : 1));
   const evidence =
     models.length > 1 ? "mixed" : models.length === 1 ? "reported" : "none";
   return { models, evidence };
@@ -435,7 +442,7 @@ function chargesOf(
 
 /** One issue's runs for a reader whose sight the caller resolved from its
  * current grant. A run the reader cannot see whole is counted as withheld;
- * a purged one is left out without a trace. */
+ * a purged one is left out, and what only it could settle reads as unknown. */
 export function readRunRecords(
   db: Queries,
   sight: Sight,
@@ -457,23 +464,41 @@ export function readRunRecords(
   };
   const visible = (workId: string) =>
     sight.of(boundaries.qualifiedInputs(workId)) === "visible";
-  // Purged runs leave no trace, not even in the counts; withheld ones count.
-  const started = launches(db, [issue, ...pullIds]).filter(
+  /** A pull request no run worked on has no offer, only its own repository. */
+  const pullVisible = (pullId: string) => {
+    const own = sourceItemOf(pullId)?.partition;
+    const offered = workInputs(db, pullId).length > 0;
+    return (
+      sight.of(
+        union([
+          own ? [own] : [],
+          ...(offered ? [boundaries.qualifiedInputs(pullId)] : []),
+        ]),
+      ) === "visible"
+    );
+  };
+  // Purged runs are not counted as runs or as withheld.
+  const launched = launches(db, [issue, ...pullIds]);
+  const started = launched.filter(
     (row) => !purged(row.work_id, Number(row.started)),
   );
+  const surviving = new Set(started.map(({ work_id }) => work_id));
   const runsOf = new Map<string, number>();
-  for (const { work_id } of started)
-    runsOf.set(work_id, (runsOf.get(work_id) ?? 0) + 1);
+  for (const { work_id } of launched)
+    if (surviving.has(work_id))
+      runsOf.set(work_id, (runsOf.get(work_id) ?? 0) + 1);
   const rows = started.filter((row) => visible(row.work_id));
   const withheld = started.length - rows.length;
   const charges = chargesOf(db, [...runsOf.keys()], sight, boundaries, covered);
-  const issueAttempts = started
-    .filter((row) => row.work_id === issue)
-    .map((row) => storedInteger(row.attempt_no, "attempt number", 1));
+  const isEarlier = (attempt: number) => (row: LaunchRow) =>
+    row.work_id === issue && Number(row.attempt_no) < attempt;
   const scope: Scope = {
     issue,
     openings,
-    firstAttempt: issueAttempts.length ? Math.min(...issueAttempts) : undefined,
+    startedFirst: (attempt) => {
+      if (started.some(isEarlier(attempt))) return false;
+      return launched.some(isEarlier(attempt)) ? "purged" : true;
+    },
     keptFromMs: horizons(nowMs).evidenceMs,
     runsOf,
     charges,
@@ -481,7 +506,7 @@ export function readRunRecords(
     boundaries,
     purgedReport: (report) => covered(boundaries.of(report), countedAt(report)),
     pullFacts: (pullId) => {
-      if (!visible(pullId)) return "withheld";
+      if (!pullVisible(pullId)) return "withheld";
       const { firstAtMs } = startedRepairRounds(db, pullId);
       return firstAtMs !== null && purged(pullId, firstAtMs)
         ? "purged"
