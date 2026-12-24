@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import type { Sight } from "../../packages/hub/src/storage/measurement/boundary.ts";
+import { purgeObject } from "../../packages/hub/src/storage/measurement/erased.ts";
 import { readRunRecords } from "../../packages/hub/src/storage/measurement/run-records.ts";
 import { migrateHub } from "../../packages/hub/src/storage/schema.ts";
 
@@ -454,4 +455,89 @@ test("a partial report says so, and every accepted report names its models", () 
   });
   // A run without a pull request says why it has no first publication.
   expect(run?.unknown.firstAttemptPublished).toBe("no-pull");
+});
+
+const REPOSITORY = "1001";
+const MOVED_FROM = "3003";
+
+/** Mark a repository's measurements purged. The rows stay until upkeep. */
+function purge(db: Database, repository: string, throughMs: number) {
+  db.run("INSERT INTO applied_purge(object_id,through_rev) VALUES (?,?)", [
+    purgeObject([repository]),
+    throughMs,
+  ]);
+}
+
+/** Bind a work order to the repository its runs act on now. */
+function offered(db: Database, workId: string) {
+  db.run(
+    `INSERT INTO offer(p,offer_id,host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload)
+    VALUES('work',?,'h','boot',?,1,1,'done',1,?)`,
+    [
+      `o-${workId}`,
+      workId,
+      JSON.stringify({ inputs: [{ partition: PARTITION, target: workId }] }),
+    ],
+  );
+}
+
+test("a purged charge stays out while a later run of its work survives", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  delivered(db);
+  offered(db, ISSUE);
+  offered(db, PULL);
+  charge(db, "c-pickup", ISSUE, 1_500_000);
+  charge(db, "c-shared", PULL, 700_000);
+  charge(db, "c-hidden", PULL, 900_000);
+  db.run("UPDATE charge SET boundary=? WHERE charge_id='c-hidden'", [
+    JSON.stringify([HIDDEN]),
+  ]);
+  // The visible ones occurred before the purge, and every run started after it.
+  db.run("UPDATE charge SET occurred_ms=50 WHERE charge_id<>'c-hidden'");
+  purge(db, REPOSITORY, 100);
+  purge(db, HIDDEN, 150);
+  const covered = readOf(db, notHidden)();
+  expect(covered.runs).toHaveLength(3);
+  for (const run of covered.runs) {
+    expect(run.cost.confirmed).toBeNull();
+    // A purged charge withholds nothing either: it leaves no trace.
+    expect(run.unknown.confirmed).toBe("not-confirmed");
+  }
+  expect(covered.unassignedCharges).toEqual([]);
+  // A charge from after the purge still counts, and alone.
+  charge(db, "c-later", ISSUE, 200_000);
+  charge(db, "c-later-shared", PULL, 300_000);
+  const later = readOf(db, notHidden)();
+  expect(later.runs[0]?.cost.confirmed).toEqual([
+    { amountMicros: 200_000, currency: "USD" },
+  ]);
+  expect(later.unassignedCharges).toEqual([
+    { workId: PULL, amountMicros: 300_000, currency: "USD" },
+  ]);
+  // Removing the purged rows afterwards changes nothing in the answer.
+  db.run("DELETE FROM charge WHERE occurred_ms=50 OR charge_id='c-hidden'");
+  expect(readOf(db, notHidden)()).toEqual(later);
+});
+
+test("a report purged with its earlier repository stays out of a surviving run", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  delivered(db);
+  offered(db, ISSUE);
+  offered(db, PULL);
+  db.run("UPDATE observation SET boundary=? WHERE work_id=?", [
+    JSON.stringify([MOVED_FROM]),
+    ISSUE,
+  ]);
+  purge(db, MOVED_FROM, 200);
+  const [pickup, repair] = readOf(db)().runs;
+  expect(pickup?.workId).toBe(ISSUE);
+  expect(pickup?.streams).toBeNull();
+  expect(pickup?.streamsCoverage).toBeNull();
+  expect(pickup?.unknown.streams).toBe("purged");
+  expect(pickup?.observed).toEqual({ models: [], evidence: "none" });
+  // The other repository's report is untouched.
+  expect(repair?.streams).toHaveLength(1);
+  expect(repair?.observed.models).toEqual([MODEL]);
 });

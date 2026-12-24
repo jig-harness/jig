@@ -18,6 +18,7 @@ import { settlementOf } from "../pull-settlement.ts";
 import { parseStoredJson } from "../records.ts";
 import { sourceItemOf } from "../work-id.ts";
 import {
+  type Boundary,
   type BoundaryReader,
   boundaryReader,
   maySee,
@@ -26,7 +27,7 @@ import {
 import { readCharges } from "./charge-row.ts";
 import { countingReport } from "./delivered.ts";
 import { isPurged, purgedSince } from "./erased.ts";
-import { newestSql, readEvidence } from "./model.ts";
+import { countedAt, type Evidence, newestSql, readEvidence } from "./model.ts";
 import { horizons } from "./periods.ts";
 import { tokenLines } from "./run-parts.ts";
 import { isDisputed } from "./samples.ts";
@@ -197,6 +198,8 @@ interface Scope {
   readonly charges: ReadonlyMap<string, readonly Amount[] | "withheld">;
   readonly sight: Sight;
   readonly boundaries: BoundaryReader;
+  /** Whether a purge covers a report, whose row may still await removal. */
+  readonly purgedReport: (report: Evidence) => boolean;
   readonly pullFacts: (pullId: string) => "visible" | "withheld" | "purged";
 }
 
@@ -279,6 +282,10 @@ function streamsOf(
   unknown: Unknowns,
 ) {
   const counted = countingReport(db, row.work_id, attempt);
+  if (counted && scope.purgedReport(counted.report)) {
+    unknown.streams = "purged";
+    return { streams: null, streamsCoverage: null };
+  }
   if (counted && maySee(scope.sight, scope.boundaries, counted.report))
     return {
       streams: counted.lines.map((line) => ({
@@ -311,7 +318,7 @@ function observedOf(
     db,
     sql`o.p='work' AND o.work_id=${row.work_id} AND o.attempt_no=${row.attempt_no}
       AND o.parent_id IS NULL AND ${newestSql}`,
-  ).filter((report) => !isDisputed(report));
+  ).filter((report) => !isDisputed(report) && !scope.purgedReport(report));
   // A partial set of models would read as the whole one.
   if (reports.some((report) => !maySee(scope.sight, scope.boundaries, report)))
     return { models: [], evidence: "withheld" };
@@ -400,18 +407,21 @@ function recordOf(db: Queries, row: LaunchRow, scope: Scope): RunRecord {
 
 /** Charges of these work orders the reader may see, grouped by work. A work
  * order with any charge recorded for a repository the reader cannot see has
- * its charges withheld. */
+ * its charges withheld. A purged charge leaves no trace, also while its row
+ * awaits removal and a later run of the same work survives. */
 function chargesOf(
   db: Queries,
   workIds: readonly string[],
   sight: Sight,
   boundaries: BoundaryReader,
+  covered: (boundary: Boundary, atMs: number) => boolean,
 ) {
   const found = new Map<string, Amount[] | "withheld">();
   for (const charge of readCharges(
     db,
     sql`conflicted=0 AND work_id IN (SELECT value FROM json_each(${JSON.stringify(workIds)}))`,
   )) {
+    if (covered(boundaries.ofWork(charge), charge.occurredAtMs)) continue;
     const workId = charge.workId ?? "";
     const seen = found.get(workId) ?? [];
     const isVisible =
@@ -438,10 +448,12 @@ export function readRunRecords(
   const pullIds = [...new Set(openings.map(({ pullId }) => pullId))];
   const boundaries = boundaryReader(db);
   const hasPurges = purgedSince(db, 0);
+  const covered = (boundary: Boundary, atMs: number) =>
+    hasPurges && isPurged(db, boundary, atMs);
   const purged = (workId: string, atMs: number) => {
     if (!hasPurges) return false;
     const boundary = boundaries.ofInputs(workId);
-    return boundary.length === 0 || isPurged(db, boundary, atMs);
+    return boundary.length === 0 || covered(boundary, atMs);
   };
   const visible = (workId: string) =>
     sight.of(boundaries.qualifiedInputs(workId)) === "visible";
@@ -454,7 +466,7 @@ export function readRunRecords(
     runsOf.set(work_id, (runsOf.get(work_id) ?? 0) + 1);
   const rows = started.filter((row) => visible(row.work_id));
   const withheld = started.length - rows.length;
-  const charges = chargesOf(db, [...runsOf.keys()], sight, boundaries);
+  const charges = chargesOf(db, [...runsOf.keys()], sight, boundaries, covered);
   const issueAttempts = started
     .filter((row) => row.work_id === issue)
     .map((row) => storedInteger(row.attempt_no, "attempt number", 1));
@@ -467,6 +479,7 @@ export function readRunRecords(
     charges,
     sight,
     boundaries,
+    purgedReport: (report) => covered(boundaries.of(report), countedAt(report)),
     pullFacts: (pullId) => {
       if (!visible(pullId)) return "withheld";
       const { firstAtMs } = startedRepairRounds(db, pullId);
