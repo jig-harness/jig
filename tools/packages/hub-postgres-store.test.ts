@@ -476,6 +476,12 @@ test.skipIf(!address)(
         /identity mismatch/,
       );
     await provisionPostgres(store.config);
+    await store.database
+      .owner`INSERT INTO partition_head VALUES ('host:other','tracker',0,NULL,NULL)`;
+    expect(
+      await openPostgresStorage(store.config).then(() => "opened", String),
+    ).toMatch(/invalid tracker partition identity/);
+    await store.database.owner`DELETE FROM partition_head WHERE p='host:other'`;
     // Its own Hub, an earlier release, must still open what was refused here.
     await using older = await disposableDatabase(
       address ?? "",

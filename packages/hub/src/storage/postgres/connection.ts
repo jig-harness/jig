@@ -10,6 +10,7 @@ import {
   type ListenerStorageConfig,
   type Queries,
   readHead,
+  requirePartitions,
   safeInteger,
   storedInteger,
   type StoreEngine,
@@ -59,14 +60,7 @@ export function requireInstance(db: Queries, pin: Instance) {
     ),
     pin,
   );
-  for (const key of ["directory", "work"])
-    if (
-      !first(
-        db,
-        sql`SELECT 1 FROM partition_head WHERE p=${key} AND kind=${key}`,
-      )
-    )
-      throw new HubStorageError("invalid-database", `missing ${key} partition`);
+  requirePartitions(db.all(sql`SELECT p,kind FROM partition_head`));
 }
 
 export function requireConfig({ instance, timeoutMs }: PostgresStoreConfig) {
