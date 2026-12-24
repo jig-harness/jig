@@ -42,6 +42,12 @@ const refusalOf = (kind: StoreKind, damage: Damage) => {
 
 const grants = (hub: Installation) => hub.rows("SELECT * FROM attempt");
 
+/** Every row of the Hub's database. */
+const everything = (hub: Installation) =>
+  hub
+    .rows("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
+    .map(({ name }) => ({ name, rows: hub.rows(`SELECT * FROM "${name}"`) }));
+
 /** Serve one host with one claim and one more open offer, then run `walk`. */
 const serving = (
   hub: Installation,
@@ -96,12 +102,12 @@ for (const { kind, skipped } of STORES)
         const takeBack = await store.fromLaterRelease();
         hub.loseDatabase();
         copyFileSync(backup, config.databasePath);
-        const kept = grants(hub);
+        const kept = everything(hub);
         hub.command("start", "restore-required");
         hub.command("restore", "recovery-unsafe");
         // The refusal moved no fence and wrote none of the older decisions.
         expect(await store.position()).toEqual(before);
-        expect(grants(hub)).toEqual(kept);
+        expect(everything(hub)).toEqual(kept);
 
         // Nothing but that one decision stood in the way.
         await takeBack();

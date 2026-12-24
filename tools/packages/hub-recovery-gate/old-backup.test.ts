@@ -2,6 +2,7 @@
 // tokens, sign-ins, viewers, hosts and a host's key. Restoring that backup, also
 // for a second time, gives none of it back and leaves what was not withdrawn.
 import { Database } from "bun:sqlite";
+import { strict as assert } from "node:assert";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
@@ -59,19 +60,19 @@ async function throughRestores(
   hub: TestHub,
   scratch: Scratch,
   { restore }: ReturnType<typeof backupOf>,
-  check: () => Promise<void>,
+  check: (admits: boolean) => Promise<void>,
 ) {
-  await check();
+  await check(true);
   const grants = admitted(hub);
   for (const epoch of [1, 2]) {
     await restore();
     expect(admitted(hub)).toEqual(grants);
     expect(hub.hub.fence.recoveryEpoch).toBe(epoch);
     expect(hub.hub.quarantine().active).toBe(true);
-    await check();
+    await check(false);
     scratch.advance(HOLD_MS);
     expect(hub.hub.quarantine().active).toBe(false);
-    await check();
+    await check(true);
   }
 }
 
@@ -92,9 +93,12 @@ test("an old backup brings back no token, sign-in or viewer that was withdrawn s
   const replaced = await issued("replaced");
   const ofBob = await issued("bob", await browser(hub, asBob));
   const signedIn = await signIn(hub);
+  const elsewhere = await signIn(hub);
   const backup = backupOf(hub, scratch);
 
   // The backup holds all of this as good.
+  for (const { cookie } of [signedIn, elsewhere])
+    expect((await ask(hub, "auth", "/auth/me", cookie)).status).toBe(200);
   for (const { token } of [kept, revoked, replaced, ofBob])
     expect(await hello(hub, bearer(token), "cli")).toMatchObject({
       status: 200,
@@ -122,9 +126,10 @@ test("an old backup brings back no token, sign-in or viewer that was withdrawn s
       expect(await hello(hub, bearer(token), "cli")).toEqual(
         refused(401, "token-revoked"),
       );
-    expect(await ask(hub, "auth", "/auth/me", signedIn.cookie)).toEqual(
-      refused(401, "unauthorized"),
-    );
+    for (const { cookie } of [signedIn, elsewhere])
+      expect(await ask(hub, "auth", "/auth/me", cookie)).toEqual(
+        refused(401, "unauthorized"),
+      );
     expect((await hello(hub, asBob)).status).toBe(403);
     expect(await hello(hub, asCarol)).toMatchObject({
       status: 200,
@@ -137,43 +142,82 @@ test("an old backup brings back no token, sign-in or viewer that was withdrawn s
   });
 });
 
+const WIDGETS = "sample/widgets";
+const OTHER = "sample/other";
+
 test("an old backup brings back no host, host key or wider host grant that ended since", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");
-  const revoked = openHost(scratch, hub, "revoked");
-  const rotated = openHost(scratch, hub, "rotated");
-  const narrowed = openHost(scratch, hub, "narrowed");
+  const [revoked, rotated, narrowed, demoted] = [
+    "revoked",
+    "rotated",
+    "narrowed",
+    "demoted",
+  ].map((name) => openHost(scratch, hub, name));
+  assert(revoked && rotated && narrowed && demoted);
+  /** Ask to own a repository, under the grant that the host knows. */
+  const own = ({ state }: typeof revoked, repository: string) => {
+    const { hostId, incarnation: boot, grantRevision } = state.current();
+    const nowMs = scratch.clock.now();
+    return hub.hub.acquireOwnerLease({
+      hostId,
+      boot,
+      grantRevision,
+      repository,
+      leaseId: crypto.randomUUID(),
+      nowMs,
+      expiresAtMs: nowMs + 60_000,
+    });
+  };
+  const owns = { ok: true };
+  const wide = { ...request.scope, repositories: [WIDGETS, OTHER] };
   const { hostId } = await revoked.join();
   const enrollment = await rotated.join();
-  const wide = {
+  const { hostId: narrowedId } = await narrowed.join({
     ...request,
-    scope: { repositories: ["sample/widgets", "sample/other"], queues: [] },
-  };
-  const { hostId: narrowedId } = await narrowed.join(wide);
+    scope: wide,
+  });
+  const { hostId: demotedId } = await demoted.join();
   // A host may replace its key in the last days of its grant.
   scratch.advance(77 * DAY);
+  // Each right that ends below is in use when the backup is made.
+  expect(await own(narrowed, OTHER)).toMatchObject(owns);
+  expect(await own(demoted, WIDGETS)).toMatchObject(owns);
+  scratch.advance(HOLD_MS);
   const backup = backupOf(hub, scratch);
 
   const oldKey = openHost(scratch, hub, "old-key");
   oldKey.state.write(enrollment);
   await rotated.rotate();
   await hub.admin.revokeHost({ hostId, actor: "operator" });
-  const scope = { ...wide.scope, repositories: ["sample/widgets"] };
   await hub.admin.changeGrant({
     hostId: narrowedId,
-    scope,
+    scope: { ...wide, repositories: [WIDGETS] },
+    ownerEligible: true,
+    actor: "operator",
+  });
+  await hub.admin.changeGrant({
+    hostId: demotedId,
+    scope: request.scope,
     ownerEligible: false,
     actor: "operator",
   });
 
   const ended = { code: "credential-revoked" };
-  await throughRestores(hub, scratch, backup, async () => {
+  await throughRestores(hub, scratch, backup, async (admits) => {
     await expect(revoked.status()).rejects.toMatchObject(ended);
     await expect(oldKey.status()).rejects.toMatchObject(ended);
-    expect(await rotated.status()).toMatchObject({ grantRevision: 2 });
-    expect(await narrowed.status()).toMatchObject({ grantRevision: 2 });
-    expect(
-      hub.admin.hosts().find((host) => host.hostId === narrowedId),
-    ).toMatchObject({ grantRevision: 2, scope });
+    for (const host of [rotated, narrowed, demoted])
+      expect(await host.status()).toMatchObject({ grantRevision: 2 });
+    if (!admits) return;
+    expect(await own(narrowed, OTHER)).toEqual({
+      ok: false,
+      code: "outside-scope",
+    });
+    expect(await own(demoted, WIDGETS)).toEqual({
+      ok: false,
+      code: "owner-ineligible",
+    });
+    expect(await own(narrowed, WIDGETS)).toMatchObject(owns);
   });
 });
