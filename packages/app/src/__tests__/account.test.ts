@@ -169,7 +169,7 @@ test("notices that never end do not keep a person signed in", async () => {
       end: async () => true,
       left: (notices) => void left.push(notices),
     });
-    card.update(stateOf({ ...maya, principalId: "oidc:0a1b" }), false);
+    card.update(stateOf({ ...maya, principalId: "oidc:0a1b" }));
     card.root.querySelector<HTMLElement>(".sign-out button")?.click();
     expect(timeout).toHaveBeenCalledWith(15_000);
     deadline.abort();
