@@ -258,7 +258,11 @@ describe.skipIf(skipsIsolation("codex"))("a managed Codex", () => {
     ordinaryUsageAllowed: false,
     rateLimits: {
       primary: { usedPercent: 12, resetsAt: 1 },
-      secondary: { usedPercent: 100, resetsAt: resetsAtMs / 1_000 },
+      secondary: {
+        usedPercent: 100,
+        resetsAt: resetsAtMs / 1_000,
+        windowDurationMins: 2_880,
+      },
     },
   });
   const inAnHour = () => Math.ceil(Date.now() / 1_000) * 1_000 + HOUR_MS;
@@ -418,6 +422,14 @@ describe.skipIf(skipsIsolation("codex"))("a managed Codex", () => {
     });
     expect(await limits("codex", { CODEX_HOME: dir })).toMatchObject({
       ...{ schema, state: "rate-limited", resetsAtMs },
+      windows: [
+        {
+          name: "weekly",
+          usedPercent: 100,
+          resetsAtMs,
+          durationMs: 172_800_000,
+        },
+      ],
     });
     expect(await limits("codex", { CODEX_HOME: "" })).toMatchObject({
       state: "credential-revoked",
