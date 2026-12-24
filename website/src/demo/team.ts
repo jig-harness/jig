@@ -11,9 +11,9 @@ export interface Repo {
   readonly slug: string;
   readonly id: string;
 }
-export const booking: Repo = { slug: "bramblequay/slotboard", id: "916820443" };
-export const access: Repo = { slug: "bramblequay/passdesk", id: "916820447" };
-export const mail: Repo = { slug: "bramblequay/bellpost", id: "916820449" };
+const booking: Repo = { slug: "bramblequay/slotboard", id: "916820443" };
+const access: Repo = { slug: "bramblequay/passdesk", id: "916820447" };
+const mail: Repo = { slug: "bramblequay/bellpost", id: "916820449" };
 export const repos = [booking, access, mail];
 
 /** Who looks at the demo. */
@@ -485,7 +485,7 @@ export const isRunning = ({ attempt }: Item): boolean =>
   attempt !== undefined && attempt.endedAtMs === undefined;
 
 /** Closed work has left the lists. An epic is a heading, not work to start. */
-export const isEpic = (item: Item, team: Team): boolean =>
+const isEpic = (item: Item, team: Team): boolean =>
   team.items.some(
     (other) => other.kind === "issue" && other.epic === item.number,
   );

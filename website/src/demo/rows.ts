@@ -44,7 +44,7 @@ const lastBeat = (fromMs: number, everyMs: number, now: number) =>
 const leaseEnd = ({ startedAtMs }: Attempt, now: number) =>
   lastBeat(startedAtMs, LEASE_MS / 2, now) + LEASE_MS;
 
-export const issueRefOf = ({
+const issueRefOf = ({
   repo,
   number,
 }: Pick<Issue, "repo" | "number">): IssueDependencyRef => ({
@@ -355,10 +355,10 @@ export function groupOf(
   return isParent ? "outside" : "queue";
 }
 
-export const mergeOccurrence = (pull: Pull) =>
+const mergeOccurrence = (pull: Pull) =>
   `merge-ready:${workIdOf(pull)}:${pull.headSha}:${pull.revision}`;
 
-export const approvalInboxId = (id: string) => `publication:${id}`;
+const approvalInboxId = (id: string) => `publication:${id}`;
 export const approvalOccurrence = ({ approval, number }: Attempt) =>
   `publication:${approval?.id}:${number}:${approval?.approvedBy ? "approved" : "none"}`;
 

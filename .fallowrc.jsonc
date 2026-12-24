@@ -11,7 +11,10 @@
     // The page's own entry, which the dashboard's build hands to the bundler.
     "dashboard/src/main.tsx",
     "plugin/skills/*/scripts/**/*.ts",
-    "modules/*/reference/**/*.ts"
+    "modules/*/reference/**/*.ts",
+    // website/scripts/build-demo.ts bundles these two into the live demo.
+    "website/src/demo/frame.ts",
+    "website/src/demo/frame.css"
   ],
   // Declaring `workspaces` in the root package.json (packages/*) stops fallow
   // discovering website/ as a package of its own; name it here so its files

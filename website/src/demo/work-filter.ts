@@ -108,8 +108,15 @@ export function keep(
 const sortValue = (row: ViewerRowUpdate, field: WorkListSortSpec["field"]) =>
   field === "driveState" ? null : (row[field] ?? null);
 
-/** In the order asked for, or the newest change first. What a row does not say
- * comes last. */
+type Value = ReturnType<typeof sortValue>;
+/** What a row does not say comes last in either direction. */
+const compare = (left: Value, right: Value, upward: 1 | -1): number => {
+  if (left === right) return 0;
+  if (left === null || right === null) return left === null ? 1 : -1;
+  return left < right ? -upward : upward;
+};
+
+/** In the order asked for, or the newest change first. */
 export function sorted(
   entries: readonly Entry[],
   sort: readonly WorkListSortSpec[] = [
@@ -124,12 +131,12 @@ export function sorted(
     .map(({ row }) => row)
     .sort((a, b) => {
       for (const { field, direction } of order) {
-        const left = sortValue(a, field);
-        const right = sortValue(b, field);
-        if (left === right) continue;
-        if (left === null) return 1;
-        if (right === null) return -1;
-        return left < right === (direction === "asc") ? -1 : 1;
+        const found = compare(
+          sortValue(a, field),
+          sortValue(b, field),
+          direction === "asc" ? 1 : -1,
+        );
+        if (found) return found;
       }
       return 0;
     });
