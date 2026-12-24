@@ -71,8 +71,8 @@ owner keeps its binding:
   repositories were never enrolled;
 - [`checkpoint.json`](../../../../../GLOSSARY.md#checkpoint) at the root,
   an optional signed snapshot of every subject record and the namespace
-  declaration at a named commit, bounding how much history each
-  verification reads.
+  declaration at a named commit, or the manifest for that snapshot when split
+  across numbered `checkpoint-part-<n>.txt` files.
 
 An ID that is empty, longer than 256 characters, or holds a path separator,
 `..` or a control character is refused, so a key cannot leave its directory.
@@ -99,16 +99,19 @@ layout is corrupt.
 
 Every verification asks for the branch's protection and its head again; the
 core answers nothing from a cache. An adapter may keep the content of a commit,
-which the commit's ID fixes, and nothing else. When the branch head carries a signed `checkpoint.json`, the reader verifies that checkpoint
-and walks only the commits after its `atCommit`; when no checkpoint exists, it
-walks the first-parent chain back to the root. Each uncheckpointed segment is
-bounded at 10,000 distinct commits so a cycle or runaway chain fails closed,
-while checkpointed registries carry no lifetime limit on total commits and keep
-verification cost proportional to the tail since the latest checkpoint rather
-than total history length. A segment that has reached the bound still verifies
-and takes a checkpoint, but a binding change is refused with
-`checkpoint-required`: one more commit would leave a history that neither a
-reader nor a checkpoint could walk.
+which the commit's ID fixes. When the branch head carries a checkpoint, the reader
+verifies the snapshot and walks only the commits after its `atCommit`. Without
+a checkpoint, it walks the first-parent chain back to the root.
+
+Each segment is bounded at 10,000 distinct commits. Binding changes, including
+imports that add several commits at once, reserve the final 100 commits for
+checkpoint recovery. A change that would cross the 9,900-commit threshold is
+refused with `checkpoint-required-soon`. A change that would cross the hard bound
+is refused with `checkpoint-required`. Segments up to the hard bound can still
+be read and checkpointed. A longer segment fails verification with
+`history-unreadable`. After a successful checkpoint, binding changes can resume
+and verification walks only the new segment. The registry has no lifetime
+commit limit.
 
 Verification fails closed when a commit or a file cannot be read, a merge
 commit appears, a record or checkpoint was deleted, a version does not carry
@@ -144,7 +147,7 @@ binding commits, a checkpoint cannot be trusted merely because it lives on the
 protected branch.
 
 **[Checkpoint authority](../../../../../GLOSSARY.md#checkpoint-authority).**
-Only the registry owner's checkpoint authority may sign `checkpoint.json`.
+Only the registry owner's checkpoint authority may sign the checkpoint payload.
 The reader identifies the authority by one or more
 [Ed25519](../../../../../GLOSSARY.md#ed25519) public keys supplied
 out-of-band in `createSourceBindings({ …, checkpointKeys })` alongside the
@@ -161,7 +164,7 @@ configured with only the new key still verifies the latest checkpoint and its
 structural link to the predecessor while refusing any later checkpoint signed
 by the retired key.
 
-**What a checkpoint records.** `checkpoint.json` is one line of canonical JSON
+**What a checkpoint records.** A checkpoint is one line of canonical JSON
 with a fixed key order, lexicographically sorted `subjects` keys and a final
 newline. Its signed payload names `schemaVersion` (`1`), monotonic `sequence`,
 `registry` (`forgeId`, `ownerId`, `repository`, `branch`), `rootCommit`,
@@ -177,6 +180,20 @@ before a checkpoint still contradicts a later `org-default.json`). The
 domain-separated UTF-8 bytes
 `` `jig-source-binding-checkpoint-v1\n${keyId}\ned25519\n${canonicalPayload}` ``.
 
+**How it is stored.** A checkpoint of up to 500,000 UTF-8 bytes is stored
+directly in `checkpoint.json`. A larger checkpoint is split at UTF-8 character
+boundaries into numbered files, each at most 500,000 bytes. In that case
+`checkpoint.json` is a canonical manifest with the SHA-256 digest of each part
+in order. All files are written in one commit. A reader asks for the named
+parts together, checks each against its digest, joins the parts, and verifies
+the canonical document and its signature. The GitHub adapter reads the part
+IDs in shared pages of commits and reuses their text by content ID. The digest
+in the next checkpoint's link covers the exact bytes of `checkpoint.json`,
+including the ordered part digests when split.
+Files beyond the range named by the manifest can remain from a previous
+checkpoint and are ignored. Readers must support split checkpoints before
+a writer publishes one.
+
 **Continuity proof.** Writing and verifying together ensure a reader starting
 from a checkpoint reaches the same binding as a reader that walked from the
 root:
@@ -188,13 +205,16 @@ root:
   plus clock monotonicity and namespace-declaration consistency. It verifies
   the signature produced by its `CheckpointSigner` against its configured
   public key before committing, then lands the commit through a conditional
-  reference update and readback.
+  reference update and readback. The GitHub adapter takes each record's content
+  ID from the commit's regular-file listing, reads the blobs in bounded batches,
+  and reuses their exact text as long as it is cached. The writer still checks
+  each subject through every commit in the segment.
 - **When verifying.** Every reader independently checks:
   1. canonical format, `registry` match against `location`, and Ed25519
      signature against `checkpointKeys`;
-  2. `checkpoint.json` was introduced directly on `atCommit` (as its sole
-     parent) and stayed identical at every commit from the checkpoint commit
-     through `head` (catching deletions and rollbacks to older checkpoints);
+  2. the checkpoint commit has `atCommit` as its sole parent, and
+     `checkpoint.json` and every part named by its manifest stay identical
+     from the checkpoint commit through `head`;
   3. `rootCommit` has no parents, `atCommit` has one parent at
      `commitHeight > 1` (equal to `rootCommit` if and only if
      `commitHeight === 2`), and for a sequence-1 checkpoint at
@@ -203,9 +223,9 @@ root:
   4. when a prior checkpoint existed at `atCommit`, `priorCheckpoint` matches
      its exact SHA-256 digest, `sequence`, `atCommit`, `rootCommit` and
      `commitOid` (verified to have `prior.atCommit` as sole parent, hold those
-     exact bytes, and be a first-parent ancestor of `atCommit`), and every
-     subject and `org-default.json` obeys the append-only transition rules
-     across the pair (no dropped subject or declaration, no lowered generation,
+     exact bytes and any named parts, and be a first-parent ancestor of
+     `atCommit`), and every subject and `org-default.json` obeys the
+     append-only transition rules across the pair (no dropped subject or declaration, no lowered generation,
      no mode or pin change without a higher generation, no undrained removal,
      no cleared `everManaged`, no time moving back);
   5. the actual Git tree at `atCommit` agrees byte-for-byte with the checkpoint
@@ -238,7 +258,7 @@ signal aborts, also while a read has not settled; it reads nothing more.
 | `remove` | Returns a managed binding to unmanaged at the next generation, with the owner's drained removal. | As `transfer`, and 403 without a drained removal. |
 | `history` | Gives every verified version of one subject's record since the root or latest checkpoint, oldest first. An empty list describes this registry's history for migration. | 403 if the registry or history cannot be verified, including known repository transfers without an explicit record. |
 | `extend` | Brings in the versions that a hub recorded in [its own store](../../../README.md#tighten-security-later). It writes one commit for each step and moves the branch once, so all of them land or none. A second call adds only what is missing. | 403 when the registry holds a version that the given history lacks (`registry-disagrees`), and as `activate` under a never-enrolled declaration. |
-| `checkpoint` | Verifies every subject and `org-default.json` from the previous checkpoint (or root) to head, signs `checkpoint.json` with a trusted `CheckpointSigner`, and lands it via conditional update and readback. | 403 on an untrusted signer, broken signature, disputed history, clock behind registry, or exhausted retries. |
+| `checkpoint` | Verifies every subject and `org-default.json` from the previous checkpoint (or root) to head, signs the snapshot with a trusted `CheckpointSigner`, and lands it via conditional update and readback. | 403 on an untrusted signer, broken signature, disputed history, clock behind registry, or exhausted retries. |
 | `checkPublication` | Verifies every source a publication affects: the destination repository, the repository that holds the real source branch, and each tracker namespace. | See below. |
 
 A change writes one commit on the verified head and moves the branch only if
@@ -414,14 +434,14 @@ names the ruleset.
 
 ### Reading ahead
 
-The core asks for one commit and one file at a time. The adapter answers from
-what it reads ahead: 100 commits a request, and a file, or the list of files a
-checkpoint needs, in up to 400 commits, 25 to a request and those requests side
-by side. A checkpoint stays the same in every commit after it, so the adapter
-asks each commit only for the ID of its content and reads its text once. It keeps what it read by
-commit ID, up to a bound, because the content of a commit never changes. It
-never keeps the branch's head or its protection. A later verification
-therefore asks only for those and for the commits that are new.
+The adapter reads history in pages of 100 commits. An individual file read can
+read ahead over 400 commits in parallel pages of 25. Checkpoint creation reads
+tree listings one 25-commit page at a time and verifies the subjects in commit
+order, keeping only the latest verified record for each subject. The adapter
+fetches subject text by its content ID and reuses texts it has cached. A
+checkpoint stays the same in every commit after it, so the adapter asks each
+commit for its content ID and reads its text once. It caches immutable commit
+data up to a bound. It reads the branch head and protection every time.
 
 Each operation takes at most 4 s unless the caller sets another `timeoutMs`.
 The pages of a history come one after the other, each in somewhat less than a
@@ -451,9 +471,18 @@ authority refuses such a merge when it walks the segment.
   adding administrators to the list changed the timestamp and the adapter
   reported no protection until the ruleset was restored. A bypass added
   without a timestamp change could still go undetected.
-- GitHub gives the first 512 kB of a file's text. The adapter refuses to write
-  a file of more than 500,000 bytes, so a checkpoint that no reader could read
-  whole never lands. That is room for about 1,400 subjects in one registry.
+- GitHub gives the first 512 kB of a file's text. The adapter limits each
+  write to 500,000 bytes per file. A checkpoint can span up to 32 files of
+  that size plus its manifest. The GitHub adapter test covers 5,000 subjects.
+  Subject capacity depends on the encoded size of the records. A checkpoint
+  that needs more than 32 parts is refused with `checkpoint-too-large` before
+  the branch moves.
+- Checkpoint creation verifies every subject across the segment. Listing
+  requests grow with the number of commits, and reading new or evicted record
+  texts costs additional requests. Write checkpoints well before the
+  9,900-commit threshold. If a checkpoint exceeds
+  the configured pass deadline, it is refused with `deadline-passed` and can
+  be retried with a larger `deadlineMs`.
 - The adapter requires `forgeId` to be `github.com`. It rejects any other
   forge before sending a request. GitHub Enterprise Server is not supported.
 
