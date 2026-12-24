@@ -67,10 +67,6 @@ export interface HubRecoveryOptions {
   /** Inspects the work each replayed decision changed, so Push keeps the
    * first position of a transition recorded before a crash. */
   readonly pushTransitionKeys?: PushTransitionKeys | undefined;
-  /** Checkpoints whose chains earlier tail reads of this start verified, by
-   * partition. A recovery reads the retained chain below each once, in its
-   * rehearsal, and verifies only from the checkpoint onward. */
-  readonly verifiedThrough?: Map<string, RecoveryCheckpoint> | undefined;
 }
 
 interface SerialPosition {
@@ -411,7 +407,6 @@ async function collectReplay(
   heads: readonly LocalHead[],
   localPosition: SerialPosition,
   place: RecoveryPlace,
-  verifiedThrough: Map<string, RecoveryCheckpoint> | undefined,
 ) {
   const last = place.context;
   const missing = [];
@@ -420,21 +415,14 @@ async function collectReplay(
   const seenSerials = new Set<number>();
   for (const position of heads) {
     place.at(position.partition, position.checkpoint.seq);
-    const verifiedPrefix = verifiedThrough?.get(position.partition);
     const tail = required(
       await log.readTail({
         ...current,
         partition: position.partition,
         localHead: position.checkpoint,
         includeLocalEntry: true,
-        ...(verifiedPrefix &&
-        verifiedPrefix.seq === position.checkpoint.seq &&
-        verifiedPrefix.digest === position.checkpoint.digest
-          ? { verifiedThrough: verifiedPrefix }
-          : {}),
       }),
     );
-    verifiedThrough?.set(position.partition, position.checkpoint);
     verifyChain(
       fence,
       position.partition,
@@ -485,7 +473,6 @@ async function readPlanOnce(
   local: LocalPositions,
   current: RecoveryFence,
   place: RecoveryPlace,
-  verifiedThrough: Map<string, RecoveryCheckpoint> | undefined,
 ) {
   const { adopted, heads } = withAdopted(
     local,
@@ -507,7 +494,6 @@ async function readPlanOnce(
     heads,
     start,
     place,
-    verifiedThrough,
   );
   missing.sort((left, right) => left.position.serial - right.position.serial);
   // A coordinator stops at its first unconfirmed commit, so its own database
@@ -531,17 +517,8 @@ async function planReplay(
   local: LocalPositions,
   current: RecoveryFence,
   place: RecoveryPlace,
-  verifiedThrough: Map<string, RecoveryCheckpoint> | undefined,
 ) {
-  const first = await readPlanOnce(
-    log,
-    fence,
-    reason,
-    local,
-    current,
-    place,
-    verifiedThrough,
-  );
+  const first = await readPlanOnce(log, fence, reason, local, current, place);
   const checked = walkChain(first.start, first.missing);
   if (!checked.gap)
     return {
@@ -564,15 +541,7 @@ async function planReplay(
   // Re-read strictly after the first pass. Every decision up to `cut` was
   // already committed before pass 1 finished, so any gap still present in that
   // prefix is real log damage rather than concurrent writes across partitions.
-  const second = await readPlanOnce(
-    log,
-    fence,
-    reason,
-    local,
-    current,
-    place,
-    verifiedThrough,
-  );
+  const second = await readPlanOnce(log, fence, reason, local, current, place);
   const whole = walkChain(second.start, second.missing);
   if (!whole.gap)
     return {
@@ -655,21 +624,13 @@ export function holdsReason(db: Queries): boolean {
 /** Read what a recovery needs from the log: the decisions this database misses
  * and the purge markers. A rehearsal reads under the fence still current. */
 export async function readReplay(
-  { log, reason, verifiedThrough }: HubRecoveryOptions,
+  { log, reason }: HubRecoveryOptions,
   fence: RecoveryFence,
   local: LocalPositions,
   place: RecoveryPlace,
   current = fence,
 ) {
-  const plan = await planReplay(
-    log,
-    fence,
-    reason,
-    local,
-    current,
-    place,
-    verifiedThrough,
-  );
+  const plan = await planReplay(log, fence, reason, local, current, place);
   const markers = required(await log.readPurgeMarkers(current));
   if (!markers.every(validPurgeMarker))
     throw new RecoveryStopped("invalid-anchor-evidence");

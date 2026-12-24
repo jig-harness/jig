@@ -28,7 +28,6 @@ import {
   type RecoveryFence,
   type RecoveryPurgeMarker,
   type RecoveryResult,
-  type RecoveryTail,
 } from "./port.ts";
 import { storedEntries } from "./sqlite-entries.ts";
 import {
@@ -177,46 +176,31 @@ function storeEntry(
   return success({ seq, digest });
 }
 
-/** Verify every entry and payload from the first one on, unless this start
- * already verified the chain through the caller's checkpoint. Only entries
- * after the checkpoint stay in memory, and they count towards `maxTailBytes`. */
+/** Verify every entry and payload from the first one on. Only those after the
+ * caller's checkpoint stay in memory, and count towards `maxTailBytes`. */
 function verifiedTail(
   db: Statements,
   request: ReadRecoveryTail,
   maxTailBytes: number,
 ) {
-  const { instanceId, partition, localHead, verifiedThrough } = request;
+  const { instanceId, partition, localHead } = request;
   const head = readHead(db, instanceId, partition);
   if (!head.ok) return head;
   if (localHead.seq > head.value.seq)
     return failure("local-ahead", localHead.seq);
-  // A rehearsal of this start verified the retained chain below the local
-  // checkpoint; only the checkpoint's own entry and what follows still need it.
-  const trusted =
-    verifiedThrough !== undefined &&
-    verifiedThrough.seq === localHead.seq &&
-    verifiedThrough.digest === localHead.digest;
-  const verifier = tailVerifier(request, head.value, trusted);
-  const after = trusted ? localHead.seq - 1 : Number.MIN_SAFE_INTEGER;
+  const verifier = tailVerifier(request, head.value);
   let tailBytes = 0;
-  let outcome: RecoveryResult<RecoveryTail> | undefined;
-  measureLoopWork(() => {
-    for (const row of storedEntries(db, instanceId, partition, after)) {
+  return measureLoopWork(() => {
+    for (const row of storedEntries(db, instanceId, partition)) {
       countLoopRead(1, row.bytes?.byteLength ?? 0);
       const checked = verifier.add(row);
-      if (!checked.ok) {
-        outcome = checked;
-        return;
-      }
+      if (!checked.ok) return checked;
       const { seq, payload } = checked.value;
       if (seq > localHead.seq) tailBytes += payload.byteLength;
-      if (tailBytes > maxTailBytes) {
-        outcome = failure("tail-limit-exceeded", seq);
-        return;
-      }
+      if (tailBytes > maxTailBytes) return failure("tail-limit-exceeded", seq);
     }
+    return verifier.finish();
   });
-  return outcome ?? verifier.finish();
 }
 
 /** Open the log as the Hub that serves. This handle cannot move the fence. */

@@ -692,26 +692,52 @@ async function serve(
   await stop.requested;
 }
 
+function configFile(args: string[]): string {
+  const [file] = args;
+  if (!file || args.length !== 1) throw new Refusal("invalid-configuration");
+  return file;
+}
+
+function startupConfig(
+  args: string[],
+): { ok: true; config: Config } | { ok: false; error: unknown } {
+  try {
+    return {
+      ok: true,
+      config: checked("invalid-configuration", () =>
+        readConfig(configFile(args), "start"),
+      ),
+    };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
 export async function run(command: "start" | "provision", args: string[]) {
   const clock = createSystemClock();
   const startedAtMs = clock.monotonicMs();
   try {
-    const [file] = args;
-    if (!file || args.length !== 1) throw new Refusal("invalid-configuration");
     if (command === "provision") {
       await provisionHub(
-        checked("invalid-configuration", () => readConfig(file, "provision")),
+        checked("invalid-configuration", () =>
+          readConfig(configFile(args), "provision"),
+        ),
       );
       return;
     }
-    const config = checked("invalid-configuration", () =>
-      readConfig(file, "start"),
-    );
+    const loaded = startupConfig(args);
     const logger = createBoundedLogger({
       clock,
       writer: createJsonLinesWriter(),
       limits: {
-        writeTimeoutMs: Math.max(1, Math.floor(config.shutdownMs / 20)),
+        ...(loaded.ok
+          ? {
+              writeTimeoutMs: Math.max(
+                1,
+                Math.floor(loaded.config.shutdownMs / 20),
+              ),
+            }
+          : {}),
         failurePauseMs: 1,
       },
       events: {
@@ -777,6 +803,11 @@ export async function run(command: "start" | "provision", args: string[]) {
       sinceMs: startedAtMs,
     });
     startup.record("startup.config", startedAtMs);
+    if (!loaded.ok) {
+      await logger.idle();
+      throw loaded.error;
+    }
+    const { config } = loaded;
     using shutdownDeadline = createShutdownDeadline(config.shutdownMs);
     await using _flush = { [Symbol.asyncDispose]: () => logger.idle() };
     {

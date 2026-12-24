@@ -34,7 +34,6 @@ import {
 } from "../../../packages/hub/src/recovery-log/sqlite.ts";
 import { openAlone } from "../../../packages/hub/src/storage/alone.ts";
 import { initialFence } from "./fixture.ts";
-import { damageLog } from "./local-anchor.ts";
 import { entry, evidenceOf, readHead, type Report } from "./sqlite-process.ts";
 
 const program = join(import.meta.dirname, "sqlite-process.ts");
@@ -614,58 +613,6 @@ test("a tail that outgrows its limit is refused, and the same log is still verif
     seq: 3,
   });
   expect(await read(head)).toEqual({ ok: true, value: { head, entries: [] } });
-});
-
-test("a tail read checks the retained chain only when this start has not verified it", async () => {
-  create();
-  const head = await append(3);
-  using log = openSqliteRecoveryLog(path);
-  // Damage a retained payload below the checkpoint, as a disk or a program
-  // outside the Hub could.
-  damageLog(
-    path,
-    `UPDATE recovery_payload SET bytes=X'00' WHERE digest =
-      (SELECT payload_digest FROM recovery_entry WHERE p='work' AND seq=1)`,
-  );
-  const read = (verifiedThrough?: RecoveryCheckpoint) =>
-    log.readTail({
-      ...initialFence,
-      partition: "work",
-      localHead: head,
-      ...(verifiedThrough ? { verifiedThrough } : {}),
-    });
-  // A tail read without a checkpoint this start verified reads every entry.
-  expect(await read()).toEqual({
-    ok: false,
-    code: "payload-digest-mismatch",
-    seq: 1,
-  });
-  // A checkpoint that does not match the local one is not trusted either.
-  expect(
-    await read({ seq: head.seq, digest: EMPTY_RECOVERY_CHECKPOINT.digest }),
-  ).toEqual({ ok: false, code: "payload-digest-mismatch", seq: 1 });
-  // The rehearsal's verified checkpoint reads only that entry and what follows.
-  expect(await read(head)).toEqual({
-    ok: true,
-    value: { head, entries: [] },
-  });
-});
-
-test("a tail read from a verified checkpoint still verifies newer entries", async () => {
-  create();
-  const base = await append(2);
-  const next = await append(1);
-  using log = openSqliteRecoveryLog(path);
-  const read = await log.readTail({
-    ...initialFence,
-    partition: "work",
-    localHead: base,
-    includeLocalEntry: true,
-    verifiedThrough: base,
-  });
-  if (!read.ok) throw new Error(read.code);
-  expect(read.value.head).toEqual(next);
-  expect(read.value.entries.map(({ seq }) => seq)).toEqual([3]);
 });
 
 const bubblewrap = Bun.which("bwrap");

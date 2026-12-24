@@ -32,39 +32,60 @@ import {
   reserveLaunch,
 } from "./hub-storage-recovery-fixture.ts";
 import { join } from "node:path";
+import { damageLog } from "../packages/recovery-log/local-anchor.ts";
 
-test("a recovery reuses the checkpoints its rehearsal verified", async () => {
-  using f = recoveryFixture();
-  const requests: { partition: string; verified: boolean }[] = [];
-  const log = new Proxy(f.anchor, {
-    get(target, property, receiver) {
-      if (property === "readTail")
-        return (request: Parameters<typeof target.readTail>[0]) => {
-          requests.push({
-            partition: request.partition,
-            verified: request.verifiedThrough !== undefined,
-          });
-          return target.readTail(request);
-        };
-      return Reflect.get(target, property, receiver);
-    },
-  });
-  const recovered = await recoverAuthority(
-    { log, coordinator: f.anchor },
-    f.config,
-    createSystemClock(),
-    "reconcile",
-  );
-  await recovered.authority.stop();
-  const partitions = [...new Set(requests.map(({ partition }) => partition))];
-  expect(partitions.length).toBeGreaterThan(0);
-  for (const partition of partitions)
-    expect(
-      requests
-        .filter((one) => one.partition === partition)
-        .map(({ verified }) => verified),
-    ).toEqual([false, true]);
-});
+// The program opens the real SQLite database. The PostgreSQL startup test
+// lives alongside the PostgreSQL recovery-log fixtures.
+test.skipIf(onPostgres)(
+  "startup refuses damage below a checkpoint after rehearsal",
+  async () => {
+    using f = recoveryFixture();
+    const failures: unknown[] = [];
+    const start = (beforeFence?: () => Promise<void>) =>
+      recoverAuthority(
+        {
+          log: f.anchor,
+          coordinator: f.anchor,
+          onFailure: (...failure) => failures.push(failure),
+          ...(beforeFence ? { beforeFence } : {}),
+        },
+        f.config,
+        createSystemClock(),
+        "reconcile",
+      );
+    const { authority } = await start();
+    try {
+      for (const revision of [1, 2])
+        expect(
+          await authority.recordDirectoryGrant({ ...grant, revision }),
+        ).toMatchObject({
+          ok: true,
+          changed: true,
+        });
+    } finally {
+      await authority.stop();
+    }
+    await expect(
+      start(async () => {
+        expect(
+          damageLog(
+            join(f.dir, "anchor.sqlite"),
+            `UPDATE recovery_payload SET bytes=X'00' WHERE digest =
+              (SELECT payload_digest FROM recovery_entry WHERE p='directory' AND seq=1)`,
+          ),
+        ).toBe(1);
+      }).then(async ({ authority }) => authority.stop()),
+    ).rejects.toMatchObject({
+      code: "recovery-unsafe",
+    });
+    expect(failures).toEqual([
+      [
+        expect.objectContaining({ code: "payload-digest-mismatch", seq: 1 }),
+        { partition: "directory", seq: 1 },
+      ],
+    ]);
+  },
+);
 
 test("recovers a confirmed directory decision after the local COMMIT fails", async () => {
   using f = recoveryFixture();

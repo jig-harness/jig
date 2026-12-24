@@ -1,7 +1,6 @@
 import {
   EMPTY_RECOVERY_CHECKPOINT,
   type HostedRecoveryLog,
-  type RecoveryCheckpoint,
   type RecoveryCoordinatorPort,
   type RecoveryFailureCode,
   type RecoveryResult,
@@ -166,17 +165,12 @@ export async function recoverAuthority(
     }
     cleanStop = typeof recorded?.stoppedCommits === "number";
   }
-  // The rehearsal verifies the retained chain once; the recovery after the
-  // fence verifies only from the checkpoint onward, unless the database moved
-  // meanwhile.
-  const verifiedThrough = new Map<string, RecoveryCheckpoint>();
   const options = {
     log,
     coordinator,
     expectedFence,
     reason,
     now: clock.wallMs,
-    verifiedThrough,
     ...(hubDigest === undefined ? {} : { start: { hubDigest, cleanStop } }),
     ...(onFailure ? { onFailure } : {}),
     ...(pushTransitionKeys ? { pushTransitionKeys } : {}),
