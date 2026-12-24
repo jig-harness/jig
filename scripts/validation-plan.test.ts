@@ -267,6 +267,18 @@ for (const file of [
   "formal/lean-toolchain.sha256",
   ".claude/skills/proof-review/SKILL.md",
   ".config/change-areas.yaml",
+  "formal/AGENTS.md",
+  "formal/README.md",
+  "formal/lakefile.toml",
+  "design/hub-verification.md",
+  // Every form the test runner discovers (scripts/test-reach.ts, TEST_FILE).
+  ...["test", "spec"].flatMap((kind) =>
+    [".", "_"].flatMap((sep) =>
+      ["js", "cjs", "mjs", "ts", "cts", "mts", "jsx", "tsx"].map(
+        (ext) => `design/example${sep}${kind}.${ext}`,
+      ),
+    ),
+  ),
 ]) {
   test(`proof review is required for ${file} alone`, () => {
     const result = run(root, `${file}\n`);
@@ -274,5 +286,17 @@ for (const file of [
     const plan = JSON.parse(result.stdout.toString());
     expect(plan.areas).toContain("proof-obligations");
     expect(plan.reviewSkills).toContain("proof-review");
+    // The Lean-equipped formal proofs job runs for the formal-proofs area.
+    expect(plan.areas).toContain("formal-proofs");
+  });
+}
+
+for (const file of ["design/example.fixture.ts", "design/test.ts"]) {
+  test(`proof review is not required for ${file} alone`, () => {
+    const result = run(root, `${file}\n`);
+    expectSpawnExit(result, 0);
+    const plan = JSON.parse(result.stdout.toString());
+    expect(plan.areas).not.toContain("proof-obligations");
+    expect(plan.reviewSkills ?? []).not.toContain("proof-review");
   });
 }
