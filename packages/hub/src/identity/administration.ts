@@ -186,10 +186,10 @@ export function administration(context: IdentityContext) {
       };
       if (request.reasonDigest === null)
         return { ...summary, state: "none" as const, alreadyRemoved: false };
-      const purged = accepted(await hub.purgeRequestReason(requestId));
       const { audit } = accepted(
-        await hub.recordRequestReasonRemoval(requestId, actor),
+        await hub.prepareRequestReasonRemoval(requestId, actor),
       );
+      const purged = accepted(await hub.purgeRequestReason(requestId));
       return {
         ...summary,
         state: "removed" as const,

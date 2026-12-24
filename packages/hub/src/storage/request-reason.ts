@@ -78,7 +78,7 @@ function readRemovalAudit(
     !isIdentifier(record.actor) ||
     record.action !== "request-reason.remove" ||
     record.target !== requestId ||
-    record.decision !== "removed" ||
+    record.decision !== "removing" ||
     typeof record.recordedAtMs !== "number" ||
     !Number.isSafeInteger(record.recordedAtMs) ||
     record.recordedAtMs < 0
@@ -174,8 +174,12 @@ export function requestReasonOperations(
       return readQuery(() => readRemovalAudit(db, requestId));
     },
 
-    /** Record who removed a request's reason and when, without its text. */
-    recordRequestReasonRemoval(requestId: string, actor: string) {
+    /**
+     * Durably reserve the original remover and time before erasing evidence.
+     * A later retry finds this record, so a crash between the independent
+     * purge and its local marker cannot replace the original attribution.
+     */
+    prepareRequestReasonRemoval(requestId: string, actor: string) {
       const target = identifier(requestId);
       const who = identifier(actor);
       return mutate("directory", [], (tx) => {
@@ -187,7 +191,7 @@ export function requestReasonOperations(
           actor: who,
           action: "request-reason.remove",
           target,
-          decision: "removed",
+          decision: "removing",
           recordedAtMs: removedAtMs,
           revision: 1,
         });

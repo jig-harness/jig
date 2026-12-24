@@ -4,6 +4,7 @@
 // would fence the Hub it means to administer.
 import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import { type HostScope, isHostScope } from "@jig/protocol/contract";
 import { NotShown } from "../effects/administration.ts";
@@ -202,11 +203,16 @@ const commands: Readonly<
     operations.requestReason({
       requestId: text(input, "requestId"),
     }),
-  "reason-remove": (operations, input) =>
-    operations.removeRequestReason({
+  "reason-remove": (operations, input) => {
+    // Keep the command shape explicit, but do not use its asserted identity.
+    text(input, "actor");
+    return operations.removeRequestReason({
       requestId: text(input, "requestId"),
-      actor: text(input, "actor"),
-    }),
+      // Socket access identifies the Hub's local operating-system account;
+      // command JSON is untrusted even within that account.
+      actor: userInfo().username,
+    });
+  },
 };
 
 /** What gives a host or a viewer something new, work included. A quarantined Hub refuses it,
@@ -284,11 +290,15 @@ function removalAudit(
   if (command.command !== "reason-remove") return undefined;
   if (typeof value !== "object" || value === null) return undefined;
   const result = value as Record<string, unknown>;
-  if (result.state !== "removed" || typeof result.requestId !== "string")
+  if (
+    result.state !== "removed" ||
+    typeof result.requestId !== "string" ||
+    typeof result.removedBy !== "string"
+  )
     return undefined;
   return {
     action: "request-reason-remove",
-    actor: String(command.actor),
+    actor: result.removedBy,
     target: result.requestId,
     outcome: result.alreadyRemoved === true ? "already-removed" : "removed",
   };

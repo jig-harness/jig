@@ -453,7 +453,7 @@ test("removes reason text for hold, stop, release and retry while leaving entrie
         actor,
         action: "request-reason.remove",
         target: requestId,
-        decision: "removed",
+        decision: "removing",
         recordedAtMs: expectedAt,
         revision: 1,
       });
@@ -794,6 +794,38 @@ test("refuses every non-administrator caller and locks down the administration s
     expect(await fx.hub().readRequestReason(requestId)).toEqual({
       ok: true,
       value: { state: "recorded", text: "stop: admin-only secret" },
+    });
+  } finally {
+    fx.close();
+  }
+});
+
+test("records the local account rather than a socket caller's asserted actor", async () => {
+  const nowMs = 1_800_000_000_000;
+  const fx = await openFixture({ hubNow: () => nowMs });
+  try {
+    const requestId = await submitControl(
+      fx,
+      "stop",
+      "stop: trusted actor",
+      "stop-trusted-actor",
+    );
+    const { channel } = await mountAdmin(fx, () => nowMs);
+    await using _admin = channel;
+
+    const response = await fetch("http://administration/", {
+      unix: administrationSocket(fx.config.databasePath),
+      method: "POST",
+      body: JSON.stringify({
+        command: "reason-remove",
+        requestId,
+        instanceId: fx.config.instance.instanceId,
+        actor: "claimed-by-another-process",
+      }),
+    });
+    expect(await response.json()).toMatchObject({
+      ok: true,
+      value: { removedBy: userInfo().username },
     });
   } finally {
     fx.close();
