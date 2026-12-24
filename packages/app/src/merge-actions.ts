@@ -24,6 +24,7 @@ import {
   changedConfirmation,
   ends,
   failingNow,
+  nextActor,
   hostWaitText,
   refusalText,
   stages,
@@ -764,6 +765,17 @@ export class MergeActions {
     return ["Checking again", offline];
   }
 
+  /** Who acts next, under the Hub's own answer while it waits. */
+  #nextActor(): HTMLElement[] {
+    if (this.#note || this.#sending || this.#retry) return [];
+    if (!this.#live || this.#target?.unanswered || !this.#item) return [];
+    const text = nextActor(this.#item);
+    if (!text) return [];
+    const line = h("p", "", text);
+    line.dataset.mergeNext = "";
+    return [line];
+  }
+
   /** What the heading shows, for whoever waits on the pane: a request on its
    * way, the forge's silence the work row reports, the Hub's answer to Merge,
    * or a wait for Jig. */
@@ -813,6 +825,7 @@ export class MergeActions {
       this.root,
       heading,
       h("p", "", this.#note || message),
+      ...this.#nextActor(),
       ...(item ? this.#actions(item) : []),
       ...this.#askAgain(waiting ? this.#target?.workId : undefined),
       ...this.#retryButton(),
