@@ -29,10 +29,10 @@ import {
 } from "../../../../../plugin/shared/tracker/port.ts";
 import {
   startDeadlineMs,
-  startWithClaimLock,
   type StartResult,
   type StartTracker,
 } from "../tracker/start-for-line.ts";
+import { startWithClaimLock } from "../tracker/start-with-claim-lock.ts";
 import { trustedPolicyRemote } from "./policy-remote.ts";
 
 function parse(argv: string[]) {
