@@ -219,6 +219,7 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly reviewOpenComments?: boolean;
   readonly partialHostMetrics?: boolean;
   readonly workRounds?: boolean;
+  readonly workChangeAreas?: boolean;
   readonly workIdentity?: boolean;
   readonly workParentRef?: boolean;
   readonly workOutside?: boolean;
