@@ -461,8 +461,11 @@ host's session is review's to hold.
 
 Changes the order of the
 [v1.10 amendment](#2026-12-15--hub-native-human-sign-in-self-enrollment-contributor-mode-and-host-owner-feed-scope-v110),
-which put GitHub OAuth first and OIDC second, and leaves its rules as they
-are. On the hosted Hub, human sign-in through
+which put GitHub OAuth first and OIDC second. Its rules hold, except two
+that the hosted Hub's code settles: a person's access from provider groups is
+worked out from the groups kept with the session that verified them, not
+stored as a grant of its own, and provider calls use the Hub's governed
+outbound transport and address checks, not a port of their own. On the hosted Hub, human sign-in through
 [OIDC](../../GLOSSARY.md#oidc) is built first, proved first against Okta: one
 company, one identity provider, the authorization code flow with PKCE, and
 grants by the person's groups at the provider or per person. Two rulings go

@@ -156,11 +156,11 @@ provider or per person.
 | Step | What | Size | Waits for | Done when |
 | --- | --- | --- | --- | --- |
 | O1 | This restatement. | M (docs) | — | A fresh session reviewed it; merged. |
-| O2 | OIDC core: discovery, key-set cache, ID token check, all through the governed outbound transport. No routes. | M | O1 | Okta-shaped fixtures pass. A wrong issuer, audience, expiry or nonce, `alg: none`, a rotated key, a private address and a redirect all fail closed. |
-| O3 | `/auth/login` and `/auth/callback`: state, PKCE, nonce, a flow used once. Calls `openSession`. Settings `auth.oidc`, with the client secret in a file. | L | O2 | Replay, an open redirect, session fixation, a missing flow cookie and spoofed front headers are refused. A browser with no cookies signs in against a fake provider. |
-| O4 | Who may do what: `allow` for an OIDC person, and a mapping from provider groups to grants. A revoked person stays refused. An unknown person gets a plain refusal page and nothing else. | M | O2 (its sign-in part plugs into O3's callback) | A person in no mapped group sees nothing. After `revoke viewer`, a fresh sign-in by a member of a mapped group is refused until `allow`. A narrowed mapping applies at the first request after the Hub starts with it. `revoke viewer` ends a session at once. |
-| O5 | Front: "Sign in with your company". `/auth/*` and the session cookie pass to the Hub's `auth` listener. The owner keeps the front identity (`both`). | M | O3, and the next Hub release (39) installed | Sign-in from a phone and a laptop against a fake provider. Sign-in by the front identity still works unchanged. |
-| O6 | Proof for two people: an administrator group and a reader of one repository, over every feed operation, merging, dispatch and the host views. A `doctor` check of the OIDC settings. | M | O4, O5 | The reader sees nothing of other repositories or hosts and cannot merge. Revoking mid-session ends the session, and signing in again stays refused. |
+| O2 | OIDC core: discovery, key-set cache, ID token check, all through the governed outbound transport. No routes. | M | O1 | Okta-shaped fixtures pass, and a newly published key is accepted after one fetch. A wrong issuer, audience, expiry or nonce, `alg: none`, a `kid` still unknown after one fetch, a removed key, a private address and a redirect all fail closed. |
+| O3 | `/auth/login` and `/auth/callback`: state, PKCE, nonce, a flow used once. Calls `openSession`. Settings `oidc`, with the client secret in a file. | L | O2 | Its tests grant the person with `allow oidc:<name>`, which works today. Replay, an open redirect, session fixation, a missing flow cookie and spoofed front headers are refused. A browser with no cookies signs in against a fake provider. |
+| O4 | Who may do what: a mapping from provider groups to access, `allow` and `revoke viewer` by the provider's subject, and a revoked person kept out. An unknown person gets a plain refusal page and nothing else. | M | O2; accepted with O3's callback | A person with neither a mapped group nor a per-person grant sees nothing. After `revoke viewer`, a fresh sign-in by a member of a mapped group is refused until `allow`, also for a person whose only access was a group. A narrowed mapping applies at the first request after the Hub starts with it. `revoke viewer` ends a session at once. |
+| O5 | Front: "Sign in with your company". `/auth/*` and the session cookie pass to the Hub's `auth` listener. The owner keeps the front identity (`both`). The installer learns `authMode: both`, the `auth` listener and `oidc`. | M | O3, and the next Hub release (39) installed | Sign-in from a phone and a laptop against a fake provider. Sign-in by the front identity still works unchanged. |
+| O6 | Proof for two people: an administrator (group access, and merging through a per-person grant naming their GitHub login) and a reader of one repository, over every feed operation, merging, dispatch and the host views. A `doctor` check of the OIDC settings. | M | O4, O5 | The reader sees nothing of other repositories or hosts and cannot merge. Revoking mid-session ends the session, and signing in again stays refused. |
 | O7 | Live on an Okta test tenant, with a proved way back. | S (ops) | O6, the tenant | Two test users from two groups sign in; each sees only their own grant. Sign-in through the front works as before. |
 
 The steps are tracked as #5033 to #5039 under #3585. O3 and O4 can be built
@@ -168,22 +168,30 @@ side by side after O2. O5 can start against a fake
 provider once O3's routes are fixed. Teams follow O7, as #3809, #5040,
 #3849 and #3586 under #3539.
 
-**The settings.** `auth.oidc` holds `issuer` (exact, HTTPS), `client_id`,
-`client_secret_file` (mode `0600`, read by the Hub's user only), `scopes`
-(`openid`, `profile`, `email`, and `groups` when groups are mapped),
-`group_claim` and `group_grants`. The redirect address is derived from
-`dashboardOrigin` as `<dashboardOrigin>/auth/callback`, never configured
-apart from it. Startup refuses `auth.oidc` under `authMode: front`, an issuer
-that is not HTTPS, and a secret file another user can read. The Hub reads
+**The settings.** The Hub's configuration gains `oidc` (the sections below
+call it `auth.oidc`): `issuer` (exact, HTTPS), `clientId`, `clientSecretFile`
+(mode `0600`, read by the Hub's user only), `scopes` (`openid`, `profile`,
+`email`, and `groups` when groups are mapped), `endpointHosts` (hosts other
+than the issuer's that its endpoints may name; empty for Okta), `groupClaim`
+and `groupGrants`. Each entry of `groupGrants` names one group value and the
+repositories (or all), capabilities and host scope it gives; a person in
+several mapped groups gets their union. `work.merge` is refused there,
+because merging needs the person's GitHub login, which only a per-person
+grant names. The redirect address is derived from `dashboardOrigin` as
+`<dashboardOrigin>/auth/callback`, never configured apart from it. Startup
+refuses `oidc` under `authMode: front`, an issuer that is not HTTPS, and a
+secret file another user can read. The Hub reads
 its settings and the secret file at startup, so a changed mapping or a
 rotated secret takes effect when the Hub starts with it.
 
 With Okta, the first delivery uses the organization's own authorization
 server: the issuer is the Okta domain itself, which puts a `groups` claim in
-the ID token when the app asks for it. The keys of `group_grants` are the
+the ID token when the app asks for it. The keys of `groupGrants` are the
 values the provider sends. Okta's organization server sends group names,
-which only its administrators create; on a provider where people can create
-groups, the mapping names group IDs. A missing claim, a claim that is not a
+which are not unique everywhere and may come from another directory; the
+app's groups claim filter narrows the claim to the groups meant for the Hub,
+and `doctor` and the live step check that it is set. On a provider where
+people can create groups, the mapping names group IDs. A missing claim, a claim that is not a
 list of strings, and a provider's "too many groups" marker all count as no
 groups, and the refusal page and `doctor` say so.
 
@@ -196,22 +204,34 @@ for access. A change of issuer (another authorization server) or of app
 registration, at a provider whose subjects differ per app, gives everyone a
 new name and leaves every per-person grant behind; `doctor` warns when the
 configured issuer differs from the one the stored names were made under.
+`allow` and `revoke viewer` also take the provider's subject (Okta's user ID)
+and compute the name from it, so the administrator ties the name to a person
+they can see at the provider, never only to what a person sent them.
 
-**Where access lives.** Two parts, stored apart:
+**Where access lives.**
 
+- **The person's viewer record** carries the grant revision and whether the
+  person is revoked. A group member's first sign-in creates it with no
+  per-person terms.
 - **The per-person grant**, from `allow`, stored as today. Signing in never
   writes it.
-- **The group part**, worked out from the groups verified at sign-in under
-  the mapping in force, kept with that session and ending with it. A
-  sign-in that changes neither part raises no revision, so the person's
-  other sessions and tokens go on.
+- **The groups verified at sign-in**, kept with that session and ending
+  with it. The group part of the person's access is the mapping the Hub runs
+  with, applied to those groups, on every request.
 
-A session is admitted under the union of the two, and each request is
-checked against the per-person grant as it is now and the mapping the Hub
-runs with. **A revoked person stays refused:** `revoke viewer` marks the
-person revoked (as `storage/viewers.ts` does today), the callback refuses a
-revoked person whatever their groups, and only `allow` lifts it. O4 decides
-the records that hold the group part, within these rules.
+A session is admitted under the union of the per-person grant and the group
+part. A sign-in that changes nothing raises no revision, so the person's
+other sessions and tokens go on. A changed mapping, which takes effect when
+the Hub starts with it, raises the revision of every person it narrows. A
+token made from a session carries that session's group part only until the
+session ends; after that it holds only the per-person grant.
+
+**A revoked person stays refused.** `revoke viewer` marks the person revoked
+and ends their sessions and tokens, also when the person has no per-person
+grant (today it refuses a viewer without a record, `storage/viewers.ts`).
+`admitSession` refuses a revoked person in the same step that admits the
+session, whatever their groups, so a revoke cannot slip between a check and
+the admission. Only `allow` lifts it.
 
 **From sign-in to session.** `/auth/login` and `/auth/callback` are the only
 routes on the `auth` listener served without a session.
@@ -223,8 +243,8 @@ routes on the `auth` listener served without a session.
    It binds the flow to a `__Host-jig_flow` cookie (`HttpOnly`, `Secure`,
    `SameSite=Lax`, `Path=/`) and redirects to the provider's authorization
    endpoint with `response_type=code`, `code_challenge_method=S256` and the
-   answer in the query. A provider whose discovery does not list `S256` is
-   refused at startup.
+   answer in the query. A provider whose discovery does not list `S256` gets
+   no sign-in, and `doctor` says why.
 2. `GET /auth/callback` requires that cookie, deletes the flow in the same
    step that reads it, and only then exchanges the code at the token endpoint
    with the verifier and the client secret. A callback carrying `error`
@@ -241,23 +261,26 @@ routes on the `auth` listener served without a session.
 - The discovery document comes from `<issuer>/.well-known/openid-configuration`
   and its `issuer` must equal the configured one exactly. The Hub calls only
   three of the endpoints it names, the authorization and token endpoints and
-  `jwks_uri`; each must be HTTPS. Others are ignored.
+  `jwks_uri`; each must be HTTPS on the issuer's host or a host of
+  `endpointHosts`, so a changed discovery document cannot send the client
+  secret or keys anywhere the administrator did not name. Others are ignored.
 - Every call to the provider is HTTPS, to a public address checked after
   lookup and pinned (the checks `push/egress.ts` makes for Web Push, without
   its list of push hosts), follows no redirect, and goes through the governed
   outbound transport
   ([ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md)) under a
   key and budget share of its own. A provider on a private address is
-  refused in the first delivery. A provider that does not answer refuses new
-  sign-ins; sessions already open go on. A refused code (an answer in the 400
-  range) is the person's failure, never counted toward opening the breaker.
+  refused in the first delivery; tests put their fake provider behind the
+  outbound port, not on a private address. A provider that does not answer
+  refuses new sign-ins; sessions already open go on. A refused code
+  (`invalid_grant`) is the person's failure, never counted toward opening the
+  breaker; a refused client (`invalid_client`) is reported to the operator.
 - The signature is checked with Web Crypto against a key of the cached key set
   whose `kid` matches. A key that names its algorithm must name the token's;
   one that does not must be of the key type that algorithm needs. `RS256` and `ES256` only; `none` and symmetric algorithms are
   refused. Okta signs with `RS256`.
-- `iss` equals the issuer. `aud` is the client ID, or a list of which it is
-  one and every other value is configured as trusted; with several audiences
-  `azp` is present, and whenever present it equals the client ID. `exp`,
+- `iss` equals the issuer. `aud` is exactly the client ID (a string, or a
+  list holding only it), and `azp`, when present, equals it. `exp`,
   `nbf` and `iat` hold within 60 seconds of skew, and the nonce's hash equals
   the flow's, compared in constant time.
 
@@ -271,12 +294,12 @@ routes on the `auth` listener served without a session.
 | **Cookie scope** | `__Host-` cookies are bound to the host name, not the port. The dashboard's host name serves only the front, on one port, so no other service there can read or set them; `doctor` checks it. | O6 |
 | **Spoofed front headers** | The `auth` listener reads only the session cookie, never `X-Jig-Viewer` or a front secret (`server/auth.ts`). The front passes only the headers it lists, drops a browser's own copies of identity headers, and sends `/auth/*` and session requests without its own identity. A request never carries both identities. | O3, O5 |
 | **Issuer mix-up** | One issuer per Hub. Discovery's `issuer`, the token's `iss` and the response's `iss` parameter, when present, must equal the configured issuer exactly. The person's name includes the issuer, so two issuers can never share a person. | O2 |
-| **Key rotation** | A token with an unknown `kid` causes at most one fresh fetch of the key set per minute; still unknown, it is refused. Keys come only from the discovered `jwks_uri`, and the cache has a bounded lifetime, so a key the provider removed stops being trusted. | O2 |
-| **Unknown person** (a valid sign-in, no grant) | No session is opened. No viewer record or grant is created. The refusal page shows the person's `oidc:` name with the email and display name the provider verified; the administrator checks them at the provider before `allow`, and `viewers` shows the name and email of each OIDC person's last sign-in. | O3, O4 |
-| **A revoked person** signing in again | `revoke viewer` ends every session and token at once and marks the person revoked. The callback refuses a revoked person whatever their groups; only `allow` lifts it. | O4, O6 |
-| **A removed group**, or a person deactivated at the provider | The group part comes from the groups verified at sign-in and ends with the session, at most 12 hours later; the next sign-in finds the group gone. A narrowed mapping applies at the first request after the Hub starts with it. For an immediate end, `revoke viewer`. | O4, O6 |
+| **Key rotation** | A token with an unknown `kid` causes at most one fresh fetch of the key set per minute; a newly published key is then accepted, and a `kid` still unknown is refused. Keys come only from the discovered `jwks_uri`, and the cache has a bounded lifetime, so a key the provider removed stops being trusted. | O2 |
+| **Unknown person** (a valid sign-in, no access) | No session is opened. No viewer record or grant is created. The refusal page shows the person's `oidc:` name with the email and display name the provider verified. The administrator grants by the subject seen at the provider (`allow` by subject), never by a name a person sent. `viewers` shows the email and display name of each OIDC person's last sign-in, the only provider data the Hub keeps. | O3, O4 |
+| **A revoked person** signing in again | `revoke viewer` ends every session and token at once and marks the person revoked, also a person with group access only. `admitSession` refuses a revoked person in the same step, whatever their groups; only `allow` lifts it. | O4, O6 |
+| **A removed group**, or a person deactivated at the provider | The group part comes from the groups verified at sign-in and ends with the session, at most 12 hours later, for its tokens too; the next sign-in finds the group gone. A narrowed mapping applies at the first request after the Hub starts with it. For an immediate end, `revoke viewer`. | O4, O6 |
 | **Two names for one person** | In `both`, a front grant is meant for the owner. `doctor` warns about any other front grant, and taking a person's access away means revoking every name they hold. | O6 |
-| **Sign-out** | `POST /auth/logout` ends this session and `POST /auth/logout-all` every session and token of the person, each behind the CSRF check, and clears the cookie. The provider's own session is not ended, so the next sign-in may ask for no password; the page says so. | live, O3, O5 |
+| **Sign-out** | `POST /auth/logout` ends this session and `POST /auth/logout-all` every session of the person (live), and from O3 also every token made from the person's sessions; each is behind the CSRF check and clears the cookie. The provider's own session is not ended, so the next sign-in may ask for no password; the page says so. | live, O3, O5 |
 | **Denial of sign-in** | The front limits sign-in requests per person of the private network. The Hub caps open flows in total and per flow cookie. Provider calls have their own breaker key and budget share, and refused codes never open the breaker. | O3, O5 |
 
 Also held: the client secret and the session token never reach a log, a
@@ -290,9 +313,9 @@ merging still needs the person's own GitHub sign-in in the browser
 - A public address, and the `hub` mode without a front: #5046.
 - GitHub OAuth as a sign-in provider (the waves below put it first). The page's
   GitHub sign-in stays what it is: a token for merging.
-- Several issuers, SAML and SCIM.
-- Ending the provider's own session at sign-out, and refresh tokens. The Hub
-  asks for no `offline_access`.
+- Several issuers, SAML and SCIM, ending the provider's own session at
+  sign-out, and refresh tokens (the Hub asks for no `offline_access`): none
+  is planned; each waits for a team that needs it, as in [Left out](#left-out).
 - Host self-enrollment, contributor mode and `fleetScope: owned` for signed-in
   people (Waves 1, 3 and 4).
 - Teams. They follow O7 under #3539 and fill the `team-scoped` host scope.
