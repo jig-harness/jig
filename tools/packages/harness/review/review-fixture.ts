@@ -13,6 +13,8 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
+import { Defect } from "../../../../plugin/shared/outcome.ts";
+import { currentMs } from "../../../../plugin/shared/time.ts";
 
 export const cli = resolve(
   import.meta.dir,
@@ -235,9 +237,9 @@ import { existsSync, writeFileSync } from "node:fs";
 import { withReviewSessionFence } from ${JSON.stringify(module)};
 const held = await withReviewSessionFence(${JSON.stringify(directory)}, async () => {
   writeFileSync(${JSON.stringify(marker)}, "");
-  const deadline = Date.now() + 60000;
+  const deadline = performance.now() + 60000;
   while (!existsSync(${JSON.stringify(leave)})) {
-    if (Date.now() >= deadline) process.exit(4);
+    if (performance.now() >= deadline) process.exit(4);
     // fixed-delay: the pause between polls for the request to leave
     await Bun.sleep(10);
   }
@@ -252,15 +254,23 @@ process.exit(held === null ? 3 : 0);
       env: { ...process.env, TMPDIR: root, TMP: root, TEMP: root },
       stdin: "ignore",
       stdout: "ignore",
-      stderr: "ignore",
+      stderr: "pipe",
     },
   );
+  /** Why the holder failed, with the tail of its error output once it has exited. */
+  const failure = async (reason: string) => {
+    const tail = (await new Response(child.stderr).text()).slice(-2000);
+    return new Defect(tail ? `${reason}\n${tail}` : reason);
+  };
   return {
     ready: (async () => {
-      const deadline = Date.now() + 10_000;
+      const deadline = currentMs() + 10_000;
       while (!existsSync(marker)) {
-        if (Date.now() >= deadline)
-          throw new Error("the fence holder did not start");
+        if (currentMs() >= deadline) {
+          child.kill("SIGKILL");
+          await child.exited;
+          throw await failure("the fence holder did not start");
+        }
         await Bun.sleep(10);
       }
     })(),
@@ -277,10 +287,10 @@ process.exit(held === null ? 3 : 0);
       if (left === null) {
         child.kill("SIGKILL");
         await child.exited;
-        throw new Error("the fence holder did not leave the fence");
+        throw await failure("the fence holder did not leave the fence");
       }
       if (left !== 0)
-        throw new Error(`the fence holder exited with status ${left}`);
+        throw await failure(`the fence holder exited with status ${left}`);
     },
   };
 }
