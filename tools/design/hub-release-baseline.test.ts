@@ -1,4 +1,9 @@
-import { isReleaseIndex, isReleaseRecord } from "./hub-parity/baseline.ts";
+import {
+  isReleaseIndex,
+  isReleaseRecord,
+  readInventory,
+  releaseProblems,
+} from "./hub-parity/baseline.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { cpSync } from "node:fs";
 import { join } from "node:path";
@@ -102,6 +107,43 @@ describe("the recorded release baseline", () => {
     expect(verifyHubParity(REPO_ROOT, dir)).toContain(
       'cli:budget: lists the argument "--invented" no captured release installs',
     );
+  });
+
+  test("a workflow that disappears from a later release needs an acknowledged change", () => {
+    const dir = copyParity();
+    const index = readJson(join(dir, "release-baseline.json"), isReleaseIndex);
+    // The check compares each release with the one before it.
+    const earlier = index.releases.at(-2);
+    const later = index.releases.at(-1);
+    if (earlier === undefined || later === undefined || earlier === later)
+      throw new Error("the fixture needs two captured releases");
+    const gone = "agent:review-arbiter";
+    const was = readJson(
+      join(dir, "releases", `${earlier}.json`),
+      isReleaseRecord,
+    );
+    const wasResult = was.workflows.find((w) => w.id === gone)?.result.digest;
+    editJson(join(dir, "releases", `${later}.json`), isReleaseRecord, (r) => {
+      r.workflows = r.workflows.filter((w) => w.id !== gone);
+    });
+    expect(releaseProblems(dir, readInventory(dir))).toContain(
+      `${later}: ${gone}'s result changed from ${earlier} without an acknowledged change in its parity entry`,
+    );
+    editInventory(dir, (list) => {
+      const entry = list.find((w) => w.id === gone);
+      if (entry)
+        entry.observedChanges = [
+          {
+            from: earlier,
+            to: later,
+            observation: "result",
+            was: wasResult ?? null,
+            now: null,
+            reason: "the review arbiter agent was removed from the plugin",
+          },
+        ];
+    });
+    expect(releaseProblems(dir, readInventory(dir))).toEqual([]);
   });
 
   test("a prose entry point that contains the installed name in a longer phrase fails", () => {

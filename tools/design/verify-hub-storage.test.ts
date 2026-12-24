@@ -16,6 +16,7 @@ import { project } from "../../design/hub-storage/project-delivery.ts";
 import { checkFactMatrix } from "../../design/hub-storage/check-fact-matrix.ts";
 import fixture from "../../design/hub-storage/fixtures/worked-delivery.json";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { postgresAuthority } from "../../design/hub-storage/trial/consumed-time.ts";
 
 const root = resolve(import.meta.dir, "..", "..");
 const storage = join(root, "design", "hub-storage");
@@ -29,6 +30,46 @@ test("storage checks, fact matrix and worked delivery replay pass", () => {
   const out = run.stdout.toString();
   expect(out).toContain("fact matrix:");
   expect(out).toMatch(/worked delivery: \d+ variations in \d+ replays/);
+});
+
+/** Each `CREATE TRIGGER` statement's name, and whether it is PostgreSQL's native form. */
+function triggerInventory(ddl: string): [string, boolean][] {
+  return [...ddl.matchAll(/^CREATE TRIGGER (\w+)\b([^;]*)/gm)].map((m) => {
+    const header = m[2] ?? "";
+    const native =
+      /\bEXECUTE (?:FUNCTION|PROCEDURE) \w+\(\)$/.test(header.trimEnd()) &&
+      !/\bBEGIN\b/i.test(header);
+    return [m[1] ?? "", native];
+  });
+}
+
+describe("PostgreSQL form of the design schema", () => {
+  const authority = readFileSync(join(storage, "authority.sql"), "utf8");
+
+  test("every trigger is native, with none lost or added", () => {
+    const postgres = postgresAuthority(authority);
+    expect(postgres).not.toContain("RAISE(ABORT");
+    const names = triggerInventory(authority).map(([name]) => name);
+    expect(names.length).toBeGreaterThan(0);
+    expect(triggerInventory(postgres)).toEqual(
+      names.map((name) => [name, true]),
+    );
+  });
+
+  test("a second SQLite trigger is left over and seen", () => {
+    const extra = `${authority}
+CREATE TRIGGER effect_extra
+AFTER INSERT ON effect
+BEGIN
+  SELECT 1;
+END;
+`;
+    expect(
+      triggerInventory(postgresAuthority(extra)).filter(
+        ([, native]) => !native,
+      ),
+    ).toEqual([["effect_extra", false]]);
+  });
 });
 
 describe("worked delivery replay", () => {

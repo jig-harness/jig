@@ -3,6 +3,7 @@
 // pull request, and then the next issue does. Whatever is killed, stopped or
 // held on the way, there are never two agents, two pushes or two pull requests.
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { strict as assert } from "node:assert";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeSignIn } from "./harness/codex-account.ts";
@@ -12,7 +13,10 @@ import { skipsIsolation } from "./harness/isolated-host.ts";
 import {
   agentEvent,
   agentLog,
+  ancestorsOf,
+  isolatedAgents,
   isolatedProcesses,
+  namespaceOf,
   planAgent,
   signalIsolatedAgent,
   USAGE_LINE,
@@ -27,6 +31,9 @@ import {
 } from "./hub-program-install.ts";
 
 const SLOW = 240_000;
+/** What the check inside an isolation says when each of its properties holds. */
+const VERIFIED =
+  "jig: isolation verified: process boundary, file system view, private places, environment, network";
 /** The Hub admits nothing in its first six minutes. */
 const HOLD_MS = 360_000;
 
@@ -331,6 +338,23 @@ test.skipIf(isSkipped)(
         plan(world, "The sample, once more.\n", true);
         await world.dispatch(15);
         await agentEvent(suite, "staying");
+        // Each launch so far was a real one: the agent runs below the process
+        // on the launch record, in namespaces of its own, and the check inside
+        // found the isolation whole before it started.
+        const { underWay, verdicts } = world.launches();
+        expect(underWay).toMatchObject([
+          { workId: "issue:github.com:1001:15" },
+        ]);
+        const [agent] = isolatedAgents(suite);
+        const launched = underWay[0]?.agent?.pid;
+        assert(agent && launched, "the agent is on the launch record");
+        expect(ancestorsOf(agent)).toContain(launched);
+        for (const kind of ["mnt", "net", "pid", "user"] as const)
+          expect(namespaceOf(agent, kind)).not.toBe(
+            namespaceOf(process.pid, kind),
+          );
+        // One verdict for each of the four issues whose agent was started.
+        expect(verdicts).toEqual(Array(4).fill(VERIFIED));
         await world.control("stop", 15);
         await world.event("released", 15);
         expect(isolatedProcesses(suite)).toEqual([]);

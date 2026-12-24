@@ -23,6 +23,10 @@ const AGAIN_MS = 60_000;
 const MAX_IN_REPAIR = 3;
 /** A pull request that was refused is judged again after this long. */
 const REFUSED_MS = 600_000;
+/** At most this many waiting pull requests are told in one look, far below the
+ * log's queue, so a burst cannot push out records it has yet to write. The
+ * rest are told in the looks after. */
+const FULL_TOLD_PER_LOOK = 100;
 
 /** Whether the Hub reads a pull request whole because of who opened it. */
 export const byListedAuthor =
@@ -163,40 +167,52 @@ export function createAdoptions({
     }
   }
 
-  /** The pull requests whose places keep a due one from being taken over, and
-   * the last full set told, so a full limit is logged once per change. */
-  let full: string | undefined;
+  /** For each due pull request that waits on full repair places, the holder
+   * set last told, so each is logged once per change. */
+  const full = new Map<string, string>();
 
+  /** Tell every waiting pull request whose holders changed. A look cut short
+   * forgets none it did not reach. */
   function reportFull(
     { forgeId, repositories }: IssueSource,
-    blocked?: string,
+    blocked: readonly string[],
+    whole: boolean,
   ) {
-    if (blocked === undefined) {
-      full = undefined;
-      return;
-    }
+    // A look cut short before it blocked any pull learned nothing to forget.
+    if (!whole && !blocked.length) return;
     // Those adopted in this look may hold the places that stopped it.
-    const after = repositories.flatMap(({ repositoryId }) =>
-      storage.pullsHoldingPlaces(forgeId, repositoryId),
-    );
+    const after = blocked.length
+      ? repositories.flatMap(({ repositoryId }) =>
+          storage.pullsHoldingPlaces(forgeId, repositoryId),
+        )
+      : [];
     const holderIds = after
       .map(({ workId }) => workId)
       .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
     if (holderIds.length < MAX_IN_REPAIR) {
-      full = undefined;
+      full.clear();
       return;
     }
-    const key = `${blocked}|${holderIds.join(",")}`;
-    if (key === full) return;
-    full = key;
-    onAnswer(
-      blocked,
-      new RefusedCommand(
-        "repair-full",
-        `${MAX_IN_REPAIR} pull requests that were taken over are under repair`,
-      ),
-      holderIds,
-    );
+    const key = holderIds.join(",");
+    let told = 0;
+    for (const workId of blocked) {
+      if (full.get(workId) === key) continue;
+      if (told === FULL_TOLD_PER_LOOK) break;
+      told += 1;
+      full.set(workId, key);
+      onAnswer(
+        workId,
+        new RefusedCommand(
+          "repair-full",
+          `${MAX_IN_REPAIR} pull requests that were taken over are under repair`,
+        ),
+        holderIds,
+      );
+    }
+    if (!whole) return;
+    const waiting = new Set(blocked);
+    for (const workId of full.keys())
+      if (!waiting.has(workId)) full.delete(workId);
   }
 
   return async (stopping: AbortSignal): Promise<void> => {
@@ -205,23 +221,34 @@ export function createAdoptions({
     let room =
       MAX_IN_REPAIR - (await countRepairHolders(source, storage, stopping));
     // A refused one uses up a place in this look, since it was read as well.
-    let blocked: string | undefined;
-    for (const repository of repositories) {
-      const { takeOverAuthors: authors = [] } = repository;
-      const repo = repoName(repository);
-      const due = authors.length ? dueOf(repository, authors) : [];
-      for (const { number, workId } of due) {
-        if (stopping.aborted) return;
-        if (room <= 0) {
-          blocked ??= workId;
-          continue;
+    const blocked: string[] = [];
+    let whole = false;
+    try {
+      for (const repository of repositories) {
+        const { takeOverAuthors: authors = [] } = repository;
+        const repo = repoName(repository);
+        const due = authors.length ? dueOf(repository, authors) : [];
+        for (const { number, workId } of due) {
+          if (stopping.aborted) return;
+          if (room <= 0) {
+            blocked.push(workId);
+            continue;
+          }
+          room -= 1;
+          const request = {
+            repo,
+            number: String(number),
+            actor: ACTOR,
+            authors,
+          };
+          await adopt(workId, request, stopping);
         }
-        room -= 1;
-        const request = { repo, number: String(number), actor: ACTOR, authors };
-        await adopt(workId, request, stopping);
       }
+      whole = true;
+    } finally {
+      // A later repository that fails still lets those blocked before be told.
+      if (!stopping.aborted) reportFull(source, blocked, whole);
     }
-    reportFull(source, blocked);
   };
 }
 
