@@ -190,13 +190,13 @@ test("a line leads to both the pull request and its issue", () => {
   ]);
 });
 
-async function openList() {
+async function openList(first = issue) {
   const fixture = await writesFixture();
-  fixture.rows(issue, { ...ready, repoId: "example/site" });
+  fixture.rows(first, { ...ready, repoId: "example/site" });
   const asked: WorkListRequest["payload"][] = [];
   fixture.viewer.list = async (query) => {
     asked.push(query);
-    const items = query.filter?.query === "nothing" ? [] : [issue, ready];
+    const items = query.filter?.query === "nothing" ? [] : [first, ready];
     return { ...scope, items, page: snapshot.page };
   };
   const opened: (string | undefined)[] = [];
@@ -223,6 +223,39 @@ test("the first item stands open until a person picks another", async () => {
   expect(marked()).toBe(ready.title);
   list.update(fixture.state, undefined, false);
   expect(marked()).toBeUndefined();
+  list.dispose();
+});
+
+test("Work marks an account once Health says its provider", async () => {
+  const { fixture, list } = await openList({ ...issue, agentAccount: "Cedar" });
+  const mark = () =>
+    list.root
+      .querySelector(".account-name .provider-mark")
+      ?.getAttribute("data-letters");
+  expect(list.root.querySelector(".account-name")?.textContent).toBe("Cedar");
+  expect(mark()).toBeUndefined();
+  const { view } = fixture.state;
+  if (!view) throw new Error("No view");
+  const accounts = [
+    {
+      name: "Cedar",
+      provider: "openai" as const,
+      shared: false,
+      readAtMs: null,
+      windows: [],
+      limitUntilMs: null,
+    },
+  ];
+  list.update(
+    {
+      ...fixture.state,
+      dataVersion: fixture.state.dataVersion + 1,
+      view: { ...view, health: { ...view.health, accounts } },
+    },
+    undefined,
+    true,
+  );
+  expect(mark()).toBe("OA");
   list.dispose();
 });
 
@@ -527,6 +560,29 @@ test("a Work row shows the known run facts and leaves unknown ones out", () => {
     "Repair rounds 0",
     "Last update 17m",
   ]);
+});
+
+test("a Work row marks the account with its provider where that is known", () => {
+  const row = { ...issue, agentAccount: "Cedar" };
+  const marked = (name: string) =>
+    tableRow(row, {
+      now: NOW,
+      listed: false,
+      hosts: new Map(),
+      selected: undefined,
+      accounts: [
+        {
+          name,
+          provider: "openai",
+          shared: false,
+          readAtMs: null,
+          windows: [],
+          limitUntilMs: null,
+        },
+      ],
+    }).querySelector(".record-report .provider-mark");
+  expect(marked("Cedar")?.getAttribute("data-letters")).toBe("OA");
+  expect(marked("Birch")).toBeNull();
 });
 
 test("the line below the columns holds only what the Hub reports", () => {

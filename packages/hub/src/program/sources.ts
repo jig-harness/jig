@@ -92,6 +92,11 @@ import {
 import { breakerRegistry, KEYS, PROBE_LEASE_MS } from "./source-breakers.ts";
 import { sourceHealth } from "./source-health.ts";
 import {
+  type CredentialChange,
+  createCredentialRefusals,
+  type GithubRefusals,
+} from "./credential-refusals.ts";
+import {
   createGithubReadersByOwner,
   forgeByOwner,
   managedBaseRecorder,
@@ -133,6 +138,8 @@ export interface SourceIntakeOptions {
   readonly onBudgetExhausted?: (wait: BudgetWait) => void;
   /** Told of a signed delivery of a kind the Hub does not use. */
   readonly onWebhookIgnored?: (source: WebhookSource, event: string) => void;
+  /** A source began or stopped refusing one of the Hub's credentials. */
+  readonly onCredential?: (change: CredentialChange) => void;
 }
 
 export interface SourceIntake {
@@ -154,6 +161,8 @@ export interface SourceIntake {
   readonly budgetHealth: ReturnType<typeof githubSourceBudget>["health"];
   /** The held calls and the gaps of the sources of these repositories. */
   readonly sourceHealth: ReturnType<typeof sourceHealth>;
+  /** The credentials a source refuses now. */
+  readonly credentialRefusals: GithubRefusals;
   /** Cached visual icons of configured GitHub repositories, for browser feeds. */
   readonly repoIcons?: RepoIconStore | undefined;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
@@ -495,6 +504,10 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         }),
     },
   });
+  const refusals = createCredentialRefusals({
+    nowMs,
+    onChange: options.onCredential,
+  });
   // A verification has no signal of its own, so a stop ends every request here.
   const stopping = new AbortController();
   const http: HttpOptions = {
@@ -516,6 +529,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         governed,
         ...owner,
         priority,
+        // A shared registry token reads every owner's registry.
+        onCredential: refusals.of("registry", ownerId || undefined),
       });
     });
   const registry = registryFor(false);
@@ -570,6 +585,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       source: name,
       key,
       token,
+      onCredential: refusals.of(name, ownerId),
     });
     checks.push([key, transport.probe]);
     return {
@@ -822,7 +838,9 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       sources,
       short: () => schedule?.short() ?? [],
       nowMs,
+      refusedSince: refusals.githubSince,
     }),
+    credentialRefusals: refusals,
     repoIcons,
     workDiff: connectWorkDiff(config, http, governed, githubBudget),
     releases: releaseInventoryFor(

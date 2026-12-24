@@ -2,6 +2,7 @@ import { addedPartitionKind } from "../recovery-log/integrity.ts";
 import type { RecoveryFailureCode } from "../recovery-log/port.ts";
 import type { HubStorageErrorCode } from "../storage/connection.ts";
 import type { FailureContext } from "../storage/recover.ts";
+import { CHANGE_PROBLEMS, RefusedChange } from "../storage/refused-change.ts";
 
 /** Everything the coordinator can report as a pause or stop, as a closed set.
  * Nothing else crosses into the Hub's log: not a message, a reason, a token or
@@ -56,6 +57,11 @@ export const FAILURE_EVENT = {
   code: { codes: [...FAILURE_CODES] },
   partition: { codes: [...PARTITION_KINDS] },
   seq: "finite",
+  // Of an entry that this release can't apply: its table, an event's family,
+  // and what stands in the way.
+  kind: "identifier",
+  family: "identifier",
+  problem: { codes: [...CHANGE_PROBLEMS] },
 } as const;
 
 function partitionKind(partition: string): (typeof PARTITION_KINDS)[number] {
@@ -68,7 +74,7 @@ function partitionKind(partition: string): (typeof PARTITION_KINDS)[number] {
 
 /** The code of a failure and the partition and entry it concerns. An error or
  * a refusal carries its code only when that code is in the closed set; nothing
- * else of it is read. */
+ * else of it is read, except the kind and the problem of a refused entry. */
 export function failureFields(error: unknown, context?: FailureContext) {
   const named =
     typeof error === "string"
@@ -88,5 +94,8 @@ export function failureFields(error: unknown, context?: FailureContext) {
       ? {}
       : { partition: partitionKind(context.partition) }),
     ...(context?.seq === undefined ? {} : { seq: context.seq }),
+    ...(error instanceof RefusedChange
+      ? { ...error.of, problem: error.problem }
+      : {}),
   };
 }
