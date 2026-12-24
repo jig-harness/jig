@@ -1,3 +1,4 @@
+import { issueSourceKind } from "@jig/protocol/source-kind";
 import { reviewerHold } from "./reviewer-health.ts";
 import { endHeldWishes } from "./merge-wish-rows.ts";
 import { sql } from "drizzle-orm/sql";
@@ -62,6 +63,14 @@ import {
   sourceEvidenceMatches,
   startedEvidenceMatches,
 } from "./source.ts";
+import {
+  type ExclusiveTarget,
+  heldByEarlierKey,
+  storedTargetId,
+  type TargetKey,
+  targetKey,
+  withSourceInstance,
+} from "./exclusive-target.ts";
 import { madeEffect } from "./publication.ts";
 import { sourceItemOf } from "./work-id.ts";
 import {
@@ -71,20 +80,7 @@ import {
 } from "./offer-scope.ts";
 
 export { blockingControls, controlInForce } from "./controls-in-force.ts";
-
-export type ExclusiveTarget =
-  | {
-      readonly kind: "branch";
-      readonly sourceInstanceId: string;
-      readonly repositoryId: string;
-      readonly ref: string;
-    }
-  | {
-      readonly kind: "tracker-assignment";
-      readonly sourceInstanceId: string;
-      readonly workspaceId: string;
-      readonly itemId: string;
-    };
+export { type ExclusiveTarget, targetKey } from "./exclusive-target.ts";
 
 export interface WorkOffer {
   readonly workId: string;
@@ -131,39 +127,6 @@ export interface ClaimEvidence {
   readonly workId: string;
   readonly expectedEvidenceRevision: number;
   readonly evaluationGeneration: number;
-}
-
-interface TargetKey {
-  readonly kind: ExclusiveTarget["kind"];
-  readonly id: string;
-}
-
-export function targetKey(target: ExclusiveTarget): TargetKey {
-  switch (target.kind) {
-    case "branch":
-      if (!target.ref.startsWith("refs/heads/") || target.ref === "refs/heads/")
-        throw new HubStorageError(
-          "invalid-input",
-          "expected a full source branch ref",
-        );
-      return {
-        kind: target.kind,
-        id: canonicalJson([
-          identifier(target.sourceInstanceId),
-          identifier(target.repositoryId),
-          identifier(target.ref),
-        ]),
-      };
-    case "tracker-assignment":
-      // Separate source bindings can observe the same tracker assignment.
-      return {
-        kind: target.kind,
-        id: canonicalJson([
-          identifier(target.workspaceId),
-          identifier(target.itemId),
-        ]),
-      };
-  }
 }
 
 /** The stored body of an offer: its exclusive targets and source evidence. */
@@ -237,18 +200,6 @@ export function offerBody(
     ...(input.round ? { round: input.round } : {}),
     ...(input.ownerDuty ? { ownerDuty: input.ownerDuty } : {}),
   } as const;
-}
-
-function storedTargetId(kind: string, id: unknown): id is string {
-  if (typeof id !== "string" || !id) return false;
-  const parts = parseStoredJson(id);
-  if (!Array.isArray(parts) || !parts.every(isIdentifier)) return false;
-  if (kind === "branch") {
-    if (parts.length !== 3) return false;
-    const ref = parts[2];
-    if (!ref?.startsWith("refs/heads/") || ref === "refs/heads/") return false;
-  } else if (parts.length !== 2) return false;
-  return canonicalJson(parts) === id;
 }
 
 function validOfferFields(body: object): boolean {
@@ -365,11 +316,14 @@ export function decodeOffer(body: string): ReturnType<typeof offerBody> {
       "invalid-database",
       "invalid stored Hub work offer",
     );
+  const options = offerOptions(value);
   return {
     version: 1,
-    targets,
+    targets: targets.map((target) =>
+      withSourceInstance(target, inputs, options.followup?.issue),
+    ),
     inputs,
-    ...offerOptions(value),
+    ...options,
   };
 }
 
@@ -512,7 +466,7 @@ function targetsMatchWork(
   const [, source, namespace] = workId.split(":");
   const assignment = followup?.issue ?? (pull ? undefined : workId);
   const assignmentKey = assignment
-    ? canonicalJson(assignment.split(":").slice(2))
+    ? canonicalJson(assignment.split(":").slice(1))
     : undefined;
   const projectedRepo = pull ? undefined : workRepositoryId(tx, workId, ref);
   return targets.every(({ kind, id }) => {
@@ -683,6 +637,8 @@ function claim(
     )
   )
     return refuse("exclusive-target-conflict");
+  if (body.targets.some((target) => heldByEarlierKey(tx, target)))
+    return refuse("exclusive-target-conflict");
   if (
     first(
       tx,
@@ -724,8 +680,7 @@ export function appliedClaimFields(
   workId: string,
   attempt: number,
 ): ClaimedTrackerFields | undefined {
-  if (!workId.startsWith("issue:") || workId.startsWith("issue:github.com:"))
-    return undefined;
+  if (issueSourceKind(workId) !== "linear") return undefined;
   const rows = tx.all<{
     action: string | null;
     targetState: string | null;

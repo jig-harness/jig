@@ -17,6 +17,8 @@ import {
   hostAttempts,
   type HostPorts,
 } from "../../packages/dispatcher/src/host/attempt.ts";
+import { attemptRelease } from "../../packages/dispatcher/src/host/attempt-cleanup.ts";
+import { removeTree } from "../../packages/dispatcher/src/host/dependencies.ts";
 import type { Grant, HostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
 import { openRunners } from "../../packages/dispatcher/src/host/runners.ts";
@@ -185,6 +187,12 @@ function fixture(root: string) {
       signedHost = hostId;
     },
     slot,
+    lapse: (remove: () => Promise<void>) =>
+      attemptRelease(
+        { ...ports, config, hub, log: (event) => void log.push(event) },
+        () => ({ remove }),
+        shutdown,
+      ).leaveToLapse(slot, offer, grant),
     tree,
     follow: (signal: AbortSignal) => runHost({ ...ports, hub }, signal),
     polls,
@@ -223,6 +231,100 @@ test("a later pass reclaims an attempt whose release could not remove its direct
     await later.sweepCleanup();
     expect(existsSync(host.directory)).toBe(false);
     expect(git(host.checkout, ["worktree", "list"])).not.toContain(host.tree);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a lapsing attempt removes its unstarted workspace without the Hub", async () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-dispatcher-lapse-"));
+  try {
+    const host = fixture(root);
+    let duringRemoval: unknown;
+    await host.lapse(async () => {
+      duringRemoval = host.slot.read();
+      removeTree(host.directory);
+    });
+    // A dispatcher killed while it removes must not release the lease.
+    expect(duringRemoval).toMatchObject({
+      phase: "cleanup",
+      waitForLapse: true,
+    });
+    expect(existsSync(host.directory)).toBe(false);
+    expect(host.slot.read()).toBeUndefined();
+    expect(host.released()).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a lapsing attempt records a workspace it could not remove", async () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-dispatcher-lapse-kept-"));
+  try {
+    const host = fixture(root);
+    await host.lapse(() => Promise.reject(new Error("The directory is busy")));
+    expect(host.log).toContain("cleanup-failed");
+    expect(host.slot.read()).toMatchObject({
+      phase: "cleanup",
+      waitForLapse: true,
+    });
+    host.list();
+    await host.open().sweepCleanup();
+    expect(existsSync(host.directory)).toBe(false);
+    expect(host.released()).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a lapsing attempt keeps a directory that replaced its workspace", async () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-dispatcher-lapse-replaced-"));
+  try {
+    const host = fixture(root);
+    host.slot.write({
+      phase: "granted",
+      offer: host.offer,
+      grant: host.grant,
+      workspace: {
+        identity: cleanupIdentity(host.directory),
+        setupEnded: true,
+      },
+    });
+    renameSync(host.directory, `${host.directory}.moved`);
+    mkdirSync(host.directory);
+    const replacement = join(host.directory, "replacement");
+    writeFileSync(replacement, "keep");
+    await host.lapse(async () => removeTree(host.directory));
+    expect(existsSync(replacement)).toBe(true);
+    expect(host.slot.read()).toMatchObject({ phase: "cleanup" });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("lapse cleanup waits for Hub evidence without releasing the lease", async () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-dispatcher-cleanup-lapse-"));
+  try {
+    const host = fixture(root);
+    host.slot.write({
+      phase: "cleanup",
+      offer: host.offer,
+      grant: host.grant,
+      reason: "refused-before-launch",
+      cleanup: {
+        identity: cleanupIdentity(host.directory),
+        exitObserved: true,
+      },
+      waitForLapse: true,
+    });
+    await host.open().sweepCleanup();
+    expect(host.released()).toBe(false);
+    expect(existsSync(host.dependency)).toBe(true);
+    host.list();
+    await host.open().sweepCleanup();
+    expect(host.released()).toBe(false);
+    expect(host.slot.read()).toBeUndefined();
+    expect(existsSync(host.directory)).toBe(false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

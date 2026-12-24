@@ -9,6 +9,7 @@ import {
 } from "@jig/protocol/hold-labels";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
 import type { HostConfig } from "./config.ts";
+import { hubUnreachable } from "./hub.ts";
 import { clip, CUT, IssueIneligible } from "./issue.ts";
 import { pause } from "./lease.ts";
 import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
@@ -346,7 +347,7 @@ export function roundReader(
 export function readRoundEvidence(
   config: Pick<HostConfig, "gh">,
   repo: string,
-  world: () => Promise<World>,
+  world: (signal: AbortSignal) => Promise<World>,
   target: PullTarget,
   withHolds: <T>(
     repo: string,
@@ -372,8 +373,9 @@ export function readRoundEvidence(
             const read = roundReader(config, repo, remaining, holdLabels);
             for (let attempt = 1; !found; attempt += 1)
               try {
-                found = await read(await world(), target);
+                found = await read(await world(remaining.signal), target);
               } catch (error) {
+                if (hubUnreachable(error)) throw error;
                 if (error instanceof IssueIneligible) throw error;
                 if (remaining.signal.aborted || attempt === tries)
                   throw new ProgramFailed(

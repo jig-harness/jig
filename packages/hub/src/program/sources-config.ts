@@ -1,6 +1,7 @@
 // Scope: the `sources` part of the configuration file: which repositories and
 // teams the Hub reads, the registries that bind them, and the files that hold
 // each source's secrets. A problem names the field, never its value.
+import { sourceKindOf } from "@jig/protocol/source-kind";
 import type { TargetRepository } from "../core/source-bindings/mode-record.ts";
 import { createPrivateKey, sign } from "node:crypto";
 import { resolve } from "node:path";
@@ -290,6 +291,9 @@ function linearSource(value: unknown) {
     (id) => contractId(id, "team ID"),
     same,
   );
+  const organizationId = contractId(source.organizationId, "organizationId");
+  if (sourceKindOf(organizationId) !== "linear")
+    return fail("organizationId is not the ID of a Linear organization");
   const mapped =
     teamRepositories === undefined
       ? undefined
@@ -309,7 +313,7 @@ function linearSource(value: unknown) {
           ),
     tokenFile: path(source.tokenFile),
     callsPerHour: callsPerHourOf(source.callsPerHour),
-    organizationId: contractId(source.organizationId, "organizationId"),
+    organizationId,
     teamIds,
     ...(pickupLabel === undefined
       ? {}
