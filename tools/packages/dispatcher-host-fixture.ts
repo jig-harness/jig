@@ -443,6 +443,8 @@ export async function openExecutionHost(
     reportPackages: () =>
       configure({}, undefined, { installation: home.recordFile }),
     manifestDigest: manifest.digest,
+    /** The harness as `jig install` recorded it. */
+    installed: harness,
     configFile,
     planCodex,
     /** What the stand-in for Codex was asked. */

@@ -5,7 +5,8 @@ import { retryAfterMs } from "../../../../plugin/shared/outbound/failure.ts";
 import { parseHttpDateMs } from "../../../../plugin/shared/time.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
 import type { Grant } from "./hub.ts";
-import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
+import type { GhArgs } from "../gh-calls.ts";
+import { ProgramFailed, runGh, ToolFailed } from "./process.ts";
 
 interface Limits {
   readonly signal: AbortSignal;
@@ -65,17 +66,17 @@ function waitIn(headers: Headers, now: () => number): number | undefined {
 const isLimit = ({ exit }: ToolFailed) =>
   /rate limit|abuse detection|HTTP 429/i.test(exit?.stderr ?? "");
 
-/** Read a path of GitHub's REST API with the host's gh. A refusal for a request
- * limit says how long that limit lasts. */
+/** Read a GitHub REST path with the host's gh, from the argv `gh-calls.ts`
+ * built with `--include`. A refusal for a request limit says how long that
+ * limit lasts. */
 export async function readGitHub(
   gh: string,
-  path: string,
+  args: GhArgs,
   limits: Limits,
   now: () => number,
 ): Promise<string> {
-  const args = ["api", "--include", "--method", "GET", path];
   try {
-    return answerOf(await runTool(gh, args, limits)).body;
+    return answerOf(await runGh(gh, args, limits)).body;
   } catch (error) {
     if (!(error instanceof ToolFailed) || !isLimit(error)) throw error;
     const { headers } = answerOf(error.exit?.stdout ?? "");

@@ -736,6 +736,15 @@ describe("a global, a root or a loader taken as a value", () => {
     'require.main.require("node:net");',
     'process.mainModule.require("node:net");',
     'module.parent.require("node:net");',
+    'require.main.children[0].require("node:net");',
+    'require.cache["x"].require("node:net");',
+    'module.parent.children[0].require("node:net");',
+    'module.constructor._load("bun");',
+    'require.main.constructor._load("bun");',
+    'module.constructor.prototype.require("node:net");',
+    'require.main.constructor.prototype.require("node:net");',
+    'module.__proto__.require("node:net");',
+    "const load = module.constructor.prototype.require;",
     'globalThis.process.getBuiltinModule("node:net");',
     'module.require("node:net");',
     "const get = process.getBuiltinModule;",
@@ -744,6 +753,45 @@ describe("a global, a root or a loader taken as a value", () => {
     test(`${load} is rejected`, () => {
       expect(problems(`${load}\n`)).toContain("loads a module");
     });
+
+  test("a loader reached by a computed member is rejected", () => {
+    expect(
+      problems('const k = "main"; require[k].require("bun");\n'),
+    ).toContain("reads Bun by a computed name");
+  });
+
+  test("a module object reached through a collection or constructor is not handed to a parameter", () => {
+    for (const reach of [
+      "require.main.children[0]",
+      'require.cache["x"]',
+      "module.children[0]",
+      "module.parent.children[0]",
+      "module.constructor",
+    ])
+      expect(
+        problems(
+          `function f(module) { const m = module; return m.require("bun"); }\nf(${reach});\n`,
+        ),
+      ).toContain("uses it as a value");
+  });
+
+  test("a collection's length and indices are not module objects", () => {
+    expect(
+      problems(
+        "console.log(module.children.length, [...module.children.keys()]);\n",
+      ),
+    ).toBe("");
+  });
+
+  test("reaching through a module collection as a value is rejected", () => {
+    expect(
+      problems('module.children.find(Boolean).require("bun");\n'),
+    ).toContain("uses it as a value");
+    expect(problems("module.children;\n")).toContain("uses it as a value");
+    expect(problems("Object.values(require.cache);\n")).toContain(
+      "uses it as a value",
+    );
+  });
 
   for (const load of [
     'import p from "node:process"; p.getBuiltinModule("node:vm");',
@@ -805,6 +853,7 @@ describe("a global, a root or a loader taken as a value", () => {
     "new Thing(require.main);",
     "function f(module = require.main) { return module; }",
     "function get() { return require.main; } ((module) => module.require('node:vm'))(get());",
+    "function f(module) { const m = module; return m.require('bun'); } f(require.main);",
     "const all = [module];",
     "const box = { at: process.mainModule };",
     "const either = module || {};",

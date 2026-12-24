@@ -1,3 +1,4 @@
+import { repositoriesWith } from "../core/viewer/access.ts";
 import type { WorkDiffRequest } from "@jig/protocol/work-diff";
 import type { PullDiffReader } from "../adapters/sources/pull-diff.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
@@ -46,8 +47,9 @@ export function workDiffHandler({
       const { signal } = request;
       await checkAuthority(hub, signal);
       viewerValue(viewers.verifyAccess(access));
+      const readable = repositoriesWith(access, "work.read");
       const allowed = repositories
-        .filter(({ repoId }) => access.repositories.includes(repoId))
+        .filter(({ repoId }) => readable.includes(repoId))
         .map(({ repositoryId }) => repositoryId);
       const target = githubPull(hub.workItem(workId, allowed)?.item);
       const diff = await workDiff?.(target, signal);

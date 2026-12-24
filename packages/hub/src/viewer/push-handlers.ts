@@ -2,6 +2,7 @@
 // `push.unsubscribe`) mounted on `feed` and `auth`. All three require an active
 // human browser viewer, exact Origin, and X-Jig-Csrf. When the Hub has no VAPID
 // key, `push.config` reports `enabled: false` and `push.subscribe` refuses.
+import { repositoriesWith } from "../core/viewer/access.ts";
 import {
   MAX_PUSH_DEVICES_PER_VIEWER,
   type PushConfigRequest,
@@ -123,7 +124,7 @@ export function pushHandlers({
           "Web Push notifications are not enabled on this Hub",
         );
       }
-      if (access.repositories.length === 0) {
+      if (repositoriesWith(access, "work.read").length === 0) {
         throw new RequestRefusal("outside-scope");
       }
       const { endpoint, keys, eventKinds } = message.payload;

@@ -1,18 +1,23 @@
+import type { GroupAccess } from "../../core/viewer/group-access.ts";
+import { joined } from "../../core/viewer/access.ts";
 import {
+  type GrantPart,
   type LiveViewerGrant,
   refuse,
   succeed,
   type ViewerFailure,
   type ViewerResult,
+  type ViewerStanding,
   type ViewerTokenDirectory,
   type ViewerTokenTransaction,
 } from "../../core/viewer/ports.ts";
 import type {
   Decision,
   RecoveredHubStorage,
+  StoredSession,
   StoredViewer,
 } from "../../storage/index.ts";
-import { viewerScopeDigest } from "../../storage/viewers.ts";
+import { hasTerms, viewerScopeDigest } from "../../storage/viewers.ts";
 
 /** What a viewer decision the storage did not take becomes for the viewer. */
 export function viewerDecisionFailure(
@@ -40,10 +45,86 @@ const paused = refuse(
   "The Hub cannot verify its recovery state.",
 );
 
-function liveGrant(viewer: StoredViewer): LiveViewerGrant {
-  const { version: _version, status: _status, ...grant } = viewer;
+/** The person's own terms, whatever their end date says. */
+export function ownGrant(viewer: StoredViewer): LiveViewerGrant {
+  const {
+    version: _version,
+    status: _status,
+    signInEndsAtMs: _signIn,
+    ...grant
+  } = viewer;
   return { ...grant, scopeDigest: viewerScopeDigest(viewer) };
 }
+
+/** Beside a group part, the person's own terms count only while they last, and
+ * so does the GitHub login that came with them. */
+function ownPart(
+  own: LiveViewerGrant,
+  nowMs: number,
+  hosts: (part: Pick<GrantPart, "fleetScope" | "repositories">) => string[],
+) {
+  const { forgeLogin, forgeLogins, workIdentities, ...rest } = own;
+  if (!own.capabilities.length || own.expiresAtMs <= nowMs)
+    return { grant: rest, parts: [] };
+  const { repositories, capabilities, fleetScope, expiresAtMs } = own;
+  const visibleHostIds = hosts(own);
+  return {
+    grant: own,
+    parts: [
+      { repositories, capabilities, fleetScope, visibleHostIds, expiresAtMs },
+    ],
+  };
+}
+
+export interface GrantSources {
+  readonly groups?: GroupAccess | undefined;
+  readonly now: () => number;
+}
+
+/** What a person holds now: their own terms, and through this session what the
+ * running mapping gives its groups. Without a group part it is the stored
+ * grant, whose end date the caller checks. */
+export function grantReader(
+  hub: Pick<RecoveredHubStorage, "findViewer" | "findSession" | "enrollments">,
+  { groups, now }: GrantSources,
+) {
+  const partsOf = (session: StoredSession | undefined): GrantPart[] => {
+    if (!groups || !session?.groups) return [];
+    const { sessionHash, expiresAtMs } = session;
+    return groups.partsOf(session.groups).map((part) => ({
+      ...part,
+      visibleHostIds: visibleHosts(hub, part),
+      expiresAtMs,
+      sessionHash,
+    }));
+  };
+  return (
+    principalId: string,
+    sessionHash?: string,
+  ): LiveViewerGrant | undefined => {
+    const viewer = hub.findViewer(principalId);
+    if (viewer?.status !== "active") return undefined;
+    const own = ownGrant(viewer);
+    const session =
+      sessionHash === undefined ? undefined : hub.findSession(sessionHash);
+    const given =
+      viewer.principalKind === "human" && session?.principalId === principalId
+        ? partsOf(session)
+        : [];
+    if (!given.length) return hasTerms(viewer) ? own : undefined;
+    const personal = ownPart(own, now(), (part) => visibleHosts(hub, part));
+    const parts = [...personal.parts, ...given];
+    const { visibleHostIds: _hosts, ...union } = joined(parts);
+    return {
+      ...personal.grant,
+      ...union,
+      expiresAtMs: Math.max(...parts.map(({ expiresAtMs }) => expiresAtMs)),
+      parts,
+    };
+  };
+}
+
+export type GrantReader = ReturnType<typeof grantReader>;
 
 /** Run the writes of one viewer in order. The Hub is the only process that
  * writes viewers, so what a write read stays true until it commits. */
@@ -83,17 +164,35 @@ function viewerChanges() {
 }
 
 /** Viewer tokens as decisions of the recovered coordinator. */
-export function createRecoveredViewerDirectory(hub: RecoveredHubStorage) {
+export function createRecoveredViewerDirectory(
+  hub: RecoveredHubStorage,
+  sources: GrantSources,
+) {
+  const grantNow = grantReader(hub, sources);
   const turn = inTurn();
   const changes = viewerChanges();
 
-  function currentGrant(principalId: string): ViewerResult<LiveViewerGrant> {
+  function currentGrant(
+    principalId: string,
+    sessionHash?: string,
+  ): ViewerResult<LiveViewerGrant> {
     if (!hub.serving()) return paused;
-    const viewer = hub.findViewer(principalId);
-    return viewer?.status === "active"
-      ? succeed(liveGrant(viewer))
+    const grant = grantNow(principalId, sessionHash);
+    return grant
+      ? succeed(grant)
       : refuse("outside-scope", "The Hub grants this viewer nothing.");
   }
+
+  /** The grant with the group part of this session, or of the one that made
+   * this token. */
+  const standingGrant = (
+    principalId: string,
+    { sessionHash, tokenHash }: ViewerStanding = {},
+  ) =>
+    currentGrant(
+      principalId,
+      tokenHash ? hub.findTokenByHash(tokenHash)?.sessionHash : sessionHash,
+    );
 
   async function store(
     principalId: string,
@@ -111,6 +210,7 @@ export function createRecoveredViewerDirectory(hub: RecoveredHubStorage) {
     const { principalId } = grant;
     return {
       grant,
+      grantOf: (token) => grantNow(principalId, token.sessionHash),
       token(tokenId) {
         const token = hub.findToken(tokenId);
         return token?.principalId === principalId ? token : undefined;
@@ -140,7 +240,7 @@ export function createRecoveredViewerDirectory(hub: RecoveredHubStorage) {
       const token = hub.findTokenByHash(hash);
       if (!token)
         return refuse("unauthorized", "The viewer credential is unknown.");
-      const grant = currentGrant(token.principalId);
+      const grant = currentGrant(token.principalId, token.sessionHash);
       if (!grant.ok)
         return refuse("token-revoked", "The viewer's grant was revoked.");
       return succeed({
@@ -150,13 +250,13 @@ export function createRecoveredViewerDirectory(hub: RecoveredHubStorage) {
         visibleHostIds: visibleHosts(hub, grant.value),
       });
     },
-    async read(principalId, _signal, read) {
-      const grant = currentGrant(principalId);
+    async read(principalId, _signal, read, standing) {
+      const grant = standingGrant(principalId, standing);
       return grant.ok ? await read(transaction(grant.value)) : grant;
     },
-    write: (principalId, _signal, decide) =>
+    write: (principalId, _signal, decide, standing) =>
       turn(principalId, async () => {
-        const grant = currentGrant(principalId);
+        const grant = standingGrant(principalId, standing);
         return grant.ok ? await decide(transaction(grant.value)) : grant;
       }),
     subscribe: (principalId, _tokenId, changed) =>

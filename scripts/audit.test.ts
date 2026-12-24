@@ -69,10 +69,12 @@ test("audit checks the pushed branch against the remote default branch", () => {
       join(cwd, "package.json"),
       JSON.stringify({
         scripts: {
-          audit: packageJson.scripts.audit.replace(
-            "scripts/audit.ts",
-            JSON.stringify(join(import.meta.dir, "audit.ts")),
-          ),
+          audit: packageJson.scripts.audit
+            .replace("bun run generate && ", "")
+            .replace(
+              "scripts/audit.ts",
+              JSON.stringify(join(import.meta.dir, "audit.ts")),
+            ),
         },
       }),
     );

@@ -7,6 +7,7 @@ import type {
   HealthMeasuredValue,
   HealthTotalsRequest,
 } from "@jig/protocol/health-totals";
+import { totalsReader } from "../adapters/viewer/measurement-reader.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
@@ -18,7 +19,6 @@ import type {
   MeasuredValue,
   RecoveredHubStorage,
 } from "../storage/index.ts";
-import { viewerSubject } from "../storage/viewers.ts";
 import { DAY_MS, dayOf } from "../storage/measurement/periods.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 
@@ -91,13 +91,7 @@ export function healthTotalsHandler({
       await checkAuthority(hub, request.signal);
       viewerValue(viewers.verifyAccess(access));
       const nowMs = now();
-      const reader = {
-        subject: viewerSubject(access.principalId),
-        grantRevision: access.grantRevision,
-        repositories: repositories.filter(({ repoId }) =>
-          access.repositories.includes(repoId),
-        ),
-      };
+      const reader = totalsReader(access, repositories);
       const { days } = message.payload;
       const today = dayOf(nowMs);
       const readMeasure = (
