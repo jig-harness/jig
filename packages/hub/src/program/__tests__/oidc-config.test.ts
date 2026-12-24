@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readOidc } from "../oidc-config.ts";
+import { clientSecret, readOidc } from "../oidc-config.ts";
 
 const grant = {
   group: "engineering",
@@ -9,13 +9,18 @@ const grant = {
 };
 const oidc = {
   issuer: "https://company.example.test",
+  clientId: "hub-client",
+  clientSecretFile: "/run/secrets/oidc-client",
+  scopes: ["openid", "profile", "email", "groups"],
+  endpointHosts: ["keys.example.test"],
   groupClaim: "groups",
   groupGrants: [grant, { ...grant, group: "readers", repositories: "all" }],
 };
+const HUB = { authMode: "both", dashboardOrigin: "https://hub.example.test" };
 
 test("the mapping is read as it is written, in one order", () => {
-  expect(readOidc(undefined, "front")).toBeUndefined();
-  expect(readOidc(oidc, "both")).toEqual({
+  expect(readOidc(undefined, { authMode: "front" })).toBeUndefined();
+  expect(readOidc(oidc, HUB)).toEqual({
     ...oidc,
     groupGrants: [
       { ...grant, capabilities: ["health.read", "work.read"] },
@@ -27,9 +32,9 @@ test("the mapping is read as it is written, in one order", () => {
       },
     ],
   } as never);
-  expect(readOidc({ ...oidc, groupGrants: [] }, "both")?.groupGrants).toEqual(
-    [],
-  );
+  expect(
+    readOidc({ ...oidc, endpointHosts: [], groupGrants: [] }, HUB),
+  ).toMatchObject({ endpointHosts: [], groupGrants: [] });
 });
 
 const mapped = (change: object) => ({
@@ -52,14 +57,36 @@ test.each([
   ["issuer", { ...oidc, issuer: "https://user@company.example.test" }],
   ["issuer", { ...oidc, issuer: "https://company.example.test?tenant=1" }],
   ["groupClaim", { ...oidc, groupClaim: "" }],
+  ["clientId", { ...oidc, clientId: "" }],
+  ["clientId", { ...oidc, clientId: "two words" }],
+  ["path", { ...oidc, clientSecretFile: "secret" }],
+  ["openid", { ...oidc, scopes: ["profile"] }],
+  ["offline_access", { ...oidc, scopes: ["openid", "offline_access"] }],
+  ["scopes", { ...oidc, scopes: ["openid profile"] }],
+  ["scopes", { ...oidc, scopes: ["openid", "openid"] }],
+  ["endpointHosts", { ...oidc, endpointHosts: ["https://keys.example.test"] }],
+  ["endpointHosts", { ...oidc, endpointHosts: ["keys.example.test:8443"] }],
   ["unknown", { ...oidc, unknown: true }],
 ])("a mapping with a wrong %s is refused", (named, value) => {
-  expect(() => readOidc(value, "both")).toThrow(named);
+  expect(() => readOidc(value, HUB)).toThrow(named);
+});
+
+test("the client secret is one line of printable text, and no refusal quotes it", () => {
+  expect(clientSecret("a-long-enough-secret\n")).toBe("a-long-enough-secret");
+  for (const wrong of ["", "short", "two secret words", "a-secret\u0000here"])
+    expect(() => clientSecret(wrong)).toThrow(/^Invalid oidc client secret$/);
 });
 
 test.each(["front", "hub", undefined])(
   "people of a provider need the listeners of both, not %p",
   (authMode) => {
-    expect(() => readOidc(oidc, authMode)).toThrow("authMode both");
+    expect(() => readOidc(oidc, { ...HUB, authMode })).toThrow("authMode both");
+  },
+);
+
+test.each(["http://hub.example.test", undefined])(
+  "people of a provider need a dashboard over HTTPS, not %p",
+  (dashboardOrigin) => {
+    expect(() => readOidc(oidc, { ...HUB, dashboardOrigin })).toThrow("HTTPS");
   },
 );

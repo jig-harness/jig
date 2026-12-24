@@ -28,6 +28,7 @@ import {
   type IssueSource,
   takeTurns,
 } from "./issue-offers.ts";
+import { connectProvider, SIGN_IN_LOG_EVENTS } from "./provider-sign-in.ts";
 import { providerRefusalFor } from "./provider-policy.ts";
 import {
   ADOPTION_LOG_EVENTS,
@@ -305,6 +306,7 @@ async function serve(
     // anything they asked for under the wider one is served.
     const adopted = await authority.adoptGroupGrants(
       config.oidc?.groupGrants ?? [],
+      config.oidc,
     );
     if (!adopted.ok) throw new Refusal("recovery-unavailable", adopted);
     // A stop between a revocation and its last partition left work to finish.
@@ -363,6 +365,12 @@ async function serve(
   const rollout = rolloutOptions(config, hubDigest);
   let pushDelivery: PushDeliveryHandle | undefined;
   const getPushDelivery = () => pushDelivery;
+  using provider = connectProvider(config, {
+    clock,
+    logger,
+    recoveryEpoch: anchor.recovery.recoveryEpoch,
+    served: () => workRepositories.map(({ repoId }) => repoId),
+  });
   const identityOptions = {
     hub: authority,
     rollout,
@@ -374,10 +382,7 @@ async function serve(
     signingKey: config.signingKey,
     dashboardOrigin: server.dashboardOrigin,
     now: clock.wallMs,
-    oidc: config.oidc && {
-      ...config.oidc,
-      served: () => workRepositories.map(({ repoId }) => repoId),
-    },
+    oidc: provider?.access,
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     ...(intake?.forge ? { forge: intake.forge } : {}),
     followupThreads,
@@ -760,6 +765,7 @@ export async function run(command: "start" | "provision", args: string[]) {
           bytes: "finite",
         },
         ...WEBHOOK_LOG_EVENTS,
+        ...SIGN_IN_LOG_EVENTS,
         "hub.defect": {
           phase: {
             codes: [

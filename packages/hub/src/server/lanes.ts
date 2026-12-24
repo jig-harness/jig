@@ -1,4 +1,5 @@
 import { RequestRefusal } from "./refusal.ts";
+import { isSignInRoute } from "./routes.ts";
 import { HubStartupError, isNonNegativeInteger } from "./startup.ts";
 import type { HubLanes, HubListener } from "./types.ts";
 
@@ -18,6 +19,9 @@ const DEFAULT_CAPACITY: Record<Lane, number> = {
   result: 8,
   challenge: 4,
   webhooks: 4,
+  // Anybody who reaches the page can sign in, and a slow provider holds them
+  // here. They never take the place of a viewer who is signed in.
+  signIn: 32,
 };
 
 export const REQUEST_DEADLINE_MS: Record<Lane, number> = {
@@ -30,6 +34,7 @@ export const REQUEST_DEADLINE_MS: Record<Lane, number> = {
   result: 5_000,
   challenge: 2_000,
   webhooks: 45_000,
+  signIn: 40_000,
 };
 
 export function laneFor(
@@ -38,6 +43,7 @@ export function laneFor(
   challenge: boolean,
 ): Lane {
   if (listener === "webhooks") return "webhooks";
+  if (isSignInRoute(listener, path)) return "signIn";
   if (listener !== "host") return "viewer";
   if (challenge) return "challenge";
   if (path === "/v1/lease/renew" || path === "/v1/lease/release")
