@@ -318,10 +318,10 @@ function drivenIdentityRefusal(input: StartMergeInput): string | null {
  * which a fetch of the base reaches. A base ref the forge answers as null
  * (a branch it no longer has), omits, or names without a usable head is
  * refused rather than verified against the pull request's recorded base
- * commit (`baseRefOid`): the recorded commit stays behind the branch
- * whenever other pull requests merge into the base, and a deleted or
- * retargeted base branch is where it is most likely out of date. Null when
- * the answer names no usable live base head.
+ * commit (`baseRefOid`): the recorded commit is a lazily refreshed snapshot
+ * that can lag the branch after other pull requests merge into the base, and
+ * a deleted or retargeted base branch is where it is most likely out of date.
+ * Null when the answer names no usable live base head.
  */
 function forgeBaseHead(shape: Record<string, unknown>): string | null {
   const live = valueAt(shape, "baseRef", "target", "oid");
