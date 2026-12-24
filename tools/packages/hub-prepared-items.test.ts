@@ -224,7 +224,8 @@ function seedRecords(hub: TestHub, seed: number) {
       db.run(
         "INSERT INTO effect VALUES ('work',?,?,?,?,?,?,'digest',1,?,?,?)",
         [
-          `effect-${serial}`,
+          // Not in the order of the rows, as real ones are not.
+          `effect-${(serial * 7_919) % 10_007}`,
           workId,
           attempt,
           String(serial).padStart(32, "0"),

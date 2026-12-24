@@ -547,7 +547,7 @@ function readOpeningRows(db: Queries, sought: SQL, repositoryBatch = false) {
         ${repositoryBatch ? sql`json_extract(e.target_body,'$.headBranch')` : sql`NULL`} AS head_branch
       FROM effect AS e ${repositoryBatch ? sql`LEFT JOIN` : sql`JOIN`} attempt AS a
         ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
-      WHERE ${sought} ORDER BY e.work_id,e.attempt_no`,
+      WHERE ${sought} ORDER BY e.work_id,e.attempt_no,e.reservation`,
   );
 }
 
