@@ -287,16 +287,32 @@ function familyBodyProblems(family: string, body: string): string[] {
 }
 
 function familySideProblems(
+  family: string,
   side: "writer" | "reader",
   cell: string,
   operations: Set<string>,
 ): string[] {
-  const ops = cell.match(/OP-[A-Z]+-\d+/g) ?? [];
+  const ops = [...new Set(cell.match(/OP-[A-Z]+-\d+/g) ?? [])];
   const problems = ops
     .filter((op) => !operations.has(op))
     .map((op) => `unknown ${side} ${op}`);
   if (ops.length === 0 && !/\bhub\b/i.test(cell))
     problems.push(`names no ${side}`);
+  const definition =
+    family in EVENT_FAMILIES
+      ? EVENT_FAMILIES[family as keyof typeof EVENT_FAMILIES]
+      : undefined;
+  if (definition === undefined) return problems;
+  const listed = new Set(ops);
+  const registered: ReadonlySet<string> = new Set(
+    side === "writer" ? definition.writers : definition.readers,
+  );
+  for (const op of registered)
+    if (!listed.has(op))
+      problems.push(`missing ${side} ${op} from the README family table`);
+  for (const op of listed)
+    if (operations.has(op) && !registered.has(op))
+      problems.push(`${side} ${op} is not in the shared family registry`);
   return problems;
 }
 
@@ -315,7 +331,9 @@ function familyRowProblems(
     ["writer", 4],
     ["reader", 5],
   ] as const)
-    problems.push(...familySideProblems(side, row[index] ?? "", operations));
+    problems.push(
+      ...familySideProblems(family, side, row[index] ?? "", operations),
+    );
   return problems.map((p) => `event_record family ${family}: ${p}`);
 }
 

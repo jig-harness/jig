@@ -16,6 +16,7 @@ import { project } from "../../design/hub-storage/project-delivery.ts";
 import { checkFactMatrix } from "../../design/hub-storage/check-fact-matrix.ts";
 import fixture from "../../design/hub-storage/fixtures/worked-delivery.json";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { postgresAuthority } from "../../design/hub-storage/trial/consumed-time.ts";
 
 const root = resolve(import.meta.dir, "..", "..");
 const storage = join(root, "design", "hub-storage");
@@ -29,6 +30,15 @@ test("storage checks, fact matrix and worked delivery replay pass", () => {
   const out = run.stdout.toString();
   expect(out).toContain("fact matrix:");
   expect(out).toMatch(/worked delivery: \d+ variations in \d+ replays/);
+});
+
+test("PostgreSQL replaces the design schema's SQLite trigger", () => {
+  const authority = readFileSync(join(storage, "authority.sql"), "utf8");
+  const postgres = postgresAuthority(authority);
+  expect(postgres).not.toContain("RAISE(ABORT");
+  expect(postgres).toContain(
+    "EXECUTE FUNCTION reject_effect_consumed_ms_change();",
+  );
 });
 
 describe("worked delivery replay", () => {

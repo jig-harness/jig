@@ -581,6 +581,32 @@ describe("freeze checks beyond the editable lists", () => {
     );
   });
 
+  test.each<[string, (text: string) => string, RegExp]>([
+    [
+      "a reader the shared registry does not list",
+      (t) =>
+        t.replace(
+          "| `OP-SRC-03`, `OP-SRC-06` and the approval",
+          "| `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-06` and the approval",
+        ),
+      /event_record family approval: reader OP-SRC-04 is not in the shared family registry/,
+    ],
+    [
+      "a writer the family table omits",
+      (t) =>
+        t.replace(
+          "| `OP-SRC-06`, refreshed by `OP-SRC-03` |",
+          "| `OP-SRC-06` |",
+        ),
+      /event_record family approval: missing writer OP-SRC-03 from the README family table/,
+    ],
+  ])("the family table refuses %s", (_, change, message) => {
+    const root = inputsCopy();
+    edit(root, "design/hub-storage/README.md", change);
+    regenerate(root);
+    expect(problems(root).join("\n")).toMatch(message);
+  });
+
   test("the storage verifiers run again after a mutation", async () => {
     const root = inputsCopy();
     await checkStorage(root);
