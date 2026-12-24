@@ -56,7 +56,7 @@ transfer. Use UTF-8 byte order for identifiers and encoded sort keys.
 | Adapter | Physical choices | Transaction boundary |
 | --- | --- | --- |
 | SQLite | Local file, integer affinity for `BIGINT`, `BINARY` comparison, foreign keys on for each connection, write-ahead logging and full synchronization | One gated writer, `BEGIN IMMEDIATE` before deciding. Keep read transactions short and checkpoint outside decisions. |
-| PostgreSQL | Dedicated UTF-8 database with C collation, `BIGINT`, synchronous commit, logged tables, partial and composite B-tree indexes as shown | Read committed, with an exclusive lock on the recovery position's table before reading decision inputs, so one decision at a time in the whole database. Use fresh statements after locking. Use repeatable read for snapshot construction. |
+| PostgreSQL | Dedicated UTF-8 database with C collation, `BIGINT`, synchronous commit, logged tables, partial and composite B-tree indexes as shown | Read committed, with a transaction-level advisory lock before reading decision inputs, so one decision at a time in the whole database. Use fresh statements after locking. Use repeatable read for snapshot construction. |
 
 Define the storage interface around complete operations. Both engines run the
 same ones
@@ -81,8 +81,9 @@ personal credentials or worker secrets.
 
 ### PostgreSQL under the coordinator
 
-- **One Hub writes.** Each transaction first locks the table of the recovery
-  position, which keeps every other Hub out and lets everybody read. A Hub that
+- **One Hub writes.** Each transaction first takes one advisory lock, which
+  keeps every other Hub out and lets everybody read. A lock on a table would
+  also wait for the server's own upkeep, such as an automatic vacuum. A Hub that
   starts beside one that is about to commit waits a short time, then gives up,
   so it never compares its log with a store that is still changing.
 - **Three kinds of sessions.** Decisions have one. Reads of what is committed

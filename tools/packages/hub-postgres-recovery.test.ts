@@ -260,7 +260,7 @@ test.skipIf(!address)(
     // left nothing, so the caller may ask again.
     const entries = positionOf(hub);
     await proxy.breakAt({
-      at: "LOCK TABLE recovery_position",
+      at: "jig-hub-decisions",
       how: "answer-lost",
     });
     expect(await hub.recordDirectoryGrant(second)).toEqual({
@@ -482,11 +482,29 @@ test.skipIf(!address)(
     }
     // Also beside one that wrote nothing which the start reads or writes.
     await f.database.owner.begin(async (tx) => {
-      await tx`LOCK TABLE recovery_position IN ROW EXCLUSIVE MODE`;
+      await tx`SELECT pg_advisory_xact_lock(hashtext('jig-hub-decisions'))`;
       await expect(start(4)).rejects.toThrow("unavailable");
     });
     using last = await start(5);
     expect(positionOf(last)).toBe(1);
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "a decision doesn't wait for the server's upkeep of its tables",
+  async () => {
+    await using f = await prepared();
+    using hub = await openHub(f.url, f.anchor);
+    await f.database.owner.begin(async (tx) => {
+      // The lock that a vacuum holds, on each table of the Hub.
+      await tx.unsafe(`DO $$ DECLARE name regclass; BEGIN
+        FOR name IN SELECT oid FROM pg_class
+          WHERE relkind='r' AND relnamespace=current_schema()::regnamespace
+        LOOP EXECUTE format('LOCK TABLE %s IN SHARE UPDATE EXCLUSIVE MODE',name); END LOOP;
+      END $$`);
+      expect(await hub.recordDirectoryGrant(grant)).toEqual(accepted);
+    });
   },
   60_000,
 );

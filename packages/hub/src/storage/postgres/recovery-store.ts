@@ -25,8 +25,10 @@ import { serverOf } from "./server.ts";
 import type { PostgresSession } from "./session.ts";
 import { standstill } from "./standstill.ts";
 
-/** Keeps every other Hub out until the transaction ends, and lets all read. */
-const ALONE = "LOCK TABLE recovery_position IN EXCLUSIVE MODE";
+/** Keeps every other Hub out until the transaction ends. It is no lock on a
+ * table: the server's own upkeep takes those too, and a decision would wait for
+ * it. */
+const ALONE = "SELECT pg_advisory_xact_lock(hashtext('jig-hub-decisions'))";
 
 /** How long the server lets a transaction wait for its Hub. A recovery reads
  * the whole log inside its own, and a decision one answer of it. A Hub whose
