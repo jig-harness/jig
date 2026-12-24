@@ -6,6 +6,7 @@ import { SQL } from "bun";
 import {
   migratePostgresHub,
   postgresSteps,
+  requirePostgresHub,
 } from "../../packages/hub/src/storage/postgres/schema.ts";
 import {
   migrateHub,
@@ -437,7 +438,9 @@ test.skipIf(!address)(
     const functions = await count(sql, "pg_proc");
     await sql.unsafe(`COMMENT ON SCHEMA hub_functions IS '${earlier}';
       DROP FUNCTION hub_functions.json_valid(text)`);
+    await expect(requirePostgresHub(sql)).rejects.toThrow(/another Hub/);
     await migratePostgresHub(sql);
+    await requirePostgresHub(sql);
     expect(await count(sql, "pg_proc")).toBe(functions);
   },
   60_000,

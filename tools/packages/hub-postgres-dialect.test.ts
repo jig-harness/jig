@@ -112,6 +112,9 @@ const expressions: readonly string[] = [
   "json_type(body)",
   "json_type(body,'$.v')='text'",
   "json_type(body,'$.v[0]')",
+  "json_array_length(body)",
+  "CASE WHEN json_valid(t) THEN json_array_length(t) END",
+  `CASE json_type(body,'$.v') WHEN 'array' THEN json_array_length(${V}) END`,
   "json_valid(body)",
   "json_valid(t)",
   "json_extract(body,'$.v[1]')",
@@ -193,6 +196,8 @@ const statements: readonly string[] = [
   "SELECT sum(n) AS a,max(n) AS b,json_group_array(n) AS c FROM sample WHERE id<0",
   "SELECT id,row_number() OVER (ORDER BY t DESC,id) AS a,sum(n) OVER (ORDER BY id) AS b FROM sample ORDER BY id",
   "SELECT n,count(*) AS c FROM sample GROUP BY n ORDER BY n",
+  // A value from a document under the name of a text column.
+  `SELECT id FROM (SELECT id,${V} AS work_id FROM sample) AS o WHERE work_id IN (SELECT value FROM json_each('[1,"a"]')) ORDER BY id`,
 ];
 
 const value = sql.raw(V);
