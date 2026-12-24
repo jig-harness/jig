@@ -1,0 +1,550 @@
+---
+// Where code, credentials and records are, and which of them cross from the
+// reader's own machines to other companies: in your session over with a hub.
+// The reader chooses what to follow; its lines, and what stops, replace the
+// ones before it on both maps, and the text beside them says the rest. The
+// words and what proves them are in lib/security.ts.
+import type { Sign, Tone } from "../../lib/scene.ts";
+import { FOLLOWED, type Followed } from "../../lib/security.ts";
+import PauseButton from "../PauseButton.astro";
+import Rail from "../scene/Rail.astro";
+import StationMark from "../scene/StationMark.astro";
+
+type Id = Followed["id"];
+/** A word in the drawing, where it stands on a wide page and on a phone. */
+interface Said {
+  text: string;
+  at: readonly [number, number];
+  slim: readonly [number, number];
+}
+interface Routes {
+  wide: readonly string[];
+  slim: readonly string[];
+  said: readonly Said[];
+  /** Where something does not get through. */
+  stops?: readonly Omit<Said, "text">[];
+}
+interface Field {
+  id: "session" | "hub";
+  name: string;
+  /** The drawing's height on a wide page and on a phone, and there the line
+      between the reader's machines and other companies. */
+  tall: number;
+  slimTall: number;
+  slimEdge: number;
+  marks: readonly { name: string; sign: Sign; at: readonly [number, number]; slim: readonly [number, number]; outside?: boolean }[];
+  routes: Record<Id, Routes>;
+}
+
+const TONES: Record<Id, Tone> = { code: "accent", credentials: "amber", records: "blue" };
+
+const FIELDS: readonly Field[] = [
+  {
+    id: "session",
+    name: "In your session",
+    tall: 172,
+    slimTall: 230,
+    slimEdge: 134,
+    marks: [
+      { name: "Your agent", sign: "agent", at: [290, 76], slim: [180, 42] },
+      { name: "Model provider", sign: "model", at: [628, 30], slim: [62, 176], outside: true },
+      { name: "GitHub, tracker", sign: "open", at: [628, 84], slim: [180, 176], outside: true },
+      { name: "Jig's maker", sign: "build", at: [628, 138], slim: [302, 176], outside: true },
+    ],
+    routes: {
+      code: {
+        wide: ["M290 76H360Q380 76 380 56V50Q380 30 400 30H628", "M290 76H390Q404 76 410 80T430 84H628"],
+        slim: ["M180 42H78Q62 42 62 58V176", "M180 42V176"],
+        said: [
+          { text: "code it reads", at: [470, 30], slim: [68, 108] },
+          { text: "branches", at: [505, 84], slim: [180, 108] },
+        ],
+        stops: [{ at: [578, 138], slim: [302, 134] }],
+      },
+      credentials: {
+        wide: ["M290 76H360Q380 76 380 56V50Q380 30 400 30H628", "M290 76H390Q404 76 410 80T430 84H628"],
+        slim: ["M180 42H78Q62 42 62 58V176", "M180 42V176"],
+        said: [
+          { text: "model sign-in", at: [464, 30], slim: [66, 108] },
+          { text: "GitHub sign-in", at: [492, 84], slim: [190, 108] },
+        ],
+        stops: [{ at: [578, 138], slim: [302, 134] }],
+      },
+      records: {
+        wide: ["M290 76H390Q404 76 410 80T430 84H628"],
+        slim: ["M180 42V176"],
+        said: [
+          { text: "comments, reviews", at: [492, 84], slim: [180, 108] },
+          { text: "files here", at: [192, 76], slim: [292, 58] },
+        ],
+        stops: [{ at: [578, 138], slim: [302, 134] }],
+      },
+    },
+  },
+  {
+    id: "hub",
+    name: "With a hub",
+    tall: 286,
+    slimTall: 446,
+    slimEdge: 338,
+    marks: [
+      { name: "You", sign: "merge", at: [48, 144], slim: [42, 74] },
+      { name: "The hub", sign: "hub", at: [166, 144], slim: [158, 74] },
+      { name: "Agent", sign: "agent", at: [326, 144], slim: [82, 216] },
+      { name: "Publisher", sign: "publisher", at: [470, 144], slim: [230, 216] },
+      { name: "Model provider", sign: "model", at: [628, 40], slim: [62, 382], outside: true },
+      { name: "GitHub, tracker", sign: "open", at: [628, 144], slim: [180, 382], outside: true },
+      { name: "Jig's maker", sign: "build", at: [628, 250], slim: [302, 382], outside: true },
+    ],
+    routes: {
+      code: {
+        wide: ["M326 144V60Q326 40 346 40H628", "M326 144H470", "M470 144H628", "M628 144V200Q628 220 608 220H186Q166 220 166 200V144H48"],
+        slim: ["M82 216V284Q82 296 72 296T62 308V382", "M82 216H230", "M230 216V284Q230 296 218 296H192Q180 296 180 308V382", "M180 382V336Q180 316 200 316H298Q318 316 318 296V94Q318 74 298 74H42"],
+        said: [
+          { text: "code it reads", at: [470, 40], slim: [68, 316] },
+          { text: "a change you open", at: [390, 220], slim: [272, 140] },
+        ],
+        stops: [{ at: [578, 250], slim: [302, 338] }],
+      },
+      credentials: {
+        wide: ["M326 144V60Q326 40 346 40H628", "M470 144H628", "M166 144V200Q166 220 186 220H608Q628 220 628 200V144"],
+        slim: ["M82 216V284Q82 296 72 296T62 308V382", "M230 216V284Q230 296 218 296H192Q180 296 180 308V382", "M158 74H298Q318 74 318 94V296Q318 316 298 316H200Q180 316 180 336V382"],
+        said: [
+          { text: "model sign-in", at: [470, 40], slim: [68, 316] },
+          { text: "token that reads", at: [390, 220], slim: [272, 140] },
+          { text: "token that writes", at: [480, 106], slim: [234, 276] },
+        ],
+        stops: [
+          { at: [398, 144], slim: [158, 216] },
+          { at: [578, 250], slim: [302, 338] },
+        ],
+      },
+      records: {
+        wide: ["M470 144H628", "M628 144V200Q628 220 608 220H186Q166 220 166 200V144H48", "M326 144H166"],
+        slim: ["M230 216V284Q230 296 218 296H192Q180 296 180 308V382", "M180 382V336Q180 316 200 316H298Q318 316 318 296V94Q318 74 298 74H42", "M82 216V160Q82 140 102 140H138Q158 140 158 120V74"],
+        said: [
+          { text: "titles, names, states", at: [390, 220], slim: [262, 140] },
+          { text: "results", at: [247, 144], slim: [90, 140] },
+          { text: "patches stay here", at: [474, 106], slim: [234, 276] },
+        ],
+        stops: [{ at: [578, 250], slim: [302, 338] }],
+      },
+    },
+  },
+];
+const EDGE = 578;
+const place = (at: readonly [number, number], slim: readonly [number, number], f: Field) =>
+  `--x:${at[0] / 8}%;--y:${(at[1] / f.tall) * 100}%;--mx:${slim[0] / 3.6}%;--my:${(slim[1] / f.slimTall) * 100}%`;
+const lines = (all: readonly string[], tone: Tone) => all.map((d, i) => ({ d, tone, seconds: 5 + i }));
+---
+
+<div class="board beside crossings" data-picks data-loop data-picked="code" role="group" aria-label="Where code, credentials and records go">
+  <div class="choose">
+    <span id="follow">Follow</span>
+    <div class="kinds" role="group" aria-labelledby="follow">
+      {FOLLOWED.map((f, i) => <button type="button" class={TONES[f.id]} data-pick={f.id} aria-pressed={i ? "false" : "true"} disabled>{f.name}</button>)}
+    </div>
+    <PauseButton />
+  </div>
+  {
+    FIELDS.map((f) => (
+      <div class={`field ${f.id}`} style={`--tall:${f.tall}px;--slim-tall:${f.slimTall}px;--edge:${EDGE / 8}%;--slim-edge:${(f.slimEdge / f.slimTall) * 100}%`} aria-hidden="true">
+        <span class="outside" />
+        <p class="head">{f.name}</p>
+        {f.id === "session" ? <span class="frame yours"><b>Your machine</b></span> : (
+          <>
+            <span class="frame server"><b>Your team's server</b></span>
+            <span class="frame machine"><b>A machine of your team</b></span>
+            <span class="cell" />
+          </>
+        )}
+        <p class="others">Other companies</p>
+        {FOLLOWED.map(({ id }) => {
+          const { wide, slim, said, stops } = f.routes[id];
+          return (
+            <div class="layer" data-layer={id}>
+              <Rail class="wide-only" view={{ w: 800, h: f.tall }} lines={lines(wide, TONES[id])} />
+              <Rail class="narrow-only" view={{ w: 360, h: f.slimTall }} lines={lines(slim, TONES[id])} />
+              {said.map((s) => <span class={`callout ${TONES[id]}-sign`} style={place(s.at, s.slim, f)}>{s.text}</span>)}
+              {stops?.map((s) => <span class="stop-mark" style={place(s.at, s.slim, f)}><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg></span>)}
+            </div>
+          );
+        })}
+        <span class="nothing">nothing found that sends it</span>
+        {f.marks.map((m) => <StationMark class={m.outside ? "at out" : "at"} name={m.name} sign={m.sign} tone={m.name === "You" ? "amber" : m.outside ? "blue" : "accent"} style={place(m.at, m.slim, f)} />)}
+      </div>
+    ))
+  }
+  <div class="stack">
+    {
+      FOLLOWED.map((f) => (
+        <div class="entry" data-for={f.id} id={f.id}>
+          <h2 class="display">{f.title}</h2>
+          <h3>In your session</h3>
+          <p>{f.session}</p>
+          <h3>With a hub</h3>
+          <p>{f.hub}</p>
+          <h3 class="gap">What is missing</h3>
+          <p>{f.gap}</p>
+        </div>
+      ))
+    }
+  </div>
+</div>
+
+<style>
+  .choose {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 58px;
+    padding: 6px 20px;
+    border-bottom: 1px solid var(--line);
+    background: color-mix(in srgb, var(--card) 30%, var(--bg));
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .choose :global(.pause) {
+    margin-left: auto;
+  }
+  .kinds {
+    display: flex;
+    gap: 8px;
+  }
+  .kinds button {
+    --tone: var(--accent);
+    min-height: var(--tap);
+    padding: 0 18px;
+    border: 1.5px solid color-mix(in srgb, var(--tone) 60%, var(--card));
+    border-radius: 99px;
+    background: var(--card);
+    color: var(--tone);
+    font: 700 15px var(--sans);
+  }
+  .kinds button:enabled {
+    cursor: pointer;
+  }
+  .kinds button:hover {
+    border-color: var(--tone);
+  }
+  .kinds .amber {
+    --tone: var(--amber);
+  }
+  .kinds .blue {
+    --tone: var(--blue);
+  }
+  .kinds button[aria-pressed="true"] {
+    border-color: var(--tone);
+    background: var(--tone);
+    color: var(--on-accent);
+    box-shadow: 0 0 22px color-mix(in srgb, var(--tone) 38%, transparent);
+  }
+
+  .field {
+    height: var(--tall);
+  }
+  .hub {
+    border-top: 1px solid var(--line);
+  }
+  .head,
+  .others {
+    position: absolute;
+    left: 20px;
+    top: 9px;
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  /* The one line that matters: what is right of it runs elsewhere. */
+  .outside {
+    position: absolute;
+    inset: 0 0 0 var(--edge);
+    border-left: 1.5px dashed var(--line-strong);
+    background: color-mix(in srgb, var(--blue) 6%, transparent);
+  }
+  .others {
+    left: auto;
+    right: 16px;
+    top: auto;
+    bottom: 7px;
+    color: var(--muted);
+    font: 500 12px/1.3 var(--mono);
+    letter-spacing: 0;
+  }
+  .hub .others {
+    bottom: auto;
+    top: 84px;
+  }
+  .hub .frame b {
+    top: 7px;
+    bottom: auto;
+  }
+  .hub .machine b {
+    left: auto;
+    right: 14px;
+    transform: none;
+  }
+  .session .others {
+    display: none;
+  }
+  .frame,
+  .cell {
+    position: absolute;
+    border: 1px solid var(--line-strong);
+    border-radius: 17px;
+    background: color-mix(in srgb, var(--card) 70%, transparent);
+  }
+  .frame b {
+    position: absolute;
+    left: 50%;
+    bottom: 7px;
+    transform: translateX(-50%);
+    color: var(--muted);
+    font: 500 12px/1.3 var(--mono);
+    white-space: nowrap;
+  }
+  .yours {
+    inset: 12px 56% 10px 16.5%;
+  }
+  .server {
+    inset: 72px 70.5% 82px 12%;
+  }
+  .machine {
+    inset: 60px 31.5% 82px 32.5%;
+  }
+  /* The agent's own closed-off place on the machine. */
+  .cell {
+    inset: 108px 51.5% 104px 34%;
+    border: 1.5px dashed var(--accent);
+    border-radius: 13px;
+    background: none;
+  }
+
+  .layer {
+    display: none;
+  }
+  [data-picked="code"] [data-layer="code"],
+  [data-picked="credentials"] [data-layer="credentials"],
+  [data-picked="records"] [data-layer="records"] {
+    display: block;
+    animation: appear 0.35s;
+  }
+  .field :is(.callout, .stop-mark, .at) {
+    left: var(--x);
+    top: var(--y);
+  }
+  .accent-sign {
+    --sign: var(--accent);
+  }
+  .field :global(.callout) {
+    z-index: 1;
+  }
+  .stop-mark {
+    position: absolute;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    transform: translate(-50%, -50%);
+    border: 1.5px solid var(--red);
+    border-radius: 50%;
+    background: var(--card);
+    box-shadow: 0 0 14px color-mix(in srgb, var(--red) 45%, transparent);
+  }
+  .stop-mark svg {
+    width: 13px;
+    height: 13px;
+    fill: none;
+    stroke: var(--red);
+    stroke-width: 3;
+    stroke-linecap: round;
+  }
+  .nothing {
+    position: absolute;
+    right: calc(100% - var(--edge) + 20px);
+    top: calc(100% - 34px);
+    transform: translateY(-50%);
+    color: var(--red);
+    font: 500 12px/1.3 var(--mono);
+    white-space: nowrap;
+  }
+  .hub .nothing {
+    top: calc(100% - 36px);
+  }
+  .field :global(.at) {
+    --r: 44px;
+    left: var(--x);
+    top: var(--y);
+  }
+  .field :global(.at .name) {
+    top: calc(100% + 9px);
+    font-size: 15px;
+  }
+  @media (width > 760px) {
+    .field :global(.out) {
+      --r: 38px;
+    }
+    .field :global(.out .name) {
+      left: calc(100% + 10px);
+      top: 50%;
+      transform: translateY(-50%);
+      background: none;
+      font-size: 14.5px;
+    }
+  }
+
+  .entry {
+    padding: 22px 26px 18px;
+  }
+  h2.display {
+    margin: 0 0 14px;
+    font-size: 25px;
+    line-height: 1.16;
+    letter-spacing: -0.04em;
+  }
+  h3 {
+    margin: 12px 0 2px;
+    color: var(--accent);
+    font: 600 13px/1.6 var(--mono);
+  }
+  h3.gap {
+    color: var(--amber);
+  }
+  .entry p {
+    margin: 0;
+    font-size: 15.5px;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+  @media (width > 1080px) and (scripting: enabled) {
+    .crossings {
+      grid-template-rows: auto auto 1fr;
+    }
+  }
+  /* On a phone what is outside lies below, and the text stands between the
+     maps, near the buttons and both drawings. */
+  @media (width <= 760px) {
+    .crossings {
+      display: flex;
+      flex-direction: column;
+    }
+    .choose {
+      gap: 8px;
+      padding: 6px 12px;
+    }
+    .choose > span {
+      display: none;
+    }
+    .kinds {
+      gap: 6px;
+    }
+    .kinds button {
+      padding: 0 13px;
+      font-size: 14px;
+    }
+    .field {
+      height: var(--slim-tall);
+    }
+    .hub {
+      order: 1;
+    }
+    .crossings .stack {
+      border-top: 1px solid var(--line);
+    }
+    .field :is(.callout, .stop-mark),
+    .field :global(.at) {
+      left: var(--mx);
+      top: var(--my);
+    }
+    .field :global(.at) {
+      --r: 42px;
+    }
+    .field :global(.at .name) {
+      top: calc(100% + 7px);
+      padding-inline: 2px;
+      font-size: 13.5px;
+    }
+    .outside {
+      inset: var(--slim-edge) 0 0;
+      border-left: 0;
+      border-top: 1.5px dashed var(--line-strong);
+    }
+    .others,
+    .nothing {
+      display: none;
+    }
+    .head {
+      left: 14px;
+      top: 8px;
+      font-size: 15px;
+    }
+    .yours {
+      inset: 8px 8px 104px 38%;
+    }
+    .yours b {
+      left: auto;
+      right: 12px;
+      top: 7px;
+      bottom: auto;
+      transform: none;
+    }
+    .server {
+      inset: 26px 37% 322px 25%;
+    }
+    .machine {
+      inset: 158px 15% 152px 4%;
+    }
+    .cell {
+      inset: 184px 56% 162px 7%;
+    }
+    .entry {
+      padding: 16px 18px;
+    }
+    h2.display {
+      font-size: 22px;
+    }
+    .entry p {
+      font-size: 15px;
+    }
+  }
+  @media (width <= 760px) {
+    .server b {
+      top: 3px;
+      font-size: 11.5px;
+    }
+  }
+  /* The narrowest phones: the buttons, names and labels give a little each. */
+  @media (width <= 359px) {
+    .choose {
+      gap: 4px;
+      padding-inline: 8px;
+    }
+    .kinds {
+      gap: 4px;
+    }
+    .kinds button {
+      padding: 0 8px;
+      font-size: 13px;
+    }
+    .field :global(.at .name) {
+      font-size: 11.5px;
+    }
+    .field :global(.callout),
+    .frame b {
+      padding-inline: 5px;
+      font-size: 10.5px;
+    }
+    .head {
+      font-size: 13px;
+    }
+    .yours {
+      left: 40%;
+    }
+    .server {
+      left: 23%;
+      right: 35%;
+    }
+  }
+</style>
