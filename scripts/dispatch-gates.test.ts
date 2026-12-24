@@ -21,6 +21,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
@@ -82,9 +83,27 @@ const WARM_KILL_GRACE_MS = CLEANUP_BUDGET_MS + 5_000;
 const ORPHAN_BUDGET_MS = 10_000;
 
 const scratchDirs: string[] = [];
-afterAll(() => {
-  for (const dir of scratchDirs) rmSync(dir, { recursive: true, force: true });
+// Copies tests are done with go while later tests run: the teardown, bound by
+// the hook deadline, removes only what the last tests read and awaits the rest.
+const removals: Promise<void>[] = [];
+afterAll(async () => {
+  // All settle before a failure is thrown: the scope release races none.
+  const results = await Promise.allSettled([
+    ...scratchDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+    ...removals,
+  ]);
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed?.status === "rejected") throw failed.reason;
 });
+
+/** Starts removing `dir`, a scratch directory no test reads again. */
+function removeInBackground(dir: string): void {
+  const index = scratchDirs.indexOf(dir);
+  if (index !== -1) scratchDirs.splice(index, 1);
+  const removal = rm(dir, { recursive: true, force: true });
+  removal.catch(() => undefined); // The teardown reports it.
+  removals.push(removal);
+}
 
 function writeFixture(root: string, path: string, text: string): void {
   const file = join(root, path);
@@ -732,7 +751,8 @@ describe.skipIf(
         join(ws, "tools/quality/ratchet.jsonc"),
       );
       mkdirSync(join(ws, "scripts"), { recursive: true });
-      cpSync(join(repoRoot, "scripts/audit.ts"), join(ws, "scripts/audit.ts"));
+      for (const script of ["audit.ts", "generate-protocol.ts"])
+        cpSync(join(repoRoot, "scripts", script), join(ws, "scripts", script));
       symlinkSync(join(repoRoot, "modules"), join(ws, "modules"), "dir");
       writeFileSync(
         join(ws, ".git/info/exclude"),
@@ -823,6 +843,7 @@ describe.skipIf(
         if (running.length > 0) await Bun.sleep(50);
       }
       expect(running).toEqual([]);
+      removeInBackground(copy.scratch);
     },
     // Let fixture setup, the longest watchdog and its cleanup all finish.
     120_000,

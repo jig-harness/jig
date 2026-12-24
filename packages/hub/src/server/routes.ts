@@ -222,6 +222,16 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
 
 const TABLES = routeTables();
 
+/** Every route of a listener, for a check that has to reach them all. */
+export const mountedRoutes = (
+  listener: HubListener,
+): { path: string; method: string; route: ListenerRoute }[] =>
+  [...TABLES[listener]].flatMap(([path, methods]) =>
+    [...methods].flatMap(([method, routes]) =>
+      routes.map((route) => ({ path, method, route })),
+    ),
+  );
+
 export function routesAt(
   listener: HubListener,
   path: string,

@@ -99,6 +99,7 @@ import { fail, runMain } from "./cli.ts";
 import { type Clock, systemClock } from "./clock.ts";
 import { consumerRoot, layeredConfig, withSource } from "./consumer.ts";
 import { errnoCode } from "./errors.ts";
+import { guardRealStatePath } from "./jig-home.ts";
 import {
   type EvidenceRecord,
   EvidenceError,
@@ -136,11 +137,15 @@ function readSettings(root: string): VerifySettings {
   } catch (error) {
     fail(2, `evidence: ${message(error)}`);
   }
+  let settings: VerifySettings;
   try {
-    return verifySettings(values.verify, root);
+    settings = verifySettings(values.verify, root);
   } catch (error) {
     fail(2, `evidence: ${withSource(values, "verify", error).message}`);
   }
+  // A test's store, named or default, never lies in the real state directory.
+  guardRealStatePath(settings.store);
+  return settings;
 }
 
 // ---------------------------------------------------------------- arguments

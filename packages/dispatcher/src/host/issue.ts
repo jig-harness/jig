@@ -5,7 +5,15 @@ import {
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
-import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
+import { ghCall, type GhArgs } from "../gh-calls.ts";
+import { ProgramFailed, runGh, ToolFailed } from "./process.ts";
+
+/** How one issue read runs its `gh` call: plain, or with the answer's headers
+ * (`--include`) for a follow-up that reads rate-limit headers. */
+export interface IssueReader {
+  readonly includeHeaders?: boolean;
+  readonly run: (args: GhArgs) => Promise<string>;
+}
 
 /** The issue can no longer be launched on as the forge shows it now. */
 export class IssueIneligible extends ProgramFailed {}
@@ -112,8 +120,9 @@ export async function readIssue(
   itemId: string,
   limits: { signal: AbortSignal; timeoutMs: number },
   mayBePull = false,
-  print = (path: string) =>
-    runTool(gh, ["api", "--method", "GET", `repos/${repo}/${path}`], limits),
+  reader: IssueReader = {
+    run: (args) => runGh(gh, args, limits),
+  },
 ): Promise<{
   readonly issue: Issue;
   readonly labels: readonly string[];
@@ -122,7 +131,11 @@ export async function readIssue(
 }> {
   if (!/^[1-9][0-9]{0,7}$/.test(itemId))
     throw new ProgramFailed("The offer does not name an issue by its number");
-  const shown = parsed(await print(`issues/${itemId}`));
+  const args = ghCall(
+    reader.includeHeaders ? "followupIssueRead" : "issueRead",
+    { repo, item: itemId },
+  );
+  const shown = parsed(await reader.run(args));
   if (!isForgeIssue(shown))
     throw new ToolFailed("The forge's answer cannot be read as an issue");
   if (shown.pull_request && !mayBePull)
@@ -165,14 +178,9 @@ export async function readIssueFields(
   itemId: string,
   limits: Parameters<typeof readIssue>[3],
 ): Promise<Readonly<Record<string, string>>> {
-  const output = await runTool(
+  const output = await runGh(
     gh,
-    [
-      "api",
-      "--method",
-      "GET",
-      `repos/${repo}/issues/${itemId}/issue-field-values?per_page=100`,
-    ],
+    ghCall("issueFieldsRead", { repo, item: itemId }),
     limits,
   );
   const fields = parsed(output);

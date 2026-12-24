@@ -2,12 +2,14 @@
 // is kept for all viewers. It names work and carries none of its text, so a
 // deleted item leaves nothing behind here and each reader's scope applies when
 // the feed is read. Replaying a decision writes the same entry again.
+import { unplacedReason } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { READINESS_ATTEMPT } from "./readiness-attempt.ts";
 import { REPO_PROVIDER_POLICY } from "./repo-provider-policy.ts";
 import { REPAIR_PLACE_WAIT } from "./round-waits.ts";
 import { ATTEMPT_CONTACT } from "./attempt-contact.ts";
-import type { Queries } from "./connection.ts";
+import { first, type Queries } from "./connection.ts";
+import { lastReports } from "./host-reports.ts";
 import { kindOf } from "./measurement/model.ts";
 import type { PickupRecord } from "./offers.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
@@ -25,6 +27,8 @@ export interface FeedChange {
   readonly hostGrantScopes?: readonly string[];
   /** Repository scope entries whose observed dispatch policy changed. */
   readonly providerPolicyScopes?: readonly string[];
+  /** Repository scope entries whose runner routes a host report changed. */
+  readonly hostRouteScopes?: readonly string[];
   /** Work whose review measurements alone changed. */
   readonly rounds?: readonly string[];
   /** Work whose order, offer or attempt changed. */
@@ -205,11 +209,125 @@ function issueReadFlags(writes: readonly RowWrite[]) {
 function optionalFeedItems(
   waiting: ReadonlySet<string>,
   rounds: ReadonlySet<string>,
+  routeScopes: ReadonlySet<string>,
 ) {
   return {
     ...(waiting.size ? { waiting: [...waiting] } : {}),
     ...(rounds.size ? { rounds: [...rounds] } : {}),
+    ...(routeScopes.size ? { hostRouteScopes: [...routeScopes] } : {}),
   };
+}
+
+/** The parts of a host status report that a Work row shows beside an open
+ * offer: the runners its account limits hold back, and why it places no
+ * runner for a particular work. */
+interface HostWordStatus {
+  readonly runnerProviderRoutes?: readonly { readonly repo: string }[];
+  readonly accountWalls?: readonly {
+    readonly provider: string;
+    readonly state: string;
+    readonly resetsAtMs?: number | null;
+  }[];
+  readonly unplacedWork?: readonly {
+    readonly workId: string;
+    readonly reason: string;
+  }[];
+}
+
+function hostWordStatus(details: unknown): HostWordStatus | undefined {
+  if (typeof details !== "string") return undefined;
+  const stored = parseStoredJson(details) as {
+    payload?: HostWordStatus;
+  } | null;
+  return stored && typeof stored === "object" ? stored.payload : undefined;
+}
+
+const skippedRunners = (status: HostWordStatus | undefined) =>
+  canonicalJson(
+    (status?.accountWalls ?? [])
+      .filter(({ state }) => state === "exhausted")
+      .map(({ provider, resetsAtMs }) => [provider, resetsAtMs ?? null]),
+  );
+
+/** Why the host places no runner for each work, by the first entry of a work
+ * as `hostWord` reads it. */
+const unplacedWords = (status: HostWordStatus | undefined) => {
+  const words = new Map<string, string>();
+  for (const { workId, reason } of status?.unplacedWork ?? [])
+    if (!words.has(workId)) words.set(workId, unplacedReason(reason));
+  return words;
+};
+
+/** The report that `hostWord` shows: the newest of each process's last ones.
+ * With `without`, the one it showed before that report was written. A live
+ * decision has written the report already, and so has a replay, which applies
+ * an entry before it reads its writes. */
+function shownHostStatus(
+  db: Queries,
+  hostId: string,
+  without?: { readonly eventId: string; readonly revision: number },
+): HostWordStatus | undefined {
+  const found = first<{ details: string }>(
+    db,
+    sql`SELECT o.details FROM ${lastReports(hostId, without)}
+      ORDER BY o.observed_ms DESC,o.revision DESC LIMIT 1`,
+  );
+  return found && hostWordStatus(found.details);
+}
+
+/** Offers a host status report changes in Work: an offered row shows that
+ * host's skipped runners, and its unplaced reason for that work. Only work
+ * that has an open offer to this host has a row those words appear in. */
+function hostStatusWork(db: Queries, row: StoredCells): readonly string[] {
+  const hostId = typeof row.host_id === "string" ? row.host_id : undefined;
+  if (!hostId || typeof row.event_id !== "string") return [];
+  const next = shownHostStatus(db, hostId);
+  const previous = shownHostStatus(db, hostId, {
+    eventId: row.event_id,
+    revision: Number(row.revision ?? 0),
+  });
+  const skippedChanged = skippedRunners(previous) !== skippedRunners(next);
+  const before = unplacedWords(previous);
+  const after = unplacedWords(next);
+  const changedWords = [...new Set([...before.keys(), ...after.keys()])].filter(
+    (workId) => before.get(workId) !== after.get(workId),
+  );
+  if (!skippedChanged && !changedWords.length) return [];
+  const offered = db.all<{ work_id: string }>(
+    sql`SELECT DISTINCT work_id FROM offer
+      WHERE p='work' AND host_id=${hostId} AND status='pending'`,
+  );
+  const changed = new Set(changedWords);
+  return offered
+    .map(({ work_id }) => work_id)
+    .filter((workId) => skippedChanged || changed.has(workId));
+}
+
+/** Repositories whose runner routes this report of a host process states
+ * otherwise than its report before: a repair place reads the newest report of
+ * the host's present process, and the first report of a process states all. */
+function hostRouteScopes(db: Queries, row: StoredCells): readonly string[] {
+  if (typeof row.p !== "string" || typeof row.event_id !== "string") return [];
+  const earlier = first<{ details: string }>(
+    db,
+    sql`SELECT details FROM observation WHERE p=${row.p} AND source='host-status'
+      AND event_id=${row.event_id} AND revision<${Number(row.revision ?? 0)}
+      ORDER BY revision DESC LIMIT 1`,
+  );
+  // A repository named twice is served by its first route, as `runsStage` reads.
+  const routes = (details: unknown) => {
+    const found = new Map<string, string>();
+    for (const route of hostWordStatus(details)?.runnerProviderRoutes ?? []) {
+      const scope = `repository:${route.repo.toLowerCase()}`;
+      if (!found.has(scope)) found.set(scope, canonicalJson(route));
+    }
+    return found;
+  };
+  const before = routes(earlier?.details);
+  const after = routes(row.details);
+  return [...new Set([...before.keys(), ...after.keys()])].filter(
+    (scope) => before.get(scope) !== after.get(scope),
+  );
 }
 
 function hostRepositoryScopes(row: StoredCells | null): readonly string[] {
@@ -226,11 +344,13 @@ function hostRepositoryScopes(row: StoredCells | null): readonly string[] {
 
 export function feedChangeOf(
   writes: readonly RowWrite[],
+  db: Queries,
 ): FeedChange | undefined {
   const items = new Set<string>();
   const waiting = new Set<string>();
   const rounds = new Set<string>();
   const providerPolicyScopes = new Set<string>();
+  const routeScopes = new Set<string>();
   const work = new Set<string>();
   const targets = new Set<string>();
   const left = new Map<string, string>();
@@ -305,6 +425,10 @@ export function feedChangeOf(
       kindOf(source, String(row.event_id))
     )
       rounds.add(String(row.work_id));
+    if (source === "host-status" && after) {
+      for (const workId of hostStatusWork(db, after)) work.add(workId);
+      for (const scope of hostRouteScopes(db, after)) routeScopes.add(scope);
+    }
   }
 
   /** An admitted launch says which model runs, and its later steps when the
@@ -384,7 +508,7 @@ export function feedChangeOf(
       : {}),
     ...issueReadFlags(writes),
     items: [...items],
-    ...optionalFeedItems(waiting, rounds),
+    ...optionalFeedItems(waiting, rounds, routeScopes),
     work: [...work],
     targets: [...targets],
     left: Object.fromEntries(left),

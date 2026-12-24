@@ -1,3 +1,4 @@
+import { holdsOn } from "../core/viewer/access.ts";
 import type { MergeControl, MergeShowRequest } from "@jig/protocol/contract";
 import type { IdentityContext } from "../identity/context.ts";
 import { reply } from "../identity/joins.ts";
@@ -113,11 +114,13 @@ export function mergeHandlers(
       const shown = hub.showMergeWishes(message.payload.workIds, scope);
       await checkAuthority(hub, request.signal);
       viewerValue(verifyAccess(scope.access));
-      const again =
-        request.askMergeAgain === true &&
-        scope.access.capabilities.includes("work.merge");
       for (const { repoId, prNumber } of shown.items)
-        options.looked?.(repoId, prNumber, again);
+        options.looked?.(
+          repoId,
+          prNumber,
+          request.askMergeAgain === true &&
+            holdsOn(scope.access, "work.merge", repoId),
+        );
       return reply(context, message, "merge.status", {
         ...shown,
         items: forPage(request, shown.items),

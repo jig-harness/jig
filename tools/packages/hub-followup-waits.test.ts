@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import type { HostPorts } from "../../packages/dispatcher/src/host/attempt.ts";
+import { ghCall } from "../../packages/dispatcher/src/gh-calls.ts";
 import { attemptRelease } from "../../packages/dispatcher/src/host/attempt-cleanup.ts";
 import { type Grant, hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { ToolFailed } from "../../packages/dispatcher/src/host/process.ts";
@@ -262,7 +263,12 @@ test("a refusal of GitHub for another reason is no request limit", async () => {
       timeoutMs: 10_000,
     };
     const error = await untilLimited(() =>
-      readGitHub(gh, "repos/o/r", limits, () => 0),
+      readGitHub(
+        gh,
+        ghCall("followupPullRead", { repo: "o/r", pr: "1" }),
+        limits,
+        () => 0,
+      ),
     ).catch((failure: unknown) => failure);
     expect(error).toBeInstanceOf(ToolFailed);
     expect(error).not.toBeInstanceOf(RequestLimited);

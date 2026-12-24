@@ -1,6 +1,7 @@
 // Scope: scratch copies of the workspace for the tests that build. A copy
 // holds the workspace's own files (the packages, the root configuration, the
-// package check) as a real git repository, and borrows the rest: `lib/` and
+// package check) as a real git repository that reads the checkout's objects
+// instead of storing them again, and borrows the rest: `lib/` and
 // `plugin/` are links to the checkout's, and `node_modules` is a directory of
 // links to the checkout's installed packages with its own `@jig` links and its
 // own empty cache, so a build in the copy never writes to the checkout and
@@ -18,6 +19,7 @@ import {
   realpathSync,
   symlinkSync,
   appendFileSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -181,6 +183,39 @@ function linkModules(checkout: string, dest: string): void {
       );
 }
 
+/**
+ * Makes the copy's repository in the checkout's object format and lets it
+ * read the checkout's objects (git's alternates), so committing the copy
+ * stores only what the checkout does not hold: one loose object per copied
+ * file would make the copy's removal as slow as a second copy on a loaded
+ * disk. Git only reads the checkout's store, refreshing a borrowed object's
+ * file time; where it cannot (a read-only checkout), it stores its own copy of
+ * that object, which is correct and only larger.
+ */
+function initBorrowingObjects(checkout: string, dest: string): void {
+  const format = git(checkout, ["rev-parse", "--show-object-format"]).trim();
+  git(dest, ["init", "-q", "-b", "main", `--object-format=${format}`]);
+  const common = git(checkout, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-common-dir",
+  ]).trim();
+  writeFileSync(
+    join(dest, ".git", "objects", "info", "alternates"),
+    `${alternateEntry(join(common, "objects"))}\n`,
+  );
+}
+
+/**
+ * One line of an alternates file: the path, C-quoted when it holds anything
+ * the file's format reads specially (the plugin's repository copy writes the
+ * same format).
+ */
+function alternateEntry(path: string): string {
+  if (!/["\\\n#]|^\s|\s$/.test(path)) return path;
+  return `"${path.replace(/[\\"]/g, "\\$&").replace(/\n/g, "\\n")}"`;
+}
+
 function copyOwn(checkout: string, dest: string): void {
   for (const path of ownFiles(checkout)) {
     mkdirSync(dirname(join(dest, path)), { recursive: true });
@@ -202,7 +237,7 @@ export function copyWorkspace(
   copyOwn(checkout, dest);
   const links = options.links === false ? [] : linkShared(checkout, dest);
   if (options.links !== false) linkModules(checkout, dest);
-  git(dest, ["init", "-q", "-b", "main"]);
+  initBorrowingObjects(checkout, dest);
   if (options.links !== false)
     appendFileSync(
       join(dest, ".git", "info", "exclude"),

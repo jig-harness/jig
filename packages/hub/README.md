@@ -565,6 +565,11 @@ then holds its enrollment in a private file below `~/.jig/dispatcher/`.
 | `rotate` | Replaces the signing key, in the last 14 of its 90 days. |
 | `leave` | Ends the enrollment and then deletes the key. It also works after a revocation. |
 
+A `restart`, and the first use of a rotated key, raise the host's grant
+revision. The host can no longer renew an owner lease that it took before. It
+takes a new one after the old one has ended and its work has drained. A
+`leave` also works during the [quarantine](#opening-recovered-storage).
+
 The server commands ask the running Hub through a socket in
 `<databasePath>.admin/`, a directory only its own account can open. They never
 open the database, which would fence the Hub they mean to administer.
@@ -1014,6 +1019,37 @@ its forge. `state` must be the directory the host was enrolled with.
 
 `execution` stands for one agent at a time. Name `runners` instead to run
 [several](#several-agents-at-once).
+
+### A credential wrapper for the host's gh
+
+A deployment may point the host's `gh` at a credential wrapper that supplies
+its read token and admits only the GitHub reads the dispatcher makes. The
+dispatcher program ships the admission check as `gh-wrapper`:
+`main.js gh-wrapper -- <gh arguments>` exits 0 when it admits the arguments
+and otherwise prints a refusal with `limited to configured GitHub reads` and
+exits 1. It admits only the argument vectors listed in
+[`packages/dispatcher/src/gh-calls.ts`](../dispatcher/src/gh-calls.ts): each
+`gh api` REST read with its own flags and paths, and `gh api graphql` with the
+host's one review-thread query and thread ids. The repository's tests run every
+call shape of that list through the check, so a change that builds a shape the
+check refuses fails its gates before it is released.
+
+The wrapper script runs the check of the `main.js` the host's unit runs, so
+the rules always come from the running release, and then replaces itself with
+the real `gh` (`exec`, by absolute path). The process the host bounds and kills is then
+the `gh` that talks to GitHub. With that `main.js` at
+`/srv/jig/dispatcher/main.js` (use your own path) and the real `gh` at
+`/usr/bin/gh`, the script named in `host.json`'s `gh` is:
+
+```sh
+#!/bin/sh
+bun --no-env-file --no-install /srv/jig/dispatcher/main.js \
+  gh-wrapper -- "$@" || exit 1
+exec /usr/bin/gh "$@"
+```
+
+A wrapper with admission rules of its own is not checked by the host: keep it
+in step with `gh-calls.ts` by hand.
 
 The dispatcher and everything it starts run in one systemd user unit:
 
@@ -2045,8 +2081,12 @@ attempt ends.
 
 When the limit blocks a due pull request from a listed author, Work shows why
 each holder has its place. The log records `hub.pull-not-taken-over` with
-`repair-full` and the holders once per change. You can still take over a pull
-request with the command.
+`repair-full` for every waiting pull request, with the holders as `holder1` to
+`holder3`. A look that finds the same waiting pull requests and holders logs
+nothing more; a new waiting pull request or a changed holder set logs again. One
+look logs at most 100 of them and the next looks log the rest, and a repository
+that cannot be read leaves those already found to be logged. You can still take
+over a pull request with the command.
 
 A Hub of a release that does not know `takeOverAuthors` refuses to start with
 it. Remove the field before you go back.
@@ -2358,7 +2398,7 @@ tokens cannot take the merge capability.
 | On the server | What it does |
 | --- | --- |
 | `viewers hub.json` | Lists the viewers, their grants and their live tokens. |
-| `allow hub.json <viewer> --scope <file>` | Grants exactly this scope for `--days` (90) in place of the prior one. |
+| `allow hub.json <viewer> --scope <file>` | Grants exactly this scope for `--days` (90) in place of the prior one. For a [person of the company's provider](#people-of-the-companys-identity-provider), without `--scope` it only lifts a revocation and clears the person's own scope. |
 | `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. |
 | `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
 | `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
@@ -2381,6 +2421,49 @@ they were issued for. To end a token for good, revoke it.
 A revoked viewer stays out at once. A change it had prepared is refused where
 it would be recorded, also when the viewer has been allowed again since: the
 new grant has a higher revision.
+
+### People of the company's identity provider
+
+The Hub can decide what the people of one [OpenID Connect](../../GLOSSARY.md#oidc)
+provider may do. The page to sign in on is not there yet, so these settings
+let nobody in so far. They need `"authMode": "both"`:
+
+```json
+"oidc": {
+  "issuer": "https://company.example.com",
+  "groupClaim": "groups",
+  "groupGrants": [
+    {
+      "group": "engineering",
+      "repositories": ["acme/app"],
+      "capabilities": ["work.read", "work.operate"],
+      "fleetScope": "none"
+    }
+  ]
+}
+```
+
+Each entry names one group value as the provider sends it, and what it gives.
+`"repositories": "all"` is every repository the Hub serves. `work.merge` and
+`fleet.admin` are refused there: give them per person, with `allow`.
+
+- A person has what each of their groups gives and what `allow` gave them, side
+  by side. Two of these never add up: reading one repository and operating
+  another does not let anyone operate the first. A group shows machines only
+  beside its own repositories.
+- The groups are those of the sign-in. They end with that session, at most
+  12 hours later, also for the tokens made in it. Somebody taken out of a group
+  at the provider keeps it until then; what `allow` gave stays on a token until
+  the token ends, at most 24 hours. `revoke viewer` ends all of it at once.
+- A person's name is `oidc:` and a digest. The commands also take
+  `oidc-subject:` and the person's ID at the provider, so that access can be
+  given or revoked before the first sign-in. `viewers` shows the email and name
+  of the last sign-in.
+- After `revoke viewer`, a person stays out whatever their groups give, until
+  `allow`.
+- Somebody with neither gets a page that says so, and the Hub keeps nothing
+  about them.
+- A changed mapping counts when the Hub starts with it.
 
 ### Follow the work
 
