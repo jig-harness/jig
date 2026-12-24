@@ -302,12 +302,10 @@ export class WorkList {
     const filter = this.#query.filter;
     return (
       this.#section === "work" &&
-      !this.#signal &&
       onDemandReadDue(state, this.#askedAt) &&
       (this.#scope === "everyone" ||
         this.#ended !== undefined ||
         this.#group === "outside" ||
-        // An older hub gives Queue no outside-progress count to refresh.
         (this.#group === "queue" &&
           this.#groupCounts?.outsideProgress !== undefined) ||
         hasWorkSearch(filter) ||
