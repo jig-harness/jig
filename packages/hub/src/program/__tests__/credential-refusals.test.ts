@@ -132,12 +132,12 @@ describe("a refused GitHub owner through Web Push", () => {
     eventKinds: ["token-renewal"],
   } as unknown as StoredPushSubscription;
 
-  /** The Hub's own incident table, with the notices each pass would queue. */
+  /** The Hub's own incident table, and the notices each pass builds for the device. */
   function alarms(config: SourcesConfig) {
     const directory = mkdtempSync(join(tmpdir(), "jig-refused-push-"));
     const store = new PushStore(join(directory, "push.sqlite"), "hub-1");
     return {
-      /** One delivery pass: the alerts it queues for the device. */
+      /** One delivery pass: the alerts of the notices it builds for the device. */
       pass(refusals: GithubRefusals | undefined) {
         const alerts: unknown[] = [];
         ingestTokenAlarms({
@@ -175,7 +175,7 @@ describe("a refused GitHub owner through Web Push", () => {
     const refusals = createCredentialRefusals({ nowMs: () => 4_000 });
     const github = refusals.of("github", OWNER);
     // The scope check reads the registry before any read of the repository.
-    refusals.of("registry")("accepted");
+    refusals.of("registry", OWNER)("accepted");
     github("accepted");
     expect(push.pass(refusals)).toEqual([]);
     github("refused");
@@ -209,7 +209,7 @@ describe("a refused GitHub owner through Web Push", () => {
     after.of("github", OWNER)("accepted");
     // The registry token may be the one refused: it has not answered yet.
     expect(push.pass(after)).toEqual([]);
-    after.of("registry")("accepted");
+    after.of("registry", OWNER)("accepted");
     expect(push.pass(after)).toEqual([{ alert: "clear", path: "/#health" }]);
   });
 });
