@@ -246,6 +246,8 @@ class Writer {
   #same(token: string): string {
     this.#at++;
     if (token.startsWith("'")) return `${token}::varchar`;
+    // PostgreSQL would give a column that is named so in small letters.
+    if (/^[a-z]\w*[A-Z]/.test(token)) return `"${token}"`;
     return WORDS[token.toUpperCase()] ?? token;
   }
 

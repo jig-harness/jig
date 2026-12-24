@@ -11,7 +11,10 @@
  * - `after-merge`: `tools/packages/after-merge.test.ts` and the PostgreSQL
  *   store's cases (~485s of tests)
  * - `program`: the remaining walkthroughs, retry cases and checkpoint tests
- *   (~455s of tests), and every PostgreSQL test file that no shard names
+ *   (~445s of tests), and every other PostgreSQL test file that no shard names
+ * - `hub-postgres`: the Hub's database in PostgreSQL. It holds every
+ *   `hub-postgres-*` and `postgres-*` file that no shard names, among them the
+ *   storage tests' second run (~230s)
  */
 export type PhaseKind = "walkthrough" | "retry" | "checkpoint";
 
@@ -208,6 +211,33 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
         files: [
           "tools/packages/recovery-log/postgres-checkpoint.test.ts",
           "tools/packages/recovery-log/hub-start.test.ts",
+        ],
+        requiredCases: {
+          "tools/packages/recovery-log/postgres-checkpoint.test.ts": [
+            "a start reads from its checkpoint, pages a long log by page, and refuses a log that does not reach it",
+            "the chain below a checkpoint is refused for any column, payload or link that changed",
+            "a chain check that cannot finish refuses the start",
+            "a restore records its authority generation, and one that is not higher moves nothing",
+          ],
+          "tools/packages/recovery-log/hub-start.test.ts": [
+            "a start refuses a log that lost or changed anything below its checkpoint",
+            "a start that another start overtakes refuses before it serves",
+            "every pause logs its code, partition and entry once, and nothing else",
+            "a start verifies a log of 400,000 entries over a 10 ms round trip",
+            "a hole below the checkpoint stops the start before a restore would need it",
+            "a Hub that serves decides nothing more once its newest entry or payload is lost or changed",
+          ],
+        },
+      },
+    ],
+  },
+  {
+    name: "hub-postgres",
+    postgres: true,
+    phases: [
+      {
+        kind: "checkpoint",
+        files: [
           "tools/packages/hub-postgres-schema.test.ts",
           "tools/packages/hub-head-changes.test.ts",
         ],
@@ -234,22 +264,19 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "a PostgreSQL column holds every whole number that SQLite's holds",
             "provisioning ends with its signal and refuses a version that it doesn't have",
           ],
-          "tools/packages/recovery-log/postgres-checkpoint.test.ts": [
-            "a start reads from its checkpoint, pages a long log by page, and refuses a log that does not reach it",
-            "the chain below a checkpoint is refused for any column, payload or link that changed",
-            "a chain check that cannot finish refuses the start",
-            "a restore records its authority generation, and one that is not higher moves nothing",
-          ],
-          "tools/packages/recovery-log/hub-start.test.ts": [
-            "a start refuses a log that lost or changed anything below its checkpoint",
-            "a start that another start overtakes refuses before it serves",
-            "every pause logs its code, partition and entry once, and nothing else",
-            "a start verifies a log of 400,000 entries over a 10 ms round trip",
-            "a hole below the checkpoint stops the start before a restore would need it",
-            "a Hub that serves decides nothing more once its newest entry or payload is lost or changed",
-          ],
         },
       },
     ],
   },
 ];
+
+/** The shard of a PostgreSQL test file that no shard names: the Hub's own
+ * PostgreSQL store has one, and every other file goes to the walkthroughs. */
+export const shardOfUnnamed = (file: string) =>
+  /\/(?:hub-)?postgres-[^/]+$/.test(file) ? "hub-postgres" : "program";
+
+/** The shards that `shardOfUnnamed` can give a file to; no other looks for one. */
+export const SHARDS_FOR_UNNAMED: ReadonlySet<string> = new Set([
+  "hub-postgres",
+  "program",
+]);

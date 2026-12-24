@@ -14,15 +14,8 @@ async function adminSession<T>(
   }
 }
 
-/** Share only cluster roles. Each test owns its database and opens its own
- * connections, so provisioning, WAL and permissions cannot affect another. */
-export async function disposableDatabase(
-  address: string,
-  kind: "walk" | "recovery" | "storage",
-  roles: readonly string[],
-  /** A locale other than the server's own. */
-  locale?: "C",
-) {
+/** The address, when it is of a server that only tests use. */
+export function disposableServer(address: string): URL {
   const admin = new URL(address);
   if (
     admin.hostname !== "127.0.0.1" ||
@@ -32,6 +25,19 @@ export async function disposableDatabase(
     throw new HubFixtureError(
       "The test requires the disposable local jig_hub_test database's server",
     );
+  return admin;
+}
+
+/** Share only cluster roles. Each test owns its database and opens its own
+ * connections, so provisioning, WAL and permissions cannot affect another. */
+export async function disposableDatabase(
+  address: string,
+  kind: "walk" | "recovery" | "storage",
+  roles: readonly string[],
+  /** A locale other than the server's own. */
+  locale?: "C",
+) {
+  const admin = disposableServer(address);
   const name = `jig_${kind}_${crypto.randomUUID().replaceAll("-", "")}`;
   const url = new URL(admin);
   url.pathname = `/${name}`;

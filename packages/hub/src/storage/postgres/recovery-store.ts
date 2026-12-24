@@ -180,7 +180,7 @@ function postgresStore(
   };
 }
 
-const openPostgresStore =
+export const openPostgresStore =
   (config: PostgresStoreConfig): OpenRecoveryStore =>
   async (fence) => {
     const server = serverOf(config);
