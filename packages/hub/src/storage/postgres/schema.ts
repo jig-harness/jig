@@ -71,17 +71,21 @@ function sqliteTrigger(step: number, name: string): string {
   return text.slice(from, to + "\nEND;".length);
 }
 
-/** A text in a stored document, with the marks of `hub_json_key` for what
- * PostgreSQL cannot decode. No head or state that a pull can have holds one. */
-const headTextFunction = String.raw`CREATE FUNCTION hub_json_text(body TEXT, path TEXT[]) RETURNS TEXT IMMUTABLE STRICT PARALLEL SAFE LANGUAGE plpgsql AS $$
+/** A text or a whole number in a stored document, and nothing where it holds
+ * something else. What PostgreSQL cannot decode is replaced by U+FFFD: no head,
+ * state or trust that a pull can have holds it. */
+const headValueFunctions = String.raw`CREATE FUNCTION hub_json_part(body TEXT, path TEXT[], kind TEXT) RETURNS TEXT IMMUTABLE STRICT PARALLEL SAFE LANGUAGE plpgsql AS $$
 DECLARE
   clean TEXT := replace(body, '\\', '\u005c');
 BEGIN
   IF strpos(body, '\u') > 0 THEN
     clean := regexp_replace(clean, '\\u(0000|[dD][89a-fA-F][0-9a-fA-F]{2})', U&'\FFFD' || '\1', 'g');
   END IF;
+  IF json_typeof(clean::json #> path) <> kind THEN RETURN NULL; END IF;
   RETURN clean::json #>> path;
-END $$;`;
+END $$;
+CREATE FUNCTION hub_json_whole(body TEXT, path TEXT[]) RETURNS BIGINT IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN CASE WHEN hub_json_part(body, path, 'number') ~ '^-?[0-9]{1,16}$' THEN hub_json_part(body, path, 'number')::BIGINT END;`;
 
 /** Both triggers of `head_change`. A statement's triggers run here when all its
  * rows are written, so a row may find that its neighbour was judged already. */
@@ -92,6 +96,10 @@ DECLARE
   head_before TEXT;
   head_now TEXT;
 BEGIN
+  -- The Hub's writer holds this lock already. Any other one waits here, and then
+  -- sees what the writer before it left.
+  PERFORM 1 FROM partition_head AS h
+    WHERE h.p=CASE WHEN TG_OP='INSERT' THEN NEW.p ELSE OLD.p END FOR NO KEY UPDATE;
   IF TG_OP = 'INSERT' THEN
     SELECT * INTO this FROM forge_head AS f WHERE f.p=NEW.p AND f.binding=NEW.binding
       AND f.observed_ms=NEW.observed_ms AND f.revision=NEW.revision AND f.event_id=NEW.event_id;
@@ -125,15 +133,32 @@ BEGIN
   RETURN NULL;
 END $$;`;
 
+/** Only the triggers above write the kept changes. A direct write has no trigger
+ * around it. SQLite cannot tell, so there the recording compares them. */
+const refuseHeadChange = `CREATE FUNCTION refuse_head_change() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'the kept changes of a head follow from its reads' USING ERRCODE = 'integrity_constraint_violation';
+END $$;
+CREATE TRIGGER head_change_derived BEFORE INSERT OR UPDATE OR DELETE ON head_change FOR EACH ROW
+WHEN (pg_trigger_depth()=0) EXECUTE FUNCTION refuse_head_change();`;
+
 const refuseForgeRead = `CREATE FUNCTION refuse_forge_read() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'a stored read of a pull request is immutable' USING ERRCODE = 'integrity_constraint_violation';
 END $$;`;
 
-const headText = (field: string) => ({
-  sqlite: `CASE WHEN json_valid(details) THEN json_extract(details,'$.${field}') END`,
-  postgres: `CASE WHEN details IS JSON THEN hub_json_text(details,'{${field.replaceAll(".", ",")}}') END`,
-});
+const headValue = (field: string, kind: "text" | "integer") => {
+  const path = `'{${field.replaceAll(".", ",")}}'`;
+  return {
+    sqlite: `CASE WHEN json_valid(details) AND json_type(details,'$.${field}')='${kind}'
+        THEN json_extract(details,'$.${field}') END`,
+    postgres: `CASE WHEN details IS JSON THEN ${
+      kind === "text"
+        ? `hub_json_part(details,${path},'string')`
+        : `hub_json_whole(details,${path})`
+    } END`,
+  };
+};
 
 /** What each step says otherwise on PostgreSQL, in the order of the steps. A
  * step that both engines run as it is has an empty list, so a new SQLite step
@@ -191,15 +216,12 @@ const differences = [
   [
     {
       sqlite: "CREATE VIEW forge_head AS",
-      postgres: `${headTextFunction}\nCREATE VIEW forge_head AS`,
+      postgres: `${headValueFunctions}\nCREATE VIEW forge_head AS`,
     },
-    headText("trust"),
-    headText("observation.headSha"),
-    headText("observation.state"),
-    {
-      sqlite: headText("observation.closedAtMs").sqlite,
-      postgres: `(${headText("observation.closedAtMs").postgres})::BIGINT`,
-    },
+    headValue("trust", "text"),
+    headValue("observation.headSha", "text"),
+    headValue("observation.state", "text"),
+    headValue("observation.closedAtMs", "integer"),
     {
       sqlite: "head NOT GLOB '*[^0-9a-f]*'",
       postgres: "head !~ '[^0-9a-f]'",
@@ -217,7 +239,8 @@ WHEN (OLD.source='forge') EXECUTE FUNCTION keep_head_change();`,
     },
     {
       sqlite: sqliteTrigger(13, "forge_read_stable"),
-      postgres: `${refuseForgeRead}
+      postgres: `${refuseHeadChange}
+${refuseForgeRead}
 CREATE TRIGGER forge_read_stable
 BEFORE UPDATE OF p,source,event_id,revision,binding,observed_ms,details ON observation FOR EACH ROW
 WHEN ((OLD.source='forge' OR NEW.source='forge')

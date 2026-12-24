@@ -3,6 +3,7 @@
 // on both engines, in an upgraded Hub and after a replay of the recovery log.
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { SQL } from "bun";
 import { recoveryRows } from "../../packages/hub/src/storage/row-changes.ts";
 import { migratePostgresHub } from "../../packages/hub/src/storage/postgres/schema.ts";
 import {
@@ -28,7 +29,7 @@ function headOf({ source, details }: Read) {
   if (source !== "forge") return undefined;
   let said: {
     trust?: unknown;
-    observation?: { headSha?: unknown; state?: string; closedAtMs?: number };
+    observation?: Record<"headSha" | "state" | "closedAtMs", unknown>;
   };
   try {
     said = JSON.parse(details);
@@ -38,10 +39,11 @@ function headOf({ source, details }: Read) {
   const head = said.observation?.headSha;
   if (said.trust !== "trusted" || typeof head !== "string") return undefined;
   if (!/^[0-9a-f]{40}$/.test(head)) return undefined;
+  const { state, closedAtMs } = said.observation ?? {};
   return {
     head,
-    state: said.observation?.state ?? null,
-    closedMs: said.observation?.closedAtMs ?? null,
+    state: typeof state === "string" ? state : null,
+    closedMs: Number.isSafeInteger(closedAtMs) ? closedAtMs : null,
   };
 }
 
@@ -85,6 +87,16 @@ function numbers(seed: number) {
   };
 }
 
+/** What a stored document may hold where a time belongs. */
+const CLOSING_TIMES = [
+  1_700_000_000_000,
+  1_700_000_000_001,
+  "unknown",
+  "1700000000000",
+  1.5,
+  1e300,
+];
+
 function readFrom(pick: (below: number) => number, serial: number): Read {
   const details = () => {
     const kind = pick(12);
@@ -92,9 +104,12 @@ function readFrom(pick: (below: number) => number, serial: number): Read {
     if (kind === 1) return "[]";
     const observation = {
       // Few heads, so that a head often comes back.
-      headSha: kind === 2 ? "not a head" : String(pick(3)).repeat(40),
-      ...(pick(4) ? { state: ["open", "closed", "merged"][pick(3)] } : {}),
-      ...(pick(3) ? {} : { closedAtMs: 1_700_000_000_000 + pick(5) }),
+      headSha:
+        kind === 2
+          ? ["not a head", 7, null, ["a"]][pick(4)]
+          : String(pick(3)).repeat(40),
+      ...(pick(4) ? { state: ["open", "closed", "merged", 1][pick(4)] } : {}),
+      ...(pick(3) ? { closedAtMs: CLOSING_TIMES[pick(6)] } : {}),
       title: ["zero \u0000", "half \ud800", 'a "quote" \\u0000'][pick(3)],
     };
     return JSON.stringify({
@@ -112,6 +127,19 @@ function readFrom(pick: (below: number) => number, serial: number): Read {
     details: details(),
   };
 }
+
+/** An open pull request's read that names this head. */
+const headAt = (revision: number, observedMs: number, digit: string): Read => ({
+  binding: "pull-0",
+  source: "forge",
+  eventId: "event",
+  revision,
+  observedMs,
+  details: JSON.stringify({
+    trust: "trusted",
+    observation: { headSha: digit.repeat(40), state: "open" },
+  }),
+});
 
 const COLUMNS =
   "p,source,event_id,revision,binding,observed_ms,coverage,details";
@@ -242,16 +270,28 @@ test("replaying the log makes the changes again, and the log leaves them out", (
   for (const read of reads) decide(insertOf([read]));
   decide(removalOf(reads.slice(10, 40)));
   expect(keptIn(db).length).toBeGreaterThan(5);
-  // A write that the recording does not know is still refused beside them.
-  const entry = recording("repo:r");
-  db.run(
-    insertOf([
-      { ...readFrom(numbers(7), 500), source: "forge", observedMs: 5_000 },
-    ]),
-  );
-  db.run("INSERT INTO partition_head VALUES ('repo:s','repo',0,NULL,NULL)");
-  expect(() => entry()).toThrow("invalid recovery row change");
-  db.exec("ROLLBACK");
+  db.exec("COMMIT");
+  // A write that the recording does not know is still refused beside a read, and
+  // so is one to the kept changes that the reads do not tell of.
+  const [known] = db
+    .query<{ revision: bigint }, []>("SELECT revision FROM head_change")
+    .all();
+  const which = `WHERE revision=${known?.revision}`;
+  for (const direct of [
+    "INSERT INTO partition_head VALUES ('repo:s','repo',0,NULL,NULL)",
+    `INSERT INTO head_change VALUES ('repo:r','pull-0',9999,1,'none','${"d".repeat(40)}',NULL,NULL)`,
+    `DELETE FROM head_change ${which}`,
+    `UPDATE head_change SET state='other' ${which}`,
+    `UPDATE head_change SET revision=9998 ${which}`,
+  ]) {
+    db.exec("BEGIN");
+    const entry = recording("repo:r");
+    db.run(insertOf([headAt(500, 5_000, "e")]));
+    expect(() => entry(), "the read alone").not.toThrow();
+    db.run(direct);
+    expect(() => entry(), direct).toThrow("invalid recovery row change");
+    db.exec("ROLLBACK");
+  }
 });
 
 test.skipIf(!address)(
@@ -287,14 +327,86 @@ test.skipIf(!address)(
       expect(await kept()).toEqual([]);
       await trial(seed, (text) => sql.unsafe(text), kept, 120);
     }
-    const refusal = await sql
-      .unsafe("UPDATE observation SET details='{}' WHERE source='forge'")
-      .then(
-        () => "accepted",
-        (error: { errno?: unknown }) => String(error.errno),
-      );
-    expect(refusal).toMatch(/^23/);
+    for (const refused of [
+      "UPDATE observation SET details='{}' WHERE source='forge'",
+      "DELETE FROM head_change",
+      "UPDATE head_change SET state='other'",
+      "INSERT INTO head_change(p,binding,observed_ms,revision,event_id,head) VALUES ('repo:r','pull-0',9999,1,'none','d')",
+    ])
+      expect(
+        await sql.unsafe(refused).then(
+          () => "accepted",
+          (error: { errno?: unknown }) => String(error.errno),
+        ),
+        refused,
+      ).toMatch(/^23/);
     await sql.unsafe("UPDATE observation SET boundary='[]',details=details");
   },
   120_000,
+);
+
+test.skipIf(!address)(
+  "two PostgreSQL transactions at once keep the changes of both",
+  async () => {
+    await using database = await disposableDatabase(
+      address ?? "",
+      "storage",
+      [],
+      "C",
+    );
+    const sql = database.owner;
+    await migratePostgresHub(sql);
+    await sql.unsafe(HOME);
+    // The head goes to b and back. Whoever sees only its own read keeps less.
+    const [first, back, there] = [
+      headAt(1, 1_000, "a"),
+      headAt(3, 3_000, "a"),
+      headAt(2, 2_000, "b"),
+    ];
+    await sql.unsafe(insertOf([first]));
+    const [holder, waiter] = [0, 1].map(
+      () => new SQL(database.url, { max: 1 }),
+    ) as [SQL, SQL];
+    try {
+      const written = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const one = holder.begin(async (tx) => {
+        await tx.unsafe(insertOf([back]));
+        written.resolve();
+        await release.promise;
+      });
+      await written.promise;
+      let isDone = false;
+      const two = waiter
+        .unsafe(insertOf([there]))
+        .execute()
+        .finally(() => {
+          isDone = true;
+        });
+      const isWaiting = async () =>
+        (
+          await sql.unsafe(
+            "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
+          )
+        ).length > 0;
+      const deadline = Date.now() + 10_000;
+      while (!isDone && !(await isWaiting()) && Date.now() < deadline)
+        await Bun.sleep(10);
+      expect(isDone).toBe(false);
+      release.resolve();
+      await Promise.all([one, two]);
+    } finally {
+      await Promise.all([
+        holder.close({ timeout: 1 }),
+        waiter.close({ timeout: 1 }),
+      ]);
+    }
+    const kept = await sql.unsafe(
+      "SELECT revision,head FROM head_change ORDER BY observed_ms",
+    );
+    expect(
+      kept.map((row: { revision: unknown }) => Number(row.revision)),
+    ).toEqual([1, 2, 3]);
+  },
+  60_000,
 );

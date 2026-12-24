@@ -8,12 +8,17 @@
 -- write: the recovery log leaves it out, and replaying the reads makes it again.
 CREATE INDEX forge_read ON observation(p,binding,observed_ms,revision,event_id) WHERE source='forge';
 CREATE VIEW forge_head AS
-  SELECT p,binding,observed_ms,revision,event_id,head,state,closed_ms FROM (
+  SELECT p,binding,observed_ms,revision,event_id,head,state,
+    CASE WHEN closed_ms BETWEEN -9007199254740991 AND 9007199254740991 THEN closed_ms END AS closed_ms FROM (
     SELECT p,binding,observed_ms,revision,event_id,
-      CASE WHEN json_valid(details) THEN json_extract(details,'$.trust') END AS trust,
-      CASE WHEN json_valid(details) THEN json_extract(details,'$.observation.headSha') END AS head,
-      CASE WHEN json_valid(details) THEN json_extract(details,'$.observation.state') END AS state,
-      CASE WHEN json_valid(details) THEN json_extract(details,'$.observation.closedAtMs') END AS closed_ms
+      CASE WHEN json_valid(details) AND json_type(details,'$.trust')='text'
+        THEN json_extract(details,'$.trust') END AS trust,
+      CASE WHEN json_valid(details) AND json_type(details,'$.observation.headSha')='text'
+        THEN json_extract(details,'$.observation.headSha') END AS head,
+      CASE WHEN json_valid(details) AND json_type(details,'$.observation.state')='text'
+        THEN json_extract(details,'$.observation.state') END AS state,
+      CASE WHEN json_valid(details) AND json_type(details,'$.observation.closedAtMs')='integer'
+        THEN json_extract(details,'$.observation.closedAtMs') END AS closed_ms
     FROM observation WHERE source='forge') AS said
   WHERE trust='trusted' AND length(head)=40 AND head NOT GLOB '*[^0-9a-f]*';
 CREATE TABLE head_change (

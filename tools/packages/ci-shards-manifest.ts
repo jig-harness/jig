@@ -193,6 +193,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "a stored read cannot be rewritten, and what is no part of it can",
             "replaying the log makes the changes again, and the log leaves them out",
             "PostgreSQL keeps the same changes",
+            "two PostgreSQL transactions at once keep the changes of both",
           ],
           "tools/packages/hub-postgres-schema.test.ts": [
             "every SQLite schema step has a PostgreSQL side",
