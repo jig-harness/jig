@@ -158,6 +158,9 @@ export function spawnDriveIn(
       DRIVE_PR_FIXTURES: dir,
       DRIVE_PR_STATE_DIR: stateDir,
       DRIVE_PR_HANDOFF_DIR: join(dir, "handoff"),
+      // Its own name: a fixture that names `mailbox` for one drive leaves the
+      // next, defaulted drive without that mail.
+      DRIVE_PR_MAILBOX_DIR: join(dir, "drive-mailbox"),
       DRIVE_PR_CHURN_ROUNDS: "0",
       ...(opts.pacing === false ? {} : DRIVE_PACING_ENV),
       ...(opts.env ?? {}),

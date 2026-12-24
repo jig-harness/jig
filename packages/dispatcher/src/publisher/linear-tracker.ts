@@ -1,6 +1,7 @@
 // Scope: Linear-backed follow-up tracker adapter and Linear pickup title helper
 // for the publisher. Keeps GitHub merge verification alongside Linear reads,
 // comments (with pull request link + HMAC mark), and workflow state transitions.
+import { issueSourceKind } from "@jig/protocol/source-kind";
 import { issueItemOfBranch } from "@jig/protocol/attempt-branch";
 import { githubApi } from "./forge.ts";
 import {
@@ -22,13 +23,25 @@ import {
   type Written,
 } from "./tracker.ts";
 
+/** Whether the work is a Linear issue. One of a source without a tracker here
+ * is refused, so it never reads as GitHub's. */
+function isLinearIssue(workId: string): boolean {
+  const kind = issueSourceKind(workId);
+  if (kind === undefined || kind === "github") return false;
+  if (kind === "linear") return parseLinearWorkId(workId) !== undefined;
+  throw person(
+    "linear-work-invalid",
+    `Unsupported source: this host has no tracker of kind ${kind}`,
+  );
+}
+
 /** Resolve and validate a Linear route for a pickup or follow-up claim. */
 function requireLinearRoute(
   settings: PublisherSettings,
   workId: string,
   repo: string,
 ): LinearRoute | undefined {
-  if (!parseLinearWorkId(workId)) return undefined;
+  if (!isLinearIssue(workId)) return undefined;
   const checked = linearRoute(settings.linear, workId, repo);
   if ("refusal" in checked) throw person(checked.code, checked.detail);
   return checked.route;
@@ -184,7 +197,8 @@ export function linearAllowed(
   },
 ): boolean {
   const id = prepared.followup?.issueWorkId ?? prepared.workId;
-  if (!parseLinearWorkId(id)) return true;
+  const kind = issueSourceKind(id);
+  if (kind === undefined || kind === "github") return true;
   return !("refusal" in linearRoute(settings.linear, id, prepared.repo));
 }
 
