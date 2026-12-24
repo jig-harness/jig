@@ -670,7 +670,7 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
 | `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
 | `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. |
-| `pull-open` | A pull request that GitHub says closes the issue is open or a draft, or was not read since it changed. |
+| `pull-open` | A pull request that GitHub says closes the issue is open or a draft, or changed since the Hub read it. The Hub reads up to four changed ones again first, so the rest, and any that could not be read, still hold the issue back. The refusal names them, as many as fit, and counts the others. |
 | `source-unread`, `stale-evidence` | GitHub gave no usable answer, or the issue changed during each of three reads. |
 
 A Linear issue is named by the key that Linear shows:
