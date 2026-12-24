@@ -1,5 +1,4 @@
 import { closeSync, constants, fstatSync, openSync, writeSync } from "node:fs";
-import { isatty } from "node:tty";
 
 // One deadline over the whole stop: listeners, recovery log, database and the
 // logger's flush. A close that stalls past it ends the process, so a stop
@@ -24,8 +23,9 @@ export const LAST_LINES_MS = 1_000;
  * belongs to another user (`sudo -u`) cannot be opened again: write to it as
  * it is, rather than lose the records. */
 function lastLinesTarget() {
-  const terminal = isatty(2);
-  if (!terminal && !fstatSync(2).isFIFO()) return 2;
+  const stat = fstatSync(2);
+  const terminal = stat.isCharacterDevice();
+  if (!terminal && !stat.isFIFO()) return 2;
   try {
     return openSync(
       "/proc/self/fd/2",
