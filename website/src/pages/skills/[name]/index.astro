@@ -1,16 +1,13 @@
 ---
 import ModChip from "../../../components/ModChip.astro";
-import SideIndex from "../../../components/SideIndex.astro";
 import SkillCommand from "../../../components/SkillCommand.astro";
-import StatusMark from "../../../components/StatusMark.astro";
-import TermInfo from "../../../components/TermInfo.astro";
-import Relay from "../../../layouts/Relay.astro";
+import Reading from "../../../layouts/Reading.astro";
 import { skills } from "../../../lib/data/index.ts";
 import { type Doc as DocEntry, docsMatching } from "../../../lib/docs.ts";
 import { md, mdInline } from "../../../lib/markdown.ts";
-import { REPO_URL } from "../../../lib/routes.ts";
 import { modulesRunBy, stationsRunBy } from "../../../lib/skills-view.ts";
-import { withoutTitle } from "../../../lib/source.ts";
+import { sections, withoutTitle } from "../../../lib/source.ts";
+import { headingId } from "../../../lib/view.ts";
 
 // A skill's page is its human README when it has one, else its SKILL.md.
 export async function getStaticPaths() {
@@ -25,104 +22,76 @@ export async function getStaticPaths() {
 
 const { entry } = Astro.props as { entry: DocEntry };
 const { name } = Astro.params as { name: string };
-const all = skills();
-const skill = all.find((s) => s.name === name);
+const skill = skills().find((s) => s.name === name);
 const from = `${entry.id}.md`;
-const body = withoutTitle((entry.body ?? "").replace(/^---[\s\S]*?---\n/, ""));
-const bodyHtml = await md(body, from);
-const purposeHtml = skill ? await mdInline(skill.purpose, "plugin/README.md") : "";
-const relationsHtml = skill?.relations ? await mdInline(skill.relations, "plugin/README.md") : "";
+const text = withoutTitle((entry.body ?? "").replace(/^---[\s\S]*?---\n/, ""));
 const mods = modulesRunBy(name);
 const stations = stationsRunBy(name);
 const agent = skill?.agent ?? name === "review-arbiter";
-const hasContract = entry.id.endsWith("/README");
 ---
 
-<Relay title={name} description={skill?.purpose.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[`*]/g, "")}>
-  <section class="page wrap with-side">
-    <SideIndex
-      title={`${all.filter((s) => !s.agent).length} skills, 1 agent`}
-      items={all.map((s) => ({ label: s.name, href: `/skills/${s.name}/`, current: s.name === name }))}
-    />
-    <article class="main" style="--main-max:800px">
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/skills/">Skills</a><span aria-hidden="true">/</span><span>{name}</span></nav>
-      <span class="label">{skill?.agent ? "Agent" : "Skill"}{mods.length > 0 && " · runs"}</span>
-      {mods.map((m) => <span class="chip-gap"><ModChip id={m.id} size="small" /></span>)}
+<Reading
+  title={name}
+  code
+  description={skill?.purpose.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[`*]/g, "")}
+  lead={skill && `<p>${await mdInline(skill.purpose, "plugin/README.md")}</p>`}
+  sections={sections(text).filter((s) => s.title).map((s) => ({ label: s.title.replace(/[`*]/g, ""), href: `#${headingId(s.title)}` }))}
+  source={from}
+>
+  <div class="run">
+    <SkillCommand name={name} command={skill?.command} agent={agent} />
+    <dl>
+      {skill?.relations && <div><dt>Works with</dt><dd set:html={await mdInline(skill.relations, "plugin/README.md")} /></div>}
       {
         stations.length > 0 && (
-          <div class="stations">
-            <span class="label"><a href="/factory/">In the factory</a><TermInfo term="station" /></span>
-            {stations.map((t) => (
-              <a class="station" href={t.href}>
-                <StatusMark kind="skill" />
-                <span class="vh">Runs station: </span>
-                {t.label}
-              </a>
-            ))}
+          <div>
+            <dt>On the line</dt>
+            <dd>{stations.map((t, i) => <>{i > 0 && ", "}<a href={t.href}>{t.label}</a></>)}</dd>
           </div>
         )
       }
-      <h1>{name}</h1>
-      <SkillCommand name={name} command={skill?.command} agent={agent} />
-      {purposeHtml && <p class="purpose" set:html={purposeHtml} />}
-      {
-        relationsHtml && (
-          <p class="relations">
-            <span class="label">Works with{skill?.family && ` · ${skill.family.name}`}</span> <span set:html={relationsHtml} />
-          </p>
-        )
-      }
-      <div class="prose doc" set:html={bodyHtml} />
-      <p class="source">
-        <a class="out" href={`${REPO_URL}/blob/main/${from}`}>Source: {from}</a>
-        {hasContract && <a href={`/skills/${name}/skill/`}>The agent's contract (SKILL.md)</a>}
-      </p>
-    </article>
-  </section>
-</Relay>
+      {mods.length > 0 && <div><dt>Modules</dt><dd>{mods.map((m) => <><ModChip id={m.id} />{" "}</>)}</dd></div>}
+      {entry.id.endsWith("/README") && <div><dt>For agents</dt><dd><a href={`/skills/${name}/skill/`}>The procedure an agent follows (SKILL.md)</a></dd></div>}
+    </dl>
+  </div>
+  <div class="prose doc" set:html={await md(text, from)} />
+</Reading>
 
 <style>
-  .chip-gap {
-    margin-left: 6px;
+  .run {
+    margin: 26px 0 34px;
+    padding: 22px 24px 8px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: radial-gradient(ellipse at 95% -35%, color-mix(in srgb, var(--accent) 21%, transparent), transparent 65%), var(--card);
   }
-  .stations {
-    display: flex;
-    gap: 6px 16px;
-    flex-wrap: wrap;
-    align-items: center;
-    margin-top: 8px;
-    font-size: 14px;
+  .run :global(.cmd) {
+    max-width: none;
   }
-  .station {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-  }
-  h1 {
-    margin: 8px 0 14px;
-    font-family: var(--mono);
-    font-size: clamp(32px, 3.6vw, 52px);
-    line-height: 1.05;
-    letter-spacing: -0.03em;
-    font-weight: 500;
-    overflow-wrap: anywhere;
-  }
-  .purpose {
-    margin: 16px 0 0;
-    font-size: clamp(17px, 1.35vw, 19px);
-    line-height: 1.55;
-    max-width: 66ch;
-    text-wrap: pretty;
-  }
-  .relations {
-    margin: 12px 0 0;
+  dl {
+    margin: 14px 0 0;
     font-size: 15px;
     line-height: 1.55;
-    max-width: 66ch;
   }
-  .doc {
-    margin-top: 28px;
+  dl > div {
+    display: grid;
+    grid-template-columns: 110px minmax(0, 1fr);
+    gap: 2px 18px;
+    padding: 12px 0;
     border-top: 1px solid var(--line);
-    padding-top: 6px;
+  }
+  dt {
+    color: var(--muted);
+  }
+  dd {
+    margin: 0;
+  }
+  @media (max-width: 560px) {
+    .run {
+      padding-inline: 16px;
+    }
+    dl > div {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>

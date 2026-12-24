@@ -1,12 +1,12 @@
 ---
-import Relay from "../../../layouts/Relay.astro";
-import Idea from "../../../components/module/Idea.astro";
-import Mechanics from "../../../components/module/Mechanics.astro";
-import Practice from "../../../components/module/Practice.astro";
-import Rail from "../../../components/module/Rail.astro";
-import { moduleDoc, modules } from "../../../lib/data/index.ts";
-import { mdInline } from "../../../lib/markdown.ts";
-import "../../../styles/module.css";
+import Glance from "../../../components/module/Glance.astro";
+import Level from "../../../components/module/Level.astro";
+import NextPage from "../../../components/NextPage.astro";
+import Reading from "../../../layouts/Reading.astro";
+import { criteriaOf, moduleDoc, moduleMeta, modules } from "../../../lib/data/index.ts";
+import { LEVEL_NAME, LEVELS } from "../../../lib/data/modules.ts";
+import { md, mdInline } from "../../../lib/markdown.ts";
+import { headingId } from "../../../lib/view.ts";
 
 export function getStaticPaths() {
   return modules().map((m) => ({ params: { id: m.id } }));
@@ -15,41 +15,115 @@ export function getStaticPaths() {
 const { id } = Astro.params as { id: string };
 const all = modules();
 const at = all.findIndex((m) => m.id === id);
-const meta = all[at];
-if (!meta) throw new Error(`no module ${id}`);
-const prev = all[at - 1];
-const next = all[at + 1];
-const summary = moduleDoc(id).problem.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*`]/g, "");
-const areaHtml = await mdInline(meta.area, "modules/README.md");
+const [prev, next] = [all[at - 1], all[at + 1]].map((m) => m && { label: `${m.id} ${m.title}`, href: `/modules/${m.id}/` });
+const meta = moduleMeta(id);
+const doc = moduleDoc(id);
+const from = `${meta.dir}/README.md`;
+const criteria = criteriaOf(id);
+const summary = doc.problem.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*`]/g, "");
+const levels = await Promise.all(
+  LEVELS.map(async (level) => ({
+    level,
+    html: await mdInline(doc.levels[level], from),
+    criteria: criteria.list.filter((c) => c.level === level),
+  })),
+);
+const demote = (text: string) => text.replace(/^### /gm, "#### ").replace(/^## /gm, "### ");
+const rendered = async (text: string) => (text ? await md(demote(text), from) : "");
+const body = await Promise.all(
+  doc.body.map(async (s) => ({
+    id: headingId(s.title),
+    label: s.title.replace(/[`*]/g, ""),
+    title: await mdInline(s.title, from),
+    html: await rendered(s.body),
+  })),
+);
+const statusHtml = await rendered(doc.status);
+const sections = [
+  { label: "The rule", href: "#invariant" },
+  { label: "Levels", href: "#maturity-levels" },
+  ...LEVELS.map((l) => ({ label: LEVEL_NAME[l], href: `#${l}` })),
+  ...(doc.steps ? [{ label: "How to adopt it", href: "#adoption-steps" }] : []),
+  ...body.map((b) => ({ label: b.label, href: `#${b.id}` })),
+  { label: "In your tools", href: "#mappings" },
+  ...(statusHtml ? [{ label: "What Jig provides", href: "#status" }] : []),
+];
 ---
 
+<Reading
+  title={`${id} ${meta.title}`}
+  heading={`<span class="mod-id">${id}</span> ${meta.title}`}
+  description={summary}
+  lead={await mdInline(doc.problem, from)}
+  sections={sections}
+  source={from}
+>
+  <span id="idea"></span>
+  <Glance id={id} />
 
-<Relay title={`${id} ${meta.title}`} description={summary}>
-  <section class="page wrap">
-    <nav class="crumbs" aria-label="Breadcrumb">
-      <a href="/modules/">Modules</a><span aria-hidden="true">/</span><span>{id}</span>
-      <span class="grow"></span>
-      {prev && <a href={`/modules/${prev.id}/`}>← {prev.id}</a>}
-      {next && <a href={`/modules/${next.id}/`}>{next.id} →</a>}
-    </nav>
-
-    <div class="layout">
-      <article class="main">
-        <header class="head">
-          <span class="mod-id">{id}</span>
-          <h1 class="display">{meta.title}</h1>
-          <span class="area" set:html={areaHtml} />
-        </header>
-
-        <Idea id={id} />
-        <Practice id={id} />
-        <Mechanics id={id} />
-      </article>
-      <Rail id={id} />
-    </div>
+  <section class="part" id="invariant">
+    <h2>The rule</h2>
+    <div class="prose rule" set:html={await md(doc.invariant, from)} />
+    {doc.invariantNotes && <div class="prose" set:html={await md(doc.invariantNotes, from)} />}
   </section>
-</Relay>
 
-<script>
-  import "../../../scripts/module.ts";
-</script>
+  <section class="part" id="maturity-levels">
+    <h2>What each level asks</h2>
+    <p class="note">Each level builds on the one before it. The <a href="/skills/audit/">audit</a> scores a repository against the checks listed here.</p>
+    {levels.map((l) => <Level {...l} />)}
+    {doc.levelNotes && <div class="prose after" set:html={await md(doc.levelNotes, from)} />}
+  </section>
+
+  {doc.steps && (
+    <section class="part" id="adoption-steps">
+      <h2>How to adopt it</h2>
+      <div class="prose" set:html={await md(doc.steps, from)} />
+    </section>
+  )}
+
+  <span id="mechanics"></span>
+  {body.map((b) => (
+    <section class="part" id={b.id}>
+      <h2 set:html={b.title} />
+      <div class="prose" set:html={b.html} />
+    </section>
+  ))}
+
+  <section class="part" id="mappings">
+    <h2>In your tools</h2>
+    <p>The same rule, written out for specific CI providers, hook managers and trackers.</p>
+    <a class="go" href={`/modules/${id}/mappings/`}>Read the {id} mappings</a>
+  </section>
+
+  {statusHtml && (
+    <section class="part" id="status">
+      <h2>What Jig provides</h2>
+      <div class="prose" set:html={statusHtml} />
+    </section>
+  )}
+  <NextPage prev={prev} next={next} />
+</Reading>
+
+<style is:global>
+  .mod-id {
+    color: var(--accent);
+  }
+</style>
+<style>
+  .rule {
+    padding: 24px 28px 8px;
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+    border-radius: 16px;
+    background: radial-gradient(ellipse at 95% -35%, color-mix(in srgb, var(--accent) 21%, transparent), transparent 65%), var(--card);
+    font-size: 17.5px;
+  }
+  .rule + .prose,
+  .after {
+    margin-top: 22px;
+  }
+  @media (max-width: 560px) {
+    .rule {
+      padding: 18px 18px 4px;
+    }
+  }
+</style>

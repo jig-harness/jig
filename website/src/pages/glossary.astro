@@ -1,9 +1,8 @@
 ---
-import Relay from "../layouts/Relay.astro";
+import Reading from "../layouts/Reading.astro";
 import { slug } from "../lib/glossary.ts";
 import { glossary } from "../lib/data/index.ts";
 import { mdInline } from "../lib/markdown.ts";
-import { REPO_URL } from "../lib/routes.ts";
 
 const entries = glossary();
 const groupNames = [...new Set(entries.map((e) => e.group))];
@@ -23,23 +22,20 @@ const groups = await Promise.all(
 );
 ---
 
-<Relay title="Glossary" description={`${entries.length} terms of art, in plain language.`}>
-  <section class="page wrap">
-    <div class="intro">
-      <span class="eyebrow">Glossary · {entries.length} terms</span>
-      <h1 class="display">Every term of art, in plain language.</h1>
-      <p>
-        Anywhere on this site, a term with a dotted underline shows its definition when you point at it or tab to it. This
-        page is where those definitions live; a term in <em>italics</em> inside a definition links to its own entry.
-      </p>
-    </div>
+<Reading
+  title="Glossary"
+  description="Every term of art, in plain language."
+  lead="<p>Point at a word with a dotted underline on any page of this site, or tab to it, and its definition opens beside it. All of them are listed here.</p>"
+  source="GLOSSARY.md"
+  wide
+>
     <div class="bar">
       <label class="find" data-find hidden>
         <span>Find</span>
         <input type="search" placeholder="drift, HITL, worktree…" autocomplete="off" data-find-input />
       </label>
       <nav class="groups" aria-label="Groups">
-        {groups.map((g) => <a href={`#${g.id}`}>{g.name} <span data-group-count={g.id}>{g.terms.length}</span></a>)}
+        {groups.map((g) => <a href={`#${g.id}`}>{g.name}</a>)}
       </nav>
       <span class="shown muted" data-shown></span>
     </div>
@@ -59,9 +55,7 @@ const groups = await Promise.all(
       ))
     }
     <p class="none" data-none hidden>No term matches. Try a shorter word, or browse the groups above.</p>
-    <p class="source"><a class="out" href={`${REPO_URL}/blob/main/GLOSSARY.md`}>Source: GLOSSARY.md</a></p>
-  </section>
-</Relay>
+</Reading>
 
 <script>
   // The glossary's filter: narrows the list to the entries whose term or
@@ -83,8 +77,6 @@ const groups = await Promise.all(
           if (hit) count++;
         }
         section.hidden = count === 0;
-        const counter = document.querySelector(`[data-group-count="${section.dataset.group}"]`);
-        if (counter) counter.textContent = String(count);
         total += count;
       }
       shown.textContent = q ? `${total} shown` : "";
@@ -96,7 +88,7 @@ const groups = await Promise.all(
 <style>
   .bar {
     position: sticky;
-    top: 63px;
+    top: 0;
     z-index: 5;
     background: var(--bg);
     padding: 10px 0;
@@ -144,19 +136,16 @@ const groups = await Promise.all(
     border-color: var(--accent);
     background: var(--accent-soft);
   }
-  .groups span {
-    font-size: 12px;
-    color: var(--muted);
-  }
   .shown {
     font-size: 13.5px;
   }
   h2 {
     font-family: var(--sans);
-    font-size: 24px;
+    font-size: clamp(27px, 2.4vw, 36px);
+    letter-spacing: -0.045em;
     font-weight: 650;
-    margin: 32px 0 6px;
-    scroll-margin-top: 140px;
+    margin: 40px 0 6px;
+    scroll-margin-top: 96px;
   }
   dl {
     margin: 0;
@@ -167,7 +156,7 @@ const groups = await Promise.all(
     gap: 4px 28px;
     padding: 12px 0;
     border-bottom: 1px solid var(--line);
-    scroll-margin-top: 140px;
+    scroll-margin-top: 96px;
   }
   .entry:target dt {
     background: var(--accent-soft);

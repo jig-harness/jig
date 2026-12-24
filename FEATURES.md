@@ -1,17 +1,17 @@
-# What you get
+# What Jig includes
 
-The [modules](modules/README.md) state Jig's practices as rules that name no
-tool. This page is the other view: what a team can run, install or copy from
-Jig, and the practice each one carries out. The
+This page lists what a team can run, install or copy from Jig, with the
+practice behind each part. The [modules](modules/README.md) state those
+practices as rules that name no tool. The
 [skills and commands](plugin/README.md) come from one plugin, installed once
 per machine user. The [quality gates](GLOSSARY.md) (checks a change must pass),
 templates and reference tools ship with their modules. A team's own values,
 such as its gate command, reviewers and issue-tracker labels, live in one
 [configuration](plugin/CONFIGURATION.md) file the skills read when they run.
 
-Jig comes in two steps. In your session, on a repository no hub manages, a
-person starts the skills, and no server runs. With a hub, Jig starts the
-work by itself, on one machine or many
+You can run Jig in your own session or with a hub. In your session, on a
+repository no hub manages, a person starts the skills and no server runs. With
+a hub, Jig starts the work by itself, on one machine or many
 ([what that takes](#work-that-starts-by-itself-with-a-hub)).
 
 Everything here keeps a person on the decisions that matter: the intent, the
@@ -79,7 +79,7 @@ checked. Outside a drive, an agent fixes a failed CI run from its log. After
 the merge, an agent settles what the merge still owes, from the tracker item
 to the release, with the evidence for each.
 
-A drive survives its driver. Its state lives in a
+A drive does not depend on the session that started it. Its state lives in a
 [drive ledger](GLOSSARY.md) on the pull request, so a drive started on one
 machine resumes on another. A driver that dies, or stays alive without
 progress, can be taken over from any clone, and a driver that is making
@@ -171,7 +171,7 @@ escalate to a person. It reads code and never edits.
 "The session worked something out at two in the morning. By nine it was
 gone."
 
-[Reflection](GLOSSARY.md) is a step in the process, not a meeting. `reflect`
+[Reflection](GLOSSARY.md) happens while the work is being done. `reflect`
 runs at a natural end: a converged drive, an addressed review, the end of a
 session, or before a worktree is removed. It reads what the session recorded
 about the repository's scaffolding, merges duplicates, names each finding's
@@ -200,8 +200,8 @@ before it may block anything.
 way."
 
 `adr` creates, updates and checks [decision records](GLOSSARY.md) and the
-machine-readable rules derived from them, so a settled decision becomes
-something a review can test rather than a document nobody reopens. `decide`
+machine-readable rules derived from them, so a review can test whether a
+change keeps to what was decided. `decide`
 settles a technical dilemma by searching the repository's precedent first,
 then ruling or escalating to a person with a cited decision sheet. `explain`
 writes a cited, commit-dated explainer of how part of the system works
@@ -244,7 +244,7 @@ changes.
 - **Practice:** [M6](modules/M6-feature-delivery-pipeline/)
 - **On the roadmap:** the greenfield kickoff as skills (roadmap item 3)
 
-## Gates that ship with their tests, each on a named rung
+## Gates that come with their own tests
 
 "The pull request looked fine, merged, and main went red."
 
@@ -338,7 +338,7 @@ report for each repository and kind.
 - **On the roadmap:** a runnable workspace lifecycle for other runtimes
   (Later); collecting what is only reported, and more kinds (roadmap item 24)
 
-## One configuration file, read in layers
+## A configuration file the skills share
 
 "We copied the scripts and typed our gate command and tracker labels into
 each one. Every upgrade since has been a merge by hand."
@@ -351,8 +351,8 @@ single run. Every field is documented with its default and the skills that
 read it, and the audit checks the configuration against the repository.
 Each binding to a named tool stands behind an interface. The skills reach
 the issue tracker through a small [tracker interface](GLOSSARY.md), with
-adapters for Linear, GitHub Issues and Jira. Another tracker is a new
-adapter, not a change to the skills. [EXTENDING.md](plugin/EXTENDING.md)
+adapters for Linear, GitHub Issues and Jira. To support another tracker,
+someone writes a new adapter, and the skills stay as they are. [EXTENDING.md](plugin/EXTENDING.md)
 lists every point where an organization plugs in its own commands, skills,
 reviewers and stores.
 `/jig:jig` tells an agent which skill fits a task and where a value or a

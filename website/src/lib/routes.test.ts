@@ -102,16 +102,16 @@ describe("resolveHref", () => {
     );
   });
 
-  test("points a getting-started section of the plugin README at getting started", () => {
+  test("points every section of the plugin README at the plugin guide", () => {
     expect(resolveHref("#install-the-plugin", "plugin/README.md")).toBe(
-      "/adopt/#install-the-plugin",
+      "/adopt/plugin/#install-the-plugin",
     );
     expect(
       resolveHref(
         "../plugin/README.md#set-up-from-an-agent-session",
         "docs/x.md",
       ),
-    ).toBe("/adopt/#set-up-from-an-agent-session");
+    ).toBe("/adopt/plugin/#set-up-from-an-agent-session");
     expect(resolveHref("../plugin/README.md#where-it-works", "docs/x.md")).toBe(
       "/adopt/plugin/#where-it-works",
     );

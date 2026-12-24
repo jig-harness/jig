@@ -1,12 +1,11 @@
 ---
 import ActorLine from "../../components/ActorLine.astro";
 import ModChip from "../../components/ModChip.astro";
-import StatusMark from "../../components/StatusMark.astro";
-import TermInfo from "../../components/TermInfo.astro";
-import Relay from "../../layouts/Relay.astro";
+import Reading from "../../layouts/Reading.astro";
 import { type Actor, DESIGN_NOT_BUILT, stationLabel } from "../../lib/data/factory.ts";
 import { factory, skills } from "../../lib/data/index.ts";
 import { mdInline } from "../../lib/markdown.ts";
+import { headingId } from "../../lib/view.ts";
 import { modulesRunBy, stationsRunBy } from "../../lib/skills-view.ts";
 
 const all = skills();
@@ -21,18 +20,18 @@ const rows = await Promise.all(
   })),
 );
 // The groups in the order the plugin README lists them, then the agent.
-const groups: { title?: string; blurbHtml?: string; agent: boolean; rows: typeof rows }[] = [];
+const groups: { id: string; title: string; blurbHtml?: string; agent: boolean; rows: typeof rows }[] = [];
 for (const r of rows) {
-  const title = r.family?.name;
+  const title = r.agent ? "The agent" : (r.family?.name ?? "Skills").replace(/\.$/, "");
   let g = groups.find((x) => x.agent === r.agent && x.title === title);
-  if (!g) groups.push((g = { title, blurbHtml: r.blurbHtml, agent: r.agent, rows: [] }));
+  if (!g) groups.push((g = { id: headingId(title), title, blurbHtml: r.blurbHtml, agent: r.agent, rows: [] }));
   g.rows.push(r);
 }
 const STATION_NOTE: Record<string, string> = {
-  audit: "Inspects the factory itself, outside the stations",
-  "promote-memory": "The learning loop around both levels",
-  reflect: "The learning loop around both levels",
-  "review-reflections": "The learning loop around both levels",
+  audit: "Inspects the repository, outside the line",
+  "promote-memory": "The learning loop",
+  reflect: "The learning loop",
+  "review-reflections": "The learning loop",
 };
 const f = factory();
 const unrun: { station: string; href: string; actors: Actor[] }[] = [...f.pipeline, ...f.line]
@@ -45,172 +44,106 @@ const unrun: { station: string; href: string; actors: Actor[] }[] = [...f.pipeli
 unrun.push({ station: "Design · every stage", href: "/factory/#station-band", actors: [{ kind: "person", note: "accepts each stage's artifact" }, ...DESIGN_NOT_BUILT.everyStage] });
 ---
 
-<Relay title="Skills" description="The skills that run Jig's modules for you, and the stations no skill runs.">
-  <section class="page wrap">
-    <div class="intro">
-      <span class="eyebrow">Skills · {all.filter((s) => !s.agent).length} skills and 1 agent</span>
-      <h1 class="display">The skills that run Jig's modules for you.</h1>
-      <p>They all come from one plugin, installed once per machine user: <a href="/adopt/">install and configure it</a>.</p>
-    </div>
-    <div class="th"><span aria-hidden="true">Skill</span><span aria-hidden="true">What it does</span><span><span aria-hidden="true">Runs station</span><TermInfo term="station" /></span><span aria-hidden="true">Runs module</span></div>
-    {
-      groups.map((g) => (
-        <>
-          {g.agent ? (
-            <>
-              <h2 class="h2">Agent</h2>
-              <p class="muted small">In Claude Code, skills call it themselves when a finding is contested; you do not invoke it by hand. Codex plugins carry no agents: see the <a href="/adopt/plugin/#codex-notes">Codex notes</a>.</p>
-            </>
-          ) : (
-            g.title && (
-              <>
-                <h2 class="h2">{g.title}</h2>
-                {g.blurbHtml && <p class="muted small" set:html={g.blurbHtml} />}
-              </>
-            )
-          )}
-          <ol class="rows">
-            {g.rows.map((s) => (
-              <li>
-                <a class="name" href={`/skills/${s.name}/`}>{s.name}</a>
-                <span class="purpose">
-                  <span set:html={s.purposeHtml} />
-                  {s.relationsHtml && (
-                    <span class="relations">
-                      <span class="rel-label">Works with</span> <span set:html={s.relationsHtml} />
-                    </span>
-                  )}
-                </span>
-                <span class="stations">
-                  {s.stations.map((t) => (
-                    <a href={t.href}>
-                      <StatusMark kind="skill" />
-                      <span class="vh">Runs station: </span>
-                      <span>{t.label}</span>
-                    </a>
-                  ))}
-                  {s.stations.length === 0 && <span class="muted">{STATION_NOTE[s.name] ?? "Used at many stations"}</span>}
-                </span>
-                <span class="mods">
-                  {s.mods.map((m) => <ModChip id={m.id} />)}
-                  {s.mods.length === 0 && <span class="muted">{s.agent ? "Called by the review skills" : "Supports every module; runs none on its own"}</span>}
-                </span>
-              </li>
-            ))}
-          </ol>
-        </>
-      ))
-    }
-    <h2 class="h2" id="unrun">Stations no skill runs<TermInfo term="station" /></h2>
-    <p class="muted small">From <a href="/factory/">the factory page</a>: the stations a person runs, and the ones still on the roadmap, with their item.</p>
-    <ul class="unrun">
+<Reading
+  title="Skills"
+  description="The skills that run Jig's modules for you, and the steps no skill runs."
+  lead={`<p>A skill is a procedure your coding agent loads for a particular job. Jig's skills come in one plugin, which you <a href="/adopt/">install once</a> per machine user.</p>`}
+  sections={[...groups.map((g) => ({ label: g.title, href: `#${g.id}` })), { label: "Steps no skill runs", href: "#unrun" }]}
+  source="plugin/README.md"
+  wide
+>
+  {
+    groups.map((g) => (
+      <section class="part" id={g.id}>
+        <h2>{g.title}</h2>
+        {g.agent ? (
+          <p class="note">In Claude Code, the review skills call it when a finding is contested; you do not start it by hand. Codex plugins carry no agents: see the <a href="/adopt/plugin/#codex-notes">Codex notes</a>.</p>
+        ) : (
+          g.blurbHtml && <p class="note" set:html={g.blurbHtml} />
+        )}
+        <ul class="rows">
+          {g.rows.map((s) => (
+            <li>
+              <a class="name" href={`/skills/${s.name}/`}>{s.name}</a>
+              <div class="what">
+                <p set:html={s.purposeHtml} />
+                {s.relationsHtml && <p class="with">Works with: <span set:html={s.relationsHtml} /></p>}
+              </div>
+              <div class="where">
+                {s.stations.length > 0 ? s.stations.map((t) => <a href={t.href}><span class="vh">On the line: </span>{t.label}</a>) : <span>{s.agent ? "Called by the review skills" : (STATION_NOTE[s.name] ?? "Used at many steps")}</span>}
+                {s.mods.length > 0 && <span class="mods">{s.mods.map((m) => <ModChip id={m.id} />)}</span>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+    ))
+  }
+  <section class="part" id="unrun">
+    <h2>Steps no skill runs</h2>
+    <p class="note">A person takes these steps, or they are still on the roadmap. The rest of the line is on <a href="/factory/line/">its own page</a>.</p>
+    <ul class="rows">
       {
         unrun.map((u) => (
-          <li>
+          <li class="unrun">
             <a href={u.href}>{u.station}</a>
-            <span class="actors">{u.actors.map((a) => <ActorLine actor={a} />)}</span>
+            <div class="actors">{u.actors.map((a) => <ActorLine actor={a} />)}</div>
           </li>
         ))
       }
     </ul>
   </section>
-</Relay>
+</Reading>
 
 <style>
-  .th,
-  .rows li {
-    display: grid;
-    grid-template-columns: 250px minmax(0, 1.6fr) minmax(0, 1fr) 150px;
-    gap: 6px 28px;
-  }
-  .th {
-    font-size: 12px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--muted);
-    padding-bottom: 6px;
-    border-bottom: 1px solid var(--line);
-    font-weight: 600;
-  }
   .rows {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-  .rows li {
-    padding: 14px 0;
-    border-bottom: 1px solid var(--line);
-    align-items: baseline;
-  }
-  .name {
-    font-family: var(--mono);
-    font-weight: 600;
-    font-size: 15px;
-    overflow-wrap: anywhere;
-  }
-  .purpose {
-    font-size: 15px;
-    line-height: 1.55;
-  }
-  .relations {
-    display: block;
-    margin-top: 6px;
-    font-size: 14px;
-    line-height: 1.5;
-    color: var(--muted);
-  }
-  .rel-label {
-    font-size: 11.5px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    font-weight: 600;
-  }
-  .stations {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    min-width: 0;
-    font-size: 13.5px;
-    line-height: 1.35;
-  }
-  .stations a {
-    display: flex;
-    gap: 7px;
-    align-items: flex-start;
-  }
-  .stations :global(.mark) {
-    margin-top: 3px;
-  }
-  .mods {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-    font-size: 13.5px;
-  }
-  .h2 {
-    font-family: var(--sans);
-    font-size: 21px;
-    font-weight: 650;
-    margin: 34px 0 4px;
-  }
-  .small {
-    margin: 0 0 10px;
-    font-size: 14.5px;
-    max-width: 72ch;
-  }
-  .unrun {
     list-style: none;
     margin: 0;
     padding: 0;
     border-top: 1px solid var(--line);
   }
-  .unrun li {
+  .rows li {
     display: grid;
-    grid-template-columns: 260px minmax(0, 1fr);
-    gap: 4px 28px;
-    padding: 11px 0;
+    grid-template-columns: 170px minmax(0, 1fr) 190px;
+    gap: 6px 28px;
+    padding: 18px 0;
     border-bottom: 1px solid var(--line);
-    align-items: baseline;
+  }
+  .name {
+    color: var(--accent);
+    font: 600 14.5px/1.6 var(--mono);
+    text-decoration: none;
+  }
+  .name:hover {
+    text-decoration: underline;
+  }
+  .what p {
+    margin: 0;
+    max-width: 74ch;
+    font-size: 15.5px;
+    line-height: 1.55;
+  }
+  .what .with {
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .where {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .mods {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 3px;
+  }
+  .rows .unrun {
+    grid-template-columns: 260px minmax(0, 1fr);
   }
   .actors {
     display: flex;
@@ -220,12 +153,9 @@ unrun.push({ station: "Design · every stage", href: "/factory/#station-band", a
   .actors :global(.actor) {
     font-size: 14.5px;
   }
-  @media (max-width: 1079px) {
-    .th {
-      display: none;
-    }
+  @media (max-width: 1050px) {
     .rows li,
-    .unrun li {
+    .rows .unrun {
       grid-template-columns: minmax(0, 1fr);
     }
   }

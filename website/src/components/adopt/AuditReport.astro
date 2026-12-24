@@ -1,0 +1,228 @@
+---
+// The audit's report, drawn small with made-up scores for example/web: what
+// the real sheet shows, in its order (plugin/skills/audit/references/
+// report-sheet.md). The three parts light up from the list beside it.
+import { modules } from "../../lib/data/index.ts";
+import DeviceFrame from "../DeviceFrame.astro";
+import ReplayButton from "../ReplayButton.astro";
+
+const title = new Map(modules().map((m) => [m.id, m.title]));
+/** Met criteria, criteria short of the target, criteria beyond it. */
+const ROWS = [
+  { id: "M0", met: 2, gap: 2, beyond: 3 },
+  { id: "M1", met: 3, gap: 1, beyond: 4 },
+  { id: "M2", met: 4, gap: 0, beyond: 2 },
+  { id: "M7", met: 2, gap: 2, beyond: 4 },
+  { id: "M9", met: 1, gap: 1, beyond: 3 },
+] as const;
+const FIRST = [
+  { id: "R1", what: "Make the existing CI a merge gate", why: "The tests run on each pull request, but a red run does not stop the merge.", size: "Small effort" },
+  { id: "R2", what: "Name the gate command in the instruction file", why: "An agent cannot find out which command checks its work.", size: "Small effort" },
+];
+const PARTS = [
+  { id: "modules", name: "How each module stands", text: "Each row is a practice. A filled mark is something the repository already does, an amber ring is missing for the level you aim for, and a faint mark lies beyond it." },
+  { id: "first", name: "What to do first", text: "The recommendations come in order of what they gain for the work they take. Each says what the audit found, where it found it, and the next step." },
+  { id: "decisions", name: "Your decision", text: "You accept, change or decline each one in the report, then copy your decisions back to your agent. A declined recommendation is not suggested again until the reason you gave changes." },
+];
+let k = 0;
+const wait = () => `--i:${k++}`;
+---
+
+<div class="report" data-picks data-play>
+  <div class="side">
+    {PARTS.map((p) => <button type="button" data-pick={p.id} disabled>{p.name}</button>)}
+    <div class="stack">{PARTS.map((p) => <p data-for={p.id}>{p.text}</p>)}</div>
+    <ReplayButton />
+  </div>
+  <DeviceFrame kind="desktop" label="Sample data">
+    <div class="sheet">
+      <div class="top"><strong>example/web</strong><span>Audit against Team/Standard</span></div>
+      <div class="area modules">
+        {ROWS.map((r) => (
+          <div class="row" style={wait()}>
+            <span class="id">{r.id}</span>
+            <span class="name">{title.get(r.id)}</span>
+            <span class="marks">
+              {Array.from({ length: r.met }, () => <i class="met" />)}
+              {Array.from({ length: r.gap }, () => <i class="gap" />)}
+              {Array.from({ length: r.beyond }, () => <i />)}
+            </span>
+          </div>
+        ))}
+      </div>
+      <h3>Start here</h3>
+      <div class="area first">
+        {FIRST.map((f) => (
+          <div class="rec" style={wait()}>
+            <span class="id">{f.id}</span>
+            <div>
+              <strong>{f.what}</strong>
+              <p>{f.why}</p>
+              <span class="size">{f.size}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div class="area decisions" style={wait()}>
+        <span>R1</span><b class="yes">Accept</b><span>R2</span><b>Decline: next month</b>
+      </div>
+    </div>
+  </DeviceFrame>
+</div>
+
+<style>
+  .report {
+    display: grid;
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr);
+    gap: clamp(28px, 5vw, 76px);
+    align-items: center;
+  }
+  .side > button:not(.replay) {
+    display: block;
+    width: 100%;
+    min-height: 54px;
+    padding: 0 18px;
+    border: 0;
+    border-left: 2px solid var(--line);
+    background: none;
+    color: var(--muted);
+    font: 650 18px/1.3 var(--sans);
+    letter-spacing: -0.02em;
+    text-align: left;
+    cursor: pointer;
+  }
+  .side > button:not(.replay):hover {
+    color: var(--ink);
+  }
+  .side > button[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 7%, transparent);
+    color: var(--accent);
+  }
+  .side .stack {
+    margin: 22px 0 6px;
+  }
+  .side p {
+    margin: 0;
+    line-height: 1.6;
+  }
+  .report:not(.live) .side p + p {
+    margin-top: 12px;
+  }
+  .sheet {
+    display: grid;
+    gap: 14px;
+    padding: clamp(14px, 2vw, 26px);
+  }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 14px;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .top strong {
+    font: 500 19px var(--mono);
+  }
+  .top span,
+  .rec p,
+  .size {
+    color: var(--muted);
+    font-size: 14.5px;
+  }
+  .sheet h3 {
+    margin: 4px 0 -4px;
+    font-size: 18px;
+    letter-spacing: -0.02em;
+  }
+  .area {
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: var(--card);
+    transition:
+      border-color 0.3s,
+      box-shadow 0.3s;
+  }
+  .report[data-picked="modules"] .modules,
+  .report[data-picked="first"] .first,
+  .report[data-picked="decisions"] .decisions {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+    padding: 7px 14px;
+    font-size: 14.5px;
+  }
+  .row + .row,
+  .rec + .rec {
+    border-top: 1px solid var(--line);
+  }
+  .id {
+    color: var(--accent);
+    font: 500 14px/1.6 var(--mono);
+  }
+  .marks {
+    display: flex;
+    gap: 5px;
+  }
+  .marks i {
+    width: 11px;
+    height: 11px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--muted) 26%, transparent);
+  }
+  .marks .met {
+    background: var(--accent);
+  }
+  .marks .gap {
+    background: none;
+    box-shadow: inset 0 0 0 2px var(--amber);
+  }
+  .rec {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr);
+    gap: 10px;
+    padding: 12px 14px;
+    line-height: 1.45;
+  }
+  .rec p {
+    margin: 2px 0;
+  }
+  .size {
+    color: var(--accent);
+  }
+  .decisions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    align-items: center;
+    padding: 12px 14px;
+    font: 500 14px var(--mono);
+  }
+  .decisions b {
+    margin-right: 12px;
+    padding: 4px 11px;
+    border: 1px solid var(--line-strong);
+    border-radius: 99px;
+    font: 650 13.5px var(--sans);
+  }
+  .decisions .yes {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .row,
+  .rec,
+  .decisions {
+    animation: appear 0.5s ease-out both;
+    animation-delay: calc(var(--i) * 0.42s);
+  }
+  @media (max-width: 860px) {
+    .report {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

@@ -565,6 +565,8 @@ h3.display {
   border-radius: 999px;
   padding: 5px 9px;
   cursor: pointer;
+  flex: none;
+  white-space: nowrap;
 }
 
 .copy:hover {

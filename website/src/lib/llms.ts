@@ -70,15 +70,15 @@ export const SECTIONS: readonly SectionEntry[] = [
     summary:
       "How to adopt Jig: set up the plugin and run a first audit, follow the guide for an existing repository or a new project, and the plugin's reference.",
     title: "Adopt",
-    note: "getting started, the adoption guides, and installing, configuring and extending the plugin",
+    note: "installing Jig, the adoption guides, and installing, configuring and extending the plugin",
   },
 ];
 
 /** Where an agent asked to set Jig up in a repository begins. */
 const START_PAGE: Link = {
-  title: "Get started with Jig",
+  title: "Install Jig",
   route: "/adopt/",
-  note: "the steps an agent follows to set Jig up in a repository with its person, and the first audit",
+  note: "the prompt an agent follows to set Jig up in a repository with its person, the install commands, and the first audit",
 };
 
 /** Pages that belong to no section's file, listed in the root index. */
@@ -89,14 +89,19 @@ const ROOT_PAGES: readonly Link[] = [
     note: "every document by what you want to do, and the reference by kind",
   },
   {
-    title: "What you get",
+    title: "What Jig includes",
     route: "/features/",
     note: "what a team can run, install or copy from Jig today, and what is on the roadmap",
   },
   {
     title: "What's new",
     route: "/whats-new/",
-    note: "every release of the jig plugin, and the open roadmap",
+    note: "the latest releases of the jig plugin, and the open roadmap",
+  },
+  {
+    title: "Earlier releases",
+    route: "/whats-new/earlier/",
+    note: "the notes of every release before the latest ones",
   },
   {
     title: "Code statistics",
@@ -162,24 +167,24 @@ export const FIXED_PAGES: Readonly<Record<string, readonly Link[]>> = {
   ],
   adopt: [
     {
-      title: "Get started with Jig",
+      title: "Install Jig",
       route: "/adopt/",
-      note: "hand the setup to your agent, or do it yourself: from nothing installed to a first audit",
+      note: "the commands for Claude Code and Codex, a prompt for your agent, and what the audit does and reports",
     },
     {
       title: "Adopt Jig in an existing repository",
       route: "/adopt/existing/",
-      note: "decide how far to go, then climb one rung at a time: the audit, the ladder and the profiles",
+      note: "choose a profile, run the audit, then add one module at a time",
     },
     {
       title: "Adopt Jig in a new project",
       route: "/adopt/greenfield/",
-      note: "run the kickoff, and hand each phase to the module that governs it",
+      note: "the kickoff phase by phase, and the module that takes over after each",
     },
     {
-      title: "The jig plugin",
+      title: "Plugin guide",
       route: "/adopt/plugin/",
-      note: "the plugin once installed: the drive loop, Codex notes, updating, where it works and troubleshooting",
+      note: "requirements, installing, the drive loop, Codex notes, updating, where it works and troubleshooting",
     },
     {
       title: "Configuration",
@@ -242,7 +247,7 @@ export function rootFile(summary: string, intro: string): LlmsFile {
   return {
     title: "Jig Harness",
     summary,
-    intro: `${intro} An agent asked to set Jig up in a repository starts with the getting-started page under Start here. Each section below has its own llms.txt listing its pages. Every page is also served as Markdown, at its address with index.md added or to a request that asks for text/markdown.`,
+    intro: `${intro} An agent asked to set Jig up in a repository starts with the page under Start here. Each section below has its own llms.txt listing its pages. Every page is also served as Markdown, at its address with index.md added or to a request that asks for text/markdown.`,
     groups: [
       { heading: "Start here", links: [START_PAGE] },
       {

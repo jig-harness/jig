@@ -16,7 +16,7 @@ together. Every run says what it concluded. Last, a
 machine can run the line on its own model-provider accounts and on a choice of
 agent programs.
 
-### 56. The epic planner: every epic planned, and its plan kept current
+### 56. The epic planner
 
 `/jig:plan-epic` reads an epic and its children on GitHub Issues, Linear or
 Jira. It records each real dependency as the tracker's own relation, and
@@ -120,7 +120,7 @@ what starts. The review runs as a trial on Jig and one other repository.
 Done when the same inputs always give the same list, and every review lists
 every Urgent issue.
 
-### 42. The dispatch dashboard: one place to watch and steer the line
+### 42. The dispatch dashboard
 
 One page shows a person every piece of work in flight, across the machines
 that run it. A piece of work is a tracker item, the pull request it opens
@@ -297,17 +297,17 @@ and the audit results a team marks as wrong reaching the
 [reflection store](plugin/skills/reflect/README.md), so the audit learns
 from them.
 
-### 52. Present Jig through its delivery line, told in three layers
+### 52. A website that follows a change from issue to merge
 
-The site tells one change from issue to merge, then the two steps Jig comes
-in: in your session, and with a hub. Next come a page on the architecture, one
-on the dashboard, and one on security for the people who must approve Jig.
+The site follows a change from its issue to the merge, in your own session and
+with a hub. Next come a page on the architecture, one on the dashboard, and one
+on security for the people who must approve Jig.
 Each capability says whether it ships or is planned. The audit stays one step
 from home for a team that adopts one module at a time.
 
-### 38. One look for Jig's pages
+### 38. The same look for all of Jig's pages
 
-The pages Jig's tooling draws will share one look: Jig's dashboard,
+The pages Jig's tooling draws will look alike: Jig's dashboard,
 the decision, explainer and audit sheets, and the code-stats report. Each
 will follow the reader's light or dark setting and carry Jig's mark as its
 icon. Every text colour will meet WCAG AA, the Web Content Accessibility

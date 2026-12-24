@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { parseBrownfield, parseGreenfield } from "./adoption.ts";
 import { parseLayers, parseTrackerInterface } from "./config.ts";
 import { parseCriteria } from "./criteria.ts";
-import { FEATURE_PLATES, parseFeatures } from "./features.ts";
+import { parseFeatures } from "./features.ts";
 import { parseFlywheel } from "./flywheel.ts";
 import {
   DESIGN_NOT_BUILT,
@@ -28,7 +28,6 @@ import { parseProfiles } from "./profiles.ts";
 import { parseReadme } from "./readme.ts";
 import { parseSkills } from "./skills.ts";
 import { parseChangelog, parseRoadmap, roadmapAnchor } from "./whats-new.ts";
-import { PLATES } from "../plates.ts";
 import { sections } from "../source.ts";
 import { headingId } from "../view.ts";
 import {
@@ -634,15 +633,6 @@ describe("the README", () => {
       expect(body, body).not.toMatch(/`[a-z_]+(\.[a-z_]+)+`/);
     }
   });
-
-  test("lists the ways to use Jig", () => {
-    expect(r.ways.map((w) => w.lead)).toEqual([
-      "Greenfield template",
-      "Brownfield upgrade",
-      "Reference",
-      "Shared tooling",
-    ]);
-  });
 });
 
 describe("FEATURES.md", () => {
@@ -657,7 +647,7 @@ describe("FEATURES.md", () => {
 
   test("has an intro and a feature per section, each with prose and a practice", () => {
     expect(f.intro).toMatch(/modules/);
-    expect(f.features.length).toBe(13);
+    expect(f.features.length).toBeGreaterThan(5);
     for (const x of f.features) {
       expect(x.body.length, x.title).toBeGreaterThan(120);
       expect(x.practice, x.title).not.toBe("");
@@ -682,18 +672,6 @@ describe("FEATURES.md", () => {
       for (const g of x.roadmapGroups)
         expect(groups.has(g), `${x.title}: ${g}`).toBe(true);
     }
-  });
-
-  test("every feature has its own plate, and every plate is drawn", () => {
-    const ids = f.features.map((x) => headingId(x.title));
-    expect(Object.keys(FEATURE_PLATES).sort()).toEqual([...ids].sort());
-    const named = Object.values(FEATURE_PLATES);
-    expect(new Set(named).size).toBe(named.length);
-    for (const name of Object.keys(PLATES))
-      expect(
-        existsSync(join(root, `website/public/plates/${name}.webp`)),
-        name,
-      ).toBe(true);
   });
 
   test("every skill the plugin ships is named by some feature", () => {

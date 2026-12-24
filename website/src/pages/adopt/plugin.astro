@@ -1,9 +1,6 @@
 ---
-import SideIndex from "../../components/SideIndex.astro";
-import Relay from "../../layouts/Relay.astro";
+import Reading from "../../layouts/Reading.astro";
 import { md, mdInline } from "../../lib/markdown.ts";
-import { START_SECTIONS } from "../../lib/plugin-guide.ts";
-import { REPO_URL } from "../../lib/routes.ts";
 import { read } from "../../lib/site.ts";
 import { paragraphs, sections, withoutTitle } from "../../lib/source.ts";
 import { headingId } from "../../lib/view.ts";
@@ -12,64 +9,30 @@ const FROM = "plugin/README.md";
 const parts = sections(read(FROM));
 const intro = paragraphs(withoutTitle(parts[0]?.body ?? ""));
 const demote = (body: string) => body.replace(/^### /gm, "#### ");
-// Getting started renders the sections that lead to a first audit; this
-// page renders the rest of the README, in its order.
-const start = new Set<string>(START_SECTIONS);
-const rest = await Promise.all(
-  parts
-    .slice(1)
-    .filter((p) => !start.has(p.title))
-    .map(async (p) => ({
-      id: headingId(p.title),
-      label: p.title.replace(/[`*]/g, ""),
-      title: await mdInline(p.title, FROM),
-      html: await md(demote(p.body), FROM),
-    })),
+const list = await Promise.all(
+  parts.slice(1).map(async (p) => ({
+    id: headingId(p.title),
+    label: p.title.replace(/[`*]/g, ""),
+    title: await mdInline(p.title, FROM),
+    html: await md(demote(p.body), FROM),
+  })),
 );
-const introHtml = await md(intro.slice(0, 2).join("\n\n"), FROM);
 ---
 
-<Relay title="The jig plugin" description="How the plugin works once installed: the drive loop, Codex notes, updating, where it works and troubleshooting.">
-  <section class="page wrap with-side">
-    <SideIndex title="On this page" items={rest.map((r) => ({ label: r.label, href: `#${r.id}` }))} />
-    <article class="main">
-      <span class="eyebrow">Adopt · the plugin</span>
-      <h1 class="display">The jig plugin, once it is installed.</h1>
-      <div class="prose lede-block" set:html={introHtml} />
-      <p class="muted small">Not installed yet? <a href="/adopt/">Getting started</a> takes you from nothing installed to a first audit, or hands the setup to your agent.</p>
-      {
-        rest.map((r) => (
-          <section class="part" id={r.id}>
-            <h2 set:html={r.title} />
-            <div class="prose" set:html={r.html} />
-          </section>
-        ))
-      }
-      <p class="source"><a class="out" href={`${REPO_URL}/blob/main/${FROM}`}>Source: {FROM}</a></p>
-    </article>
-  </section>
-</Relay>
-
-<style>
-  h1 {
-    font-size: clamp(30px, 3.2vw, 46px);
-    margin: 12px 0 16px;
+<Reading
+  title="Plugin guide"
+  description="Everything about the jig plugin: requirements, installing, the drive loop, Codex notes, updating, where it works and troubleshooting."
+  lead={await md(intro.slice(0, 2).join("\n\n"), FROM)}
+  sections={list.map((r) => ({ label: r.label, href: `#${r.id}` }))}
+  source={FROM}
+>
+  <p class="note">New to Jig? <a href="/adopt/">Install Jig</a> has the commands you need and nothing else.</p>
+  {
+    list.map((r) => (
+      <section class="part" id={r.id}>
+        <h2 set:html={r.title} />
+        <div class="prose" set:html={r.html} />
+      </section>
+    ))
   }
-  .lede-block {
-    font-size: 17px;
-  }
-  .small {
-    font-size: 14.5px;
-  }
-  .part {
-    border-top: 1px solid var(--line);
-    padding-top: 14px;
-    margin-top: 32px;
-  }
-  .part h2 {
-    font-family: var(--sans);
-    font-weight: 650;
-    font-size: 24px;
-    margin: 0 0 12px;
-  }
-</style>
+</Reading>

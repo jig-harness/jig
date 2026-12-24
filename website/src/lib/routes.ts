@@ -8,7 +8,6 @@
  * reference gate) becomes its address on GitHub, where the source lives.
  */
 import { posix } from "node:path";
-import { START_ANCHORS } from "./plugin-guide.ts";
 
 export const REPO_URL = "https://github.com/jig-harness/jig";
 const REPO_BLOB = `${REPO_URL}/blob/main/`;
@@ -98,8 +97,7 @@ function repoUrl(path: string, isFile: Exists = () => false): string {
  * The anchors a designed page gives a document's headings, where they differ
  * from the heading anchors the document's own links use. The roadmap renders
  * as groups (`rm-<name>`) and numbered items (`rm-item-<n>`). FACTORY.md
- * and the plugin README render as several pages, so a heading's anchor may
- * be a whole route.
+ * renders as several pages, so a heading's anchor may be a whole route.
  */
 const FACTORY_HEADINGS: Record<string, string> = {
   "the-line": "/factory/line/#line",
@@ -140,8 +138,6 @@ const ANCHORS: Record<string, (anchor: string) => string> = {
     return n ? `rm-item-${n}` : `rm-${anchor}`;
   },
   "FACTORY.md": (anchor) => FACTORY_HEADINGS[anchor] ?? anchor,
-  "plugin/README.md": (anchor) =>
-    START_ANCHORS.has(anchor) ? `/adopt/#${anchor}` : anchor,
 };
 
 /** The anchor on the site for an anchor in the document at `path`. */

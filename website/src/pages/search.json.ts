@@ -49,19 +49,19 @@ const PAGES: [string, string, string][] = [
     "docs documentation reference index all pages guides llms.txt markdown agent",
   ],
   [
-    "What you get",
+    "What Jig includes",
     "/features/",
     "features what you get tooling skills gates audit learning loop reflection change notes changelog tracker configuration",
   ],
   [
-    "Get started with Jig",
+    "Install Jig",
     "/adopt/",
     "get started getting started ways to use template upgrade reference shared tooling install claude code codex agent prompt setup jig.yaml configure requirements bun first audit",
   ],
   [
-    "The jig plugin",
+    "Plugin guide",
     "/adopt/plugin/",
-    "plugin drive loop issue pickup codex notes update pin remove where it works troubleshooting release",
+    "plugin install requirements configure use a skill drive loop issue pickup codex notes update pin remove where it works troubleshooting release",
   ],
   [
     "Configuration",
@@ -69,22 +69,22 @@ const PAGES: [string, string, string][] = [
     "configuration layers jig.yaml user repository environment overlay tracker adapter linear",
   ],
   [
-    "Extending and adapting Jig",
+    "Extending Jig",
     "/adopt/extending/",
     "extend adapt interface adapter tracker linear jira store reflection notion command hook forge github gitlab ci github actions windows macos linux operating system wsl provider requirements",
   ],
   [
-    "Where the model is in the loop",
+    "Scripts and models",
     "/adopt/mechanisms/",
     "mechanisms deterministic reasoned model script boundary ledger marker receipt outcome log drive pass implementer arbiter audit probe judgement failure",
   ],
   [
-    "Adoption guide · existing repository",
+    "Adopt Jig in an existing repository",
     "/adopt/existing/",
     "brownfield audit ladder profile order grandfathering coverage gate",
   ],
   [
-    "Greenfield guide · new project",
+    "Adopt Jig in a new project",
     "/adopt/greenfield/",
     "kickoff phases new project",
   ],
@@ -119,12 +119,17 @@ const PAGES: [string, string, string][] = [
     "learning loop flywheel miss lens fixture validate measure reflection memory promotion",
   ],
   [
-    "What's new and what's next",
+    "What's new",
     "/whats-new/",
-    "changelog roadmap release version",
+    "changelog roadmap release version latest next planned",
   ],
   [
-    "Code statistics: what Jig is made of",
+    "Earlier releases",
+    "/whats-new/earlier/",
+    "changelog history old versions release notes archive",
+  ],
+  [
+    "Code statistics",
     "/stats/",
     "code stats statistics lines of code loc size languages modules tests ratio areas kinds",
   ],

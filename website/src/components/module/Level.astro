@@ -1,0 +1,96 @@
+---
+// One maturity level of a module: what it asks, then each criterion the
+// audit checks there, with what the audit looks for.
+import type { Criterion } from "../../lib/data/criteria.ts";
+import { LEVEL_NAME, type Level } from "../../lib/data/modules.ts";
+import { levelRank } from "../../lib/view.ts";
+import LevelGlyph from "../LevelGlyph.astro";
+
+interface Props {
+  level: Level;
+  /** What the level asks, HTML. */
+  html: string;
+  criteria: readonly Criterion[];
+}
+const { level, html, criteria } = Astro.props;
+---
+
+<section class="level" id={level}>
+  <h3><LevelGlyph rank={levelRank(level)} />{LEVEL_NAME[level]}</h3>
+  <p class="asks" set:html={html} />
+  <ul class="criteria">
+    {
+      criteria.map((c) => (
+        <li>
+          <p>{c.statement}</p>
+          <p class="how">
+            <span class:list={["bar", c.requires]}>{c.requires === "mechanical" ? "A check must enforce it." : "Writing it down is enough."}</span>{" "}
+            The audit looks for: {c.observe.join("; ").replace(/\.$/, "")}.
+          </p>
+        </li>
+      ))
+    }
+  </ul>
+</section>
+
+<style>
+  .level {
+    margin-top: 26px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--card);
+    overflow: hidden;
+    scroll-margin-top: var(--sticky-top);
+  }
+  h3 {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0;
+    padding: 15px 24px;
+    background: var(--raised);
+    font-size: 19px;
+    font-weight: 680;
+    letter-spacing: -0.02em;
+  }
+  .asks {
+    margin: 0;
+    padding: 20px 24px;
+    max-width: 74ch;
+    text-wrap: pretty;
+  }
+  .criteria {
+    list-style: none;
+    margin: 0;
+    padding: 0 24px 8px;
+  }
+  .criteria li {
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
+    font-size: 15.5px;
+    line-height: 1.55;
+  }
+  .criteria p {
+    margin: 0;
+    max-width: 74ch;
+  }
+  .criteria .how {
+    margin-top: 6px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .bar {
+    color: var(--ink);
+    font-weight: 650;
+  }
+  .bar.mechanical {
+    color: var(--accent);
+  }
+  @media (max-width: 560px) {
+    h3,
+    .asks,
+    .criteria {
+      padding-inline: 16px;
+    }
+  }
+</style>

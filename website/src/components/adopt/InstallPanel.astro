@@ -1,0 +1,111 @@
+---
+// The commands that install Jig and start its first audit, for the reader's
+// agent tool. Commands come from the plugin's README (lib/install.ts).
+import { install } from "../../lib/install.ts";
+
+const { claude, codex, prompt } = install();
+const TOOLS = [
+  { id: "claude-code", label: "Claude Code" },
+  { id: "codex", label: "Codex" },
+  { id: "agent", label: "Let your agent do it" },
+];
+---
+
+<div class="panel install" data-picks>
+  <div class="tools" role="group" aria-label="Your agent tool">
+    {TOOLS.map((t) => <button type="button" data-pick={t.id} disabled>{t.label}</button>)}
+  </div>
+  <div class="stack">
+    <div class="way" data-for="claude-code" id="install-the-plugin">
+      <h2 class="tool">Claude Code</h2>
+      <p>In a terminal, install the plugin:</p>
+      <div class="cmd"><code>{claude}</code><button type="button" class="copy" data-copy data-copy-text={claude}>Copy</button></div>
+      <p>Then start a new session in your repository and run:</p>
+      <div class="cmd"><code>/jig:audit</code><button type="button" class="copy" data-copy data-copy-text="/jig:audit">Copy</button></div>
+    </div>
+    <div class="way" data-for="codex" id="use-a-skill">
+      <h2 class="tool">Codex</h2>
+      <p>In a terminal, install the plugin:</p>
+      <div class="cmd"><code>{codex}</code><button type="button" class="copy" data-copy data-copy-text={codex}>Copy</button></div>
+      <p>Then start a new session in your repository and ask:</p>
+      <div class="cmd"><code>Run the jig:audit skill</code><button type="button" class="copy" data-copy data-copy-text="Run the jig:audit skill">Copy</button></div>
+    </div>
+    <div class="way" data-for="agent" id="set-up-from-an-agent-session">
+      <h2 class="tool">Let your agent do it</h2>
+      <p>Paste this into a session in your repository. The agent checks what is missing, tells you what to install and then runs the audit.</p>
+      <div class="cmd long"><pre tabindex="0" aria-label="The prompt for your agent"><code>{prompt}</code></pre><button type="button" class="copy" data-copy data-copy-text={prompt}>Copy</button></div>
+    </div>
+  </div>
+</div>
+
+<style>
+  .install {
+    padding: 0;
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse at 100% 0, color-mix(in srgb, var(--accent) 17%, transparent), transparent 62%),
+      var(--card);
+  }
+  .tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .tools button {
+    min-height: var(--tap);
+    padding: 0 15px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    background: none;
+    color: var(--muted);
+    font: 650 15px var(--sans);
+    cursor: pointer;
+  }
+  .tools button:hover {
+    color: var(--ink);
+  }
+  .tools button[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--ink);
+  }
+  .way {
+    min-width: 0;
+    padding: 20px clamp(18px, 2vw, 28px) 26px;
+  }
+  .install.live .tool {
+    display: none;
+  }
+  .tool {
+    margin: 0 0 6px;
+    font-size: 19px;
+  }
+  .way p {
+    margin: 0 0 9px;
+  }
+  .way .cmd + p {
+    margin-top: 20px;
+  }
+  .cmd {
+    max-width: none;
+  }
+  .cmd code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .long {
+    align-items: flex-start;
+  }
+  .long pre {
+    flex: 1;
+    min-width: 0;
+    max-height: 190px;
+    margin: 0;
+    overflow: auto;
+    scrollbar-width: thin;
+    font-size: 13px;
+    line-height: 1.55;
+  }
+</style>

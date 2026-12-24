@@ -854,7 +854,7 @@ test("Jig's catalog selects the website for every file the site's build reads", 
   expect(astro.unresolved).toEqual([]);
   expect(entries).toContain("website/astro.config.ts");
   expect(entries).toContain("website/src/lib/data/index.ts");
-  expect(entries).toContain("website/src/scripts/module.ts");
+  expect(entries).toContain("website/src/scripts/reading.ts");
   const { patterns, unparsed: unparsedPatterns } = collectionPatterns(sources);
   expect(unparsedPatterns).toEqual([]);
   expect(patterns).toContain("plugin/skills/*/SKILL.md");

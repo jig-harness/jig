@@ -1,7 +1,6 @@
 /**
  * The parts of the README the site lays out: the headline and what
- * Jig is, which it opens with; how a team runs it; and its list of ways to
- * use Jig.
+ * Jig is, which it opens with; and how a team runs it.
  */
 import { leadOf, listItems, paragraphs, section, sections } from "../source.ts";
 
@@ -73,16 +72,10 @@ function readmeRuns(body: string): ReadmeRun[] {
 export function parseReadme(readme: string): {
   opening: ReadmeOpening;
   runs: ReadmeRun[];
-  ways: { n: number; lead: string; body: string }[];
 } {
   const parts = sections(readme);
   return {
     opening: readmeOpening(readme),
     runs: readmeRuns(section(parts, RUNS)),
-    ways: listItems(section(parts, "Ways to use")).map((i) => ({
-      n: i.n,
-      lead: leadOf(i.text),
-      body: i.body,
-    })),
   };
 }

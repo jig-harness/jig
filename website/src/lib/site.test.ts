@@ -20,7 +20,7 @@ describe("placeOf", () => {
   });
 
   test("reads an address without its last slash, and the home page as none", () => {
-    expect(at("/adopt/plugin")).toEqual(["Adopt", "The plugin"]);
+    expect(at("/adopt/plugin")).toEqual(["Adopt", "Plugin guide"]);
     expect(placeOf("/")).toBeUndefined();
   });
 

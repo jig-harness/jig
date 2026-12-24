@@ -247,3 +247,4 @@
 /skills/work-batch/skill/
 /stats/
 /whats-new/
+/whats-new/earlier/
