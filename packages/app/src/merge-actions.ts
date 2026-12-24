@@ -149,6 +149,7 @@ function activeStatus(
 function unavailableHeading(reason: NonNullable<MergeControl["unavailable"]>) {
   if (reason === "held") return "On hold";
   if (reason === "pull-closed") return "Closed";
+  if (reason === "no-merge-identity") return "Merge on GitHub";
   if (reason === "failed-check") return "Problems found";
   if (
     ["protected-paths", "needs-computer", "too-many-protected-paths"].includes(
@@ -210,10 +211,17 @@ export class MergeActions {
   #wasReadable = false;
 
   readonly #recorded: ((workId: string) => void) | undefined;
+  readonly #painted: (() => void) | undefined;
 
-  /** `recorded` hears of each merge request the Hub has recorded. */
-  constructor(viewer: LiveViewer, recorded?: (workId: string) => void) {
+  /** `recorded` hears of each merge request the Hub has recorded, `painted`
+   * of each change of what stands here. */
+  constructor(
+    viewer: LiveViewer,
+    recorded?: (workId: string) => void,
+    painted?: () => void,
+  ) {
     this.#recorded = recorded;
+    this.#painted = painted;
     this.#viewer = viewer;
     this.#state = viewer.state;
     this.root.setAttribute("aria-live", "polite");
@@ -245,6 +253,12 @@ export class MergeActions {
   /** A request is on its way, or the Hub's answer to it is being read. */
   get busy(): boolean {
     return this.#sending;
+  }
+
+  /** The Hub has answered, and its answer brings no Merge button: what stands
+   * here says why. */
+  get withheld(): boolean {
+    return this.#item !== undefined && !this.#comparable(this.#item);
   }
 
   dispose(): void {
@@ -831,5 +845,6 @@ export class MergeActions {
       ...this.#retryButton(),
       ...mergeBranchQueue(item),
     );
+    this.#painted?.();
   }
 }

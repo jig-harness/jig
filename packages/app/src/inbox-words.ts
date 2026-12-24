@@ -150,6 +150,10 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
   },
 };
 
+/** Under a ready pull request whose Merge button the Hub withholds. */
+export const MERGE_WITHHELD =
+  "There is no Merge button for this commit now. What stands below says why.";
+
 const ROUND_NEXT =
   "After you press Publish, the machine that prepared it pushes this commit to the pull request and posts its replies, if it has any.";
 

@@ -279,6 +279,36 @@ test("merge-ready pull request appears in inbox and leaves when readiness expire
   expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
 });
 
+test.each(["merged", "closed"] as const)(
+  "a merge-ready card leaves the inbox when its pull request was %s on GitHub",
+  async (state) => {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    const nowMs = scratch.clock.now();
+    const pull = readyPullFacts();
+    const events = { coverage: "complete", events: [] } as const;
+    await keepPull(hub, nowMs, events, pull);
+    const before = await snapshot(hub, { views: ["inbox"] });
+    expect(before.inbox).toEqual([
+      expect.objectContaining({ workId: PULL, category: "merge-ready" }),
+    ]);
+    const inboxId = before.inbox?.[0]?.inboxId;
+    assert(inboxId);
+
+    // Nobody pressed anything here: only GitHub's own answer says so.
+    await keepPull(hub, nowMs + 1_000, events, {
+      ...pull,
+      facts: { ...pull.facts, state },
+      ...(state === "merged" && pull.readiness
+        ? { readiness: { ...pull.readiness, mergeSha: "d".repeat(40) } }
+        : {}),
+    });
+    const after = await changes(hub, before.cursor);
+    expect(after.inboxRemovals).toContain(inboxId);
+    expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
+  },
+);
+
 test("follow-up handed to a person on a merged PR appears even though PR is closed, and leaves when retried", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);

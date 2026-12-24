@@ -250,6 +250,7 @@ export class InboxView {
   readonly #stage = h("span", "");
   readonly #origin = h("div", "inbox-origin");
   readonly #receipt = h("div", "inbox-receipt");
+  readonly #guidance = h("p", "muted inbox-guidance");
   #optionId: string | undefined;
   #note = h("input");
   #noteLabel = h("span");
@@ -275,18 +276,22 @@ export class InboxView {
     });
     this.#settlement =
       viewer &&
-      new InboxSettlement(viewer, (workId, press) => {
-        const item = this.#item;
-        if (item?.workId !== workId || pressOf(item) !== press) return;
-        this.#pressed.set(item.inboxId, { item, press, atMs: deviceNow() });
-        // The feed may have dropped the item before this reply, and may have
-        // nothing more to say. The control finishes its own step first.
-        queueMicrotask(() => {
-          const { selected, opensFirst } = this.#route;
-          if (this.#item === item)
-            this.update(this.#state, selected, opensFirst);
-        });
-      });
+      new InboxSettlement(
+        viewer,
+        (workId, press) => {
+          const item = this.#item;
+          if (item?.workId !== workId || pressOf(item) !== press) return;
+          this.#pressed.set(item.inboxId, { item, press, atMs: deviceNow() });
+          // The feed may have dropped the item before this reply, and may have
+          // nothing more to say. The control finishes its own step first.
+          queueMicrotask(() => {
+            const { selected, opensFirst } = this.#route;
+            if (this.#item === item)
+              this.update(this.#state, selected, opensFirst);
+          });
+        },
+        () => this.#guide(),
+      );
     this.root.tabIndex = -1;
     this.detail.tabIndex = -1;
     this.detail.setAttribute("aria-label", "Inbox item");
@@ -549,13 +554,12 @@ export class InboxView {
   /** What the open card ends with, for the person who looks at it. */
   #standing(entry: Entry | undefined, kept: boolean): Standing {
     const item = entry?.item;
-    const press = pressOf(item);
     const forHub = item !== undefined && asksHub(item);
     return {
       kept,
       may: forHub
         ? mayAnswer(this.#state)
-        : press !== undefined && mayPress(this.#state, press),
+        : item !== undefined && this.#mayPress(item),
       over:
         entry?.stage === "Recorded" ||
         entry?.stage === "Ended" ||
@@ -584,13 +588,32 @@ export class InboxView {
     );
   }
 
+  /** The card's next step, in the words of the Hub's answer once it is here. */
+  #guide(
+    item = this.#item,
+    may = item !== undefined && this.#mayPress(item),
+  ): void {
+    if (!item) return;
+    const press = this.#settlement && pressOf(item);
+    const said =
+      press && !may
+        ? NO_ACCESS
+        : (this.#settlement?.instead(press) ?? nextOf(item));
+    if (this.#guidance.textContent !== said) this.#guidance.textContent = said;
+  }
+
+  #mayPress(item: ViewerInboxItem): boolean {
+    const press = pressOf(item);
+    return press !== undefined && mayPress(this.#state, press);
+  }
+
   /** What settles an action: the press on this card, or where to go. */
   #actionBody(item: ViewerInboxItem, may: boolean): HTMLElement[] {
     const press = this.#settlement && pressOf(item);
-    const said = press && !may ? NO_ACCESS : nextOf(item);
+    this.#guide(item, may);
     return [
       h("h3", "inbox-next", press ? "What happens next" : "What to do"),
-      h("p", "muted inbox-guidance", said),
+      this.#guidance,
       ...(press && may ? (this.#settlement?.controls(press) ?? []) : []),
     ];
   }

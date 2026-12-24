@@ -24,7 +24,7 @@ Its message starts with "Switched on by Kit until 27 Dec." for the switch or
 | `unavailable: held` | On hold | A person must lift the hold before this can merge. · Held on GitHub: "Remove the hold label on GitHub first." | Lift hold, or the link |
 | `unavailable: failed-check` | Problems found | Nothing merged. An agent will fix these problems. Check the next commit. Then the findings. · Without an agent: "Fix these problems, then check the next commit." | None |
 | `unavailable: not-permitted` · | As the state above | You can follow this pull request. Merging needs permission. | None |
-| `unavailable: no-merge-identity` · | As the state above | This Hub is not set up to merge. Merge on GitHub. | Link |
+| `unavailable: no-merge-identity` · | Merge on GitHub | Merging through Jig is off for this repository. Merge this pull request on GitHub. | Link |
 | `unavailable: pull-closed` · | Closed | Closed on GitHub. | None |
 | **Stage of a wish** | | | |
 | `waiting`, switch | Auto-merge on | Waiting for, then the reasons below | Merge when ready · On |
