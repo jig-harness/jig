@@ -33,6 +33,7 @@ import {
   rootExit,
   type TracedCommand,
   tracedCommand,
+  type Violation,
 } from "./trace-reads.ts";
 
 export interface GeneratedCheckOptions {
@@ -81,6 +82,25 @@ export async function repeatTraced(
   return undefined;
 }
 
+/**
+ * `audit()`'s violations for the traced run `run`, which is repeated while a
+ * lost call is all that is wrong (`auditWithRetries`). A repeat stands in for
+ * the first run only when it ends as the first run's trace shows it ending
+ * (`repeatTraced`); that exit is read before a repeat overwrites the trace.
+ */
+export function auditTracedRun(
+  run: TracedCommand<string | string[]>,
+  root: string,
+  audit: () => Violation[],
+): Promise<Violation[]> {
+  const exitNow = () => rootExit(readFileSync(run.trace, "utf8"));
+  let first: { exit: number | undefined } | undefined;
+  return auditWithRetries(audit, () => {
+    first ??= { exit: exitNow() };
+    return repeatTraced(run, root, first.exit, exitNow);
+  });
+}
+
 async function auditFindings(
   root: string,
   traced: Map<string, TracedCommand>,
@@ -104,15 +124,8 @@ async function auditFindings(
     const group = groups.get(check);
     if (group === undefined) continue;
     const inputs = checkInputs(tree, group, GIT_READ_MODELS[check]);
-    // The first run's exit, read before a repeat overwrites its trace.
-    const exitNow = () => rootExit(readFileSync(run.trace, "utf8"));
-    let first: { exit: number | undefined } | undefined;
-    const violations = await auditWithRetries(
-      () => auditTraceFile(run.trace, inputs, tree, root),
-      () => {
-        first ??= { exit: exitNow() };
-        return repeatTraced(run, root, first.exit, exitNow);
-      },
+    const violations = await auditTracedRun(run, root, () =>
+      auditTraceFile(run.trace, inputs, tree, root),
     );
     run.cleanup();
     for (const violation of violations.slice(0, SHOWN))
