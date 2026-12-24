@@ -280,6 +280,7 @@ export function createAdoptions({
     { forgeId, refresher }: IssueSource,
     repositoryId: string,
     pulls: readonly { readonly number: number; readonly updatedAtMs: number }[],
+    baseBranch: string,
     signal: AbortSignal,
   ): Promise<number | null | undefined> {
     const partition = repoPartition(forgeId, repositoryId);
@@ -291,6 +292,7 @@ export function createAdoptions({
           repositoryId,
           number,
           updatedAtMs,
+          baseBranch,
         )
       )
         continue;
@@ -308,16 +310,18 @@ export function createAdoptions({
   async function discoverMerges(
     source: IssueSource,
     repository: GithubRepository,
+    baseBranch: string,
+    enabled: Readonly<Record<string, number>>,
     signal: AbortSignal,
   ) {
     const { forgeId, reader } = source;
     const { repositoryId } = repository;
     const partition = repoPartition(forgeId, repositoryId);
     const now = clock.wallMs();
-    const enabled = storage.mergeAuthors(partition);
-    const enabledSince = Object.values(enabled);
-    if (!enabledSince.length) return;
-    const since = Math.max(now - MERGE_LOOKBACK_MS, Math.min(...enabledSince));
+    const since = Math.max(
+      now - MERGE_LOOKBACK_MS,
+      Math.min(...Object.values(enabled)),
+    );
     const scan = scans.get(partition);
     if ((scan && scan.dueAtMs > now) || !reader.mergedPulls) return;
     const cursor = scan?.cursor ?? null;
@@ -343,6 +347,7 @@ export function createAdoptions({
       source,
       repositoryId,
       page.value.pulls,
+      baseBranch,
       signal,
     );
     if (hold !== undefined) {
@@ -360,13 +365,19 @@ export function createAdoptions({
     repository: GithubRepository,
     signal: AbortSignal,
   ) {
-    await discoverMerges(source, repository, signal);
     const { forgeId } = source;
     const { repositoryId } = repository;
-    const candidates = storage.mergedPullsToAdopt(forgeId, repositoryId);
-    if (!candidates.length || signal.aborted) return;
+    const enabled = storage.mergeAuthors(repoPartition(forgeId, repositoryId));
+    if (!Object.keys(enabled).length) return;
     const baseBranch = await managedBase(source, repository, signal);
     if (baseBranch === undefined) return;
+    await discoverMerges(source, repository, baseBranch, enabled, signal);
+    const candidates = storage.mergedPullsToAdopt(
+      forgeId,
+      repositoryId,
+      baseBranch,
+    );
+    if (!candidates.length || signal.aborted) return;
     const repo = repoName(repository);
     for (const { number, issue } of candidates) {
       if (signal.aborted) return;

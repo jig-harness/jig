@@ -2051,17 +2051,18 @@ round would be due: a conflict, a failed required check, a change request or an
 open review thread. Once the Hub takes a pull request over, it stays with the
 Hub, also after you remove the login.
 
-The Hub also follows up a listed author's merge when it never needed repair.
-On startup and periodically, it looks for merges it may have missed in the
-last seven days. Only merges after the Hub first recorded the author as enabled
-qualify. On upgrade, the first startup with this behavior establishes the date
-for authors already listed. Removing an author and restarting the Hub ends that
-period of eligibility. The pull request and its issue can each hold or stop
-the follow-up. An earlier follow-up marker on the pull request also keeps it
-from being offered again. Right before the offer, and again before the host
-starts its agent, the Hub reads the pull request and its issue once more. If
-it cannot read them, or cannot see all their labels, it offers and starts
-nothing until a later read succeeds.
+The Hub also follows up a listed author's merge when it never needed repair. On
+startup and periodically, it looks for merges it may have missed in the last
+seven days. Only merges into the managed base branch, after the Hub first
+recorded the author as enabled, qualify. On upgrade, the first startup with
+this behavior establishes the date for authors already listed. Removing an
+author and restarting the Hub ends that period of eligibility. The pull request
+and its issue can each hold or stop the follow-up. A follow-up marker on the
+pull request that this Hub did not write also keeps it from being offered.
+Right before the offer, and again before the host starts its agent, the Hub
+reads the pull request and its issue once more. If it cannot read them, or
+cannot see all their labels, it offers and starts nothing until a later read
+succeeds.
 
 The Hub reads the pull request once more before it takes it over, and the checks
 are those of the command. The log says `hub.pull-taken-over`, or

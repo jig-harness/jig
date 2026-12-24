@@ -187,6 +187,28 @@ test("a listed merge that several issues claim is read again only once it change
   expect(pullReads()).toBe(once);
 });
 
+test("a listed merge into another branch is read once", async () => {
+  await using on = await openAdoption();
+  await on.look();
+  listsMerge(on, {
+    ...botMerge(on.at(60)),
+    updatedAt: on.at(60),
+    baseRefName: "feat/base",
+  });
+  const counts = [];
+  for (let poll = 0; poll < 3; poll++) {
+    on.scratch.advance(300_000);
+    await on.look();
+    counts.push(
+      on.reads.requests.filter(
+        ({ operation }) => operation === "JigPullReadiness",
+      ).length,
+    );
+  }
+  expect(counts).toEqual([1, 1, 1]);
+  expect(on.isTaken()).toBe(false);
+});
+
 test("the merged listing stops at the first pull updated before the window", async () => {
   await using on = await openAdoption();
   const since = on.scratch.clock.now();
@@ -331,6 +353,7 @@ test.each([
 test.each([
   ["closed without a merge", { ...BOT, state: "CLOSED" }],
   ["a merge by an unlisted author", { author: person(502) }],
+  ["a merge into another branch", { baseRefName: "feat/base" }],
   [
     "a merge by a person whose login matches the app",
     { author: person(9, "dependency-bot") },

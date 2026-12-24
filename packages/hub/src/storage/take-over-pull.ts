@@ -339,13 +339,14 @@ function inEligibilityWindow(
 }
 
 /** Whether a merge can be adopted. `later` says that another read or time alone
- * can change the answer, and `never` that only a change at GitHub can. It needs
- * no permission to push to the old head branch. Its evidence must still
+ * can change the answer, and `never` that only a change at GitHub can. A merge
+ * into another branch than the managed base settles nothing yet. It needs no
+ * permission to push to the old head branch. Its evidence must still
  * identify the author, merge, labels and all its linked issues. */
 function mergeStanding(
   tx: Queries,
   ref: SourceItemRef,
-  terms: Pick<MergedTakeover, "forgeId" | "repositoryId" | "number">,
+  terms: Omit<MergedTakeover, "repo">,
   nowMs: number,
   mayBeOlder = false,
 ): "later" | "never" | { readonly issue: string; readonly branch: string } {
@@ -357,7 +358,8 @@ function mergeStanding(
   const item = sourceItemOperations(tx).sourceItem(ref.partition, ref.item);
   if (item?.state !== "merged") return "later";
   const facts = completeMergeRead(tx, item, nowMs, mayBeOlder);
-  if (!facts) return "later";
+  if (!facts || !item.approval) return "later";
+  if (item.approval.baseRef !== terms.baseBranch) return "never";
   if (!inEligibilityWindow(tx, item, facts, nowMs)) return "never";
   // A deleted head repository does not prevent settling the merge. The head
   // name still identifies tracker keys when no closing link was reported.
@@ -521,6 +523,7 @@ export function takeOverOperations(
       repositoryId: string,
       number: number,
       updatedAtMs: number,
+      baseBranch: string,
     ) {
       return readQuery(() => {
         const partition = repoPartition(forgeId, repositoryId);
@@ -549,7 +552,7 @@ export function takeOverOperations(
           mergeStanding(
             read,
             { partition, item: target },
-            { forgeId, repositoryId, number },
+            { forgeId, repositoryId, number, baseBranch },
             now(),
             true,
           ) !== "never"
@@ -600,7 +603,11 @@ export function takeOverOperations(
       });
     },
 
-    mergedPullsToAdopt(forgeId: string, repositoryId: string) {
+    mergedPullsToAdopt(
+      forgeId: string,
+      repositoryId: string,
+      baseBranch: string,
+    ) {
       return readQuery(() => {
         const partition = repoPartition(forgeId, repositoryId);
         const nowMs = now();
@@ -627,7 +634,7 @@ export function takeOverOperations(
             const standing = mergeStanding(
               read,
               ref,
-              { forgeId, repositoryId, number },
+              { forgeId, repositoryId, number, baseBranch },
               nowMs,
             );
             return typeof standing === "object"
