@@ -1,14 +1,14 @@
 /**
  * What a visitor pastes to install Jig, read from the plugin's README, so the
  * Adopt page never states a command the README has changed. The commands are
- * the installable version's. The prompt for an agent is the checkout's: it
- * runs before anything is installed, so a correction to it reaches readers
- * without a release.
+ * the installable version's. The section that sets Jig up from an agent
+ * session, with its prompt, is the checkout's: it is followed before anything
+ * is installed, so a correction to it reaches readers without a release.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { read, repoRoot } from "./site.ts";
-import { section, sections } from "./source.ts";
+import { type Section, section, sections } from "./source.ts";
 
 const FROM = "plugin/README.md";
 
@@ -34,12 +34,11 @@ export interface Install {
   prompt: string;
 }
 
+const SETUP = "Set up from an agent session";
+
 /** The prompt that has an agent set Jig up, as a README gives it. */
 const promptIn = (readme: string): string =>
-  block(
-    section(sections(readme), "Set up from an agent session"),
-    "Set up Jig",
-  );
+  block(section(sections(readme), SETUP), "Set up Jig");
 
 export function installFrom(readme: string, current = readme): Install {
   const all = sections(readme);
@@ -59,13 +58,15 @@ export function installFrom(readme: string, current = readme): Install {
   };
 }
 
-/** A released README with the current prompt in the place of its own. */
-export const withPrompt = (readme: string, current: string): string =>
-  readme.replace(promptIn(readme), () => promptIn(current));
+/** A released README's sections, with the current setup section in the place of its own. */
+export function withSetup(readme: string, current: string): Section[] {
+  const body = section(sections(current), SETUP);
+  return sections(readme).map((s) => (s.title === SETUP ? { ...s, body } : s));
+}
 
 const current = (): string => readFileSync(join(repoRoot, FROM), "utf8");
 
 export const install = (): Install => installFrom(read(FROM), current());
 
-/** The plugin guide the site shows. */
-export const pluginGuide = (): string => withPrompt(read(FROM), current());
+/** The sections of the plugin guide the site shows. */
+export const pluginGuide = (): Section[] => withSetup(read(FROM), current());

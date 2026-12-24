@@ -1,20 +1,27 @@
 import { expect, test } from "bun:test";
-import { pagesAhead } from "./check-version.ts";
+import { pagesAhead, userPages } from "./check-version.ts";
 
-const pages = new Map([
-  ["/adopt/plugin/", "<p>Install the standalone\n harness first.</p>"],
-  ["/skills/audit/", "<p>Run the audit.</p>"],
-  ["/modules/M14/", "<p>Run it from the Standalone harness.</p>"],
-  ["/glossary/", "<p>Standalone harness: the separately installed jig.</p>"],
-]);
-
-test("names the user's pages that ask for a harness the installable version does not have", () => {
-  expect(pagesAhead(pages, "# The plugin\n\nInstall it.")).toEqual([
+test("names the user's pages that ask for the standalone harness, by name or by command", () => {
+  const pages = new Map([
+    ["/adopt/plugin/", "<p>Install the <b>standalone</b>\n harness first.</p>"],
+    ["/docs/", "<p>It needs the standalone harness.</p>"],
+    ["/modules/M14/", "<pre><code>jig skill fix-ci probe-base</code></pre>"],
+    ["/skills/audit/", '<p title="standalone harness">Run the audit.</p>'],
+    ["/skills/jig/", "<p>The <code>jig</code> skill answers.</p>"],
+    ["/glossary/", "<p>Standalone harness: the separate jig.</p>"],
+    ["/docs/evidence/", "<p>The standalone harness is tested.</p>"],
+  ]);
+  expect(pagesAhead(pages)).toEqual([
     "/adopt/plugin/",
+    "/docs/",
     "/modules/M14/",
   ]);
 });
 
-test("lets them ask for it once the installable version does", () => {
-  expect(pagesAhead(pages, "Install the standalone harness.")).toEqual([]);
+test("a site without a page for users has nothing to check", () => {
+  expect(userPages(["/glossary/", "/factory/line/"])).toEqual([]);
+  expect(userPages(["/", "/docs/", "/docs/evidence/"])).toEqual([
+    "/",
+    "/docs/",
+  ]);
 });

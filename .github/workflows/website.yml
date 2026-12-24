@@ -16,6 +16,7 @@ on:
   workflow_run:
     workflows: [channels]
     types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -23,6 +24,8 @@ permissions:
 
 jobs:
   reject-ref:
+    # A failed promotion moved nothing, so there is nothing to deploy.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     # GitHub expressions compare strings case-insensitively, so validate the
     # raw ref in the runner before allowing a job to use the deploy environment.
     runs-on: ubuntu-latest

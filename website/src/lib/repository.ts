@@ -33,6 +33,9 @@ const CHANNEL_REF = "refs/remotes/origin/stable";
 /** Names another tag to build the site for, `v0.442.6`. */
 export const VERSION_VARIABLE = "JIG_SITE_VERSION";
 
+/** How long unpacking a version may take. */
+const UNPACK_TIMEOUT_MS = 60_000;
+
 /** What the site's fixed pages and the audit's levels are made from. */
 const NEEDED = [
   "plugin/README.md",
@@ -116,11 +119,20 @@ export function linkLands(repo: Repository) {
   };
 }
 
-/** The tag to build for: the one asked for, else the one `stable` carries. */
-function wantedTag(root: string, asked: string | undefined): string {
-  if (asked) return asked.startsWith("v") ? asked : `v${asked}`;
-  const carried = readChannel(root, CHANNEL_REF).history[0]?.version;
-  if (carried) return `v${carried}`;
+/** The tag to build for: the one asked for, else the one `stable` carries, with the commit it was built from. */
+function wanted(
+  root: string,
+  asked: string | undefined,
+): { tag: string; source?: string } {
+  if (asked) {
+    if (/^v?\d+\.\d+\.\d+$/.test(asked))
+      return { tag: `v${asked.replace(/^v/, "")}` };
+    throw new ChannelError(
+      `${VERSION_VARIABLE} is '${asked}', which is not a version such as v1.2.3`,
+    );
+  }
+  const carried = readChannel(root, CHANNEL_REF).history[0];
+  if (carried) return { tag: `v${carried.version}`, source: carried.source };
   throw new ChannelError(
     `The site describes the version people can install, and this clone has no ${CHANNEL_REF} to say which that is. Run: git fetch origin '+refs/heads/stable:${CHANNEL_REF}' --tags. Or name a tag in ${VERSION_VARIABLE}.`,
   );
@@ -150,10 +162,16 @@ function unpack(root: string, commit: string, cache: string): string {
   const work = mkdtempSync(join(cache, "unpacking-"));
   try {
     const archive = join(work, "files.tar");
-    git(root, ["archive", "-o", archive, commit, "--", ...VERSIONED]);
+    runChecked(
+      "git",
+      ["-C", root, "archive", "-o", archive, commit, "--", ...VERSIONED],
+      { timeout: UNPACK_TIMEOUT_MS },
+    );
     const files = join(work, "files");
     mkdirSync(files);
-    runChecked("tar", ["-xf", archive, "-C", files]);
+    runChecked("tar", ["-xf", archive, "-C", files], {
+      timeout: UNPACK_TIMEOUT_MS,
+    });
     renameSync(files, folder);
   } catch (error) {
     // Another build may have unpacked the same commit in the meantime.
@@ -173,8 +191,13 @@ export function installableAt(
   cache: string,
   asked: string | undefined,
 ): Installable {
-  const tag = wantedTag(root, asked);
-  const folder = unpack(root, commitOf(root, tag), cache);
+  const { tag, source } = wanted(root, asked);
+  const commit = commitOf(root, tag);
+  if (source && source !== commit)
+    throw new ChannelError(
+      `stable was built from ${source}, and ${tag} in this clone is ${commit}. Run: git fetch --force origin tag ${tag}`,
+    );
+  const folder = unpack(root, commit, cache);
   const missing = NEEDED.filter((path) => !existsSync(join(folder, path)));
   if (missing.length > 0)
     throw new ChannelError(

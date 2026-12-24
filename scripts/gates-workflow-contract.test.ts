@@ -277,7 +277,20 @@ test("release, channels and website start for main alone, and no event starts a 
   expect(workflowOn("website.yml").workflow_run).toEqual({
     workflows: ["channels"],
     types: ["completed"],
+    branches: ["main"],
   });
+  const website = (
+    load(
+      readFileSync(
+        join(import.meta.dir, "../.github/workflows/website.yml"),
+        "utf8",
+      ),
+    ) as { jobs: Record<string, { if?: string; needs?: string }> }
+  ).jobs;
+  expect(website["reject-ref"]?.if).toContain(
+    "github.event.workflow_run.conclusion == 'success'",
+  );
+  expect(website.deploy?.needs).toBe("reject-ref");
   expect(Object.keys(workflowOn("channels.yml")).sort()).toEqual([
     "workflow_call",
     "workflow_dispatch",

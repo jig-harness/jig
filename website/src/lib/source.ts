@@ -3,6 +3,7 @@
  * level-two sections, its paragraphs, a table's rows, a list's top-level
  * items. The parts stay Markdown; a page renders each with `md()`.
  */
+import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 
 export interface Section {
@@ -192,7 +193,8 @@ export function headingId(text: string): string {
 /** Every anchor a document offers: its headings', and the ids it writes out. */
 export function anchorsOf(markdown: string): Set<string> {
   const anchors = new Set<string>();
-  for (const node of fromMarkdown(withoutFrontMatter(markdown)).children) {
+  const root = fromMarkdown(withoutFrontMatter(markdown));
+  for (const node of root.children) {
     if (node.type !== "heading") continue;
     const from = node.children[0]?.position?.start.offset;
     const to = node.children.at(-1)?.position?.end.offset;
@@ -202,7 +204,15 @@ export function anchorsOf(markdown: string): Set<string> {
     for (let n = 1; anchors.has(unique); n++) unique = `${id}-${n}`;
     anchors.add(unique);
   }
-  for (const [, id] of markdown.matchAll(/<a\s+id="([^"]+)"/g))
-    if (id) anchors.add(id);
+  for (const html of htmlIn(root))
+    for (const [, id] of html.matchAll(/<a\s+id="([^"]+)"/g))
+      if (id) anchors.add(id);
   return anchors;
+}
+
+/** The HTML a document carries, comments and code aside. */
+function htmlIn(node: Nodes): string[] {
+  if (node.type === "html")
+    return node.value.startsWith("<!--") ? [] : [node.value];
+  return "children" in node ? node.children.flatMap(htmlIn) : [];
 }

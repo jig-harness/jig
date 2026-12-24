@@ -2,10 +2,10 @@
 import Reading from "../../layouts/Reading.astro";
 import { md, mdInline } from "../../lib/markdown.ts";
 import { pluginGuide } from "../../lib/install.ts";
-import { headingId, paragraphs, sections, withoutTitle } from "../../lib/source.ts";
+import { headingId, paragraphs, withoutTitle } from "../../lib/source.ts";
 
 const FROM = "plugin/README.md";
-const parts = sections(pluginGuide());
+const parts = pluginGuide();
 const intro = paragraphs(withoutTitle(parts[0]?.body ?? ""));
 const demote = (body: string) => body.replace(/^### /gm, "#### ");
 const list = await Promise.all(

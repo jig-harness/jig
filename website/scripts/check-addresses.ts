@@ -32,14 +32,16 @@ export function anchorsIn(
 
 /** Whether an address is a skill, agent or chapter that a version's files at `root` do not have. */
 export function notShipped(address: string, root: string): boolean {
-  const [, section, name] =
-    /^\/(skills|protocol)\/([a-z0-9-]+)\//.exec(address) ?? [];
+  const [, section, name, contract] =
+    /^\/(skills|protocol)\/([a-z0-9-]+)\/(skill\/)?/.exec(address) ?? [];
   if (!name) return false;
-  const sources =
-    section === "skills"
-      ? [`plugin/skills/${name}`, `plugin/agents/${name}.md`]
-      : [`plugin/protocol/${name}.md`];
-  return !sources.some((source) => existsSync(join(root, source)));
+  const has = (path: string) => existsSync(join(root, "plugin", path));
+  if (section === "protocol") return !has(`protocol/data/${name}.json`);
+  const readme = has(`skills/${name}/README.md`);
+  const skill = has(`skills/${name}/SKILL.md`);
+  // A skill's contract has a page of its own beside its README's.
+  if (contract) return !(readme && skill);
+  return !(readme || skill || has(`agents/${name}.md`));
 }
 
 const isFile = (path: string): boolean =>

@@ -47,14 +47,19 @@ function repository(): void {
     "plugin/skills/audit/profiles.yaml": "a: 1\n",
     "modules/README.md": "# M\n",
     "profiles/README.md": "# P\n",
-    "GLOSSARY.md": "# G\n\n## Terms\n\n- **Drift** — old.\n",
+    "plugin/shared/x.ts": "export {};\n",
+    "GLOSSARY.md":
+      '# G\n\n## Terms\n\n- **Drift** — old.\n- **Gone** — old.\n\n```html\n<a id="example"></a>\n```\n',
   });
   commit("one");
   git(root, ["update-ref", "refs/tags/v1.0.0", "HEAD"]);
   write({ "plugin/MECHANISMS.md": "# M\n" });
   commit("two");
   git(root, ["update-ref", "refs/tags/v1.1.0", "HEAD"]);
+  rmSync(join(root, "plugin/shared"), { recursive: true });
   write({
+    "GLOSSARY.md":
+      '# G\n\n## Terms\n\n- **Drift** — new.\n\n```html\n<a id="example"></a>\n```\n',
     "plugin/README.md": "# Plugin\n\n## Install\n\n## Only on main\n",
     "plugin/skills/new/SKILL.md": "# New\n",
   });
@@ -63,8 +68,11 @@ function repository(): void {
 repository();
 
 /** Point stable at a channel commit of its own history, as the tooling writes it. */
-const carry = (version: string): void => {
-  const message = `stable: promote v${version}\n\nJig-Channel: stable\nJig-Action: promote\nJig-Version: ${version}\nJig-Source: ${"a".repeat(40)}`;
+const carry = (
+  version: string,
+  source = git(root, ["rev-parse", `v${version}`]).trim(),
+): void => {
+  const message = `stable: promote v${version}\n\nJig-Channel: stable\nJig-Action: promote\nJig-Version: ${version}\nJig-Source: ${source}`;
   const written = git(root, [
     ...["-c", "user.name=t", "-c", "user.email=t@example.com"],
     ...["commit-tree", "HEAD^{tree}", "-m", message],
@@ -86,6 +94,17 @@ test("reads the version stable carries, or the one asked for", () => {
   const installable = installableAt(root, cache, undefined);
   expect(installable).toMatchObject({ version: "1.1.0", tag: "v1.1.0" });
   expect(installableAt(root, cache, "1.1.0")).toEqual(installable);
+});
+
+test("refuses a tag stable was not built from, and a name that is no version", () => {
+  carry("1.1.0", "a".repeat(40));
+  expect(() => installableAt(root, cache, undefined)).toThrow(
+    "git fetch --force origin tag v1.1.0",
+  );
+  carry("1.1.0");
+  expect(() => installableAt(root, cache, "v1.1.0~1")).toThrow(
+    "is not a version such as v1.2.3",
+  );
 });
 
 test("refuses a version without a document a page is made from, by name", () => {
@@ -130,6 +149,10 @@ test("a link into the other version opens the site's page only where that has th
   );
   expect(at("../GLOSSARY.md#gone", "plugin/README.md")).toBe(
     `${github}/v1.1.0/GLOSSARY.md#gone`,
+  );
+  // An id in an example is not a place on the page.
+  expect(at("../GLOSSARY.md#example", "plugin/README.md")).toBe(
+    `${github}/v1.1.0/GLOSSARY.md#example`,
   );
   expect(at("shared/x.ts", "plugin/README.md")).toBe(
     `${github}/v1.1.0/plugin/shared/x.ts`,

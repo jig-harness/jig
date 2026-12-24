@@ -73,12 +73,22 @@ test("the committed list holds the site's main pages, each once", () => {
 test("an address a version never had is told from one that is gone", () => {
   const root = mkdtempSync(join(tmpdir(), "version-"));
   made.push(root);
-  mkdirSync(join(root, "plugin/skills/audit"), { recursive: true });
-  mkdirSync(join(root, "plugin/protocol"));
-  writeFileSync(join(root, "plugin/protocol/mailbox.md"), "# M");
+  for (const file of [
+    "skills/audit/README.md",
+    "skills/audit/SKILL.md",
+    "skills/adr/SKILL.md",
+    "agents/review-arbiter.md",
+    "protocol/data/mailbox.json",
+  ]) {
+    mkdirSync(join(root, "plugin", file, ".."), { recursive: true });
+    writeFileSync(join(root, "plugin", file), "x");
+  }
   const absent = (address: string) => notShipped(address, root);
   expect(absent("/skills/audit/skill/")).toBe(false);
   expect(absent("/skills/accept-epic/skill/")).toBe(true);
+  expect(absent("/skills/adr/")).toBe(false);
+  expect(absent("/skills/adr/skill/")).toBe(true);
+  expect(absent("/skills/review-arbiter/")).toBe(false);
   expect(absent("/protocol/mailbox/")).toBe(false);
   expect(absent("/protocol/addresses/")).toBe(true);
   expect(absent("/skills/")).toBe(false);
