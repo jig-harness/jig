@@ -167,6 +167,31 @@ function proofOf(
 export const databaseProof = (db: Queries): readonly TableProof[] =>
   storedTables().map((table) => proofOf(db, table));
 
+/** A page of reads, the earliest first. PostgreSQL runs the triggers that make
+ * `head_change` when the whole page is written, one row after the other, and
+ * each takes the reads before its own as judged already. */
+function inTime(
+  { columns }: StoredTable,
+  rows: readonly (readonly Cell[])[],
+): readonly (readonly Cell[])[] {
+  const [observed = 0, revision = 0, event = 0] = [
+    "observed_ms",
+    "revision",
+    "event_id",
+  ].map((column) => columns.indexOf(column));
+  const order = (a: Cell | undefined, b: Cell | undefined) =>
+    Number(BigInt(a ?? 0) - BigInt(b ?? 0));
+  return rows.toSorted(
+    (a, b) =>
+      order(a[observed], b[observed]) ||
+      order(a[revision], b[revision]) ||
+      Buffer.compare(
+        Buffer.from(String(a[event])),
+        Buffer.from(String(b[event])),
+      ),
+  );
+}
+
 /** Copy every row into an unused database, inside its open transaction. Then
  * read them back there and compare. Any difference leaves nothing. */
 function copyRows(
@@ -186,7 +211,8 @@ function copyRows(
     const into = sql`INSERT INTO ${sql.raw(`"${name}"`)}(${named(columns)}) ${
       columns.includes("rowid") ? numbers : sql``
     } VALUES `;
-    const given = proofOf(from, table, (rows) => {
+    const given = proofOf(from, table, (page) => {
+      const rows = name === "observation" ? inTime(table, page) : page;
       if (!DERIVED.includes(name))
         to.run(sql`${into}${sql.join(rows.map(listed), sql`,`)}`);
     });

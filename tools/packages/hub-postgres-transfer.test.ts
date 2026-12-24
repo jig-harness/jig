@@ -180,6 +180,26 @@ test.skipIf(!address)(
           "INSERT INTO event_record(rowid,p,family,entity,revision,binding,occurred_ms,body) VALUES (?,'work','many',?,1,'b',1,'{}')",
           [100 + at, entity],
         );
+      // Reads whose keys sort otherwise than their times: heads a, a, b, a, a.
+      for (const [at, id, head] of [
+        [1, "1", "a"],
+        [2, "3", "a"],
+        [3, "5", "b"],
+        [4, "2", "a"],
+        [5, "4", "a"],
+      ] as const)
+        db.run(
+          `INSERT INTO observation(p,source,event_id,revision,binding,observed_ms,coverage,details)
+            VALUES ('work','forge',?,1,'late',?,'complete',?)`,
+          [
+            `late-${id}`,
+            at,
+            JSON.stringify({
+              trust: "trusted",
+              observation: { headSha: head.repeat(40), state: "open" },
+            }),
+          ],
+        );
       db.run("COMMIT");
     }
     const before = await file.read(databaseProof);
