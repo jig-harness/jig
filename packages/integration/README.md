@@ -86,33 +86,29 @@ range, and its repair reads from the start of the source.
 
 ## Refused batches
 
-Resending a batch cannot help once the Hub has read it and answered
-`invalid-request`, `stale-revision` or `key-reused` for that request. The
-poller reports the refusal to `onDiagnostic`, drops the page, records a gap and
-goes on with the next page in the same run. The gap stays until a
-[repair](#repair-a-gap) covers it.
+When the Hub names a batch in a `stale-revision` or `key-reused` refusal,
+the poller reports the refusal to `onDiagnostic`, drops the page, records a gap
+and goes on with the next page in the same run. The gap stays until a
+[repair](#repair-a-gap) covers it. An inventory scan cannot skip a page, so
+those refusals end the scan and the next run starts a new one.
 
-The Hub also answers `invalid-request` when the cause is not the page itself: a
-clock ahead of the Hub's, a newer poller than the Hub, or a wrong route. So
-after dropping a page for `invalid-request`, the poller keeps the next one so
-refused pending until the Hub has accepted a batch. Such a cause then costs one
-page, not the whole source. Two invalid pages in a row also wait there. A
-repair page never waits, because its gap is still recorded.
+The result gives `refused` (the batches dropped in this run) and `lastRefusal`
+with the code and time of the latest one. The checkpoint keeps the cursor for
+the latest refusal and the ranges that still need repair. When the run stops
+on nothing else, `pollFailureOf` returns the reason.
 
-The result gives `refused` (the batches dropped in this run) and
-`lastRefusal` with the code and time of the latest one. The checkpoint also
-keeps the cursor that page was read from, for the latest refusal only. When the
-run stops on nothing else, `pollFailureOf` returns the reason.
+Other refusals stop the run and keep the request pending. The next run sends
+the same request again while any inventory boundary is still valid. This
+includes `invalid-request` even when it names the request. The Hub uses that
+code for causes such as an incompatible request, a wrong route or an
+`observedAtMs` more than 30 seconds ahead of its clock. A page that fails
+validation before it is sent also stops the run.
 
-The Hub refuses an `observedAtMs` more than 30 seconds ahead of its clock with
-`invalid-request`, so stamp observations from a synchronized clock.
-
-Every other refusal, such as `outside-scope`, `grant-stale` or
-`recovery-paused`, concerns the transport, the credential, the grant or the
-Hub. So does a refusal that does not name the request, such as one for a
-malformed header. The run stops, and the next one sends the same request again.
-A page that fails validation before it is sent also stops the run.
-
-An inventory scan cannot skip a page. When the Hub refuses one of its requests
-with a code from the first list, the run ends with that code and the next run
-starts a new scan.
+After `invalid-request`, the poller paces retries using `minReadIntervalMs`.
+If the run's deadline cannot fit the wait, it
+returns `rate-limited` and keeps the request. After correcting an invalid
+observation at its source, run with `repair: true` to read the refused range
+again. The poller saves the range as a gap before replacing the pending
+request. A failed repair already has a recorded gap, so an ordinary poll can
+resume from its own cursor. When a pending inventory scan expires, a fresh
+scan can read the corrected inventory.

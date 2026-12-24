@@ -3,7 +3,7 @@ import type { HostPorts, LaunchLedger } from "./attempt.ts";
 import { OfferMismatch } from "./attempt-refusal.ts";
 import type { Runner } from "./config.ts";
 import { readIssueFields } from "./issue.ts";
-import { isLinear } from "./linear-claim.ts";
+import { trackerKind } from "./linear-claim.ts";
 import { tierOf } from "./pickup-tier.ts";
 import { ProgramFailed } from "./process.ts";
 import { outsideRoute, type Route, stageOf } from "./runner-choice.ts";
@@ -57,7 +57,7 @@ export function offerRoutes(
     if (target.targetKind !== "pickup") return { wish: undefined, route };
     const previous = wishes.get(offerId);
     if (previous) return previous;
-    const tracker = isLinear(workId) ? linear : undefined;
+    const tracker = trackerKind(workId) === "linear" ? linear : undefined;
     const source = tracker
       ? await tracker
           .readIssue(workId, repo, limits, { openOnly: true })

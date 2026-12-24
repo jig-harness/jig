@@ -63,8 +63,8 @@ export type Held =
       readonly grant: Grant;
       readonly process?: ProcessName;
       readonly workspace?: WorkspacePreparation | undefined;
-      /** The claim, kept until a worker is known to have started: the launch
-       * ledger says whether one did. A refusal brings it back. */
+      /** The claim, kept through the launch so a refusal or a host shutdown
+       * that ends the worker can take it back. */
       readonly claim?: ClaimRecord;
       /** A runner or claimed issue refusal, kept so the
        * next host can take back any claim and tell the Hub. */
@@ -89,9 +89,11 @@ export type Held =
       readonly cleanup: CleanupNote;
       readonly reason: ReleaseReason;
       readonly releasedAtMs?: number | undefined;
+      /** The Hub lapses this lease. The cleanup sweep makes no release call. */
+      readonly waitForLapse?: true;
     };
 
-/** What is held as a launch starts: a claim stays until a worker started. */
+/** Keep the claim and workspace with the launch. */
 export const launchedHeld = (
   offer: Offer,
   grant: Grant,

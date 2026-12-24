@@ -5,6 +5,8 @@ import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
 import type { ReadTurn } from "../../storage/viewer-read.ts";
 import type { WorkRepository } from "../../storage/work-repositories.ts";
 import type { Delta } from "./feed-batch.ts";
+import { prepareFrom } from "../../storage/prepare-items.ts";
+import { sliceWorkRead } from "../../storage/work-read-rows.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 
 type Storage = Parameters<Parameters<RecoveredHubStorage["readViewer"]>[1]>[0];
@@ -22,12 +24,16 @@ export function dashboardRows(
   const { rowOf } = workRows({ storage, repositories });
   return async (ids: Iterable<string>): Promise<ViewerRowUpdate[]> => {
     const rows: ViewerRowUpdate[] = [];
-    for (const id of ids) {
+    const asked = [...ids];
+    const missing = asked.filter((id) => !projected?.has(id));
+    let loaded = 0;
+    for (const id of asked) {
       const saved = projected?.get(id);
       if (saved !== undefined) {
         if (saved) rows.push(saved);
         continue;
       }
+      await sliceWorkRead(prepareFrom(storage, missing, loaded++), turn);
       await turn();
       const work = candidates?.get(id) ?? storage.workItem(id, scoped);
       const row = work && rowOf(work, access, atMs);
