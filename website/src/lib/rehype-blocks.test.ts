@@ -32,3 +32,12 @@ test("every palette variable a diff block uses is defined in the stylesheet", as
   expect(used.has("--astro-code-token-inserted")).toBe(true);
   expect([...used].filter((name) => !defined.has(name))).toEqual([]);
 });
+
+test("a command that opens a table row may wrap, an identifier may not", async () => {
+  const long = 'bun "tools/run.ts" -- check --all --json <file>';
+  const html = await render(
+    `| Script | What it does |\n| --- | --- |\n| \`${long}\` | Checks |\n| \`pull_requests.base_rules\` | Names \`${long}\` |\n`,
+  );
+  expect(html.match(/<code class="command">/g)).toHaveLength(1);
+  expect(html).toContain("<code>pull_requests.base_rules</code>");
+});

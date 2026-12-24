@@ -4,7 +4,8 @@
  * - A fenced code block becomes a figure that names its language and carries
  *   a Copy button (scripts/copy.ts copies the code beside it).
  * - A table is wrapped so it scrolls sideways on a narrow screen instead of
- *   widening the page.
+ *   widening the page. A command that opens a row is marked, so it may wrap
+ *   where an identifier stays in one piece.
  */
 interface HNode {
   type: string;
@@ -50,14 +51,34 @@ function codeFigure(pre: HNode): HNode {
   ]);
 }
 
+const textOf = (node: HNode): string =>
+  node.value ?? (node.children ?? []).map(textOf).join("");
+
+/** Marks the long commands in the first cell of each row under `node`. */
+function markCommands(node: HNode): void {
+  for (const child of node.children ?? []) {
+    if (child.tagName !== "tr") {
+      markCommands(child);
+      continue;
+    }
+    const first = child.children?.find((c) => c.tagName === "td");
+    for (const code of first?.children ?? []) {
+      const words = textOf(code);
+      if (code.tagName === "code" && words.length > 40 && words.includes(" "))
+        code.properties = { ...code.properties, className: ["command"] };
+    }
+  }
+}
+
 function transform(node: HNode): void {
   const children = node.children;
   if (!children) return;
   for (const [i, child] of children.entries()) {
     if (child.tagName === "pre") children[i] = codeFigure(child);
-    else if (child.tagName === "table")
+    else if (child.tagName === "table") {
+      markCommands(child);
       children[i] = el("div", { className: ["table-wrap"] }, [child]);
-    else transform(child);
+    } else transform(child);
   }
 }
 
