@@ -18,6 +18,11 @@ import {
   openPostgresStorage,
   provisionPostgres,
 } from "../../packages/hub/src/storage/postgres/connection.ts";
+import {
+  askedOneMoreRoundAt,
+  askedRoundDeadlinesAfter,
+  oneMoreRoundId,
+} from "../../packages/hub/src/storage/one-more-round.ts";
 import { newestAttempt } from "../../packages/hub/src/storage/work-attempt.ts";
 import { migratePostgresHub } from "../../packages/hub/src/storage/postgres/schema.ts";
 import { awaitCount } from "../../packages/hub/src/storage/postgres/standstill.ts";
@@ -659,6 +664,48 @@ test.skipIf(!address)(
         );
         expect(day(pg.db), `${outcome} ${repositories.length}`).toEqual(want);
       }
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "PostgreSQL reads a request for one more round as SQLite does",
+  async () => {
+    const work = 'pull:["forge:github.com/1","7"]';
+    const round = oneMoreRoundId(work, "a".repeat(40), 5);
+    const askedAtMs = 1_800_000_000_000;
+    const HOUR = 3_600_000;
+    const seed = (tx: Queries) => {
+      tx.run(sql`INSERT INTO work_order (p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
+        VALUES ('work',${work},'["forge:github.com/1","pull:7"]',1,1,1,'{}')`);
+      for (const [id, action, named, atMs] of [
+        ["r1", "stop", null, askedAtMs - 1],
+        ["r2", "retry", round, askedAtMs],
+        ["r3", "retry", "retry:other", askedAtMs + 1],
+      ] as const)
+        tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments,disposition)
+          VALUES ('work',${id},${work},${action},'person',1,${JSON.stringify({ args: named ? { expectedInboxId: named } : {}, recordedAtMs: atMs })},NULL)`);
+    };
+    const read = (tx: Queries) => ({
+      asked: askedOneMoreRoundAt(tx, work, round),
+      due: tx.all(askedRoundDeadlinesAfter(askedAtMs, HOUR)),
+      over: tx.all(askedRoundDeadlinesAfter(askedAtMs + HOUR, HOUR)),
+    });
+    using f = fixture();
+    const { sqlite } = connect(f.config);
+    const lite = drizzle(sqlite);
+    seed(lite);
+    const want = read(lite);
+    sqlite.close();
+    expect(want.asked).toBe(askedAtMs);
+    expect(want.due).toHaveLength(1);
+    expect(want.over).toEqual([]);
+    await using store = await postgres();
+    using pg = await openPostgresStorage(store.config);
+    pg.db.run(sql`BEGIN`);
+    seed(pg.db);
+    expect(read(pg.db)).toEqual(want);
+    pg.db.run(sql`ROLLBACK`);
   },
   60_000,
 );
