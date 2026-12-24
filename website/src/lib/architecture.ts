@@ -146,7 +146,7 @@ export const LOST_CONTACT = [
   {
     when: "A machine is gone",
     outcome:
-      "Its lease runs out and the hub offers the issue to another machine, once. After a second loss a person decides. The same holds when the lost machine had already reported a result, because only that machine has the patch.",
+      "Its lease runs out and the hub offers the issue to another machine, once. After a second loss a person decides. If the lost machine had already reported a result, the hub does not offer the issue again, because only that machine has the patch. A person decides whether to wait for the machine or to stop the work.",
   },
   {
     when: "All machines are offline",
