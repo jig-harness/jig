@@ -8,9 +8,10 @@
  * - `first-run`: `tools/packages/first-run.test.ts`
  * - `repair-rounds`: `tools/packages/repair-rounds.test.ts`
  * - `repair-base`: `tools/packages/repair-base.test.ts` and the owners' first run
- * - `after-merge`: `tools/packages/after-merge.test.ts` (~415s of tests)
+ * - `after-merge`: `tools/packages/after-merge.test.ts` and the PostgreSQL
+ *   store's cases (~485s of tests)
  * - `program`: the remaining walkthroughs, retry cases and checkpoint tests
- *   (~525s of tests), and every PostgreSQL test file that no shard names
+ *   (~455s of tests), and every PostgreSQL test file that no shard names
  */
 export type PhaseKind = "walkthrough" | "retry" | "checkpoint";
 
@@ -126,8 +127,15 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     phases: [
       {
         kind: "walkthrough",
-        files: ["tools/packages/after-merge.test.ts"],
+        files: [
+          "tools/packages/after-merge.test.ts",
+          "tools/packages/hub-postgres-store.test.ts",
+        ],
         requiredCases: {
+          "tools/packages/hub-postgres-store.test.ts": [
+            "a store that cannot learn what became of a decision decides and reads nothing more",
+            "a decision is on the server's disk before the Hub hears of it, whatever the server's default",
+          ],
           "tools/packages/after-merge.test.ts": [
             "settle a merge once and follow it up, also when nobody told the Hub",
             "a merge into the managed base ends its issue, and one into another base settles nothing",

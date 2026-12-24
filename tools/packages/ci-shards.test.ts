@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { isRecord } from "../../lib/record.ts";
 import {
   expectSpawnExit,
@@ -941,26 +941,85 @@ test("JUnit checks every case owned by the half and refuses a case run in the wr
   ).toContain(`${file}: case '${name}' skipped (expected passed)`);
 });
 
-test("the after-merge shard is refused when its file, its shard or its matrix leg is left out", () => {
-  const file = "tools/packages/after-merge.test.ts";
-  const without = PACKAGE_SHARDS.filter(
-    (shard) => shard.name !== "after-merge",
-  );
-  expect(without).toHaveLength(PACKAGE_SHARDS.length - 1);
-  expect(validateShardPartition(ROOT, without)).toContain(
-    `PostgreSQL test file is not assigned to any shard: ${file}`,
-  );
+test("the after-merge shard is refused when its files or its matrix leg are left out", () => {
+  const unassigned =
+    "PostgreSQL test file is not assigned to any shard: tools/packages/after-merge.test.ts";
   const emptied = PACKAGE_SHARDS.map((shard) =>
     shard.name === "after-merge" ? { ...shard, phases: [] } : shard,
   );
-  const problems = validateShardPartition(ROOT, emptied);
-  expect(problems).toContain(
-    "PostgreSQL shard 'after-merge' lists no test files",
+  expect(validateShardPartition(ROOT, emptied)).toContain(unassigned);
+
+  const source = readFileSync(
+    join(ROOT, ".github/workflows/gates.yml"),
+    "utf8",
   );
-  expect(problems).toContain(
-    `PostgreSQL test file is not assigned to any shard: ${file}`,
+  const workflow = join(tempDir(), "gates.yml");
+  const matrixProblems = (text: string) => {
+    writeFileSync(workflow, text);
+    return validateWorkflowShards(
+      ROOT,
+      undefined,
+      relative(ROOT, workflow),
+    ).filter((problem) => problem.startsWith("packages matrix"));
+  };
+  const cut = source.replace(
+    "repair-base, after-merge, program]",
+    "repair-base, program]",
   );
-  expect(validateWorkflowShards(ROOT, without).join("\n")).toContain(
-    "packages matrix must have only axis 'shard'",
+  expect(cut).not.toBe(source);
+  expect(matrixProblems(cut)).toHaveLength(1);
+});
+
+// The runtime sends a file that no shard names to `program`, so taking a shard
+// out of the manifest and the matrix together would pass their own checks and
+// overload that leg again.
+test("the manifest keeps the measured shards and the cases each half runs", () => {
+  const files = Object.fromEntries(
+    PACKAGE_SHARDS.map((shard) => [
+      shard.name,
+      shard.phases.flatMap((phase) => phase.files),
+    ]),
   );
+  expect(Object.keys(files)).toEqual([
+    "boundary",
+    "first-run",
+    "repair-rounds",
+    "repair-base",
+    "after-merge",
+    "program",
+  ]);
+  expect(files["after-merge"]).toEqual([
+    "tools/packages/after-merge.test.ts",
+    "tools/packages/hub-postgres-store.test.ts",
+  ]);
+  const halves = (name: string) =>
+    planPackageHalves(
+      PACKAGE_SHARDS.find((shard) => shard.name === name)?.phases ?? [],
+    ).map((half) =>
+      half.flatMap((batch) =>
+        batch.selection?.include
+          ? batch.selection.names
+          : batch.selection
+            ? []
+            : batch.files,
+      ),
+    );
+  expect(halves("after-merge")).toEqual([
+    [
+      "settle five queued merges through one host slot",
+      "write nothing twice when the host dies, and nothing after a stop or a revert",
+      "a follow-up killed at every step after its agent files, comments and closes once (reserve)",
+      "a follow-up killed at every step after its agent files, comments and closes once (consume)",
+    ],
+    ["tools/packages/hub-postgres-store.test.ts"],
+  ]);
+  expect(halves("repair-rounds")).toEqual([
+    [
+      "Chromium approves installed repair rounds and refuses a moved head",
+      "answer a review and repair the checks, one bounded round after the other",
+      "a conflict merge against an older base starts another round when the base still conflicts",
+      "repair the original base after changing the setting and refuse a retargeted pull",
+    ],
+    [],
+  ]);
 });

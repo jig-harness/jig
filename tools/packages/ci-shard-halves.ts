@@ -62,9 +62,10 @@ const splitFiles: Readonly<
     names: [
       "settle five queued merges through one host slot",
       "write nothing twice when the host dies, and nothing after a stop or a revert",
+      "a follow-up killed at every step after its agent files, comments and closes once (reserve)",
       "a follow-up killed at every step after its agent files, comments and closes once (consume)",
     ],
-    seconds: [208, 206],
+    seconds: [234, 180],
   },
 };
 
