@@ -710,11 +710,7 @@ for (const target of [branch, assignment]) {
       propagate(store, "work");
       const position = sourcePosition(store);
       expect(offer(store, "a", position, target)).toEqual(accepted);
-      const rival =
-        target.kind === "tracker-assignment"
-          ? { ...target, sourceInstanceId: "another-source" }
-          : target;
-      expect(offer(store, "b", position, rival)).toEqual(accepted);
+      expect(offer(store, "b", position, target)).toEqual(accepted);
       const before = store.partitionHead("work")?.sequence ?? -1;
       const configPath = join(f.dir, "bunfig.toml");
       writeFileSync(configPath, "");

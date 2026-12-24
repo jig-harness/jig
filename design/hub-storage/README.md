@@ -56,7 +56,7 @@ transfer. Use UTF-8 byte order for identifiers and encoded sort keys.
 | Adapter | Physical choices | Transaction boundary |
 | --- | --- | --- |
 | SQLite | Local file, integer affinity for `BIGINT`, `BINARY` comparison, foreign keys on for each connection, write-ahead logging and full synchronization | One gated writer, `BEGIN IMMEDIATE` before deciding. Keep read transactions short and checkpoint outside decisions. |
-| PostgreSQL | Dedicated UTF-8 database with C collation, `BIGINT`, synchronous commit, logged tables, partial and composite B-tree indexes as shown | Read committed with `SELECT … FOR UPDATE` on the existing partition head before reading decision inputs. Use fresh statements after locking. Use repeatable read for snapshot construction. |
+| PostgreSQL | Dedicated UTF-8 database with C collation, `BIGINT`, synchronous commit, logged tables, partial and composite B-tree indexes as shown | Read committed, with an exclusive lock on the recovery position's table before reading decision inputs, so one decision at a time in the whole database. Use fresh statements after locking. Use repeatable read for snapshot construction. |
 
 Define the storage interface around complete operations. Both engines run the
 same ones
@@ -99,6 +99,12 @@ personal credentials or worker secrets.
   [ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v120)
   says. When the entry stands in the log and the database lacks it, the Hub
   pauses, and the next start applies the entry once.
+- **Each new session is checked** before it decides or reads: its database must
+  be this Hub's instance. After a lost answer to a `COMMIT` the count of commits
+  must be the new one too, because a server that took over can have given the
+  transaction's number to another.
+- **After a read without an answer** the Hub refuses new read sessions for the
+  length of one deadline, so a slow server can't stop it on every request.
 - **A Hub that is gone frees its locks.** The server ends its transaction when
   the connection closes, within about 25 seconds when the machine vanished,
   and after a minute when the Hub stands still.
@@ -371,7 +377,7 @@ Preserve the generation floor on release. Check it again before policy
 sync and duty admission.
 
 Key `exclusive_target` on canonical source repository identity and
-full branch ref, or tracker workspace and item identity. Acquire the
+full branch ref, or tracker instance, workspace and item identity. Acquire the
 complete set atomically. An attempt can reserve only its own resources.
 A null reservation holds the target for the attempt. Binding it requires
 a matching effect for the same attempt by composite foreign key. Check

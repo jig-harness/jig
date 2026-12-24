@@ -74,12 +74,14 @@ export function openSession(
       | SessionReply
       | undefined;
     if (reply && "rows" in reply) return [...reply.rows];
-    const { code, message } = reply ?? {
-      code: "lost",
-      message: `no answer within ${left} ms`,
-    };
-    if (code === "lost") close();
-    throw new PostgresFailure(code, message);
+    // Either way the session is gone. Only the first says that the server may
+    // simply have been slow.
+    if (!reply) {
+      close();
+      throw new PostgresFailure("deadline", `no answer within ${left} ms`);
+    }
+    if (reply.code === "lost") close();
+    throw new PostgresFailure(reply.code, reply.message);
   }
 
   const settings: Readonly<Record<string, string>> = {

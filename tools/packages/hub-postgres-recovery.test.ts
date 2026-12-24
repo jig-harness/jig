@@ -249,7 +249,28 @@ test.skipIf(!address)(
     expect(await hub.ready()).toBe(false);
     expect(await proxy.broken()).toBe(true);
     await turn();
+    // For a while no other read makes the Hub wait on that server.
+    const from = performance.now();
+    expect(await hub.ready()).toBe(false);
+    expect(performance.now() - from).toBeLessThan(options.timeoutMs / 4);
+    await Bun.sleep(options.timeoutMs);
     expect(await hub.ready()).toBe(true);
+
+    // A statement without an answer, before the log heard of the decision: it
+    // left nothing, so the caller may ask again.
+    const entries = positionOf(hub);
+    await proxy.breakAt({
+      at: "LOCK TABLE recovery_position",
+      how: "answer-lost",
+    });
+    expect(await hub.recordDirectoryGrant(second)).toEqual({
+      ok: false,
+      code: "busy",
+      postgresCode: "deadline",
+    });
+    expect(await proxy.broken()).toBe(true);
+    await turn();
+    expect(positionOf(hub)).toBe(entries);
     expect(failures).toEqual([]);
 
     await proxy.breakAt({ at: "COMMIT\0", how: "request-lost" });
@@ -268,6 +289,127 @@ test.skipIf(!address)(
       ok: true,
       changed: false,
     });
+  },
+  60_000,
+);
+
+/** What the server does to the database while it commits the next grant. */
+const onNextGrant = (f: Prepared, change: string) =>
+  f.database.owner
+    .unsafe(
+      `CREATE FUNCTION swapped() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN ${change}; RETURN NULL; END $$;
+       CREATE CONSTRAINT TRIGGER swapped AFTER INSERT ON access_revision DEFERRABLE INITIALLY DEFERRED
+         FOR EACH ROW EXECUTE FUNCTION swapped()`,
+    )
+    .simple();
+
+for (const [name, change] of [
+  ["another count of commits", "UPDATE database_origin SET commits=commits+1"],
+  ["another instance", "UPDATE instance_root SET instance_id='another'"],
+] as const)
+  test.skipIf(!address)(
+    `a COMMIT without an answer is not taken for stored on a database with ${name}`,
+    async () => {
+      await using f = await prepared();
+      await using proxy = await cutProxy(f.database.url);
+      const failures: unknown[] = [];
+      using hub = await openHub(proxy.url.href, f.anchor, {
+        timeoutMs: 2_000,
+        onFailure: (error) => void failures.push(error),
+      });
+      await onNextGrant(f, change);
+      await proxy.breakAt({ at: "COMMIT\0", how: "answer-lost" });
+      expect(await hub.recordDirectoryGrant(grant)).toMatchObject({
+        ok: false,
+        code: "recovery-paused",
+      });
+      expect(await proxy.broken()).toBe(true);
+      expect(failures).toHaveLength(1);
+    },
+    60_000,
+  );
+
+test.skipIf(!address)(
+  "a new read session on another instance's database reads nothing from it",
+  async () => {
+    await using f = await prepared();
+    const timeoutMs = 1_000;
+    using hub = await openHub(f.url, f.anchor, {
+      timeoutMs,
+      onFailure: () => undefined,
+    });
+    expect(positionOf(hub)).toBe(0);
+    await f.database.owner`UPDATE instance_root SET instance_id='another'`;
+    await f.database
+      .owner`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()`;
+    // The first read finds its session gone, and the next one opens another.
+    expect(() => positionOf(hub)).toThrow();
+    await turn();
+    expect(() => positionOf(hub)).toThrow("Hub instance identity mismatch");
+    await Bun.sleep(timeoutMs);
+    await expect(
+      hub.readViewer(NOW, async (view) => view.feedPosition(NOW, []).serial),
+    ).rejects.toThrow();
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "a decision that can't be undone for certain pauses the Hub at once, and a paused Hub records no clean end",
+  async () => {
+    await using f = await prepared();
+    await using proxy = await cutProxy(f.database.url);
+    let ends = 0;
+    const recordRun: typeof f.anchor.recordRun = (...run) => {
+      ends += 1;
+      return f.anchor.recordRun(...run);
+    };
+    using hub = await openHub(
+      proxy.url.href,
+      { ...f.anchor, recordRun },
+      { timeoutMs: 2_000, onFailure: () => undefined },
+    );
+    const before = ends;
+    await proxy.breakAt({
+      at: "INSERT INTO access_revision",
+      how: "request-lost",
+      alone: true,
+    });
+    expect(await hub.recordDirectoryGrant(grant)).toMatchObject({
+      ok: false,
+      code: "recovery-paused",
+    });
+    expect(await proxy.broken()).toBe(true);
+    await hub.stop();
+    expect(ends).toBe(before);
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "a Hub whose log is ahead of its database records no clean end",
+  async () => {
+    await using f = await prepared();
+    await using proxy = await cutProxy(f.database.url);
+    let ends = 0;
+    const recordRun: typeof f.anchor.recordRun = (...run) => {
+      ends += 1;
+      return f.anchor.recordRun(...run);
+    };
+    using hub = await openHub(
+      proxy.url.href,
+      { ...f.anchor, recordRun },
+      { timeoutMs: 2_000, onFailure: () => undefined },
+    );
+    const before = ends;
+    await proxy.breakAt({ at: "COMMIT\0", how: "request-lost" });
+    expect(await hub.recordDirectoryGrant(grant)).toMatchObject({
+      ok: false,
+      code: "recovery-paused",
+    });
+    await turn();
+    await hub.stop();
+    expect(ends).toBe(before);
   },
   60_000,
 );
@@ -466,7 +608,8 @@ test.skipIf(!address)(
     expect(new Set(refused.map((answer) => answer.ok || answer.code))).toEqual(
       new Set(["busy"]),
     );
-    expect(longest).toBeLessThan(2 * timeoutMs);
+    // The rest is what the machine itself may add.
+    expect(longest).toBeLessThan(timeoutMs + 300);
     expect(sequence()).toBe(1);
     expect(await postgresRows(f, RECORDED_TABLES)).toEqual(rows);
     expect(await hub.ready()).toBe(true);

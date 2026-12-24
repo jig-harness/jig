@@ -277,6 +277,12 @@ function coordinatorWriter(
         // Once the independent store may have changed, close before releasing
         // the local lock. A new coordinator must verify the outcome.
         if (durable) return pause(error, durable.entry);
+        // "Try again" is only true of a decision that left nothing.
+        try {
+          if (store.isOpen) store.rollback();
+        } catch (undoing) {
+          return pause(undoing);
+        }
         const blocked = store.refusal(error);
         if (blocked && isPaused(blocked)) return pause(error);
         if (blocked) return blocked;
@@ -632,6 +638,9 @@ function coordinatorWriter(
   async function stop() {
     if (disposed) return;
     await exclusively(async () => {
+      // A paused run may owe the database an entry of its log, so it has no
+      // clean end.
+      if (paused) return;
       try {
         store.begin();
         if (!ownsPosition()) return;

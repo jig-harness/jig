@@ -2,7 +2,6 @@ import type { AllowedProviders } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import {
   type Decision,
-  first,
   identifier,
   type Queries,
   refuse,
@@ -20,10 +19,10 @@ import type { SourceItemRef } from "./source-model.ts";
 import { latestWatermark } from "./source-reads.ts";
 import {
   type ExclusiveTarget,
-  insertOffer,
-  offerBody,
+  targetHeld,
   targetKey,
-} from "./work.ts";
+} from "./exclusive-target.ts";
+import { insertOffer, offerBody } from "./work.ts";
 import { sourceItemOf } from "./work-id.ts";
 
 export interface PullOfferTerms extends Omit<CheckedHost, "nowMs"> {
@@ -62,15 +61,7 @@ export function recordPullOffer(
   target: ExclusiveTarget,
   draft: Pick<Parameters<typeof offerBody>[0], "round" | "followup">,
 ) {
-  const { kind, id } = targetKey(target);
-  if (
-    first(
-      tx,
-      sql`SELECT 1 FROM exclusive_target
-    WHERE p='work' AND resource_kind=${kind} AND resource_id=${id}`,
-    )
-  )
-    return refuse("already-claimed");
+  if (targetHeld(tx, targetKey(target))) return refuse("already-claimed");
   const { partition, item } = ref;
   const evidenceRevision = latestWatermark(tx, { partition, target: item });
   const inputs = [{ partition, target: item, watermark: evidenceRevision }];

@@ -44,7 +44,9 @@ const BASE_OVERLAY = readFileSync(
 function makeRepo(extraYaml: string) {
   const repo = mkdtempSync(join(scratch, "repo-"));
   const baseEnv = Object.fromEntries(
-    Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")),
+    Object.entries(process.env).filter(
+      ([k]) => !k.startsWith("GIT_") && k !== "CLAUDE_PID",
+    ),
   );
   const git = (args: string[], date?: string): string => {
     const r = spawnSync(

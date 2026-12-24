@@ -523,12 +523,34 @@ from different suppliers.
   installation, since they describe its repositories and prompts. They are
   shown above the vendor's claims, with the number of runs, and are marked
   preliminary below 30 runs.
-- **Nothing is fetched.** The catalog changes in a pull request, where
-  somebody reads the sources.
+- **A person updates the catalog in a pull request** after reading the
+  sources. Publisher observations live in separate upkeep records.
 
 `jig models` prints the merged profiles and `jig models <model>` one of
 them, with each value's layer, source and age. It also says where a family
 in the list names another model than the profile does.
+
+Run `jig model-check` for the daily publisher check. It compares exact
+model and supplier IDs from the shipped profiles, family list and installed
+profiles. Pass `--runner-settings /absolute/path/to/host.json` to include the
+dispatcher's configured runner models. The check reports listing changes and
+warns once when a published retirement date is within 30 UTC calendar days.
+It records the source's date again when an unchanged page is revalidated.
+A source outage leaves its last reading marked stale. Missing lifecycle
+coverage and disappearance from a list are recorded without a retirement
+date. An API notice applies to the service it names.
+
+`jig model-check install-timer` previews a daily run at 04:00 local time.
+Pass the same runner settings option when scheduling the check. Apply the
+preview with `--yes` and remove the job with
+`jig model-check uninstall-timer --yes`. The manual and scheduled checks
+keep their latest publisher evidence and result in
+`~/.jig/harness/model-upkeep/observations.json` and `result.json`.
+The saved result holds the newly issued warnings and those already on
+record, even when scheduler output is unavailable. Repeating the command
+shows the saved warning while reporting zero new warnings. Systemd,
+launchd and cron handle command output through their usual logging or
+mail configuration.
 
 **Who reads it**, in the order of value:
 

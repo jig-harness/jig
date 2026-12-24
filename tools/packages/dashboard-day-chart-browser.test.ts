@@ -530,20 +530,23 @@ async function checkPendingEmpty(page: Page, fail: (message: string) => void) {
 async function checkPendingFull(page: Page, fail: (message: string) => void) {
   if (!(await page.$("#pending-full .wr-hold")))
     fail("the combined pending row without a count holds no room");
-  const scrollY = () =>
-    page.evaluate(() => (globalThis as unknown as Window).scrollY);
-  const scrollBefore = await scrollY();
-  const historyBefore = await box(page, "#pending-full .detail-later");
+  // Read layout and scroll together because scroll anchoring can adjust the
+  // viewport between separate browser calls.
+  const historyTop = () =>
+    page.$eval(
+      "#pending-full .detail-later",
+      (node) =>
+        node.getBoundingClientRect().top +
+        (globalThis as unknown as Window).scrollY,
+    );
+  const historyBefore = await historyTop();
   await page.evaluate(() =>
     (
       globalThis as unknown as { answerPendingFull(): void }
     ).answerPendingFull(),
   );
   await page.waitForSelector("#pending-full .wr-note");
-  const historyAfter = await box(page, "#pending-full .detail-later");
-  const scrollAfter = await scrollY();
-  const historyMoved =
-    historyAfter.top + scrollAfter - (historyBefore.top + scrollBefore);
+  const historyMoved = (await historyTop()) - historyBefore;
   if (Math.abs(historyMoved) >= 0.5)
     fail(`approval history moved ${historyMoved}px as combined rounds arrived`);
   const note = await page.$eval(

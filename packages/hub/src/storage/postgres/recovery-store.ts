@@ -25,7 +25,7 @@ import { PostgresFailure } from "./failure.ts";
 import { ONE_MOMENT, readingSessions } from "./reading-session.ts";
 import { postgresRecoveryRows, RECORDING } from "./row-changes.ts";
 import { requirePostgresHub } from "./schema.ts";
-import { type PostgresServer, serverOf } from "./server.ts";
+import { serverOf } from "./server.ts";
 import type { PostgresSession } from "./session.ts";
 import { standstill } from "./standstill.ts";
 
@@ -49,15 +49,15 @@ function countedCommits(
   fence: number,
 ): RunCommits {
   let commits = -1;
+  function has(count: number) {
+    const row = first<{ fence: bigint; commits: bigint }>(
+      deciding.isOpen ? deciding.db : read,
+      sql`SELECT fence,commits FROM database_origin WHERE singleton=1`,
+    );
+    return Number(row?.fence) === fence && Number(row?.commits) === count;
+  }
   return {
-    unchanged() {
-      if (commits < 0) return true;
-      const row = first<{ fence: bigint; commits: bigint }>(
-        deciding.isOpen ? deciding.db : read,
-        sql`SELECT fence,commits FROM database_origin WHERE singleton=1`,
-      );
-      return Number(row?.fence) === fence && Number(row?.commits) === commits;
-    },
+    unchanged: () => commits < 0 || has(commits),
     // The server looks after its own log.
     isLogFull: () => false,
     foldFullLog: () => undefined,
@@ -77,7 +77,7 @@ function countedCommits(
           "invalid-database",
           "The Hub database was replaced",
         );
-      deciding.commit();
+      deciding.commit(() => has(next));
       commits = next;
       return commits;
     },
@@ -132,10 +132,14 @@ function momentReaders(
   };
 }
 
-function postgresStore(server: PostgresServer, fence: number): RecoveryStore {
+function postgresStore(
+  server: PostgresStoreConfig,
+  fence: number,
+): RecoveryStore {
   const waits = standstill(server.timeoutMs, false);
-  const deciding = decidingSession(server, waits, [patience("10min")]);
-  const sessions = readingSessions(server, waits);
+  const verify = (db: Queries) => requireInstance(db, server.instance);
+  const deciding = decidingSession(server, waits, [patience("10min")], verify);
+  const sessions = readingSessions(server, waits, verify);
   const committed = sessions.kept();
   const read = queriesOf(committed.send);
   const readers = momentReaders(sessions);
@@ -179,14 +183,7 @@ export const openPostgresStore =
     } finally {
       await server.close({ timeout: 1 });
     }
-    const store = postgresStore(config, fence);
-    try {
-      requireInstance(store.db, config.instance);
-      return store;
-    } catch (error) {
-      store.close();
-      throw error;
-    }
+    return postgresStore(config, fence);
   };
 
 /** Open authority over a provisioned PostgreSQL store, only after a successful

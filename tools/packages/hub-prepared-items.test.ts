@@ -4,9 +4,12 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
+import type { SQL } from "drizzle-orm/sql";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import type { Queries } from "../../packages/hub/src/storage/connection.ts";
 import { blockingControls } from "../../packages/hub/src/storage/controls-in-force.ts";
 import { itemFacts } from "../../packages/hub/src/storage/item-facts.ts";
+import { managedPullsOf } from "../../packages/hub/src/storage/publication.ts";
 import { readMergeWish } from "../../packages/hub/src/storage/merge-wish-rows.ts";
 import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import { lastSourceIneligibleAt } from "../../packages/hub/src/storage/repo-hold-labels.ts";
@@ -321,7 +324,14 @@ function seedRecords(hub: TestHub, seed: number) {
               baseBranch: of(["main", "main", "next"]),
             },
             "confirmed-applied",
-            { appliedProof: { forgeRecordId: String(100 + below(PULLS)) } },
+            {
+              appliedProof: {
+                // One stored as a number names no pull request by itself.
+                forgeRecordId: chance(6)
+                  ? 100 + below(PULLS)
+                  : String(100 + below(PULLS)),
+              },
+            },
           );
       }
       if (chance(4))
@@ -441,6 +451,20 @@ test("a damaged record fails the items that need it, and no other of the same re
   expect(failed.length).toBeLessThan(ids.length / 2);
 }, 60_000);
 
+/** The same reader, and the text of each query it is asked. */
+function noting(db: Queries) {
+  const dialect = new SQLiteSyncDialect();
+  const sent: string[] = [];
+  const queries: Queries = {
+    ...db,
+    all: <Row>(query: SQL) => {
+      sent.push(dialect.sqlToQuery(query).sql);
+      return db.all<Row>(query);
+    },
+  };
+  return { queries, sent };
+}
+
 test("items read together are the items read one by one", async () => {
   const met = new Map<string, number>();
   const meet = (what: string, found: unknown) => {
@@ -469,6 +493,18 @@ test("items read together are the items read one by one", async () => {
     for (let start = 0; start < ids.length; start += 50) {
       const some = ids.slice(start, start + 50);
       completeWorkRead(together.prepareItems(some));
+      const managed = managedPullsOf(plain, some);
+      const { queries, sent } = noting(pinned);
+      expect(managedPullsOf(queries, some)).toEqual(managed);
+      // Only the first batch looks through every effect for the openings.
+      expect(sent.filter((text) => text.includes("'pr-open'"))).toHaveLength(
+        start === 0 ? 1 : 0,
+      );
+      for (const [id, own] of managed)
+        meet(
+          `opened ${id.split(":")[0]}`,
+          own.some(({ attempt }) => attempt !== undefined),
+        );
       expect(itemFacts(pinned)?.items.size).toBeGreaterThanOrEqual(some.length);
       for (const id of some) {
         const target = all[(ids.indexOf(id) + 7) % all.length]?.id ?? id;
@@ -538,6 +574,8 @@ test("items read together are the items read one by one", async () => {
       "handed over",
       "links",
       "offer",
+      "opened issue",
+      "opened pull",
       "order",
       "published",
       "refusal",
