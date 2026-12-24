@@ -30,6 +30,7 @@ async function build(directory: string) {
     import { publicationPreviewBytes } from "${source}/../../protocol/src/publication-preview.ts";
     import { WorkDetail } from "${source}/work-detail.ts";
     import { WorkRoundsSection } from "${source}/work-rounds-section.ts";
+    import { OpenWorkActions } from "${source}/open-work-actions.ts";
     const NOW = ${NOW};
     const host = (id, name, metrics) => ({
       hostId: id.repeat(32), displayName: name, hostKind: "shared",
@@ -126,16 +127,19 @@ async function build(directory: string) {
           reviewedHeadSha: head },
       ],
     };
+    const openWork = new OpenWorkActions(() => state);
     const review = {
       ...viewer,
+      openWork,
       show: async (workId) => ({ row: state.view.rows.get(workId),
-        approvalHistory: history }),
+        approvalHistory: history, readPosition: { serial: 1, atMs: NOW } }),
       workRounds: (workId) => new Promise((done) => (answers[workId] = done)),
       publication: async () => {
         const digest = new Uint8Array(await crypto.subtle.digest(
           "SHA-256", publicationPreviewBytes(preview)));
         const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
         return { attempt: 1, canApprove: !publishCount, canWithdraw: false,
+          occurrenceId: "occurrence-1",
           preview: { ...preview, digest: "sha256:" + hex } };
       },
       change: async (method, intent) => {
@@ -150,10 +154,21 @@ async function build(directory: string) {
       detail.root.id = id;
       main.append(detail.root);
       detail.update(state, { section: "work", workId: row.workId });
+      return detail;
     };
-    pendingDetail("pending", pending);
     pendingDetail("pending-empty", pendingEmpty);
     pendingDetail("pending-full", pendingFull);
+    let pendingView;
+    window.showPending = () => {
+      // The pending detail opens while the saved feed catches up, before live.
+      state.phase = "catching-up";
+      state.parallelWork = true;
+      pendingView = pendingDetail("pending", pending);
+    };
+    window.goLivePending = () => {
+      state.phase = "live";
+      pendingView.update(state, { section: "work", workId: pending.workId });
+    };
     window.answerPending = () =>
       answers[pending.workId](payload([round(1, 0)], pending.workId, pending.prNumber, {
         keptFromMs: NOW - 86_400_000,
@@ -445,31 +460,63 @@ async function checkPendingApproval(
   fail: (message: string) => void,
 ) {
   const phone = width < 600;
+  await page.evaluate(() =>
+    (globalThis as unknown as { showPending(): void }).showPending(),
+  );
   const publish = page.locator("#pending .publication-result button");
-  await publish.scrollIntoViewIfNeeded();
-  const target = await box(page, "#pending .publication-result button");
+  await publish.waitFor();
+  await page.waitForSelector("#pending .detail-later h3");
   if (!(await page.$("#pending .wr-hold")))
     fail("the pending row names no rounds and holds no room for them");
+  const beforeLive = await page.$eval(
+    "#pending .wr-section",
+    (node) => node.textContent ?? "",
+  );
+  if (!beforeLive.includes("Not live. Waiting for review rounds."))
+    fail("the pending detail does not wait for the feed to go live");
+  await publish.scrollIntoViewIfNeeded();
   const scrollY = () =>
     page.evaluate(() => (globalThis as unknown as Window).scrollY);
   const scrollBefore = await scrollY();
-  const historyBefore = await box(page, "#pending .detail-later");
+  const target = await box(page, "#pending .publication-result button");
+  // Read layout and scroll together because scroll anchoring can adjust the
+  // viewport between separate browser calls.
+  const placedTop = (selector: string) =>
+    page.$eval(selector, (node) => {
+      const { top } = node.getBoundingClientRect();
+      return top + (globalThis as unknown as Window).scrollY;
+    });
+  const publishBefore = await placedTop("#pending .publication-result button");
+  const historyBefore = await placedTop("#pending .detail-later");
+  const staysPut = async (stage: string) => {
+    const publishMoved =
+      (await placedTop("#pending .publication-result button")) - publishBefore;
+    if (Math.abs(publishMoved) >= 0.5)
+      fail(`Publish moved ${publishMoved}px ${stage}`);
+    const historyMoved =
+      (await placedTop("#pending .detail-later")) - historyBefore;
+    if (Math.abs(historyMoved) >= 0.5)
+      fail(`approval history moved ${historyMoved}px ${stage}`);
+  };
+  // Going live starts the rounds read; the room held before live keeps
+  // Publish and approval history in place while the rounds load.
+  await page.evaluate(() =>
+    (globalThis as unknown as { goLivePending(): void }).goLivePending(),
+  );
+  await page.waitForFunction(() =>
+    (globalThis as unknown as Window).document
+      .querySelector("#pending .wr-section")
+      ?.textContent?.includes("Loading review rounds"),
+  );
+  if (!(await page.$("#pending .wr-hold")))
+    fail("the pending row drops its held room while loading rounds");
+  await staysPut("while the rounds load");
   await page.evaluate(() =>
     (globalThis as unknown as { answerPending(): void }).answerPending(),
   );
   await page.waitForSelector("#pending .wr-bar");
-  const after = await box(page, "#pending .publication-result button");
-  const historyAfter = await box(page, "#pending .detail-later");
   const scrollAfter = await scrollY();
-  const moved = after.top + scrollAfter - (target.top + scrollBefore);
-  if (Math.abs(moved) >= 0.5)
-    fail(`Publish moved ${moved}px as unadvertised rounds arrived`);
-  const historyMoved =
-    historyAfter.top + scrollAfter - (historyBefore.top + scrollBefore);
-  if (Math.abs(historyMoved) >= 0.5)
-    fail(
-      `approval history moved ${historyMoved}px as unadvertised rounds arrived`,
-    );
+  await staysPut("as unadvertised rounds arrived");
   const pendingNote = await page.$eval(
     "#pending .wr-note",
     (node) => node.textContent ?? "",
@@ -487,7 +534,7 @@ async function checkPendingApproval(
       animations: "disabled",
     });
   const x = (target.left + target.right) / 2;
-  const y = (target.top + target.bottom) / 2;
+  const y = (target.top + target.bottom) / 2 - (scrollAfter - scrollBefore);
   if (phone) await page.touchscreen.tap(x, y);
   else await page.mouse.click(x, y);
   const recorded = page.getByText("Publish recorded. Waiting to publish.");
