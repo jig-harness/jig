@@ -17,7 +17,6 @@ import {
   prioritiesRef,
 } from "./github-priorities-record.ts";
 import type {
-  GithubReaderOptions,
   GithubRepository,
   ManagedBase,
   PickupMarks,
@@ -344,7 +343,6 @@ export async function readBase(
     answer: SourceAnswer,
     repository: GithubRepository,
   ) => Json | undefined,
-  onManagedReviewer?: GithubReaderOptions["onManagedReviewer"],
 ): Promise<ReadOutcome<ManagedBase>> {
   const configured = repository.baseBranch;
   const invalid =
@@ -379,6 +377,5 @@ export async function readBase(
     holdLabels: checked.holdLabels,
     holdLabelsObservedAtMs: pages.startedAtMs,
   };
-  await onManagedReviewer?.(repository.repositoryId, base, pages.startedAtMs);
   return ok(base);
 }

@@ -15,7 +15,7 @@ import type {
   SessionRequest,
   SessionSetup,
 } from "./session-worker.ts";
-import type { Standstill } from "./standstill.ts";
+import { awaitCount, type Standstill } from "./standstill.ts";
 
 export type Row = Record<string, unknown>;
 
@@ -69,17 +69,19 @@ export function openSession(
       );
     const answered = Atomics.load(flag, 0);
     port.postMessage({ text, params } satisfies SessionRequest);
-    waits.spend(() => Atomics.wait(flag, 0, answered, left));
+    waits.spend(() => awaitCount(flag, answered, left));
     const reply = receiveMessageOnPort(port)?.message as
       | SessionReply
       | undefined;
     if (reply && "rows" in reply) return [...reply.rows];
-    const { code, message } = reply ?? {
-      code: "lost",
-      message: `no answer within ${left} ms`,
-    };
-    if (code === "lost") close();
-    throw new PostgresFailure(code, message);
+    // Either way the session is gone. Only the first says that the server may
+    // simply have been slow.
+    if (!reply) {
+      close();
+      throw new PostgresFailure("deadline", `no answer within ${left} ms`);
+    }
+    if (reply.code === "lost") close();
+    throw new PostgresFailure(reply.code, reply.message);
   }
 
   const settings: Readonly<Record<string, string>> = {
@@ -90,6 +92,11 @@ export function openSession(
     lock_timeout: `${Math.max(1, Math.min(1_000, Math.floor(timeoutMs / 4)))}ms`,
     idle_in_transaction_session_timeout: `${2 * timeoutMs}ms`,
     client_connection_check_interval: "1s",
+    // A Hub whose machine is gone sends no goodbye, and its transaction holds
+    // the lock that the next Hub needs.
+    tcp_keepalives_idle: "10",
+    tcp_keepalives_interval: "5",
+    tcp_keepalives_count: "3",
     // The Hub's statements are short: compiling one costs more than it saves.
     jit: "off",
     // Planning anew for each set of parameters costs more than it saves too.

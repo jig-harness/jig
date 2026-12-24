@@ -155,7 +155,7 @@ function standIn(
                 ]),
               )
             : { pullRequest: facts(Number(variables.number)) }),
-          ...(failed ? { pull1: null } : {}),
+          ...(failed ? { pull1: null } : { file: null }),
         },
       };
       if (broken === "resource limit" && hasBrokenPull) {
@@ -286,7 +286,7 @@ test("40 open pulls stay inside the hourly budget with fresh evidence", async ()
       });
     await clock.advance(90_000);
   }
-  expect(counts()).toEqual({ comparisons: 40, requests: 280 });
+  expect(counts()).toEqual({ comparisons: 40, requests: 281 });
 }, 90_000);
 
 test.each([
@@ -588,11 +588,11 @@ test("a failed batch cannot hold back a newer delivery", async () => {
 });
 
 test.each([
-  // The query, then three requests for each of the three pulls.
-  ["batch", 10],
-  ["slow batch", 10],
-  // The query and two requests for each pull, and one pull read again alone.
-  ["one pull", 8],
+  // The query, three requests for each of the three pulls, the change areas.
+  ["batch", 11],
+  ["slow batch", 11],
+  // The query, two requests for each pull, one alone again, the change areas.
+  ["one pull", 9],
 ] as const)(
   "a refused %s holds back no pull that answers alone",
   async (broken, requests) => {
@@ -648,7 +648,7 @@ test("a delivery during the shared read is read again in the same pass", async (
   expect(storage.sourceItem(moved.partition, moved.target)).toMatchObject({
     headSha: headOf(moved.number),
   });
-  expect(counts()).toEqual({ comparisons: 3, requests: 8 });
+  expect(counts()).toEqual({ comparisons: 3, requests: 9 });
 });
 
 test.each(["budget-exhausted", "quota-wait"] as const)(
@@ -699,7 +699,7 @@ test("a comparison that moves during a shared read is read again in the same pas
     // A draft without a finding is quiet: two minutes past its slower poll.
     readinessExpiresAtMs: clock.wallMs() + 420_000,
   });
-  expect(counts()).toEqual({ comparisons: 4, requests: 10 });
+  expect(counts()).toEqual({ comparisons: 4, requests: 11 });
 });
 
 test.each(["server fault", "resource limit"] as const)(

@@ -21,6 +21,9 @@ export class RequestLimited extends ProgramFailed {
   }
 }
 
+/** The spend cap of the runner's account kept the launch from starting. */
+export class SpendCapped extends ProgramFailed {}
+
 /** GitHub refused a request of gh for its limits alone. */
 class GitHubLimited extends ToolFailed {
   readonly waitMs: number | undefined;

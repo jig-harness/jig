@@ -358,6 +358,21 @@ work once the quarantine ends; no dispatcher restart is needed. The restore
 does not write to a registry, so the generation in a source's own record stays
 as its owner left it.
 
+### Go back to a release with schema 12
+
+A release that keeps the changes of each pull request's head moves the database
+to schema 13, which no earlier release opens. To go back, stop the Hub and run
+this with the newer release:
+
+```sh
+bun --no-env-file --no-install main.js provision hub.json --schema 12
+```
+
+It removes only rows that the Hub can make again from its stored reads, and
+refuses while a Hub serves the database. Then start the older release on the
+same database and recovery log. No decision is lost and no restore is needed.
+`provision` of the newer release brings the database forward again.
+
 ### Go back to the release before schema 8
 
 The first `provision` of a release with rolling upgrades moves the database to
@@ -994,6 +1009,8 @@ agent, with a number of slots:
 | `signIn` | Where the runner's sign-in is, as an absolute path. For `claude` without `baseUrl`, a private file like `agent.env`; without it, `agent.env` itself. For `claude` with `baseUrl`, a required `0600` file whose first line holds the provider's API key (passed as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` set and `ANTHROPIC_API_KEY` empty). For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, `CODEX_HOME` of the dispatcher's environment. For `antigravity`, a required `0700` directory of the host's own where `agy login` ran (never your own home); with `execution` alone, `JIG_ANTIGRAVITY_HOME` of the dispatcher's environment. For `opencode`, a required `0600` key file outside checkouts whose first line holds the provider's API key, passed as `JIG_OPENCODE_KEY_FILE`. |
 | `reserve` | Percentages kept for other consumers in the `short` and `weekly` windows. For example, `{"weekly": 40}` stops new launches at 60% used, until that window resets. |
 | `quotaSource` | For Claude subscriptions, the absolute path to a separate full Claude Code sign-in directory for the same account. Keep it outside every agent's mounted directories and separate from the runner's `signIn`. Refused with `baseUrl`. |
+| `account` | The account the runner bills: its public `name`, its `provider` and an optional `shared`. Runners of one account carry the same name on every host. |
+| `metered` | `true` when the account is paid by use. It needs `account`, and starts nothing until the Hub has a [spend cap](#spend-caps-for-metered-accounts) for that account. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
 | `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`. Include `repair` explicitly to route CI and conflict repairs to Antigravity. |
 | `tiers` | Complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. For pickups, the host checks out the offered base commit and reads the do-item route with user and environment configuration overlays disabled. An unreadable pickup route uses `complex`. Repositories can enable [tiering for reviews and repairs](../../plugin/CONFIGURATION.md#review-and-repair-size). |
@@ -1160,6 +1177,55 @@ Before rolling back, remove `cpuCores` from `agentLimits` and remove the entire
 `agentLimits` object if it becomes empty. Older dispatchers reject the new field.
 Then restart with the older dispatcher.
 
+#### Spend caps for metered accounts
+
+An account that is paid by use needs a daily cap. Install the matching
+dispatcher on every host first, then name the account and its cap in the Hub
+configuration and restart the Hub:
+
+```json
+"spendCaps": [
+  {
+    "account": "<public account name>",
+    "daily": "10.00",
+    "perRun": "2.50",
+    "timeZone": "UTC",
+    "models": [
+      {
+        "model": "<model>",
+        "input": "0.60",
+        "output": "2.20",
+        "cacheRead": "0.11",
+        "cacheWrite": "0.75"
+      }
+    ]
+  }
+]
+```
+
+Amounts are US dollars in quotes, and prices are per million tokens. A price for
+cached tokens that you leave out counts as the input price; give `cacheWrite`
+when the provider charges more for it. `timeZone` says where the day starts, UTC
+without it. Name each model as the runner does.
+
+The Hub adds up all hosts. A launch takes `perRun` from the day until the run has
+reported its whole usage, which the Hub then prices with these settings. A run
+whose usage is missing, partial or has no price keeps counting at `perRun`, or at
+its known cost when that is more. Runs that were under way when you set the cap
+count too. A run that goes on past midnight counts on both days. When the day has no room for one more `perRun`, no new run starts on the
+account until its next day, or until a run under way turns out cheaper. Runs
+under way always finish, so the last ones can pass the daily amount by what they
+cost above `perRun`. The issue keeps its try and Work says "The account has
+reached its daily spend cap". Another eligible runner takes the work meanwhile.
+
+The Hub sees only the runs it starts. If something else uses the account, set
+`daily` to what may be left for the Hub, and keep a limit at the provider as
+well. The cap holds for every runner that names the account; `"metered": true` on
+the runner makes a missing cap or an older Hub stop its launches. Without
+`spendCaps` nothing changes. A release from before this setting refuses a
+configuration that has it: before you return to one, take out `spendCaps` and the
+metered runners.
+
 ### PostgreSQL for pickup tests
 
 In the managed base branch's `.config/jig.yaml`, declare the PostgreSQL major
@@ -1265,12 +1331,17 @@ Set this up on the host, once for the repositories it serves:
 
 - **Every program that the commands start, in `/usr/local/bin` or `/usr/bin`**:
   Bun for the derived install, or Node and `pnpm`, `uv`, Go, a compiler. Each is
-  a file and not a link into your home. The commands and the agent see the
-  system's programs and nothing of a runtime manager in your home. For Bun:
+  a file and not a link into your home. For Bun:
   `sudo install -m 755 "$(bun -p process.execPath)" /usr/local/bin/bun`. A
   program that needs files beside it, as Node's `npm` does, belongs below `/usr`
   as a whole. Use the versions the repository asks for: the dispatcher installs
-  no programs.
+  no programs. A tool that a repository pins in its `mise.toml` or `.mise.toml`
+  is different: when the host has that version installed under mise, it is
+  mounted read-only into the commands' isolation and the agent's, first on
+  their `PATH`. The installed version may carry a leading `v`, and a partial
+  pin such as `22` takes the newest installed release it covers. A pinned tool the host cannot provide is named and refuses the
+  attempt before its agent starts. Nothing is installed from inside either
+  sandbox.
 - **`--dependencies <name>` for each directory that the commands leave**, when
   you install the harness, such as `--dependencies node_modules --dependencies
   generated`. The harness refuses a worktree that holds anything else than its
@@ -1287,8 +1358,9 @@ Set this up on the host, once for the repositories it serves:
   add one itself. There is no sign-in, so a registry that asks for one does not
   work.
 
-The commands run in an isolation that holds the worktree, the system's programs
-and an empty home directory. They have none of your files, variables, sockets or
+The commands run in an isolation that holds the worktree, the system's programs,
+the matched mise installations that the repository pins, and an empty home
+directory. They have none of your files, variables, sockets or
 sign-ins, and reach nothing of your network but the registries. Everything else,
 such as a package from Git or from a web address, is refused. They can read the
 system's list of accounts (`/etc/passwd`, `/etc/group`), as the agent can.
@@ -1308,9 +1380,11 @@ configuration (at most 200).
 When a command fails, the agent is not started and the attempt is spent. The
 journal says `not-started` with the command, its exit code and the last lines it
 printed. The usual causes are a program that this host lacks (`pnpm: not found
-on this host`), a lockfile that does not fit its manifest, a registry that is not
-allowed (`403`), and the time limit. When the harness refuses the prepared
-worktree, its reason names the file that may not be there.
+on this host`), a pinned mise tool that the host does not have (`biome 2.1.3
+(.mise.toml) is not installed on this host under mise`), a lockfile that does
+not fit its manifest, a registry that is not allowed (`403`), and the time
+limit. When the harness refuses the prepared worktree, its reason names the file
+that may not be there.
 
 ## Publish what an attempt made
 
@@ -1849,20 +1923,35 @@ the login.
 The Hub reads the pull request once more before it takes it over, and the checks
 are those of the command. The log says `hub.pull-taken-over`, or
 `hub.pull-not-taken-over` with the reason as `code` when that changes. The codes are
-those of the table above, `held` when the issue behind it is held or stopped, and
+those of the table above, `held` when the issue behind it is held or stopped,
 `no-work` or `other-author` when the last read shows that it needs nothing or
-that somebody else opened it. The Hub tries a refused one again after ten
+that somebody else opened it, and `repair-full` when three taken-over pull
+requests hold the repair places. The Hub tries a refused one again after ten
 minutes. For `several-issues`, run the command with `--issue`. The Hub leaves a
 held pull request alone.
 
-At most three are repaired at once, the oldest first. While three pull requests
-that were taken over, in all repositories together, are under repair, the Hub
-adds none of these authors. One is under repair from its first round until the
-checks of its head are over and nothing asks for another round. It keeps its
-place while a round waits for your approval, and while the Hub has no recent
-read of it. A held one gives up its place once its attempt has ended, and so
-does one that used up its rounds. Those you name with the command are taken over
-at any time.
+At most three are repaired at once, the oldest first. While three taken-over
+pull requests across all repositories hold a
+[repair place](../../GLOSSARY.md#repair-place), the Hub pauses automatic
+takeovers. An open repair attempt or pending checks on the head hold a place
+until they end or the Hub hands the wait to a person.
+
+A due round holds a place when a host with a current grant for the repository
+has asked for its feed in the last two minutes and supports taken-over pull
+requests. If the repository limits its providers, that host also needs a runner
+for the round that the policy allows. While the Hub cannot read the policy, no
+due round or wait there holds a place. With such a host, a wait also holds a place while both the wait
+itself and the last read are less than an hour old. When a required check
+has yet to appear and is keeping a repair round from starting, the wait rule
+applies. A pull request remains taken over when its
+place frees and can take a place again when a host returns or a fresh read
+shows a due round. A hold or the round limit frees the place after the active
+attempt ends.
+
+When the limit blocks a due pull request from a listed author, Work shows why
+each holder has its place. The log records `hub.pull-not-taken-over` with
+`repair-full` and the holders once per change. You can still take over a pull
+request with the command.
 
 A Hub of a release that does not know `takeOverAuthors` refuses to start with
 it. Remove the field before you go back.

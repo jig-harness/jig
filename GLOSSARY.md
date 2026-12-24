@@ -3897,12 +3897,12 @@ make, use the entry's term instead.
   working when people leave. On Jira Cloud the hub reads a served site with
   one service account's read credential, and only the dispatcher holds its
   read-and-write credential. See [Jira as a source](design/hub-jira.md).
-- <a id="checkpoint"></a>**Checkpoint** — a signed `checkpoint.json` at
-  the root of a protected [source-binding](#source-binding) registry. It
-  records every subject and the namespace declaration at `atCommit` in
-  canonical JSON and names the preceding checkpoint by its digest when
-  one exists. A verified checkpoint bounds the history a reader must walk
-  to the commits after it. See the [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
+- <a id="checkpoint"></a>**Checkpoint** — a signed snapshot in a protected
+  [source-binding](#source-binding) registry. Its root file `checkpoint.json`
+  holds the snapshot or lists its parts. The snapshot records every subject
+  and the namespace declaration at `atCommit` in canonical JSON and names
+  the preceding checkpoint by its digest when one exists. A verified
+  checkpoint bounds the history a reader must walk to the commits after it. See the [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
 - <a id="checkpoint-authority"></a>**Checkpoint authority** — the registry
   owner's trusted [Ed25519](#ed25519) keys for signing a [checkpoint](#checkpoint).
   The reader gets the public keys through its trusted `checkpointKeys`
@@ -4283,6 +4283,10 @@ make, use the entry's term instead.
   records the cause, how long the hold has been active and when to probe
   again. A due hold with an unknown result stays active until a validated
   probe closes it.
+- <a id="repair-place"></a>**Repair place** — one of the three slots that
+  taken-over pull requests share across the hub's repositories. While all
+  three are held, the hub pauses automatic takeovers of listed authors' pull
+  requests ([Hub README](packages/hub/README.md#take-over-what-listed-authors-open)).
 - <a id="degraded-source"></a>**Degraded source** — a source named in
   `health.degradedSources[]`: a repository or tracker with a read that the
   Hub still owes itself, that it cannot read now, or that it never listed to

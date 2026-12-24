@@ -6,7 +6,12 @@ import {
 } from "@jig/protocol/publication-preview";
 import { sql } from "drizzle-orm/sql";
 import { ATTEMPT_CONTACT } from "./attempt-contact.ts";
-import { first, type Queries, storedInteger } from "./connection.ts";
+import {
+  first,
+  HubStorageError,
+  type Queries,
+  storedInteger,
+} from "./connection.ts";
 import {
   type AgentRun,
   agentRunOf,
@@ -14,6 +19,7 @@ import {
   publicationOf,
 } from "./publication.ts";
 import { ASKED, openQuestion, type StoredQuestion } from "./questions.ts";
+import { parseStoredJson } from "./records.ts";
 import { RELEASED_BEFORE_START } from "./unstarted.ts";
 
 export interface WorkAttempt {
@@ -57,6 +63,31 @@ export function refusalMessage(code: string | null): string {
 
 const unstartedField = (unstarted: bigint) =>
   unstarted === 1n ? { releasedBeforeStart: true as const } : {};
+
+/** The newest attempt's grant time for each requested work ID, in input order.
+ * The primary key supplies each lookup and the times cross as one compact row. */
+export function latestGrantTimes(db: Queries, workIds: readonly string[]) {
+  const row = first<{ times: string }>(
+    db,
+    sql`SELECT json_group_array((SELECT granted_ms FROM attempt
+        WHERE p='work' AND work_id=requested.value
+        ORDER BY attempt_no DESC LIMIT 1) ORDER BY requested.key) AS times
+      FROM json_each(${JSON.stringify(workIds)}) AS requested`,
+  );
+  const times = parseStoredJson(row?.times);
+  if (
+    !Array.isArray(times) ||
+    !times.every(
+      (time): time is number | null =>
+        time === null || typeof time === "number",
+    )
+  )
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid stored attempt times",
+    );
+  return times;
+}
 
 export const newestAttempt = (db: Queries, workId: string, nowMs: number) =>
   lacks(db, workId, "attempt")
