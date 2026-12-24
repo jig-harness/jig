@@ -1009,6 +1009,8 @@ agent, with a number of slots:
 | `signIn` | Where the runner's sign-in is, as an absolute path. For `claude` without `baseUrl`, a private file like `agent.env`; without it, `agent.env` itself. For `claude` with `baseUrl`, a required `0600` file whose first line holds the provider's API key (passed as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` set and `ANTHROPIC_API_KEY` empty). For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, `CODEX_HOME` of the dispatcher's environment. For `antigravity`, a required `0700` directory of the host's own where `agy login` ran (never your own home); with `execution` alone, `JIG_ANTIGRAVITY_HOME` of the dispatcher's environment. For `opencode`, a required `0600` key file outside checkouts whose first line holds the provider's API key, passed as `JIG_OPENCODE_KEY_FILE`. |
 | `reserve` | Percentages kept for other consumers in the `short` and `weekly` windows. For example, `{"weekly": 40}` stops new launches at 60% used, until that window resets. |
 | `quotaSource` | For Claude subscriptions, the absolute path to a separate full Claude Code sign-in directory for the same account. Keep it outside every agent's mounted directories and separate from the runner's `signIn`. Refused with `baseUrl`. |
+| `account` | The account the runner bills: its public `name`, its `provider` and an optional `shared`. Runners of one account carry the same name on every host. |
+| `metered` | `true` when the account is paid by use. It needs `account`, and starts nothing until the Hub has a [spend cap](#spend-caps-for-metered-accounts) for that account. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
 | `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`. Include `repair` explicitly to route CI and conflict repairs to Antigravity. |
 | `tiers` | Complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. For pickups, the host checks out the offered base commit and reads the do-item route with user and environment configuration overlays disabled. An unreadable pickup route uses `complex`. Repositories can enable [tiering for reviews and repairs](../../plugin/CONFIGURATION.md#review-and-repair-size). |
@@ -1174,6 +1176,55 @@ apply to work from the dispatcher unit.
 Before rolling back, remove `cpuCores` from `agentLimits` and remove the entire
 `agentLimits` object if it becomes empty. Older dispatchers reject the new field.
 Then restart with the older dispatcher.
+
+#### Spend caps for metered accounts
+
+An account that is paid by use needs a daily cap. Install the matching
+dispatcher on every host first, then name the account and its cap in the Hub
+configuration and restart the Hub:
+
+```json
+"spendCaps": [
+  {
+    "account": "<public account name>",
+    "daily": "10.00",
+    "perRun": "2.50",
+    "timeZone": "UTC",
+    "models": [
+      {
+        "model": "<model>",
+        "input": "0.60",
+        "output": "2.20",
+        "cacheRead": "0.11",
+        "cacheWrite": "0.75"
+      }
+    ]
+  }
+]
+```
+
+Amounts are US dollars in quotes, and prices are per million tokens. A price for
+cached tokens that you leave out counts as the input price; give `cacheWrite`
+when the provider charges more for it. `timeZone` says where the day starts, UTC
+without it. Name each model as the runner does.
+
+The Hub adds up all hosts. A launch takes `perRun` from the day until the run has
+reported its whole usage, which the Hub then prices with these settings. A run
+whose usage is missing, partial or has no price keeps counting at `perRun`, or at
+its known cost when that is more. Runs that were under way when you set the cap
+count too. A run that goes on past midnight counts on both days. When the day has no room for one more `perRun`, no new run starts on the
+account until its next day, or until a run under way turns out cheaper. Runs
+under way always finish, so the last ones can pass the daily amount by what they
+cost above `perRun`. The issue keeps its try and Work says "The account has
+reached its daily spend cap". Another eligible runner takes the work meanwhile.
+
+The Hub sees only the runs it starts. If something else uses the account, set
+`daily` to what may be left for the Hub, and keep a limit at the provider as
+well. The cap holds for every runner that names the account; `"metered": true` on
+the runner makes a missing cap or an older Hub stop its launches. Without
+`spendCaps` nothing changes. A release from before this setting refuses a
+configuration that has it: before you return to one, take out `spendCaps` and the
+metered runners.
 
 ### PostgreSQL for pickup tests
 

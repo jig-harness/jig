@@ -1,9 +1,7 @@
 import { observedQueries } from "./observed-queries.ts";
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
-import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { drizzle } from "drizzle-orm/bun-sqlite";
 import { sql } from "drizzle-orm/sql";
 import {
   addedPartitionKind,
@@ -40,12 +38,7 @@ import {
   storedInteger,
 } from "./connection.ts";
 import { copyDatabase } from "./copy.ts";
-import {
-  admitAlone,
-  type DatabaseFiles,
-  inspectDatabase,
-  runCommits,
-} from "./origin.ts";
+import { admitAlone, type DatabaseFiles, inspectDatabase } from "./origin.ts";
 import {
   canonicalJson,
   outstandingEffect,
@@ -59,9 +52,9 @@ import {
 import { collectPushTransitions, recordPushTransitions } from "./push-reads.ts";
 import { type PushTransitionKeys, pushTransitionReads } from "./push-seed.ts";
 import { handoverUnproven } from "./rollout-handover.ts";
+import { type RecoveryStore, sqliteStore } from "./recovery-store.ts";
 import { recoveryRows } from "./row-changes.ts";
 import { readDecisionTime, readPosition } from "./recovery-position.ts";
-import { keepStatements } from "./statements.ts";
 
 export interface HubRecoveryOptions {
   readonly log: HostedRecoveryLog;
@@ -222,7 +215,10 @@ export function applyPurgeMarkers(
   }
 }
 
-function fences(config: ListenerStorageConfig, options: HubRecoveryOptions) {
+function fences(
+  config: Pick<ListenerStorageConfig, "instance">,
+  options: HubRecoveryOptions,
+) {
   const previous = { ...options.expectedFence };
   if (
     !validFence(previous) ||
@@ -241,7 +237,7 @@ function fences(config: ListenerStorageConfig, options: HubRecoveryOptions) {
 /** The authority generation in force: that of the last restore in the log, or
  * before one the generation the Hub was provisioned with. */
 async function currentGeneration(
-  { instance }: ListenerStorageConfig,
+  { instance }: Pick<ListenerStorageConfig, "instance">,
   { coordinator }: HubRecoveryOptions,
 ) {
   const recorded = required(
@@ -265,7 +261,7 @@ function verifyGeneration(
 }
 
 async function fencePrevious(
-  config: ListenerStorageConfig,
+  config: Pick<ListenerStorageConfig, "instance">,
   options: HubRecoveryOptions,
   authorityGeneration: number,
 ) {
@@ -650,8 +646,7 @@ type Replay = Awaited<ReturnType<typeof readReplay>>;
 
 /** Write what the database misses. This checks each row it replaces. */
 async function applyReplay(
-  sqlite: Database,
-  db: Queries,
+  { db, apply, writes }: Pick<RecoveryStore, "db" | "apply" | "writes">,
   { adopted, entries, markers, position }: Replay,
   fence: RecoveryFence,
   place: RecoveryPlace,
@@ -662,14 +657,13 @@ async function applyReplay(
     place.at(partition, 0);
     insertPartition(db, partition);
   }
-  const rows = recoveryRows(sqlite);
   for (const entry of entries) {
     place.at(entry.partition, entry.seq);
     let change: FeedChange | undefined;
     const serial = decodeDecision(entry.decidedTransition, entry.seq).serial;
     measureLoopWork(() => {
-      rows.apply(entry.partition, entry.payload);
-      change = feedChangeOf(rows.writes(entry.partition, entry.payload));
+      apply(entry.partition, entry.payload);
+      change = feedChangeOf(writes(entry.partition, entry.payload));
       recordFeedChange(db, serial, change);
       advanceHead(db, entry.partition, entry, entry.opId);
     });
@@ -689,7 +683,6 @@ async function applyReplay(
     VALUES (1,${fence.coordinatorFenceToken},${fence.recoveryEpoch},${position.serial},${position.opId})
     ON CONFLICT(singleton) DO UPDATE SET fence=excluded.fence,epoch=excluded.epoch,serial=excluded.serial,op_id=excluded.op_id`);
   place.context = appliedEntry(db);
-  return rows;
 }
 
 export interface FailureContext {
@@ -718,8 +711,7 @@ async function tryReplay(
     try {
       sqlite.run("BEGIN IMMEDIATE");
       await applyReplay(
-        sqlite,
-        db,
+        { db, ...recoveryRows(sqlite) },
         replay,
         fence,
         place,
@@ -802,45 +794,53 @@ export async function rehearseRecovery(
   }
 }
 
+/** Opens the store once the old coordinator is fenced. `fence` is the token of
+ * the run that begins. */
+export type OpenRecoveryStore = (
+  fence: number,
+  reason: HubRecoveryOptions["reason"],
+) => RecoveryStore | Promise<RecoveryStore>;
+
+export const openSqliteStore =
+  (config: ListenerStorageConfig): OpenRecoveryStore =>
+  (fence, reason) => {
+    const { databasePath } = config;
+    const files = inspectDatabase(databasePath);
+    if (files.foreignLog) {
+      if (reason === "reconcile") throw new RecoveryStopped("restore-required");
+      admitAlone(databasePath, files.backup);
+    }
+    const connected = measureLoopWork(() => connect(config));
+    try {
+      return sqliteStore(databasePath, connected, fence, files.main);
+    } catch (error) {
+      connected.sqlite.close();
+      throw error;
+    }
+  };
+
 /** Fence the old coordinator before locking or consulting the local store. */
 export async function recoverDatabase(
-  config: ListenerStorageConfig,
+  config: Pick<ListenerStorageConfig, "instance">,
   options: HubRecoveryOptions,
+  open: OpenRecoveryStore,
 ) {
-  const { databasePath } = config;
-  let sqlite: Database | undefined;
-  let reader: Database | undefined;
+  let store: RecoveryStore | undefined;
   const place = new RecoveryPlace();
   try {
     const current = await currentGeneration(config, options);
     const restored = current + 1;
     const fence = await fencePrevious(config, options, restored);
-    const files = inspectDatabase(databasePath);
-    if (files.foreignLog) {
-      if (options.reason === "reconcile")
-        throw new RecoveryStopped("restore-required");
-      admitAlone(databasePath, files.backup);
-    }
-    const connected = measureLoopWork(() => connect(config));
-    sqlite = connected.sqlite;
-    const db = observedQueries(connected.db);
-    // Bun SQLite is synchronous. A busy wait could stall an in-process writer
-    // awaiting the anchor. Refuse contention before append and let it finish.
-    sqlite.run("PRAGMA busy_timeout=0");
-    const run = runCommits(
-      sqlite,
-      databasePath,
-      fence.coordinatorFenceToken,
-      files.main,
-    );
-    sqlite.run("BEGIN IMMEDIATE");
+    store = await open(fence.coordinatorFenceToken, options.reason);
+    const { run } = store;
+    const db = observedQueries(store.db);
+    store.begin();
     const local = localPositions(db);
     const replay = await readReplay(options, fence, local, place);
     verifyGeneration(local, current, options.reason);
     const now = safeInteger((options.now ?? Date.now)(), "quarantine start");
-    const rows = await applyReplay(
-      connected.sqlite,
-      db,
+    await applyReplay(
+      { db, apply: store.apply, writes: store.writes },
       replay,
       fence,
       place,
@@ -881,40 +881,29 @@ export async function recoverDatabase(
             AND status='reserved'),0)) WHERE singleton=1`,
       );
     }
-    const capture = rows.capture();
+    const capture = store.capture();
     required(
       await options.log.withCurrentFence(fence, () =>
         measureLoopWork(() => run.commit()),
       ),
     );
-    reader = new Database(databasePath, {
-      readonly: true,
-      safeIntegers: true,
-      strict: true,
-    });
-    keepStatements(reader);
+    store.serve();
     return success({
-      sqlite,
+      store,
       db,
-      reader,
-      read: observedQueries(drizzle(reader)),
+      read: observedQueries(store.read),
       fence,
       capture,
-      writes: rows.writes,
-      run,
       anchorHeads: replay.anchorHeads,
     });
   } catch (error) {
     diagnose(options.onFailure, error, place.of(error));
-    reader?.close();
-    if (sqlite?.inTransaction) {
-      try {
-        sqlite.run("ROLLBACK");
-      } catch (rollbackError) {
-        diagnose(options.onFailure, rollbackError);
-      }
+    try {
+      if (store?.isOpen) store.rollback();
+    } catch (rollbackError) {
+      diagnose(options.onFailure, rollbackError);
     }
-    sqlite?.close();
+    store?.close();
     return stopped(error);
   }
 }

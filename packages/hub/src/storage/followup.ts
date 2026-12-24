@@ -50,6 +50,8 @@ const FOLLOWUP_TRIES = 3;
 const THROTTLED = "released:tracker-rate-limited";
 /** How a follow-up ends when the host's pre-launch read found the issue held. */
 const INELIGIBLE = "released:source-ineligible";
+/** And when the agent's account had no budget left before the launch. */
+const UNFUNDED = "released:runner-budget-exhausted";
 /** What a follow-up settles: a comment on the issue and its end, and an issue
  * for everything the change left for later. */
 export const FOLLOWUP_ARMS = ["tracker", "deferrals"] as const;
@@ -148,7 +150,7 @@ function attemptsOn(tx: Queries, workId: string) {
     ({ terminal, launched, waited }) =>
       waited !== 1n &&
       terminal !== THROTTLED &&
-      !(terminal === INELIGIBLE && launched !== 1n),
+      !(launched !== 1n && (terminal === INELIGIBLE || terminal === UNFUNDED)),
   ).length;
   return { prior, tries };
 }

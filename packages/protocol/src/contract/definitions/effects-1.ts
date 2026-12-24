@@ -44,6 +44,7 @@ export const effectsPart1 = {
             account: Type.Optional(
               Type.Ref("common.schema.json#/$defs/accountBudgetName"),
             ),
+            metered: Type.Optional(Type.Literal(true)),
             effort: Type.Optional(
               Type.Enum(["low", "medium", "high", "max"], { type: "string" }),
             ),
