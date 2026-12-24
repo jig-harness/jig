@@ -6,6 +6,7 @@ import {
   PersonalWrites,
   WriteRefusal,
 } from "../personal-write.ts";
+import { IN_WORDS } from "../structured-answer.ts";
 import { hello, NOW } from "./fixtures.ts";
 import {
   FakeGitHub,
@@ -22,6 +23,7 @@ import {
 const { signal } = new AbortController();
 const wait = { optionId: "no", note: "" };
 const include = { optionId: "yes", note: "After the release" };
+const words = { optionId: IN_WORDS, note: "Only the first half" };
 
 async function refusal(work: Promise<unknown>): Promise<string> {
   try {
@@ -60,6 +62,66 @@ test("an answer is one comment with exactly the confirmed text", async () => {
     "Already sent",
   );
   expect(github.writes).toHaveLength(1);
+});
+
+test("an answer in words is one comment bound to the framing it answers", async () => {
+  const { writes, github } = await writesFixture();
+  const prepared = await writes.prepareAnswer(question, words, signal);
+  expect(prepared.write).toStartWith(
+    "answer scope: Only the first half [16b74bb8ddf6]\n\n<!-- jig-send-answer",
+  );
+  expect(prepared.write).not.toContain('"choice"');
+  await writes.send(prepared, signal);
+  expect(github.comments.map(({ body }) => body)).toEqual([prepared.write]);
+  expect(
+    await refusal(writes.prepareAnswer(question, words, signal)),
+  ).toContain("Already sent");
+});
+
+test("an answer in words to a question asked again or reframed posts nothing", async () => {
+  const { decision } = question;
+  if (!decision) throw new Error("Missing test decision");
+  const changes = [
+    {
+      ...question,
+      occurrenceId: "park9",
+      decision: { ...decision, occurrenceId: "park9" },
+    },
+    { ...question, decision: { ...decision, framingDigest: "aaaaaaaaaaaa" } },
+  ];
+  for (const item of changes) {
+    const fixture = await writesFixture();
+    const { writes, github, hub } = fixture;
+    const prepared = await writes.prepareAnswer(question, words, signal);
+    hub.item = item;
+    expect(await refusal(writes.send(prepared, signal))).toContain(
+      "The question changed",
+    );
+    expect(github.writes).toHaveLength(0);
+  }
+});
+
+test("an uncertain answer in words is read back without saving the words", async () => {
+  const fixture = await writesFixture();
+  const { writes, github } = fixture;
+  const prepared = await writes.prepareAnswer(question, words, signal);
+  github.onWrite = () => Promise.reject(new TypeError("connection lost"));
+  await refusal(writes.send(prepared, signal));
+  expect(writes.outcome(prepared.subject)?.state).toBe("unknown");
+  const saved = fixture.storage.entries.get("jig-relay-outcomes") ?? "";
+  expect(saved).toContain("jig-send-answer");
+  expect(saved).not.toContain(words.note);
+  const next = new PersonalWrites(fixture.viewer, fixture.vault, {
+    address: () => ({ protocol: "https:", hostname: "relay.example" }),
+    phone: () => true,
+    present: () => true,
+    locks: locks(),
+    storage: fixture.storage,
+  });
+  next.bind(hello);
+  expect(next.outcome(prepared.subject)?.state).toBe("unknown");
+  await next.reconcile(prepared.subject);
+  expect(next.outcome(prepared.subject)?.state).toBe("sent");
 });
 
 test("a duplicate answer is refused and a different one names what it replaces", async () => {

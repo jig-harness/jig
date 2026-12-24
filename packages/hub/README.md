@@ -2042,17 +2042,22 @@ An issue that still owes a step outside the code doesn't close. The publisher
 moves it to the repository's `ops_pending` state, and the comment lists what is
 owed. It reads the rules from `.config/jig.yaml` on the managed base branch:
 
-- For a proposed close, a configured
-  [`plan_epic.ops_check_command`](../../plugin/CONFIGURATION.md) decides
-  whether the issue may close. A complete answer with evidence permits the
-  close. The publisher checks again before handing over the write and revises
-  the proposal if the issue now needs to wait. It reports the answer's status
-  and discards the raw output, including evidence and diagnostics. The host
-  runs the command in an isolated checkout of the managed branch without
-  network access.
+- For a proposed close, the issue's own evidence decides first: the label
+  `issue_tracker.labels.manual_ops`, an unticked box under the issue's
+  `Operator Checklist` or `Manual Steps` heading, or labels or a description
+  the tracker did not show means a step is owed. An issue that owes no step
+  closes without asking a configured
+  [`plan_epic.ops_check_command`](../../plugin/CONFIGURATION.md); where a step
+  is owed, the command decides, and only a complete answer with evidence
+  permits the close. The publisher checks again before handing over the write
+  and revises the proposal if the issue now needs to wait. It reports the
+  answer's status and discards the raw output, including evidence and
+  diagnostics. The host runs the command in an isolated checkout of the
+  managed branch without network access.
 - When no command is configured, the label `issue_tracker.labels.manual_ops`
   or an unticked box under the issue's `Operator Checklist` or `Manual Steps`
-  heading keeps it open. The publisher reads both again before closing.
+  heading keeps an issue that owes a step open. The publisher reads both
+  again before closing.
 - When the agent already asks to park the issue, the publisher can park it
   directly and explain what is owed.
 
@@ -2592,10 +2597,11 @@ the Hub reads only the other.
   change then lets it go on. A person's ends it if it changes the state, the
   assignee, a label, the title, the priority, the parent or a blocker. A new
   description or comment does not, and the agent gets it. A claim that ends
-  before an agent starts—whether it was deferred, cut short by a rate limit,
-  or left by a killed host—gives the issue its earlier state and assignee
-  back when the claim is shown to have written them and the issue has not
-  changed since. Linear's answer to a write shows that. When the answer was
+  before an agent starts gives the issue its earlier state and assignee back
+  when the claim is shown to have written them. A host shutdown also does
+  this before returning the attempt, once the journal proves that the worker
+  exited and while the lease still holds. Linear's answer to a write shows
+  what the claim wrote. When the answer was
   lost, the issue's history decides: before each write the host saves the
   value it asks for, the Linear user its token acts as and the issue's update
   time, and an entry by that user since then that set the value counts as the

@@ -291,8 +291,10 @@ repository keeps and the process adapter applies at startup.
 
 The [database review in stage 3a](hub-data.md#database-design) follows the
 full protocol review and runs alongside the dashboard review. Design one
-logical model with separate SQLite and PostgreSQL schemas, indexes,
-queries and migrations. Specify how to transfer data between them.
+logical model with concrete SQLite and PostgreSQL schemas and indexes.
+Both engines run the same operations
+([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v120)).
+Specify how to transfer data between them.
 Prototype the hardest atomic operations on PostgreSQL, including
 competing attempts to consume a permission. Check both dialects against
 the same [models and replay cases](hub-verification.md#checking-storage-adapters).

@@ -718,6 +718,9 @@ function buildBwrapCommand(
     prompt: spec.promptOnStdin === false ? smokePrompt : undefined,
     settingsFile,
     timeoutSeconds: Math.max(1, Math.ceil((req.timeoutMs ?? 60_000) / 1_000)),
+    // The candidate's own version, so the smoke run takes the command line a
+    // launch on that version will (#4915).
+    clientVersion: req.version,
   });
   const isoEnv = isolatedEnv(req.env, req.tool);
   const bwrapArgs = [

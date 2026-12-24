@@ -1,4 +1,5 @@
 // Scope: the newest attempt of a Work row and what its host reported of it.
+import { lacks } from "./item-facts.ts";
 import {
   publicationRefusals,
   UNKNOWN_PUBLICATION_REFUSAL,
@@ -57,7 +58,12 @@ export function refusalMessage(code: string | null): string {
 const unstartedField = (unstarted: bigint) =>
   unstarted === 1n ? { releasedBeforeStart: true as const } : {};
 
-export function newestAttempt(
+export const newestAttempt = (db: Queries, workId: string, nowMs: number) =>
+  lacks(db, workId, "attempt")
+    ? undefined
+    : readNewestAttempt(db, workId, nowMs);
+
+function readNewestAttempt(
   db: Queries,
   workId: string,
   nowMs: number,

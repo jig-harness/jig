@@ -2,6 +2,7 @@
 // and post-merge settlement (comment with PR link and workflow state transition).
 // Every query checks organization.id and team.id so an issue of another team or
 // organization is always refused. Credentials are never logged.
+import { sourceKindOf } from "@jig/protocol/source-kind";
 import {
   formatPublicationRefusal,
   type PublicationRefusalCode,
@@ -28,7 +29,7 @@ import {
   sendLinearMutation,
   verifyLinearTeam,
 } from "./linear-graphql.ts";
-import type { Written } from "./tracker.ts";
+import { descriptionShown, type Written } from "./tracker.ts";
 
 type SnapshotTracker = NonNullable<WorkerSnapshotFile["tracker"]>;
 type SnapshotComment = NonNullable<SnapshotTracker["comments"]>[number];
@@ -66,6 +67,7 @@ interface ReadLinearIssue {
   readonly issue: SnapshotTracker;
   readonly issueKey: string;
   readonly fullBody: string;
+  readonly bodyIncomplete: boolean;
   readonly fullLabels: readonly string[];
   readonly labelsIncomplete: boolean;
   readonly stateId: string;
@@ -134,13 +136,13 @@ export interface LinearRoute {
   readonly team: LinearTeamSettings;
 }
 
-/** Parse a non-GitHub `issue:<orgId>:<teamId>:<itemId>` work ID. */
+/** Parse the `issue:<orgId>:<teamId>:<itemId>` work ID of a Linear issue. */
 export function parseLinearWorkId(workId: string): LinearWorkId | undefined {
   const parts = workId.split(":");
   if (parts.length !== 4 || parts[0] !== "issue") return undefined;
   const [, organizationId, teamId, itemId] = parts;
-  if (!organizationId || organizationId === "github.com" || !teamId || !itemId)
-    return undefined;
+  if (!organizationId || !teamId || !itemId) return undefined;
+  if (sourceKindOf(organizationId) !== "linear") return undefined;
   return { organizationId, teamId, itemId };
 }
 
@@ -612,6 +614,7 @@ export function linearClient(
       issue,
       issueKey,
       fullBody: str(node.description),
+      bodyIncomplete: !descriptionShown(node.description),
       fullLabels,
       labelsIncomplete:
         !Array.isArray(labelPage.nodes) ||
@@ -762,6 +765,7 @@ export function linearClient(
         labels: read.fullLabels,
         body: read.fullBody,
         labelsIncomplete: read.labelsIncomplete,
+        bodyIncomplete: read.bodyIncomplete,
       };
     },
 
