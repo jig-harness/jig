@@ -13,15 +13,20 @@ interface Props {
   description: string;
   /** The page's headline, when the document's title is not it. */
   heading?: string;
+  /** The page's title, when the document's own is not it. */
+  title?: string;
+  /** What the page says before the document, HTML. */
+  lead?: string;
 }
-const { from, description, heading } = Astro.props;
+const { from, description, heading, title, lead } = Astro.props;
 const text = read(from);
 const parts = sections(text).slice(1);
 ---
 
 <Reading
-  title={titleLine(text)}
+  title={title ?? titleLine(text)}
   heading={heading}
+  lead={lead}
   description={description}
   sections={parts.map((p) => ({ label: p.title.replace(/[`*]/g, ""), href: `#${headingId(p.title)}` }))}
   source={from}

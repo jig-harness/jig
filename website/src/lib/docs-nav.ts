@@ -42,6 +42,13 @@ export const DOCS_GROUPS: readonly DocsGroup[] = [
     ],
   },
   {
+    title: "How it works",
+    links: [
+      { label: "The rules in full", href: "/docs/how-it-works/" },
+      { label: "Tests and proofs", href: "/docs/evidence/" },
+    ],
+  },
+  {
     title: "Updates",
     links: [
       { label: "What's new", href: "/whats-new/" },

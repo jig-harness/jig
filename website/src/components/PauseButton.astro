@@ -12,8 +12,7 @@ const { text = false, class: cls } = Astro.props;
 
 <button type="button" class:list={["pause", { round: !text }, cls]} data-motion-switch aria-label="Pause motion" hidden>
   <svg viewBox="0 0 24 24" aria-hidden="true"><path class="to-pause" d="M6 4h4v16H6zM14 4h4v16h-4z" /><path class="to-play" d="M7 3.5v17L20.5 12Z" /></svg>
-  {text && <span class="to-pause">Pause</span>}
-  {text && <span class="to-play">Play</span>}
+  {text && <span class="words"><span class="to-pause">Pause</span><span class="to-play">Play</span></span>}
 </button>
 
 <style>
@@ -49,11 +48,29 @@ const { text = false, class: cls } = Astro.props;
     height: 16px;
     fill: currentColor;
   }
+  /* Both words take the same place, so the button keeps its width. */
+  .words {
+    display: grid;
+    text-align: left;
+  }
+  .words > span {
+    grid-area: 1 / 1;
+  }
   .to-play,
   :global([data-motion="paused"]) .to-pause {
     display: none;
   }
   :global([data-motion="paused"]) .to-play {
     display: inline;
+  }
+  .words > span {
+    display: block !important;
+  }
+  .words > .to-play,
+  :global([data-motion="paused"]) .words > .to-pause {
+    visibility: hidden;
+  }
+  :global([data-motion="paused"]) .words > .to-play {
+    visibility: visible;
   }
 </style>

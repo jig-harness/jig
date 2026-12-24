@@ -1,31 +1,59 @@
 ---
-import ExecutionLevel from "../../components/factory/ExecutionLevel.astro";
-import HubStatus from "../../components/HubStatus.astro";
-import Plate from "../../components/Plate.astro";
+// The line, station by station: the map, then what must be true before a
+// person merges, and a real change to look at.
+import FormerAnchors from "../../components/FormerAnchors.astro";
+import MergeGate from "../../components/factory/MergeGate.astro";
+import StationMap from "../../components/factory/StationMap.astro";
 import Relay from "../../layouts/Relay.astro";
-import { factory } from "../../lib/data/index.ts";
-import { FACTORY_PAGE_NOTES } from "../../lib/llms.ts";
-import { mdInline } from "../../lib/markdown.ts";
-import "../../styles/factory.css";
-
-const f = factory();
-const level = f.levels.find((l) => l.name === "The line");
-const unit = level ? await mdInline(level.unit, "FACTORY.md") : "";
-const hands = level ? await mdInline(level.handsOn, "FACTORY.md") : "";
-const note = FACTORY_PAGE_NOTES["/factory/line/"] ?? "";
+import { REFERENCE } from "../../lib/factory-anchors.ts";
+import { EXAMPLE } from "../../lib/stations.ts";
+import { REPO_URL } from "../../lib/routes.ts";
+import "../../styles/board.css";
 ---
 
-<Relay title="The line" description={note.charAt(0).toUpperCase() + note.slice(1) + "."}>
-  <section class="page wrap">
-    <div class="intro-row">
-      <div class="intro">
-        <span class="eyebrow">Jig as a software factory · the line</span>
-        <h1 class="display">The line: one work item, from pickup to follow-up.</h1>
-        <p class="muted small">The unit of work is <span set:html={unit} />. What the line hands on is <span set:html={hands} />. Two rails run under the stations: on the first a person merges, and on the second <a href="/factory/unattended/">a hub</a> starts a station by itself.</p>
-      </div>
-      <span class="intro-plate" style="flex-basis: clamp(360px, 48%, 640px)"><Plate name="line" width="100%" /></span>
+<Relay title="The line" description="The stations every change passes, from the issue to the follow-up: what arrives at each, what it hands on and who acts.">
+  <section class="wrap band map" id="line">
+    <FormerAnchors ids={["line-level", "line-b1", "line-b2", "line-b3", "line-b4", "line-b5", "line-b6", "line-b7"]} />
+    <div class="opening">
+      <p class="eyebrow">How it works</p>
+      <h1 class="display">Every change passes the same <em>stations.</em></h1>
+      <p class="lede">
+        A station is a fixed step: something arrives, someone works on it, and something is handed on. Repair is used only
+        when something fails. Choose a station to see what happens there.
+      </p>
     </div>
-    <HubStatus />
-    <ExecutionLevel />
+    <StationMap />
+    <p class="after">
+      A name with a slash is a skill, a written procedure an agent follows.
+      <a class="go" href="/skills/">Look up what each skill does</a>
+    </p>
+  </section>
+  <section class="wrap band split" id="before-the-merge">
+    <div>
+      <h2 class="display">What has to be true before a person merges</h2>
+      <p class="lede">
+        Jig looks at this before it calls a pull request ready. Your team decides which checks and which reviewers
+        count.
+      </p>
+      <a class="go" href={`${REPO_URL}/pull/${EXAMPLE.number}`}>{EXAMPLE.link}</a>
+      <br />
+      <a class="go" href={`${REFERENCE}#the-line`}>Read the exact rules of each station</a>
+    </div>
+    <MergeGate />
   </section>
 </Relay>
+
+<style>
+  .map {
+    padding-top: 0;
+  }
+  .after {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 18px;
+    margin: 16px 0 0;
+    color: var(--muted);
+    font-size: 15px;
+  }
+</style>

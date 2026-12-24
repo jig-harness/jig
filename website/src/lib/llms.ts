@@ -135,34 +135,34 @@ export const FIXED_PAGES: Readonly<Record<string, readonly Link[]>> = {
   ],
   factory: [
     {
-      title: "Jig as a software factory",
+      title: "How it works",
       route: "/factory/",
-      note: "the line every work item travels, what a hub adds to it, and the scaffolding every station stands on",
+      note: "several changes on their way at once, what comes before a change, what the agents share, and how a missed mistake becomes a check",
     },
     {
       title: "The line",
       route: "/factory/line/",
-      note: "the stations one work item passes from pickup to follow-up, who runs each and what each hands on, and the pull-request loop they run",
+      note: "the stations every change passes from pickup to follow-up: what arrives at each, what it hands on and who acts",
     },
     {
       title: "With a hub",
       route: "/factory/unattended/",
-      note: "the second step, where a server the team runs starts the work: what it starts, what reaches a person, what the dashboard shows, accounts and their usage limits, and what it never does",
+      note: "a server the team runs starts the work: which issue starts next, what happens when a machine disappears, and what stays with a person",
     },
     {
-      title: "Deciding what to build",
-      route: "/factory/design/",
-      note: "the feature pipeline, from research to an epic of planned work items",
+      title: "Architecture",
+      route: "/factory/architecture/",
+      note: "what runs where in your session and with a hub, what each part may do, what one issue leaves behind, and what happens when a part is out of reach",
     },
     {
-      title: "What it stands on",
-      route: "/factory/scaffolding/",
-      note: "the jobs a repository's scaffolding does, the modules that build each, and what Jig provides",
+      title: "How it works, in full",
+      route: "/docs/how-it-works/",
+      note: "the exact rules: the stations, what a hub starts and never does, deciding what to build, the scaffolding, the learning loop, and what stays with a person",
     },
     {
-      title: "The loop that sharpens it",
-      route: "/factory/learning-loop/",
-      note: "how a miss a station should have caught becomes a proven check",
+      title: "Tests and proofs",
+      route: "/docs/evidence/",
+      note: "the tests, proofs and documents that hold what the architecture page says",
     },
   ],
   adopt: [
@@ -203,15 +203,6 @@ export const FIXED_PAGES: Readonly<Record<string, readonly Link[]>> = {
     },
   ],
 };
-
-/** The line on each page under How it works, by its route, for the overview. */
-export const FACTORY_PAGE_NOTES: Readonly<Record<string, string>> =
-  Object.fromEntries(
-    [...(FIXED_PAGES.factory ?? []), ...ROOT_PAGES].map((l) => [
-      l.route,
-      l.note,
-    ]),
-  );
 
 /** The file's route: `/llms.txt`, or `/modules/llms.txt` for a section. */
 const llmsRoute = (slug?: string): string =>

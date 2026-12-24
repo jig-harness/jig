@@ -98,7 +98,7 @@ These pages follow later, and join the menu when they are live:
   included. "With a hub" is at `/factory/unattended/`.
 - **Places.** The overview says briefly what comes before the line, what
   agents share and what happens after a merge. The long texts on those
-  subjects, and What you get, are reference under Docs. The ways to use Jig
+  subjects, and What Jig includes, are reference under Docs. The ways to use Jig
   are in Adopt.
 - **Retired.** No page shows the pictures or text of the retired dispatch
   dashboard.
@@ -130,10 +130,10 @@ has these sections, in this order, and fits in about four screens at 1440 by
 | Material | Where it lives |
 |----------|----------------|
 | Feature problems, feature grid and the whole capability list | `/features/` |
-| Full station table, actor matrix and handoffs | `/factory/line/`; the factory overview links the other factory pages |
+| Full station table and handoffs | `/factory/line/` shows them station by station; `/docs/how-it-works/` holds the table |
 | The running dashboard, and what a person can do in it | `/dashboard/` |
 | Hub operation, accounts, restarts, notices and operating limits | `/factory/unattended/`, with status labels from the inventory below |
-| Scaffolding jobs, module map and enforcement ladder | `/factory/scaffolding/`, `/modules/` and the principles pages |
+| Scaffolding jobs, module map and enforcement ladder | `/docs/how-it-works/`, `/modules/` and the principles pages |
 | Profile comparison, ways to adopt, setup instructions and audit example | `/adopt/` and its guides; the home page keeps the direct audit link |
 | Full list of limits and platform requirements | `/factory/` and the relevant adoption reference; home keeps that a person merges and that decisions can stop the work |
 
@@ -294,11 +294,12 @@ maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions
 | `/modules/` | modules/README.md, profiles.yaml | every module at three levels, in id order, with a profile switch, scaffolding jobs and the skills that run each |
 | `/modules/<Mn>/` | the module README, its criteria YAML, its mappings.md | the rule, what each level asks with the criteria the audit checks, how to adopt it, the mechanics, a link to its mappings, and at the top the commands, scaffolding job, target per profile and adoption order |
 | `/modules/<Mn>/mappings/` | mappings.md | the whole file, for links that name it |
-| `/factory/` | FACTORY.md | the overview: several changes on their way at once, each on its own lane, one waiting for an answer, one in repair and one ready; then what comes before the line, what agents share and what happens after a merge |
-| `/factory/architecture/` | [hub architecture](../docs/architecture/hub.md), its flows and the hub's tests | what runs where and who decides, in figures that play as they come into view |
-| `/factory/line/` | FACTORY.md | the station map with its moving light and repair loop: for the chosen station what arrives, what it hands on and who acts; `/factory/execution/` forwards to it |
-| `/factory/unattended/` | FACTORY.md, the hub's documents | what a hub adds, shown on machines and waiting work: what starts next, what happens when a machine disappears, what waits for a person; the hub's status |
-| `/factory/design/`, `/factory/scaffolding/`, `/factory/learning-loop/` | FACTORY.md, CONFIGURATION.md, M8's README | reference under Docs, outside the menu: deciding what to build, what the line stands on, and the loop that sharpens it. An address may forward to where its subject is |
+| `/factory/` | FACTORY.md | the overview, many changes: several on their lanes at once with what every mark on a lane means, the stages that decide what to build, what all agents share, and a missed mistake that becomes a check. Its former anchors forward (`website/src/lib/factory-anchors.ts`) |
+| `/factory/line/` | FACTORY.md | the line, its stations: a map with the repair loop and what the hub can start, a panel per station (what arrives, what it hands on, who acts), and what must hold before a person merges; `/factory/execution/`, its address before, forwards to it |
+| `/factory/unattended/` | FACTORY.md, packages/hub/README.md | who starts the work: a hub, two machines and three issues in steps (a question waits, a machine disappears, another takes over), and one issue whose situation the reader sets to see what the hub does with it |
+| `/factory/architecture/` | docs/architecture/hub.md, the hub's tests | what runs where: the parts of a session and of a hub with what each may do, what one issue leaves behind, why a new commit needs a new review, and what happens when a part is out of reach |
+| `/docs/how-it-works/` | FACTORY.md | the document in full, with an anchor per heading. `/factory/design/`, `/factory/scaffolding/` and `/factory/learning-loop/` forward to its sections |
+| `/docs/evidence/` | website/src/lib/architecture.ts | the tests, proofs and documents that hold what the architecture page says; `architecture.test.ts` fails when one is gone |
 | `/adopt/` | plugin/README.md for the commands and the agent prompt | the visitor's page: the install commands per agent tool, what happens during an audit as a station map, the parts of its report drawn with sample data, and what to do next in an existing repository or a new project |
 | `/adopt/existing/`, `/adopt/greenfield/` | adoption/*.md, profiles | the guides with a profile choice: the chosen profile's level for every module in adoption order, and a hand-over link that opens on that profile (`?profile=`) |
 | `/adopt/plugin/`, `/adopt/configuration/`, `/adopt/extending/`, `/adopt/mechanisms/` | plugin/README.md, CONFIGURATION.md, EXTENDING.md, MECHANISMS.md | each document whole, with its sections beside it |
@@ -388,7 +389,9 @@ The shared scripts keep these rules, so a page uses them instead of its own:
   entry on hover or keyboard focus. On each of the section's pages the list
   stands in a line below the header, the current page marked. The menu leaves
   out an entry whose page the site does not have.
-  [The site map](#the-site-map) sets the entries and their order. An address
+  [The site map](#the-site-map) sets the entries and their order. The pages of
+  How it works run from the many to the detail, the architecture last, because
+  it uses words the others explain. An address
   a factory page or anchor had before forwards to where that part is now
   (`website/src/lib/factory-anchors.ts`).
   A reference page (`website/src/layouts/Reading.astro`) holds the
@@ -506,8 +509,8 @@ Markdown, and an index to find it by.
   is, from the README, and links to the file of each section:
   `/modules/llms.txt`, `/skills/llms.txt`, `/principles/llms.txt`,
   `/factory/llms.txt` and `/adopt/llms.txt`, plus the
-  pages that belong to no section (what you get, what's new, the code statistics). Its first
-  link, under "Start here", is getting started, where an agent asked to set
+  pages that belong to no section (what Jig includes, what's new, the code statistics). Its first
+  link, under "Start here", is installation, where an agent asked to set
   Jig up in a repository finds the steps it follows. Each section
   file lists its pages, its overview and the skills' agent contracts
   included, each linked as its twin, with a line on it. The glossary has no

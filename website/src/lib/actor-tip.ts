@@ -2,6 +2,7 @@
  * What hovering or focusing an actor opens (scripts/site.ts reads it from
  * the element's `data-tip-*` attributes), and where the actor links to.
  */
+import { REFERENCE } from "./factory-anchors.ts";
 import type { Actor } from "./data/factory.ts";
 import {
   factory,
@@ -66,7 +67,7 @@ function toolTip(a: ToolActor): ActorTip {
 
 function personTip(a: PersonActor): ActorTip {
   return {
-    href: "/factory/#person",
+    href: `${REFERENCE}#what-stays-with-a-person`,
     head: "A person",
     kind: "Kept with people",
     body:

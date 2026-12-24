@@ -33,8 +33,7 @@ bunx @gltf-transform/cli optimize website/models/doweling-jig/doweling-jig.glb w
 
 The second step compresses the mesh (the threaded screw is most of it)
 from about a megabyte to a quarter of that, in meshopt's format. No page draws
-the model; its file and the still made from it (`public/plates/jig-still.webp`)
-keep their addresses. The file holds the parts (`Board`, `JawNear`, `JawFar`,
+the model; its file keeps its address. The file holds the parts (`Board`, `JawNear`, `JawFar`,
 `RodLeft`, `RodRight`, `Screw`, `Handle`, `Block`, `BushingCentre`,
 `BushingLeft`, `BushingRight`, `Bit`) and a `close` clip that shuts the jaws.
 

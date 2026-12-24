@@ -62,7 +62,7 @@ Ask these of every `content` commit. One yes is enough to look closer.
   is read as.
 - **Views** (`website/src/lib/view.ts`, `skills-view.ts`, `map.ts`): notes
   per scaffolding job and per module, which skills run at every stage, the
-  number words (they stop at twelve), the review-arbiter special case.
+  review-arbiter special case.
 - **What Jig includes** (`website/src/pages/features.astro`): nothing typed by
   hand; the page is FEATURES.md, and its tests fail when a feature names a
   skill, module or roadmap item that no longer exists, or when a skill the

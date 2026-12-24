@@ -1,33 +1,71 @@
 ---
-import Unattended from "../../components/factory/Unattended.astro";
-import HubStatus from "../../components/HubStatus.astro";
-import Plate from "../../components/Plate.astro";
+// Who starts the work once a team has a hub: machines and issues that play
+// through one evening, then one issue whose situation the reader sets.
+import Fleet from "../../components/factory/Fleet.astro";
+import StartNext from "../../components/factory/StartNext.astro";
+import FormerAnchors from "../../components/FormerAnchors.astro";
+import HubNote from "../../components/HubNote.astro";
+import Walk from "../../components/Walk.astro";
 import Relay from "../../layouts/Relay.astro";
-import { factory } from "../../lib/data/index.ts";
-import { isHubStatus } from "../../lib/hub-status.ts";
-import { FACTORY_PAGE_NOTES } from "../../lib/llms.ts";
-import { mdInline } from "../../lib/markdown.ts";
-import "../../styles/factory.css";
-
-// The document's sentence on how far the hub is gives way to HubStatus, which
-// names the version.
-const own = factory().unattended.lead.filter((p) => !isHubStatus(p));
-const lead = await Promise.all(own.map((p) => mdInline(p, "FACTORY.md")));
-const note = FACTORY_PAGE_NOTES["/factory/unattended/"] ?? "";
+import { STEPS } from "../../lib/architecture.ts";
+import { REFERENCE } from "../../lib/factory-anchors.ts";
+import { hasPage } from "../../lib/site.ts";
+import "../../styles/board.css";
 ---
 
-<Relay title="With a hub" description={note.charAt(0).toUpperCase() + note.slice(1) + "."}>
-  <section class="page wrap">
-    <div class="intro-row">
-      <div class="intro">
-        <span class="eyebrow">Jig as a software factory · the second step</span>
-        <h1 class="display">With a hub, the work starts by itself.</h1>
-        {lead.map((html) => <p set:html={html} />)}
-        <HubStatus />
-        <p class="muted small">A hub starts stations on <a href="/factory/line/">the line</a>. What stays with a person is on <a href="/factory/#person">the overview</a>.</p>
-      </div>
-      <span class="intro-plate" style="flex-basis: clamp(360px, 48%, 640px)"><Plate name="line" width="100%" /></span>
+<Relay title="With a hub" description="A hub is a server your team runs. It reads your issues and pull requests and hands the work to machines with room.">
+  <section class="wrap band top" id="unattended">
+    <div class="opening">
+      <p class="eyebrow">How it works · With a hub</p>
+      <h1 class="display">With a hub, the work starts <em>by itself.</em></h1>
+      <p class="lede">
+        A hub is a server your team runs. It reads your issues and pull requests and hands the work to your team's
+        machines, also while nobody is at a desk.
+      </p>
     </div>
-    <Unattended />
+    <FormerAnchors ids={["unattended-contended-areas-one-at-a-time"]} />
+    <Walk id="fleet" label="A hub, two machines and three issues, in steps" steps={STEPS.fleet}><Fleet /></Walk>
+  </section>
+
+  <section class="wrap band" id="what-starts-next">
+    <FormerAnchors ids={["unattended-what-it-starts", "tick-cap", "unattended-accounts-and-their-usage-limits"]} />
+    <div class="head-row">
+      <h2 class="display">What starts next?</h2>
+      <p>Change the situation of this issue and read what the hub does with it. The same rule holds for every issue.</p>
+    </div>
+    <StartNext />
+  </section>
+
+  <section class="wrap band split" id="what-stays-with-you">
+    <div>
+      <FormerAnchors ids={["unattended-what-it-never-does", "unattended-what-reaches-a-person", "unattended-the-outcome-log-and-its-dashboard"]} />
+      <h2 class="display">What stays with you</h2>
+      <p class="lede">You choose which issues get the label, answer the questions, and decide about each merge.</p>
+      {hasPage("/dashboard/") && <a class="go" href="/dashboard/">See the dashboard where you do this</a>}
+    </div>
+    <div>
+      <p class="plain">
+        You merge a pull request on GitHub. If your team turns it on, you can also ask for the merge in the hub's
+        dashboard. The hub never merges without a person's request.
+      </p>
+      <HubNote />
+      <a class="go" href="/adopt/">Set Jig up in your session</a>
+      <br />
+      <a class="go" href={`${REFERENCE}#with-a-hub`}>Read everything a hub starts, and its limits</a>
+    </div>
   </section>
 </Relay>
+
+<style>
+  .top {
+    padding-top: 0;
+  }
+  .head-row {
+    margin-bottom: 28px;
+  }
+  .plain {
+    max-width: 62ch;
+    margin: 0;
+    text-wrap: pretty;
+  }
+</style>

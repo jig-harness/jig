@@ -689,8 +689,6 @@ const RUN_TIME_READS: Record<string, string> = {
     "plugin/protocol/schemas/*.json",
   "website/src/pages/protocol/[chapter].astro: from": "plugin/protocol/*.md",
   "website/src/lib/data/index.ts: `${m.dir}/README.md`": "modules/M*/README.md",
-  "website/src/lib/data/index.ts: `${moduleMeta(id).dir}/mappings.md`":
-    "modules/M*/mappings.md",
   "website/src/lib/data/index.ts: `${CRITERIA_DIR}/${f}`":
     "plugin/skills/audit/criteria/*.yaml",
   "website/src/lib/data/index.ts: `principles/${f}`": "principles/*.md",

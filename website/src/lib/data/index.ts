@@ -10,10 +10,8 @@ import { firstParagraph } from "../source.ts";
 import { parseBrownfield, parseGreenfield } from "./adoption.ts";
 import { reportOf, runCodeStats } from "./code-stats.ts";
 import { type Criterion, parseCriteria } from "./criteria.ts";
-import { parseLayers, parseTrackerInterface } from "./config.ts";
 import { type Actor, parseFactory } from "./factory.ts";
 import { parseFeatures } from "./features.ts";
-import { parseFlywheel } from "./flywheel.ts";
 import {
   clip,
   type ModuleDoc,
@@ -177,16 +175,6 @@ export function roadmapHref(ref: string): string {
   if (!anchor) throw new Error(`roadmap: no group "${ref}"`);
   return `/whats-new/#${anchor}`;
 }
-
-export const flywheel = once(() =>
-  parseFlywheel(read("modules/M8-learning-loop/README.md")),
-);
-
-export const layers = once(() => parseLayers(read("plugin/CONFIGURATION.md")));
-
-export const trackerInterface = once(() =>
-  parseTrackerInterface(read("plugin/README.md")),
-);
 
 export const readme = once(() => parseReadme(read("README.md")));
 

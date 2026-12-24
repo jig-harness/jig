@@ -11,7 +11,7 @@ interface Props {
   class?: string;
 }
 const { lanes, queue = "Queue", class: cls } = Astro.props;
-const TONES = ["accent", "amber", "blue"] as const;
+const TONES = ["accent", "amber", "blue", "blue"] as const;
 const height = lanes * 102;
 const feeds = Array.from({ length: lanes }, (_, i) => {
   const y = i * 102 + 51;

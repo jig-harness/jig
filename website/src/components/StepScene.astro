@@ -6,6 +6,7 @@
 // scene changes. The sentences are one ordered list, laid over each other as
 // tall as the longest; without JavaScript they are a list under the scene.
 // scripts/steps.ts moves it.
+import RunButton from "./RunButton.astro";
 import { LINE, LOOP, STEPS, VIEW } from "../lib/steps.ts";
 import IsoScene from "./scene/IsoScene.astro";
 import Light from "./scene/Light.astro";
@@ -41,7 +42,7 @@ const pc = (part: number, whole: number) => `${((part / whole) * 100).toFixed(2)
       }
     </ol>
     <p class="hint" data-hint hidden>Press a step to stay with it.</p>
-    <button type="button" class="run" data-run aria-label="Pause motion" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path class="to-pause" d="M6 4h4v16H6zM14 4h4v16h-4z" /><path class="to-play" d="M7 3.5v17L20.5 12Z" /></svg></button>
+    <RunButton />
   </div>
 </div>
 
@@ -169,35 +170,6 @@ const pc = (part: number, whole: number) => `${((part / whole) * 100).toFixed(2)
   }
   .labels button:enabled {
     cursor: pointer;
-  }
-  .run {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: var(--tap);
-    height: var(--tap);
-    padding: 0;
-    border: 1px solid var(--line-strong);
-    border-radius: 50%;
-    background: none;
-    color: var(--ink);
-    cursor: pointer;
-  }
-  .run:hover {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
-  .run svg {
-    width: 15px;
-    height: 15px;
-    fill: currentColor;
-  }
-  .to-play,
-  .halted .to-pause {
-    display: none;
-  }
-  .halted .to-play {
-    display: inline;
   }
   /* The floor runs out of the column to the window's right edge. */
   @media (width > 860px) {

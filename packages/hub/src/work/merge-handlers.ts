@@ -39,6 +39,20 @@ function scopeFor(request: HubRequest, options: MergeOptions) {
 const withoutReason = (item: MergeControl): MergeControl =>
   item.wish ? { ...item, wish: withoutWait(item.wish) } : item;
 
+/** A page from before the names existed refuses a reply that has them. */
+const withoutBlockers = ({
+  failedChecks: _checks,
+  unread: _unread,
+  ...item
+}: MergeControl): MergeControl => item;
+
+function forPage(request: HubRequest, items: readonly MergeControl[]) {
+  return items.map((item) => {
+    const reasoned = request.mergeWaitReason ? item : withoutReason(item);
+    return request.mergeBlockers ? reasoned : withoutBlockers(reasoned);
+  });
+}
+
 function refusal(code: string): RequestRefusal {
   switch (code) {
     case "busy":
@@ -106,9 +120,7 @@ export function mergeHandlers(
         options.looked?.(repoId, prNumber, again);
       return reply(context, message, "merge.status", {
         ...shown,
-        ...(request.mergeWaitReason
-          ? {}
-          : { items: shown.items.map(withoutReason) }),
+        items: forPage(request, shown.items),
         ...grant(scope.access),
       });
     },

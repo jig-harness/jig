@@ -14,10 +14,9 @@ const { version } = currentRelease();
 /** How Jig works, page by page: the menu's pages, then those only this index lists. */
 const works = [
   ...(shownMenu().find((n) => n.href === "/factory/")?.pages ?? []),
-  { label: "Deciding what to build", href: "/factory/design/" },
-  { label: "What it stands on", href: "/factory/scaffolding/" },
-  { label: "The learning loop", href: "/factory/learning-loop/" },
-].filter((p, i, all) => hasPage(p.href.split("#")[0] ?? "") && all.findIndex((q) => q.href === p.href) === i);
+  { label: "How it works, in full", href: "/docs/how-it-works/" },
+  { label: "Tests and proofs", href: "/docs/evidence/" },
+].filter((p) => hasPage(p.href.split("#")[0] ?? ""));
 ---
 
 <Reading

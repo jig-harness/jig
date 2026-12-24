@@ -1,0 +1,348 @@
+---
+// The hub, two machines and a few issues. The issues move as the steps say:
+// into the places of the machines, to the person who has to answer, and from
+// a machine that disappeared to the other one. The figure is written as it
+// stands after the last step; `data-step` on the walk places the cards. The
+// steps under it say the same in words, so a screen reader hears those.
+import StationMark from "../scene/StationMark.astro";
+
+const CARDS = [
+  { id: "c1", name: "Fix the date format", says: ["ready", "an agent works on it", "waits for your answer"] },
+  { id: "c2", name: "Shorten the sign-up form", says: ["ready", "an agent works on it", "", "nobody works on it", "now on machine A"] },
+  { id: "c3", name: "Add a search field", says: ["ready", "an agent works on it"] },
+];
+/** What a card says from a step until the next that says something else. */
+const spans = (says: readonly string[]) =>
+  says.flatMap((text, i) => {
+    if (!text) return [];
+    const next = says.findIndex((t, n) => n > i && t);
+    return [{ text, from: i + 1, until: next > 0 ? next : undefined }];
+  });
+---
+
+<div class="fleet" aria-hidden="true">
+  <svg class="wires wide-only" viewBox="0 0 1200 380" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M216 190H408" /><path d="M408 190H470Q494 190 494 166V120Q494 96 518 96H560" /><path class="to-b" d="M408 190H470Q494 190 494 214V262Q494 286 518 286H560" />
+    <path class="ask" d="M1104 168V240" />
+  </svg>
+  <svg class="wires narrow-only" viewBox="0 0 360 590" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M168 123H284V246" /><path class="to-b" d="M284 234H9V430H18" /><path class="ask" d="M281 487V504" />
+  </svg>
+  <p class="zone issues">Issues</p>
+  <div class="waiting"><i></i><i></i><i></i></div>
+  <div class="machine a"><b>Machine A</b><i></i><i></i></div>
+  <div class="machine b"><b>Machine B<span class="off">no answer</span></b><i></i><i></i></div>
+  <StationMark class="hub" name="The hub" sign="hub" />
+  <StationMark class="person" name="You" sign="merge" tone="amber" />
+  {
+    CARDS.map((c) => (
+      <div class={`card ${c.id}`}>
+        <strong>{c.name}</strong>
+        <span class="says">
+          {spans(c.says).map((s) => <small data-from={s.from} data-until={s.until}>{s.text}</small>)}
+        </span>
+      </div>
+    ))
+  }
+</div>
+
+<style>
+  .fleet {
+    position: relative;
+    height: 380px;
+    margin: calc(-1 * clamp(16px, 2.2vw, 30px)) calc(-1 * clamp(12px, 2vw, 28px));
+    container-type: size;
+  }
+  .wires {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 2.5;
+    filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 55%, transparent));
+  }
+  .wires path {
+    vector-effect: non-scaling-stroke;
+    transition: opacity 0.6s;
+  }
+  .wires .ask {
+    stroke: var(--amber);
+  }
+  .zone {
+    position: absolute;
+    margin: 0;
+    color: var(--muted);
+    font: 500 12px/1.3 var(--mono);
+  }
+  .issues {
+    left: 3%;
+    top: 7%;
+  }
+  .machine {
+    position: absolute;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 3cqw;
+    align-items: center;
+    padding: 34px 2.5cqw 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: 17px;
+    background: color-mix(in srgb, var(--card) 80%, transparent);
+    transition:
+      opacity 0.6s,
+      border-color 0.6s;
+  }
+  .machine b {
+    position: absolute;
+    left: 2.5cqw;
+    top: 11px;
+    color: var(--muted);
+    font: 500 12px/1.3 var(--mono);
+  }
+  .waiting {
+    display: contents;
+  }
+  .waiting i {
+    position: absolute;
+    left: 4%;
+    width: 14%;
+    transform: translateY(-50%);
+    opacity: 0.55;
+  }
+  .waiting i:nth-child(1) {
+    top: 24%;
+  }
+  .waiting i:nth-child(2) {
+    top: 50%;
+  }
+  .waiting i:nth-child(3) {
+    top: 76%;
+  }
+  .fleet i {
+    height: 62px;
+    border: 1.5px dashed var(--line-strong);
+    border-radius: 12px;
+  }
+  .a {
+    left: 46.5%;
+    width: 36%;
+    top: 7%;
+    height: 38%;
+  }
+  .b {
+    left: 46.5%;
+    width: 36%;
+    top: 55%;
+    height: 38%;
+    border-color: var(--red);
+    border-style: dashed;
+  }
+  .off {
+    margin-left: 14px;
+    color: var(--red);
+    font: 650 13px/1 var(--sans);
+  }
+  .fleet :global(.hub) {
+    left: 34%;
+    top: 50%;
+  }
+  .fleet :global(.person) {
+    left: 92%;
+    top: 25%;
+  }
+  .card {
+    --w: 14cqw;
+    position: absolute;
+    left: calc(var(--w) / -2);
+    top: -31px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    width: var(--w);
+    height: 62px;
+    padding: 4px 12px;
+    border: 1.5px solid var(--accent);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--accent) 9%, var(--card));
+    box-shadow: 0 0 20px color-mix(in srgb, var(--accent) 22%, transparent);
+    font-size: 14px;
+    line-height: 1.25;
+    transform: translate(calc(var(--x) * 1cqw), calc(var(--y) * 1cqh));
+    transition:
+      transform 1.1s cubic-bezier(0.45, 0.05, 0.3, 1),
+      border-color 0.5s,
+      background-color 0.5s,
+      box-shadow 0.5s;
+  }
+  .card strong {
+    font-weight: 680;
+    letter-spacing: -0.02em;
+  }
+  .says {
+    display: grid;
+  }
+  small {
+    grid-area: 1 / 1;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  /* Where everything stands after the last step. */
+  .c1 {
+    --x: 92;
+    --y: 72;
+    border-color: var(--amber);
+    background: color-mix(in srgb, var(--amber) 10%, var(--card));
+    box-shadow: 0 0 20px color-mix(in srgb, var(--amber) 22%, transparent);
+  }
+  .c2 {
+    --x: 56;
+    --y: 28.5;
+  }
+  .c3 {
+    --x: 73;
+    --y: 28.5;
+  }
+  .b i {
+    opacity: 0.5;
+  }
+  .to-b {
+    opacity: 0;
+  }
+  /* The places it had before. */
+  :global([data-step="1"]) .card {
+    --x: 11;
+  }
+  :global([data-step="1"]) .c1 {
+    --y: 24;
+  }
+  :global([data-step="1"]) .c2 {
+    --y: 50;
+  }
+  :global([data-step="1"]) .c3 {
+    --y: 76;
+  }
+  :global([data-step="2"]) .c1 {
+    --x: 56;
+    --y: 28.5;
+  }
+  :global(:is([data-step="2"], [data-step="3"], [data-step="4"])) .c2 {
+    --x: 56;
+    --y: 76.5;
+  }
+  :global(:is([data-step="1"], [data-step="2"])) .c1 {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 9%, var(--card));
+    box-shadow: 0 0 20px color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+  :global([data-step="4"]) .c2 {
+    border-color: var(--red);
+    background: var(--card);
+    box-shadow: none;
+  }
+  :global(:is([data-step="1"], [data-step="2"], [data-step="3"])) .b {
+    border: 1px solid var(--line-strong);
+  }
+  :global(:is([data-step="1"], [data-step="2"], [data-step="3"])) :is(.b i, .to-b) {
+    opacity: 1;
+  }
+  :global(:is([data-step="1"], [data-step="2"], [data-step="3"])) .off,
+  :global(:is([data-step="1"], [data-step="2"])) .ask {
+    visibility: hidden;
+  }
+
+  @media (width <= 1000px) {
+    .card {
+      padding-inline: 8px;
+      font-size: 13px;
+    }
+  }
+  @media (width <= 760px) {
+    .fleet {
+      height: 590px;
+    }
+    .issues {
+      left: 5%;
+      top: 1%;
+    }
+    .waiting i {
+      left: 6%;
+      width: 40%;
+    }
+    .waiting i:nth-child(1) {
+      top: 9.3%;
+    }
+    .waiting i:nth-child(2) {
+      top: 20.8%;
+    }
+    .waiting i:nth-child(3) {
+      top: 32.4%;
+    }
+    .card {
+      --w: 40cqw;
+    }
+    .machine {
+      left: 5%;
+      width: 90%;
+      gap: 0 6cqw;
+      padding-inline: 2cqw;
+    }
+    .a {
+      top: 41.7%;
+      height: 21%;
+    }
+    .b {
+      top: 66.4%;
+      width: 50%;
+      height: 25.4%;
+      grid-template-columns: 1fr;
+      padding-inline: 5cqw;
+    }
+    .fleet :global(.hub) {
+      left: 79%;
+      top: 20.8%;
+    }
+    .fleet :global(.person) {
+      left: 78%;
+      top: 72%;
+    }
+    .c1 {
+      --x: 78;
+      --y: 91;
+    }
+    .c2 {
+      --x: 27.5;
+      --y: 53.9;
+    }
+    .c3 {
+      --x: 72.5;
+      --y: 53.9;
+    }
+    :global([data-step="1"]) .card {
+      --x: 26;
+    }
+    :global([data-step="1"]) .c1 {
+      --y: 9.3;
+    }
+    :global([data-step="1"]) .c2 {
+      --y: 20.8;
+    }
+    :global([data-step="1"]) .c3 {
+      --y: 32.4;
+    }
+    :global([data-step="2"]) .c1 {
+      --x: 27.5;
+      --y: 53.9;
+    }
+    :global(:is([data-step="2"], [data-step="3"], [data-step="4"])) .c2 {
+      --x: 30;
+      --y: 80.9;
+    }
+    .b i + i {
+      display: none;
+    }
+  }
+</style>
