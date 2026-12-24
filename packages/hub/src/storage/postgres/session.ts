@@ -8,6 +8,7 @@ import {
   Worker,
 } from "node:worker_threads";
 import { PostgresFailure } from "./failure.ts";
+import { LIBRARY } from "./functions.ts";
 import type { PostgresServer } from "./server.ts";
 import type {
   SessionReply,
@@ -89,11 +90,19 @@ export function openSession(
     lock_timeout: `${Math.max(1, Math.min(1_000, Math.floor(timeoutMs / 4)))}ms`,
     idle_in_transaction_session_timeout: `${2 * timeoutMs}ms`,
     client_connection_check_interval: "1s",
+    // The Hub's statements are short: compiling one costs more than it saves.
+    jit: "off",
+    // Planning anew for each set of parameters costs more than it saves too.
+    plan_cache_mode: "force_generic_plan",
   };
   let backend: Row | undefined;
   try {
     for (const [name, value] of Object.entries(settings))
       send(`SET ${name} = '${value}'`);
+    send(
+      "SELECT set_config('search_path',concat_ws(',',current_setting('search_path'),$1::text),false)",
+      [LIBRARY],
+    );
     [backend] = send(
       `SELECT pid, ${STARTED} AS started FROM pg_stat_activity WHERE pid=pg_backend_pid()`,
     );

@@ -1389,7 +1389,8 @@ make, use the entry's term instead.
   (`plan_epic.ops_check_command`) to say whether the operator step a child is
   waiting on is complete. Only a complete answer with evidence lets the *epic
   planner* propose closing the child; without the command it never does. A
-  merged issue closes only on the same answer where the command is set
+  merged issue closes on the same answer only when its own evidence shows a
+  step is owed; an issue that owes none closes without asking the command
   ([CONFIGURATION.md](plugin/CONFIGURATION.md)).
 - **Relation statement** — a hold or an order stated as data rather than a
   sentence: subject references, a relation word from a closed list (such as

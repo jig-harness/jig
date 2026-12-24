@@ -328,6 +328,10 @@ const COMMANDS: Readonly<
     const { runModels } = await import("./models/command.ts");
     return runModels(args, jigHome(process.env.JIG_HOME));
   },
+  "model-check": async (args) => {
+    const { modelUpkeepCommand } = await import("./models/upkeep/command.ts");
+    return modelUpkeepCommand(args, jigHome(process.env.JIG_HOME));
+  },
   // Host-managed agent client updates, verification, rollback, pruning and timer units.
   clients: async (args) => {
     const { runClientsCommand } = await import("./clients/command.ts");

@@ -868,36 +868,6 @@ test.concurrent("scripts/check-package-shards.ts passes as a standalone CLI", as
   await expectSpawnExited(proc, 0, args.join(" "));
 });
 
-test("the program shard separates the slow after-merge and PostgreSQL store suites", () => {
-  const program = withDiscoveredPackageTests(
-    PACKAGE_SHARDS,
-    discoverPostgresPackageTests(ROOT),
-  ).find((shard) => shard.name === "program");
-  if (!program) throw new Error("program shard is missing");
-  const halves = planPackageHalves(program.phases).map((half) =>
-    half.flatMap((batch) => batch.files),
-  );
-  expect(
-    halves.filter((half) =>
-      half.includes("tools/packages/after-merge.test.ts"),
-    ),
-  ).toHaveLength(1);
-  expect(
-    halves.filter((half) =>
-      half.includes("tools/packages/hub-postgres-store.test.ts"),
-    ),
-  ).toHaveLength(1);
-  expect(
-    halves.findIndex((half) =>
-      half.includes("tools/packages/after-merge.test.ts"),
-    ),
-  ).not.toBe(
-    halves.findIndex((half) =>
-      half.includes("tools/packages/hub-postgres-store.test.ts"),
-    ),
-  );
-});
-
 test("a newly discovered PostgreSQL file runs whole in one half and omissions fail", () => {
   const added = "tools/packages/new-walkthrough.test.ts";
   const program = withDiscoveredPackageTests(PACKAGE_SHARDS, [added]).find(

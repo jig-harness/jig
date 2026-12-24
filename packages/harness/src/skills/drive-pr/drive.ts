@@ -222,6 +222,7 @@ import { span } from "../../../../../plugin/shared/trace.ts";
 import { main } from "./lib/driver/main.ts";
 import { driverRuntime } from "./lib/driver/runtime.ts";
 import { endOwnTab } from "../../shared/orca-tabs.ts";
+import { boundOwnOutput } from "./lib/detached-output.ts";
 import { driveExitClosesTab } from "./lib/status/terminal-states.ts";
 import { swallow } from "../../../../../plugin/shared/errors.ts";
 import { ExitError } from "../../../../../plugin/shared/cli.ts";
@@ -271,6 +272,7 @@ async function closeTabIfDone(code: number): Promise<void> {
 /** The whole command: the driver, and its tab closed when its exit leaves nothing for a person. */
 export async function driveMain(): Promise<number> {
   reuseForgeIdentity();
+  boundOwnOutput();
   try {
     let code: number;
     try {

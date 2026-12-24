@@ -74,6 +74,9 @@ statements there are, because nothing else runs in the meantime. Statements may
 use half of the time. The other half is kept for the steps below. A decision
 that runs out of time is undone and refused.
 
+Every statement is written once, in SQLite's words
+([below](#saying-a-statement-to-postgresql)).
+
 When an answer is missing:
 
 1. A second session ends the lost one and sees that the server is rid of it.
@@ -86,6 +89,45 @@ When an answer is missing:
 The [store tests](../../tools/packages/hub-postgres-store.test.ts) run one set
 of contract cases on both engines, and break the connection in four ways at
 every statement of a decision. This writer has no recovery log yet.
+
+### Saying a statement to PostgreSQL
+
+SQLite gets a statement exactly as the code has it. For PostgreSQL the Hub
+rewrites the text just before it sends it. All that differs is in these files:
+
+- [`dialect.ts`](../../packages/hub/src/storage/postgres/dialect.ts) has the
+  rules: where an empty value sorts, `LIKE` without case, `IS` between two values, a
+  number that stands as a condition, the type of each parameter.
+- [`functions.ts`](../../packages/hub/src/storage/postgres/functions.ts) has the
+  functions and operators that PostgreSQL lacks, such as `json_extract`.
+  Provisioning puts them into the schema `hub_functions`, and a Hub refuses a
+  database that holds those of another version.
+- [`differences.ts`](../../packages/hub/src/storage/postgres/differences.ts)
+  names the few statements that no rule reaches, with both texts.
+
+A refused statement is found by the first test that runs it. A different answer
+is not, so the types are chosen to make PostgreSQL refuse what it would answer
+otherwise: comparing a text column with a number is an error there. The
+[dialect tests](../../tools/packages/hub-postgres-dialect.test.ts) put the kinds
+of expressions that the Hub uses to both engines, over stored values of every
+kind, and compare the answers.
+
+PostgreSQL reads a stored document anew for each value that a statement takes
+from it. Most of the time of a long list went there, so `functions.ts` reads it
+as seldom as it can, and a value that is compared with a word is compared as
+text. A list that comes as one parameter becomes an array, which lets the
+column's index answer.
+
+When you write a statement:
+
+- Ask for the order that the caller relies on. Without `ORDER BY` the engines
+  give the same rows in different orders. The same goes for the members of
+  `json_group_array`.
+- Name the columns of an `INSERT` into a table whose `rowid` a statement reads.
+  There the number is a column of its own.
+- Cast a value from `json_extract` when it goes into a text column.
+- Give a list that is compared with a text column texts only. SQLite finds no
+  number of the list in such a column, and PostgreSQL leaves them out.
 
 The [migration tests](../../tools/design/hub-sqlite.test.ts) build the
 version-1 image from the preserved [version-1 schema](fixtures/hub-v1.sql),
