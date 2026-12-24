@@ -577,8 +577,16 @@ export class WorkRoundsSection {
     // Only the first read holds the room: a later one keeps what is shown.
     // The row's count may lag behind the rounds, so the first read holds
     // their room even where the row named none; an empty answer releases it.
+    // The room is held before the read starts too, while the page is not yet
+    // live: the approval history may already stand below from an earlier read,
+    // and the read begins when the feed goes live, so holding from the start
+    // keeps that history from moving down then or when the rounds answer.
     const first = this.#readFrom === 0;
-    if (phase === "live" && !this.#problem && this.#inflight && first) {
+    if (!this.#problem && first) {
+      const waiting =
+        phase === "live"
+          ? "Loading review rounds…"
+          : "Not live. Waiting for review rounds.";
       paint(this.root, [
         h(
           "div",
@@ -591,7 +599,7 @@ export class WorkRoundsSection {
               "div",
               "wr-head",
               h("h3", "wr-title", "Review rounds"),
-              h("span", "muted", "Loading review rounds…"),
+              h("span", "muted", waiting),
             ),
           ),
         ),
