@@ -252,6 +252,40 @@ function issueReply(
   });
 }
 
+/** Whether a reply is a successful GraphQL answer: data and no errors. */
+async function carriesData(reply: Response) {
+  if (!reply.ok) return false;
+  const body: unknown = await reply
+    .clone()
+    .json()
+    .catch(() => undefined);
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    "data" in body &&
+    body.data !== null &&
+    !("errors" in body)
+  );
+}
+
+const LISTING_OPERATIONS = {
+  JigLinearOpenIssues: "openIssue",
+  JigLinearMarkedIssues: "marked",
+  JigLinearChangedIssues: "changed",
+  JigLinearIssues: "inventory",
+} as const;
+
+/** Count listing requests per operation. */
+function listingCounts(records: readonly LinearRequest[]) {
+  const counts = { openIssue: 0, marked: 0, changed: 0, inventory: 0 };
+  for (const { operation } of records) {
+    const key =
+      LISTING_OPERATIONS[operation as keyof typeof LISTING_OPERATIONS];
+    if (key) counts[key] += 1;
+  }
+  return counts;
+}
+
 /** A real loopback HTTP stand-in for Linear's GraphQL API. */
 export function startStandInLinear(
   options: {
@@ -262,6 +296,7 @@ export function startStandInLinear(
 ) {
   const issues = new Map<string, StandInIssue>();
   const requests: LinearRequest[] = [];
+  const answered: LinearRequest[] = [];
   const pageSize = options.pageSize ?? 50;
   let expectedAuth = options.expectedAuth ?? (() => LINEAR_PERSONAL_KEY);
 
@@ -326,14 +361,19 @@ export function startStandInLinear(
       }
 
       const answer = () => answerOperation(operation, variables, query);
-      return (await options.override?.(recorded, answer)) ?? answer();
+      const reply = (await options.override?.(recorded, answer)) ?? answer();
+      if (await carriesData(reply)) answered.push(recorded);
+      return reply;
     },
   });
 
   return {
     url: server.url.href,
     issues,
+    /** Every request received, in order, including refused and failed ones. */
     requests,
+    /** The requests answered with data and no GraphQL errors. */
+    answered,
     setExpectedAuth(fn: () => string) {
       expectedAuth = fn;
     },
@@ -517,11 +557,16 @@ export async function openLinearHub(
     }
   };
 
+  // The wall-clock work of `pass`: fake-clock steps, waits for the network to
+  // settle, and the 10 ms ticks those waits slept.
+  const work = { steps: 0, settles: 0, ticks: 0 };
   async function waitForNetworkQuiet(idleTicks = 15, maxTicks = 1_500) {
+    work.settles += 1;
     let seen = activity();
     let quietTicks = 0;
     for (let tick = 0; tick < maxTicks; tick += 1) {
       await Bun.sleep(10);
+      work.ticks += 1;
       if (inFlight > 0 || activity() !== seen) {
         seen = activity();
         quietTicks = 0;
@@ -556,27 +601,41 @@ export async function openLinearHub(
 
   const feed = feedOf(host, hub, scratch);
 
-  /** How far the Linear listing got, for a deadline that expires. */
+  /**
+   * How far the Linear listing got, for a deadline that expires: requests
+   * sent and pages answered per listing operation, the cursor of the last
+   * answered open-issue page, and the positions the Hub saved. A saved cursor
+   * of null is reported as is: it ends a listing and also restarts one.
+   */
   function listingProgress() {
-    const pages = { openIssue: 0, marked: 0, changed: 0, inventory: 0 };
-    let lastOpenCursor: string | null = null;
-    for (const { operation, variables } of linearServer.requests) {
-      if (operation === "JigLinearOpenIssues") {
-        pages.openIssue += 1;
-        lastOpenCursor =
-          typeof variables.cursor === "string" ? variables.cursor : null;
-      } else if (operation === "JigLinearMarkedIssues") pages.marked += 1;
-      else if (operation === "JigLinearChangedIssues") pages.changed += 1;
-      else if (operation === "JigLinearIssues") pages.inventory += 1;
-    }
-    const saved = hub.hub.linearListingProgress(LINEAR_PARTITION, TEAM);
+    const lastOpen = linearServer.answered.findLast(
+      ({ operation }) => operation === "JigLinearOpenIssues",
+    );
+    const { backfill, changes } = hub.hub.linearListingProgress(
+      LINEAR_PARTITION,
+      TEAM,
+    );
     return {
-      pages,
-      lastOpenCursor,
-      savedBackfill: saved.backfill
-        ? (saved.backfill.cursor ?? "complete")
+      requests: listingCounts(linearServer.requests),
+      pages: listingCounts(linearServer.answered),
+      lastOpenCursor:
+        typeof lastOpen?.variables.cursor === "string"
+          ? lastOpen.variables.cursor
+          : null,
+      savedBackfill: backfill
+        ? {
+            cursor: backfill.cursor,
+            since: backfill.since,
+            presentIds: backfill.presentIds.length,
+          }
         : null,
-      savedChanges: saved.changes ? (saved.changes.cursor ?? "complete") : null,
+      savedChanges: changes
+        ? {
+            cursor: changes.cursor,
+            sinceMs: changes.sinceMs,
+            throughMs: changes.throughMs,
+          }
+        : null,
     };
   }
 
@@ -593,11 +652,28 @@ export async function openLinearHub(
     parsed,
     feed,
     tokenFile: rawSources.linear.tokenFile,
-    async pass(check: () => boolean, limitMs = 60_000) {
+    /** The wall-clock work every `pass` so far has done. */
+    work: () => ({ ...work }),
+    /**
+     * Step the fake clock a second at a time until `check` holds, for at most
+     * `limitMs` of fake time and, when `untilMs` is given, until that
+     * `performance.now()` instant of wall time. Either deadline throws with
+     * how far the Linear listing got.
+     */
+    async pass(
+      check: () => boolean,
+      limitMs = 60_000,
+      { untilMs }: { untilMs?: number } = {},
+    ) {
       await waitForNetworkQuiet();
       for (let elapsed = 0; elapsed < limitMs; elapsed += 1_000) {
         if (check()) return elapsed;
+        if (untilMs !== undefined && performance.now() > untilMs)
+          throw new HubFixtureError(
+            `wall-clock deadline passed after ${elapsed}ms of fake time; work=${JSON.stringify(work)}; listing=${JSON.stringify(listingProgress())}`,
+          );
         const before = activity();
+        work.steps += 1;
         await clock.advance(1_000);
         await Bun.sleep(0);
         if (inFlight > 0 || activity() !== before) {

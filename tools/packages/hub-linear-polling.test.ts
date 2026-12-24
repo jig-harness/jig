@@ -13,12 +13,22 @@ import {
 
 const TEAM_SIZE = 3_000;
 const PASS_MS = 300_000;
-// The case reads all TEAM_SIZE seeded issues: the inventory scan lists every
-// ID and the listing passes settle their facts. A loaded CI runner took
-// 60.5 s for that work, so bound the wall timeout by the seeded team (30 s
-// setup plus 50 ms per issue) with a wide margin; env.pass still bounds the
-// wait by fake-clock steps.
-const CASE_MS = 30_000 + TEAM_SIZE * 50;
+// The 3,000-issue cases' wall-clock bound comes from their work. Each does at
+// most one listing interval of one-second fake-clock steps (PASS_MS / 1,000)
+// and a few network settles, the same from 600 to 12,000 seeded issues. That
+// work took 3.4-5.4 s with a whole CPU, 12-15 s with a quarter of one and
+// 37-48 s with a tenth (systemd CPUQuota); a loaded CI runner took 60.5 s,
+// about a twelfth. The bound is the slowest of those runs with a margin of 3.
+// A case that outgrows the pinned work must be measured again before the
+// bound moves.
+const CASE_STEPS = PASS_MS / 1_000;
+const CASE_SETTLES = 10;
+const CASE_WORK_MS = 60_500;
+const CASE_MARGIN = 3;
+const CASE_MS = CASE_WORK_MS * CASE_MARGIN;
+// Bun's own timeout comes after the case's deadline, so a slow run reports
+// how far the listing got instead of only timing out.
+const CASE_TIMEOUT_MS = CASE_MS + 30_000;
 
 type LinearHub = Awaited<ReturnType<typeof openLinearHub>>;
 const issueId = (index: number) => `iss-${10_000 + index}`;
@@ -37,6 +47,7 @@ function seed({ linearServer }: LinearHub, size: number) {
 test.each(["during the first listing", "between listing passes"])(
   "offers a newly marked issue %s in a 3,000-issue team",
   async (timing) => {
+    const untilMs = performance.now() + CASE_MS;
     let duringListing: (() => void) | undefined;
     await using env = await openLinearHub({
       linearPickupLabel: PICKUP_LABEL,
@@ -62,10 +73,13 @@ test.each(["during the first listing", "between listing passes"])(
     if (timing === "during the first listing") duringListing = mark;
 
     await using _running = intake.start();
-    await env.pass(() =>
-      linearServer.requests.some(
-        ({ operation }) => operation === "JigLinearOpenIssues",
-      ),
+    await env.pass(
+      () =>
+        linearServer.requests.some(
+          ({ operation }) => operation === "JigLinearOpenIssues",
+        ),
+      undefined,
+      { untilMs },
     );
     expect(env.defects).toEqual([]);
     if (timing === "between listing passes") mark();
@@ -73,7 +87,10 @@ test.each(["during the first listing", "between listing passes"])(
     await env.pass(
       () => item(env, id)?.labels.includes(PICKUP_LABEL) === true,
       2 * PASS_MS,
+      { untilMs },
     );
+    expect(env.work().steps).toBeLessThanOrEqual(CASE_STEPS);
+    expect(env.work().settles).toBeLessThanOrEqual(CASE_SETTLES);
 
     const source = intake.issues;
     if (!source) throw new Error("Missing issues source");
@@ -91,13 +108,11 @@ test.each(["during the first listing", "between listing passes"])(
       },
     ]);
   },
-  CASE_MS,
+  CASE_TIMEOUT_MS,
 );
 
-test("a missed listing deadline reports how far the listing got", async () => {
-  await using env = await openLinearHub({ pageSize: 50 });
-  seed(env, 120);
-  await using _running = env.intake.start();
+/** The listing progress a missed `env.pass` deadline reports. */
+async function missedDeadline(env: LinearHub) {
   let message = "";
   try {
     await env.pass(() => false, 1_000);
@@ -105,8 +120,85 @@ test("a missed listing deadline reports how far the listing got", async () => {
     message = String(error);
   }
   expect(message).toContain("condition not met after 1000ms");
-  expect(message).toContain('"openIssue":3');
+  const listing = message.slice(message.indexOf("; listing=") + 10);
+  return { message, listing: JSON.parse(listing) };
+}
+
+test("a missed listing deadline reports how far the listing got", async () => {
+  await using env = await openLinearHub({ pageSize: 50 });
+  seed(env, 120);
+  await using _running = env.intake.start();
+  const { listing } = await missedDeadline(env);
+  expect(listing).toMatchObject({
+    requests: { openIssue: 3 },
+    pages: { openIssue: 3 },
+    lastOpenCursor: "page-100",
+  });
+});
+
+test("a passed wall-clock deadline reports how far the listing got", async () => {
+  await using env = await openLinearHub({ pageSize: 50 });
+  seed(env, 120);
+  await using _running = env.intake.start();
+  let message = "";
+  try {
+    await env.pass(() => false, 60_000, { untilMs: performance.now() });
+  } catch (error) {
+    message = String(error);
+  }
+  expect(message).toContain("wall-clock deadline passed after 0ms");
   expect(message).toContain('"lastOpenCursor":"page-100"');
+});
+
+test("a missed listing deadline counts a failed page as a request, not a page", async () => {
+  await using env = await openLinearHub({
+    pageSize: 50,
+    overrideLinear({ operation, variables }) {
+      if (operation === "JigLinearOpenIssues" && variables.cursor === "page-50")
+        return Response.json(
+          { errors: [{ message: "busy" }] },
+          { status: 500 },
+        );
+      return undefined;
+    },
+  });
+  seed(env, 120);
+  await using _running = env.intake.start();
+  const { listing } = await missedDeadline(env);
+  expect(listing.pages.openIssue).toBe(1);
+  expect(listing.requests.openIssue).toBeGreaterThan(1);
+  expect(listing.lastOpenCursor).toBeNull();
+});
+
+test("a missed listing deadline reports a restarted change listing's window, not completion", async () => {
+  await using env = await openLinearHub({
+    pageSize: 50,
+    overrideLinear({ operation, variables }) {
+      // An incomplete second page makes the Hub restart the change window.
+      if (
+        operation === "JigLinearChangedIssues" &&
+        variables.cursor === "page-50"
+      )
+        return Response.json({
+          data: { organization: { id: WORKSPACE }, team: { id: TEAM } },
+        });
+      return undefined;
+    },
+  });
+  for (let index = 0; index < 120; index += 1) {
+    const id = issueId(index);
+    env.linearServer.issues.set(
+      id,
+      makeIssue(id, { labels: [], updatedAt: updatedAt(env) }),
+    );
+  }
+  await using _running = env.intake.start();
+  const { listing } = await missedDeadline(env);
+  expect(listing.savedChanges).toEqual({
+    cursor: null,
+    sinceMs: expect.any(Number),
+    throughMs: listing.savedChanges.sinceMs,
+  });
 });
 
 test("reports the requested team when the open-issue reply is incomplete", async () => {
