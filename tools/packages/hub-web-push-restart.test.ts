@@ -296,6 +296,7 @@ test("a shutdown budget stops waiting for a drain blocked on storage readiness",
   try {
     outcome = await settledWithin(stopped);
     expect(outcome).toBe("stopped");
+    expect(await settledWithin(unbounded)).toBe("stopped");
   } finally {
     afterStop = true;
     gate.resolve(true);

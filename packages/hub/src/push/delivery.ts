@@ -509,6 +509,8 @@ export function startPushDelivery(
   let lastSweepAtMs = clock.wallMs();
   let pendingScan: DeltaScan | undefined;
 
+  const gaveUp = Promise.withResolvers<void>();
+
   let refreshReady = true;
 
   async function buildPendingEntries(
@@ -935,13 +937,14 @@ export function startPushDelivery(
     });
     abandoned = true;
     inFlight.abortAll();
+    gaveUp.resolve();
   }
 
-  // A bounded call imposes its budget also on a stop that began without one.
+  // Once a bounded call gives the worker up, a call without a budget ends too.
   async function stop(budgetMs?: number): Promise<void> {
     beginStop();
     if (running === undefined || abandoned) return;
-    if (budgetMs === undefined) return running;
+    if (budgetMs === undefined) return Promise.race([running, gaveUp.promise]);
     await drainWithin(running, budgetMs, abandon);
   }
 
