@@ -45,7 +45,7 @@ const FAMILIES: readonly SourceEventFamily[] = [
 ];
 
 /** How many items are read together. More would hold the loop for longer. */
-const PREPARED_ITEMS = 100;
+const PREPARED_ITEMS = 200;
 
 /** Of how many items one read keeps the facts. The lists of a page show mostly
  * the same ones. A longer list starts again, so that they stay few. */
