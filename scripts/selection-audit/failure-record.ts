@@ -24,6 +24,8 @@ export interface TestFailure {
   file: string;
   name: string;
   job?: string;
+  /** The test ran into a time limit ({@link timedOut}); absent for any other failure. */
+  timedOut?: true;
 }
 
 /** JSON payload written by a failing test or package invocation. */
@@ -69,22 +71,52 @@ function writeRecord(
   writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
 }
 
+/** How long a test may run before bun stops it, unless it sets its own limit. */
+export const TEST_TIMEOUT_MS = 30_000;
+
+/** Bun's message for a test it stopped, and the hub client's for a request past its deadline. */
+const TIMEOUT_MESSAGE =
+  /^test timed out$|\bdeadline-passed: |\bThe request deadline has passed\b/;
+
+/**
+ * Whether a failed case ran into a time limit: bun or a request deadline
+ * stopped it, or it ran for the default limit or longer. The last covers a
+ * test with a longer limit of its own whose inner wait or child process gave
+ * up first, which fails with that wait's own message.
+ */
+export function timedOut(
+  message: string,
+  seconds: number | undefined,
+): boolean {
+  return (
+    TIMEOUT_MESSAGE.test(message) ||
+    (seconds !== undefined && seconds * 1000 >= TEST_TIMEOUT_MS)
+  );
+}
+
 /** The distinct failing tests of a parsed JUnit report, each attributed to `job`. */
 function failedTests(
   report: ReturnType<typeof parseJunitReport>,
   job: string | undefined,
 ): TestFailure[] {
-  const seen = new Set<string>();
-  const tests: TestFailure[] = [];
-  for (const outcome of outcomes(report)) {
+  const tests = new Map<string, TestFailure>();
+  for (const [i, outcome] of outcomes(report).entries()) {
     if (outcome.result !== "failed") continue;
     const file = normalizePath(outcome.file);
     const key = `${file}\0${outcome.name}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    tests.push({ file, name: outcome.name, ...(job ? { job } : {}) });
+    const late = timedOut(outcome.message, report.cases[i]?.time);
+    const seen = tests.get(key);
+    // Two failures under one name are a timeout only when both are.
+    if (seen && !late) delete seen.timedOut;
+    if (seen) continue;
+    tests.set(key, {
+      file,
+      name: outcome.name,
+      ...(job ? { job } : {}),
+      ...(late ? { timedOut: true } : {}),
+    });
   }
-  return tests;
+  return [...tests.values()];
 }
 
 /**

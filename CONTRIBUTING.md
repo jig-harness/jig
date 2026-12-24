@@ -596,6 +596,16 @@ status. A new area,
 or a new directory of tests, declares its profile and own tests in the same change, or
 its code runs the whole gate set.
 
+A slow hosted runner can turn a whole test shard red. When a red `gates` run
+on `main` or a pull request ends its first attempt,
+[`scripts/slow-runner/`](scripts/slow-runner/classify.ts) puts a red test job
+down to its runner only when tests ran into time limits in three or more files,
+nothing else failed in it, and it took at least 1.8 times the median of recent
+green runs on `main`. The run's page then carries a "Slow runner" note, and the
+verdict is kept as the artifact `slow-runner-verdict`, whose count shows a
+rising rate. When that explains every red job,
+`.github/workflows/rerun-slow-runner.yml` re-runs the failed jobs once.
+
 ### Local validation in dispatched passes
 
 Jig's `gates.dispatch_fast` setting selects the

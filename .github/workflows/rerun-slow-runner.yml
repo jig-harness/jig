@@ -1,0 +1,67 @@
+# Re-runs the failed jobs of a red `gates` run once, on fresh runners, when a
+# slow hosted runner explains every red job in it (the rule is in
+# scripts/slow-runner/classify.ts). A run cannot re-run itself while it is
+# still going, so this starts when it ends. GitHub always takes this file and
+# the checked-out scripts from main, never from the pull request.
+#
+# The red run says on its own page which jobs fit a slow runner (gates.yml,
+# `slow runner note`), and keeps that verdict as the artifact
+# `slow-runner-verdict`. Their count over time shows whether runners, or the
+# suites, are getting slower:
+#   gh api "repos/{owner}/{repo}/actions/artifacts?name=slow-runner-verdict" --jq .total_count
+#
+# It never re-runs a second attempt, a release commit, a mirror run or a pull
+# request's run that a newer one replaced (scripts/slow-runner/run.ts).
+name: rerun slow runner
+run-name: rerun slow runner - gates run ${{ github.event.workflow_run.id }}
+
+on:
+  workflow_run:
+    workflows: [gates]
+    types: [completed]
+
+permissions: {}
+
+# One gates run has one first attempt, so its group never holds two.
+concurrency:
+  group: rerun-slow-runner-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: re-run a slow runner's failed jobs
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      (github.event.workflow_run.event == 'pull_request' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')) &&
+      !startsWith(github.event.workflow_run.display_title, 'gates mirror (')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # The checkout of main.
+      contents: read
+      # Reads the run's jobs and failure records, and starts the re-run.
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      # The records are data: JSON files the script checks field by field,
+      # outside the checkout. A run without any is not re-run.
+      - name: Download the run's failure records
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          pattern: selection-audit-results-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/failure-records
+      - name: Re-run the failed jobs once if every one had a slow runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: bun scripts/slow-runner/run.ts --mode rerun --run "$RUN_ID" --results "$RUNNER_TEMP/failure-records"
