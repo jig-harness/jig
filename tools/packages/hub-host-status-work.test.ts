@@ -32,8 +32,9 @@ const routes = (repair: readonly string[], other?: readonly string[]) => [
       ]),
 ];
 
-test("a held Work poll refreshes a repair place when a host's runner routes change", async () => {
-  await using on = await openOffers();
+/** A Hub whose host holds an open repair offer for the taken-over pull, with
+ * the host's first report in, and what a viewer reads of Work. */
+async function offeredRound(on: Awaited<ReturnType<typeof openOffers>>) {
   const { hub, scratch, reads, source, host } = on;
   await on.join();
   expect((await hub.hub.addPartition(PULL.partition)).ok).toBe(true);
@@ -75,7 +76,13 @@ test("a held Work poll refreshes a repair place when a host's runner routes chan
   const report = (
     seq: number,
     repair: readonly string[],
-    { unplaced, other }: { unplaced?: string; other?: readonly string[] } = {},
+    {
+      unplaced,
+      other,
+    }: {
+      unplaced?: string | readonly string[];
+      other?: readonly string[];
+    } = {},
   ) =>
     signedBy(enrollment, hub.pin, scratch.clock, "/v1/status", {
       kind: "host.status",
@@ -90,7 +97,12 @@ test("a held Work poll refreshes a repair place when a host's runner routes chan
         runnerProviderRoutes: routes(repair, other),
         ...(unplaced === undefined
           ? {}
-          : { unplacedWork: [{ workId: PULL_WORK, reason: unplaced }] }),
+          : {
+              unplacedWork: (typeof unplaced === "string"
+                ? [unplaced]
+                : unplaced
+              ).map((reason) => ({ workId: PULL_WORK, reason })),
+            }),
       },
     })();
   expect(await report(1, ["openai"])).toMatchObject({ status: 200 });
@@ -123,13 +135,28 @@ test("a held Work poll refreshes a repair place when a host's runner routes chan
     return row as ViewerRowUpdate;
   };
 
+  /** A cursor after which only a new decision changes the row. A host's last
+   * contact refreshes repair places in each read whose time span holds it, and
+   * this Hub's clock stands still, so the clock moves on by a millisecond and
+   * one read takes that refresh first. */
+  const settled = async (cursor: string) => {
+    scratch.advance(1);
+    return (await changes(cursor)).cursor as string;
+  };
+
+  return { report, snapshot, changes, settled, rowIn };
+}
+
+test("a held Work poll refreshes a repair place when a host's runner routes change", async () => {
+  await using on = await openOffers();
+  const { report, snapshot, changes, settled, rowIn } = await offeredRound(on);
   const before = await snapshot();
   expect(rowIn(before.rows).reason).toContain("Offered to a machine until");
   expect(rowIn(before.rows).reason).not.toContain(NO_RUNNER);
 
   // The last eligible repair route disappears: the host says why it places no
   // runner for the offered round.
-  let held = changes(before.cursor, 2_000);
+  let held = changes(await settled(before.cursor), 2_000);
   expect(await report(2, ["anthropic"], { unplaced: NO_RUNNER })).toMatchObject(
     { status: 200 },
   );
@@ -140,7 +167,7 @@ test("a held Work poll refreshes a repair place when a host's runner routes chan
   expect(batch.updates.map(({ workId }) => workId)).toContain(PULL_WORK);
 
   // The first eligible route appears again: the host takes that word back.
-  held = changes(batch.cursor as string, 2_000);
+  held = changes(await settled(batch.cursor as string), 2_000);
   expect(await report(3, ["openai"], { other: [] })).toMatchObject({
     status: 200,
   });
@@ -152,13 +179,59 @@ test("a held Work poll refreshes a repair place when a host's runner routes chan
 
   // A repeated report and one that changes only another repository's route
   // leave the pull's row as it was.
+  const quiet = await settled(batch.cursor as string);
   expect(await report(4, ["openai"], { other: [] })).toMatchObject({
     status: 200,
   });
-  expect((await changes(batch.cursor as string)).updates).toEqual([]);
+  expect((await changes(quiet)).updates).toEqual([]);
   expect(await report(5, ["openai"], { other: ["anthropic"] })).toMatchObject({
     status: 200,
   });
-  expect((await changes(batch.cursor as string)).updates).toEqual([]);
+  expect((await changes(quiet)).updates).toEqual([]);
   expect(rowIn((await snapshot()).rows)).toEqual(back);
+});
+
+test("Work is refreshed by the report it shows, also when the Hub's clock was set back", async () => {
+  await using on = await openOffers();
+  const { report, snapshot, changes, settled, rowIn } = await offeredRound(on);
+  const first = await snapshot();
+  // The clock goes back: the newer report of the process is the one shown,
+  // though an older one carries a later time.
+  on.scratch.advance(-10_000);
+  let held = changes(await settled(first.cursor), 2_000);
+  expect(await report(2, ["anthropic"], { unplaced: NO_RUNNER })).toMatchObject(
+    { status: 200 },
+  );
+  let batch = await held;
+  expect(rowIn(batch.updates).reason).toContain(NO_RUNNER);
+  // The next report takes that word back, at a time before the first report's.
+  on.scratch.advance(5_000);
+  held = changes(await settled(batch.cursor as string), 2_000);
+  expect(await report(3, ["openai"])).toMatchObject({ status: 200 });
+  batch = await held;
+  const back = rowIn(batch.updates);
+  expect(back.reason).not.toContain(NO_RUNNER);
+  expect(back).toEqual(rowIn((await snapshot()).rows));
+});
+
+test("Work shows a host's first word for a work it names twice, and so does the feed", async () => {
+  await using on = await openOffers();
+  const { report, snapshot, changes, settled, rowIn } = await offeredRound(on);
+  const LATER = "Its runner is busy.";
+  const first = await snapshot();
+  let held = changes(await settled(first.cursor), 2_000);
+  expect(
+    await report(2, ["anthropic"], { unplaced: [NO_RUNNER, LATER] }),
+  ).toMatchObject({ status: 200 });
+  let batch = await held;
+  expect(rowIn(batch.updates).reason).toContain(NO_RUNNER);
+  // Only the first of the two words changes; the second stays.
+  held = changes(await settled(batch.cursor as string), 2_000);
+  expect(
+    await report(3, ["anthropic"], { unplaced: ["No machine fits.", LATER] }),
+  ).toMatchObject({ status: 200 });
+  batch = await held;
+  const now = rowIn(batch.updates);
+  expect(now.reason).toContain("No machine fits.");
+  expect(now).toEqual(rowIn((await snapshot()).rows));
 });

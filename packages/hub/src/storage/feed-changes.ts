@@ -9,6 +9,7 @@ import { REPO_PROVIDER_POLICY } from "./repo-provider-policy.ts";
 import { REPAIR_PLACE_WAIT } from "./round-waits.ts";
 import { ATTEMPT_CONTACT } from "./attempt-contact.ts";
 import { first, type Queries } from "./connection.ts";
+import { lastReports } from "./host-reports.ts";
 import { kindOf } from "./measurement/model.ts";
 import type { PickupRecord } from "./offers.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
@@ -243,29 +244,28 @@ const skippedRunners = (status: HostWordStatus | undefined) =>
       .map(({ provider, resetsAtMs }) => [provider, resetsAtMs ?? null]),
   );
 
-const unplacedWords = (status: HostWordStatus | undefined) =>
-  new Map(
-    (status?.unplacedWork ?? []).map(({ workId, reason }) => [
-      workId,
-      unplacedReason(reason),
-    ]),
-  );
+/** Why the host places no runner for each work, by the first entry of a work
+ * as `hostWord` reads it. */
+const unplacedWords = (status: HostWordStatus | undefined) => {
+  const words = new Map<string, string>();
+  for (const { workId, reason } of status?.unplacedWork ?? [])
+    if (!words.has(workId)) words.set(workId, unplacedReason(reason));
+  return words;
+};
 
-/** The report that `hostWord` showed before this one. The database still holds
- * the earlier reports, also when this report is being replayed; in a live
- * decision the new row is already written, so it is left out by its key. */
-function earlierHostStatus(
+/** The report that `hostWord` shows: the newest of each process's last ones.
+ * With `without`, the one it showed before that report was written. A live
+ * decision has written the report already, and so has a replay, which applies
+ * an entry before it reads its writes. */
+function shownHostStatus(
   db: Queries,
-  partition: string,
-  eventId: unknown,
-  revision: unknown,
+  hostId: string,
+  without?: { readonly eventId: string; readonly revision: number },
 ): HostWordStatus | undefined {
   const found = first<{ details: string }>(
     db,
-    sql`SELECT details FROM observation
-      WHERE p=${partition} AND source='host-status'
-        AND NOT (event_id=${eventId} AND revision=${Number(revision ?? 0)})
-      ORDER BY observed_ms DESC,revision DESC LIMIT 1`,
+    sql`SELECT o.details FROM ${lastReports(hostId, without)}
+      ORDER BY o.observed_ms DESC,o.revision DESC LIMIT 1`,
   );
   return found && hostWordStatus(found.details);
 }
@@ -275,14 +275,12 @@ function earlierHostStatus(
  * that has an open offer to this host has a row those words appear in. */
 function hostStatusWork(db: Queries, row: StoredCells): readonly string[] {
   const hostId = typeof row.host_id === "string" ? row.host_id : undefined;
-  const next = hostWordStatus(row.details);
-  if (!hostId || !next) return [];
-  const previous = earlierHostStatus(
-    db,
-    String(row.p),
-    row.event_id,
-    row.revision,
-  );
+  if (!hostId || typeof row.event_id !== "string") return [];
+  const next = shownHostStatus(db, hostId);
+  const previous = shownHostStatus(db, hostId, {
+    eventId: row.event_id,
+    revision: Number(row.revision ?? 0),
+  });
   const skippedChanged = skippedRunners(previous) !== skippedRunners(next);
   const before = unplacedWords(previous);
   const after = unplacedWords(next);
