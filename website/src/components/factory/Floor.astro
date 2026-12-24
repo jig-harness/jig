@@ -222,8 +222,15 @@ const lanes = CHANGES.map((c, lane) => {
     }
   }
   @media (width <= 620px) {
-    small i {
+    small i,
+    .top :global(.words) {
       display: none;
+    }
+    .top > span {
+      white-space: nowrap;
+    }
+    small {
+      margin-left: 8px;
     }
   }
 </style>

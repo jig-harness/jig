@@ -167,6 +167,14 @@ const place = (p: Part) => {
     .managed {
       height: 256px;
     }
+    /* Without the switch, a map's name stands over it. */
+    .parts:not(:global(.live)) .managed {
+      margin-top: 40px;
+      border-top: 0;
+    }
+    .parts:not(:global(.live)) .managed .head {
+      top: -32px;
+    }
     /* Both maps have one place, so a change of map moves nothing. */
     .parts:global(.live) {
       display: grid;

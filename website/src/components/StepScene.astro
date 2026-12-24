@@ -190,7 +190,11 @@ const pc = (part: number, whole: number) => `${((part / whole) * 100).toFixed(2)
       position: sticky;
       bottom: 0;
       z-index: 3;
+      padding-bottom: 14px;
       background: var(--bg);
+      box-shadow:
+        -24px 0 var(--bg),
+        24px 0 var(--bg);
     }
   }
   @media (width <= 550px) {
