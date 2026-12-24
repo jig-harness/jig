@@ -14,7 +14,7 @@ import {
   parseRecord,
   type BudgetRecord,
 } from "./budget.ts";
-import { guardRealStatePath } from "../state-dir.ts";
+import { guardRealStatePath } from "../jig-home.ts";
 import type { FailureClass } from "./failure.ts";
 import { queryOperation } from "./operations.ts";
 import { BUDGET_MIGRATIONS } from "./schema.ts";

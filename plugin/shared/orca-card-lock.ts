@@ -21,7 +21,7 @@
  * lose the earlier unread addition.
  */
 import { fileLockPath, withFileLock } from "./file-lock.ts";
-import { jigStatePath } from "./state-dir.ts";
+import { jigStatePath } from "./jig-home.ts";
 
 /** Milliseconds a writer waits for the lock before it skips. */
 const CARD_LOCK_WAIT_MS = 5000;

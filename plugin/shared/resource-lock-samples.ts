@@ -14,7 +14,7 @@ import {
 import { join } from "node:path";
 import { isMapping } from "./config-layers.ts";
 import { swallow } from "./errors.ts";
-import { guardRealStatePath, jigStateDir } from "./state-dir.ts";
+import { guardRealStatePath, jigStateDir } from "./jig-home.ts";
 import { isLockSlotName } from "./resource-lock-waits.ts";
 import { currentMs, parseMs } from "./time.ts";
 

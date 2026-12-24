@@ -47,7 +47,7 @@
  */
 import { createHash } from "node:crypto";
 import { CODEX_NAME } from "../../../../../plugin/shared/agent-harness/codex.ts";
-import { jigStatePath } from "../../../../../plugin/shared/state-dir.ts";
+import { jigStatePath } from "../../../../../plugin/shared/jig-home.ts";
 import { harnessNamed } from "../../../../../plugin/shared/agent-harness/index.ts";
 import { MODEL_TOKEN_PATTERN } from "../../../../../plugin/shared/machine-file/routing-tokens.ts";
 import { isMapping } from "../../../../../plugin/shared/config-layers.ts";

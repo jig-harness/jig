@@ -26,7 +26,7 @@ import {
 } from "../../../../../../../plugin/shared/outcome.ts";
 import { openReadOnly } from "../../../../../../../plugin/shared/records/db.ts";
 import { currentMs, parseMs } from "../../../../../../../plugin/shared/time.ts";
-import { jigStatePath } from "../../../../../../../plugin/shared/state-dir.ts";
+import { jigStatePath } from "../../../../../../../plugin/shared/jig-home.ts";
 import { heartbeatStaleMs, samePidNamespace } from "../claim.ts";
 import type { HarnessName } from "../../../../../../../plugin/shared/agent-harness/index.ts";
 import { databaseRoot, dbPathFor, MIGRATIONS } from "../state/db.ts";

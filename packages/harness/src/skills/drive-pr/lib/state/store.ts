@@ -45,7 +45,7 @@ import { createLock, type PathLock } from "./lock.ts";
 import { readableRoundFields } from "./round-records.ts";
 import { type DriveState, freshState, isUsableState } from "./schema.ts";
 import { currentIso } from "../../../../../../../plugin/shared/time.ts";
-import { jigStatePath } from "../../../../../../../plugin/shared/state-dir.ts";
+import { jigStatePath } from "../../../../../../../plugin/shared/jig-home.ts";
 
 /** The version of the `DriveState` document a row's `v` column says it was written in. */
 const DRIVE_STATE_VERSION = 1;

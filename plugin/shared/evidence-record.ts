@@ -19,7 +19,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { errnoCode, JigError } from "./errors.ts";
-import { jigStatePath } from "./state-dir.ts";
+import { jigStatePath } from "./jig-home.ts";
 import { decodeJson, isRecord } from "./guards.ts";
 import {
   type CaseResult,

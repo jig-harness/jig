@@ -47,10 +47,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { hostname } from "node:os";
-import { dirname } from "node:path";
+import { homedir, hostname } from "node:os";
+import { dirname, join } from "node:path";
 import { errnoCode, swallow } from "./errors.ts";
-import { jigStatePath } from "./state-dir.ts";
 import { fixtureObserver } from "./fixture-observer.ts";
 import { isRecord } from "./guards.ts";
 import { failed, ok, type Outcome } from "./outcome.ts";
@@ -227,9 +226,19 @@ function platformUuid(): string {
 
 const HOST_ID_TEXT = /^[0-9a-f-]{32,36}$/;
 
+/**
+ * The file that keeps the host id when the system has no machine id. It stays
+ * under the home whatever `JIG_STATE_DIR` names: every process on the machine,
+ * a test's or not, must read the same id, or a collector cannot prove another
+ * process's holders local.
+ */
+export function hostIdFile(): string {
+  return join(homedir(), ".local", "state", "jig", "host-id");
+}
+
 /** The id in `~/.local/state/jig/host-id`, created once, published whole so concurrent first readers agree. */
 function userHostId(): string {
-  const file = jigStatePath("host-id");
+  const file = hostIdFile();
   const read = (): string => {
     try {
       const text = readFileSync(file, "utf8").trim();

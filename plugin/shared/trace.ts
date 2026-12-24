@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import { withRunScope } from "./cli.ts";
 import { errnoCode, swallow } from "./errors.ts";
-import { guardRealStatePath, jigStatePath } from "./state-dir.ts";
+import { guardRealStatePath, jigStatePath } from "./jig-home.ts";
 import { GITHUB, type GhRun, ghRunFailure } from "./outbound/github.ts";
 import { guarded } from "./outbound/hold.ts";
 import {

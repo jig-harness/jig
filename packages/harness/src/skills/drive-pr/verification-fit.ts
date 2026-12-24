@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
-import { jigStatePath } from "../../../../../plugin/shared/state-dir.ts";
+import { jigStatePath } from "../../../../../plugin/shared/jig-home.ts";
 import { definedFields } from "../../../../../plugin/shared/defined-fields.ts";
 /**
  * verification-fit.ts — record a verdict on whether the round's demanded

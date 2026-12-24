@@ -70,7 +70,7 @@ import { chmodSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { errnoCode, swallow } from "../errors.ts";
-import { guardRealStatePath } from "../state-dir.ts";
+import { guardRealStatePath } from "../jig-home.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";
 import {
   baselineMigrations,

@@ -38,23 +38,13 @@
 //
 // The adapter also scopes Jig's machine state under the root: `JIG_STATE_DIR`
 // and the default ledger path point inside it, for this process and every
-// child it starts (see state-dir.ts for the home witness that lets a test
+// child it starts, unless the run was launched with its own (see jig-home.ts for the home witness that lets a test
 // naming its own home keep that home's state). A guard records and fails the
 // run, naming the path, when a test or a child opens a Jig store in the real
 // state directory; the fixture registry the preload keeps there is exempt.
 import { afterAll, afterEach } from "bun:test";
-import { createHash } from "node:crypto";
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { hostname } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { swallow } from "../plugin/shared/errors.ts";
 import {
   homeOf,
   JIG_DEFAULT_LEDGER_PATH_ENV,
@@ -63,19 +53,21 @@ import {
   JIG_STATE_DIR_HOME_ENV,
   JIG_TEST_STATE_GUARD_ENV,
   JIG_TEST_STATE_REAL_DIR_ENV,
+  guardLogReader,
   machineStateDir,
-} from "../plugin/shared/state-dir.ts";
+} from "../plugin/shared/jig-home.ts";
 import { setChildEnv } from "./test-fixture-tracking.ts";
 import { reapAbandonedTestTmpdirs, scopeTestTmpdir } from "./test-tmpdir.ts";
 
-// Shared global names read by `plugin/shared/outbound/ledger.ts` and registered
-// by `plugin/shared/records/db.ts` when loaded, so test startup does not import
-// either module (or SQLite) into every test process. The harness key tells
+// Shared global names registered by `plugin/shared/records/db.ts` when loaded,
+// so test startup does not import it (or SQLite) into every test process. The
+// default ledger path reaches `plugin/shared/outbound/budget.ts` through
+// `JIG_DEFAULT_LEDGER_PATH` and its home witness instead of a global, so a test
+// that gives this process another home gets that home's budget. The harness key tells
 // the records module that a test harness is active in this realm, so only such
 // a copy registers its closer and a test run's registrations are retired at
 // teardown.
 type PreloadGlobals = typeof globalThis & {
-  __jigDefaultLedgerPath?: string;
   __jigDatabaseHarness?: boolean;
   __jigDatabaseClosers?: Set<(path: string) => void>;
 };
@@ -118,78 +110,56 @@ function guardError(paths: string[]): Error {
   );
 }
 
+let readGuardLog: () => string[] = () => [];
+
 function takeGuardViolations(): string[] {
-  if (guardLog === "" || !existsSync(guardLog)) return [];
-  let text = "";
-  try {
-    text = readFileSync(guardLog, "utf8");
-  } catch (error) {
-    swallow(error, "the test state guard log is unreadable");
-    return [];
-  }
-  try {
-    rmSync(guardLog, { force: true });
-  } catch (error) {
-    // The read already found the violations; removal is best effort.
-    swallow(error, "the test state guard log is left behind");
-  }
-  return [
-    ...new Set(
-      text
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean),
-    ),
-  ];
+  return [...new Set(readGuardLog())];
+}
+
+/**
+ * A state directory or ledger path the run was launched with, kept when no
+ * home witness comes with it: a preload's own value always carries one, so a
+ * scope inherited from a parent run is replaced while a person's or a
+ * runner's own choice stays, for this process and its children.
+ */
+function launchedWith(name: string, homeName: string): string | undefined {
+  const value = process.env[name]?.trim();
+  return value && !process.env[homeName]?.trim() ? value : undefined;
 }
 
 const scope = scopeTestTmpdir({
   fixtureStartup: true,
   prepareRoot(root: string): void {
-    ledgerPath = join(root, "outbound-budget.sqlite");
-    const stateDir = join(root, "state");
-    guardLog = join(root, "state-guard.log");
-    // A fallback host identity is machine-wide: the fixture registry judges
-    // processes across runs by it, so the scoped state carries the real
-    // host-id when one exists, else an id derived from this host's name that
-    // every test process on it derives alike.
-    try {
+    const chosenState = launchedWith(JIG_STATE_DIR_ENV, JIG_STATE_DIR_HOME_ENV);
+    const chosenLedger = launchedWith(
+      JIG_DEFAULT_LEDGER_PATH_ENV,
+      JIG_DEFAULT_LEDGER_PATH_HOME_ENV,
+    );
+    const stateDir = chosenState ?? join(root, "state");
+    if (chosenState === undefined)
       mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-      const target = join(stateDir, "host-id");
-      try {
-        copyFileSync(join(realStateDir, "host-id"), target);
-      } catch {
-        const derived = createHash("sha256")
-          .update(`jig test host id\0${hostname()}`)
-          .digest("hex")
-          .slice(0, 32);
-        writeFileSync(target, `${derived}\n`, { flag: "wx", mode: 0o600 });
-      }
-    } catch {
-      // The scoped host-id could not be written; a process then derives or
-      // creates its own.
-    }
-    setScopedEnv(JIG_STATE_DIR_ENV, stateDir);
-    setScopedEnv(JIG_STATE_DIR_HOME_ENV, realHome);
-    setScopedEnv(JIG_DEFAULT_LEDGER_PATH_ENV, ledgerPath);
-    setScopedEnv(JIG_DEFAULT_LEDGER_PATH_HOME_ENV, realHome);
-    setScopedEnv(JIG_TEST_STATE_GUARD_ENV, guardLog);
-    setScopedEnv(JIG_TEST_STATE_REAL_DIR_ENV, realStateDir);
-    setChildEnv({
+    ledgerPath = chosenLedger ?? join(root, "outbound-budget.sqlite");
+    guardLog = join(root, "state-guard.log");
+    readGuardLog = guardLogReader(guardLog);
+    const scoped: Record<string, string | undefined> = {
       [JIG_STATE_DIR_ENV]: stateDir,
-      [JIG_STATE_DIR_HOME_ENV]: realHome,
+      [JIG_STATE_DIR_HOME_ENV]:
+        chosenState === undefined ? realHome : undefined,
       [JIG_DEFAULT_LEDGER_PATH_ENV]: ledgerPath,
-      [JIG_DEFAULT_LEDGER_PATH_HOME_ENV]: realHome,
+      [JIG_DEFAULT_LEDGER_PATH_HOME_ENV]:
+        chosenLedger === undefined ? realHome : undefined,
       [JIG_TEST_STATE_GUARD_ENV]: guardLog,
       [JIG_TEST_STATE_REAL_DIR_ENV]: realStateDir,
-    });
+    };
+    for (const [name, value] of Object.entries(scoped))
+      if (value !== undefined) setScopedEnv(name, value);
+    setChildEnv(scoped);
   },
 });
 await reapAbandonedTestTmpdirs(scope);
 // Fake transport calls still exercise SQLite, within this test cycle's scope.
 const globals = globalThis as PreloadGlobals;
 globals.__jigDatabaseHarness = true;
-globals.__jigDefaultLedgerPath = ledgerPath;
 
 afterEach(() => {
   const violations = takeGuardViolations();
@@ -212,8 +182,6 @@ afterAll(() => {
     }
   } finally {
     closers?.clear();
-    if (globals.__jigDefaultLedgerPath === ledgerPath)
-      delete globals.__jigDefaultLedgerPath;
     if (globals.__jigDatabaseHarness === true)
       delete globals.__jigDatabaseHarness;
     scope.release();

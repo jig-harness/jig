@@ -50,7 +50,7 @@ import { runningCompiled } from "../../../../plugin/shared/bun-child.ts";
 import {
   guardRealStatePath,
   jigStateDir,
-} from "../../../../plugin/shared/state-dir.ts";
+} from "../../../../plugin/shared/jig-home.ts";
 import { skillArgv } from "../../../../plugin/shared/skill-program.ts";
 import { runMain } from "../../../../plugin/shared/cli.ts";
 import { errnoCode, swallow } from "../../../../plugin/shared/errors.ts";
@@ -103,9 +103,8 @@ export interface RunTabDeps {
 
 /** Where run tabs are recorded: `JIG_ORCA_TABS_DIR`, else under the machine's Jig state. */
 function tabsRoot(env: Env = process.env): string {
-  const dir = env.JIG_ORCA_TABS_DIR?.trim();
-  if (dir) return dir;
-  const path = join(jigStateDir(env), "orca-tabs");
+  const path =
+    env.JIG_ORCA_TABS_DIR?.trim() || join(jigStateDir(env), "orca-tabs");
   guardRealStatePath(path, env);
   return path;
 }

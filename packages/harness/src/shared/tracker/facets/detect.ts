@@ -38,7 +38,7 @@ import { swallow } from "../../../../../../plugin/shared/errors.ts";
 import {
   guardRealStatePath,
   jigStateDir,
-} from "../../../../../../plugin/shared/state-dir.ts";
+} from "../../../../../../plugin/shared/jig-home.ts";
 import { renameWithRetry } from "../../../../../../plugin/shared/rename-with-retry.ts";
 import type {
   Facet,
@@ -246,7 +246,10 @@ export interface DetectionCache {
 export function detectionCacheDir(env = process.env): string | null {
   if ((env.JIG_FACET_CACHE ?? "") === "off") return null;
   const explicit = env.JIG_FACET_CACHE_DIR ?? "";
-  if (explicit !== "") return explicit;
+  if (explicit !== "") {
+    guardRealStatePath(explicit, env);
+    return explicit;
+  }
   if (env.NODE_ENV === "test") return null;
   if (!env.HOME && !env.USERPROFILE && !homedir()) return null;
   const path = join(jigStateDir(env), "facet-detection");

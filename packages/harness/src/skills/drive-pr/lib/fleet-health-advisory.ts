@@ -43,7 +43,7 @@ import {
   guardRealStatePath,
   homeOf,
   jigStateDir,
-} from "../../../../../../plugin/shared/state-dir.ts";
+} from "../../../../../../plugin/shared/jig-home.ts";
 
 const PANEL = "fleet-health";
 

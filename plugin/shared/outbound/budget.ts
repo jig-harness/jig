@@ -31,7 +31,8 @@ import {
   guardRealStatePath,
   jigStateDir,
   scopedLedgerPath,
-} from "../state-dir.ts";
+  StateGuardError,
+} from "../jig-home.ts";
 import {
   inTransaction,
   openDatabase,
@@ -138,6 +139,8 @@ export function sqliteBudgetStore(
         const d = open();
         return d === null ? null : get(d, key);
       } catch (error) {
+        // A test's store in the real state directory fails, never reads as empty.
+        if (error instanceof StateGuardError) throw error;
         swallow(error, "read the tracker budget");
         return null;
       }
@@ -159,6 +162,7 @@ export function sqliteBudgetStore(
         );
       } catch (error) {
         if (nonblocking && sqliteContention(error)) throw error;
+        if (error instanceof StateGuardError) throw error;
         swallow(error, "write the tracker budget");
       }
     },

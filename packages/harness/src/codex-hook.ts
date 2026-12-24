@@ -28,7 +28,7 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isMapping as isRecord } from "../../../plugin/shared/config-layers.ts";
 import { errnoCode } from "../../../plugin/shared/errors.ts";
-import { jigStatePath } from "../../../plugin/shared/state-dir.ts";
+import { jigStatePath } from "../../../plugin/shared/jig-home.ts";
 import {
   attempt,
   failed,

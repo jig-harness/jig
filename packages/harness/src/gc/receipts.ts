@@ -17,7 +17,7 @@ import { dirname, join } from "node:path";
 import { GC_KINDS } from "../shared/gc-declaration.ts";
 import type { Receipt } from "./types.ts";
 import { parseMs } from "../../../../plugin/shared/time.ts";
-import { jigStatePath } from "../../../../plugin/shared/state-dir.ts";
+import { jigStatePath } from "../../../../plugin/shared/jig-home.ts";
 
 export function stateRoot(): string {
   return jigStatePath("gc");
