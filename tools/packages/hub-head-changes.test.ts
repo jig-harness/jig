@@ -9,6 +9,7 @@ import { migratePostgresHub } from "../../packages/hub/src/storage/postgres/sche
 import {
   migrateHub,
   migrations,
+  withoutHeadChanges,
 } from "../../packages/hub/src/storage/schema.ts";
 import { disposableDatabase } from "./postgres-test-database.ts";
 
@@ -234,6 +235,36 @@ test("an upgraded Hub has the changes that its stored reads tell of", () => {
   db.exec(migrations[HEADS_VERSION - 1] ?? "");
   expect(keptIn(db)).toEqual(changesOf(reads));
   expect(keptIn(db).length).toBeGreaterThan(20);
+});
+
+test("the release before gets the schema it knows with every read, and an upgrade makes the changes again", () => {
+  using db = hub();
+  using before = new Database(":memory:");
+  for (const step of migrations.slice(0, HEADS_VERSION - 1)) before.exec(step);
+  const schemaOf = (from: Database) =>
+    from
+      .query(
+        "SELECT type,name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name",
+      )
+      .values();
+  const stored = () =>
+    db.query("SELECT * FROM observation ORDER BY revision").values();
+  const reads = some(200);
+  db.run(insertOf(reads));
+  const all = stored();
+  withoutHeadChanges(db);
+  expect(schemaOf(db)).toEqual(schemaOf(before));
+  expect(Number(db.query("PRAGMA user_version").values()[0]?.[0])).toBe(
+    HEADS_VERSION - 1,
+  );
+  expect(stored()).toEqual(all);
+  // The release before keeps on reading, and trims what is old.
+  const more = [headAt(900, 9_000, "e"), headAt(901, 9_001, "f")];
+  db.run(insertOf(more));
+  db.run(removalOf(reads.slice(0, 50)));
+  using upgraded = Database.deserialize(db.serialize());
+  migrateHub(upgraded);
+  expect(keptIn(upgraded)).toEqual(changesOf([...reads.slice(50), ...more]));
 });
 
 test("a stored read cannot be rewritten, and what is no part of it can", () => {
