@@ -129,6 +129,21 @@ When you write a statement:
 - Give a list that is compared with a text column texts only. SQLite finds no
   number of the list in such a column, and PostgreSQL leaves them out.
 
+### What a decision writes, in PostgreSQL
+
+A recovery entry holds the rows of a decision before and after it, and has the
+same bytes from both engines. In PostgreSQL a trigger on each recorded table
+notes them in a temporary table of the session. It does so only in a session
+that asked for it, so an upgrade or a test writes without. As on SQLite, a
+decision that changed a row nobody noted gets no entry.
+
+[`row-changes.ts`](../../packages/hub/src/storage/row-changes.ts) reads, checks
+and writes back entries for both engines. The
+[redo tests](../../tools/packages/hub-postgres-redo.test.ts) let one engine
+decide and the other write back the entry, in turn. One statement that changes
+several rows may note them in another order on each engine, because neither
+promises one.
+
 The [migration tests](../../tools/design/hub-sqlite.test.ts) build the
 version-1 image from the preserved [version-1 schema](fixtures/hub-v1.sql),
 inject an exception before commit and reopen a serialized image. They also

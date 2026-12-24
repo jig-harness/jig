@@ -12,6 +12,7 @@ import {
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
+import { FOLLOWUP_WAIT, followupWaitUntil } from "./followup-waits.ts";
 import { holdsWork } from "./lapse.ts";
 import {
   madeEffect,
@@ -64,6 +65,8 @@ export interface Followup {
 
 export type FollowupState =
   | { readonly kind: "due"; readonly followup: Followup; readonly repo: string }
+  /** A request limit kept it from starting, and says until when. */
+  | { readonly kind: "waiting"; readonly untilMs: number }
   /** `person` says that the Hub tried often enough. */
   | {
       readonly kind: "working" | "unsettled" | "held" | "person" | "done";
@@ -123,10 +126,13 @@ function attemptsOn(tx: Queries, workId: string) {
     terminal: string | null;
     isFollowup: bigint;
     launched: bigint;
+    waited: bigint;
   }>(
     sql`SELECT a.terminal,json_extract(o.payload,'$.followup') IS NOT NULL AS isFollowup,
       EXISTS (SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
-        AND e.attempt_no=a.attempt_no AND e.effect_kind='launch') AS launched
+        AND e.attempt_no=a.attempt_no AND e.effect_kind='launch') AS launched,
+      EXISTS (SELECT 1 FROM event_record AS v WHERE v.p='work' AND v.family=${FOLLOWUP_WAIT}
+        AND v.entity=a.work_id AND v.revision=a.attempt_no) AS waited
       FROM attempt AS a
       JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
       JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
@@ -139,8 +145,10 @@ function attemptsOn(tx: Queries, workId: string) {
       ? ("done" as const)
       : undefined;
   const tries = ends.filter(
-    ({ terminal, launched }) =>
-      terminal !== THROTTLED && !(terminal === INELIGIBLE && launched !== 1n),
+    ({ terminal, launched, waited }) =>
+      waited !== 1n &&
+      terminal !== THROTTLED &&
+      !(terminal === INELIGIBLE && launched !== 1n),
   ).length;
   return { prior, tries };
 }
@@ -204,6 +212,8 @@ export function followupState(
   if (followupHeld(tx, workId, ref, followup, nowMs)) return { kind: "held" };
   if (tries >= FOLLOWUP_TRIES && !hasRetrySlot(tx, workId))
     return { kind: "person" };
+  const untilMs = followupWaitUntil(tx, workId, nowMs);
+  if (untilMs !== undefined) return { kind: "waiting", untilMs };
   return { kind: "due", followup, repo: opened.repoId.toLowerCase() };
 }
 

@@ -10,7 +10,11 @@ import {
   isFailingStatus,
 } from "../../../../shared/ci-status.ts";
 import type { CheckRun } from "./commit-observations.ts";
-import { type WorkflowRun, withoutSuperseded } from "./workflow-runs.ts";
+import {
+  type WithoutSupersededOptions,
+  type WorkflowRun,
+  withoutSuperseded,
+} from "./workflow-runs.ts";
 
 /** Non-skipped runs in `newest`'s `(app, name)` group, oldest first. */
 export function nonSkippedRunsOf(
@@ -78,10 +82,11 @@ export function checkRunCompletionFrom(
   workflowRuns: readonly WorkflowRun[] | null,
   unsettled: ReadonlySet<string>,
   latestGroups: readonly CheckRun[],
+  supersededOpts?: WithoutSupersededOptions,
 ): { completed: string[] | null; unsettled: string[] | null } {
   if (runsUnreadable || workflowRuns === null)
     return { completed: null, unsettled: null };
-  const counted = withoutSuperseded([...ownRuns], workflowRuns);
+  const counted = withoutSuperseded([...ownRuns], workflowRuns, supersededOpts);
   const completedByName = new Map<string, boolean>();
   for (const newest of latestGroups) {
     const lastRan = nonSkippedRunsOf(counted, newest).at(-1);

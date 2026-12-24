@@ -668,26 +668,38 @@ export function hostHub(
       };
     },
 
+    /** Give a lease back. A Hub that does not know `retryAtMs` refuses the whole
+     * message, and is told the rest. */
     async release(
       grant: Grant,
       reason: ReleaseReason,
+      retryAtMs?: number,
       signal?: AbortSignal,
     ): Promise<number> {
       const { leaseId, workId, attempt } = grant;
-      const { payload } = await ask(
-        "/v1/lease/release",
-        "lease.release",
-        {
-          // The reason is part of what the key stands for.
-          idempotencyKey: `release:${leaseId}:${reason}`,
-          leaseId,
-          workId,
-          attempt,
-          reason,
-        },
-        isLeaseReleaseReply,
-        signal ? { deadlineMs: 2_000, signal } : undefined,
-      );
+      const send = (named: { readonly retryAtMs?: number }) =>
+        ask(
+          "/v1/lease/release",
+          "lease.release",
+          {
+            // The reason is part of what the key stands for.
+            idempotencyKey: `release:${leaseId}:${reason}`,
+            leaseId,
+            workId,
+            attempt,
+            reason,
+            ...named,
+          },
+          isLeaseReleaseReply,
+          signal ? { deadlineMs: 2_000, signal } : undefined,
+        );
+      const { payload } = await (retryAtMs === undefined
+        ? send({})
+        : send({ retryAtMs }).catch((error: unknown) => {
+            if (error instanceof HubRefusal && error.code === "invalid-request")
+              return send({});
+            throw error;
+          }));
       if (!("leaseId" in payload) || payload.leaseId !== leaseId)
         throw new EnrollmentFailure(
           "unverified-reply",
