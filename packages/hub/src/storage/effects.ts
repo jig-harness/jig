@@ -556,6 +556,24 @@ function hasDraftPush(
   return !opensPullRequest(target) || !!pushedHead(tx, workId, target, attempt);
 }
 
+/** Why the attempt may not reserve this effect as a new one. A launch that may
+ * be reserved has taken its share of the account's day. */
+function newEffectRefusal(
+  tx: Queries,
+  request: EffectReservation,
+  successor: boolean,
+  spendCaps: SpendCaps,
+) {
+  if (
+    alreadyAsked(tx, request, successor) ||
+    replacesAnother(tx, request) ||
+    // Its proof names the pushed commit, so without one it never settles.
+    !hasDraftPush(tx, request)
+  )
+    return conflict("effect-forbidden");
+  return reserveSpend(tx, spendCaps, request);
+}
+
 type SignUnderFence = <T>(
   emit: () => T,
   host?: Omit<CheckedHost, "nowMs">,
@@ -700,19 +718,13 @@ export function effectOperations(
             )
           )
             return conflict("exclusive-target-conflict");
-          if (
-            alreadyAsked(
-              tx,
-              request,
-              current.attempt.offer_boot !== input.boot,
-            ) ||
-            replacesAnother(tx, request) ||
-            // Its proof names the pushed commit, so without one it never settles.
-            !hasDraftPush(tx, request)
-          )
-            return conflict("effect-forbidden");
-          const overspent = reserveSpend(tx, spendCaps, { ...request, nowMs });
-          if (overspent) return overspent;
+          const refused = newEffectRefusal(
+            tx,
+            { ...request, nowMs },
+            current.attempt.offer_boot !== input.boot,
+            spendCaps,
+          );
+          if (refused) return refused;
           bindPublisherLease(tx, input, current.attempt.boot);
           tx.run(sql`INSERT INTO effect(p,reservation,work_id,attempt_no,effect_kind,target_body,digest,expires_ms,status,evidence)
           VALUES ('work',${reservationId},${workId},${attempt},${effectKind},${body},${effectDigest},${expiresAtMs},'reserved','{}')`);
