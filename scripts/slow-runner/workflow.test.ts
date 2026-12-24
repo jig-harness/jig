@@ -63,6 +63,7 @@ test("the re-run starts from a finished gates run with the rights it needs and n
 test("the re-run runs main's code and gives a shell nothing but the run's number", () => {
   const job = workflow("rerun-slow-runner.yml").jobs.rerun;
   expect(checkoutOf(job)?.with).toEqual({
+    repository: "jig-harness/jig",
     ref: "main",
     "persist-credentials": false,
   });

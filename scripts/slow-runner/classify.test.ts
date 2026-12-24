@@ -118,23 +118,36 @@ test("a slow shard beside another red job is classified, and the run is not re-r
   expect(verdict.rerun).toBe(false);
 });
 
-test("timeouts in two files never classify, however many tests and however slow", () => {
-  const passModel =
-    "tools/drive-pr/__tests__/drive-pr-drive-pass-model.test.ts";
-  const verdict = classify(
-    [red(DRIVE_2, 558)],
-    [
-      timeouts(DRIVE_2, [
-        ...Array.from({ length: 5 }, () => passModel),
-        "tools/drive-pr/__tests__/growth-budget-e2e.test.ts",
-      ]),
-    ],
-  );
-  expect(verdict.rerun).toBe(false);
+const D46DE = [
+  ...Array.from(
+    { length: 5 },
+    () => "tools/drive-pr/__tests__/drive-pr-drive-pass-model.test.ts",
+  ),
+  "tools/drive-pr/__tests__/growth-budget-e2e.test.ts",
+];
+
+test("a slow shard with its timeouts in two files is classified", () => {
+  const verdict = classify([red(DRIVE_2, 558)], [timeouts(DRIVE_2, D46DE)]);
+  expect(verdict.rerun).toBe(true);
   expect(verdict.jobs[0]).toMatchObject({
-    slowRunner: false,
-    reason: "timeouts in 2 file(s), fewer than 3",
+    slowRunner: true,
+    timeouts: 6,
+    files: 2,
   });
+});
+
+test.each<[string, number[], boolean]>([
+  ["three files with one timeout each", [1, 1, 1], true],
+  ["two files with five between them", [4, 1], true],
+  ["two files with four between them", [3, 1], false],
+  ["one file, however many", [12], false],
+])("%s", (_, perFile, expected) => {
+  const files = perFile.flatMap((count, i) =>
+    Array.from({ length: count }, () => `${i}.test.ts`),
+  );
+  const verdict = classify([red(TESTS_7, 540)], [timeouts(TESTS_7, files)]);
+  expect(verdict.rerun).toBe(expected);
+  expect(verdict.jobs[0]?.slowRunner).toBe(expected);
 });
 
 const rejects = (

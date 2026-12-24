@@ -1,13 +1,18 @@
 // Which red jobs of a gates run went red because their hosted runner was
-// slow. A slow runner turns a whole shard red at once: tests in many unrelated
+// slow. A slow runner turns a whole shard red at once: many tests in unrelated
 // files reach their limits, nothing else fails, and the shard takes about
 // twice its usual time. All three must hold, so a flaky test, a wrong result
 // and a shard at its normal speed stay red. Every value that cannot be read
 // counts against the verdict.
 import type { SelectionAuditRecord } from "../selection-audit/failure-record.ts";
 
-/** A slow runner's timeouts are in at least this many distinct test files. */
+/**
+ * A slow runner's timeouts are in at least this many distinct test files, or
+ * in two files with at least {@link MIN_TIMEOUTS_IN_TWO_FILES} between them.
+ * One file never counts, since it can hang by itself.
+ */
 export const MIN_TIMEOUT_FILES = 3;
+export const MIN_TIMEOUTS_IN_TWO_FILES = 5;
 /** A slow runner's job takes at least this many times the median of its name. */
 export const MIN_RATIO = 1.8;
 /** A median of fewer green runs than this is no measure of a job's usual time. */
@@ -103,6 +108,11 @@ function timeoutsOf(
   };
 }
 
+/** Whether timeouts spread as a slow runner's do. */
+const spread = ({ timeouts, files }: { timeouts: number; files: number }) =>
+  files >= MIN_TIMEOUT_FILES ||
+  (files === 2 && timeouts >= MIN_TIMEOUTS_IN_TWO_FILES);
+
 function judge(
   job: RunJob,
   records: readonly SelectionAuditRecord[],
@@ -125,9 +135,9 @@ function judge(
     return not("another step than its tests failed");
   const found = timeoutsOf(job, records);
   if (typeof found === "string") return not(found);
-  if (found.files < MIN_TIMEOUT_FILES)
+  if (!spread(found))
     return not(
-      `timeouts in ${found.files} file(s), fewer than ${MIN_TIMEOUT_FILES}`,
+      `${found.timeouts} timeout(s) in ${found.files} file(s), too few for a slow runner`,
       found,
     );
   const usual = median(job.name);
