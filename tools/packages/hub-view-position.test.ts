@@ -241,9 +241,9 @@ test.each([1_500, 19_500])(
     }
     for (const viewer of [access, ...others])
       expect(positions.of(viewer, { serial, atMs: 1_000 })).toBe(first + 1);
-    expect(asked.every((behind) => behind <= FEED_DECISIONS / 2)).toBe(true);
-    // One decision waits for one view, as long as that keeps all of them close.
-    if (viewers < FEED_DECISIONS / 2) expect(most).toBe(1);
+    // Each view has its turn soon, and no decision waits for many of them.
+    expect(asked.every((behind) => behind <= FEED_DECISIONS / 5)).toBe(true);
+    expect(most).toBeLessThanOrEqual(Math.ceil((viewers + 1) / 1_000));
   },
 );
 

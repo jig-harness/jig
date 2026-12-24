@@ -110,15 +110,15 @@ export function viewPositions({
     }
   }
 
-  // It lives as long as the Hub's storage does. A decision brings one view up
-  // to date, and more only when they are halfway to the end of the feed.
+  // It lives as long as the Hub's storage does. A decision brings an even
+  // share of the views up to date, which is one unless there are very many.
   hub.onDecision(() => {
     decisions += 1;
     dropIdle(now());
-    let least = FOLLOW_DECISIONS;
+    let share = Math.ceil(looks.size / FOLLOW_DECISIONS);
     for (const view of looks) {
-      if (decisions - view.lookedAt < least) return;
-      least = FEED_DECISIONS / 2;
+      if (share === 0 || decisions - view.lookedAt < FOLLOW_DECISIONS) return;
+      share -= 1;
       looked(view);
       try {
         follow(view);
