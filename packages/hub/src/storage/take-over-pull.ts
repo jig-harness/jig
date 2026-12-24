@@ -304,6 +304,31 @@ function unwanted(
     : "no-work";
 }
 
+/** The pull requests that hold a repair place in one repository, oldest first. */
+function repairsUnderwayIn(
+  read: Queries,
+  forgeId: string,
+  repositoryId: string,
+  nowMs: number,
+): readonly string[] {
+  const partition = repoPartition(forgeId, repositoryId);
+  return read
+    .all<{ number: string }>(takenNumbers(partition))
+    .map(({ number }) => number)
+    .sort((one, other) => Number(one) - Number(other))
+    .map((number) => `pull:${forgeId}:${repositoryId}:${number}`)
+    .filter((workId) => {
+      // An attempt also counts while nothing can be said of rounds.
+      return (
+        !!first(
+          read,
+          sql`SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId}
+            AND terminal IS NULL`,
+        ) || roundState(read, workId, nowMs)?.inRepair
+      );
+    });
+}
+
 export function takeOverOperations(
   mutate: RecoveryMutation,
   read: Queries,
@@ -349,27 +374,20 @@ export function takeOverOperations(
       });
     },
 
-    /** How many pull requests of a repository that were taken over may still get
-     * work by themselves. A round that waits for a person counts too, since it
-     * keeps its slot. */
+    /** The pull requests of a repository that were taken over and may still get
+     * work by themselves, oldest first. A round that waits for a person counts
+     * too, since it keeps its slot. */
+    repairsUnderway(forgeId: string, repositoryId: string): readonly string[] {
+      return readQuery(() =>
+        repairsUnderwayIn(read, forgeId, repositoryId, now()),
+      );
+    },
+
+    /** How many pull requests of a repository hold a repair place. */
     pullsInRepair(forgeId: string, repositoryId: string): number {
-      return readQuery(() => {
-        const nowMs = now();
-        const partition = repoPartition(forgeId, repositoryId);
-        return read
-          .all<{ number: string }>(takenNumbers(partition))
-          .filter(({ number }) => {
-            const workId = `pull:${forgeId}:${repositoryId}:${number}`;
-            // An attempt also counts while nothing can be said of rounds.
-            return (
-              !!first(
-                read,
-                sql`SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId}
-                  AND terminal IS NULL`,
-              ) || roundState(read, workId, nowMs)?.inRepair
-            );
-          }).length;
-      });
+      return readQuery(
+        () => repairsUnderwayIn(read, forgeId, repositoryId, now()).length,
+      );
     },
 
     /** Hand a pull request over, as it was read right before. Another issue

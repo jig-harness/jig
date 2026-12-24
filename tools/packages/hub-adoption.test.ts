@@ -26,6 +26,7 @@ const never = new AbortController().signal;
 async function openAdoption(takeOverAuthors: readonly string[] = AUTHORS) {
   const on = await openTakeover({ takeOverAuthors });
   const told: string[] = [];
+  const full: { workId: string; holders: readonly string[] }[] = [];
   const clock = {
     wallMs: on.scratch.clock.now,
     sleep: () => Promise.resolve("elapsed" as const),
@@ -39,9 +40,11 @@ async function openAdoption(takeOverAuthors: readonly string[] = AUTHORS) {
     takeOver: createTakeOver({ storage, clock, source }),
     onAnswer: (workId, refused) =>
       told.push(`${workId} ${refused?.code ?? "taken"}`),
+    onFull: (workId, holders) => full.push({ workId, holders: [...holders] }),
   });
   return Object.assign(on, {
     told,
+    full,
     look: () => look(never),
     /** The first read shows who opened it, and the next one reads it whole. */
     async sees(shown: Shown) {
@@ -239,6 +242,73 @@ test("of forty that need work at once, three are repaired at a time", async () =
   await on.look();
   await on.look();
   expect(taken()).toEqual([1, 2, 3, 4]);
+});
+
+test("every blocked pull and its holders are told once, and a new one or a new holder set again", async () => {
+  await using on = await openAdoption();
+  const numbers = [1, 2, 3, 4, 5, 6];
+  const green = new Set<number>();
+  on.reads.answer("JigPull", ({ variables }) =>
+    pullAnswer({ ...BOT, number: Number(variables.number) }),
+  );
+  on.reads.answer("JigPullReadiness", (request) => {
+    const number = Number(request.variables.number);
+    type Answer = Parameters<typeof on.reads.answer>[1];
+    const answers = new Map<string, Answer>();
+    show(
+      { answer: (operation, answer) => void answers.set(operation, answer) },
+      {
+        check: green.has(number) ? "SUCCESS" : "FAILURE",
+        more: { ...BOT, number, headRefName: `bot/update-${number}` },
+      },
+    );
+    const answer = answers.get(request.operation);
+    if (!answer) throw new Error("no answer to the read of a pull request");
+    return answer(request);
+  });
+  const workOf = (number: number) => PULL_WORK.replace(/:\d+$/, `:${number}`);
+  const read = async (number: number) => {
+    on.scratch.advance(10);
+    const { partition } = PULL;
+    const target = `["pull",${number}]`;
+    await on.reads.refresher.refresh({ partition, target });
+  };
+  for (const number of [1, 2, 3, 4, 5, 1, 2, 3, 4, 5]) await read(number);
+  // The first look takes the oldest three; the other two wait and are logged.
+  await on.look();
+  await on.look();
+  const first = [workOf(1), workOf(2), workOf(3)];
+  expect(on.full).toEqual([
+    { workId: workOf(4), holders: first },
+    { workId: workOf(5), holders: first },
+  ]);
+  // A new due pull is told, and the two that waited before are not told again.
+  for (const number of [6, 6]) await read(number);
+  await on.look();
+  expect(on.full).toEqual([
+    { workId: workOf(4), holders: first },
+    { workId: workOf(5), holders: first },
+    { workId: workOf(6), holders: first },
+  ]);
+  // One holder gives up its place: 4 takes it, and 5 and 6 are told the new
+  // holders. The repair-place limit stays at three.
+  green.add(2);
+  await read(2);
+  await on.look();
+  const second = [workOf(1), workOf(3), workOf(4)];
+  expect(on.full).toEqual([
+    { workId: workOf(4), holders: first },
+    { workId: workOf(5), holders: first },
+    { workId: workOf(6), holders: first },
+    { workId: workOf(5), holders: second },
+    { workId: workOf(6), holders: second },
+  ]);
+  const taken = () =>
+    numbers.filter((number) => on.store().isTakenOver(workOf(number)));
+  expect(taken()).toEqual([1, 2, 3, 4]);
+  expect(on.store().pullsInRepair(FORGE, String(REPO_ID))).toBe(3);
+  await on.look();
+  expect(on.full).toHaveLength(5);
 });
 
 test("a pull request keeps its place while its attempt or its checks run", async () => {

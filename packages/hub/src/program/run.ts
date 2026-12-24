@@ -515,6 +515,20 @@ async function serve(
         event: refused ? "hub.pull-not-taken-over" : "hub.pull-taken-over",
         fields: { workId, ...(refused ? { code: refused.code } : {}) },
       }),
+    onFull: (workId, holders) => {
+      if (holders.length === 0)
+        logger.log({
+          level: "warn",
+          event: "hub.repair-full",
+          fields: { workId },
+        });
+      for (const holder of holders)
+        logger.log({
+          level: "warn",
+          event: "hub.repair-full",
+          fields: { workId, holder },
+        });
+    },
     onDefect: () =>
       logger.log({
         level: "error",
@@ -659,6 +673,7 @@ export async function run(command: "start" | "provision", args: string[]) {
         },
         "hub.pull-taken-over": { workId: "identifier" },
         "hub.pull-not-taken-over": { workId: "identifier", code: "identifier" },
+        "hub.repair-full": { workId: "identifier", holder: "identifier" },
         "hub.attempt-lapsed": {
           hostId: "identifier",
           attempt: "finite",

@@ -43,13 +43,16 @@ export const byListedAuthor =
 export interface AdoptionOptions {
   readonly storage: Pick<
     RecoveredHubStorage,
-    "decisions" | "pullsInRepair" | "pullsToAdopt" | "quarantine"
+    "decisions" | "pullsToAdopt" | "quarantine" | "repairsUnderway"
   >;
   readonly clock: Pick<HubClock, "wallMs" | "sleep">;
   readonly source: IssueSource | undefined;
   readonly takeOver: TakeOver;
   /** What became of a pull request. A refusal is told when its reason changes. */
   readonly onAnswer: (workId: string, refused?: RefusedCommand) => void;
+  /** A due pull request that waits because all repair places are held, told
+   * again when its holder set changes. */
+  readonly onFull?: (workId: string, holders: readonly string[]) => void;
   readonly onDefect: () => void;
 }
 
@@ -60,8 +63,10 @@ export function createAdoptions({
   source,
   takeOver,
   onAnswer,
+  onFull,
 }: Omit<AdoptionOptions, "onDefect">) {
   const refusals = new Map<string, { code: string; againAtMs: number }>();
+  const full = new Map<string, string>();
 
   /** The pull requests to take over now. One that no longer needs it leaves
    * its refusal behind. */
@@ -94,39 +99,56 @@ export function createAdoptions({
     workId: string,
     request: TakeOverRequest,
     stopping: AbortSignal,
-  ) {
+  ): Promise<boolean> {
     try {
       const { recorded } = await takeOver(request, stopping);
       refusals.delete(workId);
       if (recorded) onAnswer(workId);
+      return recorded;
     } catch (error) {
       if (!(error instanceof RefusedCommand)) throw error;
-      if (stopping.aborted) return;
+      if (stopping.aborted) return false;
       const { code } = error;
       if (refusals.get(workId)?.code !== code) onAnswer(workId, error);
       refusals.set(workId, { code, againAtMs: clock.wallMs() + REFUSED_MS });
+      return false;
     }
   }
 
   return async (stopping: AbortSignal): Promise<void> => {
     if (!source || storage.quarantine().active) return;
     const { forgeId, repositories } = source;
-    const inRepair = repositories.map(({ repositoryId }) =>
-      storage.pullsInRepair(forgeId, repositoryId),
+    const holders = repositories.flatMap(({ repositoryId }) =>
+      storage.repairsUnderway(forgeId, repositoryId),
     );
     // A refused one uses up a place in this look, since it was read as well.
-    let room = MAX_IN_REPAIR - inRepair.reduce((sum, count) => sum + count, 0);
+    let room = MAX_IN_REPAIR - holders.length;
+    const blocked: { workId: string; holders: readonly string[] }[] = [];
     for (const repository of repositories) {
       const { takeOverAuthors: authors = [] } = repository;
       const repo = repoName(repository);
       const due = authors.length ? dueOf(repository, authors) : [];
       for (const { number, workId } of due) {
-        if (stopping.aborted || room <= 0) return;
+        if (stopping.aborted) return;
+        if (room <= 0) {
+          blocked.push({ workId, holders: [...holders] });
+          continue;
+        }
         room -= 1;
         const request = { repo, number: String(number), actor: ACTOR, authors };
-        await adopt(workId, request, stopping);
+        if (await adopt(workId, request, stopping)) holders.push(workId);
       }
     }
+    const blockedNow = new Set<string>();
+    for (const { workId, holders: held } of blocked) {
+      blockedNow.add(workId);
+      const key = [...held].sort().join("\n");
+      if (full.get(workId) === key) continue;
+      full.set(workId, key);
+      onFull?.(workId, held);
+    }
+    for (const workId of full.keys())
+      if (!blockedNow.has(workId)) full.delete(workId);
   };
 }
 

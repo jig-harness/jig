@@ -1872,6 +1872,12 @@ read of it. A held one gives up its place once its attempt has ended, and so
 does one that used up its rounds. Those you name with the command are taken over
 at any time.
 
+A due pull request that waits because all the places are held is logged as
+`hub.repair-full`, once for each pull request that holds a place, with the
+waiting pull as `workId` and the holder as `holder`. A look that finds the same
+waiting pull requests and holders logs nothing more; a new waiting pull request
+or a changed holder set logs again.
+
 A Hub of a release that does not know `takeOverAuthors` refuses to start with
 it. Remove the field before you go back.
 
