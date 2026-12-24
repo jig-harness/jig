@@ -24,6 +24,9 @@ interface Backend {
   readonly started: string;
 }
 
+/** When a session started, in a form that no setting of the server changes. */
+const STARTED = "extract(epoch FROM backend_start)::text";
+
 export interface PostgresSession {
   readonly backend: Backend;
   readonly lost: boolean;
@@ -92,7 +95,7 @@ export function openSession(
     for (const [name, value] of Object.entries(settings))
       send(`SET ${name} = '${value}'`);
     [backend] = send(
-      "SELECT pid, backend_start::text AS started FROM pg_stat_activity WHERE pid=pg_backend_pid()",
+      `SELECT pid, ${STARTED} AS started FROM pg_stat_activity WHERE pid=pg_backend_pid()`,
     );
   } catch (error) {
     close();
@@ -111,7 +114,7 @@ export function openSession(
 /** End a lost session from another one, and see that it is gone. Until then it
  * may still hold its locks, and a `COMMIT` it was sent may still land. */
 export function ended(by: PostgresSession, { pid, started }: Backend): boolean {
-  const own = "pid=$1::bigint AND backend_start::text=$2";
+  const own = `pid=$1::bigint AND ${STARTED}=$2`;
   by.send(
     `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE ${own}`,
     [pid, started],

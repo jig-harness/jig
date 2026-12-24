@@ -266,6 +266,9 @@ describe("the isolation scan", () => {
       "replaced-url": `(globalThis as any).URL = null;\nnew Worker(${file});\n`,
       "assigned-url": `URL = null as any;\nnew Worker(${file});\n`,
       "named-url": `(globalThis as any)["URL"] = null;\nnew Worker(${file});\n`,
+      "assigned-base": `(import.meta as any).url = "file:///a/";\nnew Worker(${file});\n`,
+      "changed-base": `// @ts-ignore\nimport.meta.url = "file:///a/";\nnew Worker(${file});\n`,
+      "given-base": `Object.assign(import.meta, { url: "file:///a/" });\nnew Worker(${file});\n`,
       "own-worker": `class Worker {}\nnew Worker(${file});\n`,
       "global-alias": 'const Start = Worker;\nnew Start("./ok.ts");\n',
     };
