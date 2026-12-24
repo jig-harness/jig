@@ -43,8 +43,8 @@ A tracker fact also needs current tracker access. A personal working set
 filters the result. The picker offers all eligible repositories, including
 permitted extras outside the team default. An empty selection shows none.
 Use stable repository IDs across renames and reverify transfers. Show a
-configured repository logo, then a verified repository social preview, then
-a deterministic monogram. Serve images through an authorized reader with
+configured repository logo, then a verified repository social preview where the
+Hub reads one, then a deterministic monogram. Serve images through an authorized reader with
 approved origins and bounded media types and sizes. Avoid external browser
 requests that expose private selections.
 
@@ -83,8 +83,8 @@ publisher, selected execution account, payer, consent and grant revisions.
 Recheck at claim, launch and before publishing. For an attempt on a person's
 own account, reassignment invalidates the old offer, stops further effects and
 drains or fences outstanding work. On a shared account a finished result is
-still published, as [each moment of a reassignment](hub-two-people.md#reassignment)
-sets out.
+still published, unless the claim itself assigned the issue and somebody took it
+away ([each moment of a reassignment](hub-two-people.md#reassignment)).
 Reconcile an uncertain publication and settle its original reservation
 before admitting a successor. Never transfer credentials or charges.
 An executor can serve both developers without owning either identity.
