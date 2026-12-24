@@ -381,34 +381,36 @@ async function storedVersion(
   return version;
 }
 
-export interface PostgresMigration {
-  /** Runs in the same transaction as the steps, as its last part. */
-  readonly beforeCommit?: (tx: TransactionSQL) => Promise<void>;
-  /** The version to stop at. A released Hub takes the current one. */
-  readonly target?: number;
-  /** Ends the wait early. It ends after a minute in any case. */
-  readonly signal?: AbortSignal;
+/** Every whole number must be one that the Hub's integers can hold. */
+async function requireSafeIntegers(tx: TransactionSQL): Promise<void> {
+  const columns: { name: string; column: string }[] = await tx.unsafe(`
+    SELECT c.relname AS name, a.attname AS column FROM pg_class c
+    JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+    WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind='r' AND a.atttypid='int8'::regtype
+    ORDER BY c.relname,a.attnum`);
+  const checks = Map.groupBy(columns, ({ name }) => name);
+  for (const [name, own] of checks) {
+    const outside = own.map(
+      ({ column }) =>
+        `"${column}" NOT BETWEEN -9007199254740991 AND 9007199254740991`,
+    );
+    const [found] = await tx.unsafe(
+      `SELECT 1 FROM "${name}" WHERE ${outside.join(" OR ")} LIMIT 1`,
+    );
+    if (found) refuse(`invalid Hub integer: ${name}`);
+  }
 }
 
-/** Bring an empty database, or one that an earlier version left, to the
- * current schema in one transaction. Anything else is refused unchanged.
+/** Run one transaction on a connection of its own, for a minute at most.
  *
- * A wait that `signal` ends drops the connection. The server then rolls back,
- * or it had the whole step already: a second run finds out which and goes on. */
-export async function migratePostgresHub(
+ * A wait that ends, also early by `early`, drops the connection. The server
+ * then rolls back, or it had the whole transaction already. */
+export async function withinMinute(
   sql: SQL,
-  {
-    beforeCommit,
-    target = HUB_SCHEMA_VERSION,
-    signal: early,
-  }: PostgresMigration = {},
+  early: AbortSignal | undefined,
+  work: (tx: TransactionSQL) => Promise<void>,
+  options = "",
 ): Promise<void> {
-  const steps = postgresSteps();
-  if (!Number.isInteger(target) || target < 1 || target > steps.length)
-    throw new HubStorageError(
-      "invalid-input",
-      `no Hub schema version ${target}`,
-    );
   const limit = AbortSignal.timeout(60_000);
   const signal = early ? AbortSignal.any([early, limit]) : limit;
   signal.throwIfAborted();
@@ -421,7 +423,53 @@ export async function migratePostgresHub(
   signal.addEventListener("abort", end, { once: true });
   // An abort while the connection was opened has no event for this listener.
   if (signal.aborted) end();
-  const work = connection.begin(async (tx) => {
+  try {
+    await Promise.race([connection.begin(options, work), ended.promise]);
+  } finally {
+    signal.removeEventListener("abort", end);
+    if (!signal.aborted) connection.release();
+  }
+}
+
+/** Refuse any database but a complete one of this version, and change nothing. */
+export async function requirePostgresHub(
+  sql: SQL,
+  signal?: AbortSignal,
+): Promise<void> {
+  const check = async (tx: TransactionSQL) => {
+    await requireByteOrder(tx);
+    await requireOwnDatabase(tx);
+    const version = await storedVersion(tx, postgresSteps());
+    if (version !== HUB_SCHEMA_VERSION)
+      refuse(`unsupported Hub version ${version}`);
+    await requireSafeIntegers(tx);
+  };
+  await withinMinute(sql, signal, check, "isolation level repeatable read");
+}
+
+export interface PostgresMigration {
+  /** Runs in the same transaction as the steps, as its last part. */
+  readonly beforeCommit?: (tx: TransactionSQL) => Promise<void>;
+  /** The version to stop at. A released Hub takes the current one. */
+  readonly target?: number;
+  /** Ends the wait early. It ends after a minute in any case. */
+  readonly signal?: AbortSignal | undefined;
+}
+
+/** Bring an empty database, or one that an earlier version left, to the
+ * current schema in one transaction. Anything else is refused unchanged. A run
+ * after one that `signal` ended finds out how far that one came and goes on. */
+export async function migratePostgresHub(
+  sql: SQL,
+  { beforeCommit, target = HUB_SCHEMA_VERSION, signal }: PostgresMigration = {},
+): Promise<void> {
+  const steps = postgresSteps();
+  if (!Number.isInteger(target) || target < 1 || target > steps.length)
+    throw new HubStorageError(
+      "invalid-input",
+      `no Hub schema version ${target}`,
+    );
+  await withinMinute(sql, signal, async (tx) => {
     // Two programs that provision one database take turns.
     await tx`SELECT pg_advisory_xact_lock(hashtext('jig-hub-schema'))`;
     await requireByteOrder(tx);
@@ -436,10 +484,4 @@ export async function migratePostgresHub(
       ON CONFLICT(singleton) DO UPDATE SET version=excluded.version`;
     await beforeCommit?.(tx);
   });
-  try {
-    await Promise.race([work, ended.promise]);
-  } finally {
-    signal.removeEventListener("abort", end);
-    if (!signal.aborted) connection.release();
-  }
 }

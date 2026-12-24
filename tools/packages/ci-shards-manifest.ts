@@ -1,14 +1,17 @@
 /**
  * Measured CI shard manifest for the `packages` job in `.github/workflows/gates.yml`.
  *
- * Shards are balanced from the last three green push runs on `hub-1.0`
- * (50733923231, 50731272125, 50730460974) plus #4163's repair base-advance
- * run (50735158245), keeping every PostgreSQL shard around 6-8 minutes:
+ * Shards are balanced from hosted runs of 2026-12-23 and 2026-12-24 so that
+ * each PostgreSQL job, which runs its two halves at once, takes about 5-6
+ * minutes including setup:
  * - `boundary`: package boundary checks with Turborepo cache (no PostgreSQL)
- * - `first-run`: `tools/packages/first-run.test.ts` (~450s avg)
- * - `repair-rounds`: `tools/packages/repair-rounds.test.ts` (~447s avg)
- * - `repair-base`: `tools/packages/repair-base.test.ts` (~356s)
- * - `program`: remaining walkthroughs, retry cases and checkpoint tests (~458s avg)
+ * - `first-run`: `tools/packages/first-run.test.ts`
+ * - `repair-rounds`: `tools/packages/repair-rounds.test.ts`
+ * - `repair-base`: `tools/packages/repair-base.test.ts` and the owners' first run
+ * - `after-merge`: `tools/packages/after-merge.test.ts` and the PostgreSQL
+ *   store's cases (~485s of tests)
+ * - `program`: the remaining walkthroughs, retry cases and checkpoint tests
+ *   (~455s of tests), and every PostgreSQL test file that no shard names
  */
 export type PhaseKind = "walkthrough" | "retry" | "checkpoint";
 
@@ -68,6 +71,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "a conflict merge against an older base publishes after the base advances and starts no new round when it does not conflict",
             "a conflict merge against an older base starts another round when the base still conflicts",
             "a conflict round whose branch moved while it worked pushes nothing",
+            "a repair round waiting for evidence lapses and is offered once more",
             "resolve a conflict once when the Hub or the dispatcher is killed",
             "repair the original base after changing the setting and refuse a retargeted pull",
             "a retarget after repair approval was requested stops the push and replies",
@@ -118,6 +122,35 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     ],
   },
   {
+    name: "after-merge",
+    postgres: true,
+    phases: [
+      {
+        kind: "walkthrough",
+        files: [
+          "tools/packages/after-merge.test.ts",
+          "tools/packages/hub-postgres-store.test.ts",
+        ],
+        requiredCases: {
+          "tools/packages/hub-postgres-store.test.ts": [
+            "a store that cannot learn what became of a decision decides and reads nothing more",
+            "a decision is on the server's disk before the Hub hears of it, whatever the server's default",
+          ],
+          "tools/packages/after-merge.test.ts": [
+            "settle a merge once and follow it up, also when nobody told the Hub",
+            "a merge into the managed base ends its issue, and one into another base settles nothing",
+            "write nothing twice when the host dies, and nothing after a stop or a revert",
+            "a follow-up killed at every step after its agent files, comments and closes once (reserve)",
+            "a follow-up killed at every step after its agent files, comments and closes once (consume)",
+            "an upgrade writes a follow-up that waited for approval once, and a reopened issue stays open",
+            "settle five queued merges through one host slot",
+            "leave the issue of a pull request closed without a merge to a person",
+          ],
+        },
+      },
+    ],
+  },
+  {
     name: "program",
     postgres: true,
     phases: [
@@ -129,7 +162,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/hub-connector-program.test.ts",
           "tools/packages/hub-dispatch-program.test.ts",
           "tools/packages/hub-restore-bindings.test.ts",
-          "tools/packages/after-merge.test.ts",
           "tools/packages/hub-merge-readiness.test.ts",
         ],
         requiredCases: {
@@ -151,13 +183,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           ],
           "tools/packages/hub-restore-bindings.test.ts": [
             "a restore refuses the source that moved since the backup, and stops when a registry gives no answer",
-          ],
-          "tools/packages/after-merge.test.ts": [
-            "settle a merge once and follow it up, also when nobody told the Hub",
-            "write nothing twice when the host dies, and nothing after a stop or a revert",
-            "a follow-up killed at every step after its agent files, comments and closes once (reserve)",
-            "a follow-up killed at every step after its agent files, comments and closes once (consume)",
-            "leave the issue of a pull request closed without a merge to a person",
           ],
           "tools/packages/hub-merge-readiness.test.ts": [
             "readiness follows the tip of the base branch",

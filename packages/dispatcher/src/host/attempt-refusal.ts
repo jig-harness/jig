@@ -1,3 +1,4 @@
+import { issueSourceKind } from "@jig/protocol/source-kind";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,7 @@ import type { Runner } from "./config.ts";
 import { incompatibility, type Workflow } from "./harness.ts";
 import type { DeclineReason } from "./hub.ts";
 import { clip } from "./issue.ts";
+import { unsupportedSource } from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
 import { outsideRoute, REASON_LIMIT, type Route } from "./runner-choice.ts";
 import type { AttemptRunners } from "./runners.ts";
@@ -34,13 +36,19 @@ export function offerRefusals(
     eligible?: readonly string[],
   ) => boolean,
 ) {
+  /** An issue whose tracker this build doesn't know, as the work itself or as
+   * the issue that a merge settles. */
+  function sourceRefusal(offer: Offer): Decline | undefined {
+    const { target, workId } = offer;
+    const issue =
+      target.targetKind === "followup" ? target.issueWorkId : workId;
+    const reason = issue && unsupportedSource(issue);
+    return reason ? refuse(offer, "tool-mismatch", reason) : undefined;
+  }
+
   function pickupRefusal(offer: Offer): Decline | undefined {
     if (offer.target.targetKind !== "pickup") return undefined;
-    if (
-      offer.workId.startsWith("issue:") &&
-      !offer.workId.startsWith("issue:github.com:") &&
-      !linear
-    )
+    if (issueSourceKind(offer.workId) === "linear" && !linear)
       return refuse(
         offer,
         "tool-mismatch",
@@ -73,7 +81,7 @@ export function offerRefusals(
         "tool-mismatch",
         `This host does not take ${offer.actionKind} work`,
       );
-    const pickup = pickupRefusal(offer);
+    const pickup = sourceRefusal(offer) ?? pickupRefusal(offer);
     if (pickup !== undefined) return pickup;
     if (offer.contextBundles?.length)
       return refuse(
