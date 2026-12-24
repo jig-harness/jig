@@ -140,12 +140,16 @@ export async function readAll(feedUrl: string, page: Page) {
 }
 
 export interface PageLog {
-  /** How long each first page took while the burst ran. */
+  /** How long each first page took that was asked for during the burst. */
   readonly snapshots: number[];
   /** When this page first showed a title. */
   readonly shownAt: Map<string, number>;
-  /** Every reply with the time it was there. */
-  readonly replies: { readonly at: number; readonly text: string }[];
+  /** Every reply, with when it was asked for and when it was there. */
+  readonly replies: {
+    readonly askedAt: number;
+    readonly at: number;
+    readonly text: string;
+  }[];
   /** The code of each held poll that the Hub refused. */
   readonly refusals: string[];
 }
@@ -163,17 +167,18 @@ export async function watch(
     replies: [],
     refusals: [],
   };
-  const show = (text: string) => {
+  const show = (askedAt: number, text: string) => {
     const at = performance.now();
-    log.replies.push({ at, text });
+    log.replies.push({ askedAt, at, text });
     for (const title of titlesIn(text))
       if (!log.shownAt.has(title)) log.shownAt.set(title, at);
   };
   async function open() {
+    const inBurst = !calm.aborted;
     const askedAt = performance.now();
     const { text, payload } = await snapshot(feedUrl, page, undefined, over);
-    if (!calm.aborted) log.snapshots.push(performance.now() - askedAt);
-    show(text);
+    if (inBurst) log.snapshots.push(performance.now() - askedAt);
+    show(askedAt, text);
     return payload.cursor;
   }
   async function reload() {
@@ -185,6 +190,7 @@ export async function watch(
   async function follow(from: string) {
     let cursor = from;
     while (!over.aborted) {
+      const askedAt = performance.now();
       const reply = await read(
         feedUrl,
         page,
@@ -199,7 +205,7 @@ export async function watch(
         await Bun.sleep(1_000);
         continue;
       }
-      show(reply.text);
+      show(askedAt, reply.text);
       const { cursor: next } = payloadOf(reply.text);
       cursor = typeof next === "string" ? next : await open();
     }

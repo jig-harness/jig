@@ -277,9 +277,10 @@ async function work(
 ) {
   const everyMs = hostEverySeconds * 1_000;
   const timed = async <Value>(ask: () => Promise<Value>) => {
+    const inBurst = !calm.aborted;
     const began = performance.now();
     const answer = await ask();
-    if (!calm.aborted) times.push(performance.now() - began);
+    if (inBurst) times.push(performance.now() - began);
     return answer;
   };
   const times: number[] = [];
@@ -448,7 +449,10 @@ async function present(
     const leaked = [
       left.text,
       ...(logs[0]?.replies ?? [])
-        .filter(({ at }) => at > narrowedAt + UNDER_WAY_MS)
+        .filter(
+          ({ askedAt, at }) =>
+            askedAt > narrowedAt || at > narrowedAt + UNDER_WAY_MS,
+        )
         .map(({ text }) => text),
     ].filter((text) => text.includes(hidden));
     const latest = sources.titles();

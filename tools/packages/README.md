@@ -490,7 +490,7 @@ the Hub prunes reports whose time is over. The run takes about four minutes, mos
 of which it waits for the Hub's own copy to catch up with the source. Run it on a
 machine that has little else to do.
 
-| It proves | It does not prove |
+| A passing run proves | It does not prove |
 | --- | --- |
 | Webhook answers stay within 1 s at the 99th percentile, snapshots within 300 ms and host reads within 500 ms at the 95th. | The times of a real network, or of a machine that other work slows down. |
 | Every delivery is recorded, and the last change of every issue reaches Work. | The limits of the real GitHub, which is a stand-in here. |
