@@ -11,6 +11,8 @@ import type { ResolutionComment } from "./resolution-follow-up.ts";
 /** The pull request behind a thread, as far as the proof needs it. */
 export interface ThreadPull {
   readonly repository: string;
+  /** The repository's address, on whichever GitHub host holds it. */
+  readonly address: string;
   readonly head: string;
   /** The commit the finding was written on. */
   readonly reviewed: string;

@@ -5,8 +5,10 @@
  * resolve-thread.ts can tell it from a comment of the person whose login the
  * agent posts under. Prints the comment's URL.
  *
- * Usage: bun open-thread.ts <PR> --path <file> --line <n> [--side LEFT|RIGHT]
- *          --station <name> --run <id> --body-file finding.md
+ * Usage: bun open-thread.ts <PR> --commit <sha> --path <file> --line <n>
+ *          [--side LEFT|RIGHT] --station <name> --run <id> --body-file finding.md
+ *   --commit   the commit the finding was read on; refused once the head moved,
+ *              since the line may hold other code there
  *   --station  what opened it, for example the check that ran
  *   --run      which run of it, so a reader finds the evidence
  * A hidden marker in the comment names both. It is for readers: what the
@@ -26,7 +28,7 @@ import { assertPostAllowed, recordPosted, replyGh } from "./reply-to-thread.ts";
 
 const LABEL = "open-thread";
 const USAGE =
-  "usage: open-thread.ts <PR> --path <file> --line <n> [--side LEFT|RIGHT] --station <name> --run <id> --body-file <path>";
+  "usage: open-thread.ts <PR> --commit <sha> --path <file> --line <n> [--side LEFT|RIGHT] --station <name> --run <id> --body-file <path>";
 
 function parsed(argv: string[]) {
   try {
@@ -34,6 +36,7 @@ function parsed(argv: string[]) {
       args: argv,
       allowPositionals: true,
       options: {
+        commit: { type: "string" },
         path: { type: "string" },
         line: { type: "string" },
         side: { type: "string", default: "RIGHT" },
@@ -81,6 +84,7 @@ function request(argv: string[]) {
   const number = (text: string) => POSITIVE.test(text);
   return {
     pr: required(positionals[0], number),
+    commit_id: required(values.commit, (text) => /^[0-9a-f]{40}$/.test(text)),
     path: required(values.path),
     line: Number(required(values.line, number)),
     side: required(values.side, (text) => ["LEFT", "RIGHT"].includes(text)),
@@ -90,8 +94,12 @@ function request(argv: string[]) {
   };
 }
 
-/** The open pull request's head, which the finding is written on. */
-async function openHead(repository: string, pr: string): Promise<string> {
+/** Refuse unless the pull request is open and its head is the commit that was read. */
+async function assertOpenAt(
+  repository: string,
+  pr: string,
+  commit: string,
+): Promise<void> {
   const pull = decodeJson(
     await ghOrExit(LABEL, [
       "api",
@@ -104,9 +112,11 @@ async function openHead(repository: string, pr: string): Promise<string> {
   );
   if (pull.state !== "open")
     fail(5, `${LABEL}: pull request #${pr} is not open; refusing mutation`);
-  if (typeof pull.head !== "string")
-    fail(1, `${LABEL}: cannot read the head of pull request #${pr}`);
-  return pull.head;
+  if (pull.head !== commit)
+    fail(
+      1,
+      `${LABEL}: the head of pull request #${pr} is ${String(pull.head)}, not the ${commit} the finding was read on; read the finding again on the head`,
+    );
 }
 
 export async function executeOpenThread(): Promise<number> {
@@ -120,7 +130,7 @@ export async function executeOpenThread(): Promise<number> {
     ])
   ).trim();
   // Read right before the write; the lease fence comes last, as for a reply.
-  const head = await openHead(repository, pr);
+  await assertOpenAt(repository, pr, finding.commit_id);
   const r = await replyGh(
     [
       "api",
@@ -136,7 +146,6 @@ export async function executeOpenThread(): Promise<number> {
       stdin: JSON.stringify({
         ...finding,
         body: `${body.trimEnd()}\n\n<!-- ${AGENT_COMMENT_MARKER} station=${station} run=${run} -->`,
-        commit_id: head,
       }),
       stderr: "inherit",
       beforeStart: () => assertPostAllowed("open-thread.ts (drive lease)"),

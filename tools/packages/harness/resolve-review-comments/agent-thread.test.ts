@@ -40,6 +40,8 @@ interface Comment {
 }
 interface Forge {
   state: "open" | "closed";
+  /** The head while the finding is written; the fix lands after it. */
+  headAtFinding: string;
   comments: Comment[];
   resolved: boolean;
 }
@@ -73,7 +75,7 @@ const posted = (comment) =>
   url(comment) + "\\n" + JSON.stringify({ id: comment.id, body: comment.body });
 const pullRequest = {
   headRefOid: "${HEAD}",
-  repository: { nameWithOwner: "acme/widgets" },
+  repository: { nameWithOwner: "acme/widgets", url: "https://github.example/acme/widgets" },
   number: 42,
   state: forge.state.toUpperCase(),
 };
@@ -112,7 +114,7 @@ if (args[1] === "graphql") {
   });
 }
 const path = args.find((arg) => arg.startsWith("repos/acme/widgets/"))?.slice(19) ?? unhandled();
-if (path === "pulls/42") answer({ state: forge.state, head: "${HEAD}" });
+if (path === "pulls/42") answer({ state: forge.state, head: forge.headAtFinding });
 if (path === "pulls/42/comments") {
   const threads = new Set(forge.comments.map(({ thread }) => thread));
   answer(posted(add(input().body, threads.size)));
@@ -165,7 +167,12 @@ function scene() {
   const file = join(dir, "forge.json");
   const write = (forge: Forge) => writeFileSync(file, JSON.stringify(forge));
   const read = (): Forge => JSON.parse(readFileSync(file, "utf8"));
-  write({ state: "open", comments: [], resolved: false });
+  write({
+    state: "open",
+    headAtFinding: REVIEWED,
+    comments: [],
+    resolved: false,
+  });
   const run = (
     script: string,
     args: string[],
@@ -211,6 +218,7 @@ function scene() {
     open: (...extra: string[]) =>
       run("open-thread", [
         "42",
+        ...["--commit", REVIEWED],
         ...["--path", "src/guard.ts", "--line", "7"],
         ...["--station", "independent-check", "--run", "run-1"],
         ...["--body-file", finding],
@@ -265,7 +273,7 @@ describe("a thread that only the resolving login wrote in", () => {
     );
     expect(answer?.body).toStartWith("**accepted** — added the guard.\n\n");
     expect(answer?.body).toContain(
-      `https://github.com/acme/widgets/commit/${FIX}`,
+      `(https://github.example/acme/widgets/commit/${FIX})`,
     );
     expect(answer?.body).toContain(`\`${TEST}\``);
     const r = s.run("resolve-thread", ["PRRT_x"]);
@@ -475,12 +483,24 @@ describe("open-thread", () => {
     expect(s.read().comments).toEqual([]);
   });
 
+  it("refuses once the head moved past the commit that was read", () => {
+    const s = scene();
+    s.edit((forge) => {
+      forge.headAtFinding = HEAD;
+    });
+    const r = s.open();
+    expectSpawnExit(r, 1);
+    expect(r.stderr).toContain("read the finding again on the head");
+    expect(s.read().comments).toEqual([]);
+  });
+
   it("asks the drive lease fence right before it posts", () => {
     const s = scene();
     const r = s.run(
       "open-thread",
       [
         "42",
+        ...["--commit", REVIEWED],
         ...["--path", "src/guard.ts", "--line", "7"],
         ...["--station", "check", "--run", "1"],
         ...["--body-file", join(s.dir, "finding.md")],

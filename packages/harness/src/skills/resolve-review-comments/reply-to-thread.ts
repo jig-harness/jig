@@ -372,8 +372,8 @@ async function provenPull(
   return pull;
 }
 
-const proofLine = (repository: string, { commit, test }: FixProof): string =>
-  `Fixed in [${commit.slice(0, 10)}](https://github.com/${repository}/commit/${commit}). This test failed before it: \`${test}\``;
+const proofLine = (address: string, { commit, test }: FixProof): string =>
+  `Fixed in [${commit.slice(0, 10)}](${address}/commit/${commit}). This test failed before it: \`${test}\``;
 
 async function postReply(
   threadId: string,
@@ -472,10 +472,10 @@ export async function main(): Promise<number> {
   validateReplyMarkers(body);
   const proof = replyProof(options, body);
   if (proof !== undefined) {
-    const { repository } = await provenPull(threadId, proof);
+    const { address } = await provenPull(threadId, proof);
     return postReply(
       threadId,
-      `${body.trimEnd()}\n\n${proofLine(repository, proof)}`,
+      `${body.trimEnd()}\n\n${proofLine(address, proof)}`,
       { kind: "answer", ...proof },
     );
   }

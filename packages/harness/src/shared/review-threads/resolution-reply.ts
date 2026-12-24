@@ -43,12 +43,14 @@ function threadPull(node: unknown): ThreadPull | null {
   const pull = field(node, "pullRequest");
   const [first] = [field(field(node, "comments"), "nodes")].flat();
   const repository = field(field(pull, "repository"), "nameWithOwner");
+  const address = field(field(pull, "repository"), "url");
   const head = field(pull, "headRefOid");
   const reviewed = field(field(first, "originalCommit"), "oid");
   return typeof repository === "string" &&
+    typeof address === "string" &&
     typeof head === "string" &&
     typeof reviewed === "string"
-    ? { repository, head, reviewed }
+    ? { repository, address, head, reviewed }
     : null;
 }
 
@@ -62,7 +64,7 @@ export async function readThreadPull(
       "api",
       "graphql",
       "-f",
-      "query=query($threadId:ID!){ node(id:$threadId){ ... on PullRequestReviewThread { pullRequest { headRefOid repository { nameWithOwner } } comments(first:1){ nodes { originalCommit { oid } } } } } }",
+      "query=query($threadId:ID!){ node(id:$threadId){ ... on PullRequestReviewThread { pullRequest { headRefOid repository { nameWithOwner url } } comments(first:1){ nodes { originalCommit { oid } } } } } }",
       "-f",
       `threadId=${threadId}`,
     ]),
@@ -80,7 +82,7 @@ async function readPage(threadId: string, cursor: string | null) {
     "api",
     "graphql",
     "-f",
-    "query=query($threadId:ID!,$cursor:String){ viewer { login } node(id:$threadId){ ... on PullRequestReviewThread { id pullRequest { headRefOid repository { nameWithOwner } } comments(first:100,after:$cursor){ nodes { id originalCommit { oid } author { login __typename } authorAssociation body createdAt } pageInfo { hasNextPage endCursor } } } } }",
+    "query=query($threadId:ID!,$cursor:String){ viewer { login } node(id:$threadId){ ... on PullRequestReviewThread { id pullRequest { headRefOid repository { nameWithOwner url } } comments(first:100,after:$cursor){ nodes { id originalCommit { oid } author { login __typename } authorAssociation body createdAt } pageInfo { hasNextPage endCursor } } } } }",
     "-f",
     `threadId=${threadId}`,
   ];
