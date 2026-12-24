@@ -596,7 +596,7 @@ function titlePolicyLine(
 /** The issues that no pull request may close by itself: the follow-up of the
  * merge closes them, once no operator step is owed. */
 export const NEVER_CLOSED_BY_MERGE =
-  "Never use a closing word for an issue that has the manual-operations label (`issue_tracker.labels.manual_ops`, by default `manual-ops`) or an unticked operator checklist, nor where the repository sets `plan_epic.ops_check_command`: write `Refs` there.";
+  "Never use a closing word for an issue that has the manual-operations label (`issue_tracker.labels.manual_ops`, by default `manual-ops`) or an unticked operator checklist, nor where the repository sets `plan_epic.ops_check_command`: write `Refs` there. Never put a closing keyword before any other issue's reference in prose either — GitHub closes every issue named after one on merge — so write `#123 can then be closed`, not `close #123`.";
 
 function issueLinkPolicyLine(
   issueLink: IssueLink | undefined,

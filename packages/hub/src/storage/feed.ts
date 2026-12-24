@@ -27,6 +27,7 @@ import {
 import { managedPulls } from "./publication.ts";
 import { expiredReviewPermissions } from "./pull-readiness.ts";
 import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
+import { repairWaitDeadlinesAfter } from "./round-waits.ts";
 import { parseStoredJson } from "./records.ts";
 import { readPosition } from "./recovery-position.ts";
 import { sourceIneligibleDeadlinesAfter } from "./repo-hold-labels.ts";
@@ -164,7 +165,8 @@ function lapsed(
       WHERE p>='repo:' AND p<'repo;' AND source_kind='pull'
         AND readiness_expires>${fromMs} AND readiness_expires<=${toMs}
       UNION ${expiredReviewPermissions(fromMs, toMs, repositoryIds)}
-      UNION SELECT partition,item FROM (${readinessDeadlinesAfter(fromMs)}) WHERE at<=${toMs}`,
+      UNION SELECT partition,item FROM (${readinessDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
+      UNION SELECT partition,item FROM (${repairWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}`,
   );
   const targets = db.all<{ id: string }>(
     sql`SELECT DISTINCT target AS id FROM control_request WHERE p='work'
@@ -522,14 +524,16 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           .map(({ work_id }) => work_id),
       ),
 
-    /** Escalated effect reservations for one work item, using the work-item index prefix. */
+    /** Escalated effect reservations for one work item, using the work-item index
+     * prefix. The `+` keeps SQLite from walking every effect of the partition
+     * to save this sort. */
     escalatedEffectsOf: (workId: string): readonly string[] =>
       readQuery(() =>
         db
           .all<{ reservation: string }>(
             sql`SELECT reservation FROM effect
                 WHERE p='work' AND work_id=${workId} AND status='escalated'
-                ORDER BY reservation`,
+                ORDER BY +reservation`,
           )
           .map(({ reservation }) => reservation),
       ),
@@ -648,7 +652,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
                   AND ${within(repositoryIds)}
                   AND (i.readiness_expires IS NOT NULL OR i.forge_decision='changes-requested'
                     OR EXISTS (SELECT 1 FROM event_record e WHERE e.p=i.p AND e.entity=i.item
-                      AND e.family IN ('pull-readiness','pull-settlement'))
+                      AND e.family IN ('pull-readiness','pull-settlement','readiness-attempt'))
                     OR EXISTS (SELECT 1 FROM attempt a WHERE a.p='work' AND a.work_id=${pullId})
                     OR EXISTS (SELECT 1 FROM partition_head h CROSS JOIN event_record e
                       WHERE h.p>='repo:' AND h.p<'repo;' AND e.p=h.p
@@ -770,6 +774,9 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           readonly serial: number;
           readonly work: ReadonlyMap<string, number>;
           readonly truncated: boolean;
+          /** The part of `work` that changed because a time passed. No
+           * decision recorded what it shows. */
+          readonly lapsed: ReadonlySet<string>;
         }
       | undefined =>
       readQuery(() => {
@@ -800,19 +807,18 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             targets.set(target, seq);
           }
         }
-        collectLapsedWork(
-          db,
-          work,
-          targets,
-          Math.max(lastSerial, current),
-          sinceAtMs,
-          nowMs,
-        );
+        const ended = new Map<string, number>();
+        const endedTargets = new Map<string, number>();
+        const now = Math.max(lastSerial, current);
+        collectLapsedWork(db, ended, endedTargets, now, sinceAtMs, nowMs);
+        expandTargetOrders(db, ended, endedTargets, now);
         expandTargetOrders(db, work, targets, lastSerial);
+        for (const [workId, seq] of ended) work.set(workId, seq);
         return {
           serial: truncated ? lastSerial : current,
           work,
           truncated,
+          lapsed: new Set(ended.keys()),
         };
       }),
   };

@@ -2528,7 +2528,13 @@ lanes:
 weight: they come first and next and count toward no share. A report ranks the
 pickups the tick read (an Urgent issue outside that pool is not in it) and lists
 the first 10 positions of the shortlist; under `priorities.enforce` the ranking
-places every pickup the tick read, and the report lists the order they start in. A missing file or entry means the default.
+places every pickup the tick read, and the report lists the order they start in.
+A missing file or entry means the default. A blank or comment-only file means
+the defaults with no sections; an explicit `null` or `~`, or another
+non-mapping value, fails closed. `priorities.ts weights`
+([the `priorities` skill](skills/priorities/README.md)) refuses a dangling
+symbolic link, at the file or at a directory above it, as unreadable rather
+than reading it as a missing file.
 The file fails closed: an entry outside 0 to 100 takes that lane out of
 rotation, and an unknown lane or section, or a file that is not YAML, takes
 every weighted lane out. The tick report names each problem. Under

@@ -48,10 +48,20 @@ export interface OpenedPull {
 
 type ExtractedJson = string | number | bigint | null;
 
+/** The work behind a pull request and the branches it was opened with. */
+export interface Opening {
+  readonly work_id: string;
+  readonly repo: string;
+  readonly branch: string;
+  readonly baseBranch: string;
+}
+
 export interface SharedPullOpenings {
   readonly pulls: readonly OpenedPull[];
   /** Bases of matching effects, including effects without publication details. */
   readonly bases: readonly ExtractedJson[];
+  /** Each distinct work and branch pair that opened the pull request. */
+  readonly rounds: readonly Opening[];
 }
 
 const APPROVAL = /^[a-f0-9]{24}$/;
@@ -64,6 +74,24 @@ export const openedPullNumber = sql`CASE e.status
 export const openedPullEffect = sql`e.p='work' AND e.effect_kind='forge.write'
   AND e.status IN ('confirmed-applied','operator-resolved')
   AND json_extract(e.target_body,'$.action')='pr-open' AND ${openedPullNumber} IS NOT NULL`;
+
+/** The points that a reply was made to. A reply is a comment of its own, so a
+ * thread says something new only once it has more than that one. */
+export function answeredPoints(
+  db: Queries,
+  workId: string,
+): ReadonlyMap<string, number> {
+  return new Map(
+    db
+      .all<{ id: string; revision: bigint }>(
+        sql`SELECT json_extract(target_body,'$.threadId') AS id,
+          max(json_extract(target_body,'$.threadRevision')) AS revision
+          FROM effect WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
+          AND json_extract(target_body,'$.action')='reply-thread' AND ${madeEffect} GROUP BY 1`,
+      )
+      .map(({ id, revision }) => [id, Number(revision) + 1]),
+  );
+}
 
 /** Matches `pr-open` effects whose offer targets `forge`/`repository`, whether
  * the opening issue lives on that forge or an external tracker such as Linear. */
@@ -431,6 +459,17 @@ export function managedPullsOf(
 export const allOpenedPulls = (db: Queries): readonly OpenedPull[] =>
   readOpenedPulls(db);
 
+/** Pulls opened by these work orders, including orders whose own item is a pull. */
+export const openedByWork = (
+  db: Queries,
+  workIds: readonly string[],
+): readonly OpenedPull[] =>
+  readOpenedPulls(
+    db,
+    undefined,
+    sql`e.work_id IN (SELECT value FROM json_each(${JSON.stringify(workIds)}))`,
+  );
+
 interface OpeningRow {
   readonly work_id: string;
   readonly attempt_no: bigint;
@@ -439,6 +478,7 @@ interface OpeningRow {
   readonly host_id: string | null;
   readonly branch_target: string | null;
   readonly base_branch: ExtractedJson;
+  readonly head_branch: ExtractedJson;
 }
 
 // The repository batch retains effects with no attempt to compare their bases.
@@ -447,7 +487,8 @@ function readOpeningRows(db: Queries, sought: SQL, repositoryBatch = false) {
     sql`SELECT e.work_id,e.attempt_no,${openedPullNumber} AS number,
         json_extract(e.target_body,'$.repo') AS repo,a.host_id,
         ${repositoryBatch ? sql`NULL` : publicationBranch} AS branch_target,
-        ${repositoryBatch ? sql`json_extract(e.target_body,'$.baseBranch')` : sql`NULL`} AS base_branch
+        ${repositoryBatch ? sql`json_extract(e.target_body,'$.baseBranch')` : sql`NULL`} AS base_branch,
+        ${repositoryBatch ? sql`json_extract(e.target_body,'$.headBranch')` : sql`NULL`} AS head_branch
       FROM effect AS e ${repositoryBatch ? sql`LEFT JOIN` : sql`JOIN`} attempt AS a
         ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
       WHERE ${sought} ORDER BY e.work_id,e.attempt_no`,
@@ -465,6 +506,12 @@ function openedPullOf(row: OpeningRow, pullId: string): OpenedPull | undefined {
   };
 }
 
+const sameOpening = (a: Opening, b: Opening) =>
+  a.work_id === b.work_id &&
+  a.repo === b.repo &&
+  a.branch === b.branch &&
+  a.baseBranch === b.baseBranch;
+
 /** Group one repository's opening effects using the same scope as a lookup
  * by pull ID, including attempts on issues from an external tracker. */
 export function openedPullsIn(
@@ -474,7 +521,11 @@ export function openedPullsIn(
 ): ReadonlyMap<string, SharedPullOpenings> {
   const found = new Map<
     string,
-    { pulls: OpenedPull[]; bases: ExtractedJson[] }
+    {
+      pulls: OpenedPull[];
+      bases: ExtractedJson[];
+      rounds: Opening[];
+    }
   >();
   for (const row of readOpeningRows(
     db,
@@ -488,10 +539,18 @@ export function openedPullsIn(
     const pullId = `pull:${forge}:${repository}:${number}`;
     let openings = found.get(pullId);
     if (!openings) {
-      openings = { pulls: [], bases: [] };
+      openings = { pulls: [], bases: [], rounds: [] };
       found.set(pullId, openings);
     }
     openings.bases.push(row.base_branch);
+    const round = {
+      work_id: row.work_id,
+      repo: row.repo?.toLowerCase() ?? null,
+      branch: row.head_branch,
+      baseBranch: row.base_branch,
+    } as Opening;
+    if (!openings.rounds.some((known) => sameOpening(known, round)))
+      openings.rounds.push(round);
     const opened = openedPullOf(row, pullId);
     if (opened) openings.pulls.push(opened);
   }

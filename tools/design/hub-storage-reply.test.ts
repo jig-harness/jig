@@ -12,7 +12,7 @@ import {
 } from "../../packages/hub/src/server/reply.ts";
 import type { HubReply } from "../../packages/hub/src/server/types.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
-import { accepted, grant } from "./hub-storage-fixture.ts";
+import { accepted, grant, ownerEnrollment } from "./hub-storage-fixture.ts";
 import {
   heldLog,
   hold,
@@ -168,6 +168,59 @@ test("a claim reply that waited past its lease is refused under the fence", asyn
   gate.release();
   expect(await writing).toEqual(accepted);
   expect(sent(await queued)).toEqual({
+    status: 409,
+    signed: true,
+    kind: "error",
+    code: "lease-expired",
+  });
+});
+
+test("an owner duty claim is signed only while the owner lease is live", async () => {
+  using f = recoveryFixture();
+  const repo = "sample/widgets";
+  ownerEnrollment(f.db, { ...grant, subject: runner.hostId }, repo);
+  let clock = 220;
+  using hub = await open(f, { now: () => clock });
+  const serving = context(hub, () => clock);
+  const ownerDuty = { repo, ownerLeaseId: "9".repeat(32), ownerGeneration: 1 };
+  const claim = {
+    ...(await offerToRunner(hub, runner, undefined, "duty:test", {
+      ownerDuty,
+    })),
+    leaseId: "e".repeat(32),
+    ...ownerDuty,
+  };
+  const expiresAtMs = 450;
+  expect(
+    await hub.grantOwnerLease({
+      ...claim,
+      id: "owner-acquire",
+      idempotencyKey: "owner-acquire",
+      repository: repo,
+      leaseId: ownerDuty.ownerLeaseId,
+      expiresAtMs,
+    }),
+  ).toMatchObject(accepted);
+  const claimed = await hub.claimWork(claim);
+  if (!claimed.ok) throw new Error(claimed.code);
+  const { grantedAtMs: serverTimeMs, ...receipt } = claimed.value;
+  const granted = envelope("work.granted", {
+    ...receipt,
+    serverTimeMs,
+    instanceId: initial.instanceId,
+    hostId: claim.hostId,
+    incarnation: claim.boot,
+    authorityGeneration: claim.authorityGeneration,
+    grantRevision: claim.grantRevision,
+    target: { dutyKind: "notice", noticeKey: "notice", occurrenceId: "first" },
+  });
+  expect(sent(await guard(serving, granted))).toMatchObject({
+    status: 200,
+    signed: true,
+    kind: "work.granted",
+  });
+  clock = expiresAtMs;
+  expect(sent(await guard(serving, granted))).toEqual({
     status: 409,
     signed: true,
     kind: "error",

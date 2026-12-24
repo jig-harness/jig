@@ -367,10 +367,10 @@ past cutover.
 - **Sender → Recipient / Audience:** Viewer, CLI or Enrolled Host → Hub · `feed`, `auth` or `host`
 - **Hub instance / Subject:** Context-only message addressed to an issue, pull request or attempt
 - **Permission:** Caller holds write-context permission within authorized scope (with CSRF for browser callers)
-- **Preconditions:** Bounded plain text (max 8 KiB); `idempotencyKey`
-- **State transition / Durable decision point:** Stores context message scoped to authorized recipients; **never** triggers retry, authorizes a write, answers a parked decision or alters eligibility (`ADR-0014` v1.3)
+- **Preconditions:** Bounded plain text (max 8 KiB); `idempotencyKey`; a `message` or a `question`; the due date, what an answer frees (the work that waits for it), whether a phone is enough or a computer is needed, and where the answer is given, each `null` when the sender does not state it
+- **State transition / Durable decision point:** Stores context message scoped to authorized recipients, at most 60 a sender per hour in one repository; **never** triggers retry, authorizes a write, answers a parked decision or alters eligibility (`ADR-0014` v1.3)
 - **Allowed effects:** Advisory context visible only to authorized recipients
-- **Transport / Route & Proof:** `POST /feed/inbox` (`feed`/`auth`) or `POST /v1/inbox` (`host`, Layer 1 `RFC 9421`)
+- **Transport / Route & Proof:** `POST /feed/inbox` (`feed`/`auth`, built outside the frozen Hub 1.0 contract) or `POST /v1/inbox` (`host`, Layer 1 `RFC 9421`, not yet built)
 - **Limits, Timeouts & Retries:** Body max 16 KiB; 2s deadline; idempotent by `idempotencyKey`
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `csrf-failed`, `outside-scope`, `key-reused`, `payload-too-large`, `rate-limited`
 
@@ -381,10 +381,10 @@ past cutover.
 - **Sender → Recipient / Audience:** Viewer, CLI or Enrolled Host → Hub · `feed`, `auth` or `host`
 - **Hub instance / Subject:** Scoped inbox messages for an issue, pull request or attempt
 - **Permission:** Caller's current grant covers the target
-- **Preconditions:** Bounded `limit` (`1..100`) and optional `pageCursor`
-- **State transition / Durable decision point:** Read-only query returning sanitized context messages tagged as untrusted data
+- **Preconditions:** Bounded `limit` (`1..100`) and optional `pageCursor` (not yet built: a reply counts what it leaves out)
+- **State transition / Durable decision point:** Read-only query returning sanitized context messages tagged as untrusted data, as one list: the first due first, those without a due date after them; a message leaves the list 14 days after it was posted, and the Hub's upkeep removes it within ten minutes, purges its text and frees its key
 - **Allowed effects:** Display/context read only; reading inbox text never confers authority
-- **Transport / Route & Proof:** `POST /feed/inbox/list` (`feed`/`auth`) or `POST /v1/inbox/list` (`host`, Layer 1 `RFC 9421`)
+- **Transport / Route & Proof:** `POST /feed/inbox/list` (`feed`/`auth`, built outside the frozen Hub 1.0 contract) or `POST /v1/inbox/list` (`host`, Layer 1 `RFC 9421`, not yet built)
 - **Limits, Timeouts & Retries:** Response max 512 KiB; 2s deadline
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `outside-scope`, `grant-stale`, `rate-limited`
 

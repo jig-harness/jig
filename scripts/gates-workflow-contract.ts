@@ -1,11 +1,18 @@
 // What gates.yml and nightly.yml must hold for the separate suites to run, which
-// gates.test.ts compares them with.
+// gates-workflow-contract.test.ts compares them with.
+import { isRecord } from "../lib/record.ts";
+
 export type SuiteContract = {
   if?: string;
   needs?: string;
   stepIf?: string;
   /** Additional step env variables allowed (and required to match) beyond nightly baseline env. */
   stepEnv?: Record<string, RegExp>;
+  /**
+   * Steps that must run unconditionally before the suite's step, each by its
+   * exact name and command, so a job cannot lose its setup and still count.
+   */
+  setup?: readonly { name: string; run: RegExp }[];
   /** The runner the job must name, where the suite needs one platform. */
   runsOn?: string;
   /** Whether the suite may set the nightly's baseline environment: only a nightly contract does. */
@@ -15,6 +22,9 @@ export type SuiteContract = {
 // On pull requests the drive-pr and procedures suites run when their area is
 // affected, the CI hold is off and the event is not another label's, after the
 // job that resolves the areas; every night they run unconditionally.
+// The procedures suite's confined checks need bubblewrap's user-namespace
+// profile and a user service manager started before any test runs, so its
+// pull-request job must also run the exact setup step ahead of the suite.
 // The website's suite runs in the gate-set job, which runs whenever the hold
 // is off and the event is not another label's, as a step selected by the
 // website area and run in the one matrix leg that takes the checks part, so
@@ -27,9 +37,12 @@ export const PR_SUITE: SuiteContract = {
   needs: "areas",
   if: `\${{ ${DRIVE_PR_AREA} && ${NOT_HELD} && ${NOT_A_MIRROR} }}`,
 };
+const CONFINEMENT_SETUP_RUN =
+  /^set -euo pipefail\nbash \.github\/scripts\/allow-bubblewrap-userns\.sh\nuid=\$\(id -u\)\nsudo loginctl enable-linger "\$\(id -un\)"\nsudo systemctl start "user@\$uid\.service"\n\{\n {2}echo "XDG_RUNTIME_DIR=\/run\/user\/\$uid"\n {2}echo "DBUS_SESSION_BUS_ADDRESS=unix:path=\/run\/user\/\$uid\/bus"\n\} >> "\$GITHUB_ENV"\n?$/;
 const PR_PROCEDURES_SUITE: SuiteContract = {
   needs: "areas",
   if: `\${{ ${PROCEDURES_AREA} && ${NOT_HELD} && ${NOT_A_MIRROR} }}`,
+  setup: [{ name: "Allow confined checks", run: CONFINEMENT_SETUP_RUN }],
   stepEnv: { JIG_REQUIRE_CONFINEMENT: /^1$/ },
   runsOn: "ubuntu-latest",
 };
@@ -55,7 +68,7 @@ export function runnerAllowed(
 
 /** A job's strategy, as the nightly matrix jobs name their platform rows. */
 export type MatrixJob = {
-  strategy?: { matrix?: { include?: unknown } };
+  strategy?: { matrix?: unknown };
 };
 
 /**
@@ -64,7 +77,8 @@ export type MatrixJob = {
  * is malformed.
  */
 export function nightlyMatrixPlatforms(job: MatrixJob): string[] {
-  const include = job.strategy?.matrix?.include;
+  const matrix = job.strategy?.matrix;
+  const include = isRecord(matrix) ? matrix.include : undefined;
   if (!Array.isArray(include)) return [];
   const rows = include as Record<string, unknown>[];
   const valid = rows.every(
