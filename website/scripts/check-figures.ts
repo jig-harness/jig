@@ -144,15 +144,20 @@ async function pressOne(page: Page, figure: number, c: number, window: Window) {
   );
 }
 
+/** Presses every control of the page's figures and says how many it found. */
 async function pressAll(page: Page, path: string, window: Window) {
+  let found = 0;
   const figures = page.locator(FIGURES);
   for (let f = 0; f < (await figures.count()); f += 1) {
     const controls = await figures.nth(f).locator(CONTROLS).count();
     const where = `${path} at ${window.width}x${window.height}, figure ${f + 1}`;
+    if (!controls) problems.push(`${where}: no control to press`);
+    found += controls;
     for (let c = 0; c < controls; c += 1)
       for (const what of await pressOne(page, f, c, window))
         problems.push(`${where}: ${what}`);
   }
+  return found;
 }
 
 async function visit(
@@ -166,10 +171,8 @@ async function visit(
   const page = await context.newPage();
   await page.goto(origin + path);
   await page.evaluate(() => document.fonts.ready);
-  const pressed = presses;
-  await pressAll(page, path, window);
-  if (presses === pressed)
-    problems.push(`${path} at ${width}: no control to press`);
+  if (!(await pressAll(page, path, window)))
+    problems.push(`${path} at ${width}: no figure to press`);
   await context.close();
 }
 
