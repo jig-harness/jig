@@ -430,24 +430,24 @@ check concluded `cancelled`; another failed job in the same cancelled run
 still counts as failing. Once a run of the same workflow on this head, started no
 earlier, has completed with a result (for a re-run, from its latest attempt, or
 carried from an earlier attempt by a job that started no earlier than the
-cancelled run),
-the cancelled run's checks no longer count, under whatever name they carry,
-except that a failed check stays when the replacing runs report its name only
-as skipped, and a cancelled job stays when the replacing runs report its name
-only as skipped without any of them completing successfully, or report a plain
-name only under prefix-extending names (`tests (1/2)` for `tests`) and any of
-them has no result. A successful replacing run's skip of an ordinary cancelled
-job replaces it by exact name or by matching expanded legs of an unexpanded
-matrix template, because that run left the job out by design; a replacing run
-that failed, was cancelled or never started does not, nor does a retained skip
-from an earlier attempt of a partial re-run. Every known matrix leg needs a
-report, including legs that share a name in the cancelled run. A skip leaves a timed-out job or
-a cancellation that occurred after a standing recovery request in the verdict.
-Recovery waits to check timeout annotations while the workflow is running.
-If the annotations listing is incomplete or the recovery record is
-unreadable, the skip leaves the cancellation in the verdict. The event
-that started either run does not matter. A failure beside a cancelled check is
-still a failure, and reads `failing: …`. When every failing check is a job of a run that concluded
+cancelled run), the cancelled run's checks no longer count, under whatever name
+they carry, except that a failed check stays when the replacing runs report its
+name only as skipped, and a cancelled job stays when the replacing runs report
+its name only as skipped without any of them completing successfully, or report
+a plain name only under prefix-extending names (`tests (1/2)` for `tests`) and
+any of them has no result. A successful replacing run's skip of an ordinary
+cancelled job replaces it by exact name or by matching expanded legs of an
+unexpanded matrix template, because that run left the job out by design; a
+replacing run that failed, was cancelled or never started does not, nor does a
+retained skip from an earlier attempt of a partial re-run. Every known matrix
+leg needs a report, including legs that share a name in the cancelled run. A
+skip leaves a timed-out job or a cancellation that occurred after a standing
+recovery request in the verdict. Recovery waits to check timeout annotations
+while the workflow is running. If the annotations listing is incomplete or the
+recovery record is unreadable, the skip leaves the cancellation in the verdict.
+The event that started either run does not matter. A failure beside a cancelled
+check is still a failure, and reads `failing: …`.
+When every failing check is a job of a run that concluded
 `cancelled` (an always-run aggregator fails when a job it needs was cancelled),
 no commit status fails beside them and a cancelled job in them is unreplaced,
 the drive recovers that run as it

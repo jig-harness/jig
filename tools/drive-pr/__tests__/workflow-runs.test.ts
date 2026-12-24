@@ -438,6 +438,15 @@ describe("a cancelled check never reads as passing", () => {
     expect(partialRerun(legs, [skip], [skip, skip, lint])).toBe("green");
   });
 
+  it("needs a partial rerun's results to cover every cancelled leg that shares a name", () => {
+    const legs = ["gate", "gate"];
+    const passed = ["gate", "success"] as const;
+    expect(cancelledLeft(legs, [], [passed, lint])).toBe(2);
+    expect(cancelledLeft(legs, [passed], [lint])).toBe(2);
+    expect(cancelledLeft(legs, [passed], [passed, lint])).toBe(0);
+    expect(cancelledLeft(legs, [], [passed, passed])).toBe(0);
+  });
+
   it("keeps a passed leg's result when its own run repeats the cancelled one", () => {
     const jobs = [
       job("gate", "success", 40, { started: T0 }),

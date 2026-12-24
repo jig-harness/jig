@@ -342,17 +342,18 @@ function keepsCancellationOnSkip(
  * latest attempt; a result carried from an earlier attempt counts when its job
  * started no earlier than the cancelled run. Any other retained report still
  * marks the job as belonging to the workflow, so a partial re-run that omitted
- * it does not retire another run's cancellation. Skips must also cover every
- * same-named leg the cancelled run is known to have. A successor that reports
- * the name without a result (it skipped) answers nothing for a failed job, when
- * the successor run did not complete successfully (it failed, was cancelled or
- * never got going), or when `opts` holds the check out of skip replacement, so
- * the job stays unless another successor did supply a result. A successor that
- * reports a plain name only under prefix-extending names (`tests (1/2)` or
- * `tests (integration)` for `tests`) answers it only when every one of them
- * has a result: without an unexpanded template, a separate job whose name
- * merely extends this one's reads as a leg, so the ambiguity keeps the check
- * rather than passing it. Jobs that passed never stay.
+ * it does not retire another run's cancellation. Skips, and a re-run's results,
+ * must cover every same-named leg the cancelled run is known to have. A
+ * successor that reports the name without a result (it skipped) answers nothing
+ * for a failed job, when the successor run did not complete successfully (it
+ * failed, was cancelled or never got going), or when `opts` holds the check out
+ * of skip replacement, so the job stays unless another successor did supply a
+ * result. A successor that reports a plain name only under prefix-extending
+ * names (`tests (1/2)` or `tests (integration)` for `tests`) answers it only
+ * when every one of them has a result: without an unexpanded template, a
+ * separate job whose name merely extends this one's reads as a leg, so the
+ * ambiguity keeps the check rather than passing it. Jobs that passed never
+ * stay.
  */
 function answeredBySkip(
   job: JobEvidence,
@@ -383,7 +384,10 @@ function answeredBySkip(
       skipAllowed &&
       successor.conclusion === "success" &&
       hasResult(successor, jobs);
-    if (answersEveryLeg(job, reports, legs, successors.since, canSkipReplace))
+    if (
+      reportsAnswer(job, reports, canSkipReplace) &&
+      coversEveryLeg(reports, legs, successors.since, successor.attempt > 1)
+    )
       return false;
   }
   return reported;
@@ -425,34 +429,52 @@ function successorReports(
   return null;
 }
 
-/**
- * Whether the reports answer the cancelled job. Check runs carry no leg
- * identity, so legs that share a name are told apart only by their number.
- */
-function answersEveryLeg(
+/** Whether each report of the latest attempt is a result or an allowed skip. */
+function reportsAnswer(
   job: JobEvidence,
-  reports: SuccessorReports,
-  legs: number,
-  since: number,
+  { latest, exact }: SuccessorReports,
   canSkipReplace: boolean,
 ): boolean {
-  const { latest, earlier } = reports;
-  const answers = latest.every(
+  return latest.every(
     (report) =>
       hasCompletedResult(report) ||
-      (canSkipReplace && isSkipOf(job, report, reports.exact)),
+      (canSkipReplace && isSkipOf(job, report, exact)),
   );
-  if (!answers) return false;
-  const skips = latest.some((report) => !hasCompletedResult(report));
-  if (skips && latest.length < legs) return false;
+}
+
+/**
+ * Whether the reports cover the cancelled job's `legs` and every report an
+ * earlier attempt left. Check runs carry no leg identity, so legs that share a
+ * name are told apart only by their number. A first attempt lists every leg it
+ * has, so its results need no count; a partial re-run can leave some out.
+ */
+function coversEveryLeg(
+  { latest, earlier }: SuccessorReports,
+  legs: number,
+  since: number,
+  rerun: boolean,
+): boolean {
+  const skips = !latest.every(hasCompletedResult);
+  const repeated = new Set(latest.map((report) => report.name));
+  const carried = earlier.filter(
+    (report) =>
+      isCarriedResult(report, since) &&
+      // A repeated name leaves open which leg an earlier failure was.
+      (!repeated.has(report.name) ||
+        PASSING_CONCLUSIONS.has(report.conclusion ?? "")),
+  );
+  // A skip may be of the very leg that passed before.
+  const answers = latest.length + (skips ? 0 : carried.length);
+  if ((skips || rerun) && answers < legs) return false;
   const names = new Set(earlier.map((report) => report.name));
-  return [...names].every((name) =>
-    coversRetained(
-      latest.filter((report) => report.name === name),
-      earlier.filter((report) => report.name === name),
-      since,
-    ),
-  );
+  return [...names].every((name) => {
+    const named = (report: JobEvidence) => report.name === name;
+    return coversRetained(
+      latest.filter(named),
+      earlier.filter(named).length,
+      carried.filter(named).length,
+    );
+  });
 }
 
 function isSkipOf(
@@ -486,22 +508,16 @@ function knownLegs(
 
 /**
  * Whether one name's reports in the latest attempt cover those retained from
- * earlier attempts. A carried result answers for its own leg. Beside a skip it
- * does not: the skip may be of the very leg that passed before.
+ * earlier attempts. A carried result answers for its own leg, but not beside a
+ * skip of its name.
  */
 function coversRetained(
   latest: readonly JobEvidence[],
-  earlier: readonly JobEvidence[],
-  since: number,
+  retained: number,
+  carried: number,
 ): boolean {
-  if (!latest.every(hasCompletedResult)) return latest.length >= earlier.length;
-  const carried = earlier.filter(
-    (report) =>
-      isCarriedResult(report, since) &&
-      // A repeated name leaves open which leg an earlier failure was.
-      (latest.length === 0 || PASSING_CONCLUSIONS.has(report.conclusion ?? "")),
-  );
-  return latest.length >= earlier.length - carried.length;
+  const owed = latest.every(hasCompletedResult) ? retained - carried : retained;
+  return latest.length >= owed;
 }
 
 /**
