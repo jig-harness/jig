@@ -15,10 +15,30 @@ decision that will hold for a long time is recorded as a
 [decision record](docs/adr/) so that the next person, or the next agent
 session, finds it.
 
-Agents write most of Jig's changes and drive most of its reviews. They do
-not decide: every pull request to Jig is merged by a person
-([ADR-0003](docs/adr/ADR-0003-a-person-merges.md)), and the decisions below
-stay with a person whatever an agent proposes.
+Agents write most of Jig's changes and drive most of its reviews. Under a
+grant from the maintainer they also merge the routine ones. The decisions
+below stay with a person whatever an agent proposes.
+
+## Who merges
+
+- **Routine changes** are merged by an agent, after an independent check: a
+  session that did not write the change reads it and finds it sound. The
+  maintainer grants this and can withdraw it at any time.
+- **These changes** merge only after the maintainer's own approval of that
+  pull request:
+  - security;
+  - sign-in or authorization;
+  - releases;
+  - workflows (`.github/`);
+  - the licence;
+  - governance, which includes this page;
+  - the merge rules themselves, which include what makes a pull request ready
+    to merge.
+
+A change that may belong to the second group is treated as if it does. An
+agent checks such a change, says what it found and leaves the pull request
+open. [ADR-0003](docs/adr/ADR-0003-a-person-merges.md) records the rule and
+what GitHub enforces of it.
 
 ## What stays with a person
 

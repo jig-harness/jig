@@ -96,9 +96,11 @@ Details in [CONTRIBUTING.md](CONTRIBUTING.md).
   [ADR-0007](docs/adr/ADR-0007-source-file-size-ratchet.md).
 - **Parallel worktrees**: reuse a branch before creating one, never use
   `git stash`, install only with `bun install`.
-- **Pull requests** open as drafts and drive until every thread resolves. Leave
-  merging to a person or the dispatcher under the default branch's
-  [delegated merge policy](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
+- **Pull requests** open as drafts and drive until every thread resolves. Never
+  merge a change you wrote; merge another's only if the maintainer set you to
+  and it is routine: security, sign-in, authorization, releases,
+  workflows, licence, governance and merge rules need the maintainer's approval
+  ([ADR-0003](docs/adr/ADR-0003-a-person-merges.md)).
   After merge, [`/jig:followup`](plugin/skills/followup/SKILL.md) settles
   remaining arms (including Jig's `followup.arms` in `.config/jig.yaml`).
 - **File issues through `/jig:file-issue`** (or `do-item tracker create` after

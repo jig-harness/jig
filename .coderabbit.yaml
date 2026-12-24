@@ -4,11 +4,11 @@
 # CodeRabbit's defaults is set; the reasons are in the comments.
 #
 # Posture: comment-only, like every other reviewer here (.config/ai-review.yaml).
-# Nothing below may make CodeRabbit block a merge: a person merges, and each
-# finding is decided in the review loop. So no pre-merge check runs in `error`
-# mode and `request_changes_workflow` stays off. drive-pr reads CodeRabbit's
-# native comment format (severity line, confirmation marker), so the comment
-# shape is left as CodeRabbit writes it.
+# Nothing below may make CodeRabbit block a merge: each finding is decided in
+# the review loop, and docs/adr/ADR-0003-a-person-merges.md says who merges.
+# So no pre-merge check runs in `error` mode and `request_changes_workflow`
+# stays off. drive-pr reads CodeRabbit's native comment format (severity line,
+# confirmation marker), so the comment shape is left as CodeRabbit writes it.
 #
 # Trust: CodeRabbit reads this file from the branch under review, so a pull
 # request can change how CodeRabbit reviews it. Nothing relies on this file

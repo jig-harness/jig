@@ -179,7 +179,7 @@ in `website/` and look at it in both themes.
    questions for a person; and the line the repository asks for about the
    audit ("The audit: nothing changes, the site is not something
    `/jig:audit` scores", unless this run changed something it does score).
-3. Offer to drive it with `/jig:drive-pr`. A person merges.
+3. Offer to drive it with `/jig:drive-pr`. Do not merge it yourself.
 
 ## Phase 6 — Report
 
