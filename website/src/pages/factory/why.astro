@@ -17,7 +17,7 @@ import "../../styles/board.css";
     <div class="opening">
       <h1 class="display">Agents write faster than people <em>can review.</em></h1>
       <p class="lede">
-        A team that uses coding agents soon has open pull requests that nobody has read. Another agent makes that list
+        A team that uses coding agents can soon have open pull requests that nobody has read. Another agent makes that list
         longer. Jig lets agents find and repair mistakes before they ask a person to read the change.
       </p>
     </div>
@@ -43,9 +43,11 @@ import "../../styles/board.css";
           change again after the repair.
         </p>
         <p>
-          With Jig, the agent reads your team's written rules before it changes code. The checks your team requires run
-          on each new version. Another agent, which did not write the change, reviews it, and every comment gets a
-          repair or a reasoned answer. After a limited number of rounds the agents stop and ask a person.
+          With Jig, the agent works from the rules your team has written into its instruction files. All but very small
+          changes are reviewed before the pull request opens, and your team can have another agent review the pull
+          request as well. What a reviewing agent finds is repaired, answered with a reason or left for a person. The
+          checks your team requires must pass on the final version. After a limited number of rounds the agents stop and
+          ask a person.
         </p>
         <a class="go" href="/factory/line/">Follow one change through these steps</a>
       </div>
@@ -55,8 +57,8 @@ import "../../styles/board.css";
       <h2 class="display">What people stay accountable for</h2>
       <div>
         <p>
-          People decide what to build and whether an issue is clear enough to start. They answer the questions an agent
-          stops on, and they decide what goes to production. A person merges by default. If a merged change breaks
+          People decide what to build, and they mark the issues that need a person first. They answer the questions an
+          agent stops on, and they should decide what goes to production. A person merges by default. If a merged change breaks
           something, your team answers for it, also when every check passed and the reviewing agent had no comment.
         </p>
         <p>
@@ -89,8 +91,8 @@ import "../../styles/board.css";
         </p>
         <HubNote />
         <p>
-          Company single sign-on for the hub is planned. Jig is open source with one maintainer and offers no support
-          contract, so a team that needs one should not depend on it.
+          Company single sign-on for the hub is planned. Jig is open source with one maintainer. It offers no support
+          contract, so a team that needs a support contract should not depend on it.
         </p>
       </div>
     </div>

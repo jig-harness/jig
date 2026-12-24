@@ -39,7 +39,7 @@ export const CROWDS: readonly (Step & { mark: string; agents: number })[] = [
     agents: 4,
     mark: "4",
     title: "With four agents, unchecked changes pile up",
-    text: "A person finds every mistake in a change that comes straight from an agent, so changes wait. Where Jig's checks and review come first, agents repair what these find, and nothing waits.",
+    text: "A person has to find the mistakes in a change that comes straight from an agent, so changes wait. Where Jig's checks and review come first, agents repair what these find, and nothing waits.",
   },
   {
     id: "eight-agents",
