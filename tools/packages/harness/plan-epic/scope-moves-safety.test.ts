@@ -230,8 +230,8 @@ describe("only what the planner can vouch for counts", () => {
       await origPost(key, body);
       if (key === "ENG-1") posted = true;
     };
-    const origList = t.listComments.bind(t);
-    t.listComments = async (key) => {
+    const origList = t.issueComments.bind(t);
+    t.issueComments = async (key) => {
       if (posted && key === "ENG-1") throw new Error("read failed");
       return origList(key);
     };
@@ -329,12 +329,16 @@ describe("only what the planner can vouch for counts", () => {
       await origPost(key, body);
       if (key === "ENG-1") posted = true;
     };
-    const origList = t.listComments.bind(t);
-    t.listComments = async (key) => {
-      const comments = await origList(key);
-      return posted && key === "ENG-1"
-        ? comments.filter((c) => c.body !== destination)
-        : comments;
+    const origList = t.issueComments.bind(t);
+    t.issueComments = async (key) => {
+      const { uuid, comments } = await origList(key);
+      return {
+        uuid,
+        comments:
+          posted && key === "ENG-1"
+            ? comments.filter((c) => c.body !== destination)
+            : comments,
+      };
     };
     await applyPlan(t, "ENG-1", p, first.digest, withEvidence(), now);
     expect(followUps(t)).toHaveLength(1);
@@ -367,12 +371,16 @@ describe("only what the planner can vouch for counts", () => {
       await origPost(key, body);
       if (key === "ENG-1") posted = true;
     };
-    const origList = t.listComments.bind(t);
-    t.listComments = async (key) => {
-      const comments = await origList(key);
-      return posted && key === "ENG-1"
-        ? comments.filter((c) => c.body !== newer)
-        : comments;
+    const origList = t.issueComments.bind(t);
+    t.issueComments = async (key) => {
+      const { uuid, comments } = await origList(key);
+      return {
+        uuid,
+        comments:
+          posted && key === "ENG-1"
+            ? comments.filter((c) => c.body !== newer)
+            : comments,
+      };
     };
     await applyPlan(t, "ENG-1", p, first.digest, withEvidence(), now);
     expect(t.issue("ENG-3").parent).toBe("ENG-91");
@@ -411,18 +419,21 @@ describe("only what the planner can vouch for counts", () => {
 
   it("refuses before writing when trusted destination markers tie at the same newest time", async () => {
     const t = await waiting();
-    t.listComments = async () => [
-      {
-        body: `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-90"} -->`,
-        self: true,
-        createdAt: "2026-12-09T10:00:00.000Z",
-      },
-      {
-        body: `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-91"} -->`,
-        self: true,
-        createdAt: "2026-12-09T10:00:00.000Z",
-      },
-    ];
+    t.issueComments = async () => ({
+      uuid: "ENG-1",
+      comments: [
+        {
+          body: `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-90"} -->`,
+          trusted: true,
+          createdAt: "2026-12-09T10:00:00.000Z",
+        },
+        {
+          body: `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-91"} -->`,
+          trusted: true,
+          createdAt: "2026-12-09T10:00:00.000Z",
+        },
+      ],
+    });
     const p = movePlan();
     const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
     t.writes.length = 0;
