@@ -692,7 +692,14 @@ describe("records an earlier release kept", () => {
     );
   });
 
-  it("complete a carry the lock refused at the next resolve, a memoized one included", async () => {
+  /**
+   * The lock refuses the owner's carry with `code` while the first resolve's
+   * 60 ms deadline runs out; the next resolve completes it on the memoized
+   * owner. The deadline runs on a pinned clock that only the carry's wait
+   * moves: real time on a slow runner could spend it before discovery
+   * answers, and the first resolve would name the unverified record.
+   */
+  async function completeRefusedCarry(code: string): Promise<void> {
     const path = databasePath();
     const env = { GH_TOKEN: "token-a" };
     const store = sqliteBudgetStore(path);
@@ -701,54 +708,35 @@ describe("records an earlier release kept", () => {
       ...store,
       update: (key, change, nonblocking) => {
         if (busy && key !== legacyGithubCredential(env))
-          throw Object.assign(new Error("database is locked"), {
-            code: "SQLITE_BUSY",
-          });
+          throw Object.assign(new Error("database is locked"), { code });
         return store.update(key, change, nonblocking);
       },
     };
+    let now = currentMs();
     const owners = githubOwnerResolver({
-      owners: sqliteOwnerStore(path, currentMs),
+      owners: sqliteOwnerStore(path, () => now),
       budget: flaky,
       discover: discovery({ "token-a": 3 }).discover,
+      clock: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
     });
-    const until = currentMs() + 600_000;
+    const until = now + 600_000;
     store.update(legacyGithubCredential(env), () => held(until));
     const found = await owners.resolve(env, 60);
+    expect(found.verified).toBe(true);
     expect(store.read(found.owner)).toBeNull();
     busy = false;
     expect((await owners.resolve(env)).owner).toBe(found.owner);
     expect(store.read(found.owner)?.limitedUntil).toBe(until);
-  });
+  }
 
-  it("complete a carry the lock refused with an extended busy code too", async () => {
-    const path = databasePath();
-    const env = { GH_TOKEN: "token-a" };
-    const store = sqliteBudgetStore(path);
-    let busy = true;
-    const flaky: BudgetStore = {
-      ...store,
-      update: (key, change, nonblocking) => {
-        if (busy && key !== legacyGithubCredential(env))
-          throw Object.assign(new Error("database is locked"), {
-            code: "SQLITE_BUSY_RECOVERY",
-          });
-        return store.update(key, change, nonblocking);
-      },
-    };
-    const owners = githubOwnerResolver({
-      owners: sqliteOwnerStore(path, currentMs),
-      budget: flaky,
-      discover: discovery({ "token-a": 3 }).discover,
-    });
-    const until = currentMs() + 600_000;
-    store.update(legacyGithubCredential(env), () => held(until));
-    const found = await owners.resolve(env, 60);
-    expect(store.read(found.owner)).toBeNull();
-    busy = false;
-    expect((await owners.resolve(env)).owner).toBe(found.owner);
-    expect(store.read(found.owner)?.limitedUntil).toBe(until);
-  });
+  it("complete a carry the lock refused at the next resolve, a memoized one included", () =>
+    completeRefusedCarry("SQLITE_BUSY"));
+
+  it("complete a carry the lock refused with an extended busy code too", () =>
+    completeRefusedCarry("SQLITE_BUSY_RECOVERY"));
 
   it("wait for a carry the lock refused, within the call's deadline, before the owner is used", async () => {
     const path = databasePath();

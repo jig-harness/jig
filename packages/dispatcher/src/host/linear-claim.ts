@@ -32,7 +32,7 @@ import { IssueIneligible } from "./issue.ts";
 import { pause, untilRead } from "./lease.ts";
 import { isPausedBy } from "./pause.ts";
 import { ProgramFailed } from "./process.ts";
-import { RequestLimited } from "./request-limit.ts";
+import { RequestLimited, SpendCapped } from "./request-limit.ts";
 import type { Offer } from "./slot.ts";
 
 const RETRY_MS = 2_000;
@@ -260,6 +260,7 @@ export class LinearClaimDeferred extends ProgramFailed {}
 export function freeEnd(error: ProgramFailed) {
   if (error instanceof LinearClaimDeferred || error instanceof RequestLimited)
     return "tracker-rate-limited";
+  if (error instanceof SpendCapped) return "runner-budget-exhausted";
   return error instanceof IssueIneligible ? "source-ineligible" : undefined;
 }
 

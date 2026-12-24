@@ -1,8 +1,9 @@
 // Scope: the worker thread that holds one PostgreSQL connection for a Hub that
 // waits for each answer. It decides nothing: it sends what it is given.
 import { type MessagePort, workerData } from "node:worker_threads";
+import { PostgresFailure } from "./failure.ts";
 import { type PostgresServer, serverOf } from "./server.ts";
-import { storedRow } from "./values.ts";
+import { heldValue, storedRow } from "./values.ts";
 
 export interface SessionRequest {
   readonly text: string;
@@ -26,6 +27,8 @@ function answer(reply: SessionReply) {
 }
 
 function failed(error: unknown): SessionReply {
+  if (error instanceof PostgresFailure)
+    return { code: error.code, message: error.message };
   const { errno, message } = error as { errno?: unknown; message?: unknown };
   // Only the server gives a five-character code. Class 08 and 57P end the
   // session, so what it was doing has no answer.
@@ -41,7 +44,7 @@ const connecting = serverOf(server).reserve();
 port.on("message", async ({ text, params }: SessionRequest) => {
   try {
     const connection = await connecting;
-    const query = connection.unsafe(text, [...params]);
+    const query = connection.unsafe(text, params.map(heldValue));
     const rows: Record<string, unknown>[] = await (params.length
       ? query
       : query.simple());

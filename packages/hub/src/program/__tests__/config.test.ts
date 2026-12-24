@@ -128,6 +128,37 @@ test("start keeps the operator connection out of the configuration", () => {
       { ...neither, recoveryLogPath, serviceWorker: "off" },
     ])
       expect(() => read(fields)).toThrow();
+
+    // The database too is a file or in PostgreSQL, and then the Hub needs a
+    // place for its own files.
+    const { databasePath, ...without } = JSON.parse(text);
+    const databaseUrlFile = join(dir, "database");
+    writeFileSync(databaseUrlFile, `${url}\n`, { mode: 0o600 });
+    const statePath = join(dir, "state");
+    const stored = (fields: object) => {
+      const file = join(dir, "database.json");
+      writeFileSync(file, JSON.stringify(fields));
+      const { storage } = readConfig(file, "start");
+      expect(readConfig(file, "provision").storage).toEqual(storage);
+      return storage;
+    };
+    expect(stored({ ...without, databaseUrlFile, statePath })).toMatchObject({
+      databasePath: statePath,
+      postgres: { url },
+    });
+    expect(stored({ ...without, databasePath }).postgres).toBe(undefined);
+    for (const fields of [
+      without,
+      { ...without, databaseUrlFile },
+      { ...without, statePath },
+      { ...without, databasePath, databaseUrlFile, statePath },
+      { ...without, databasePath, statePath },
+      { ...without, databaseUrlFile: "relative/url", statePath },
+      { ...without, databaseUrlFile, statePath: "relative/state" },
+    ])
+      expect(() => stored(fields)).toThrow();
+    writeFileSync(databaseUrlFile, "mysql://127.0.0.1/hub");
+    expect(() => stored({ ...without, databaseUrlFile, statePath })).toThrow();
     expect(config.server.serviceWorker).toBe(true);
     writeFileSync(
       join(dir, "sw-off.json"),

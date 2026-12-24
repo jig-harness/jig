@@ -3,9 +3,11 @@
 // Git names an object by its content, so what a commit holds never changes:
 // it is kept, up to a bound, and reused by its OID. Where the branch points
 // and what protects it can change, so neither is kept here.
+import { CHECKPOINT_MOST_TEXT } from "../../core/source-bindings/checkpoint-files.ts";
 import { RegistryOperationError } from "../../core/source-bindings/git-ref-store.ts";
 import { isOid } from "../../core/source-bindings/reader.ts";
 import {
+  CHECKPOINT_PART_PREFIX,
   CHECKPOINT_PATH,
   ORG_DEFAULT_PATH,
 } from "../../core/source-bindings/subjects.ts";
@@ -20,6 +22,7 @@ import {
   type FilePart,
   filesDocument,
   HISTORY,
+  subjectBlobsDocument,
 } from "./github-documents.ts";
 import { RegistryListings } from "./github-listings.ts";
 import { Held } from "./held.ts";
@@ -29,6 +32,13 @@ const MOST_AHEAD = 400;
 const MOST_COMMITS = 50_000;
 /** Characters of paths and texts. */
 const MOST_TEXT = 16_000_000;
+/** Bound both the response size and concurrent requests for subject text. */
+const SUBJECT_BLOBS_PER_QUERY = 50;
+const SUBJECT_QUERIES_AT_ONCE = 8;
+/** Characters of the contents read by their ID: the checkpoint's files. A
+ * successor's verification reads its own checkpoint and the prior one, so
+ * both fit whole, and neither pushes the other out on every pass. */
+const MOST_CHECKPOINT_TEXT = 2 * CHECKPOINT_MOST_TEXT;
 
 /** What each verification reads in every commit it walks, beside the subject's record. */
 const ALWAYS_READ = [ORG_DEFAULT_PATH, CHECKPOINT_PATH];
@@ -47,7 +57,9 @@ interface Wanted {
 
 /** A checkpoint states every subject and stays the same in each commit after it, so it is asked for by its content's ID and its text read once. */
 const partOf = (path: string): FilePart =>
-  path === CHECKPOINT_PATH ? "id" : "text";
+  path === CHECKPOINT_PATH || path.startsWith(CHECKPOINT_PART_PREFIX)
+    ? "id"
+    : "text";
 
 const fileKey = (oid: string, path: string) => `${oid}:${path}`;
 
@@ -117,7 +129,14 @@ export class RegistryObjects {
   );
   /** The content each file holds that is read by its ID, and the text of each such content. */
   readonly #blobs = new Held<string>(MOST_COMMITS, () => 1);
-  readonly #texts = new Held<string>(MOST_TEXT, (_id, text) => text.length);
+  readonly #texts = new Held<string>(
+    MOST_CHECKPOINT_TEXT,
+    (_id, text) => text.length,
+  );
+  readonly #subjectTexts = new Held<string>(
+    MOST_TEXT,
+    (id, text) => id.length + text.length,
+  );
   /** Each commit, with one proven to be before it on its chain. */
   readonly #descends = new Held<true>(MOST_COMMITS, () => 1);
   readonly #listings = new RegistryListings((oid) => this.#ahead(oid));
@@ -152,8 +171,107 @@ export class RegistryObjects {
     oid: string,
     path: string,
   ): Promise<string | null> {
-    const read =
-      this.#held(oid, path) ?? (await this.#readFiles(calls, oid, path));
+    const [read] = await this.#readFiles(
+      calls,
+      oid,
+      [path],
+      [directoryOf(path) ?? path, ...ALWAYS_READ],
+    );
+    return this.#fileText(calls, oid, path, read);
+  }
+
+  /** All checkpoint paths share one paged read-ahead, then their blobs are read together. */
+  async checkpointParts(
+    calls: RegistryCalls,
+    oid: string,
+    paths: readonly string[],
+  ): Promise<(string | null)[]> {
+    const reads = await this.#readFiles(calls, oid, paths, []);
+    const texts = await Promise.allSettled(
+      paths.map((path, i) => this.#fileText(calls, oid, path, reads[i])),
+    );
+    return texts.map((result) => {
+      if (result.status === "rejected") throw result.reason;
+      return result.value;
+    });
+  }
+
+  /** Read each distinct subject blob once across a segment while it fits in the cache. */
+  async subjectFiles(
+    calls: RegistryCalls,
+    oid: string,
+    paths: readonly string[],
+  ): Promise<(string | null)[]> {
+    const ids = await this.#listings.subjectBlobs(calls, oid, paths);
+    const texts = new Map<string, string>();
+    const missing: string[] = [];
+    for (const id of new Set(ids)) {
+      if (id === null) continue;
+      const cached = this.#subjectTexts.get(id);
+      if (cached === undefined) missing.push(id);
+      else texts.set(id, cached);
+    }
+    const perWave = SUBJECT_BLOBS_PER_QUERY * SUBJECT_QUERIES_AT_ONCE;
+    for (let at = 0; at < missing.length; at += perWave) {
+      const queries: Promise<void>[] = [];
+      const end = Math.min(at + perWave, missing.length);
+      for (let start = at; start < end; start += SUBJECT_BLOBS_PER_QUERY)
+        queries.push(
+          this.#readSubjectBlobs(
+            calls,
+            missing.slice(start, start + SUBJECT_BLOBS_PER_QUERY),
+            texts,
+          ),
+        );
+      for (const result of await Promise.allSettled(queries)) {
+        if (result.status === "rejected") throw result.reason;
+      }
+    }
+    return ids.map((id) => {
+      if (id === null) return null;
+      const text = texts.get(id);
+      if (text === undefined)
+        throw new RegistryOperationError(
+          `the subject content ${id} was not read`,
+        );
+      return text;
+    });
+  }
+
+  async #readSubjectBlobs(
+    calls: RegistryCalls,
+    ids: readonly string[],
+    texts: Map<string, string>,
+  ): Promise<void> {
+    const answer = await calls.repository(
+      subjectBlobsDocument(ids.length),
+      Object.fromEntries(ids.map((id, i) => [`b${i}`, id])),
+    );
+    for (const [i, id] of ids.entries()) {
+      const blob = fieldsOf(answer[`b${i}`]);
+      if (blob?.oid !== id)
+        throw new RegistryOperationError(
+          `the subject content ${id} has no matching content ID`,
+        );
+      const problem = blobProblem(blob);
+      if (problem !== null)
+        throw new RegistryOperationError(
+          `the subject content ${id} ${problem}`,
+        );
+      const text = blob.text as string;
+      this.#subjectTexts.set(id, text);
+      texts.set(id, text);
+    }
+  }
+
+  async #fileText(
+    calls: RegistryCalls,
+    oid: string,
+    path: string,
+    read: FileRead | undefined,
+  ): Promise<string | null> {
+    if (read === undefined)
+      throw new RegistryOperationError(`${path} in commit ${oid} was not read`);
     if ("problem" in read)
       throw new RegistryOperationError(
         `${path} in commit ${oid} ${read.problem}`,
@@ -270,7 +388,7 @@ export class RegistryObjects {
   ): Promise<void> {
     const key = fileKey(oid, directory);
     if (!this.#isHeld(oid, directory))
-      await this.#readFiles(calls, oid, directory);
+      await this.#readFiles(calls, oid, [directory], ALWAYS_READ);
     if (this.#directories.get(key) === true) return;
     if (this.#files.get(key) !== null)
       throw new RegistryOperationError(
@@ -379,43 +497,53 @@ export class RegistryObjects {
     return commits;
   }
 
-  /** The files still to read from commit `oid` on, `oid`'s first: `path`, the directory it is in, and what each verification reads too. */
-  #wanted(oid: string, path: string): Wanted[] {
-    const all = [...new Set([path, directoryOf(path) ?? path, ...ALWAYS_READ])];
+  /** The files still to read from commit `oid` on, with requested paths first. */
+  #wanted(
+    oid: string,
+    paths: readonly string[],
+    beside: readonly string[],
+  ): Wanted[] {
+    const all = [...new Set([...paths, ...beside])];
     return this.#ahead(oid)
       .map((commit) => ({
         oid: commit,
         // The file asked for goes first, whatever is held of it.
         paths: all.filter(
           (name) =>
-            (name === path && commit === oid) || !this.#isHeld(commit, name),
+            (commit === oid && paths.includes(name)) ||
+            !this.#isHeld(commit, name),
         ),
       }))
       .filter(({ paths }) => paths.length > 0);
   }
 
-  /** Reads `path` in commit `oid`, and ahead of it. Only the query that holds that commit can fail the read. */
+  /** Reads the requested paths in order. Only the page holding `oid` can fail the read. */
   async #readFiles(
     calls: RegistryCalls,
     oid: string,
-    path: string,
-  ): Promise<FileRead> {
-    const wanted = this.#wanted(oid, path);
-    const queries: Promise<FileRead>[] = [];
+    paths: readonly string[],
+    beside: readonly string[],
+  ): Promise<(FileRead | undefined)[]> {
+    const cached = paths.map((path) => this.#held(oid, path));
+    const missing = paths.filter((_, i) => cached[i] === undefined);
+    if (missing.length === 0) return cached;
+    const wanted = this.#wanted(oid, missing, beside);
+    const queries: Promise<FileRead[]>[] = [];
     for (let at = 0; at < wanted.length; at += COMMITS_PER_QUERY)
       queries.push(
         this.#query(calls, wanted.slice(at, at + COMMITS_PER_QUERY)),
       );
     const [asked] = await Promise.allSettled(queries);
-    if (asked?.status === "fulfilled") return asked.value;
-    throw asked?.reason;
+    if (asked?.status !== "fulfilled") throw asked?.reason;
+    let at = 0;
+    return cached.map((read) => read ?? asked.value[at++]);
   }
 
   /** Asks for the files of up to `COMMITS_PER_QUERY` commits and keeps what is certain; the first of them. */
   async #query(
     calls: RegistryCalls,
     wanted: readonly Wanted[],
-  ): Promise<FileRead> {
+  ): Promise<FileRead[]> {
     const files = wanted.flatMap(({ oid, paths }, commit) =>
       paths.map((path) => ({
         commit,
@@ -447,6 +575,6 @@ export class RegistryObjects {
       if ("blob" in read) this.#blobs.set(key, read.blob);
       return read;
     });
-    return reads[0] ?? { problem: "was not read" };
+    return reads.slice(0, wanted[0]?.paths.length);
   }
 }

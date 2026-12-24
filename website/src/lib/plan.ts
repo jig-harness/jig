@@ -1,60 +1,47 @@
 /**
- * A profile's plan: the modules it targets, in the order to adopt them,
- * each with its level (or the condition under which it applies), and what
- * it leaves for later.
+ * A profile's plan: every module in the order to adopt it, with the level the
+ * profile aims for (or the condition under which it applies), or no level
+ * when the profile leaves the module for later.
  */
 import { modules, profiles } from "./data/index.ts";
 import { LEVEL_NAME, type Level } from "./data/modules.ts";
 import { levelRank } from "./view.ts";
 
-export interface PlanRow {
-  pos: number;
+interface PlanRow {
   id: string;
   title: string;
-  level: Level;
+  /** Absent when the profile sets no target for the module. */
+  level?: Level;
   label: string;
   rank: number;
+  /** The condition a conditional target has; empty for the others. */
   when: string;
 }
 
 export interface Plan {
   id: string;
   name: string;
-  rows: PlanRow[];
-  skipped: { id: string; title: string }[];
-  countNote: string;
+  all: PlanRow[];
 }
 
 export function plans(): Plan[] {
   const p = profiles();
   const title = new Map(modules().map((m) => [m.id, m.title]));
-  return p.profiles.map((prof) => {
-    const rows: PlanRow[] = [];
-    const skipped: { id: string; title: string }[] = [];
-    for (const id of p.order) {
+  return p.profiles.map((prof) => ({
+    id: prof.id,
+    name: prof.name,
+    all: p.order.map((id) => {
       const target = prof.targets[id];
       const cond = prof.conditional[id];
       const level = target ?? cond?.level;
-      if (!level) {
-        skipped.push({ id, title: title.get(id) ?? id });
-        continue;
-      }
-      rows.push({
-        pos: rows.length + 1,
+      return {
         id,
         title: title.get(id) ?? id,
         level,
-        label: LEVEL_NAME[level],
-        rank: levelRank(level),
+        label: level ? LEVEL_NAME[level] : "",
+        rank: level ? levelRank(level) : 0,
         when: !target && cond ? cond.when : "",
-      });
-    }
-    return {
-      id: prof.id,
-      name: prof.name,
-      rows,
-      skipped,
-      countNote: `${rows.length} of ${p.order.length} modules, in the default order`,
-    };
-  });
+      };
+    }),
+  }));
 }

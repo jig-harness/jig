@@ -17,6 +17,8 @@ import {
   dashboardDeadline,
 } from "./dashboard-attention.ts";
 import { FEED_DECISIONS, type FeedChange } from "./feed-changes.ts";
+import type { RepairHostsChanged } from "./host-load.ts";
+import { changedRepairPlaces } from "./repair-place-feed.ts";
 import type { managedPullRoster } from "./followup.ts";
 import { measurementPurgeStamp } from "./measurement/erased.ts";
 import { liveMergeWish } from "./merge-pulls.ts";
@@ -269,7 +271,11 @@ function expandTargetOrders(
   }
 }
 
-export function feedOperations(db: Queries, keepDerived: KeepDerived) {
+export function feedOperations(
+  db: Queries,
+  keepDerived: KeepDerived,
+  repairHostsChanged?: RepairHostsChanged,
+) {
   const serialNow = () =>
     storedInteger(readPosition(db)?.serial ?? 0, "recovery serial");
 
@@ -294,6 +300,17 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
   ) {
     const entries = entriesSince(since.serial);
     const ended = lapsed(db, since.atMs, nowMs, repositoryIds);
+    const repairPlaces = changedRepairPlaces(
+      db,
+      since.atMs,
+      nowMs,
+      repositoryIds,
+      repairHostsChanged?.(since.atMs, nowMs),
+      entries.flatMap(({ hostGrantScopes = [], providerPolicyScopes = [] }) => [
+        ...hostGrantScopes,
+        ...providerPolicyScopes,
+      ]),
+    );
     const targets = new Set([
       ...entries.flatMap((entry) => entry.targets),
       ...ended.targets,
@@ -310,7 +327,11 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
     );
     const orders = entries.flatMap((entry) => entry.work);
     const ordinary =
-      items.size + orders.length + targets.size + ended.work.length;
+      items.size +
+      orders.length +
+      targets.size +
+      ended.work.length +
+      repairPlaces.length;
     for (const workId of waiting) items.add(workId);
     const left = gathered(
       entries.flatMap((entry) => Object.entries(entry.left)),
@@ -331,6 +352,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
         ...orders,
         ...targets,
         ...ended.work,
+        ...repairPlaces,
         ...held.map(({ id }) => id),
       ].map((workId) => [workId, left.get(workId) ?? []]),
     );

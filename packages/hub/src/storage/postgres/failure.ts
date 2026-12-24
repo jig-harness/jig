@@ -1,8 +1,8 @@
 /** A statement that PostgreSQL refused, a connection that gave no answer, or a
  * statement that was never sent. */
 export class PostgresFailure extends Error {
-  /** PostgreSQL's five-character code, `lost` when the answer is missing, or
-   * `deadline` when there was no time left to wait for one. */
+  /** PostgreSQL's five-character code, `lost` when the connection ended, or
+   * `deadline` when the time to wait for an answer was over. */
   readonly code: string;
 
   constructor(code: string, message: string) {

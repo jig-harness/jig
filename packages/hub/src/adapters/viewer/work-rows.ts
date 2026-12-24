@@ -20,6 +20,7 @@ import {
   isPublished,
   pausedLaneOf,
   pausedLaneText,
+  placeText,
   repairText,
   settledText,
   stateOf,
@@ -253,11 +254,12 @@ function rowReason(
   lastSentence: string,
   epicWork: readonly string[],
 ) {
+  const place = placeText(work);
   const decision = work.repair?.decision;
   const timedOut =
     decision?.kind === "person" && decision.reason === "wait-expired";
   const unanswered = unansweredText(work);
-  if (unanswered && !timedOut) return unanswered;
+  if (unanswered && !timedOut) return [unanswered, ...place].join(" ");
   const repair = repairText(work);
   const context = [
     ...pausedLaneText(work),
@@ -276,10 +278,13 @@ function rowReason(
     const read = failed.length ? failed : [unanswered];
     return fitted(
       [...repair, ...read, ...context, lastSentence].filter(Boolean),
-      "",
+      place.join(" "),
     );
   }
-  return fitted(context, [...failed, lastSentence].filter(Boolean).join(" "));
+  return fitted(
+    context,
+    [...failed, ...place, lastSentence].filter(Boolean).join(" "),
+  );
 }
 
 /** A completion claim also reveals something about every child repository. */

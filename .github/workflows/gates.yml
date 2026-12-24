@@ -328,6 +328,23 @@ jobs:
         if: ${{ !cancelled() && contains(needs.areas.outputs.areas, '"website"') && matrix.part == 'checks' }}
         working-directory: website
         run: bun run build
+      # /dashboard/ runs the hub's dashboard on sample data. This presses its
+      # controls in Chrome and fails on a request to anything but the site's
+      # own files, and on a press that moves the page.
+      - name: Use the live dashboard in a browser
+        if: ${{ !cancelled() && contains(needs.areas.outputs.areas, '"website"') && matrix.part == 'checks' }}
+        working-directory: website
+        env:
+          JIG_CHROMIUM: /opt/google/chrome/chrome
+        run: bun run check-demo
+      # Presses the controls of the site's figures at a laptop's and a phone's
+      # size, and fails when an answer shows outside the window.
+      - name: Press the controls of the figures in a browser
+        if: ${{ !cancelled() && contains(needs.areas.outputs.areas, '"website"') && matrix.part == 'checks' }}
+        working-directory: website
+        env:
+          JIG_CHROMIUM: /opt/google/chrome/chrome
+        run: bun run check-figures
       - name: Upload selection-audit failure records
         if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -563,7 +580,7 @@ jobs:
       # Measured shards from tools/packages/ci-shards.ts: `boundary` needs no
       # PostgreSQL, and each PostgreSQL shard gets its own pair.
       matrix:
-        shard: [boundary, first-run, repair-rounds, repair-base, after-merge, program]
+        shard: [boundary, first-run, repair-rounds, repair-base, after-merge, program, hub-postgres]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
