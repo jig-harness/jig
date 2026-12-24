@@ -78,7 +78,7 @@ These rules bind every page:
 | **Home** `/` (the logo) | The steps from issue to merge, how a team runs it, the dashboard, the audit | Evaluator: what is Jig, and who merges? |
 | **How it works** `/factory/` | Overview, Why Jig `/factory/why/`, The line, With a hub, Architecture `/factory/architecture/` | Evaluator: what problem is this, what runs where, and who decides? |
 | **Dashboard** `/dashboard/` | The dashboard itself, running on sample data | Evaluator: what will I see and do? |
-| **Security** `/security/` | One page | Head of information security (CISO): what can an agent reach, and what is missing? |
+| **Security** `/security/` | One page | Head of information security (CISO): what can an agent reach, what does installing the plugin do on a developer's machine, and what is missing? |
 | **Models** `/models-and-learning/` | One page, titled Models and learning | Evaluator: which model does which work, what does it cost, and how do Jig's rules change? |
 | **Adopt** `/adopt/` | Getting started, the guides, the plugin, configuration, extending, mechanisms | Adopter: how do I start? |
 | **Docs** `/docs/` | Index of all reference pages, modules, skills, principles, glossary, the Protocol, what's new, statistics | Adopter, agent: where is the exact rule? |

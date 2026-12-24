@@ -3,11 +3,11 @@
 // the proof or the document that holds it. lib/architecture.test.ts fails
 // when one of them is renamed or removed.
 import Reading from "../../layouts/Reading.astro";
-import { EVIDENCE, EVIDENCE_OF } from "../../lib/architecture.ts";
+import { type Evidence, EVIDENCE, EVIDENCE_OF } from "../../lib/architecture.ts";
 import { REPO_URL } from "../../lib/routes.ts";
 import { SECURITY_EVIDENCE, SECURITY_EVIDENCE_OF } from "../../lib/security.ts";
 
-const PARTS = [
+const PARTS: { key: string; title: string; evidence: readonly Evidence[] }[] = [
   ...EVIDENCE_OF.map(({ key, title }) => ({ key, title, evidence: EVIDENCE[key] })),
   ...SECURITY_EVIDENCE_OF.map(({ key, title }) => ({ key, title, evidence: SECURITY_EVIDENCE[key] })),
 ];
@@ -16,7 +16,7 @@ const PARTS = [
 <Reading
   title="Tests and proofs behind the figures"
   description="For the figures on how Jig works with a hub and for the Security page, the tests, proofs and documents that hold what they say."
-  lead='<p>Each statement listed here, from <a href="/factory/architecture/">Architecture</a>, <a href="/factory/unattended/">With a hub</a> and <a href="/security/">Security</a>, is held by a test, a proof, a document or the code in the repository. When one of them is renamed or removed, the site&#39;s own test fails and the statement is checked again.</p>'
+  lead='<p>Each statement listed here, from <a href="/factory/architecture/">Architecture</a>, <a href="/factory/unattended/">With a hub</a> and <a href="/security/">Security</a>, is held by a test, a proof, a document or the code in the repository. Statements about installing the plugin link to the released version. When one of them is renamed or removed, the site&#39;s own test fails and the statement is checked again.</p>'
   sections={PARTS.map(({ key, title }) => ({ label: title, href: `#${key}` }))}
 >
   <div class="prose">
