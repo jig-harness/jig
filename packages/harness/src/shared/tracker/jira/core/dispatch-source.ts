@@ -95,7 +95,7 @@ export function dispatchSource(
       if (!selected.ok) return credentialKey("jira", "unavailable");
       const header = await client.credentials
         .authorization(selected.value)
-        .header();
+        .header(signal);
       refuseStopped(signal);
       if (!header.ok) throw new JiraApiError(header.failure.reason);
       return credentialKey("jira", header.value);

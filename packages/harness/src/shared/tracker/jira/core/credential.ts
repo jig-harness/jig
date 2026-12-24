@@ -147,13 +147,18 @@ export type TokenRunner = (
   timeoutMs: number,
 ) => Promise<TokenRun>;
 
-/** The token command authorizations of this process, by the command's words. */
-const SHARED = new Map<string, JiraAuthorization>();
+/**
+ * The token command authorizations of this process, by the runner that runs
+ * the command and then by the command's words: two callers with their own
+ * runners may resolve the same words to different secrets, so a token is
+ * shared only among callers that passed the same runner.
+ */
+const SHARED = new WeakMap<TokenRunner, Map<string, JiraAuthorization>>();
 
 /**
- * How many commands stay shared. The oldest-used is dropped past it; a
- * tracker holding a dropped one keeps it, and a later tracker runs the
- * command again.
+ * How many commands stay shared for one runner. The oldest-used is dropped
+ * past it; a tracker holding a dropped one keeps it, and a later tracker
+ * runs the command again.
  */
 export const SHARED_COMMANDS_MAX = 8;
 
@@ -187,17 +192,18 @@ export function jiraAuthorization(
       credential.argv,
       credential.appIdentity ?? null,
     ]);
-    const known = SHARED.get(key);
-    const shared = known ?? {
+    const byWords = SHARED.get(runner) ?? new Map<string, JiraAuthorization>();
+    SHARED.set(runner, byWords);
+    const shared = byWords.get(key) ?? {
       ...commandAuthorization(credential.argv, runner, timeoutMs),
       appIdentity: jiraAppIdentity(credential),
     };
     // Re-inserting keeps the map in order of use.
-    SHARED.delete(key);
-    SHARED.set(key, shared);
-    for (const old of SHARED.keys()) {
-      if (SHARED.size <= SHARED_COMMANDS_MAX) break;
-      SHARED.delete(old);
+    byWords.delete(key);
+    byWords.set(key, shared);
+    for (const old of byWords.keys()) {
+      if (byWords.size <= SHARED_COMMANDS_MAX) break;
+      byWords.delete(old);
     }
     return shared;
   }

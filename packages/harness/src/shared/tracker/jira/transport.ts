@@ -70,16 +70,13 @@ import {
 } from "./core/error.ts";
 
 export {
-  abortedError,
   httpFailure,
-  JIRA_CREDENTIAL_HELP,
   JIRA_TIMEOUT_MS,
   JiraApiError,
-  PAGE,
   type JiraRequest,
   type JiraTransport,
 } from "./core/error.ts";
-export { approximateCount, searchPages } from "./core/pages.ts";
+export { searchPages } from "./core/pages.ts";
 import {
   admitJira,
   holdJiraQuota,
