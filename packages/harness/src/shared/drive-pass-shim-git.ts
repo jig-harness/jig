@@ -24,6 +24,8 @@ const GIT_PREFIX_OPTIONS_WITH_VALUE = new Set([
   "--work-tree",
   "--namespace",
   "--config-env",
+  "--attr-source",
+  "--shallow-file",
 ]);
 
 /** Push options whose value git requires as a separate token, so the token

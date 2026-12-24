@@ -60,6 +60,9 @@ const GRAPHQL_MERGE_FIELDS = new Set([
   "mergepullrequest",
   "enablepullrequestautomerge",
 ]);
+/** A merge mutation carried by the endpoint's own query string. */
+const GRAPHQL_MERGE_ENDPOINT =
+  /^[^\s=]*graphql[?#].*\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/is;
 const GRAPHQL_RESOLVE_THREAD_FIELD = "resolvereviewthread";
 const GRAPHQL_PLACEHOLDER = /\{(?:owner|repo|branch)\}/;
 const MAX_GRAPHQL_DEPTH = 64;
@@ -271,6 +274,7 @@ class GraphqlDocument {
     if (name === null || name === "on" || this.consumeName() !== "on")
       return false;
     if (this.consumeName() === null || !this.skipDirectives()) return false;
+    if (this.fragments.has(name)) return false;
     const summary = emptySelection();
     if (!this.collectSelection(summary)) return false;
     this.fragments.set(name, summary);
@@ -394,10 +398,8 @@ function requestQueries(
 ): string[] | null {
   const queries: string[] = [];
   for (const field of apiValues(args, FIELD_OPTION)) {
-    if (!/^query=/i.test(field)) continue;
-    const value = field.slice("query=".length);
-    if (value.startsWith("@")) return null;
-    queries.push(value);
+    if (/^query(?:\[|=@)/i.test(field)) return null;
+    if (/^query=/i.test(field)) queries.push(field.slice("query=".length));
   }
   const inputs = apiValues(args, /^--input(?:=(.*)|$)$/s);
   if (inputs.length) {
@@ -430,6 +432,8 @@ export function graphqlRefusal(
   hook: boolean,
 ): string | null {
   if (!isGraphqlEndpoint(args)) return null;
+  if (args.some((arg) => GRAPHQL_MERGE_ENDPOINT.test(arg)))
+    return FORGE_MERGE_REFUSAL;
   if (expandedQuery(args)) return UNREADABLE_QUERY_REFUSAL;
 
   const queries = requestQueries(args, readStdin);

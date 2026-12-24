@@ -462,8 +462,9 @@ the hook does not cover the pass. Those shims
 enforce the same Git and forge refusal rules — direct pushes, direct
 merges (other than `--abort` and `--quit`), `git pull` (it fetches and
 merges), inline Git alias definitions, configuration renames involving an
-alias section on either side, and `hub`'s git-forwarded push, merge and pull
-— for OpenCode
+alias section on either side, and `hub`'s git-forwarded push, merge and pull.
+An argument that starts with `alias.` passes only as a message, branch, path or
+configuration value of a command the guard can read. These rules apply to OpenCode
 passes, custom pass commands, Codex passes whose hook is not loaded, and
 commands invoked from script files inside a pass, while still allowing
 test operations in positively identified scratch repositories, those

@@ -705,6 +705,15 @@ describe.skipIf(
       0,
       "scratch common dir and scratch worktree",
     );
+    // A bare scratch repository has no working tree to check.
+    expectSpawnExit(
+      runSh(
+        `git -C '${scratchRepo.remote}' push '${scratchRepo.remote}' HEAD:refs/heads/from-bare`,
+        scratchRepo.tree,
+      ),
+      0,
+      "push from a bare scratch repository",
+    );
     // An ordinary command whose message starts with `alias.` is forwarded even
     // though the fast-path glob routes it into the shim module.
     expectSpawnExit(

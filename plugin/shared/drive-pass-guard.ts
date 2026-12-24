@@ -53,6 +53,8 @@ const GIT_OPTIONS_WITH_VALUE = new Set([
   "--work-tree",
   "--namespace",
   "--config-env",
+  "--attr-source",
+  "--shallow-file",
 ]);
 
 const ENV_OPTIONS_WITH_VALUE = new Set(["-u", "--unset", "-C", "--chdir"]);
@@ -486,6 +488,21 @@ const GIT_CONFIG_OPTIONS_WITH_VALUE = new Set([
   "--value",
 ]);
 
+/** `git config` options that take no separate value. */
+const GIT_CONFIG_FLAG =
+  /^(?:--(?:global|system|local|worktree|add|append|all|replace-all|get|get-all|get-regexp|unset|unset-all|rename-section|remove-section|bool|int|path|null|show-origin|show-scope|name-only|fixed-value|includes|no-includes)$|-z$|--[a-z-]+=)/;
+
+/** Subcommands that neither set configuration nor run another git command,
+ * so `alias.` in their arguments is a message, a branch or a path. */
+const GIT_TEXT_SUBCOMMAND =
+  /^(?:add|blame|branch|cat-file|checkout|cherry-pick|commit|describe|diff|fetch|grep|log|ls-files|ls-tree|merge-base|mv|notes|reset|restore|rev-list|rev-parse|revert|rm|show|show-ref|stash|status|switch|tag)$/;
+
+function mentionsAlias(args: string[]): boolean {
+  return args.some(
+    (arg) => GIT_ALIAS_ARG.test(arg) || GIT_ATTACHED_ALIAS_ARG.test(arg),
+  );
+}
+
 const GIT_CONFIG_SUBCOMMANDS = new Set([
   "list",
   "get",
@@ -496,29 +513,33 @@ const GIT_CONFIG_SUBCOMMANDS = new Set([
   "edit",
 ]);
 
+/** Where `git config` reads its key; null when an expansion or an option the
+ * guard does not know (Git accepts abbreviations) could move it. */
+function configKeyIndex(parameters: string[]): number | null {
+  if (parameters.some((arg) => arg.includes(EXPANDED))) return null;
+  let index = GIT_CONFIG_SUBCOMMANDS.has(parameters[0] ?? "") ? 1 : 0;
+  while (parameters[index]?.startsWith("-")) {
+    const arg = parameters[index] ?? "";
+    if (arg === "--") return index + 1;
+    if (GIT_CONFIG_OPTIONS_WITH_VALUE.has(arg)) index += 2;
+    else if (GIT_CONFIG_FLAG.test(arg)) index++;
+    else return null;
+  }
+  return index;
+}
+
 /** Whether `git config` names an alias key or renames an alias section. */
 function configTargetsAlias(parameters: string[]): boolean {
-  let index = GIT_CONFIG_SUBCOMMANDS.has(parameters[0] ?? "") ? 1 : 0;
-  let rename = parameters[0] === "rename-section";
-  while (index < parameters.length) {
-    const arg = parameters[index] ?? "";
-    if (arg === "--") {
-      index++;
-      break;
-    }
-    if (!arg.startsWith("-")) break;
-    if (arg === "--rename-section") rename = true;
-    const takesNext =
-      GIT_CONFIG_OPTIONS_WITH_VALUE.has(arg) ||
-      shortOptionConsumesNext(arg, GIT_CONFIG_OPTIONS_WITH_VALUE);
-    index += takesNext ? 2 : 1;
-  }
-  if (rename) {
-    return parameters
-      .slice(index, index + 2)
-      .some((section) => /^alias(?:\.|$)/i.test(section));
-  }
-  return GIT_ALIAS_ARG.test(parameters[index] ?? "");
+  const key = configKeyIndex(parameters);
+  if (key === null) return mentionsAlias(parameters);
+  const rename =
+    parameters[0] === "rename-section" ||
+    parameters.slice(0, key).includes("--rename-section");
+  return rename
+    ? parameters
+        .slice(key, key + 2)
+        .some((section) => /^alias(?:\.|$)/i.test(section))
+    : GIT_ALIAS_ARG.test(parameters[key] ?? "");
 }
 
 function inlineAliasConfig(option: string, next: string): boolean {
@@ -542,8 +563,11 @@ function inspectGitArgs(args: string[]): {
   }
   const subcommand = args[index] ?? "";
   const parameters = args.slice(index + 1);
-  if (!hasAliasConfig && subcommand === "config") {
-    hasAliasConfig = configTargetsAlias(parameters);
+  if (!hasAliasConfig && !GIT_TEXT_SUBCOMMAND.test(subcommand)) {
+    hasAliasConfig =
+      subcommand === "config"
+        ? configTargetsAlias(parameters)
+        : mentionsAlias(args.slice(index));
   }
   return { hasAliasConfig, subcommand, parameters };
 }

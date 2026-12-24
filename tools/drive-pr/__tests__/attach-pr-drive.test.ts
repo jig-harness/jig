@@ -16,6 +16,7 @@ import {
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
+import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import {
   branchOf,
   type Clone,
@@ -252,7 +253,7 @@ describe("base sync on a clean conflict-resolve round", () => {
 
   test("preserves a tracked edit when the read-only merge preflight fails", () => {
     const { c, tree, sync } = advancedBase();
-    const git = Bun.which("git", { PATH: c.env.PATH ?? "" });
+    const git = unshimmedGit(c.env.PATH);
     expect(git).not.toBeNull();
     const bin = join(c.root, "preflight-bin");
     mkdirSync(bin);

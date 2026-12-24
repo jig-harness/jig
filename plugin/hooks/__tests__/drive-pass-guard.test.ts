@@ -743,6 +743,49 @@ test("refusalForArgv enforces the same git and forge rules on direct invocations
   expect(refusalForArgv(["git", "push", "origin", "HEAD"], {})).toBeNull();
 });
 
+// The scan for `alias.` narrows only where the guard knows what each argument
+// means. Git runs every one of these spellings.
+test.each([
+  "git config --fil .git/config alias.p push",
+  "git config set --comm note alias.p push",
+  "git config --rename-sec user.p alias.p",
+  'git config "$OPTION" alias.p push',
+  "git $OPTIONS alias.p push",
+  "git --attr-source HEAD config alias.p push",
+  "git --shallow-file shallow -c alias.p=push p",
+  "git clone -c alias.p=push https://example.com/a.git copy",
+  "git clone --config alias.p=push https://example.com/a.git copy",
+  "git submodule foreach git config alias.p push",
+  "git for-each-repo --config=maintenance.repo config alias.p push",
+  "hub clone -c alias.p=push example/project",
+])("an alias key the guard cannot rule out is refused (%s)", (command) => {
+  expect(refusalFor(command, pass)).toContain(
+    "refusing a git alias.* configuration",
+  );
+});
+
+test("a global git option's value is not read as the subcommand", () => {
+  expect(refusalFor("git --attr-source HEAD push", pass)).toContain(
+    "refusing direct git push",
+  );
+});
+
+test("a merge mutation in the endpoint's own query string is refused", () => {
+  expect(
+    refusalFor(
+      "gh api 'graphql?query=mutation{mergePullRequest(input:{}){x}}' -X POST",
+      pass,
+    ),
+  ).toContain("refusing direct forge merge");
+});
+
+test.each([
+  "gh api graphql -f 'query[]=mutation { mergePullRequest(input:{}) { x } }'",
+  "gh api graphql -f 'query=mutation { ...F } fragment F on Mutation { mergePullRequest(input:{}) { x } } fragment F on Mutation { addStar(input:{}) { x } }'",
+])("an ambiguous GraphQL document is refused (%s)", (command) => {
+  expect(refusalFor(command, pass)).toContain("the guard could not read");
+});
+
 test.each(["rename-section", "--rename-section"])(
   "refusalForArgv checks both git config %s operands",
   (rename) => {
