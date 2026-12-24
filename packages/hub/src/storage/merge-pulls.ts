@@ -294,6 +294,21 @@ export function liveMergeWish(
     : wish;
 }
 
+/** The failed checks and unread facts beside the waits they explain. */
+function blockerDetails(
+  judgment: Pull["pull"]["pullJudgment"],
+): Pick<MergeControl, "failedChecks" | "unread"> {
+  const reasons = judgment?.reasons ?? [];
+  const failedChecks = reasons.includes("check-failed")
+    ? (judgment?.failedChecks ?? [])
+    : [];
+  const unread = reasons.includes("evidence") ? (judgment?.unread ?? []) : [];
+  return {
+    ...(failedChecks.length ? { failedChecks: [...failedChecks] } : {}),
+    ...(unread.length ? { unread: [...unread] } : {}),
+  };
+}
+
 function fullMergeDetails(
   { pull, work, origins }: Pull,
   scope: MergeDecisionScope,
@@ -319,16 +334,9 @@ function fullMergeDetails(
         ).values(),
       ].slice(0, 20)
     : [];
-  const failedChecks = judgment?.reasons.includes("check-failed")
-    ? judgment.failedChecks
-    : undefined;
-  const unread = judgment?.reasons.includes("evidence")
-    ? judgment.unread
-    : undefined;
   return {
     ...(releases.length ? { releases } : {}),
-    ...(failedChecks?.length ? { failedChecks: [...failedChecks] } : {}),
-    ...(unread?.length ? { unread: [...unread] } : {}),
+    ...blockerDetails(judgment),
     ...(changed &&
     inventory &&
     inventory.length <= 299 &&

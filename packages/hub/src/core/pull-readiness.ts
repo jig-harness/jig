@@ -294,6 +294,41 @@ function forgeReasons(
   return reasons;
 }
 
+/** What this read leaves out of the pull request and its base. */
+function addUnread(
+  pull: Pull,
+  facts: PullReadinessFacts,
+  complete: boolean,
+  unread: Set<UnreadFact>,
+) {
+  const missing: [UnreadFact, boolean][] = [
+    ["comparison", !complete],
+    [
+      "pull",
+      pull.state !== "open" || pull.isDraft === undefined || !pull.pullLabels,
+    ],
+    ["checks", !facts.checks],
+    ["policy", !facts.policy],
+    [
+      "threads",
+      !facts.threadsComplete || pull.unresolvedThreadCount === undefined,
+    ],
+  ];
+  for (const [fact, isMissing] of missing) if (isMissing) unread.add(fact);
+}
+
+function blockers(
+  failedChecks: readonly string[],
+  unread: ReadonlySet<UnreadFact>,
+): Pick<PullJudgment, "failedChecks" | "unread"> {
+  return {
+    ...(failedChecks.length ? { failedChecks } : {}),
+    ...(unread.size
+      ? { unread: UNREAD_FACTS.filter((fact) => unread.has(fact)) }
+      : {}),
+  };
+}
+
 /** Merge states under which the forge lets it merge now. `UNSTABLE` is a check
  * that is not required and has not passed. */
 const MERGES_NOW = new Set<string | null>(["CLEAN", "HAS_HOOKS", "UNSTABLE"]);
@@ -308,13 +343,7 @@ export function judgePull(
   const unread = new Set<UnreadFact>();
   const reasons = new Set(forgeReasons(pull, facts, unread));
   const checks = checkResult(facts);
-  if (!complete) unread.add("comparison");
-  if (pull.state !== "open" || pull.isDraft === undefined || !pull.pullLabels)
-    unread.add("pull");
-  if (!facts.checks) unread.add("checks");
-  if (!facts.policy) unread.add("policy");
-  if (!facts.threadsComplete || pull.unresolvedThreadCount === undefined)
-    unread.add("threads");
+  addUnread(pull, facts, complete, unread);
   if (unread.size) reasons.add("evidence");
   if (pull.isDraft) reasons.add("draft");
   if (pull.unresolvedThreadCount) reasons.add("threads");
@@ -331,14 +360,10 @@ export function judgePull(
     reasons.add("evidence");
     unread.add("branch-rules");
   }
-  const failedChecks = checks === "failed" ? failedCheckNames(facts) : [];
   return {
     reasons: MERGE_REASONS.filter((reason) => reasons.has(reason)),
     checks,
-    ...(failedChecks.length ? { failedChecks } : {}),
-    ...(unread.size
-      ? { unread: UNREAD_FACTS.filter((fact) => unread.has(fact)) }
-      : {}),
+    ...blockers(checks === "failed" ? failedCheckNames(facts) : [], unread),
   };
 }
 
