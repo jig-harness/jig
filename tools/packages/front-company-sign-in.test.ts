@@ -3,8 +3,12 @@
 // front's identity and a session together, and that the front's own viewers
 // are served as before.
 import { expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingHttpHeaders } from "node:http";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  request as send,
+} from "node:http";
 import { join } from "node:path";
 import { readConfig } from "../../packages/front/src/config.ts";
 import { createFront } from "../../packages/front/src/front.ts";
@@ -313,6 +317,34 @@ test("a request with no session goes as the front's viewer, without cookies", as
     expect(hub.seen.at(-1)).toMatchObject({ listener: "auth" });
     expect(hub.seen.at(-1)?.headers["x-jig-viewer"]).toBeUndefined();
   }
+  // Nor when a second cookie header hides it: that is refused.
+  const asked = hub.seen.length;
+  const status = await new Promise((resolve, reject) => {
+    const twice = send({
+      socketPath: join(scratch.directory, "front.sock"),
+      path: "/",
+      headers: [
+        ...["Host", "localhost"],
+        ...["X-Forwarded-Host", new URL(ORIGIN).host],
+        ...["Tailscale-User-Login", "alice@example.com"],
+        ...["Cookie", `${SESSION}=a`, "Cookie", "theme=dark"],
+      ],
+    });
+    twice.on("response", (reply) => resolve(reply.resume().statusCode));
+    twice.on("error", reject);
+    twice.end();
+  });
+  expect([status, hub.seen.length]).toEqual([400, asked]);
+});
+
+test("a session goes to no socket that others can open", async () => {
+  using scratch = enrollmentScratch();
+  using hub = await twoListeners(scratch);
+  using front = await openFront(scratch, hub.sockets);
+  chmodSync(hub.sockets.hubAuthSocketPath, 0o666);
+  const headers = { Cookie: `${SESSION}=mine` };
+  const reply = await front.as("alice@example.com")("/", { headers });
+  expect([reply.status, hub.seen]).toEqual([502, []]);
 });
 
 test("the sign-in routes pass their query and cookies, and the reply's", async () => {
@@ -384,11 +416,17 @@ test("one person's many sign-ins are slowed, and nobody else's", async () => {
   expect(
     await statuses(front.as("bob@example.com"), "/auth/login", 10),
   ).toEqual(ten);
-  // Everything else goes on, and refused requests do not make the wait longer.
+  // Refused requests do not make the wait longer, however many there are.
+  const refusals = Array.from({ length: 10 }, () => 429);
+  expect(await statuses(alice, "/auth/login", 10)).toEqual(refusals);
+  // Everything else goes on.
   expect(await statuses(alice, "/auth/me", 20)).toEqual([...ten, ...ten]);
   now = 600_000;
   expect(await statuses(alice, "/auth/login", 1)).toEqual([200]);
   expect(hub.seen.filter(({ url }) => url === "/auth/login")).toHaveLength(21);
+  // Nothing of it counts long afterwards.
+  now = 2_000_000;
+  expect(await statuses(alice, "/auth/login", 10)).toEqual(ten);
 });
 
 test("a session the Hub no longer knows can be left behind", async () => {
@@ -413,6 +451,17 @@ test("a session the Hub no longer knows can be left behind", async () => {
     ["/feed/hello", ORIGIN],
   ] as const)
     expect((await leave(path, origin)).headers.getSetCookie()).toEqual([]);
+});
+
+test("a session the Hub could not end now keeps its cookie", async () => {
+  using scratch = enrollmentScratch();
+  using hub = await twoListeners(scratch, 503);
+  using front = await openFront(scratch, hub.sockets);
+  const reply = await front.as("alice@example.com")("/auth/logout", {
+    method: "POST",
+    headers: { Origin: ORIGIN, Cookie: `${SESSION}=mine` },
+  });
+  expect([reply.status, reply.headers.getSetCookie()]).toEqual([503, []]);
 });
 
 test("the page learns whether to offer it, and a front without it changes nothing", async () => {

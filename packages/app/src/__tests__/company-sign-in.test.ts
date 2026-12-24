@@ -71,6 +71,8 @@ test("nothing is offered where the front knows no such sign-in", async () => {
     await Bun.sleep(5);
     expect(asked).toHaveLength(1);
     expect(view.root.hidden).toBe(true);
+    // Offline it would ask again, in the middle of a later test.
+    view.dispose();
   }
 });
 

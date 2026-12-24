@@ -139,7 +139,9 @@ test("Sign out ends a company's session, and says that the provider's goes on", 
       view.update(stateOf(ada), false);
       const leave = view.root.querySelector<HTMLElement>(".sign-out");
       expect(leave?.hidden).toBe(false);
-      expect(leave?.textContent).toContain("own sign-in stays open");
+      const said = leave?.querySelector<HTMLElement>("p:last-child");
+      expect(said?.hidden).toBe(false);
+      expect(said?.textContent).toContain("own sign-in stays open");
       leave?.querySelector("button")?.click();
       await until(() => leave?.textContent?.includes(words) === true);
       // The notices need the session, so they end before it.
