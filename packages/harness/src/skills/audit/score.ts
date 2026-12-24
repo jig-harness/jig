@@ -284,8 +284,11 @@ function evaluate(modules: Module[], root: string): Row[] {
   );
 }
 
-/** Text safe inside a Markdown table cell. */
-const cell = (text: string) => text.replace(/\|/g, "\\|");
+/**
+ * Text safe inside a Markdown table cell: a pipe is escaped, and so is each
+ * backslash before it, which would otherwise cancel that escape.
+ */
+const cell = (text: string) => text.replace(/(?<!\\)(\\*)\|/g, "$1$1\\|");
 
 /** One criterion's checklist row: the probe's result, and its score when it decided one. */
 function checklistRow(c: Criterion, row?: Row): string {
