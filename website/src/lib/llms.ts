@@ -204,9 +204,14 @@ export const FIXED_PAGES: Readonly<Record<string, readonly Link[]>> = {
   ],
 };
 
-/** The line on each factory page, by its route, which the overview lists too. */
+/** The line on each page under How it works, by its route, for the overview. */
 export const FACTORY_PAGE_NOTES: Readonly<Record<string, string>> =
-  Object.fromEntries((FIXED_PAGES.factory ?? []).map((l) => [l.route, l.note]));
+  Object.fromEntries(
+    [...(FIXED_PAGES.factory ?? []), ...ROOT_PAGES].map((l) => [
+      l.route,
+      l.note,
+    ]),
+  );
 
 /** The file's route: `/llms.txt`, or `/modules/llms.txt` for a section. */
 const llmsRoute = (slug?: string): string =>

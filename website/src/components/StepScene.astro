@@ -1,0 +1,220 @@
+---
+// The home page's opening scene, which explains the steps itself. A light
+// carries one change from station to station; where it stops, the station is
+// lit and the sentence under the scene says what happens there. A press on
+// a station takes the light there and leaves it there; nothing outside the
+// scene changes. The sentences are one ordered list, laid over each other as
+// tall as the longest; without JavaScript they are a list under the scene.
+// scripts/steps.ts moves it.
+import { LINE, LOOP, STEPS, VIEW } from "../lib/steps.ts";
+import IsoScene from "./scene/IsoScene.astro";
+import Light from "./scene/Light.astro";
+
+const pc = (part: number, whole: number) => `${((part / whole) * 100).toFixed(2)}%`;
+---
+
+<div class="steps" data-steps role="group" aria-label="The steps from issue to merge">
+  <div class="art">
+    <IsoScene view={VIEW} stations={STEPS} routes={[LINE, LOOP]} fade={{ cx: 395, cy: 275, rx: 555, ry: 319 }}>
+      <Light d={LINE.d} />
+      <Light d={LOOP.d} tone="amber" />
+      <div slot="labels" class="labels">
+        {
+          STEPS.map((s) => (
+            <button type="button" class={s.tone} data-go={s.id} disabled style={`--x:${pc(s.x, VIEW.w)};--y:${pc(s.y, VIEW.h)}`}>
+              {s.name}
+            </button>
+          ))
+        }
+      </div>
+    </IsoScene>
+  </div>
+  <div class="caption">
+    <span class="dwell" data-dwell aria-hidden="true"></span>
+    <ol class="stack">
+      {
+        STEPS.map((s) => (
+          <li id={s.id} data-step={s.id}>
+            <strong class={s.tone}>{s.name}:</strong> {s.text}
+          </li>
+        ))
+      }
+    </ol>
+    <button type="button" class="run" data-run aria-label="Pause motion" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path class="to-pause" d="M6 4h4v16H6zM14 4h4v16h-4z" /><path class="to-play" d="M7 3.5v17L20.5 12Z" /></svg></button>
+  </div>
+</div>
+
+<script>
+  import "../scripts/steps.ts";
+</script>
+
+<style>
+  .steps {
+    position: relative;
+    min-width: 0;
+  }
+  .art {
+    position: relative;
+    width: 108%;
+    margin-left: -4%;
+  }
+  .accent {
+    --c: var(--accent);
+  }
+  .amber {
+    --c: var(--amber);
+  }
+  .blue {
+    --c: var(--blue);
+  }
+  /* A label covers its whole machine, so the machine is what one presses. */
+  .labels button {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-family: var(--sans);
+    position: absolute;
+    left: var(--x);
+    top: var(--y);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    width: 17%;
+    height: 29%;
+    transform: translate(-50%, -67%);
+    border-radius: 8px;
+    color: var(--c);
+    font-size: clamp(14px, 1.18vw, 17px);
+    font-weight: 720;
+    line-height: 1.6;
+    text-shadow:
+      0 0 2px var(--bg),
+      0 0 4px var(--bg),
+      0 0 6px var(--bg),
+      0 0 14px var(--bg);
+    white-space: nowrap;
+  }
+  .labels button::before {
+    content: "";
+    position: absolute;
+    inset: 4% 0 16%;
+    background: radial-gradient(ellipse, var(--c), transparent 68%);
+    opacity: 0;
+    transition: opacity 0.3s;
+  }
+  .labels button:is(:enabled:hover, [aria-pressed="true"])::before {
+    opacity: 0.2;
+  }
+  .labels button[aria-pressed="true"] {
+    text-decoration: underline;
+    text-underline-offset: 5px;
+  }
+  .caption {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px 28px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+  }
+  /* How long the light still stands here. */
+  .dwell {
+    position: absolute;
+    inset: -1px 0 auto;
+    height: 1px;
+    background: var(--accent);
+    transform: scaleX(0);
+    transform-origin: left;
+  }
+  ol {
+    flex: 1;
+    margin: 0;
+    padding: 0 0 0 1.4em;
+    font-size: 16px;
+    line-height: 1.5;
+    color: var(--ink);
+  }
+  li + li {
+    margin-top: 8px;
+  }
+  strong {
+    color: var(--c);
+    font-weight: 720;
+  }
+  .live ol {
+    padding: 0;
+    list-style: none;
+    max-width: 62ch;
+  }
+  .live li {
+    margin: 0;
+    text-wrap: pretty;
+  }
+  .labels button:enabled {
+    cursor: pointer;
+  }
+  .run {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: var(--tap);
+    height: var(--tap);
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: 50%;
+    background: none;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .run:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .run svg {
+    width: 15px;
+    height: 15px;
+    fill: currentColor;
+  }
+  .to-play,
+  .halted .to-pause {
+    display: none;
+  }
+  .halted .to-play {
+    display: inline;
+  }
+  /* The floor runs out of the column to the window's right edge. */
+  @media (width > 860px) {
+    .art {
+      width: 131%;
+      margin: 0 -29% 0 -2%;
+      padding-right: 25%;
+      mask-image: linear-gradient(90deg, transparent 1.8%, #000 6%);
+    }
+    .caption {
+      margin: -30px 4% 0 6%;
+    }
+  }
+  @media (width <= 550px) {
+    .art {
+      width: 116%;
+      margin: -14px -8% 0;
+    }
+    .labels button {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-family: var(--sans);
+      height: 33%;
+      transform: translate(-50%, -65%);
+      font-size: clamp(12.5px, 3.45vw, 15px);
+    }
+    .caption {
+      padding-top: 12px;
+      gap: 14px;
+    }
+    ol {
+      font-size: 15.5px;
+    }
+  }
+</style>

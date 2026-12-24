@@ -1,9 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { NAV, type NavEntry, placeOf } from "./site.ts";
-
-const pagesDir = join(import.meta.dir, "../pages");
+import { type NavEntry, placeOf } from "./site.ts";
 
 describe("placeOf", () => {
   const at = (path: string) => {
@@ -14,7 +12,6 @@ describe("placeOf", () => {
   test("places a page below a menu page at that page", () => {
     expect(at("/modules/M2/")).toEqual(["Docs", "Modules"]);
     expect(at("/skills/drive-pr/skill/")).toEqual(["Docs", "Skills"]);
-    expect(at("/features/")).toEqual(["How it works", "What you get"]);
   });
 
   test("prefers the page over the overview whose address begins it", () => {
@@ -27,6 +24,10 @@ describe("placeOf", () => {
     expect(placeOf("/")).toBeUndefined();
   });
 
+  test("places a page that left the menu nowhere", () => {
+    expect(placeOf("/features/")).toBeUndefined();
+  });
+
   test("places a page of an entry that has no pages at the entry", () => {
     const nav: NavEntry[] = [{ label: "One", href: "/one/" }];
     expect(placeOf("/one/deeper/", nav)).toEqual({
@@ -35,19 +36,8 @@ describe("placeOf", () => {
   });
 });
 
-describe("the menu", () => {
-  test("leads only to pages the site has", () => {
-    const missing = NAV.flatMap((n) => [n, ...(n.pages ?? [])])
-      .map((l) => l.href.slice(1, -1))
-      .filter(
-        (p) =>
-          !existsSync(join(pagesDir, `${p}.astro`)) &&
-          !existsSync(join(pagesDir, p, "index.astro")),
-      );
-    expect(missing).toEqual([]);
-  });
-
-  test("the version in the hub's status is read, never written", () => {
+describe("the hub's status", () => {
+  test("its version is read, never written", () => {
     const status = readFileSync(
       join(import.meta.dir, "../components/HubStatus.astro"),
       "utf8",

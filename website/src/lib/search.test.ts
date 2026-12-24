@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  isSearchIndex,
   movedTo,
   opensSearch,
   type SearchEntry,
@@ -71,4 +72,19 @@ test("search opens on / outside a field, and on Command or Control K anywhere", 
   expect(opensSearch(key("k"), false)).toBe(false);
   expect(opensSearch(key("k", { metaKey: true }), true)).toBe(true);
   expect(opensSearch(key("k", { ctrlKey: true }), false)).toBe(true);
+});
+
+test("takes a search index only when every entry can be searched", () => {
+  const entry = {
+    kind: "Page",
+    label: "Docs",
+    sub: "",
+    href: "/docs/",
+    key: "",
+  };
+  expect(isSearchIndex([entry])).toBe(true);
+  expect(isSearchIndex([])).toBe(true);
+  expect(isSearchIndex([entry, {}])).toBe(false);
+  expect(isSearchIndex([null])).toBe(false);
+  expect(isSearchIndex({ entries: [entry] })).toBe(false);
 });

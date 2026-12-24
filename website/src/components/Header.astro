@@ -4,13 +4,14 @@
 // JavaScript: the phone menu is a <details>. Search and the theme switch need
 // their script, so a page without JavaScript leaves them out.
 import { REPO_URL } from "../lib/routes.ts";
-import { NAV, type NavLink, placeOf } from "../lib/site.ts";
+import { type NavLink, placeOf, shownMenu } from "../lib/site.ts";
 import GithubMark from "./GithubMark.astro";
 import Logo from "./Logo.astro";
 import PageLinks from "./PageLinks.astro";
 
 const here = Astro.url.pathname;
-const place = placeOf(here);
+const menu = shownMenu();
+const place = placeOf(here, menu);
 /** `page` on the entry's own address, `true` on a page below it. */
 const mark = (href: string, within: boolean) =>
   here.replace(/\/?$/, "/") === href ? "page" : within ? "true" : undefined;
@@ -25,7 +26,7 @@ const section = place?.entry.pages ? place.entry : undefined;
     <a class="home" href="/" aria-label="Jig home"><Logo width={88} height={44} /></a>
     <nav class="nav wide-only" aria-label="Site">
       {
-        NAV.map((n) => (
+        menu.map((n) => (
           <div class="nav-item">
             <a
               href={n.href}
@@ -48,7 +49,7 @@ const section = place?.entry.pages ? place.entry : undefined;
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7" /><path d="m16 16 5 5" /></svg>
         <span class="wide-only">Search</span><kbd class="wide-only">/</kbd>
       </button>
-      <button type="button" class="tool theme" data-theme-switch aria-label="Theme: your system's">
+      <button type="button" class="tool theme" data-theme-switch aria-label="Theme: dark. Switch to light">
         <svg class="icon theme-sun" viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="12" cy="12" r="4.5" />
           <path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" />
@@ -66,7 +67,7 @@ const section = place?.entry.pages ? place.entry : undefined;
         <nav aria-label="Site, small screen">
           <a href="/" aria-current={here === "/" ? "page" : undefined}>Home</a>
           {
-            NAV.map((n) => (
+            menu.map((n) => (
               <a href={n.href} aria-current={mark(n.href, place?.entry === n)}>
                 {n.label}
               </a>
@@ -126,8 +127,7 @@ const section = place?.entry.pages ? place.entry : undefined;
 
 <style>
   .top {
-    position: sticky;
-    top: 0;
+    position: relative;
     z-index: 20;
     background: color-mix(in srgb, var(--card) 40%, var(--bg));
     border-bottom: 1px solid var(--line);
@@ -135,8 +135,8 @@ const section = place?.entry.pages ? place.entry : undefined;
   .bar {
     display: flex;
     align-items: center;
-    gap: clamp(16px, 3vw, 44px);
-    min-height: 68px;
+    gap: clamp(20px, 3vw, 54px);
+    min-height: 79px;
   }
   .home {
     display: block;
@@ -147,7 +147,7 @@ const section = place?.entry.pages ? place.entry : undefined;
   .nav {
     display: flex;
     align-self: stretch;
-    gap: clamp(2px, 0.8vw, 14px);
+    gap: clamp(4px, 1.1vw, 20px);
     flex: 1 1 auto;
   }
   .nav-item {
@@ -158,7 +158,7 @@ const section = place?.entry.pages ? place.entry : undefined;
     display: flex;
     align-items: center;
     padding: 0 9px;
-    font-size: 14.5px;
+    font-size: 14px;
     font-weight: 650;
     color: var(--muted);
     text-decoration: none;
@@ -222,10 +222,10 @@ const section = place?.entry.pages ? place.entry : undefined;
     background: var(--accent-soft);
   }
 
-  /* The section's pages, held under the header as the reader scrolls. */
+  /* The section's pages, in a line under the header. */
   .section-bar {
     border-top: 1px solid var(--line);
-    background: var(--sunk);
+    background: var(--bg);
   }
   .section-row {
     position: relative;
@@ -253,7 +253,7 @@ const section = place?.entry.pages ? place.entry : undefined;
     color: var(--ink);
   }
   .section-bar :global(a)[aria-current] {
-    color: var(--ink);
+    color: var(--accent);
     box-shadow: inset 0 -2px 0 var(--accent);
   }
   .section-bar :global(a):focus-visible {
@@ -306,21 +306,13 @@ const section = place?.entry.pages ? place.entry : undefined;
     padding: 1px 6px;
   }
 
-  /* The icon names the theme in effect: the system's until the reader picks. */
-  .theme-moon,
-  :global([data-theme="dark"]) .theme-sun {
+  /* The icon names the theme in effect. */
+  .theme-sun,
+  :global([data-theme="light"]) .theme-moon {
     display: none;
   }
-  :global([data-theme="dark"]) .theme-moon {
+  :global([data-theme="light"]) .theme-sun {
     display: block;
-  }
-  @media (prefers-color-scheme: dark) {
-    :global(:root:not([data-theme="light"])) .theme-sun {
-      display: none;
-    }
-    :global(:root:not([data-theme="light"])) .theme-moon {
-      display: block;
-    }
   }
 
   .menu summary {
@@ -334,10 +326,10 @@ const section = place?.entry.pages ? place.entry : undefined;
     position: absolute;
     left: 0;
     right: 0;
-    top: 68px;
+    top: 100%;
     z-index: 1;
     display: grid;
-    max-height: calc(100dvh - 68px);
+    max-height: calc(100dvh - 67px);
     overflow-y: auto;
     background: var(--card);
     border-bottom: 1px solid var(--line);
@@ -434,7 +426,8 @@ const section = place?.entry.pages ? place.entry : undefined;
     }
   }
 
-  @media (min-width: 1000px) {
+  /* Range queries: at a zoomed 999.5px, one menu shows and never both. */
+  @media (width >= 1000px) {
     .narrow-only {
       display: none;
     }
@@ -444,9 +437,12 @@ const section = place?.entry.pages ? place.entry : undefined;
       border-color: var(--line-strong);
     }
   }
-  @media (max-width: 999px) {
+  @media (width < 1000px) {
     .wide-only {
       display: none;
+    }
+    .bar {
+      min-height: 66px;
     }
     .bar,
     .bar .tools {

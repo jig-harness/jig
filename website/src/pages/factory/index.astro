@@ -8,7 +8,7 @@ import Relay from "../../layouts/Relay.astro";
 import { factory } from "../../lib/data/index.ts";
 import { forwardHref, movedFactoryAnchors } from "../../lib/factory-anchors.ts";
 import { md, mdInline } from "../../lib/markdown.ts";
-import { NAV } from "../../lib/site.ts";
+import { shownMenu } from "../../lib/site.ts";
 import { FACTORY_PAGE_NOTES } from "../../lib/llms.ts";
 import "../../styles/factory.css";
 
@@ -20,7 +20,7 @@ const [problem = "", ...frame] = f.intro.slice(0, -1);
 const problemHtml = await mdInline(problem, "FACTORY.md");
 const frameHtml = await md(frame.join("\n\n"), "FACTORY.md");
 const mapHtml = await mdInline(f.intro[f.intro.length - 1] ?? "", "FACTORY.md");
-const pages = (NAV.find((n) => n.href === "/factory/")?.pages ?? []).slice(1);
+const pages = (shownMenu().find((n) => n.href === "/factory/")?.pages ?? []).slice(1);
 ---
 
 <Relay title="Jig as a software factory" description="The line every work item travels, what a hub adds to it, and the scaffolding every station stands on.">

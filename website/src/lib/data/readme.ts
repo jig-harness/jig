@@ -1,22 +1,21 @@
 /**
- * The parts of the README the site lays out: the headline, the sentences
- * under it and what Jig is, which it opens with; the two steps Jig comes
- * in; and its list of ways to use Jig.
+ * The parts of the README the site lays out: the headline and what
+ * Jig is, which it opens with; how a team runs it; and its list of ways to
+ * use Jig.
  */
 import { leadOf, listItems, paragraphs, section, sections } from "../source.ts";
 
 export interface ReadmeOpening {
   /** The bold line under the title: "From issue to merge." */
   headline: string;
-  /** What a reader does with Jig and gets from it, Markdown. */
-  deck: string;
-  /** What Jig is, Markdown. */
+  /** What Jig is, then what it does to a change, Markdown. */
   statement: string;
 }
 
-export interface ReadmeStep {
+/** A way to run Jig: in your session, or with a hub. */
+export interface ReadmeRun {
   lead: string;
-  /** The step's text without its lead, Markdown. */
+  /** The way's text without its lead, Markdown. */
   body: string;
 }
 
@@ -36,12 +35,12 @@ const afterLead = (body: string) =>
 
 /**
  * The opening: under the title, the logo and any comment aside, the bold
- * headline, then the sentences under it, then what Jig is. A README that
+ * headline, then what Jig is. A README that
  * opens in another shape fails the build here rather than giving the home
  * page a hero that says nothing.
  */
 export function readmeOpening(readme: string): ReadmeOpening {
-  const [headline = "", deck = "", statement = ""] = paragraphs(
+  const [headline = "", statement = ""] = paragraphs(
     sections(readme)[0]?.body ?? "",
   )
     .map(oneLine)
@@ -50,39 +49,36 @@ export function readmeOpening(readme: string): ReadmeOpening {
     throw new ReadmeShapeError(
       "README.md: the first paragraph under the title must be the bold headline",
     );
-  if (!deck || /^(\*\*|Jig is )/.test(deck))
-    throw new ReadmeShapeError(
-      "README.md: the paragraph after the headline must say what a reader does with Jig",
-    );
   if (!statement.startsWith("Jig is "))
     throw new ReadmeShapeError(
-      'README.md: the third paragraph must say what Jig is, starting "Jig is"',
+      'README.md: the paragraph after the headline must say what Jig is, starting "Jig is"',
     );
-  return { headline: headline.slice(2, -2), deck, statement };
+  return { headline: headline.slice(2, -2), statement };
 }
 
-/** The two steps, from the list in "Two steps". */
-function readmeSteps(body: string): ReadmeStep[] {
-  const steps = listItems(body).map((i) => ({
+const RUNS = "How a team runs it";
+/** The ways to run Jig, from the list in "How a team runs it". */
+function readmeRuns(body: string): ReadmeRun[] {
+  const runs = listItems(body).map((i) => ({
     lead: leadOf(i.text),
     body: afterLead(i.body),
   }));
-  if (steps.length !== 2 || steps.some((s) => !s.lead || !s.body))
+  if (runs.length !== 2 || runs.some((r) => !r.lead || !r.body))
     throw new ReadmeShapeError(
-      'README.md: "Two steps" must list two steps, each with a bold lead and its text',
+      `README.md: "${RUNS}" must list the session and the hub, each with a bold lead and its text`,
     );
-  return steps;
+  return runs;
 }
 
 export function parseReadme(readme: string): {
   opening: ReadmeOpening;
-  steps: ReadmeStep[];
+  runs: ReadmeRun[];
   ways: { n: number; lead: string; body: string }[];
 } {
   const parts = sections(readme);
   return {
     opening: readmeOpening(readme),
-    steps: readmeSteps(section(parts, "Two steps")),
+    runs: readmeRuns(section(parts, RUNS)),
     ways: listItems(section(parts, "Ways to use")).map((i) => ({
       n: i.n,
       lead: leadOf(i.text),

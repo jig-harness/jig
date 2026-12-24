@@ -40,13 +40,13 @@ test("every section with fixed pages is a section", () => {
 test("the README's headline and the statement of what Jig is are the root's summary", () => {
   const lead = readmeLead(readFileSync(join(root, "README.md"), "utf8"));
   expect(lead.summary).toBe("From issue to merge");
-  expect(lead.intro).toStartWith("Jig is the rules a repository");
+  expect(lead.intro).toStartWith("Jig is a toolkit");
   expect(lead.intro).not.toContain("**");
 });
 
 test("a comment in the opening does not replace the statement", () => {
   const lead = readmeLead(
-    "# T\n\n**Headline.**\n\nGive it an issue.\n\n<!-- opening copy -->\n\nJig is a harness.\nIt does things.\n",
+    "# T\n\n**Headline.**\n\n<!-- opening copy -->\n\nJig is a harness.\nIt does things.\n",
   );
   expect(lead.intro).toBe("Jig is a harness. It does things.");
 });

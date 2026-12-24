@@ -7,7 +7,7 @@ import SkillCommand from "../components/SkillCommand.astro";
 import Relay from "../layouts/Relay.astro";
 import { glossary, modules, principles, skills } from "../lib/data/index.ts";
 import { protocolChapters } from "../lib/protocol-source.ts";
-import { currentRelease, NAV } from "../lib/site.ts";
+import { currentRelease, shownMenu } from "../lib/site.ts";
 
 const { version } = currentRelease();
 const mods = modules();
@@ -16,8 +16,14 @@ const rules = principles();
 const chapters = protocolChapters();
 
 const hasContract = (s: (typeof all)[number]) => s.source.endsWith("/README.md");
-/** How Jig works, page by page, as the menu lists it. */
-const works = NAV.find((n) => n.href === "/factory/")?.pages ?? [];
+/** How Jig works, page by page: the menu's pages, then those only this index lists. */
+const works = [
+  ...(shownMenu().find((n) => n.href === "/factory/")?.pages ?? []),
+  { label: "Deciding what to build", href: "/factory/design/" },
+  { label: "What it stands on", href: "/factory/scaffolding/" },
+  { label: "The learning loop", href: "/factory/learning-loop/" },
+  { label: "What you get", href: "/features/" },
+];
 
 const TASKS = [
   { href: "/adopt/", title: "Set Jig up and run a first audit", note: "From nothing installed to a list of what to do first." },
