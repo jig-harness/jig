@@ -2042,17 +2042,22 @@ An issue that still owes a step outside the code doesn't close. The publisher
 moves it to the repository's `ops_pending` state, and the comment lists what is
 owed. It reads the rules from `.config/jig.yaml` on the managed base branch:
 
-- For a proposed close, a configured
-  [`plan_epic.ops_check_command`](../../plugin/CONFIGURATION.md) decides
-  whether the issue may close. A complete answer with evidence permits the
-  close. The publisher checks again before handing over the write and revises
-  the proposal if the issue now needs to wait. It reports the answer's status
-  and discards the raw output, including evidence and diagnostics. The host
-  runs the command in an isolated checkout of the managed branch without
-  network access.
+- For a proposed close, the issue's own evidence decides first: the label
+  `issue_tracker.labels.manual_ops`, an unticked box under the issue's
+  `Operator Checklist` or `Manual Steps` heading, or labels or a description
+  the tracker did not show means a step is owed. An issue that owes no step
+  closes without asking a configured
+  [`plan_epic.ops_check_command`](../../plugin/CONFIGURATION.md); where a step
+  is owed, the command decides, and only a complete answer with evidence
+  permits the close. The publisher checks again before handing over the write
+  and revises the proposal if the issue now needs to wait. It reports the
+  answer's status and discards the raw output, including evidence and
+  diagnostics. The host runs the command in an isolated checkout of the
+  managed branch without network access.
 - When no command is configured, the label `issue_tracker.labels.manual_ops`
   or an unticked box under the issue's `Operator Checklist` or `Manual Steps`
-  heading keeps it open. The publisher reads both again before closing.
+  heading keeps an issue that owes a step open. The publisher reads both
+  again before closing.
 - When the agent already asks to park the issue, the publisher can park it
   directly and explain what is owed.
 
