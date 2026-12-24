@@ -27,6 +27,7 @@ import { joinHandlers } from "./joins.ts";
 import { viewerAdministration } from "./viewer-administration.ts";
 import { viewerHandlers } from "./viewer-handlers.ts";
 import { viewerSessions } from "./viewer-sessions.ts";
+import type { PullReader } from "../viewer/linked-pulls.ts";
 import { leaseHandlers, type OfferedTarget } from "../work/leases.ts";
 import { ownerLeaseHandlers } from "../work/owner-leases.ts";
 import { worldHandlers } from "../work/world.ts";
@@ -39,6 +40,8 @@ export interface HubHandlerOptions extends HubIdentityOptions {
   readonly offeredTarget?: (offerId: string) => OfferedTarget | undefined;
   /** Without it this Hub takes part in no rolling upgrade. */
   readonly rollout?: RolloutOptions | undefined;
+  /** Reads and names a pull request in the way of a retry. */
+  readonly pullReader?: PullReader | undefined;
 }
 
 export async function createHubIdentity({
@@ -46,6 +49,7 @@ export async function createHubIdentity({
   offeredTarget = () => undefined,
   merge,
   rollout,
+  pullReader,
   ...options
 }: HubHandlerOptions) {
   const context = identityContext(options);
@@ -55,6 +59,7 @@ export async function createHubIdentity({
     context,
     viewers,
     repositoryOf,
+    pullReader,
   );
   const mergeOptions: MergeOptions = {
     repositories: merge?.repositories ?? [],
