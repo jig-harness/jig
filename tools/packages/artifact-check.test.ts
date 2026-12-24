@@ -741,6 +741,10 @@ describe("a global, a root or a loader taken as a value", () => {
     'module.parent.children[0].require("node:net");',
     'module.constructor._load("bun");',
     'require.main.constructor._load("bun");',
+    'module.constructor.prototype.require("node:net");',
+    'require.main.constructor.prototype.require("node:net");',
+    'module.__proto__.require("node:net");',
+    "const load = module.constructor.prototype.require;",
     'globalThis.process.getBuiltinModule("node:net");',
     'module.require("node:net");',
     "const get = process.getBuiltinModule;",
@@ -769,6 +773,14 @@ describe("a global, a root or a loader taken as a value", () => {
           `function f(module) { const m = module; return m.require("bun"); }\nf(${reach});\n`,
         ),
       ).toContain("uses it as a value");
+  });
+
+  test("a collection's length and indices are not module objects", () => {
+    expect(
+      problems(
+        "console.log(module.children.length, [...module.children.keys()]);\n",
+      ),
+    ).toBe("");
   });
 
   test("reaching through a module collection as a value is rejected", () => {

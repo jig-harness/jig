@@ -31,8 +31,8 @@
   "scripts": {
     "postinstall": "bun scripts/protect-installed-dependencies.ts",
     "gates": "bun scripts/gates.ts",
-    "test": "bun scripts/test.ts",
-    "generate": "bun run --cwd packages/protocol generate",
+    "test": "bun run generate && bun scripts/test.ts",
+    "generate": "bun scripts/generate-protocol.ts",
     "typecheck": "bun run generate && bun check",
     "deadcode": "bun run generate && fallow dead-code -q",
     "audit": "bun run generate && bun scripts/audit.ts",

@@ -351,3 +351,42 @@ function readFileSyncSafe(path: string): boolean {
     return false;
   }
 }
+
+test("stages after the protocol stage find it prepared, and stages before it do not", async () => {
+  const dir = tempDir("jig-prepared-");
+  const seen = (name: string) => join(dir, name);
+  const record = (name: string) => [
+    "-e",
+    `require("node:fs").writeFileSync(${JSON.stringify(seen(name))}, process.env.JIG_PROTOCOL_PREPARED ?? "unset")`,
+  ];
+  const outcomes = await runStagesConcurrent(
+    [
+      { name: "before", command: record("before") },
+      {
+        name: "bun run --cwd packages/protocol generate",
+        command: record("prepare"),
+      },
+      { name: "typecheck", command: record("typecheck") },
+      { name: "build", command: record("build") },
+      {
+        name: "scoped",
+        asyncHeavy: true,
+        check: (_root, ctx) => {
+          writeFileSync(
+            seen("scoped"),
+            ctx?.env.JIG_PROTOCOL_PREPARED ?? "unset",
+          );
+          return 0;
+        },
+      },
+    ],
+    dir,
+    { maxConcurrency: 2 },
+  );
+  expect(outcomes.map((o) => o.status)).toEqual([0, 0, 0, 0, 0]);
+  expect(readFileSync(seen("scoped"), "utf8")).toBe("1");
+  expect(readFileSync(seen("before"), "utf8")).toBe("unset");
+  expect(readFileSync(seen("prepare"), "utf8")).toBe("unset");
+  expect(readFileSync(seen("typecheck"), "utf8")).toBe("1");
+  expect(readFileSync(seen("build"), "utf8")).toBe("1");
+});

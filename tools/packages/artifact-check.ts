@@ -238,13 +238,28 @@ function memberModuleValue(
   object: AstNode,
   inner: "module" | "collection" | undefined,
 ): "module" | "collection" | undefined {
-  if (name === "parent" || name === "constructor")
+  if (name !== undefined && MODULE_MEMBERS.has(name))
     return inner === "module" ? "module" : undefined;
   if (name === "children") return inner === "module" ? "collection" : undefined;
   if (name === "cache" || name === "_cache")
     return isLoader(object) || inner === "module" ? "collection" : undefined;
-  return name !== "length" && inner === "collection" ? "module" : undefined;
+  if (name !== undefined && INDEX_MEMBERS.has(name)) return undefined;
+  return inner === "collection" ? "module" : undefined;
 }
+
+/**
+ * A module object's members that hold one too: its parent, its constructor,
+ * and that constructor's prototype, whose `require` every module inherits.
+ */
+const MODULE_MEMBERS = new Set([
+  "parent",
+  "constructor",
+  "prototype",
+  "__proto__",
+]);
+
+/** A collection's members that hand out no element: its size and its indices. */
+const INDEX_MEMBERS = new Set(["length", "keys"]);
 
 const isModuleObject = (node: AstNode): boolean =>
   moduleValue(node) !== undefined;

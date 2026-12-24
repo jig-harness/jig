@@ -11,6 +11,7 @@ import { timeoutSec } from "../lib/bounded-shell.ts";
 import { withRepoFilesCache } from "../lib/files.ts";
 import { couldNotCheck } from "../lib/findings.ts";
 import { readBounded, settleRooted, spawnRooted } from "../lib/tree-root.ts";
+import { PREPARED_ENV } from "./generate-protocol.ts";
 import { withImportGraphCache } from "./import-graph.ts";
 
 export interface StageContext {
@@ -18,6 +19,8 @@ export interface StageContext {
   withSlot: <T>(fn: () => Promise<T>) => Promise<T>;
   /** Maximum concurrent workers this run allows across commands and checks. */
   concurrency: number;
+  /** The environment the runner spawns this batch's commands with. */
+  env: Record<string, string | undefined>;
 }
 
 export type RunnableStage = { name: string } & (
@@ -307,6 +310,7 @@ async function runCommandBatch(
   statuses: number[],
   semaphore: Semaphore,
   concurrency: number,
+  extraEnv?: Record<string, string>,
 ): Promise<void> {
   const workers = Math.min(concurrency, plan.commandIndices.length);
   if (workers === 0) return;
@@ -320,7 +324,7 @@ async function runCommandBatch(
         { command: string[] }
       >;
       const res = await semaphore.run(() =>
-        runSingleCommandSafe(stage, root, true),
+        runSingleCommandSafe(stage, root, true, extraEnv),
       );
       statuses[index] = res.status;
       if (res.status !== 0) reportFailure(stage, res.status, res);
@@ -335,6 +339,7 @@ async function runConcurrentBatch(
   stages: RunnableStage[],
   root: string,
   options: RunStagesOptions,
+  extraEnv?: Record<string, string>,
 ): Promise<StageOutcome[]> {
   const concurrency = runnerConcurrency(
     availableParallelism(),
@@ -344,12 +349,13 @@ async function runConcurrentBatch(
   const ctx: StageContext = {
     withSlot: (fn) => semaphore.run(fn),
     concurrency,
+    env: { ...process.env, ...extraEnv },
   };
   if (stages.length === 1) {
     const only = stages[0] as RunnableStage;
     const status =
       "command" in only
-        ? (await runSingleCommandSafe(only, root, false)).status
+        ? (await runSingleCommandSafe(only, root, false, extraEnv)).status
         : await runSingleCheck(only, root, ctx);
     if (status !== 0) reportFailure(only, status);
     return [{ name: only.name, status }];
@@ -371,6 +377,7 @@ async function runConcurrentBatch(
       statuses,
       semaphore,
       concurrency,
+      extraEnv,
     ),
     Promise.all(
       plan.asyncCheckIndices.map((index) =>
@@ -395,7 +402,12 @@ async function runConcurrentBatch(
  * Split `stages` around any test or prepare stage, running each concurrent
  * batch under one shared `repoFiles()` snapshot and one shared import graph,
  * and bounded CPU slot budget, and each test or prepare stage alone with
- * inherited stdio.
+ * inherited stdio. Every stage after a prepare stage runs with the
+ * protocol named prepared (`PREPARED_ENV`), so the root scripts that prepare
+ * it when run alone (`typecheck`, `build`, `test` and the scanners) leave the
+ * files they and the stages beside them read as that stage wrote them. A
+ * failed preparation is that stage's own finding; preparing again in each
+ * stage would only repeat it, concurrently.
  */
 export async function runStagesConcurrent(
   stages: RunnableStage[],
@@ -406,15 +418,21 @@ export async function runStagesConcurrent(
     withImportGraphCache(async () => {
       const outcomes: StageOutcome[] = [];
       let batch: RunnableStage[] = [];
+      let extraEnv: Record<string, string> | undefined;
       const flush = async () => {
         if (batch.length === 0) return;
-        outcomes.push(...(await runConcurrentBatch(batch, root, options)));
+        outcomes.push(
+          ...(await runConcurrentBatch(batch, root, options, extraEnv)),
+        );
         batch = [];
       };
       for (const stage of stages) {
         if (isTestStage(stage) || isPrepareStage(stage)) {
           await flush();
-          outcomes.push(...(await runConcurrentBatch([stage], root, options)));
+          outcomes.push(
+            ...(await runConcurrentBatch([stage], root, options, extraEnv)),
+          );
+          if (isPrepareStage(stage)) extraEnv = { [PREPARED_ENV]: "1" };
         } else {
           batch.push(stage);
         }

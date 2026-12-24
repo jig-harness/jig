@@ -732,7 +732,8 @@ describe.skipIf(
         join(ws, "tools/quality/ratchet.jsonc"),
       );
       mkdirSync(join(ws, "scripts"), { recursive: true });
-      cpSync(join(repoRoot, "scripts/audit.ts"), join(ws, "scripts/audit.ts"));
+      for (const script of ["audit.ts", "generate-protocol.ts"])
+        cpSync(join(repoRoot, "scripts", script), join(ws, "scripts", script));
       symlinkSync(join(repoRoot, "modules"), join(ws, "modules"), "dir");
       writeFileSync(
         join(ws, ".git/info/exclude"),

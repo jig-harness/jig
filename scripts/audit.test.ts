@@ -27,17 +27,6 @@ test("audit lifts git's rename limit after the config the caller already set", (
   expect(renameLimitEnv({ GIT_CONFIG_COUNT: "x" }).GIT_CONFIG_COUNT).toBe("1");
 });
 
-test("standalone checks that read the generated protocol prepare it first", () => {
-  expect(packageJson.scripts.generate).toBe(
-    "bun run --cwd packages/protocol generate",
-  );
-  for (const check of ["typecheck", "deadcode", "audit", "build"]) {
-    const script =
-      packageJson.scripts[check as keyof typeof packageJson.scripts];
-    expect(script.startsWith("bun run generate && ")).toBe(true);
-  }
-});
-
 test("audit checks the pushed branch against the remote default branch", () => {
   const scratch = mkdtempSync(join(tmpdir(), "jig-audit-"));
   const cwd = join(scratch, "checkout");

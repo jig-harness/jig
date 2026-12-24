@@ -54,18 +54,20 @@ const SHOWN = 20;
  * its process-tree cleanup) and says why the repeat cannot stand in for the
  * first run, if it cannot: it timed out, was killed or left processes
  * running, was cut off or could not start, or ended with a different exit
- * than the first run's trace shows.
+ * than the first run's trace shows. `env` is the environment the first run
+ * had, when it was not the inherited one.
  */
 export async function repeatTraced(
   run: TracedCommand<string | string[]>,
   root: string,
   before: number | undefined,
   exitNow: () => number | undefined,
+  env?: Record<string, string | undefined>,
 ): Promise<string | undefined> {
   if (before === undefined) return "has no first run whose end the trace shows";
   let result: Awaited<ReturnType<typeof runShell>>;
   try {
-    result = await runShell(run.command, { cwd: root });
+    result = await runShell(run.command, { cwd: root, env });
   } catch (error) {
     return `could not start (${error instanceof Error ? error.message : String(error)})`;
   }
