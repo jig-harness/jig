@@ -54,17 +54,18 @@ test("a start reads a page of every repository for nobody, keeps nothing and sho
   expect(await firstPage(hub)).toBe(before);
 });
 
-test("a viewer who asks before the warm-up has read its page ends it", async () => {
-  let reading: AbortSignal | undefined;
+/** A feed whose warm-up reads until something ends it. */
+function heldWarmUp() {
+  const held: { reading?: AbortSignal } = {};
   const hub = {
     fence: { recoveryEpoch: 1 },
     readViewer: (_at: unknown, _run: unknown, signal: AbortSignal) =>
       new Promise((_done, refuse) => {
-        reading = signal;
+        held.reading = signal;
         signal.addEventListener("abort", () => refuse(signal.reason));
       }),
   } as unknown as RecoveredHubStorage;
-  using feed = feedReads({
+  const feed = feedReads({
     hub,
     viewers: {
       feedKey: new Uint8Array(32),
@@ -75,8 +76,14 @@ test("a viewer who asks before the warm-up has read its page ends it", async () 
     now: () => 0,
     warmUp: true,
   });
+  return { feed, held };
+}
+
+test("a viewer who asks before the warm-up has read its page ends it", async () => {
+  const { feed, held } = heldWarmUp();
+  using _feed = feed;
   await Promise.resolve();
-  expect(reading?.aborted).toBe(false);
+  expect(held.reading?.aborted).toBe(false);
 
   const request = {
     principal: { session: { access: { principalId: "viewer" } } },
@@ -86,7 +93,17 @@ test("a viewer who asks before the warm-up has read its page ends it", async () 
   await Promise.resolve()
     .then(() => feed.handlers["viewer.snapshot"](request))
     .catch(() => undefined);
-  expect(reading?.aborted).toBe(true);
+  expect(held.reading?.aborted).toBe(true);
+  expect(await feed.warmed).toBe(false);
+});
+
+test("a stop ends a warm-up that is still reading", async () => {
+  const { feed, held } = heldWarmUp();
+  await Promise.resolve();
+  expect(held.reading?.aborted).toBe(false);
+
+  feed[Symbol.dispose]();
+  expect(held.reading?.aborted).toBe(true);
   expect(await feed.warmed).toBe(false);
 });
 
