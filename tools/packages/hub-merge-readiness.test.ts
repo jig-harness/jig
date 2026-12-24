@@ -719,3 +719,27 @@ test.skipIf(!postgresAddress)(
     });
   },
 );
+
+test.skipIf(!postgresAddress)(
+  "a failed read of the change areas is asked again for the same comparison",
+  async () => {
+    await using run = await setup(true);
+    run.setCatalog('areas:\n  source:\n    paths: ["src/**"]\n');
+    run.failCatalog(true);
+    await establishReady(run);
+    expect(run.files()?.areas).toEqual({
+      state: "unknown",
+      reason: "declaration-unread",
+    });
+    run.failCatalog(false);
+    await run.read();
+    expect(run.files()?.areas).toMatchObject({
+      state: "known",
+      revision: BASE,
+    });
+    expect(run.row()?.changeAreas).toMatchObject({
+      headSha: HEAD,
+      state: "known",
+    });
+  },
+);

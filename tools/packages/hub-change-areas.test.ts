@@ -114,20 +114,29 @@ test("no files is zero areas, while a missing or invalid catalog is unknown", ()
     });
 });
 
-function pages(file: unknown, repository: object = REPOSITORY) {
+const CONFIG = "drive:\n  change_areas_catalog: docs/areas.yaml\n";
+
+/** A forge that answers each file read by the path after the commit. */
+function pages(
+  files: Readonly<Record<string, unknown>>,
+  { repositoryId = REPOSITORY.repositoryId, errors = {} as object } = {},
+) {
   const requests: PageRequest[] = [];
   const reader: PageReader = {
     startedAtMs: 1,
     authorityGeneration: 1,
     async page(request) {
       requests.push(request);
+      const path = String(request.variables.file).split(":")[1] ?? "";
+      const error = (errors as Record<string, unknown>)[path];
       return ok({
         authorityGeneration: 1,
+        ...(error ? { errors: [error] } : {}),
         data: {
           repository: {
-            databaseId: Number((repository as typeof REPOSITORY).repositoryId),
+            databaseId: Number(repositoryId),
             owner: { databaseId: 678 },
-            file,
+            file: files[path] ?? null,
           },
         },
       });
@@ -143,37 +152,71 @@ const blob = (text: string, more: object = {}) => ({
   text,
   ...more,
 });
+const named = (catalog: unknown, config: unknown = blob(CONFIG)) => ({
+  ".config/jig.yaml": config,
+  "docs/areas.yaml": catalog,
+});
+const NOT_FOUND = { type: "NOT_FOUND", path: ["repository", "file"] };
 
-test("the catalog is read at the comparison's base commit, and only a whole answer counts", async () => {
+test("the catalog that .config/jig.yaml names is read at the comparison's base commit", async () => {
   const comparison = { baseSha: BASE, files: FILES };
-  const read = pages(blob(CATALOG));
+  const read = pages(named(blob(CATALOG)));
   const known = await readChangeAreas(read.reader, REPOSITORY, comparison);
   expect(known.state).toBe("known");
-  expect(read.requests[0]?.variables).toEqual({
-    owner: "sample",
-    name: "widgets",
-    file: `${BASE}:.config/change-areas.yaml`,
-  });
-  const cases: [unknown, object, ChangeAreaGap][] = [
-    [null, REPOSITORY, "no-declaration"],
-    [blob(CATALOG, { isTruncated: true }), REPOSITORY, "declaration-unread"],
-    [blob(CATALOG, { isBinary: true }), REPOSITORY, "declaration-unread"],
-    [{ __typename: "Tree" }, REPOSITORY, "declaration-unread"],
+  expect(read.requests.map(({ variables }) => variables)).toEqual([
+    { owner: "sample", name: "widgets", file: `${BASE}:.config/jig.yaml` },
+    { owner: "sample", name: "widgets", file: `${BASE}:docs/areas.yaml` },
+  ]);
+  const config = (text: string) => named(blob(CATALOG), blob(text));
+  const cases: [ReturnType<typeof pages>, ChangeAreaGap][] = [
+    [pages(named(blob(CATALOG), null)), "no-declaration"],
+    [pages(config("ci:\n  required_checks: [gates]\n")), "no-declaration"],
+    [pages(named(null)), "no-declaration"],
     [
-      blob(CATALOG),
-      { ...REPOSITORY, repositoryId: "999" },
+      pages(named(blob(CATALOG)), { errors: { "docs/areas.yaml": NOT_FOUND } }),
+      "no-declaration",
+    ],
+    [
+      pages(config("drive:\n  change_areas_catalog: /etc/areas.yaml\n")),
+      "invalid-declaration",
+    ],
+    [
+      pages(config("drive:\n  change_areas_catalog: ../areas.yaml\n")),
+      "invalid-declaration",
+    ],
+    [pages(config("drive: [")), "invalid-declaration"],
+    [pages(config("drive: true\n")), "invalid-declaration"],
+    [
+      pages(named(blob(CATALOG)), {
+        errors: {
+          "docs/areas.yaml": {
+            type: "FORBIDDEN",
+            path: ["repository", "file"],
+          },
+        },
+      }),
+      "declaration-unread",
+    ],
+    [pages(named(blob(CATALOG, { isTruncated: true }))), "declaration-unread"],
+    [pages(named(blob(CATALOG, { isBinary: true }))), "declaration-unread"],
+    [pages(named({ __typename: "Tree" })), "declaration-unread"],
+    [
+      pages(named(blob(CATALOG)), { repositoryId: "999" }),
       "declaration-unread",
     ],
   ];
-  for (const [file, repository, reason] of cases)
-    expect(
-      await readChangeAreas(
-        pages(file, repository).reader,
-        REPOSITORY,
-        comparison,
-      ),
-    ).toEqual({ state: "unknown", reason });
-  const none = pages(blob(CATALOG));
+  for (const [forge, reason] of cases)
+    expect(await readChangeAreas(forge.reader, REPOSITORY, comparison)).toEqual(
+      { state: "unknown", reason },
+    );
+  // A leading ./ names the same repository-relative path.
+  const dotted = pages(
+    config("drive:\n  change_areas_catalog: ./docs/areas.yaml\n"),
+  );
+  expect(
+    (await readChangeAreas(dotted.reader, REPOSITORY, comparison)).state,
+  ).toBe("known");
+  const none = pages(named(blob(CATALOG)));
   expect(
     await readChangeAreas(none.reader, REPOSITORY, { baseSha: BASE }),
   ).toEqual({ state: "unknown", reason: "declaration-unread" });
@@ -182,7 +225,7 @@ test("the catalog is read at the comparison's base commit, and only a whole answ
 
 test("pulls against one base commit share a single read of its catalog", async () => {
   const cache = new Map();
-  const read = pages(blob(CATALOG));
+  const read = pages(named(blob(CATALOG)));
   for (const files of [FILES, FILES.slice(1)])
     expect(
       (
@@ -194,15 +237,15 @@ test("pulls against one base commit share a single read of its catalog", async (
         )
       ).state,
     ).toBe("known");
-  expect(read.requests).toHaveLength(1);
+  expect(read.requests).toHaveLength(2);
   await readChangeAreas(
     read.reader,
     REPOSITORY,
     { baseSha: MOVED, files: FILES },
     cache,
   );
-  expect(read.requests).toHaveLength(2);
-  const failing = pages(blob(CATALOG, { isTruncated: true }));
+  expect(read.requests).toHaveLength(4);
+  const failing = pages(named(blob(CATALOG, { isTruncated: true })));
   for (let i = 0; i < 2; i += 1)
     await readChangeAreas(
       failing.reader,
@@ -210,7 +253,25 @@ test("pulls against one base commit share a single read of its catalog", async (
       { baseSha: HEAD, files: FILES },
       cache,
     );
-  expect(failing.requests).toHaveLength(2);
+  expect(failing.requests).toHaveLength(4);
+});
+
+test("a catalog with more globs than the Hub matches against is invalid", () => {
+  const areas = Array.from(
+    { length: 5 },
+    (_, i) =>
+      `  a${i}:\n    paths: [${Array.from({ length: 205 }, (_, j) => `"d${i}/${j}/**"`).join(", ")}]\n`,
+  ).join("");
+  expect(changeAreaFacts(declaration(`areas:\n${areas}`), FILES, BASE)).toEqual(
+    {
+      state: "unknown",
+      reason: "invalid-declaration",
+    },
+  );
+  const fewer = areas.replaceAll(/, "d4\/\d+\/\*\*"/g, "");
+  expect(
+    changeAreaFacts(declaration(`areas:\n${fewer}`), FILES, BASE).state,
+  ).toBe("known");
 });
 
 type Judged = Pick<WorkItem, "item" | "pullJudgment">;
@@ -321,4 +382,33 @@ test("a viewer that does not ask for change areas gets rows its schema accepts",
     }
   ).payload.items;
   expect(withAreas).toEqual(row);
+});
+
+test("the contract keeps unknown apart from zero", () => {
+  const row = {
+    workId: "pull:github.com:12345:7",
+    repoId: "sample/widgets",
+    state: "waiting",
+    evidenceRevision: 1,
+    updatedAtMs: 1,
+  };
+  const valid = (changeAreas: object) =>
+    validators.viewerRowUpdate({ ...row, changeAreas });
+  const unknown = { headSha: HEAD, state: "unknown", reason: "no-declaration" };
+  const known = {
+    headSha: HEAD,
+    state: "known",
+    revision: BASE,
+    areas: [],
+    highRiskAdditions: 0,
+    highRiskDeletions: 0,
+  };
+  expect(valid(unknown)).toBe(true);
+  expect(valid(known)).toBe(true);
+  expect(valid({ headSha: HEAD, state: "unknown" })).toBe(false);
+  expect(valid({ ...unknown, highRiskAdditions: 0 })).toBe(false);
+  expect(valid({ ...unknown, areas: [] })).toBe(false);
+  const { revision: _revision, ...unrevised } = known;
+  expect(valid(unrevised)).toBe(false);
+  expect(valid({ ...known, reason: "no-declaration" })).toBe(false);
 });

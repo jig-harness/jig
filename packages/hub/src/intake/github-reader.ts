@@ -17,7 +17,11 @@ import {
   TREE_OPERATION,
 } from "./github-changed-files.ts";
 import { listItems } from "./github-inventory.ts";
-import { type CatalogCache, readChangeAreas } from "./github-change-areas.ts";
+import {
+  areasUnread,
+  type CatalogCache,
+  readChangeAreas,
+} from "./github-change-areas.ts";
 import { readReleaseInventory } from "./github-releases.ts";
 import { readRepositoryMergeability } from "./github-base-mergeability.ts";
 import { ok } from "../core/outcome.ts";
@@ -308,6 +312,25 @@ function stillCompares(current: ReadOutcome<Located>, found: Found): boolean {
   );
 }
 
+/** A verified comparison with its change areas, read after the comparison so
+ * that their read cannot cost it. Areas whose read failed are asked again. */
+async function withAreas(
+  session: Session,
+  cacheKey: string,
+  inventory: ChangedFiles,
+): Promise<ChangedFiles> {
+  if (!areasUnread(inventory)) return inventory;
+  const areas = await readChangeAreas(
+    session.pages,
+    session.repository,
+    inventory,
+    session.catalogs,
+  );
+  const whole = { ...inventory, areas };
+  rememberComparison(session.comparisons, cacheKey, whole);
+  return whole;
+}
+
 async function withChangedFiles(
   session: Session,
   number: number,
@@ -340,7 +363,10 @@ async function withChangedFiles(
   if (known)
     return ok({
       ...answer.value,
-      pullReadiness: { ...answer.value.pullReadiness, changedFiles: known },
+      pullReadiness: {
+        ...answer.value.pullReadiness,
+        changedFiles: await withAreas(session, cacheKey, known),
+      },
     });
   const files = await session.pages.page({
     operation: COMPARE_OPERATION,
@@ -357,16 +383,7 @@ async function withChangedFiles(
       globs,
       object(object(found.item.headTreeRef)?.target),
     ));
-  const inventory = pinned && {
-    ...pinned,
-    areas: await readChangeAreas(
-      session.pages,
-      session.repository,
-      pinned,
-      session.catalogs,
-    ),
-  };
-  if (inventory) {
+  if (pinned) {
     const current = await seek(
       session,
       {
@@ -378,8 +395,9 @@ async function withChangedFiles(
     );
     if (!stillCompares(current, found))
       return pullReadFailure("source-moved", true);
-    rememberComparison(session.comparisons, cacheKey, inventory);
+    rememberComparison(session.comparisons, cacheKey, pinned);
   }
+  const inventory = pinned && (await withAreas(session, cacheKey, pinned));
   return ok({
     ...answer.value,
     pullReadiness: { ...answer.value.pullReadiness, changedFiles: inventory },

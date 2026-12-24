@@ -1,16 +1,18 @@
 // Scope: the change areas of a pull request, as the repository's own
-// change-area catalog declares them at the comparison's base commit. The Hub
-// reads only the fields it counts with: each area's `paths` globs and an
-// optional `reviewRisk: high`. Everything else in the catalog is the plugin's.
-import { globProblem, matchesGlob } from "../../../../plugin/shared/glob.ts";
+// change-area catalog declares them at the comparison's base commit. The
+// repository names its catalog in `.config/jig.yaml` as
+// `drive.change_areas_catalog`; a repository that names none declares no
+// areas. The Hub reads only the fields it counts with: each area's `paths`
+// globs and an optional `reviewRisk: high`. Everything else is the plugin's.
+import { globToRegExp } from "../../../../plugin/shared/glob.ts";
 import { load } from "../../../../plugin/shared/yaml.ts";
 
-/** The catalog path of the plugin's generic change-areas skill. */
-export const CHANGE_AREA_CATALOG = ".config/change-areas.yaml";
-
 const MAX_AREAS = 256;
-const MAX_GLOBS = 512;
+/** Across the whole catalog, so a comparison's matching work stays bounded:
+ * at most 1,024 compiled globs for each name of each changed file. */
+const MAX_GLOBS = 1024;
 const MAX_NAME = 128;
+const MAX_PATH = 512;
 
 export interface AreaLines {
   readonly area: string;
@@ -41,7 +43,7 @@ export type ChangeAreaFacts =
 
 interface DeclaredArea {
   readonly name: string;
-  readonly globs: readonly string[];
+  readonly matchers: readonly RegExp[];
   readonly highRisk: boolean;
 }
 
@@ -49,6 +51,18 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+}
+
+function compiled(glob: unknown): RegExp | undefined {
+  if (typeof glob !== "string" || glob.length === 0 || glob.length > MAX_PATH)
+    return undefined;
+  try {
+    return globToRegExp(glob);
+  } catch (error) {
+    // The plugin's compiler refuses a glob that compiles to no pattern.
+    if (error instanceof Error) return undefined;
+    throw error;
+  }
 }
 
 function declaredArea(name: string, value: unknown): DeclaredArea | undefined {
@@ -61,16 +75,13 @@ function declaredArea(name: string, value: unknown): DeclaredArea | undefined {
     !Array.isArray(paths) ||
     paths.length === 0 ||
     paths.length > MAX_GLOBS ||
-    !paths.every(
-      (glob) =>
-        typeof glob === "string" &&
-        glob.length > 0 &&
-        globProblem(glob) === null,
-    ) ||
     (area.reviewRisk !== undefined && area.reviewRisk !== "high")
   )
     return undefined;
-  return { name, globs: paths, highRisk: area.reviewRisk === "high" };
+  const matchers = paths.map(compiled);
+  return matchers.every((matcher) => matcher !== undefined)
+    ? { name, matchers, highRisk: area.reviewRisk === "high" }
+    : undefined;
 }
 
 /** The areas a catalog text declares, in its order, or undefined when the
@@ -90,7 +101,9 @@ function declaredAreas(text: string): readonly DeclaredArea[] | undefined {
   const entries = Object.entries(areas);
   if (entries.length === 0 || entries.length > MAX_AREAS) return undefined;
   const declared = entries.map(([name, value]) => declaredArea(name, value));
-  return declared.every((area) => area !== undefined) ? declared : undefined;
+  if (!declared.every((area) => area !== undefined)) return undefined;
+  const globs = declared.reduce((sum, area) => sum + area.matchers.length, 0);
+  return globs <= MAX_GLOBS ? declared : undefined;
 }
 
 interface ChangedFile {
@@ -113,8 +126,8 @@ function areaLines(
     const names = file.previousPath
       ? [file.path, file.previousPath]
       : [file.path];
-    const matched = areas.filter(({ globs }) =>
-      names.some((name) => globs.some((glob) => matchesGlob(name, glob))),
+    const matched = areas.filter(({ matchers }) =>
+      names.some((name) => matchers.some((matcher) => matcher.test(name))),
     );
     for (const { name } of matched) {
       const total = totals.get(name) ?? { additions: 0, deletions: 0 };
@@ -158,4 +171,37 @@ export function changeAreaFacts(
   return typeof declared === "string"
     ? { state: "unknown", reason: declared }
     : areaLines(files, declared, revision);
+}
+
+/** The catalog path that a `.config/jig.yaml` text names: a repository-relative
+ * path, or why there is no catalog to read. A repository without the file or
+ * the setting declares no areas. */
+export function catalogPath(
+  config: string | null | undefined,
+): { readonly path: string } | ChangeAreaGap {
+  if (config === undefined) return "declaration-unread";
+  if (config === null) return "no-declaration";
+  let doc: unknown;
+  try {
+    doc = load(config);
+  } catch (error) {
+    if (error instanceof Error && error.name === "YAMLException")
+      return "invalid-declaration";
+    throw error;
+  }
+  const root = record(doc);
+  const drive = root?.drive;
+  if (!root || (drive !== undefined && !record(drive)))
+    return "invalid-declaration";
+  const named = record(drive)?.change_areas_catalog;
+  if (named === undefined) return "no-declaration";
+  const path = typeof named === "string" ? named.replace(/^\.\//, "") : "";
+  return path.length > 0 &&
+    path.length <= MAX_PATH &&
+    !path.includes("\0") &&
+    path
+      .split("/")
+      .every((part) => part !== "" && part !== "." && part !== "..")
+    ? { path }
+    : "invalid-declaration";
 }

@@ -2,6 +2,7 @@
 // definitions of the hosted hub contract, declared in
 // design/hub-protocol/schemas/viewer.schema.json.
 import { Type } from "typebox";
+import { OneOf } from "../portable.ts";
 
 const LINES = { minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
 
@@ -20,13 +21,25 @@ export const viewerAreaParts = {
     },
     { additionalProperties: false },
   ),
-  // The facts of one head. `unknown` with a reason is never zero areas.
-  rowChangeAreas: Type.Object(
-    {
-      headSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
-      state: Type.Enum(["known", "unknown"], { type: "string" }),
-      reason: Type.Optional(
-        Type.Enum(
+  // The facts of one head: counted areas, or why there are none. Unknown is
+  // never zero areas, so it carries no counts.
+  rowChangeAreas: OneOf([
+    Type.Object(
+      {
+        headSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
+        state: Type.Literal("known"),
+        revision: Type.Ref("common.schema.json#/$defs/gitSha40"),
+        areas: Type.Array(Type.Ref("#/$defs/rowAreaLines"), { maxItems: 256 }),
+        highRiskAdditions: Type.Integer(LINES),
+        highRiskDeletions: Type.Integer(LINES),
+      },
+      { additionalProperties: false },
+    ),
+    Type.Object(
+      {
+        headSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
+        state: Type.Literal("unknown"),
+        reason: Type.Enum(
           [
             "no-declaration",
             "invalid-declaration",
@@ -35,14 +48,8 @@ export const viewerAreaParts = {
           ],
           { type: "string" },
         ),
-      ),
-      revision: Type.Optional(Type.Ref("common.schema.json#/$defs/gitSha40")),
-      areas: Type.Optional(
-        Type.Array(Type.Ref("#/$defs/rowAreaLines"), { maxItems: 256 }),
-      ),
-      highRiskAdditions: Type.Optional(Type.Integer(LINES)),
-      highRiskDeletions: Type.Optional(Type.Integer(LINES)),
-    },
-    { additionalProperties: false },
-  ),
+      },
+      { additionalProperties: false },
+    ),
+  ]),
 };

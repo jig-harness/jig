@@ -175,6 +175,7 @@ export async function setup(compareFiles = false) {
   };
   let comparison = () => answer(pull());
   let catalog: string | null = null;
+  let catalogFails = false;
   const trees = new Map<string, unknown>();
   const treeReads: string[] = [];
   const transport = createGraphqlTransport({
@@ -207,17 +208,27 @@ export async function setup(compareFiles = false) {
       const { variables, query } = JSON.parse(String(init.body));
       if (query.includes("query JigPullComparison")) return comparison();
       if (query.includes("query JigChangeAreas")) {
-        expect(variables.file).toBe(`${BASE}:.config/change-areas.yaml`);
+        // `.config/jig.yaml` names the catalog only while the base holds one.
+        const files: Record<string, string | null> = {
+          [`${BASE}:.config/jig.yaml`]:
+            catalog && "drive:\n  change_areas_catalog: .config/areas.yaml\n",
+          [`${BASE}:.config/areas.yaml`]: catalog,
+        };
+        expect(Object.keys(files)).toContain(variables.file);
+        const text = files[variables.file];
         return Response.json({
+          ...(catalogFails
+            ? { errors: [{ type: "FORBIDDEN", path: ["repository", "file"] }] }
+            : {}),
           data: {
             repository: {
               databaseId: Number(repository.repositoryId),
               owner: { databaseId: Number(repository.ownerId) },
-              file: catalog && {
+              file: text && {
                 __typename: "Blob",
                 isBinary: false,
                 isTruncated: false,
-                text: catalog,
+                text,
               },
             },
           },
@@ -339,6 +350,10 @@ export async function setup(compareFiles = false) {
     setCatalog: (text: string | null) => {
       catalog = text;
       reader = newReader();
+    },
+    /** The catalog read fails while the same reader keeps its comparison. */
+    failCatalog: (fails: boolean) => {
+      catalogFails = fails;
     },
     setReply: (next: Reply) => {
       reply = next;

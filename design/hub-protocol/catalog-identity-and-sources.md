@@ -728,10 +728,11 @@ and disables the corresponding action. Never infer permission from a field.
   Clients request the field with `X-Jig-Work-Rounds: 1`.
 - **Change areas.** `changeAreas` describes the areas a pull row's head
   changes, for a pull whose merge readiness the Hub reads. The areas are
-  those of the repository's change-area catalog
-  (`.config/change-areas.yaml`) at the comparison's base commit, named in
-  `revision`; the Hub reads each area's `paths` and `reviewRisk: high`, never
-  guessing from path names. Each entry gives an area's added and removed
+  those of the change-area catalog that `.config/jig.yaml` names as
+  `drive.change_areas_catalog`, both read at the comparison's base commit,
+  named in `revision`; a repository that names none has `no-declaration`. The
+  Hub reads each area's `paths` and `reviewRisk: high`, never guessing from
+  path names. Each entry gives an area's added and removed
   lines, a renamed file counting under both of its names, and whether the
   area is high-risk. `highRiskAdditions` and `highRiskDeletions` count each
   file in a high-risk area once, whatever its other areas. `headSha` names
@@ -739,7 +740,8 @@ and disables the corresponding action. Never infer permission from a field.
   the row says `unknown` instead. `state: unknown` carries a `reason`
   (`no-declaration`, `invalid-declaration`, `declaration-unread`, or
   `files-unread` when the file list was not read in full or belongs to
-  another head), and is never zero areas or zero high-risk lines. Clients
+  another head), carries no counts, and is never zero areas or zero
+  high-risk lines. Clients
   request the field with `X-Jig-Work-Change-Areas: 1`.
 - **Inbox.** For an actionable `needs-decision` card, project `decision`
   with matching `occurrenceId` and `questionDigest`, the station address

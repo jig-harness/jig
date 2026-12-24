@@ -1,9 +1,11 @@
 // Scope: the governed read of a repository's change-area catalog at the base
-// commit of one pinned comparison. The commit is immutable, so the answer
-// belongs to that comparison and to no later one.
+// commit of one pinned comparison: `.config/jig.yaml` names the catalog
+// (`drive.change_areas_catalog`), and both files are read at that commit. The
+// commit is immutable, so the answer belongs to that comparison and to no
+// later one.
 import {
-  CHANGE_AREA_CATALOG,
   type ChangeAreaFacts,
+  catalogPath,
   changeAreaFacts,
   type Declaration,
   declaration,
@@ -12,12 +14,10 @@ import { object } from "../server/wire.ts";
 import { visibleRepository } from "./github-base.ts";
 import type { ChangedFiles } from "./github-changed-files.ts";
 import type { GithubRepository } from "./github-reader-types.ts";
-import { answerErrors } from "./graphql.ts";
+import { answerErrors, missing } from "./graphql.ts";
 import type { PageReader } from "./read.ts";
 
-const CHANGE_AREAS_OPERATION = "JigChangeAreas";
-
-const CHANGE_AREAS_QUERY = `query ${CHANGE_AREAS_OPERATION}($owner: String!, $name: String!, $file: String!) {
+const CHANGE_AREAS_QUERY = `query JigChangeAreas($owner: String!, $name: String!, $file: String!) {
   repository(owner: $owner, name: $name) {
     databaseId owner { ... on User { databaseId } ... on Organization { databaseId } }
     file: object(expression: $file) {
@@ -33,11 +33,27 @@ export type CatalogCache = Map<string, Declaration>;
 
 const CACHED_CATALOGS = 64;
 
-/** The catalog's text, `null` when the commit has none, or `undefined` when
- * the answer cannot be trusted or holds only part of the file. */
-function catalogText(file: unknown): string | null | undefined {
-  if (file === null) return null;
-  const blob = object(file);
+/** A file's text at a commit, `null` when the commit has none, or `undefined`
+ * when the answer cannot be trusted or holds only part of the file. */
+async function fileAt(
+  pages: PageReader,
+  repository: GithubRepository,
+  file: string,
+): Promise<string | null | undefined> {
+  const { owner, name } = repository;
+  const answer = await pages.page({
+    operation: "JigChangeAreas",
+    query: CHANGE_AREAS_QUERY,
+    variables: { owner, name, file },
+  });
+  if (!answer.ok) return undefined;
+  const found = visibleRepository(answer.value, repository);
+  if (!found || !("file" in found)) return undefined;
+  const errors = answerErrors(answer.value);
+  if (errors.some((error) => !missing(error, ["repository", "file"])))
+    return undefined;
+  if (errors.length > 0 || found.file === null) return null;
+  const blob = object(found.file);
   return blob?.__typename === "Blob" &&
     blob.isBinary === false &&
     blob.isTruncated === false &&
@@ -51,17 +67,13 @@ async function readDeclaration(
   repository: GithubRepository,
   baseSha: string,
 ): Promise<Declaration> {
-  const { owner, name } = repository;
-  const answer = await pages.page({
-    operation: CHANGE_AREAS_OPERATION,
-    query: CHANGE_AREAS_QUERY,
-    variables: { owner, name, file: `${baseSha}:${CHANGE_AREA_CATALOG}` },
-  });
-  if (!answer.ok || answerErrors(answer.value).length > 0)
-    return "declaration-unread";
-  const found = visibleRepository(answer.value, repository);
-  if (!found || !("file" in found)) return "declaration-unread";
-  return declaration(catalogText(found.file));
+  const path = catalogPath(
+    await fileAt(pages, repository, `${baseSha}:.config/jig.yaml`),
+  );
+  if (typeof path !== "object") return path;
+  return declaration(
+    await fileAt(pages, repository, `${baseSha}:${path.path}`),
+  );
 }
 
 /** The change areas of a comparison, counted against the catalog that its
@@ -86,3 +98,8 @@ export async function readChangeAreas(
   }
   return changeAreaFacts(declared, files, baseSha);
 }
+
+/** Whether a comparison's areas wait for a read that failed. */
+export const areasUnread = ({ areas }: Pick<ChangedFiles, "areas">) =>
+  !areas ||
+  (areas.state === "unknown" && areas.reason === "declaration-unread");
