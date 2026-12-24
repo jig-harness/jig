@@ -26,7 +26,7 @@ import { deviceUnlock } from "./local-unlock.ts";
 import { mergeDeadline, mergeStatus } from "./merge-evidence.ts";
 import { SearchPalette } from "./palette.ts";
 import { PersonalWrites } from "./personal-write.ts";
-import { ViewerProtocol } from "./protocol.ts";
+import { endSession, ViewerProtocol } from "./protocol.ts";
 import { endDevicePush, PushVisits } from "./push-device.ts";
 import { PushSettings } from "./push-settings.ts";
 import { QueueView } from "./queue-view.ts";
@@ -125,6 +125,9 @@ function listText({ view }: LiveState): string {
   return `${part} Updated every few seconds. Search, Merge, Inbox, Queue and Health appear once Jig serves its live feeds.`;
 }
 
+const NOTICES_GO_ON =
+  "You are signed out. Notices could not be ended on this device. Block them in the browser’s settings for this site.";
+
 export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const storage = browserStorage();
   const viewer =
@@ -167,7 +170,16 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     await push?.recheck();
     return ended;
   };
-  const profile = new ProfileMenu(themeControl(signal), endDevice);
+  const company = new CompanySignIn();
+  const session = {
+    end: endSession,
+    left(noticesEnded: boolean) {
+      if (noticesEnded) return location.reload();
+      viewer.reauthenticate();
+      company.tell(NOTICES_GO_ON);
+    },
+  };
+  const profile = new ProfileMenu(themeControl(signal), endDevice, session);
   const apple = /Mac|iPhone|iPad/.test(navigator.platform);
   const frame = new Frame(profile.root, apple ? "⌘ K" : "Ctrl K");
   const { find } = frame;
@@ -201,7 +213,6 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   condition.append(conditionText, conditionDiagnostic);
   const detail = new WorkDetail(viewer, new WorkActions(viewer, writes));
   const credentials = new CredentialsView(vault, isPhone);
-  const company = new CompanySignIn();
   const badge = new ReadyBadge();
   const grid = h("div", "view-grid");
   const cover = notice("");
@@ -357,7 +368,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
         storage,
         globalThis.navigator?.locks,
       );
-      const card = new AccountCard(endDevice);
+      const card = new AccountCard(endDevice, session);
       const device = new DeviceKeep(storage, () => viewer.forgetDevice());
       refresh = () => {
         card.update(state);

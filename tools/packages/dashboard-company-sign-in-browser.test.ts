@@ -182,6 +182,22 @@ test("a phone and a laptop sign in with the company, and out again", async () =>
       await picture("work");
       expect(new URL(page.url()).hash).toStartWith("#work");
 
+      // The person's work leaves the page also when their notices go on.
+      await page.evaluate(`
+        location.hash = "#account";
+        PushManager.prototype.getSubscription = () =>
+          Promise.reject(new Error("The browser does not answer"));
+      `);
+      await card.getByText("Organization SSO").waitFor({ state: "attached" });
+      if (await more.isVisible()) await more.click();
+      await card.getByRole("button", { name: "Sign out" }).click();
+      await page.getByText("Notices could not be ended").first().waitFor();
+      expect(await session()).toEqual([]);
+      await card.getByText("Organization SSO").waitFor({ state: "detached" });
+      await picture("notices");
+      await signIn.click();
+      await live.waitFor();
+
       // The Hub ends the session, and the owner's browser can leave it.
       sites.person = "alice@example.com";
       await hub.admin.revokeViewer({
@@ -205,7 +221,7 @@ test("a phone and a laptop sign in with the company, and out again", async () =>
       });
       await context.close();
     }
-    expect(sites.providerAsked).toBe(4);
+    expect(sites.providerAsked).toBe(6);
     expect(provider.failures).toEqual([]);
   } finally {
     await browser.close();

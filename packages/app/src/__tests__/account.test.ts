@@ -1,6 +1,6 @@
 // Scope: what the menu under the initials and the Account page say about the
 // person the Hub knows, and what they leave out where it says nothing.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { AccountCard, identity, ProfileMenu } from "../account.ts";
 import { h } from "../dom.ts";
 import type { LiveState } from "../live-viewer.ts";
@@ -116,7 +116,7 @@ test("Sign out ends a company's session, and says that the provider's goes on", 
   const ada = { ...maya, principalId: "oidc:0a1b" };
   for (const [ended, left, words] of [
     [true, true, "You are signed out."],
-    [false, true, "could not be ended"],
+    [false, true, "You are signed out."],
     [true, false, "Could not sign you out"],
     [true, "unreachable", "Could not sign you out"],
   ] as const) {
@@ -127,7 +127,7 @@ test("Sign out ends a company's session, and says that the provider's goes on", 
         if (left === "unreachable") throw new TypeError("offline");
         return left;
       },
-      reload: () => void steps.push("reload"),
+      left: (notices: boolean) => void steps.push(`left ${notices}`),
     };
     const endDevice = async () => {
       steps.push("notices");
@@ -146,7 +146,7 @@ test("Sign out ends a company's session, and says that the provider's goes on", 
       expect(steps.splice(0)).toEqual([
         "notices",
         "session",
-        ...(ended && left === true ? ["reload"] : []),
+        ...(left === true ? [`left ${ended}`] : []),
       ]);
       expect(leave?.textContent).not.toContain("gateway");
     }
@@ -155,6 +155,28 @@ test("Sign out ends a company's session, and says that the provider's goes on", 
       ".sign-out > p:last-child",
     );
     expect(note?.hidden).toBe(true);
+  }
+});
+
+test("notices that never end do not keep a person signed in", async () => {
+  const deadline = new AbortController();
+  const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(
+    deadline.signal,
+  );
+  try {
+    const left: boolean[] = [];
+    const card = new AccountCard(() => new Promise(() => undefined), {
+      end: async () => true,
+      left: (notices) => void left.push(notices),
+    });
+    card.update(stateOf({ ...maya, principalId: "oidc:0a1b" }), false);
+    card.root.querySelector<HTMLElement>(".sign-out button")?.click();
+    expect(timeout).toHaveBeenCalledWith(15_000);
+    deadline.abort();
+    await until(() => left.length > 0);
+    expect(left).toEqual([false]);
+  } finally {
+    timeout.mockRestore();
   }
 });
 

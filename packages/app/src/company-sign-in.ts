@@ -46,6 +46,7 @@ export class CompanySignIn {
   );
   readonly #ended = h("div", "");
   readonly #said = h("p", "");
+  readonly #told = h("p", "");
   readonly #leave: () => Promise<boolean>;
   readonly #reload: () => void;
   readonly #againMs: number;
@@ -75,7 +76,8 @@ export class CompanySignIn {
       this.#said,
     );
     this.root.setAttribute("aria-label", "Company sign-in");
-    this.root.append(this.#link, this.#ended);
+    this.#told.setAttribute("role", "status");
+    this.root.append(this.#told, this.#link, this.#ended);
     this.root.hidden = true;
   }
 
@@ -92,6 +94,12 @@ export class CompanySignIn {
       if (wanted) void this.#ask();
     }
     this.#wanted = wanted;
+    this.#show();
+  }
+
+  /** Say something that outlasts the person it is about. */
+  tell(text: string): void {
+    this.#told.textContent = text;
     this.#show();
   }
 
@@ -115,8 +123,10 @@ export class CompanySignIn {
   }
 
   #show(): void {
-    this.root.hidden = !this.#wanted || !this.#offer.signIn;
-    this.#ended.hidden = !this.#lost || !this.#offer.session;
+    this.#link.hidden = !this.#wanted || !this.#offer.signIn;
+    this.root.hidden = this.#link.hidden && !this.#told.textContent;
+    this.#ended.hidden =
+      this.#link.hidden || !this.#lost || !this.#offer.session;
     const href = signInHref();
     if (this.#link.getAttribute("href") !== href)
       this.#link.setAttribute("href", href);

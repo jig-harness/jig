@@ -117,6 +117,17 @@ test("losing the gateway's viewer asks again, for a session of another tab", asy
   expect(asked).toHaveLength(1);
 });
 
+test("what it is told stays when nothing is offered", () => {
+  answer(offer(false));
+  const view = new CompanySignIn();
+  view.tell("Notices go on.");
+  view.update(stateOf(company), false);
+  expect(view.root.hidden).toBe(false);
+  expect(link(view)?.hidden).toBe(true);
+  expect(ended(view)?.hidden).toBe(true);
+  expect(view.root.textContent).toContain("Notices go on.");
+});
+
 test("an answer that was overtaken changes nothing", async () => {
   const slow = Promise.withResolvers<Response>();
   answer(offer(true, true));

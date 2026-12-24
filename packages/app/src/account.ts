@@ -75,13 +75,27 @@ const whoIn = ({ authority }: LiveState) =>
 /** How a person leaves the session the Hub keeps for a company sign-in. */
 interface SessionEnd {
   end(): Promise<boolean>;
-  /** Open the page afresh, as whoever the browser is then. */
-  reload(): void;
+  /** Take the person's work off the page, which then is whoever the browser is.
+   * Says so when this device still gets their notices. */
+  left(noticesEnded: boolean): void;
 }
 const sessionEnd: SessionEnd = {
   end: endSession,
-  reload: () => location.reload(),
+  left: () => location.reload(),
 };
+
+const NOTICES_MS = 15_000;
+
+/** Whether the notices ended, also when the browser never answers. */
+async function inTime(ending: Promise<boolean>): Promise<boolean> {
+  const late = Promise.withResolvers<boolean>();
+  AbortSignal.timeout(NOTICES_MS).addEventListener(
+    "abort",
+    () => late.resolve(false),
+    { once: true },
+  );
+  return Promise.race([ending.catch(() => false), late.promise]);
+}
 
 /** Ends this device's notices before the person leaves. A gateway tells the
  * Hub nothing when they sign out there, and has no address the Hub knows, so
@@ -128,13 +142,11 @@ class SignOut {
   }
 
   async #leaveCompany(): Promise<string> {
-    const ended = await this.#endDevice();
+    const ended = await inTime(this.#endDevice());
     if (!(await this.#session.end().catch(() => false)))
       return "Could not sign you out. Try again in a moment.";
-    if (ended) this.#session.reload();
-    return ended
-      ? "You are signed out."
-      : "You are signed out. Notices could not be ended on this device. Block them in the browser’s settings for this site.";
+    this.#session.left(ended);
+    return "You are signed out.";
   }
 
   /** Only a sign-in the page knows how to leave has the button. */
