@@ -18,6 +18,7 @@ import {
   storeOrders,
 } from "./hub-oidc-fixture.ts";
 import {
+  ask,
   bearer,
   DAY,
   hello,
@@ -208,6 +209,84 @@ test("revoking a member of a group ends their sessions and tokens at once, and s
   // The ended session and token do not come back with it.
   expect(await member.me()).toEqual(refused(401, "unauthorized"));
   expect((await hello(hub, cli, "cli")).status).toBe(401);
+});
+
+test("a revoked member of a mapped group is not told that their groups have no access", async () => {
+  using scratch = enrollmentScratch();
+  const { oidc } = oidcSettings(READERS);
+  await using hub = await openWork(scratch, { oidc });
+  await hub.admin.revokeViewer({ viewer: "oidc-subject:member", ...operator });
+  const page = await refusedPage(hub, person("member", ["readers"]));
+  expect(page).toContain("nobody has given you access");
+  expect(page).not.toContain("groups");
+});
+
+test.each([
+  ["issuer", { issuer: "https://moved.example.test" }],
+  ["groupClaim", { groupClaim: "roles" }],
+])(
+  "another %s ends the provider's open sessions, and a start that changes nothing doesn't",
+  async (_setting, changed) => {
+    using scratch = enrollmentScratch();
+    const { settings, oidc } = oidcSettings(READERS);
+    await using hub = await openWork(scratch, { oidc });
+    await hub.admin.allowViewer(terms);
+    const front = await hub.viewers.openSession("front:alice:40example.com");
+    const member = await signedIn(hub, "member", ["readers"]);
+    const { payload } = await member.read(
+      "/feed/tokens/issue",
+      "viewer.token.issue",
+      issue("one").payload,
+    );
+    await hub.restart();
+    expect((await member.me()).status).toBe(200);
+    Object.assign(settings, changed);
+    await hub.restart();
+    expect(await member.me()).toEqual(refused(401, "unauthorized"));
+    expect(
+      (await hello(hub, bearer(payload.token), "cli")).status,
+    ).toBeGreaterThanOrEqual(401);
+    const { sessionHash } = hub.hub.findToken(payload.tokenId) ?? {};
+    expect(hub.hub.findSession(sessionHash ?? "")).toBeUndefined();
+    // A session that no provider opened is not concerned.
+    const alice = { Cookie: `__Host-jig_session=${front.token}` };
+    expect((await ask(hub, "auth", "/auth/me", alice)).status).toBe(200);
+  },
+);
+
+test("a token's request is refused when its group part ends after it was admitted", async () => {
+  using scratch = enrollmentScratch();
+  const { oidc } = oidcSettings(READERS);
+  await using hub = await openWork(scratch, { oidc });
+  await hub.admin.allowViewer(
+    personal("both", { repositories: [SECRETS.repoId] }),
+  );
+  const session = await signedIn(hub, "both", ["readers"]);
+  const { payload } = await session.read(
+    "/feed/tokens/issue",
+    "viewer.token.issue",
+    issue("one").payload,
+  );
+  const admitted = async () => {
+    const principal = await hub.viewers.auth.bearer(
+      { instanceId: "hub", token: payload.token, path: "/feed/hello" },
+      new AbortController().signal,
+      0,
+    );
+    if (!principal?.session) throw new Error("the token admits nobody");
+    return principal.session.access;
+  };
+  const before = await admitted();
+  expect(hub.viewers.verifyAccess(before)).toMatchObject({ ok: true });
+  await session.leave();
+  // The grant's revision and the token are the same; only the group is gone.
+  expect(hub.viewers.verifyAccess(before)).toMatchObject({
+    ok: false,
+    code: "grant-changed",
+  });
+  expect(hub.viewers.verifyAccess(await admitted())).toMatchObject({
+    ok: true,
+  });
 });
 
 test("allow without terms lifts a revocation and clears the old terms, only for a person of the provider", async () => {

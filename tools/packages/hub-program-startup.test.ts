@@ -24,6 +24,30 @@ test("a Hub that exits before opening its listeners reports its exit and stderr"
   });
 }, 30_000);
 
+test("a failed start logs the configuration step without config values", async () => {
+  await withProgram(async ({ run }) => {
+    const output = run(
+      "start",
+      { databasePath: null },
+      "invalid-configuration",
+    );
+    const steps = output
+      .split("\n")
+      .filter((line) => line.includes('"hub.start-step"'));
+    expect(steps).toHaveLength(1);
+    const [line] = steps;
+    assert(line);
+    const step = JSON.parse(line);
+    expect(step.fields).toEqual({
+      name: "startup.config",
+      milliseconds: expect.any(Number),
+    });
+    expect(Number.isSafeInteger(step.fields.milliseconds)).toBe(true);
+    expect(step.fields.milliseconds).toBeGreaterThanOrEqual(0);
+    expect(output).not.toContain('"hub.started"');
+  });
+}, 30_000);
+
 test("a slow shutdown commit is logged before the Hub reports its stop", async () => {
   await withProgram(async ({ cwd, run, serve }) => {
     const recovery = {
@@ -58,6 +82,67 @@ test("a slow shutdown commit is logged before the Hub reports its stop", async (
     );
   });
 }, 30_000);
+
+test("a start logs every step and the whole start before its listeners", async () => {
+  await withProgram(async ({ cwd, run, serve }) => {
+    const recovery = {
+      recoveryLogPath: join(cwd, "recovery.sqlite"),
+      recoveryUrlFile: undefined,
+      recoveryOperatorUrlFile: undefined,
+    };
+    run("provision", recovery);
+    const logs = await serve(async () => undefined, { overrides: recovery });
+    const steps = logs.filter(({ event }) => event === "hub.start-step");
+    for (const { fields } of steps) {
+      expect(Object.keys(fields).sort()).toEqual(["milliseconds", "name"]);
+      expect(Number.isSafeInteger(fields.milliseconds)).toBe(true);
+      expect(fields.milliseconds as number).toBeGreaterThanOrEqual(0);
+    }
+    expect(steps.map(({ fields }) => fields.name)).toEqual([
+      "startup.config",
+      "startup.verify",
+      "startup.package",
+      "startup.relay",
+      "startup.listeners",
+      "startup.repositories",
+      "startup.recovery",
+      "startup.push-store",
+      "startup.push-seed",
+      "startup.admission",
+      "startup.projection",
+      "startup.webhooks",
+      "startup.sources",
+      "startup.connectors",
+      "startup.sign-in",
+      "startup.identity",
+      "startup.handlers",
+      "startup.server",
+      "startup.administration",
+      "startup.intake",
+      "startup.connector-sweep",
+      "startup.pickups",
+      "startup.adoptions",
+      "startup.rounds",
+      "startup.followups",
+      "startup.lapses",
+      "startup.inbox-upkeep",
+      "startup.measurement-upkeep",
+      "startup.push",
+    ]);
+    const started = logs.find(({ event }) => event === "hub.started");
+    expect(Object.keys(started?.fields ?? {})).toEqual(["milliseconds"]);
+    const milliseconds = started?.fields.milliseconds as number;
+    expect(Number.isSafeInteger(milliseconds)).toBe(true);
+    // Each reported step can round up by half a millisecond. Use the
+    // smallest compatible raw sum and round it once, as hub.started does.
+    const minimumRawTotal = steps.reduce(
+      (sum, { fields }) =>
+        sum + Math.max(0, (fields.milliseconds as number) - 0.5),
+      0,
+    );
+    expect(milliseconds).toBeGreaterThanOrEqual(Math.round(minimumRawTotal));
+  });
+}, 60_000);
 
 test("a Hub still running at the listener deadline reports its state and stderr", async () => {
   await withProgram(async ({ cwd, serve }) => {

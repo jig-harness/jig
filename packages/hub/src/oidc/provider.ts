@@ -26,11 +26,17 @@ import {
 const CACHE_LIFETIME_MS = 600_000;
 /** How often a token with an unknown key may make the Hub read the keys. */
 const UNKNOWN_KEY_REFETCH_MS = 60_000;
+/** How long an answer nobody can use stands for the next ones, so that repeated
+ * sign-ins never spend the provider's budget on it. A provider that gives no
+ * answer has its breaker for that. */
+const REFUSED_ANSWER_MS = 30_000;
 
 export type OidcFailure =
   | OidcCallFailure
   | "discovery-issuer-mismatch"
-  | "discovery-endpoint-refused";
+  | "discovery-endpoint-refused"
+  /** The provider does not say that it takes an `S256` code challenge. */
+  | "pkce-unsupported";
 
 /** The three endpoints the Hub uses. A provider's others are ignored. */
 export interface OidcEndpoints {
@@ -46,8 +52,6 @@ export interface OidcProviderOptions
   readonly clientSecret: string;
   /** Hosts other than the issuer's that its endpoints may name. */
   readonly endpointHosts: readonly string[];
-  /** Tells the operator that the provider refused the client ID or secret. */
-  readonly onClientRefused: () => void;
 }
 
 export interface OidcProvider {
@@ -57,6 +61,8 @@ export interface OidcProvider {
     readonly code: string;
     readonly codeVerifier: string;
     readonly redirectUri: string;
+    /** Ends when the person has left. What other sign-ins share goes on. */
+    readonly signal?: AbortSignal;
   }): Promise<Outcome<string, OidcFailure>>;
   verifyIdToken(input: {
     readonly idToken: string;
@@ -71,12 +77,20 @@ type Read<Value> = Promise<Outcome<Value, OidcFailure>>;
  * for all who ask while the read runs. */
 function createCache<Value>(clock: HubClock, read: () => Read<Value>) {
   let held: { readonly value: Value; readonly atMs: number } | undefined;
+  let refused:
+    | { readonly answer: Outcome<Value, OidcFailure>; readonly atMs: number }
+    | undefined;
   let reading: Read<Value> | undefined;
 
   async function readOnce(): Read<Value> {
     const atMs = clock.monotonicMs();
+    if (refused && atMs - refused.atMs < REFUSED_ANSWER_MS)
+      return refused.answer;
     const answer = await read();
+    refused = undefined;
     if (answer.ok) held = { value: answer.value, atMs };
+    else if (answer.failure.code !== "provider-unavailable")
+      refused = { answer, atMs };
     return answer;
   }
 
@@ -133,9 +147,12 @@ export function createOidcProvider(options: OidcProviderOptions): OidcProvider {
     const authorization = endpoint(document.authorization_endpoint);
     const token = endpoint(document.token_endpoint);
     const keys = endpoint(document.jwks_uri);
-    return authorization && token && keys
+    if (!authorization || !token || !keys)
+      return failed("discovery-endpoint-refused");
+    const methods = document.code_challenge_methods_supported;
+    return Array.isArray(methods) && methods.includes("S256")
       ? ok({ authorization, token, keys })
-      : failed("discovery-endpoint-refused");
+      : failed("pkce-unsupported");
   }
 
   const discovery = createCache(clock, async (): Read<OidcEndpoints> => {
@@ -190,11 +207,12 @@ export function createOidcProvider(options: OidcProviderOptions): OidcProvider {
 
   return {
     endpoints,
-    async exchangeCode({ code, codeVerifier, redirectUri }) {
+    async exchangeCode({ code, codeVerifier, redirectUri, signal }) {
       const found = await endpoints();
       if (!found.ok) return found;
       const answer = await transport.request({
         url: found.value.token,
+        signal,
         form: {
           authorization: basicCredential(clientId, clientSecret),
           body: new URLSearchParams({
@@ -205,10 +223,7 @@ export function createOidcProvider(options: OidcProviderOptions): OidcProvider {
           }).toString(),
         },
       });
-      if (!answer.ok) {
-        if (answer.failure.code === "client-refused") options.onClientRefused();
-        return answer;
-      }
+      if (!answer.ok) return answer;
       const { id_token: idToken } = answer.value;
       return typeof idToken === "string"
         ? ok(idToken)

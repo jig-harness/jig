@@ -15,7 +15,8 @@
  * there is no answer while such a warning stands. Any other error, a
  * process of the probe's own PID namespace whose directory cannot be read
  * for another reason included, means a process in the tree could have been
- * missed.
+ * missed; one that is exiting and has released its directory in every thread
+ * works in no tree and is passed over.
  *
  * The nested-namespace boundary: `NStgid:` lists a process's pid in each
  * PID namespace from the probe's own down to the process's, so more than
@@ -58,6 +59,7 @@ import type { RunResult } from "./orca-workspace/runner.ts";
 import { currentMs } from "../../../../plugin/shared/time.ts";
 import { inside, readMountWarnings, relatedMount } from "./lsof-mounts.ts";
 import {
+  exitedPids,
   mountsArgv,
   nestedAnswer,
   readNestedMounts,
@@ -353,20 +355,22 @@ function judgePidSection(
 /**
  * What the unreadable processes come to: the first reason one may be in any
  * tree (`blocked`), the first reason it cannot be told whether one is a
- * container's (`unclassified`, a reason to block too), and the pids their
- * mounts decide on.
+ * container's (`unclassified`, a reason to block too), the pids their
+ * mounts decide on, and the pids of the probe's own PID namespace that block
+ * unless they prove to be exiting (`ordinary`).
  */
 interface StatusJudgement {
   blocked: string | null;
   unclassified: string | null;
   nested: string[];
+  ordinary: string[];
 }
 
 /**
  * Parse one batched `STATUS_PROBE` run. `blocked` is `null` when `/proc` is
  * the probe's own namespace and every listed pid either vanished, holds
  * capabilities, runs in a nested PID namespace (`nested`) or is an ordinary
- * process among `hidden`.
+ * process, one among `hidden` passed over and any other in `ordinary`.
  */
 function judgeStatusBatch(
   pids: readonly string[],
@@ -381,24 +385,40 @@ function judgeStatusBatch(
     !/^NStgid:[ \t]*\d+[ \t]*$/m.test(own.lines.join("\n"))
   ) {
     const why = "the /proc mounted here is not the probe's own PID namespace's";
-    return { blocked: why, unclassified: why, nested: [] };
+    return { blocked: why, unclassified: why, nested: [], ordinary: [] };
   }
   const judgement: StatusJudgement = {
     blocked: null,
     unclassified: null,
     nested: [],
+    ordinary: [],
   };
   for (const pid of pids) {
     const judged = judgePidSection(pid, sections.get(pid));
     if (judged === "nested") judgement.nested.push(pid);
     else if (judged === "ordinary") {
-      if (!hidden.has(pid)) judgement.blocked ??= unreadableCwd(pid);
+      if (!hidden.has(pid)) judgement.ordinary.push(pid);
     } else if (judged !== "outside") {
       judgement.unclassified ??= judged.unclassified;
       judgement.blocked ??= judged.unclassified;
     }
   }
   return judgement;
+}
+
+/**
+ * Why the `ordinary` processes block: the first that did not prove, to the
+ * mount probe whose run is `result`, to have exited or to have released its
+ * working directory in every thread. Such a process still lists, with a
+ * status that reads like a live one's, until it is reaped.
+ */
+function ordinaryAnswer(
+  ordinary: readonly string[],
+  result: RunResult,
+): string | null {
+  const exited = exitedPids(result);
+  const live = ordinary.find((pid) => !exited.has(pid));
+  return live === undefined ? null : unreadableCwd(live);
 }
 
 function statusChunks(unreadable: ReadonlySet<string>): string[][] {
@@ -545,6 +565,13 @@ function unreadableAnswer(
       run(["sh", "-c", STATUS_PROBE, "sh", ...chunk], "/"),
     );
     if (judged.blocked !== null) return { unknown: judged.blocked };
+    if (judged.ordinary.length > 0) {
+      const live = ordinaryAnswer(
+        judged.ordinary,
+        run(mountsArgv(judged.ordinary), "/"),
+      );
+      if (live !== null) return { unknown: live };
+    }
     if (judged.nested.length === 0) continue;
     const mounts = readNestedMounts(
       judged.nested,
@@ -685,6 +712,16 @@ export type CwdScan =
     }
   | { unknown: string };
 
+/** Why one batch blocks the scan, its ordinary processes asked whether they are exiting; an object when that read was stopped. */
+async function batchBlocked(
+  { blocked, ordinary }: StatusJudgement,
+  ask: (argv: string[]) => Promise<RunResult | { unknown: string }>,
+): Promise<string | null | { unknown: string }> {
+  if (blocked !== null || ordinary.length === 0) return blocked;
+  const probed = await ask(mountsArgv(ordinary));
+  return "unknown" in probed ? probed : ordinaryAnswer(ordinary, probed);
+}
+
 /** Why an unreadable process blocks the scan, if it does, and the mounts of those set aside: `/proc/self/status` and every denied pid read in batched shell probes. */
 async function judgeUnreadable(
   { unreadable, hidden }: Probed,
@@ -694,7 +731,16 @@ async function judgeUnreadable(
   | { blocked: string | null; unclassified: string | null; nested: SetAside }
   | { unknown: string }
 > {
-  const gone = "the process scan was stopped";
+  /** One read, unless the scan has been stopped before or during it. */
+  const ask = async (
+    argv: string[],
+  ): Promise<RunResult | { unknown: string }> => {
+    const why = stopped();
+    if (why !== null) return { unknown: why };
+    return (
+      (await read(argv, "/")) ?? { unknown: "the process scan was stopped" }
+    );
+  };
   const pids = new Set([...unreadable].filter((pid) => /^\d+$/.test(pid)));
   const [odd] = [...unreadable].filter((pid) => !pids.has(pid));
   let unclassified =
@@ -704,18 +750,16 @@ async function judgeUnreadable(
   let blocked = unclassified;
   const nested: NestedMounts[] = [];
   for (const chunk of statusChunks(pids)) {
-    const why = stopped();
-    if (why !== null) return { unknown: why };
-    const result = await read(["sh", "-c", STATUS_PROBE, "sh", ...chunk], "/");
-    if (result === null) return { unknown: gone };
+    const result = await ask(["sh", "-c", STATUS_PROBE, "sh", ...chunk]);
+    if ("unknown" in result) return result;
     const judged = judgeStatusBatch(chunk, hidden, result);
-    blocked ??= judged.blocked;
+    const held = await batchBlocked(judged, ask);
+    if (typeof held === "object" && held !== null) return held;
+    blocked ??= held;
     unclassified ??= judged.unclassified;
     if (judged.nested.length === 0) continue;
-    const late = stopped();
-    if (late !== null) return { unknown: late };
-    const listed = await read(mountsArgv(judged.nested), "/");
-    if (listed === null) return { unknown: gone };
+    const listed = await ask(mountsArgv(judged.nested));
+    if ("unknown" in listed) return listed;
     const mounts = readNestedMounts(judged.nested, listed);
     if ("unknown" in mounts) return { blocked, unclassified, nested: mounts };
     nested.push(mounts);

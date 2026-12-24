@@ -99,13 +99,18 @@ and that its recovery would succeed. A start refused by one of these checks
 leaves the log's fence alone, so it cannot stop a Hub that is serving. After
 them startup fences the independent log, replays the decisions this database
 missed and passes the recovered authority to the listeners, which sign host
-replies under that fence. Each start verifies every entry and payload of the
-log, and keeps only those after the local checkpoint in memory. An entry or a
-payload that was lost or changed on either side of the checkpoint refuses the
-start. A pause or a stopped recovery logs `hub.recovery-failure` once, with a
-closed code, the kind of partition and the entry it concerns, and never a
-message or a connection string. A cause that concerns no single entry, such as
-a fence that another start moved, names the last decision this Hub recorded.
+replies under that fence. Each start logs `hub.start-step` for every step of
+the start, with its fixed name and elapsed milliseconds, and `hub.started` with
+the whole start's milliseconds once the listeners are reported; a step is
+logged whether or not it crossed the loop-stall threshold. Each start verifies
+every entry and payload of the log, and keeps only those after the local
+checkpoint in memory. The rehearsal and the recovery after fencing each
+verify the retained chain. A lost or changed entry or payload on either side
+of the checkpoint refuses the start. A pause or a stopped recovery logs
+`hub.recovery-failure` once, with a closed code, the kind of partition and
+the entry it concerns. The event excludes messages and connection strings. A
+cause that concerns no single entry, such as a fence that another start
+moved, names the last decision this Hub recorded.
 The two are left out when recovery stops before it can tell, as when the
 coordinator cannot be read. A new Hub's first start also records a six-minute
 [quarantine](#opening-recovered-storage) from the Hub's clock, and a later
@@ -489,8 +494,9 @@ release cannot repeat. Go on with this release or a newer one.
 1. Open the dashboard origin in a browser. The auth listener serves Relay
    in `hub` and `both` modes. In `front` mode omit the auth listener and route
    browser requests to the feed listener. Preserve the public Host header.
-2. Try signing in with `GET /auth/login` on the auth listener. Expect
-   `not-found`: sign-in through an identity provider comes after the cutover.
+2. Open `/auth/login` on the auth listener. With the `oidc` settings of
+   [the company's identity provider](#people-of-the-companys-identity-provider)
+   it sends you there to sign in; without them it answers `not-found`.
 3. Request an item with `POST /feed/work/show` on the same dashboard
    origin as Relay. An anonymous request returns `unauthorized`. To read a
    stored item, let a viewer in and [follow the work](#follow-the-work).
@@ -2424,13 +2430,18 @@ new grant has a higher revision.
 
 ### People of the company's identity provider
 
-The Hub can decide what the people of one [OpenID Connect](../../GLOSSARY.md#oidc)
-provider may do. The page to sign in on is not there yet, so these settings
-let nobody in so far. They need `"authMode": "both"`:
+People can sign in with one [OpenID Connect](../../GLOSSARY.md#oidc) provider,
+and the Hub decides what each of them may do. The settings need
+`"authMode": "both"` and a `dashboardOrigin` with HTTPS, and every one of them
+is required:
 
 ```json
 "oidc": {
   "issuer": "https://company.example.com",
+  "clientId": "the-client-id",
+  "clientSecretFile": "/etc/jig-hub/oidc-client-secret",
+  "scopes": ["openid", "profile", "email", "groups"],
+  "endpointHosts": [],
   "groupClaim": "groups",
   "groupGrants": [
     {
@@ -2443,7 +2454,43 @@ let nobody in so far. They need `"authMode": "both"`:
 }
 ```
 
-Each entry names one group value as the provider sends it, and what it gives.
+At the provider, register a web application with the authorization code flow, a
+client secret and the redirect address `<dashboardOrigin>/auth/callback`. Put
+the secret alone in `clientSecretFile`, with mode `0600` and owned by the Hub's
+user. `scopes` holds `openid` and never `offline_access`. `endpointHosts` names
+the hosts, other than the issuer's, that the provider's endpoints are on. The
+provider must be at a public address and say that it takes `S256` code
+challenges. The Hub reads the settings and the secret when it starts.
+
+A person signs in at `/auth/login` on the `auth` listener. `?return=/some/page`
+names the page of the dashboard to go back to; anything else goes back to `/`.
+The provider sends the browser to `/auth/callback`, which opens a session of 12
+hours and ends the one the browser had. A sign-in can be completed once, within
+10 minutes, in the browser that began it, and not across a restart of the Hub.
+When two tabs of a browser begin their first sign-in at the same moment, only
+one of them can complete it, and the other says to sign in again.
+
+The Hub keeps at most 1,000 sign-ins open, and five per browser. It cannot tell
+apart the people who are not signed in yet, so whatever stands before the `auth`
+listener limits how often each of them may ask.
+
+When sign-in fails for a reason that the person cannot repair, the log has
+`hub.sign-in-failed` with a `code`, at most once a minute for each:
+
+| `code` | What to look at |
+| --- | --- |
+| `client-refused` | The client ID, or a secret that was replaced at the provider. |
+| `redirect-refused` | The provider answered with a redirect, which the Hub does not follow. |
+| `provider-unavailable` | The provider does not answer. Sessions that are open go on. |
+| `discovery-issuer-mismatch` | `issuer` is not exactly what the provider calls itself. |
+| `discovery-endpoint-refused` | An endpoint is on a host that `endpointHosts` does not name. |
+| `pkce-unsupported` | The provider does not list `S256`. |
+| `too-many-sign-ins` | 1,000 sign-ins are open. |
+
+Any other code says what was wrong with the provider's answer or its ID token.
+
+Each entry of `groupGrants` names one group value as the provider sends it, and
+what it gives.
 `"repositories": "all"` is every repository the Hub serves. `work.merge` and
 `fleet.admin` are refused there: give them per person, with `allow`.
 
@@ -2463,7 +2510,11 @@ Each entry names one group value as the provider sends it, and what it gives.
   `allow`.
 - Somebody with neither gets a page that says so, and the Hub keeps nothing
   about them.
-- A changed mapping counts when the Hub starts with it.
+- A changed mapping counts when the Hub starts with it. A changed `issuer` or
+  `groupClaim` also ends every session that was opened by signing in.
+- `POST /auth/logout-all` ends all of a person's sessions and the tokens made
+  from them. The provider's own session goes on, so signing in again may ask
+  for no password.
 
 ### Follow the work
 

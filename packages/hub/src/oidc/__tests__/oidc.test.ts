@@ -132,6 +132,14 @@ describe("a token that is refused", () => {
     expect(await verify({ sub: "" })).toEqual(failed("subject-invalid"));
   });
 
+  test("a header that names an extension the Hub must understand", async () => {
+    const { verify, key } = await fakeProvider();
+    for (const crit of [["b64"], [], null])
+      expect(await verify({}, key, { crit })).toEqual(
+        failed("token-malformed"),
+      );
+  });
+
   test("alg none", async () => {
     const { provider, claims, key } = await fakeProvider();
     const header = { alg: "none", kid: key.published.kid };
@@ -289,6 +297,33 @@ describe("the discovery document", () => {
     },
   );
 
+  test("a provider that does not list S256 is refused", async () => {
+    for (const methods of [undefined, ["plain"], "S256"]) {
+      const { provider, state } = await fakeProvider();
+      state.discovery.code_challenge_methods_supported = methods;
+      expect(await provider.endpoints()).toEqual(failed("pkce-unsupported"));
+    }
+  });
+
+  test("an answer nobody can use is asked for again only after half a minute", async () => {
+    const { provider, verify, state, clock, answer, paths } =
+      await fakeProvider();
+    state.override = async () => answer(404, {});
+    for (let ask = 0; ask < 700; ask += 1)
+      expect(await provider.endpoints()).toEqual(failed("request-refused"));
+    expect(paths()).toEqual([DISCOVERY]);
+    state.override = undefined;
+    await clock.advance(30_000);
+    expect((await provider.endpoints()).ok).toBe(true);
+    state.override = async () => answer(404, {});
+    for (let ask = 0; ask < 3; ask += 1)
+      expect(await verify()).toEqual(failed("request-refused"));
+    expect(paths()).toEqual([DISCOVERY, DISCOVERY, KEYS]);
+    state.override = undefined;
+    await clock.advance(30_000);
+    expect((await verify()).ok).toBe(true);
+  });
+
   test("an endpoint may be on a host the settings name; an unused one may be anywhere", async () => {
     const { provider, state } = await fakeProvider({
       endpointHosts: ["keys.example"],
@@ -323,13 +358,14 @@ describe("the discovery document", () => {
 
   test("another port admits no other host and no private address", async () => {
     const issuer = `${ISSUER}:8443`;
-    const { provider, state } = await fakeProvider({ issuer });
+    const { provider, state, clock } = await fakeProvider({ issuer });
     state.discovery.issuer = issuer;
     state.discovery.jwks_uri = "https://elsewhere.example:8443/x";
     expect(await provider.endpoints()).toEqual(
       failed("discovery-endpoint-refused"),
     );
     state.address = "10.0.0.5";
+    await clock.advance(30_000);
     expect(await provider.endpoints()).toEqual(failed("address-refused"));
     expect(state.sent).toHaveLength(1);
   });
@@ -462,18 +498,16 @@ describe("the exchange of a code", () => {
     state.token = answer(200, { id_token: "a.b.c" });
     expect((await provider.exchangeCode(CODE)).ok).toBe(true);
     expect(paths().filter((path) => path === TOKEN)).toHaveLength(7);
-    expect(state.clientRefusals).toBe(0);
   });
 
   test.each([401, 200])(
-    "a refused client answered with %d is reported to the operator",
+    "a refused client answered with %d is told apart",
     async (status) => {
       const { provider, state, answer } = await fakeProvider();
       state.token = answer(status, { error: "invalid_client" });
       expect(await provider.exchangeCode(CODE)).toEqual(
         failed("client-refused"),
       );
-      expect(state.clientRefusals).toBe(1);
     },
   );
 

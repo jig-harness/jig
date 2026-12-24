@@ -26,6 +26,7 @@ import { hostHandlers } from "./hosts.ts";
 import { joinHandlers } from "./joins.ts";
 import { viewerAdministration } from "./viewer-administration.ts";
 import { viewerHandlers } from "./viewer-handlers.ts";
+import { signInHandlers } from "./sign-in.ts";
 import { viewerSessions } from "./viewer-sessions.ts";
 import { leaseHandlers, type OfferedTarget } from "../work/leases.ts";
 import { ownerLeaseHandlers } from "../work/owner-leases.ts";
@@ -51,6 +52,7 @@ export async function createHubIdentity({
   const context = identityContext(options);
   const viewers = await viewerSessions(context);
   const { feed, auth } = viewerHandlers(context, viewers);
+  const signIn = companySignIn(context, viewers);
   const controls: Readonly<Record<string, HubHandler>> = controlHandlers(
     context,
     viewers,
@@ -86,7 +88,12 @@ export async function createHubIdentity({
         ...gcCandidateHandlers(context),
         ...worldHandlers(context),
       },
-      auth: { ...auth, ...controls, ...merges },
+      auth: {
+        ...auth,
+        ...controls,
+        ...merges,
+        ...signInHandlers(context, viewers, signIn),
+      },
       feed: { ...feed, ...controls, ...merges },
     },
     administration: {
@@ -96,7 +103,7 @@ export async function createHubIdentity({
     },
     viewers,
     /** What follows once a company's ID token is checked. */
-    signIn: companySignIn(context, viewers),
+    signIn,
     /** What a joining host pins before its first request. */
     keyFingerprint: context.hubKeyFingerprint,
   };
