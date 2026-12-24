@@ -1,6 +1,8 @@
 // Scope: the database of one Hub, whichever engine keeps it, for the program
 // that provisions, checks, rehearses and recovers it.
 import { existsSync } from "node:fs";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { type SQL, sql } from "drizzle-orm/sql";
 import type { RecordedRun, RecoveryResult } from "../recovery-log/port.ts";
 import {
   connect,
@@ -21,6 +23,9 @@ import type { HubRecoveryOptions } from "./recover.ts";
 import { recoverHubStorage } from "./recovered.ts";
 import { rehearseRecovery } from "./rehearsal.ts";
 
+/** `numbers` goes into a statement that gives the rows their numbers itself. */
+export type Fill = (db: Queries, numbers: SQL) => void;
+
 export interface HubDatabase {
   /** Make it, finish it or upgrade it. A foreign one is refused. */
   provision(): Promise<void>;
@@ -36,7 +41,10 @@ export interface HubDatabase {
   lastFence(): Promise<number>;
   /** Whether the last run of the log wrote this very database. */
   isLastRuns(recorded: RecordedRun | undefined): Promise<boolean>;
+  /** Read at one moment. */
   read<Result>(read: (db: Queries) => Result): Promise<Result>;
+  /** Write a whole database's rows in one transaction, all or nothing. */
+  fill(write: Fill): void;
   rehearse(options: HubRecoveryOptions): Promise<RecoveryResult<void>>;
   recover(options: HubRecoveryOptions): ReturnType<typeof recoverHubStorage>;
   snapshot(): Promise<ReturnType<typeof startupSnapshot>>;
@@ -56,6 +64,17 @@ const sqliteDatabase = (config: ListenerStorageConfig): HubDatabase => {
     lastFence: async () => inspectDatabase(databasePath).progress.fence,
     isLastRuns: async (recorded) => sameDatabase(databasePath, recorded),
     read: async (read) => readStored(config, read),
+    fill(write) {
+      const { sqlite } = connect(config);
+      try {
+        sqlite.transaction(() => write(drizzle(sqlite), sql``)).immediate();
+        // The main file must hold it too, or the log beside it looks like
+        // another database's.
+        sqlite.run("PRAGMA wal_checkpoint(TRUNCATE)");
+      } finally {
+        sqlite.close();
+      }
+    },
     rehearse: (options) => rehearseRecovery(config, options),
     recover: (options) => recoverHubStorage(config, options),
     async snapshot() {

@@ -135,6 +135,10 @@ const numbered: Readonly<Record<number, readonly string[]>> = {
   8: ["rollout_audit"],
 };
 
+export const NUMBERED_TABLES: ReadonlySet<string> = new Set(
+  Object.values(numbered).flat(),
+);
+
 const rowNumbers = (tables: readonly string[]) =>
   tables
     .map(
