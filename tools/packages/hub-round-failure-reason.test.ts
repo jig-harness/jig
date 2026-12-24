@@ -2,6 +2,7 @@
 // gave, cleaned and bounded, or one plain sentence when it gave none. A
 // failed round never shows the reason of the round before it.
 import { strict as assert } from "node:assert";
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { WorkShowReply } from "../../packages/protocol/src/contract/entry.ts";
 import { exited, launch, launched } from "./hub-effects-fixture.ts";
@@ -156,3 +157,27 @@ test.each(["The base branch moved", "stale-revision: the base moved"])(
     expect(row.reason).toStartWith(moved);
   },
 );
+
+test("a reason cut in the middle of a character still ends its round", async () => {
+  await using on = await roundOnHub();
+  await failRound(on, `${"x".repeat(511)}\u{1f600} and more`);
+  expect((await shown(on)).attemptDecline).toBe("x".repeat(511));
+});
+
+test("a failed round recorded before reasons were kept reads as before", async () => {
+  await using on = await roundOnHub();
+  const attempt = await failRound(on, "The patch changes nothing");
+  {
+    // An earlier Hub kept nothing of these words.
+    using db = new Database(on.hub.config.databasePath);
+    db.run(
+      "UPDATE attempt SET proposal=NULL WHERE work_id=? AND attempt_no=?",
+      [ROUND, attempt],
+    );
+  }
+  const row = await shown(on);
+  expect(row).not.toHaveProperty("attemptDecline");
+  expect(row.reason).toStartWith(`Repair round ${attempt} (`);
+  expect(row.reason).toContain(" ended: failed.");
+  expect(row.reason).not.toContain("gave no reason");
+});

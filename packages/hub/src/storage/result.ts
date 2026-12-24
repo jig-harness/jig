@@ -216,11 +216,13 @@ function recordFollowupWrites(
     WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`);
 }
 
-/** One line of what a host says, as the work's page shows it. */
+/** One line of what a host says, as the work's page shows it. The cut leaves no
+ * half of a character, which cannot be stored. */
 const oneLine = (text: string) =>
   stripVTControlCharacters(text)
     .replace(/[\p{Cc}\p{Cf}]/gu, " ")
-    .slice(0, 512);
+    .slice(0, 512)
+    .replace(/[\ud800-\udbff]$/, "");
 
 /** How a host words an agent's refusal: its code, then its reason. The
  * publisher's own refusals begin with a sentence. */
@@ -256,20 +258,24 @@ const isRound = (tx: Queries, { workId, attempt }: TerminalResult) =>
   workId.startsWith("pull:") && !followupOfAttempt(tx, workId, attempt);
 
 /** The reason a failed attempt gave: an agent's decline, and on a repair round
- * any reason its host gave. */
-function failedDecline(
+ * any reason its host gave, or that it gave none. A round that was recorded
+ * before reasons were kept has neither. */
+function failureReason(
   tx: Queries,
   result: TerminalResult,
   unasked: Unasked | undefined,
-) {
+): { readonly attemptDecline?: string; readonly gaveNoReason?: true } {
   const { outcome, summary = "" } = result;
-  if (outcome !== "failed" || keptElsewhere(result, unasked)) return undefined;
+  if (outcome !== "failed" || keptElsewhere(result, unasked)) return {};
   const code = DECLINE.exec(summary);
-  if (!code && !isRound(tx, result)) return undefined;
+  const round = isRound(tx, result);
+  if (!code && !round) return {};
   const clean = oneLine(summary)
     .replace(/[\p{Zl}\p{Zp}]/gu, " ")
     .trimEnd();
-  return clean.trim().length > (code?.[0].length ?? 0) ? clean : undefined;
+  if (clean.trim().length > (code?.[0].length ?? 0))
+    return { attemptDecline: clean };
+  return round ? { gaveNoReason: true } : {};
 }
 
 /** Close the attempt. An effect that may still act keeps the attempt's targets
@@ -293,13 +299,12 @@ function closeAttempt(
     "roundComparisonMoved" in result &&
     result.roundComparisonMoved &&
     workId.startsWith("pull:");
-  const attemptDecline = failedDecline(tx, result, unasked);
   const followupSummary = summaryOfFollowup(tx, result);
   const { refusal, ...agentRefusal } = refusedAs(result);
   const details = {
     ...agentRefusal,
     ...(checkoutRefusal ? { checkoutRefusal } : {}),
-    ...(attemptDecline ? { attemptDecline } : {}),
+    ...failureReason(tx, result, unasked),
     ...(roundComparisonMoved
       ? {
           roundComparisonMoved: true,
