@@ -32,13 +32,44 @@ test("storage checks, fact matrix and worked delivery replay pass", () => {
   expect(out).toMatch(/worked delivery: \d+ variations in \d+ replays/);
 });
 
-test("PostgreSQL replaces the design schema's SQLite trigger", () => {
+/** Each `CREATE TRIGGER` statement's name, and whether it is PostgreSQL's native form. */
+function triggerInventory(ddl: string): [string, boolean][] {
+  return [...ddl.matchAll(/^CREATE TRIGGER (\w+)\b([^;]*)/gm)].map((m) => {
+    const header = m[2] ?? "";
+    const native =
+      /\bEXECUTE (?:FUNCTION|PROCEDURE) \w+\(\)$/.test(header.trimEnd()) &&
+      !/\bBEGIN\b/i.test(header);
+    return [m[1] ?? "", native];
+  });
+}
+
+describe("PostgreSQL form of the design schema", () => {
   const authority = readFileSync(join(storage, "authority.sql"), "utf8");
-  const postgres = postgresAuthority(authority);
-  expect(postgres).not.toContain("RAISE(ABORT");
-  expect(postgres).toContain(
-    "EXECUTE FUNCTION reject_effect_consumed_ms_change();",
-  );
+
+  test("every trigger is native, with none lost or added", () => {
+    const postgres = postgresAuthority(authority);
+    expect(postgres).not.toContain("RAISE(ABORT");
+    const names = triggerInventory(authority).map(([name]) => name);
+    expect(names.length).toBeGreaterThan(0);
+    expect(triggerInventory(postgres)).toEqual(
+      names.map((name) => [name, true]),
+    );
+  });
+
+  test("a second SQLite trigger is left over and seen", () => {
+    const extra = `${authority}
+CREATE TRIGGER effect_extra
+AFTER INSERT ON effect
+BEGIN
+  SELECT 1;
+END;
+`;
+    expect(
+      triggerInventory(postgresAuthority(extra)).filter(
+        ([, native]) => !native,
+      ),
+    ).toEqual([["effect_extra", false]]);
+  });
 });
 
 describe("worked delivery replay", () => {

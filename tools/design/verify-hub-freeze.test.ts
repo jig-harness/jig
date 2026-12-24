@@ -607,6 +607,33 @@ describe("freeze checks beyond the editable lists", () => {
     expect(problems(root).join("\n")).toMatch(message);
   });
 
+  test("a family row's operation must be a whole token", () => {
+    const root = inputsCopy();
+    edit(root, "design/hub-storage/README.md", (t) =>
+      t.replace(
+        /^(\| `mergeability-attempt` \|.*\| )`OP-SRC-03`( \|[^|]*\|)$/m,
+        "$1`OP-SRC-03x`$2",
+      ),
+    );
+    regenerate(root);
+    expect(problems(root).join("\n")).toContain(
+      "event_record family mergeability-attempt: malformed writer OP-SRC-03x",
+    );
+  });
+
+  test("families are checked against the registry of the tree at root", () => {
+    const root = inputsCopy();
+    edit(root, "design/hub-storage/families.ts", (t) =>
+      t.replace(
+        /(repair-place-wait[\s\S]*?readers: \[)"OP-VIEW-02"/,
+        '$1"OP-VIEW-04", "OP-VIEW-02"',
+      ),
+    );
+    expect(problems(root).join("\n")).toContain(
+      "event_record family repair-place-wait: missing reader OP-VIEW-04 from the README family table",
+    );
+  });
+
   test("the storage verifiers run again after a mutation", async () => {
     const root = inputsCopy();
     await checkStorage(root);
