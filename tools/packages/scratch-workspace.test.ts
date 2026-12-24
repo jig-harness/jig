@@ -48,15 +48,14 @@ test.each([
 ])(
   "a scratch copy of a $format checkout stores only the objects the checkout lacks",
   ({ format, dir }) => {
-    const checkout = join(scratch, dir);
-    mkdirSync(checkout);
+    // A folder per run, so a retried or repeated case starts afresh.
+    const checkout = mkdtempSync(join(scratch, `${dir}-`));
     git(checkout, ["init", "-q", "-b", "main", `--object-format=${format}`]);
     for (const path of COMMITTED) write(checkout, path, `// ${path}\n`);
     commitAll(checkout, "checkout");
     write(checkout, UNCOMMITTED, "// not committed yet\n");
 
-    const ws = join(scratch, `${format}-ws`);
-    mkdirSync(ws);
+    const ws = mkdtempSync(join(scratch, `${format}-ws-`));
     const head = copyWorkspace(checkout, ws, { links: false });
 
     expect(git(ws, ["rev-parse", "--show-object-format"]).trim()).toBe(format);
