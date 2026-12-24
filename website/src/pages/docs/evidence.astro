@@ -29,9 +29,9 @@ const PARTS = [
         <>
           <h2 id={key}>{title}</h2>
           <ul>
-            {evidence.map(({ says, file }) => (
+            {evidence.map(({ says, file, at }) => (
               <li>
-                {says}: <a href={`${REPO_URL}/blob/main/${file}`}>{file.split("/").at(-1)}</a>
+                {says}: <a href={`${REPO_URL}/blob/${at ?? "main"}/${file}`}>{file.split("/").at(-1)}</a>
               </li>
             ))}
           </ul>

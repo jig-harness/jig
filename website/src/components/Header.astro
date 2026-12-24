@@ -415,16 +415,23 @@ const section = place?.entry.pages ? place.entry : undefined;
     font-size: 14px;
     color: var(--muted);
   }
-  /* The four pages of How it works fit a small phone. */
-  @media (max-width: 389px) {
+  /* The five pages of How it works fit a phone. */
+  @media (max-width: 459px) {
     .section-row {
       gap: 0;
     }
     .section-bar :global(a) {
-      padding: 0 8px;
+      padding: 0 6px;
+      letter-spacing: -0.02em;
     }
     .section-bar :global(a):first-child {
-      margin-left: -8px;
+      margin-left: -6px;
+    }
+  }
+  @media (max-width: 409px) {
+    .section-bar :global(a) {
+      padding: 0 4px;
+      font-size: 13px;
     }
   }
   @media (max-width: 560px) {

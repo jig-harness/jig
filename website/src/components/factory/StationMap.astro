@@ -8,12 +8,13 @@ import { type Actor, HUB_STARTS } from "../../lib/data/factory.ts";
 import { factory } from "../../lib/data/index.ts";
 import { STATION_WORDS } from "../../lib/stations.ts";
 import Facts from "../Facts.astro";
+import { placed, type Spot } from "../../lib/scene.ts";
 import PauseButton from "../PauseButton.astro";
 import Rail from "../scene/Rail.astro";
 import StationMark from "../scene/StationMark.astro";
 
 /** Where each station stands, in per cent: wide page, then phone. */
-const AT: Record<string, readonly [number, number, number, number]> = {
+const AT: Record<string, Spot> = {
   b1: [8.33, 41.45, 17.2, 12.2],
   b2: [22, 41.45, 50, 12.2],
   b3: [35.67, 41.45, 82.8, 12.2],
@@ -77,7 +78,7 @@ function who(s: (typeof stations)[number]): string {
           sign={s.words.sign}
           tone={s.words.tone}
           pick={s.id}
-          style={`--x:${s.at[0]}%;--y:${s.at[1]}%;--mx:${s.at[2]}%;--my:${s.at[3]}%`}
+          style={placed(s.at)}
         />
       ))
     }
@@ -123,10 +124,6 @@ function who(s: (typeof stations)[number]): string {
   .field {
     min-height: 320px;
   }
-  .field :global(.at) {
-    left: var(--x);
-    top: var(--y);
-  }
   /* Where a hub starts the work by itself. */
   .field :global(.started::after) {
     content: "";
@@ -146,10 +143,6 @@ function who(s: (typeof stations)[number]): string {
     .field {
       min-height: 0;
       height: 262px;
-    }
-    .field :global(.at) {
-      left: var(--mx);
-      top: var(--my);
     }
     .field :global(.name) {
       top: calc(100% + 7px);

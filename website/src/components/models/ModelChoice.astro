@@ -29,7 +29,7 @@ const WIRES = [
 ];
 const RISKS = [
   { id: "sensitive", name: "It changes a database, a public interface or how personal data is used" },
-  { id: "review", name: "This part of the code always gets a special review" },
+  { id: "review", name: "Your team always wants an extra review here, for example on security" },
 ];
 ---
 
@@ -458,6 +458,15 @@ const RISKS = [
     }
     :global(.live) .why {
       padding-right: 44px;
+    }
+  }
+  /* Until its own place is in view, the reason stays at the window's edge. */
+  @media (width <= 700px) and (height >= 560px) {
+    :global(.live) > .tell {
+      position: sticky;
+      bottom: 0;
+      z-index: 3;
+      background: var(--card);
     }
   }
   @media (width <= 359px) {

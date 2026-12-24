@@ -33,12 +33,12 @@ export const REASONS = {
   task: {
     level: "simple",
     title: "A simple issue",
-    text: "A routine task is mechanical work. Up to size L it gets the lowest level.",
+    text: "A routine task is mechanical work. Up to size L it gets the lowest level, which has the same model as Standard until your team gives it another.",
   },
   code: {
     level: "standard",
     title: "A standard issue",
-    text: "A bug fix, an improvement or a feature gets the middle level up to size M.",
+    text: "A bug fix, an improvement or a feature gets the middle level up to size M. Simple has the same model until your team gives it another.",
   },
   hugeTask: {
     level: "standard",
@@ -84,7 +84,7 @@ export const EFFORTS = [
 const RAISES = [
   { says: "the risk", applies: (issue: Issue) => issue.sensitive },
   { says: "the size", applies: (issue: Issue) => isLarge(issue.size) },
-  { says: "the special review", applies: (issue: Issue) => issue.review },
+  { says: "the extra review", applies: (issue: Issue) => issue.review },
 ] as const;
 
 /** One sentence for each set of raises, by which of them apply. */

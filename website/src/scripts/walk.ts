@@ -6,7 +6,15 @@
  * The controls and the texts are scripts/pick.ts's.
  */
 import { dwellFor, shownAt } from "../lib/stepped.ts";
-import { motion, onMotion, setMotion, watchView } from "./motion.ts";
+import {
+  fillBar,
+  labelRun,
+  motion,
+  onMotion,
+  playWhile,
+  setMotion,
+  watchView,
+} from "./motion.ts";
 import { choose } from "./pick.ts";
 
 function setUp(figure: HTMLElement): void {
@@ -51,10 +59,7 @@ function setUp(figure: HTMLElement): void {
     if (!auto || motion() === "none") return;
     if (at === last) auto = false;
     else {
-      waiting = bar?.animate(
-        [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
-        { duration: dwellFor(texts[at]?.textContent ?? "") },
-      );
+      waiting = fillBar(bar, dwellFor(texts[at]?.textContent ?? ""));
       if (waiting)
         waiting.onfinish = () => {
           show(at + 1);
@@ -66,14 +71,8 @@ function setUp(figure: HTMLElement): void {
 
   /** Holds the clock while the page is paused or the figure out of view. */
   function pace(): void {
-    if (waiting?.playState === "running" || waiting?.playState === "paused")
-      motion() === "on" && inView ? waiting.play() : waiting.pause();
-    const runs = auto && motion() === "on";
-    if (!run) return;
-    figure.classList.toggle("halted", !runs);
-    run.hidden = motion() === "none";
-    run.title = runs ? "Pause motion" : "Play motion";
-    run.setAttribute("aria-label", run.title);
+    playWhile(motion() === "on" && inView, waiting);
+    labelRun(figure, run, auto && motion() === "on");
   }
 
   run.addEventListener("click", () => {

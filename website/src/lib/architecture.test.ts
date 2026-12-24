@@ -58,8 +58,21 @@ describe("the evidence of the architecture and security pages", () => {
   });
 
   // A renamed or removed test means its figure has to be checked again.
-  test.each(all)("$figure: $file has '$holds'", ({ file, holds }) => {
-    const source = readFileSync(join(repoRoot, file), "utf8");
-    expect(declares(file, source, holds)).toBe(true);
+  test.each(all.filter((one) => !("at" in one)))(
+    "$figure: $file has '$holds'",
+    ({ file, holds }) => {
+      const source = readFileSync(join(repoRoot, file), "utf8");
+      expect(declares(file, source, holds)).toBe(true);
+    },
+  );
+
+  // A release does not change, so a checkout without its tag may skip this.
+  const released = all.flatMap((one) => ("at" in one ? [one] : []));
+  test.each(released)("$figure: $file has '$holds' at $at", (one) => {
+    const git = (...args: string[]) =>
+      Bun.spawnSync(["git", "-C", repoRoot, ...args]);
+    if (git("rev-parse", "--verify", "--quiet", one.at).exitCode) return;
+    const source = git("show", `${one.at}:${one.file}`).stdout.toString();
+    expect(declares(one.file, source, one.holds)).toBe(true);
   });
 });

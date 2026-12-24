@@ -4,11 +4,12 @@
 // The reader chooses what to follow; its lines, and what stops, replace the
 // ones before it on both maps, and the text beside them says the rest. The
 // words and what proves them are in lib/security.ts.
-import type { Sign, Tone } from "../../lib/scene.ts";
+import { placed, type Sign, type Tone } from "../../lib/scene.ts";
 import { FOLLOWED, type Followed } from "../../lib/security.ts";
 import PauseButton from "../PauseButton.astro";
 import Rail from "../scene/Rail.astro";
 import StationMark from "../scene/StationMark.astro";
+import StopMark from "../scene/StopMark.astro";
 
 type Id = Followed["id"];
 /** A word in the drawing, where it stands on a wide page and on a phone. */
@@ -134,7 +135,7 @@ const FIELDS: readonly Field[] = [
 ];
 const EDGE = 578;
 const place = (at: readonly [number, number], slim: readonly [number, number], f: Field) =>
-  `--x:${at[0] / 8}%;--y:${(at[1] / f.tall) * 100}%;--mx:${slim[0] / 3.6}%;--my:${(slim[1] / f.slimTall) * 100}%`;
+  placed([at[0] / 8, (at[1] / f.tall) * 100, slim[0] / 3.6, (slim[1] / f.slimTall) * 100]);
 const lines = (all: readonly string[], tone: Tone) => all.map((d, i) => ({ d, tone, seconds: 5 + i }));
 ---
 
@@ -165,8 +166,8 @@ const lines = (all: readonly string[], tone: Tone) => all.map((d, i) => ({ d, to
             <div class="layer" data-layer={id}>
               <Rail class="wide-only" view={{ w: 800, h: f.tall }} lines={lines(wide, TONES[id])} />
               <Rail class="narrow-only" view={{ w: 360, h: f.slimTall }} lines={lines(slim, TONES[id])} />
-              {said.map((s) => <span class={`callout ${TONES[id]}-sign`} style={place(s.at, s.slim, f)}>{s.text}</span>)}
-              {stops?.map((s) => <span class="stop-mark" style={place(s.at, s.slim, f)}><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg></span>)}
+              {said.map((s) => <span class={`at callout ${TONES[id]}-sign`} style={place(s.at, s.slim, f)}>{s.text}</span>)}
+              {stops?.map((s) => <StopMark class="at" size={24} style={place(s.at, s.slim, f)} />)}
             </div>
           );
         })}
@@ -330,36 +331,11 @@ const lines = (all: readonly string[], tone: Tone) => all.map((d, i) => ({ d, to
     display: block;
     animation: appear 0.35s;
   }
-  .field :is(.callout, .stop-mark, .at) {
-    left: var(--x);
-    top: var(--y);
-  }
   .accent-sign {
     --sign: var(--accent);
   }
   .field :global(.callout) {
     z-index: 1;
-  }
-  .stop-mark {
-    position: absolute;
-    z-index: 1;
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    transform: translate(-50%, -50%);
-    border: 1.5px solid var(--red);
-    border-radius: 50%;
-    background: var(--card);
-    box-shadow: 0 0 14px color-mix(in srgb, var(--red) 45%, transparent);
-  }
-  .stop-mark svg {
-    width: 13px;
-    height: 13px;
-    fill: none;
-    stroke: var(--red);
-    stroke-width: 3;
-    stroke-linecap: round;
   }
   .nothing {
     position: absolute;
@@ -375,8 +351,6 @@ const lines = (all: readonly string[], tone: Tone) => all.map((d, i) => ({ d, to
   }
   .field :global(.at) {
     --r: 44px;
-    left: var(--x);
-    top: var(--y);
   }
   .field :global(.at .name) {
     top: calc(100% + 9px);
@@ -452,11 +426,6 @@ const lines = (all: readonly string[], tone: Tone) => all.map((d, i) => ({ d, to
     }
     .crossings .stack {
       border-top: 1px solid var(--line);
-    }
-    .field :is(.callout, .stop-mark),
-    .field :global(.at) {
-      left: var(--mx);
-      top: var(--my);
     }
     .field :global(.at) {
       --r: 42px;

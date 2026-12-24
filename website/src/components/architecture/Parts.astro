@@ -5,12 +5,13 @@
 // panel under it. What proves it: EVIDENCE.parts in lib/architecture.ts.
 import { HUB_PARTS, type Part, SESSION_PARTS } from "../../lib/architecture.ts";
 import Facts from "../Facts.astro";
+import { placed, type Spot } from "../../lib/scene.ts";
 import PauseButton from "../PauseButton.astro";
 import Rail from "../scene/Rail.astro";
 import StationMark from "../scene/StationMark.astro";
 
 /** Where each part stands, in per cent: wide page, then phone. */
-const AT: Record<string, readonly [number, number, number, number]> = {
+const AT: Record<string, Spot> = {
   you: [7.5, 37.5, 15, 37.5],
   agent: [51, 37.5, 50, 37.5],
   forge: [92, 37.5, 85, 37.5],
@@ -21,8 +22,7 @@ const AT: Record<string, readonly [number, number, number, number]> = {
   "forge-hub": [92, 42.2, 85, 16.4],
 };
 const place = (p: Part) => {
-  const [x, y, mx, my] = AT[p.id] ?? [0, 0, 0, 0];
-  return `--x:${x}%;--y:${y}%;--mx:${mx}%;--my:${my}%`;
+  return placed(AT[p.id] ?? [0, 0, 0, 0]);
 };
 ---
 
@@ -143,8 +143,6 @@ const place = (p: Part) => {
   }
   .field :global(.at) {
     --r: 52px;
-    left: var(--x);
-    top: var(--y);
   }
   @media (width > 1080px) and (scripting: enabled) {
     .parts {
@@ -227,8 +225,6 @@ const place = (p: Part) => {
     }
     .field :global(.at) {
       --r: 46px;
-      left: var(--mx);
-      top: var(--my);
     }
     .yours {
       inset: 36px 33% 14px;

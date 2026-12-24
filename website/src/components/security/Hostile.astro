@@ -4,8 +4,9 @@
 // that ends at the wall with a cross, or one that passes. The figure is
 // written as it stands after the last step; the text of the steps says the
 // same in words (HOSTILE in lib/security.ts), so a screen reader hears those.
-import type { Sign, Tone } from "../../lib/scene.ts";
+import { placed, type Sign, type Tone } from "../../lib/scene.ts";
 import StationMark from "../scene/StationMark.astro";
+import StopMark from "../scene/StopMark.astro";
 
 const WAYS: readonly { from: number; tone: Tone; wide: string; slim: string; until?: number }[] = [
   { from: 1, tone: "red", wide: "M172 108H274", slim: "M84 96V174" },
@@ -36,7 +37,7 @@ const STOPS: readonly { from: number; at: readonly [number, number]; slim: reado
 const H = 400;
 const SLIM = 470;
 const place = ({ at, slim }: { at: readonly [number, number]; slim: readonly [number, number] }) =>
-  `--x:${at[0] / 8}%;--y:${(at[1] / H) * 100}%;--mx:${slim[0] / 3.6}%;--my:${(slim[1] / SLIM) * 100}%`;
+  placed([at[0] / 8, (at[1] / H) * 100, slim[0] / 3.6, (slim[1] / SLIM) * 100]);
 ---
 
 <div class="hostile" aria-hidden="true">
@@ -60,8 +61,8 @@ const place = ({ at, slim }: { at: readonly [number, number]; slim: readonly [nu
     <em>an order for the agent</em>
   </div>
   {MARKS.map((m) => <StationMark class:list={["at", { side: m.side }]} name={m.name} sign={m.sign} tone={m.tone} style={place(m)} />)}
-  {STOPS.map((s) => <span class="spot" data-from={s.from} style={place(s)}><span class="stop-mark"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg></span></span>)}
-  {NOTES.map((n) => <span class={`spot ${n.tone}`} data-from={n.from} style={place(n)}><span class="callout">{n.text}</span></span>)}
+  {STOPS.map((s) => <span class="at spot" data-from={s.from} style={place(s)}><StopMark size={28} /></span>)}
+  {NOTES.map((n) => <span class={`at spot ${n.tone}`} data-from={n.from} style={place(n)}><span class="callout">{n.text}</span></span>)}
 </div>
 
 <style>
@@ -156,11 +157,6 @@ const place = ({ at, slim }: { at: readonly [number, number]; slim: readonly [nu
     font-style: normal;
     font-weight: 650;
   }
-  .hostile :global(.at),
-  .spot {
-    left: var(--x);
-    top: var(--y);
-  }
   .hostile :global(.at) {
     --r: 48px;
   }
@@ -176,25 +172,6 @@ const place = ({ at, slim }: { at: readonly [number, number]; slim: readonly [nu
     left: 0;
     top: 0;
   }
-  .stop-mark {
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 28px;
-    margin: -14px 0 0 -14px;
-    border: 1.5px solid var(--red);
-    border-radius: 50%;
-    background: var(--card);
-    box-shadow: 0 0 16px color-mix(in srgb, var(--red) 50%, transparent);
-  }
-  .stop-mark svg {
-    width: 15px;
-    height: 15px;
-    fill: none;
-    stroke: var(--red);
-    stroke-width: 3;
-    stroke-linecap: round;
-  }
   @media (width > 760px) {
     .hostile :global(.side .name) {
       left: calc(100% + 12px);
@@ -206,11 +183,6 @@ const place = ({ at, slim }: { at: readonly [number, number]; slim: readonly [nu
   @media (width <= 760px) {
     .hostile {
       height: 470px;
-    }
-    .hostile :global(.at),
-    .spot {
-      left: var(--mx);
-      top: var(--my);
     }
     .hostile :global(.at) {
       --r: 42px;

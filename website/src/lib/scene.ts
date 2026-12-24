@@ -8,6 +8,12 @@
     review or a machine, red a stop. Each is a palette token. */
 export type Tone = "accent" | "amber" | "blue" | "red";
 
+/** A part's place on its map, in per cent: on a wide page, then on a phone.
+    styles/board.css puts a part of class `at` there. */
+export type Spot = readonly [x: number, y: number, mx: number, my: number];
+export const placed = ([x, y, mx, my]: Spot): string =>
+  `--x:${x}%;--y:${y}%;--mx:${mx}%;--my:${my}%`;
+
 /** An isometric station: its name, where it stands in the scene's view box,
     its emblem and its tone. `lower` moves the emblem down, for a station
     whose emblem would touch the label of the one behind it. */

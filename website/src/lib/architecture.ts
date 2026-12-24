@@ -13,6 +13,8 @@ export interface Evidence {
   /** A test's whole title (after its last placeholder), a theorem's name, or
       a sentence that must stand in it. */
   holds: string;
+  /** The release tag it is read at. Main when it is absent. */
+  at?: string;
 }
 
 export interface Step {

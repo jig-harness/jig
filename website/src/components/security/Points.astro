@@ -2,21 +2,26 @@
 // The rest of a security review, one subject a line: what holds, and at its
 // right, in the same size, what is missing. The words and what proves them
 // are in lib/security.ts.
+import type { Point } from "../../lib/security.ts";
 import { REPO_URL } from "../../lib/routes.ts";
 import { SIGNS } from "../../lib/scene.ts";
-import { POINTS } from "../../lib/security.ts";
+
+interface Props {
+  points: readonly Point[];
+}
+const { points } = Astro.props;
 ---
 
 <div class="points">
   <div class="top" aria-hidden="true"><span></span><span class="holds">What holds</span><span class="gap">What is missing</span></div>
   {
-    POINTS.map((p) => (
+    points.map((p) => (
       <section id={p.id}>
         <div class="subject">
           <span class="lens"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={SIGNS[p.sign]} /></svg></span>
           <div>
             <h3>{p.title}</h3>
-            <a href={`${REPO_URL}/blob/main/${p.link.href}`}>{p.link.label}</a>
+            <a href={`${REPO_URL}/blob/${p.link.at ?? "main"}/${p.link.href}`}>{p.link.label}</a>
           </div>
         </div>
         <div class="said holds"><strong>What holds</strong><p>{p.holds}</p></div>

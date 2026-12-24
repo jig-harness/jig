@@ -6,7 +6,15 @@
  */
 import { choiceOf, type Issue, SHOWN } from "../lib/model-choice.ts";
 import { dwellFor } from "../lib/stepped.ts";
-import { motion, onMotion, setMotion, watchView } from "./motion.ts";
+import {
+  fillBar,
+  labelRun,
+  motion,
+  onMotion,
+  playWhile,
+  setMotion,
+  watchView,
+} from "./motion.ts";
 
 function setUp(figure: HTMLElement, form: HTMLFormElement): void {
   const run = figure.querySelector<HTMLButtonElement>("[data-run]");
@@ -58,10 +66,7 @@ function setUp(figure: HTMLElement, form: HTMLFormElement): void {
     const words = [...figure.querySelectorAll(".stack > .now")]
       .map((text) => text.textContent)
       .join(" ");
-    waiting = bar?.animate(
-      [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
-      { duration: dwellFor(words) },
-    );
+    waiting = fillBar(bar, dwellFor(words));
     if (waiting)
       waiting.onfinish = () => {
         at = (at + 1) % SHOWN.length;
@@ -74,14 +79,8 @@ function setUp(figure: HTMLElement, form: HTMLFormElement): void {
 
   /** Holds the clock while the page is paused or the figure out of view. */
   function pace(): void {
-    if (waiting?.playState === "running" || waiting?.playState === "paused")
-      motion() === "on" && inView ? waiting.play() : waiting.pause();
-    if (!run) return;
-    const runs = auto && motion() === "on";
-    figure.classList.toggle("halted", !runs);
-    run.hidden = motion() === "none";
-    run.title = runs ? "Pause motion" : "Play motion";
-    run.setAttribute("aria-label", run.title);
+    playWhile(motion() === "on" && inView, waiting);
+    labelRun(figure, run, auto && motion() === "on");
   }
 
   run?.addEventListener("click", () => {

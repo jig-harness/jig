@@ -3,14 +3,14 @@
 // the note of a mistake to a rule in use, and the way a rule is taken back.
 // A press on a station explains it. The words are lib/models.ts's.
 import { TURNS } from "../../lib/models.ts";
-import type { Tone } from "../../lib/scene.ts";
+import { placed, type Spot, type Tone } from "../../lib/scene.ts";
 import Facts from "../Facts.astro";
 import PauseButton from "../PauseButton.astro";
 import Rail from "../scene/Rail.astro";
 import StationMark from "../scene/StationMark.astro";
 
 /** Where each station stands, in per cent: wide page, then phone. */
-const AT: Record<string, readonly [number, number, number, number]> = {
+const AT: Record<string, Spot> = {
   Note: [11, 21, 17, 13],
   Count: [37, 21, 50, 13],
   Propose: [63, 21, 83, 13],
@@ -38,10 +38,7 @@ const NARROW = [
     <Rail class="narrow-only" view={{ w: 360, h: 360 }} lines={NARROW} />
     <span class="callout wide-only" style="left:37%;top:94%">← The next mistake</span>
     {
-      stations.map((t) => {
-        const [x, y, mx, my] = AT[t.name] ?? [50, 50, 50, 50];
-        return <StationMark class="at" name={t.name} sign={t.sign} tone={TONES[t.name] ?? "accent"} pick={t.id} style={`--x:${x}%;--y:${y}%;--mx:${mx}%;--my:${my}%`} />;
-      })
+      stations.map((t) => <StationMark class="at" name={t.name} sign={t.sign} tone={TONES[t.name] ?? "accent"} pick={t.id} style={placed(AT[t.name] ?? [50, 50, 50, 50])} />)
     }
   </div>
   <div class="legend">
@@ -76,18 +73,10 @@ const NARROW = [
   .field {
     min-height: 400px;
   }
-  .field :global(.at) {
-    left: var(--x);
-    top: var(--y);
-  }
   @media (width <= 760px) {
     .field {
       min-height: 0;
       height: 330px;
-    }
-    .field :global(.at) {
-      left: var(--mx);
-      top: var(--my);
     }
     .turns {
       display: flex;
@@ -97,6 +86,10 @@ const NARROW = [
       order: 1;
       border-top: 1px solid var(--line);
       border-bottom: 0;
+    }
+    /* Its texts are shorter than the other maps', so less may hang below. */
+    .turns:global(.live) > .stack:has(:global(.facts)) {
+      bottom: -90px;
     }
   }
 </style>

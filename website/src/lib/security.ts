@@ -33,7 +33,7 @@ export const FOLLOWED: readonly Followed[] = [
     title: "With a hub, the agent gets no GitHub sign-in",
     session:
       "Your agent works as you, with every sign-in that your account on the machine can use.",
-    hub: "The hub needs a GitHub token that only reads. The publisher, a separate program on the machine, holds the token that writes.",
+    hub: "The hub needs a GitHub token that only reads. Its Linear key can also add a label. The publisher, a separate program on the machine, holds the token that writes.",
     gap: "With Claude Code or Antigravity, the agent can read its own model sign-in and could disguise it in its change. Your browser may keep a GitHub token that acts as you.",
   },
   {
@@ -72,7 +72,7 @@ export const HOSTILE: readonly Step[] = [
   {
     id: "merge",
     title: "A person decides about the merge",
-    text: "The hub merges nothing unless a person asks for it. If your team allows Merge when ready, one request also covers what agents push in the next seven days. Harm that everyone misses reaches your main branch.",
+    text: "The hub merges nothing unless a person asks for it. If your team allows Merge when ready, one request also covers what agents push in the next seven days. Harm that everyone misses reaches your main branch. After the merge the publisher may comment on the issue and close it, as the agent proposes.",
   },
 ];
 
@@ -83,12 +83,74 @@ export interface Point {
   title: string;
   holds: string;
   gap: string;
-  link: { label: string; href: string };
+  /** `at` is the release the document is read at; main when it is absent. */
+  link: { label: string; href: string; at?: string };
 }
 
 const HUB_GUIDE = "packages/hub/README.md";
 const PACKAGES = "packages/README.md";
 const CONFIGURATION = "plugin/CONFIGURATION.md";
+const PLUGIN_GUIDE = "plugin/README.md";
+
+/** The released plugin, whose source and documents the sentences about
+    installing were read from. Main is ahead of it under the same number. */
+const RELEASED = "v0.442.6";
+
+/** What the released plugin does on a developer's machine. */
+export const INSTALLING: readonly Point[] = [
+  {
+    id: "runs",
+    sign: "machine",
+    title: "What runs by itself",
+    holds:
+      "Claude Code starts one small program before each tool call. It counts the session's turns in the transcript on the machine, and warns the agent before a limit ends the session. Codex runs it only after a person approves it.",
+    gap: "Skills run scripts as the person who uses them, and some work on unattended. Jig can also set up scheduled jobs, if someone asks it to. Commands your repository names in Jig's settings run the same way.",
+    link: {
+      label: "What runs with your credentials",
+      href: "SECURITY.md#what-runs-with-your-credentials",
+      at: RELEASED,
+    },
+  },
+  {
+    id: "fetches",
+    sign: "internet",
+    title: "What it fetches and sends",
+    holds:
+      "Installing copies the plugin from GitHub. Its scripts load no packages. They connect to GitHub, to your issue tracker and to services you set up. We found nothing that reports how you use Jig to its maker.",
+    gap: "No network test confirms this. You install Bun, Git and GitHub's command-line tool yourself, and most skills do not check their versions.",
+    link: {
+      label: "What a machine needs",
+      href: `${PLUGIN_GUIDE}#requirements`,
+      at: RELEASED,
+    },
+  },
+  {
+    id: "updates",
+    sign: "drive",
+    title: "How updates arrive",
+    holds:
+      "Claude Code and Codex update Jig when someone asks them to. The install command follows a channel named stable. Only Jig's release program can write to it, when a maintainer promotes a version that has been out for 72 hours or takes one back.",
+    gap: "Claude Code's automatic updates, once turned on, and Jig's scheduled jobs, once set up, bring new versions without asking. Nobody in your team has approved that code. A machine pinned to a release tag gets nothing new until you move it.",
+    link: {
+      label: "Update, pin or remove",
+      href: `${PLUGIN_GUIDE}#update-pin-or-remove`,
+      at: RELEASED,
+    },
+  },
+  {
+    id: "rights",
+    sign: "key",
+    title: "Which GitHub rights it uses",
+    holds:
+      "Those of the person who is signed in to GitHub's command-line tool on the machine. The plugin brings no GitHub account or app of its own. In unattended review rounds it refuses merge commands and direct pushes.",
+    gap: "An agent can get around that refusal. An unattended agent has the rights of that person in every repository they can push to.",
+    link: {
+      label: "Sign-ins each skill needs",
+      href: `${PLUGIN_GUIDE}#requirements`,
+      at: RELEASED,
+    },
+  },
+];
 
 export const POINTS: readonly Point[] = [
   {
@@ -97,7 +159,7 @@ export const POINTS: readonly Point[] = [
     title: "Which model providers get your code",
     holds:
       "Each agent uses the provider and the account you gave it. For work from the hub, a repository can list the providers it permits.",
-    gap: "Without that list, the hub allows every provider you set up. The list does not bind a session you start yourself.",
+    gap: "The list does not bind a session you start yourself. Without the list, the hub allows every provider you set up.",
     link: {
       label: "How the hub applies the list",
       href: `${HUB_GUIDE}#several-agents-at-once`,
@@ -157,7 +219,7 @@ export const POINTS: readonly Point[] = [
     title: "What is recorded",
     holds:
       "The hub writes each decision to a log before it acts on it. At each start it checks every entry and refuses a log with a lost or changed one.",
-    gap: "A program under the hub's own account can rewrite the log. Without a second copy, a restored disk snapshot can undo entries unnoticed. We found no command that prints an audit trail. Without a hub there is no such log.",
+    gap: "Without a hub there is no such log. With one, a program under the hub's own account can rewrite it. Without a second copy, a restored disk snapshot can undo entries unnoticed. We found no command that prints an audit trail.",
     link: {
       label: "How the log works",
       href: `${HUB_GUIDE}#the-recovery-log-in-a-file`,
@@ -233,6 +295,11 @@ export const SECURITY_EVIDENCE = {
       holds: "Read access to the repositories and teams is enough.",
     },
     {
+      says: "The hub's Linear key can add the pickup label",
+      file: "packages/hub/src/intake/linear-pickup-label.ts",
+      holds: "mutation JigLinearAddPickupLabel",
+    },
+    {
       says: "The agent never sees the publisher's credential",
       file: HUB_GUIDE,
       holds:
@@ -286,6 +353,16 @@ export const SECURITY_EVIDENCE = {
     },
   ],
   hostile: [
+    {
+      says: "After a merge the publisher comments on the issue",
+      file: HUB_GUIDE,
+      holds: "2. It comments on the issue.",
+    },
+    {
+      says: "It closes the issue when the agent found it done",
+      file: HUB_GUIDE,
+      holds: "It closes the issue, when the agent found its criteria met",
+    },
     {
       says: "Review comments reach an agent that repairs a pull request, marked as written by others",
       file: HUB_GUIDE,
@@ -360,6 +437,99 @@ export const SECURITY_EVIDENCE = {
       says: "Checks can run scripts from an unread change",
       file: HUB_GUIDE,
       holds: "List any scripts or action helpers that branch-push",
+    },
+  ],
+  installing: [
+    {
+      says: "Claude Code runs one program of the plugin before each tool call",
+      file: "plugin/hooks/hooks.json",
+      holds: "hooks/turn-budget-guard.ts",
+      at: RELEASED,
+    },
+    {
+      says: "It counts turns in the session's transcript",
+      file: "plugin/hooks/turn-budget-guard.ts",
+      holds: "so the count is the distinct request ids since the last",
+      at: RELEASED,
+    },
+    {
+      says: "Codex runs it after one approval",
+      file: "plugin/README.md",
+      holds: "so approve it once with `/hooks`",
+      at: RELEASED,
+    },
+    {
+      says: "Scheduled jobs are written when someone confirms them",
+      file: "plugin/README.md",
+      holds:
+        "previews each component's scheduled job, and writes it with `--yes`",
+      at: RELEASED,
+    },
+    {
+      says: "Skills run scripts as the person, also unattended",
+      file: "SECURITY.md",
+      holds: "GitHub login, the issue-tracker token and the push rights",
+      at: RELEASED,
+    },
+    {
+      says: "Commands a repository's settings name run the same way",
+      file: "SECURITY.md",
+      holds: "so the configuration is as sensitive as a script",
+      at: RELEASED,
+    },
+    {
+      says: "The plugin's scripts load no packages",
+      file: "SECURITY.md",
+      holds: "The plugin loads no package at run time",
+      at: RELEASED,
+    },
+    {
+      says: "The plugin works in every repository on the machine",
+      file: "plugin/README.md",
+      holds: "the plugin changes every repository on the machine",
+      at: RELEASED,
+    },
+    {
+      says: "Claude Code updates it only when asked, unless auto-update is on",
+      file: "plugin/README.md",
+      holds: "asked, unless auto-update is on for it",
+      at: RELEASED,
+    },
+    {
+      says: "Scheduled jobs update it too",
+      file: "plugin/README.md",
+      holds: "**The timers keep the plugin current.**",
+      at: RELEASED,
+    },
+    {
+      says: "A version reaches stable when the maintainers promote it",
+      file: "SECURITY.md",
+      holds: "promote a version to `stable` only after it has spent 72 hours",
+      at: RELEASED,
+    },
+    {
+      says: "Only the release program writes to the channels",
+      file: ".github/workflows/channels.yml",
+      holds: "the one actor the channels' ruleset lets update them",
+      at: RELEASED,
+    },
+    {
+      says: "A pinned machine gets nothing new",
+      file: "plugin/README.md",
+      holds: "A pinned machine receives nothing until you move the pin",
+      at: RELEASED,
+    },
+    {
+      says: "It uses the person's sign-in to GitHub's command-line tool",
+      file: "plugin/README.md",
+      holds: "the signed-in `gh` above and nothing more",
+      at: RELEASED,
+    },
+    {
+      says: "Merge commands and direct pushes are refused, with gaps",
+      file: "plugin/CONFIGURATION.md",
+      holds: "direct pushes and merge commands when the harness runs it",
+      at: RELEASED,
     },
   ],
   review: [
@@ -497,5 +667,6 @@ export const SECURITY_EVIDENCE_OF: readonly {
 }[] = [
   { key: "follow", title: "Where code, credentials and records go" },
   { key: "hostile", title: "Hostile instructions in an issue" },
+  { key: "installing", title: "What installing Jig does" },
   { key: "review", title: "What holds and what is missing" },
 ];
