@@ -80,6 +80,7 @@ const PASSED = [
   "x-jig-webhook-refusals",
   "x-jig-reviewer-health",
   "x-jig-merge-wait-reason",
+  "x-jig-merge-blockers",
   "x-jig-merge-ask-again",
   "x-jig-shown-occurrence",
   "x-jig-round-reads",

@@ -24,7 +24,7 @@ export const waits = {
 
 /** What the Hub's last read could not see, as the object of "could not read". */
 const unreadWords = {
-  comparison: "the full comparison",
+  comparison: "a complete, trusted comparison with the base branch",
   pull: "the pull request’s state",
   checks: "the checks",
   policy: "the merge settings on the base branch",

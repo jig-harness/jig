@@ -79,3 +79,26 @@ test("a switched-on merge names them too", () => {
     "Waiting for a failed check to be fixed, fresh facts from GitHub. Failed checks: gates. Jig could not read whether GitHub can merge it.",
   );
 });
+
+test("a pane that cannot offer a merge still names them", () => {
+  expect(
+    status(
+      waiting({
+        waitsFor: ["check-failed", "hold"],
+        unavailable: "held",
+        failedChecks: ["gates"],
+      }),
+    ),
+  ).toEqual([
+    "On hold",
+    "A person must lift the hold before this can merge. Failed checks: gates.",
+  ]);
+});
+
+test("the comparison reads as a complete, trusted one", () => {
+  expect(
+    status(waiting({ waitsFor: ["evidence"], unread: ["comparison"] }))[1],
+  ).toBe(
+    "Waiting for fresh facts from GitHub. Jig could not read a complete, trusted comparison with the base branch.",
+  );
+});

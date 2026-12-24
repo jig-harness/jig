@@ -252,3 +252,25 @@ test("a control in a longer answer leaves the names out", async () => {
     expect(control.failedChecks).toBeUndefined();
   }
 });
+
+test("a page from before the names refuses a reply that has them", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers } = await configuredPublisher(scratch, hub);
+  await keep(hub, scratch.clock.now(), {
+    paths: ["src/widget.ts"],
+    failed: true,
+  });
+  const { "x-jig-merge-blockers": _, ...older } = headers;
+  const [plain] = (await show(hub, older)).items;
+  expect(plain?.waitsFor).toContain("check-failed");
+  expect(plain).not.toHaveProperty("failedChecks");
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), {
+    paths: ["src/widget.ts"],
+    missingChecks: true,
+  });
+  const [unread] = (await show(hub, older)).items;
+  expect(unread?.waitsFor).toContain("evidence");
+  expect(unread).not.toHaveProperty("unread");
+});

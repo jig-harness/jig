@@ -84,7 +84,7 @@ export function status(item: MergeControl): [string, string] {
   if (item.unavailable)
     return [
       unavailableHeading(item.unavailable),
-      unavailable[item.unavailable],
+      [unavailable[item.unavailable], ...waitDetails(item)].join(" "),
     ];
   return button === "merge"
     ? ["Ready", "Checks and review passed."]
