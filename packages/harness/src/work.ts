@@ -20,6 +20,7 @@ import {
   appendAttemptClientVersion,
   resolveToolClientVersion,
 } from "./clients/state.ts";
+import { baseCommitOf } from "./checkout.ts";
 import { confirm } from "./confirm.ts";
 import { GitObjects } from "./git-objects.ts";
 import { type GuardedAttempt, guardedAttempt } from "./guard.ts";
@@ -173,6 +174,7 @@ function launch(
       prompt: spec.promptOnStdin === false ? prompt : undefined,
       settingsFile: isolation?.settingsFile,
       timeoutSeconds: remainingSec,
+      clientVersion: resolveToolClientVersion(tool),
     },
     process.env,
   );
@@ -465,11 +467,16 @@ async function runGuarded(
       "dependency-unavailable",
       "PostgreSQL pickup tests need agent isolation.",
     );
+  const baseCommit = baseCommitOf(order, prepared.snapshot);
   const isolation =
     isolatedTool(prepared.tool.id) === undefined
       ? ok(undefined)
       : await isolate(
-          { ...prepared, ...(testPostgres ? { testPostgres } : {}) },
+          {
+            ...prepared,
+            ...(testPostgres ? { testPostgres } : {}),
+            ...(baseCommit === undefined ? {} : { baseCommit }),
+          },
           join(session.root, order.payload.snapshot.snapshotRef),
           verified.binding,
           session.installed.record,

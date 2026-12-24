@@ -37,7 +37,8 @@ function fixture() {
     source,
     `
     import { observeCancellation, claimCancellation, claimLabelRerun, withdrawCancellation, withdrawLabelRerun } from ${JSON.stringify(join(root, "cancelled-recovery-state.ts"))};
-    import { recoverCancelledOnHead } from ${JSON.stringify(join(root, "cancelled-recovery-live.ts"))};
+    import { recoverCancelledOnHead, timedOutOnHead } from ${JSON.stringify(join(root, "cancelled-recovery-live.ts"))};
+    import { checkRunListing, ciReportFor } from ${JSON.stringify(join(root, "status/evidence.ts"))};
     import { driveDb } from ${JSON.stringify(join(root, "state/db.ts"))};
     import { resolveStateDir } from ${JSON.stringify(join(root, "state/store.ts"))};
     const mode = process.argv[2];
@@ -104,6 +105,26 @@ function fixture() {
       drive.db.run("UPDATE cancelled_ci SET first_seen = first_seen - 60000");
       process.exit(0);
     }
+    if (mode === "timed-out-on-head") {
+      console.log(JSON.stringify(await timedOutOnHead(head)));
+      process.exit(0);
+    }
+    if (mode === "corrupt-recovery-state") {
+      await observeCancellation("5", head);
+      const drive = driveDb(await resolveStateDir());
+      drive.db.run("UPDATE cancelled_ci SET requested_runs = 'null' WHERE pr = ? AND head = ?", ["5", head]);
+      process.exit(0);
+    }
+    if (mode === "ci-report" || mode === "ci-report-for-pr") {
+      const listing = await checkRunListing("o", "r", head);
+      console.log(
+        JSON.stringify(
+          await ciReportFor("o", "r", head, listing.runs ?? [], listing.runs === null,
+            mode === "ci-report-for-pr" ? "5" : undefined),
+        ),
+      );
+      process.exit(0);
+    }
     console.log(JSON.stringify(mode === "observe" ? await observeCancellation("5", head) :
       mode === "claim" ? await claimCancellation("5", head) :
       mode === "fenced" ? await recoverCancelledOnHead("5", head, undefined, true) : await recoverCancelledOnHead("5", head)));
@@ -117,7 +138,7 @@ function fixture() {
     const phase = existsSync(phasePath) ? readFileSync(phasePath, "utf8") : "held";
     const ready = phase === "ready-started" || phase === "ready-displaced";
     // Phases with a cancelled gate the runner stopped at its limit, or (concurrency) did not.
-    const STOPPED = ["timeout", "paged", "concurrency", "mixed", "rerunning", "garbled"];
+    const STOPPED = ["timeout", "paged", "concurrency", "mixed", "rerunning", "garbled", "timeout-skipped", "unknown-count-skipped", "concurrency-skipped", "garbled-skipped", "active-skipped", "page-bound-skipped"];
     const args = process.argv.slice(2);
     const failPath = ${JSON.stringify(join(dir, "fail"))};
     if (existsSync(failPath)) {
@@ -141,19 +162,35 @@ function fixture() {
     } else if (args[0] === "api" && args.at(-1).includes("/issues/") && args.at(-1).includes("/comments")) {
       console.log("[[]]");
     } else if (args[0] === "api" && args.at(-1).includes("/annotations")) {
-      const message = phase === "concurrency"
+      if (!STOPPED.includes(phase) || !args.at(-1).includes("/check-runs/1/")) {
+        console.log("[]");
+        process.exit(0);
+      }
+      const message = phase === "concurrency" || phase === "concurrency-skipped"
         ? "Canceling since a higher priority waiting request for 'ci-refs/pull/5' exists"
         : "The job running on runner r1 has exceeded the maximum execution time of 30 minutes.";
       const onPage = args.at(-1).includes("page=2") ? 2 : 1;
       const filler = Array.from({length: 100}, () => ({annotation_level: "notice", message: "step output"}));
-      console.log(JSON.stringify(phase === "garbled" ? { message: "Not Found" } : phase === "paged" ? (onPage === 1 ? filler : [{annotation_level: "failure", message}]) : [{ annotation_level: "failure", message }]));
+      if (phase === "page-bound-skipped") {
+        console.log(JSON.stringify(filler));
+        process.exit(0);
+      }
+      console.log(JSON.stringify(phase === "garbled" || phase === "garbled-skipped" ? { message: "Not Found" } : phase === "paged" ? (onPage === 1 ? filler : [{annotation_level: "failure", message}]) : [{ annotation_level: "failure", message }]));
+    } else if (args[0] === "api" && args.at(-1).includes("/status")) {
+      console.log(JSON.stringify({ statuses: [] }));
     } else if (args[0] === "api" && args.at(-1).includes("check-runs")) {
       if (phase === "listing-hangs") await Bun.sleep(30_000);
       const stopped = STOPPED.includes(phase);
+      const skippedSuccessor = phase.endsWith("-skipped");
       const lint = {id: 3, name: "lint", head_sha: ${JSON.stringify(HEAD)}, status: "completed", conclusion: "cancelled", check_suite: {id: 3}};
+      const successorChecks = [
+        {id: 20, name: "lint", head_sha: ${JSON.stringify(HEAD)}, status: "completed", conclusion: "success", check_suite: {id: 2}, started_at: "2026-01-01T00:35:00Z", completed_at: "2026-01-01T00:36:00Z", output: {annotations_count: 0}},
+        {id: 21, name: "gate", head_sha: ${JSON.stringify(HEAD)}, status: "completed", conclusion: "skipped", check_suite: {id: 2}, started_at: "2026-01-01T00:35:00Z", completed_at: "2026-01-01T00:35:00Z", output: {annotations_count: 0}},
+      ];
       const checks = stopped ? [{id: 1, name: "gate", head_sha: ${JSON.stringify(HEAD)}, status: "completed", conclusion: "cancelled", check_suite: {id: 1},
-        started_at: "2026-01-01T00:00:00Z", completed_at: phase === "concurrency" ? "2026-01-01T00:02:00Z" : "2026-01-01T00:30:04Z", output: {annotations_count: 1}},
-        ...(phase === "mixed" ? [lint] : [])]
+        started_at: "2026-01-01T00:00:00Z", completed_at: phase === "concurrency" || phase === "concurrency-skipped" ? "2026-01-01T00:02:00Z" : "2026-01-01T00:30:04Z", output: phase === "unknown-count-skipped" ? {} : {annotations_count: 1}},
+        ...(phase === "mixed" ? [lint] : []),
+        ...(skippedSuccessor ? successorChecks : [])]
         : phase === "external" ? [{id: 2, name: "reviewer", head_sha: ${JSON.stringify(HEAD)}, status: "completed", conclusion: "cancelled", check_suite: {id: 2}}] : [{id: 1, name: "gate", head_sha: ${JSON.stringify(HEAD)},
         status: phase === "pending" ? "in_progress" : "completed", conclusion: phase === "pending" ? null : phase === "success" ? "success" : "cancelled", check_suite: {id: 1}}];
       console.log(JSON.stringify([{check_runs: checks}]));
@@ -170,9 +207,12 @@ function fixture() {
         process.exit(0);
       }
       const going = phase === "pending" || phase === "rerunning";
+      const skippedSuccessor = phase.endsWith("-skipped");
       const runs = phase === "external" ? [] : [{id: 1, workflow_id: 10, check_suite_id: 1,
         status: going ? "in_progress" : "completed", conclusion: going ? null : ["orphaned", ...STOPPED].includes(phase) ? "cancelled" : "success",
-        created_at: "2026-01-01T00:00:00Z", run_attempt: 2},
+        created_at: "2026-01-01T00:00:00Z", run_attempt: skippedSuccessor ? 1 : 2},
+        ...(skippedSuccessor ? [{id: 2, workflow_id: 10, check_suite_id: 2, status: "completed", conclusion: "success", created_at: "2026-01-01T00:35:00Z", run_started_at: "2026-01-01T00:35:00Z", run_attempt: 1}] : []),
+        ...(phase === "active-skipped" ? [{id: 3, workflow_id: 10, check_suite_id: 3, status: "queued", conclusion: null, created_at: "2026-01-01T00:36:00Z", run_attempt: 1}] : []),
         ...(phase === "mixed" ? [{id: 3, workflow_id: 30, check_suite_id: 3, status: "completed", conclusion: "cancelled", created_at: "2026-01-01T00:00:00Z", run_attempt: 1}] : [])];
       console.log(JSON.stringify([{workflow_runs: runs}]));
     } else if (args[0] === "pr" && args[1] === "view") {
@@ -641,6 +681,96 @@ describe("a cancelled job the runner stopped at its time limit", () => {
       "timed out: job `gate` ran 1m 1s and stopped at its 1-minute limit (timeout-minutes)",
     );
   });
+  test(
+    "a timed-out job skipped by a successful successor is classified before the skip can retire it",
+    withFixture(async (f) => {
+      writeFileSync(join(f.dir, "phase"), "timeout-skipped");
+      expect(await f.run("fenced")).toMatchObject({
+        recovery: "none",
+        timedOut: [{ name: "gate", checkRunId: 1, limitMs: 30 * 60_000 }],
+      });
+      expect(await f.run("timed-out-on-head")).toMatchObject([
+        { name: "gate", checkRunId: 1, limitMs: 30 * 60_000 },
+      ]);
+      expect((await f.run("ci-report")).ci).toBe("cancelled: gate");
+    }),
+  );
+
+  const timedOutGate = { name: "gate", checkRunId: 1, limitMs: 30 * 60_000 };
+
+  test(
+    "a skipped cancellation awaits timeout classification while its workflow is active",
+    withFixture(async (f) => {
+      writeFileSync(join(f.dir, "phase"), "active-skipped");
+      expect(await f.run("fenced")).toBe("wait");
+      expect(f.reruns()).toEqual([]);
+      writeFileSync(join(f.dir, "phase"), "timeout-skipped");
+      expect(await f.run("fenced")).toMatchObject({
+        recovery: "none",
+        timedOut: [timedOutGate],
+      });
+      expect(f.reruns()).toEqual([]);
+    }),
+  );
+
+  test(
+    "a full final annotations page cannot clear a skipped cancellation",
+    withFixture(async (f) => {
+      writeFileSync(join(f.dir, "phase"), "page-bound-skipped");
+      expect((await f.run("ci-report")).ci).toBe("cancelled: gate");
+      expect(f.stderr()).toContain("the annotations listing is incomplete");
+      expect(await f.run("fenced")).toBe("unknown");
+      expect(f.reruns()).toEqual([]);
+    }),
+    15_000,
+  );
+  const unknownCountAnswers = [
+    ["ci-report", { ci: "cancelled: gate" }],
+    ["timed-out-on-head", [timedOutGate]],
+    ["fenced", { recovery: "none", timedOut: [timedOutGate] }],
+  ] as const;
+
+  test.each(unknownCountAnswers)(
+    "%s checks the annotations of a skipped cancellation with an unknown count",
+    (mode, answer) =>
+      withFixture(async (f) => {
+        writeFileSync(join(f.dir, "phase"), "unknown-count-skipped");
+        expect(await f.run(mode)).toMatchObject(answer);
+        expect(f.reruns()).toEqual([]);
+      })(),
+  );
+
+  test(
+    "an unreadable recovery record keeps a skipped cancellation in the CI verdict",
+    withFixture(async (f) => {
+      writeFileSync(join(f.dir, "phase"), "concurrency-skipped");
+      expect((await f.run("ci-report-for-pr")).ci).toBe("green");
+      await f.run("corrupt-recovery-state");
+      expect((await f.run("ci-report-for-pr")).ci).toBe("cancelled: gate");
+      expect(f.stderr()).toContain("stored re-run runs are unreadable");
+      expect(await f.run("fenced")).toBe("unknown");
+      expect(f.reruns()).toEqual([]);
+    }),
+  );
+
+  test(
+    "an ordinary concurrency-cancelled job skipped by a successful successor retires to green",
+    withFixture(async (f) => {
+      writeFileSync(join(f.dir, "phase"), "concurrency-skipped");
+      expect(await f.run("fenced")).toBe("none");
+      expect(await f.run("timed-out-on-head")).toEqual([]);
+      expect((await f.run("ci-report")).ci).toBe("green");
+    }),
+  );
+
+  test(
+    "unreadable timeout annotations fail closed so a skip does not retire the check to green",
+    withFixture(async (f) => {
+      writeFileSync(join(f.dir, "phase"), "garbled-skipped");
+      expect(await f.run("fenced")).toBe("unknown");
+      expect((await f.run("ci-report")).ci).toBe("cancelled: gate");
+    }),
+  );
 });
 
 describe("the final CI's recovery of a failure only cancelled runs carry", () => {

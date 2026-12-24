@@ -16,6 +16,13 @@ import { parseMs } from "../../../../../../../plugin/shared/time.ts";
 import { fail } from "../../../../../../../plugin/shared/drive/cli.ts";
 import { ghCall, git } from "../../../../../../../plugin/shared/drive/proc.ts";
 import { newerClaim } from "../state/ledger.ts";
+import { resolveStateDir } from "../state/store.ts";
+import {
+  forgetSettledLocalLedger,
+  recordLocalLedgerEnd,
+  recordLocalLedgerStart,
+  recoverLocalLedger,
+} from "./ledger-recovery.ts";
 import {
   readLedgerSnapshot,
   readLogin,
@@ -266,6 +273,8 @@ export async function ghForge(): Promise<Forge> {
   const [owner = "", name = ""] = slug.split("/");
   const claimFloors = new Map<number, number>();
   let login: string | null | undefined;
+  let stateDir: Promise<string> | undefined;
+  const state = () => (stateDir ??= resolveStateDir());
   const me = async (): Promise<string | null> => {
     if (login === undefined) {
       const read = await readLogin(GH_TIMEOUT_SEC);
@@ -304,7 +313,14 @@ export async function ghForge(): Promise<Forge> {
       return viewOf(view.value, slug, pr, open);
     },
     async ledgerGeneration(pr) {
-      const snapshot = await readLedgerSnapshot(String(pr), await me());
+      const self = await me();
+      const recovered = await recoverLocalLedger(
+        await state(),
+        String(pr),
+        self,
+      );
+      if (!recovered.ok) return recovered;
+      const snapshot = await readLedgerSnapshot(String(pr), self);
       if (typeof snapshot === "string") return { ok: false, reason: snapshot };
       claimFloors.set(
         pr,
@@ -356,7 +372,20 @@ export async function ghForge(): Promise<Forge> {
           ok: false,
           reason: "the drive did not establish its initial ledger position",
         };
-      const w = await writeLedger(String(pr), await me(), (snapshot) => {
+      const prId = String(pr);
+      const stateDir = await state();
+      const ending = ledger.driver.state === "stopped";
+      if (ledger.phase === "starting") {
+        const recorded = await recordLocalLedgerStart(
+          stateDir,
+          prId,
+          ledger,
+          floor,
+        );
+        if (!recorded.ok) return recorded;
+      }
+      if (ending) recordLocalLedgerEnd(stateDir, prId, ledger);
+      const w = await writeLedger(prId, await me(), (snapshot) => {
         if (newerClaim(snapshot.claims, floor, ledger.driver.clone) !== null)
           return "a newer takeover claim owns the drive ledger";
         const parsed = snapshot.canonical?.parsed;
@@ -373,11 +402,18 @@ export async function ghForge(): Promise<Forge> {
           )
             return "another acquisition owns the drive ledger";
         }
-        return { ...ledger, generation: snapshot.maxGeneration + 1 };
+        return {
+          ...ledger,
+          generation: snapshot.maxGeneration + 1,
+          driver: {
+            ...ledger.driver,
+            ...(floor === 0 ? {} : { position: floor }),
+          },
+        };
       });
-      return w.kind === "written"
-        ? { ok: true }
-        : { ok: false, reason: w.reason };
+      if (w.kind !== "written") return { ok: false, reason: w.reason };
+      if (ending) forgetSettledLocalLedger(stateDir, prId, ledger);
+      return { ok: true };
     },
   };
 }

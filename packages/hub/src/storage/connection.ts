@@ -26,7 +26,15 @@ export interface ListenerStorageConfig {
   /** The repositories the Hub is configured for, by stable ID and by the
    * lower-case `owner/name` an offer names. */
   readonly repositories?: readonly ConfiguredRepository[];
+  /** Whether a stored claim key of a tracker assignment names its source
+   * instance. Both forms are read either way. */
+  readonly sourceInstanceClaimKeys?: boolean;
 }
+
+export type ClaimKeyConfig = Pick<
+  ListenerStorageConfig,
+  "sourceInstanceClaimKeys"
+>;
 
 export interface ConfiguredRepository {
   readonly repositoryId: string;
@@ -132,8 +140,11 @@ export type Decision =
   | {
       readonly ok: false;
       readonly code: "busy";
-      readonly sqliteErrno: number;
+      /** On SQLite only. */
+      readonly sqliteErrno?: number;
       readonly sqliteCode?: string;
+      /** On PostgreSQL only. */
+      readonly postgresCode?: string;
       readonly cause?: unknown;
     };
 
@@ -517,14 +528,16 @@ export function connect(config: ListenerStorageConfig) {
   }
 }
 
-function readHeadQuery(db: Queries, key: string) {
+const NO_LOCK = sql``;
+
+function readHeadQuery(db: Queries, key: string, lock = NO_LOCK) {
   const row = first<{
     applied_seq: bigint;
     op_id: string | null;
     entry_digest: string | null;
   }>(
     db,
-    sql`SELECT applied_seq,op_id,entry_digest FROM partition_head WHERE p=${key} COLLATE BINARY`,
+    sql`SELECT applied_seq,op_id,entry_digest FROM partition_head WHERE p=${key} COLLATE BINARY${lock}`,
   );
   return (
     row && {
@@ -573,38 +586,53 @@ export function contention(error: unknown): Decision | undefined {
   return refusal;
 }
 
-/** SQLite's writer lock covers all partitions. Check the existing logical
- * heads in the same order used to acquire them on a row-locking store. */
-export function gatedWriter(db: ReturnType<typeof drizzle>): Mutate {
+/** What a decision needs from the engine that stores it. */
+export interface StoreEngine {
+  /** Commit what `decide` wrote, or leave nothing of it when it throws. */
+  transaction<Result>(decide: (tx: Queries) => Result): Result;
+  /** Ends the read of a partition head and locks the row. */
+  readonly headLock: SQL;
+  /** The refusal that stands for an engine's error, if one does. */
+  refusal(error: unknown): Decision | undefined;
+}
+
+/** SQLite's writer lock covers all partitions, so a head needs none. */
+export const gatedWriter = (db: ReturnType<typeof drizzle>): Mutate =>
+  storeWriter({
+    transaction: (decide) => db.transaction(decide, { behavior: "immediate" }),
+    headLock: NO_LOCK,
+    refusal: contention,
+  });
+
+/** Take the existing partition heads in one order, so that two writers on a
+ * row-locking store never wait for each other. */
+export function storeWriter(engine: StoreEngine): Mutate {
   return (partition, alsoLock, decide) => {
     const ordered = orderedPartitions([partition, ...alsoLock]);
     try {
-      return db.transaction(
-        (tx) => {
-          if (first(tx, sql`SELECT 1 FROM recovery_position`))
-            return refuse("recovery-paused");
-          let sequence: number | undefined;
-          for (const key of ordered) {
-            const head = readHeadQuery(tx, key);
-            if (!head) return refuse("missing-partition");
-            if (key === partition) sequence = head.sequence;
-          }
-          const result = decide(tx);
-          if (!result.ok || !result.changed) throw new NoChange(result);
-          const next = storedInteger(
-            (sequence ?? Number.NaN) + 1,
-            "next partition sequence",
-          );
-          tx.run(
-            sql`UPDATE partition_head SET applied_seq=${next},op_id=${randomUUID()},entry_digest=NULL WHERE p=${partition}`,
-          );
-          return result;
-        },
-        { behavior: "immediate" },
-      );
+      return engine.transaction((tx) => {
+        if (first(tx, sql`SELECT 1 FROM recovery_position`))
+          return refuse("recovery-paused");
+        let sequence: number | undefined;
+        for (const key of ordered) {
+          const head = readHeadQuery(tx, key, engine.headLock);
+          if (!head) return refuse("missing-partition");
+          if (key === partition) sequence = head.sequence;
+        }
+        const result = decide(tx);
+        if (!result.ok || !result.changed) throw new NoChange(result);
+        const next = storedInteger(
+          (sequence ?? Number.NaN) + 1,
+          "next partition sequence",
+        );
+        tx.run(
+          sql`UPDATE partition_head SET applied_seq=${next},op_id=${randomUUID()},entry_digest=NULL WHERE p=${partition}`,
+        );
+        return result;
+      });
     } catch (error) {
       if (error instanceof NoChange) return error.result;
-      const refusal = contention(error);
+      const refusal = engine.refusal(error);
       if (refusal) return refusal;
       throw storageFailure(error);
     }

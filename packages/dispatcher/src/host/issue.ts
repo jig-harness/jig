@@ -112,6 +112,8 @@ export async function readIssue(
   itemId: string,
   limits: { signal: AbortSignal; timeoutMs: number },
   mayBePull = false,
+  print = (path: string) =>
+    runTool(gh, ["api", "--method", "GET", `repos/${repo}/${path}`], limits),
 ): Promise<{
   readonly issue: Issue;
   readonly labels: readonly string[];
@@ -120,12 +122,7 @@ export async function readIssue(
 }> {
   if (!/^[1-9][0-9]{0,7}$/.test(itemId))
     throw new ProgramFailed("The offer does not name an issue by its number");
-  const printed = await runTool(
-    gh,
-    ["api", "--method", "GET", `repos/${repo}/issues/${itemId}`],
-    limits,
-  );
-  const shown = parsed(printed);
+  const shown = parsed(await print(`issues/${itemId}`));
   if (!isForgeIssue(shown))
     throw new ToolFailed("The forge's answer cannot be read as an issue");
   if (shown.pull_request && !mayBePull)

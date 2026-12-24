@@ -1,3 +1,4 @@
+import { once } from "./item-facts.ts";
 import { publisherBasePending } from "./base-mergeability.ts";
 // The evidence and verdict of a governed read belong to the same decision as
 // the pull projection. Both replay through the existing durable tables.
@@ -73,11 +74,13 @@ const isQuiet = ({ reasons, checks }: PullJudgment) =>
 const lifetimeMs = (quiet: boolean) => FRESH_MS + (quiet ? QUIET_POLL_MS : 0);
 
 const generationOf = (db: Queries) =>
-  Number(
-    first<{ generation: bigint }>(
-      db,
-      sql`SELECT generation FROM instance_root WHERE singleton=1`,
-    )?.generation ?? 0,
+  once(db, ["authority-generation"], () =>
+    Number(
+      first<{ generation: bigint }>(
+        db,
+        sql`SELECT generation FROM instance_root WHERE singleton=1`,
+      )?.generation ?? 0,
+    ),
   );
 
 function hasTrustedComparison(row: ReturnType<typeof readRow>): boolean {

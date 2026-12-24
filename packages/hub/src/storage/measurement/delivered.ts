@@ -96,7 +96,7 @@ function stageOf(tx: Queries, workId: string, attempt: number) {
 
 /** The report that counts the run: the terminal one, unless only the proposal
  * states its tokens. */
-function countingReport(tx: Queries, workId: string, attempt: number) {
+export function countingReport(tx: Queries, workId: string, attempt: number) {
   const events = ["terminal", "proposal"].map((kind) =>
     canonicalJson(["result", workId, attempt, kind]),
   );
