@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { SignInReport } from "../../identity/sign-in-report.ts";
 import { createScriptedClock } from "../../core/__tests__/scripted-clock.ts";
 import type { RawOidcResponse } from "../../oidc/transport.ts";
-import { type DoctorOptions, signInFindings } from "../doctor.ts";
+import { type DoctorOptions, findingLine, signInFindings } from "../doctor.ts";
 import { Refusal } from "../failure.ts";
 
 const ISSUER = "https://company.example.test";
@@ -144,6 +144,13 @@ test("the only grant for the front is named, since doctor does not know the owne
     level: "ok",
     text: "Nobody may come in through the front without signing in.",
   });
+});
+
+test("a name cannot steer the terminal it is told on", () => {
+  const text = "front:\u001b[2Jbo\u202e";
+  const line = findingLine({ level: "warn", check: "front", text });
+  expect(line).toStartWith("warn front: front:");
+  expect(line).not.toMatch(/[\p{Cc}\p{Cf}]/u);
 });
 
 test("some people without a mapped group are no fault, and are counted", async () => {

@@ -115,5 +115,9 @@ test("each sign-in is counted by what became of its groups, and each front grant
   await hub.admin.allowViewer({ ...terms, viewer: bo });
   expect(hub.admin.signIn().frontViewers).toContain(bo);
   await hub.admin.revokeViewer({ viewer: bo, actor: "operator" });
+  // A grant that ended and a person of the company are nobody at the front.
+  await hub.admin.allowViewer({ ...terms, viewer: bo, lifetimeMs: MINUTE });
+  await hub.admin.allowViewer({ ...terms, viewer: "oidc-subject:ada" });
+  scratch.advance(2 * MINUTE);
   expect(hub.admin.signIn().frontViewers).toEqual([terms.viewer]);
 }, 30_000);

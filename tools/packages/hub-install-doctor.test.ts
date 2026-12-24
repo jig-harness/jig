@@ -120,10 +120,11 @@ test("the hub's check runs as the hub's account, and the host name after it", ()
     };
     const settings = { dashboardOrigin: ORIGIN, oidc: {} };
     writeFileSync(join(directory, "hub.json"), JSON.stringify(settings));
-    const ran: { command: readonly string[]; uid: number | undefined }[] = [];
+    const ran: object[] = [];
     const answers = { hub: 0, served: 0 };
     const runner: Runner = (command, options = {}) => {
-      ran.push({ command: command.slice(-2), uid: options.uid });
+      const { uid, gid } = options;
+      ran.push({ command: command.slice(-2), uid, gid });
       return command.includes("doctor")
         ? {
             exitCode: answers.hub,
@@ -149,8 +150,9 @@ test("the hub's check runs as the hub's account, and the host name after it", ()
       {
         command: ["doctor", join(directory, "hub.json")],
         uid: process.getuid?.(),
+        gid: process.getgid?.(),
       },
-      { command: ["status", "--json"], uid: undefined },
+      { command: ["status", "--json"], uid: undefined, gid: undefined },
     ]);
     answers.hub = 1;
     expect(doctor().failed).toBe(true);
@@ -162,6 +164,10 @@ test("the hub's check runs as the hub's account, and the host name after it", ()
       ],
       failed: true,
     });
+    // Without company sign-in, the hub's own answer is all there is.
+    writeFileSync(join(directory, "hub.json"), "{}");
+    answers.hub = 1;
+    expect(doctor()).toEqual({ lines: ["ok   settings: Good."], failed: true });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
