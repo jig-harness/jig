@@ -345,7 +345,7 @@ function coordinatorWriter(
       if (inspect) recordDecisionTime(db, partition, serial, atMs);
       const payload = changes(discarded());
       const written = writes(partition, payload);
-      const feedChange = feedChangeOf(written);
+      const feedChange = feedChangeOf(written, db);
       const entry = { partition, seq };
       // Read the Push transition keys while the decision's rows are still
       // uncommitted and before the log holds it. A failure rolls the decision

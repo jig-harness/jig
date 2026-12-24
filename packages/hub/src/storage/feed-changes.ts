@@ -2,10 +2,11 @@
 // is kept for all viewers. It names work and carries none of its text, so a
 // deleted item leaves nothing behind here and each reader's scope applies when
 // the feed is read. Replaying a decision writes the same entry again.
+import { unplacedReason } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { READINESS_ATTEMPT } from "./readiness-attempt.ts";
 import { ATTEMPT_CONTACT } from "./attempt-contact.ts";
-import type { Queries } from "./connection.ts";
+import { first, type Queries } from "./connection.ts";
 import { kindOf } from "./measurement/model.ts";
 import type { PickupRecord } from "./offers.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
@@ -206,8 +207,96 @@ function optionalFeedItems(
   };
 }
 
+/** The parts of a host status report that a Work row shows beside an open
+ * offer: the runners its account limits hold back, and why it places no
+ * runner for a particular work. */
+interface HostWordStatus {
+  readonly accountWalls?: readonly {
+    readonly provider: string;
+    readonly state: string;
+    readonly resetsAtMs?: number | null;
+  }[];
+  readonly unplacedWork?: readonly {
+    readonly workId: string;
+    readonly reason: string;
+  }[];
+}
+
+function hostWordStatus(details: unknown): HostWordStatus | undefined {
+  if (typeof details !== "string") return undefined;
+  const stored = parseStoredJson(details) as {
+    payload?: HostWordStatus;
+  } | null;
+  return stored && typeof stored === "object" ? stored.payload : undefined;
+}
+
+const skippedRunners = (status: HostWordStatus | undefined) =>
+  canonicalJson(
+    (status?.accountWalls ?? [])
+      .filter(({ state }) => state === "exhausted")
+      .map(({ provider, resetsAtMs }) => [provider, resetsAtMs ?? null]),
+  );
+
+const unplacedWords = (status: HostWordStatus | undefined) =>
+  new Map(
+    (status?.unplacedWork ?? []).map(({ workId, reason }) => [
+      workId,
+      unplacedReason(reason),
+    ]),
+  );
+
+/** The report that `hostWord` showed before this one. The database still holds
+ * the earlier reports, also when this report is being replayed; in a live
+ * decision the new row is already written, so it is left out by its key. */
+function earlierHostStatus(
+  db: Queries,
+  partition: string,
+  eventId: unknown,
+  revision: unknown,
+): HostWordStatus | undefined {
+  const found = first<{ details: string }>(
+    db,
+    sql`SELECT details FROM observation
+      WHERE p=${partition} AND source='host-status'
+        AND NOT (event_id=${eventId} AND revision=${Number(revision ?? 0)})
+      ORDER BY observed_ms DESC,revision DESC LIMIT 1`,
+  );
+  return found && hostWordStatus(found.details);
+}
+
+/** Offers a host status report changes in Work: an offered row shows that
+ * host's skipped runners, and its unplaced reason for that work. Only work
+ * that has an open offer to this host has a row those words appear in. */
+function hostStatusWork(db: Queries, row: StoredCells): readonly string[] {
+  const hostId = typeof row.host_id === "string" ? row.host_id : undefined;
+  const next = hostWordStatus(row.details);
+  if (!hostId || !next) return [];
+  const previous = earlierHostStatus(
+    db,
+    String(row.p),
+    row.event_id,
+    row.revision,
+  );
+  const skippedChanged = skippedRunners(previous) !== skippedRunners(next);
+  const before = unplacedWords(previous);
+  const after = unplacedWords(next);
+  const changedWords = [...new Set([...before.keys(), ...after.keys()])].filter(
+    (workId) => before.get(workId) !== after.get(workId),
+  );
+  if (!skippedChanged && !changedWords.length) return [];
+  const offered = db.all<{ work_id: string }>(
+    sql`SELECT DISTINCT work_id FROM offer
+      WHERE p='work' AND host_id=${hostId} AND status='pending'`,
+  );
+  const changed = new Set(changedWords);
+  return offered
+    .map(({ work_id }) => work_id)
+    .filter((workId) => skippedChanged || changed.has(workId));
+}
+
 export function feedChangeOf(
   writes: readonly RowWrite[],
+  db: Queries,
 ): FeedChange | undefined {
   const items = new Set<string>();
   const waiting = new Set<string>();
@@ -283,6 +372,8 @@ export function feedChangeOf(
       kindOf(source, String(row.event_id))
     )
       rounds.add(String(row.work_id));
+    if (source === "host-status" && after)
+      for (const workId of hostStatusWork(db, after)) work.add(workId);
   }
 
   /** An admitted launch says which model runs, and its later steps when the
