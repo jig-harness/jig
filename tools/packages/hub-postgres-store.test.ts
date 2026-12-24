@@ -120,7 +120,14 @@ for (const at of steps)
         if (landed) {
           expect(decide(), how).toEqual(accepted);
           expected.push(how);
-        } else
+        } else if (how === "request-lost" || how === "answer-lost")
+          // No answer in time, and the lost session left nothing.
+          expect(decide(), how).toEqual({
+            ok: false,
+            code: "busy",
+            postgresCode: "deadline",
+          });
+        else
           expect(decide, how).toThrow(
             expect.objectContaining({ code: "storage-error" }),
           );
@@ -226,23 +233,18 @@ test.skipIf(!address)(
     await turn();
     expect(orders(hub.db)).toEqual([]);
     await turn();
-    let code: string | undefined;
+    // Refused between two statements, or lost in the middle of one.
     expect(
-      waited(() => {
-        try {
-          const refused = hub.mutate("work", [], (tx) => {
+      waited(() =>
+        expect(
+          hub.mutate("work", [], (tx) => {
             order(tx, "slow");
             many(tx);
             return accepted;
-          });
-          code = "code" in refused ? refused.code : undefined;
-        } catch (error) {
-          code = (error as { code?: string }).code;
-        }
-      }),
+          }),
+        ).toMatchObject({ ok: false, code: "busy" }),
+      ),
     ).toBeLessThan(STANDSTILL);
-    // Refused between two statements, or lost in the middle of one.
-    expect(code).toBeOneOf(["busy", "storage-error"]);
     await turn();
     expect(orders(hub.db)).toEqual([]);
     expect(hub.partitionHead("work")?.sequence).toBe(0);
@@ -386,7 +388,10 @@ test.skipIf(!address)(
       `ALTER DATABASE ${name} SET timezone = 'Asia/Tokyo'`,
     );
     await proxy.breakAt({ at: "UPDATE partition_head", how: "answer-lost" });
-    expect(() => hub.mutate("work", [], work("lost"))).toThrow();
+    expect(hub.mutate("work", [], work("lost"))).toMatchObject({
+      ok: false,
+      code: "busy",
+    });
     const [sessions] = await store.database
       .owner`SELECT count(*) AS n FROM pg_stat_activity WHERE datname=current_database() AND state LIKE 'idle in transaction%'`;
     expect(Number(sessions.n)).toBe(0);
@@ -395,7 +400,14 @@ test.skipIf(!address)(
 );
 
 test("a deadline that isn't one is refused before a connection is opened", async () => {
-  for (const timeoutMs of [Number.POSITIVE_INFINITY, Number.NaN, 0, -1, 1.5])
+  for (const timeoutMs of [
+    Number.POSITIVE_INFINITY,
+    Number.NaN,
+    0,
+    99,
+    -1,
+    1.5,
+  ])
     for (const open of [openPostgresStorage, provisionPostgres])
       expect(
         await open({

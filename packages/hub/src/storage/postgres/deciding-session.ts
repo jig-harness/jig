@@ -10,15 +10,21 @@ import { type Standstill, standstill } from "./standstill.ts";
 
 type Send = PostgresSession["send"];
 
+/** Refuses a session whose database isn't the Hub's own. An address can lead to
+ * another server tomorrow, so each new session is asked. */
+export type Verify = (db: Queries) => void;
+
 /** Open a session and run on it what each one here starts with. */
 export function preparedSession(
   server: PostgresServer,
   waits: Standstill,
   setup: readonly string[],
+  verify?: Verify,
 ): PostgresSession {
   const session = openSession(server, waits);
   try {
     for (const text of setup) session.send(text);
+    verify?.(queriesOf(session.send));
     return session;
   } catch (error) {
     session.close();
@@ -32,9 +38,11 @@ function keptSession(
   server: PostgresServer,
   waits: Standstill,
   initial: readonly string[],
+  verify?: Verify,
 ) {
   const setup = [...initial];
-  let session = waits.recover(() => preparedSession(server, waits, setup));
+  const open = () => preparedSession(server, waits, setup, verify);
+  let session = waits.recover(open);
   let paused = false;
 
   function pause(): never {
@@ -52,13 +60,14 @@ function keptSession(
     const { backend } = session;
     let next: PostgresSession | undefined;
     try {
-      next = preparedSession(server, waits, setup);
+      next = open();
       if (ended(next, backend)) {
         session = next;
         return;
       }
     } catch (error) {
-      if (!(error instanceof PostgresFailure)) throw error;
+      const isForeign = error instanceof HubStorageError;
+      if (!isForeign && !(error instanceof PostgresFailure)) throw error;
     }
     next?.close();
     pause();
@@ -111,6 +120,16 @@ function committed(session: KeptSession, transaction: unknown): boolean {
   return session.pause();
 }
 
+/** Whether the new session's database holds what was committed. */
+function confirmed(session: KeptSession, isStored: () => boolean): true {
+  try {
+    if (isStored()) return true;
+  } catch (error) {
+    if (!(error instanceof PostgresFailure)) throw error;
+  }
+  return session.pause();
+}
+
 /** Leave nothing of the open transaction, and be ready for the next one. A
  * session that did not confirm its rollback may still hold the transaction, so
  * it decides nothing more. */
@@ -128,8 +147,9 @@ export function decidingSession(
   server: PostgresServer,
   waits = standstill(server.timeoutMs),
   setup: readonly string[] = [],
+  verify?: Verify,
 ) {
-  const session = keptSession(server, waits, setup);
+  const session = keptSession(server, waits, setup, verify);
   let isOpen = false;
 
   function requireClosed() {
@@ -157,8 +177,10 @@ export function decidingSession(
   }
 
   /** Commit the open transaction. An error means that it left nothing. It is
-   * still open when it could not even be asked for. */
-  function commit() {
+   * still open when it could not even be asked for. After a lost answer
+   * `isStored` tells whether this database has what was decided: a server that
+   * took over can have given the transaction's number to another. */
+  function commit(isStored = () => true) {
     // Once a statement failed, this one does too: PostgreSQL would answer a
     // `COMMIT` with a rollback and no error.
     const id = session.send("SELECT pg_current_xact_id()::text AS id")[0]?.id;
@@ -169,7 +191,7 @@ export function decidingSession(
         // The server refused it, or it was never sent.
         if (!session.lost) return undo(session);
         session.replace();
-        return committed(session, id);
+        return committed(session, id) && confirmed(session, isStored);
       });
       if (!landed) throw error;
     } finally {

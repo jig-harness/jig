@@ -62,7 +62,8 @@ export function requireInstance(db: Queries, pin: Instance) {
 
 export function requireConfig({ instance, timeoutMs }: PostgresStoreConfig) {
   const { instanceId, generation, manifestDigest } = instance;
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000)
+  // Half of it is for statements, and a new session takes several.
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 60_000)
     throw new HubStorageError("invalid-input", "invalid PostgreSQL deadline");
   identifier(instanceId);
   identifier(manifestDigest);
