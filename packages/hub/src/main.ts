@@ -11,6 +11,7 @@ import {
 import { returnSchema } from "./program/schema-return.ts";
 import { signRelease } from "./program/rollout-cli.ts";
 import { renewTokens } from "./program/token-renewal.ts";
+import { runTransfer } from "./program/transfer.ts";
 // Import the installed bundle to start the Hub with a verified configuration,
 // export its composable viewer feed, and replay its protocol bindings for
 // package checks.
@@ -176,6 +177,7 @@ if (import.meta.main) {
   else if (steps === "provision") await run("provision", process.argv.slice(3));
   else if (isRecoveryCommand(steps))
     await runRecoveryCommand(steps, process.argv.slice(3));
+  else if (steps === "transfer") await runTransfer(process.argv.slice(3));
   else if (steps === "sign-release") signRelease(process.argv.slice(3));
   else if (steps === "renew-tokens") await renewTokens(process.argv.slice(3));
   else if (steps === "push-init") runPushInit(process.argv.slice(3));
