@@ -631,11 +631,13 @@ through the scheduling port.
   delivery for an issue outside every served queue is dropped before it is
   admitted, counted as filtered, unless the hub already holds that issue:
   then it is admitted, the move out of every queue is applied as a
-  departure, and the issue's content is purged. On Jira it is a service account with
-  read access to the served projects only, which the change probe's small
-  question reads with. Provision the account when a team asks the hub to
-  serve its Jira queue. An Atlassian OAuth application replaces it if
-  Jira's webhooks become verifiable and the hub takes them. The hub writes nothing on the forge or the tracker:
+  departure, and the issue's content is purged. On Jira it is the read credential of a
+  [service account](../GLOSSARY.md#service-account) limited to the served
+  projects, which the change probe's small question reads with; the
+  account's read-and-write credential is the dispatcher's alone
+  ([Jira as a source](hub-jira.md)). Provision the account when a team asks
+  the hub to serve its Jira queue. Jira's webhooks can be verified; the hub
+  polls first and may take them later. The hub writes nothing on the forge or the tracker:
   the forge claim and the tracker claim are written by the hosts, as
   today. A hub that is later given a write (a notice on the forge, say)
   names that write and its permission here first. The one named is the
@@ -936,7 +938,7 @@ hub serves the copies the hosts reported.
   thread-state transition or deletion the sweep finds that no
   delivery brought is counted as drift
   ([Observability](#observability)). A tracker whose deliveries the hub
-  cannot verify (Jira, until it can) is read by the change probe's small
+  does not take (Jira, until it does) is read by the change probe's small
   question at the dispatcher's own interval instead of by webhook.
 - **Every budget is watched.** The hub keeps a budget per credential for
   every bucket it spends, GitHub's GraphQL points included, and stops
