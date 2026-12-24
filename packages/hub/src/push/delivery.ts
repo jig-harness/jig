@@ -31,7 +31,9 @@ import {
   groupByKey,
   drainWithin,
   InFlightTracker,
+  lapsedWork,
   type OpeningsReader,
+  newScan,
   openingsReader,
   scanChangedWork,
 } from "./delivery-state.ts";
@@ -76,6 +78,7 @@ export interface PushDeliveryStorage
       | "clearPushSeedBoundary"
       | "keepPushTransitions"
       | "pushTransitionsSince"
+      | "pushTransitionsAfter"
       | "workItem"
       | "openedPullsIn"
       | "escalatedEffectsOf"
@@ -221,13 +224,13 @@ function inspectOneWork(
 
 function inspectDeltaWork(
   env: InspectionEnv,
-  scan: DeltaScan,
+  work: ReadonlyMap<string, number>,
   nowMs: number,
   openings: OpeningsReader,
 ): readonly PushCandidateEvent[] {
-  const sharedOpenings = openings.for(scan.work.keys());
+  const sharedOpenings = openings.for(work.keys());
   const events: PushCandidateEvent[] = [];
-  for (const [workId, serial] of scan.work) {
+  for (const [workId, serial] of work) {
     events.push(
       ...inspectOneWork(env, workId, serial, nowMs, sharedOpenings.get(workId)),
     );
@@ -558,6 +561,8 @@ export function startPushDelivery(
   };
 
   storage.keepPushTransitions(pushTransitionKeys(env));
+  // Every later decision keeps the transition keys it left active.
+  const keysKeptAfter = storage.feedPosition(clock.wallMs()).serial;
   const seedBoundary = createPushSeed(env);
   const stopping = new AbortController();
   const inFlight = new InFlightTracker();
@@ -609,7 +614,16 @@ export function startPushDelivery(
     openings: OpeningsReader,
   ): Promise<boolean> {
     const currentSerial = storage.feedPosition(nowMs).serial;
-    if (refreshReady && currentSerial - lastSerial <= FEED_DECISIONS) {
+    // Without a device nothing can be sent. The keys that each decision kept
+    // are then enough to know later what is old, so the changed work itself
+    // is not read. The badge is rebuilt when a device subscribes.
+    const unwatched =
+      lastSerial >= keysKeptAfter && store.listSubscriptions().length === 0;
+    if (
+      !unwatched &&
+      refreshReady &&
+      currentSerial - lastSerial <= FEED_DECISIONS
+    ) {
       // Rebuild only the badge while the durable cursor can still be replayed.
       await refreshReadyPulls(env, nowMs, stopping.signal);
       refreshReady = false;
@@ -619,7 +633,7 @@ export function startPushDelivery(
     if (!pendingScan && currentSerial <= lastSerial && nowMs <= lastSweepAtMs)
       return true;
 
-    const scan = pendingScan ?? { cursor: lastSerial, work: new Map() };
+    const scan = pendingScan ?? newScan(lastSerial);
     pendingScan = scan;
     let feedSerial = currentSerial;
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -635,9 +649,20 @@ export function startPushDelivery(
 
       lastSweepAtMs = nowMs;
       if (scanned === "truncated") break;
-      const rawEvents = inspectDeltaWork(env, scan, nowMs, openings);
+      if (unwatched) refreshReady = true;
+      const rawEvents = inspectDeltaWork(
+        env,
+        unwatched ? lapsedWork(scan) : scan.work,
+        nowMs,
+        openings,
+      );
       feedSerial = storage.feedPosition(nowMs).serial;
       if (feedSerial <= scan.cursor) {
+        if (unwatched)
+          store.recordTransitionSerials(
+            storage.pushTransitionsAfter(lastSerial),
+            nowMs,
+          );
         await commitDeltaChanges(rawEvents, lastSerial, scan.cursor, nowMs);
         pendingScan = undefined;
         return !stopping.signal.aborted;

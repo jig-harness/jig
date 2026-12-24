@@ -9,7 +9,19 @@ const MAX_DELTA_BATCHES_PER_DRAIN = 20;
 export interface DeltaScan {
   cursor: number;
   readonly work: Map<string, number>;
+  /** The part of `work` that a passed time changed, not a decision. */
+  readonly lapsed: Set<string>;
 }
+
+export const newScan = (cursor: number): DeltaScan => ({
+  cursor,
+  work: new Map(),
+  lapsed: new Set(),
+});
+
+/** The changed work whose present state no decision recorded. */
+export const lapsedWork = ({ work, lapsed }: DeltaScan) =>
+  new Map([...work].filter(([workId]) => lapsed.has(workId)));
 
 export function scanChangedWork(
   storage: Pick<RecoveredHubStorage, "changedWorkSince">,
@@ -28,11 +40,14 @@ export function scanChangedWork(
     for (const [workId, serial] of batch.work) {
       scan.work.set(workId, Math.max(scan.work.get(workId) ?? 0, serial));
     }
+    for (const workId of batch.lapsed ?? []) scan.lapsed.add(workId);
     scan.cursor = batch.serial;
     if (!batch.truncated) return "caught-up";
   }
   return "truncated";
 }
+
+const NO_OPENINGS: SharedPullOpenings = { pulls: [], bases: [], rounds: [] };
 
 export type OpeningsFor = (
   workIds: Iterable<string>,
@@ -80,8 +95,7 @@ export function openingsReader(storage: OpeningStore): OpeningsReader {
           openings = storage.openedPullsIn(forge, repository);
           byRepo.set(key, openings);
         }
-        for (const id of ids)
-          found.set(id, openings.get(id) ?? { pulls: [], bases: [] });
+        for (const id of ids) found.set(id, openings.get(id) ?? NO_OPENINGS);
       }
       return found;
     },
