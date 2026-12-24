@@ -127,12 +127,7 @@ export function postgresDatabase(
       isLastRun(databasePath, recorded, () => read(progress)),
     read: async (run) => read(run),
     fill(write) {
-      const deciding = decidingSession(
-        store,
-        standstill(TIMEOUT_MS, false),
-        [patience(RECOVERY_PATIENCE)],
-        (db) => requireInstance(db, instance),
-      );
+      const deciding = writing();
       const { db } = deciding;
       try {
         deciding.begin(ALONE);

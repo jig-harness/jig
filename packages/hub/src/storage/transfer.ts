@@ -166,7 +166,7 @@ export const databaseProof = (db: Queries): readonly TableProof[] =>
 
 /** Copy every row into an unused database, inside its open transaction. Then
  * read them back there and compare. Any difference leaves nothing. */
-export function copyRows(
+function copyRows(
   from: Queries,
   to: Queries,
   /** What this engine needs to take the number of a row as it is given. */
