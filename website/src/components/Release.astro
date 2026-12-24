@@ -1,10 +1,10 @@
 ---
 // One release of the changelog: its version, its date, its tag and what changed.
-import type { Release } from "../lib/releases.ts";
+import type { ReleaseNotes } from "../lib/releases.ts";
 import { REPO_URL } from "../lib/routes.ts";
 
 interface Props {
-  release: Release;
+  release: ReleaseNotes;
 }
 const { release } = Astro.props;
 ---

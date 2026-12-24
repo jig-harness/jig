@@ -118,7 +118,7 @@ The parsers and what they read:
 
 | Parser | Reads | Relies on |
 |--------|-------|-----------|
-| `modules.ts` | `modules/README.md`, each module README and `mappings.md` | the module table's columns; `**What problem this solves.**`, `## Invariant` with a quote, `## Maturity levels` with Lite, Standard and Strict items, `## Adoption steps`, `## Status`; mapping sections titled by CI provider |
+| `modules.ts` | `modules/README.md`, each module README | the module table's columns; `**What problem this solves.**`, `## Invariant` with a quote, `## Maturity levels` with Lite, Standard and Strict items, `## Adoption steps`, `## Status` |
 | `criteria.ts` | `plugin/skills/audit/criteria/M*.yaml` | the criteria keys, levels and `requires` values |
 | `profiles.ts` | `plugin/skills/audit/profiles.yaml`, `profiles/README.md` | `version: 1`; `## Choosing` table; a section per profile; a line starting "Graduate" |
 | `principles.ts` | `principles/` | `# N — Title`, `**Why.**`, `**Consequences**`, the index table's third column; the index page also shows the README's first paragraph |

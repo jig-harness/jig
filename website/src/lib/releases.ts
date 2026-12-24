@@ -7,7 +7,7 @@ const FROM = "CHANGELOG.md";
 /** The releases What's new shows whole; the rest are on its archive page. */
 const LATEST = 10;
 
-export interface Release {
+export interface ReleaseNotes {
   id: string;
   title: string;
   /** "13 Oct 2026"; empty for changes no release holds yet. */
@@ -32,7 +32,7 @@ export const latestReleases = (): ChangelogRelease[] =>
 export const earlierReleases = (): ChangelogRelease[] =>
   released().slice(LATEST);
 
-export async function rendered(r: ChangelogRelease): Promise<Release> {
+export async function rendered(r: ChangelogRelease): Promise<ReleaseNotes> {
   return {
     id: r.unreleased ? "unreleased" : `v${r.version}`,
     title: r.unreleased ? "Not released yet" : `v${r.version}`,

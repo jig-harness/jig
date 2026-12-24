@@ -18,7 +18,6 @@ import {
   clip,
   type ModuleDoc,
   type ModuleMeta,
-  parseMappings,
   parseModule,
   parseModuleIndex,
   plain,
@@ -78,10 +77,6 @@ export function moduleMeta(id: string): ModuleMeta {
   const meta = modules().find((m) => m.id === id);
   if (!meta) throw new Error(`no module ${id}`);
   return meta;
-}
-
-export function mappingsOf(id: string) {
-  return parseMappings(read(`${moduleMeta(id).dir}/mappings.md`));
 }
 
 const CRITERIA_DIR = "plugin/skills/audit/criteria";

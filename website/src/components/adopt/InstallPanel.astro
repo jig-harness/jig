@@ -108,4 +108,10 @@ const TOOLS = [
     font-size: 13px;
     line-height: 1.55;
   }
+  /* Every text shows without a script, so there is nothing to choose. */
+  @media (scripting: none) {
+    [data-pick] {
+      display: none;
+    }
+  }
 </style>

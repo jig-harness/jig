@@ -17,12 +17,7 @@ import {
   jobsByModule,
   parseFactory,
 } from "./factory.ts";
-import {
-  LEVELS,
-  parseMappings,
-  parseModule,
-  parseModuleIndex,
-} from "./modules.ts";
+import { LEVELS, parseModule, parseModuleIndex } from "./modules.ts";
 import { parsePrinciple, parsePrincipleIndex } from "./principles.ts";
 import { parseProfiles } from "./profiles.ts";
 import { parseReadme } from "./readme.ts";
@@ -57,17 +52,6 @@ describe("modules", () => {
         expect(doc.levels[level], `${meta.id} ${level}`).not.toBe("");
       expect(doc.steps, meta.id).not.toBe("");
     }
-  });
-
-  test("a mappings file splits by section, and CI providers are marked", () => {
-    const m = parseMappings(
-      read("modules/M2-generated-artifact-freshness/mappings.md"),
-    );
-    const ci = m.sections
-      .flatMap((s) => s.parts.map((p) => p.ci))
-      .filter(Boolean);
-    expect(ci).toContain("GitHub Actions");
-    expect(ci).toContain("GitLab CI");
   });
 });
 
@@ -317,12 +301,6 @@ test("a `###` inside fenced code is not a subsection", () => {
   const r = parseRoadmap(`# Roadmap\n\n## Now\n\n### 1. Item\n\n${example}`);
   expect(r.groups[0]?.items).toEqual([
     { n: "1", title: "Item", body: example },
-  ]);
-  const m = parseMappings(
-    `# Mappings\n\n## Tools\n\n### GitHub Actions\n\n${example}`,
-  );
-  expect(m.sections[0]?.parts).toEqual([
-    { title: "GitHub Actions", ci: "GitHub Actions", body: example },
   ]);
 });
 

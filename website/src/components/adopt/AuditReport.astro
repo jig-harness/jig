@@ -230,4 +230,10 @@ const wait = () => `--i:${k++}`;
       grid-template-columns: minmax(0, 1fr);
     }
   }
+  /* Every text shows without a script, so there is nothing to choose. */
+  @media (scripting: none) {
+    [data-pick] {
+      display: none;
+    }
+  }
 </style>
