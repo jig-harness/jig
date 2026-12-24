@@ -2,7 +2,7 @@
 // provider that keeps the rules of the code flow, and a browser that keeps
 // cookies and follows redirects by hand.
 import { strict as assert } from "node:assert";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { GroupGrant } from "../../packages/hub/src/core/viewer/group-access.ts";
 import type { SignInFailure } from "../../packages/hub/src/identity/sign-in.ts";
 import { oidcPrincipal } from "../../packages/hub/src/identity/viewer-names.ts";
@@ -98,7 +98,7 @@ export async function signInProvider(
     /** The person agrees, and the provider sends the browser back. */
     agree(authorization: string, changed: Record<string, string> = {}): string {
       const { searchParams } = new URL(authorization);
-      const code = `code-${codes.size}-${secrets.length}-${Math.random()}`;
+      const code = `code-${randomUUID()}`;
       codes.set(code, {
         nonce: searchParams.get("nonce") ?? "",
         challenge: searchParams.get("code_challenge") ?? "",

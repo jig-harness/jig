@@ -15,6 +15,7 @@ export function companySignIn(directory: string) {
   });
   return {
     authMode: "both",
+    dashboardOrigin: "https://viewer.test",
     frontSecretFile,
     oidc: {
       issuer: "https://company.invalid",

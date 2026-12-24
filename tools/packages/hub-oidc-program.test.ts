@@ -24,8 +24,16 @@ test("an installed Hub serves sign-in with its settings, and logs why it fails w
       { ...start, oidc: { ...oidc, issuer: "http://company.invalid" } },
       "invalid-configuration",
     );
-    chmodSync(oidc.clientSecretFile, 0o640);
-    run("start", start, "insecure-secret-file");
+    // A browser sends the sign-in's cookies over HTTPS only.
+    run(
+      "start",
+      { ...start, dashboardOrigin: "http://viewer.test" },
+      "invalid-configuration",
+    );
+    for (const mode of [0o640, 0o400]) {
+      chmodSync(oidc.clientSecretFile, mode);
+      run("start", start, "insecure-secret-file");
+    }
     chmodSync(oidc.clientSecretFile, 0o600);
 
     const logs = await serve(

@@ -183,8 +183,8 @@ which only a per-person grant names, and administering the fleet stays a
 per-person decision. The redirect address is derived from `dashboardOrigin` as
 `<dashboardOrigin>/auth/callback`, never configured apart from it. Startup
 refuses `oidc` unless `authMode` is `both` (the first delivery is reached
-through the front only), an issuer that is not HTTPS, and a secret file
-another user can read. The Hub reads
+through the front only), a `dashboardOrigin` or an issuer that is not HTTPS,
+and a secret file whose mode is not `0600`. The Hub reads
 its settings and the secret file at startup, so a changed mapping or a
 rotated secret takes effect when the Hub starts with it. The groups kept with a
 session are those of one issuer and one claim, so a start with another `issuer`

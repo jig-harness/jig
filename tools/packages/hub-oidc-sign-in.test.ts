@@ -13,6 +13,7 @@ import {
   FRONT_SECRET,
   ORIGIN,
   type Scratch,
+  type TestHub,
 } from "./hub-enrollment-fixture.ts";
 import { READERS } from "./hub-oidc-fixture.ts";
 import {
@@ -25,6 +26,7 @@ import {
   type SignInProvider,
   signInProvider,
 } from "./hub-oidc-sign-in-fixture.ts";
+import { until } from "./hub-sources-fixture.ts";
 import { ask, bearer, hello, HOUR, issue } from "./hub-viewer-requests.ts";
 import { openWork } from "./hub-work-fixture.ts";
 
@@ -320,41 +322,117 @@ test("when the old session cannot be ended, no new one stays open", async () => 
   expect(openSessions(hub.config.databasePath)).toBe(1);
 });
 
-test("a browser that leaves before the answer gets no session opened", async () => {
-  using scratch = enrollmentScratch();
-  const provider = await signInProvider();
-  await using hub = await open(scratch, provider);
-  const browser = newBrowser(hub);
-  const path = provider.agree(await browser.login());
-  const asked = Promise.withResolvers<void>();
-  const left = Promise.withResolvers<void>();
-  provider.state.override = async () => {
-    // The answer to the request made now, held until the browser is gone.
-    const answer = await provider.usual();
-    if (provider.state.sent.at(-1)?.form) {
-      asked.resolve();
-      await left.promise;
-    }
-    return answer;
-  };
+/** A callback whose browser hangs up once `reached`, when the Hub has seen it. */
+async function leaveDuring(
+  hub: TestHub,
+  cookies: ReadonlyMap<string, string>,
+  path: string,
+  reached: Promise<void>,
+) {
   const leaving = new AbortController();
   const gone = fetch(`${hub.listeners.auth?.origin}${path}`, {
     signal: leaving.signal,
+    redirect: "manual",
     headers: {
-      Cookie: `__Host-jig_flow=${browser.jar.get("__Host-jig_flow")}`,
+      Cookie: [...cookies]
+        .map(([name, value]) => `${name}=${value}`)
+        .join("; "),
     },
   }).catch((error: Error) => error.name);
-  await asked.promise;
+  await reached;
   leaving.abort();
   expect(await gone).toBe("AbortError");
   // Requests the Hub answers after the browser left, so it has seen that.
   for (let request = 0; request < 3; request += 1)
     await newBrowser(hub).get("/auth/me");
-  provider.state.override = provider.usual;
-  left.resolve();
-  await newBrowser(hub).signIn(provider);
+}
+
+test("a browser that leaves before the answer ends the code's exchange, and nobody is told the provider fails", async () => {
+  using scratch = enrollmentScratch();
+  const provider = await signInProvider();
+  await using hub = await open(scratch, provider);
+  const browser = newBrowser(hub);
+  const { state, usual } = provider;
+  // More than the breaker would forgive a provider that really fails.
+  for (let time = 0; time < 5; time += 1) {
+    const path = provider.agree(await browser.login());
+    const asked = Promise.withResolvers<void>();
+    const ended = Promise.withResolvers<void>();
+    state.override = async () => {
+      const request = state.sent.at(-1);
+      if (!request?.form) return await usual();
+      request.signal.addEventListener("abort", () => ended.resolve());
+      asked.resolve();
+      await ended.promise;
+      throw new DOMException("Aborted", "AbortError");
+    };
+    await leaveDuring(hub, browser.jar, path, asked.promise);
+    await ended.promise;
+  }
+  state.override = usual;
+  expect((await browser.signIn(provider)).status).toBe(303);
   expect(openSessions(hub.config.databasePath)).toBe(1);
+  expect(provider.failures).toEqual([]);
 });
+
+test("a browser that leaves while its session is recorded keeps the one it had, and no other stays open", async () => {
+  using scratch = enrollmentScratch();
+  const provider = await signInProvider();
+  await using hub = await open(scratch, provider);
+  const browser = newBrowser(hub);
+  await browser.signIn(provider);
+  const { admitSession } = hub.hub;
+  const recorded = Promise.withResolvers<void>();
+  const left = Promise.withResolvers<void>();
+  Object.assign(hub.hub, {
+    admitSession: async (...input: Parameters<typeof admitSession>) => {
+      const stored = await admitSession(...input);
+      recorded.resolve();
+      await left.promise;
+      return stored;
+    },
+  });
+  const path = provider.agree(await browser.login());
+  await leaveDuring(hub, browser.jar, path, recorded.promise);
+  expect(openSessions(hub.config.databasePath)).toBe(2);
+  left.resolve();
+  await until(
+    "the late session's end",
+    () => openSessions(hub.config.databasePath) === 1,
+  );
+  expect((await browser.get("/auth/me")).status).toBe(200);
+});
+
+test("a session whose access could not be handed on does not stay open", async () => {
+  using scratch = enrollmentScratch();
+  const provider = await signInProvider();
+  await using hub = await open(scratch, provider);
+  Object.assign(hub.hub, {
+    propagateGrant: async () => ({ ok: false, code: "busy" }),
+  });
+  expectPage(await newBrowser(hub).signIn(provider), 503, "Nobody can sign in");
+  expect(openSessions(hub.config.databasePath)).toBe(0);
+});
+
+test("a browser that leaves the login gives its place back", async () => {
+  using scratch = enrollmentScratch();
+  const provider = await signInProvider();
+  await using hub = await open(scratch, provider);
+  const { state, usual } = provider;
+  const asked = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<void>();
+  state.override = async () => {
+    asked.resolve();
+    await answer.promise;
+    return await usual();
+  };
+  const cookies = new Map<string, string>();
+  await leaveDuring(hub, cookies, "/auth/login", asked.promise);
+  answer.resolve();
+  state.override = usual;
+  await fillFlows(hub, MAX_FLOWS);
+  expect((await newBrowser(hub).get("/auth/login")).status).toBe(503);
+}, 60_000);
 
 test("a callback with an error shows the Hub's page and none of the provider's words", async () => {
   using scratch = enrollmentScratch();
@@ -415,14 +493,7 @@ test("open sign-ins are capped, before the provider is asked for anything", asyn
   for (let tab = 0; tab <= MAX_FLOWS_PER_COOKIE; tab += 1)
     addresses.push(await tabs.login());
   expectPage(await tabs.get(provider.agree(addresses[0] ?? "")), 403, ENDED);
-  let left = MAX_FLOWS - MAX_FLOWS_PER_COOKIE;
-  while (left > 0) {
-    const together = Math.min(left, 25);
-    left -= together;
-    await Promise.all(
-      Array.from({ length: together }, () => newBrowser(hub).login()),
-    );
-  }
+  await fillFlows(hub, MAX_FLOWS - MAX_FLOWS_PER_COOKIE);
   // What the Hub read of the provider is too old to use by now.
   await provider.clock.advance(HOUR);
   const asked = provider.state.sent.length;
@@ -614,6 +685,14 @@ test("no secret of a sign-in is written or shown", async () => {
       expect(text.includes(secret)).toBe(false);
   }
 });
+
+/** Begin this many sign-ins, each in a browser of its own. */
+async function fillFlows(hub: TestHub, flows: number) {
+  for (let left = flows; left > 0; left -= 25)
+    await Promise.all(
+      Array.from({ length: Math.min(left, 25) }, () => newBrowser(hub).login()),
+    );
+}
 
 function openSessions(databasePath: string): number {
   using db = new Database(databasePath, { readonly: true });

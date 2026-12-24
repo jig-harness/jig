@@ -61,6 +61,8 @@ export interface OidcProvider {
     readonly code: string;
     readonly codeVerifier: string;
     readonly redirectUri: string;
+    /** Ends when the person has left. What other sign-ins share goes on. */
+    readonly signal?: AbortSignal;
   }): Promise<Outcome<string, OidcFailure>>;
   verifyIdToken(input: {
     readonly idToken: string;
@@ -205,11 +207,12 @@ export function createOidcProvider(options: OidcProviderOptions): OidcProvider {
 
   return {
     endpoints,
-    async exchangeCode({ code, codeVerifier, redirectUri }) {
+    async exchangeCode({ code, codeVerifier, redirectUri, signal }) {
       const found = await endpoints();
       if (!found.ok) return found;
       const answer = await transport.request({
         url: found.value.token,
+        signal,
         form: {
           authorization: basicCredential(clientId, clientSecret),
           body: new URLSearchParams({

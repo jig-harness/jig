@@ -199,7 +199,7 @@ function splitFields(value: unknown) {
       sources ? configuredSubjects(sources) : [],
     ),
     spendCaps: readSpendCaps(spendCaps),
-    oidc: readOidc(oidc, "authMode" in input ? input.authMode : undefined),
+    oidc: readOidc(oidc, input),
     trustsFront,
   };
 }
@@ -399,7 +399,7 @@ function readSecrets(
     ...(config.oidc
       ? {
           oidcClientSecret: clientSecret(
-            readSecretFile(config.oidc.clientSecretFile),
+            readSecretFile(config.oidc.clientSecretFile, 0o600),
           ),
         }
       : {}),

@@ -2427,7 +2427,8 @@ new grant has a higher revision.
 
 People can sign in with one [OpenID Connect](../../GLOSSARY.md#oidc) provider,
 and the Hub decides what each of them may do. The settings need
-`"authMode": "both"`, and every one of them is required:
+`"authMode": "both"` and a `dashboardOrigin` with HTTPS, and every one of them
+is required:
 
 ```json
 "oidc": {
@@ -2461,6 +2462,8 @@ names the page of the dashboard to go back to; anything else goes back to `/`.
 The provider sends the browser to `/auth/callback`, which opens a session of 12
 hours and ends the one the browser had. A sign-in can be completed once, within
 10 minutes, in the browser that began it, and not across a restart of the Hub.
+When two tabs of a browser begin their first sign-in at the same moment, only
+one of them can complete it, and the other says to sign in again.
 
 The Hub keeps at most 1,000 sign-ins open, and five per browser. It cannot tell
 apart the people who are not signed in yet, so whatever stands before the `auth`

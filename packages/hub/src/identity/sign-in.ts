@@ -104,14 +104,15 @@ export function signInHandlers(
 
   /** `GET /auth/login`: keep a new sign-in, and send the browser away with it.
    * Its place is taken before the provider is asked for anything. */
-  const login: HubHandler = async ({ query, cookies }) => {
+  const login: HubHandler = async ({ query, cookies, signal }) => {
     const asked = only(new URLSearchParams(query), "return") ?? null;
     const flow = flows.start(cookies?.flow, returnPath(asked, dashboardOrigin));
     if (!flow) return withCookies(failedPage("too-many-sign-ins"));
     const { state, nonce, challenge, cookie } = flow;
     const endpoints = await provider.endpoints();
+    if (!endpoints.ok || signal.aborted) flows.drop(state);
+    signal.throwIfAborted();
     if (!endpoints.ok) {
-      flows.drop(state);
       return withCookies(failedPage(endpoints.failure.code));
     }
     const url = new URL(endpoints.value.authorization);
@@ -130,13 +131,18 @@ export function signInHandlers(
     return redirect(url.href, [cookieLine("flow", cookie, FLOW_LIFETIME_MS)]);
   };
 
-  /** End the session the browser came with. When that cannot be recorded, the
-   * new one ends too, so the browser never holds one it should have lost. */
-  async function replaceSession(presented: string | undefined, token: string) {
-    const before = presented && hub.findSession(secretHash(presented));
-    if (!before) return;
+  /** End the session the browser came with. When that cannot be recorded, or
+   * the browser left and gets no cookie, the new one ends instead. */
+  async function replaceSession(
+    presented: string | undefined,
+    token: string,
+    signal: AbortSignal,
+  ) {
     try {
-      await endViewerSessions(context, viewers, before, false);
+      signal.throwIfAborted();
+      const before = presented && hub.findSession(secretHash(presented));
+      if (before) await endViewerSessions(context, viewers, before, false);
+      signal.throwIfAborted();
     } catch (error) {
       const opened = hub.findSession(secretHash(token));
       if (opened) await endViewerSessions(context, viewers, opened, false);
@@ -154,16 +160,18 @@ export function signInHandlers(
       code,
       codeVerifier,
       redirectUri,
+      signal,
     });
+    // A person who left is no failure of the provider, and gets no session.
+    signal.throwIfAborted();
     if (!exchanged.ok) return withCookies(failedPage(exchanged.failure.code));
     const idToken = exchanged.value;
     const person = await provider.verifyIdToken({ idToken, nonceHash });
-    if (!person.ok) return withCookies(failedPage(person.failure.code));
-    // Nobody would receive the cookie of a session opened now.
     signal.throwIfAborted();
+    if (!person.ok) return withCookies(failedPage(person.failure.code));
     const opened = await signIn(person.value.claims);
     if (!opened.ok) return withCookies(opened.page);
-    await replaceSession(cookies?.session, opened.token);
+    await replaceSession(cookies?.session, opened.token, signal);
     return redirect(
       `${dashboardOrigin}${returnPath(returnTo, dashboardOrigin)}`,
       [cookieLine("session", opened.token, opened.expiresAtMs - now())],

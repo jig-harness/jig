@@ -136,13 +136,20 @@ export function clientSecret(content: string): string {
 }
 
 /** A company's people reach the first delivery through the front only, so the
- * Hub must serve both the front's viewers and signed-in ones. */
+ * Hub must serve both the front's viewers and signed-in ones. Browsers keep
+ * and send the sign-in's cookies over HTTPS only. */
 export function readOidc(
   value: unknown,
-  authMode: unknown,
+  hub: { readonly authMode?: unknown; readonly dashboardOrigin?: unknown },
 ): OidcSettings | undefined {
   if (value === undefined) return undefined;
-  if (authMode !== "both") return fail("oidc needs authMode both");
+  if (hub.authMode !== "both") return fail("oidc needs authMode both");
+  const { dashboardOrigin } = hub;
+  if (
+    typeof dashboardOrigin !== "string" ||
+    !dashboardOrigin.startsWith("https://")
+  )
+    return fail("oidc needs a dashboardOrigin with HTTPS");
   exact(value, [
     "issuer",
     "clientId",
