@@ -6,6 +6,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Nodes } from "hast";
+import rehypeParse from "rehype-parse";
+import { unified } from "unified";
 import { cli } from "../../lib/cli.ts";
 import { installableAt, VERSION_VARIABLE } from "../src/lib/repository.ts";
 import { pageFiles, routeOf } from "./markdown-twins.ts";
@@ -21,18 +24,27 @@ const HARNESS = /standalone harness/i;
 /** The command only the harness has, `jig skill <name>`, as code: prose also speaks of the `jig` skill. */
 const HARNESS_COMMAND = /(?:^|\s)jig skill [a-z]/;
 
-/** A page's text as a reader sees it, on one line. */
-const textOf = (html: string): string =>
-  html
-    .replace(/<(script|style)\b[\s\S]*?<\/\1>/g, " ")
-    .replace(/<[^>]*>/g, "")
-    .replace(/\s+/g, " ");
+const parser = unified().use(rehypeParse);
 
-const asksForHarness = (html: string): boolean =>
-  HARNESS.test(textOf(html)) ||
-  [...html.matchAll(/<code\b[^>]*>([\s\S]*?)<\/code>/g)].some(([, code]) =>
-    HARNESS_COMMAND.test(textOf(code ?? "")),
-  );
+/** A page's text as a reader sees it, and the text of each code element in it. */
+function readable(html: string): { text: string; code: string[] } {
+  const code: string[] = [];
+  const textOf = (node: Nodes): string => {
+    if (node.type === "text") return node.value;
+    if (!("children" in node)) return "";
+    const tag = node.type === "element" ? node.tagName : "";
+    if (tag === "script" || tag === "style") return "";
+    const text = node.children.map(textOf).join("");
+    if (tag === "code") code.push(text);
+    return text;
+  };
+  return { text: textOf(parser.parse(html)).replace(/\s+/g, " "), code };
+}
+
+function asksForHarness(html: string): boolean {
+  const { text, code } = readable(html);
+  return HARNESS.test(text) || code.some((c) => HARNESS_COMMAND.test(c));
+}
 
 /** The routes among `routes` that a user of Jig follows. */
 export const userPages = (routes: Iterable<string>): string[] =>
