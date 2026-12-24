@@ -32,7 +32,8 @@ export interface FeedWarmUp {
 
 /** Read a first page of every bound repository for nobody and drop it.
  * Nothing is kept or shown, and its dashboard state is its own, so no
- * viewer's is filled. The signal ends it at its next turn. */
+ * viewer's is filled. It gives way: any reader who comes, and the signal, end
+ * it at its next turn. The work it read, or undefined without a page. */
 export async function warmFeed(
   {
     storage,
@@ -43,7 +44,7 @@ export async function warmFeed(
     moment,
   }: FeedWarmUp,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<readonly string[] | undefined> {
   const nobody: ViewerAccess = {
     instanceId: "",
     principalId: "warm-up",
@@ -60,8 +61,11 @@ export async function warmFeed(
   };
   // Nobody may read every bound repository.
   const scope = repositoryScope(repositories);
+  const givingWay: Pick<RecoveredHubStorage, "readViewer"> = {
+    readViewer: (at, run, given) => storage.readViewer(at, run, given, true),
+  };
   const built = await readWorkSnapshot(
-    storage,
+    givingWay,
     repositories,
     QUERY,
     nobody,
@@ -75,12 +79,13 @@ export async function warmFeed(
     scope,
   );
   signal.throwIfAborted();
-  if (built)
-    snapshotPageRows(
-      storage,
-      repositories,
-      nobody,
-      built.rows.slice(0, PAGE_ROWS),
-      true,
-    );
+  if (!built) return undefined;
+  snapshotPageRows(
+    storage,
+    repositories,
+    nobody,
+    built.rows.slice(0, PAGE_ROWS),
+    true,
+  );
+  return built.rows.map(({ workId }) => workId);
 }

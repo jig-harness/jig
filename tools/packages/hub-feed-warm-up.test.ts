@@ -1,13 +1,22 @@
 // Scope: the page a Hub reads for nobody when it starts, so that the first
-// viewer after a start finds its statements prepared: what it keeps, what a
-// viewer sees after it, and that a viewer who asks first ends it.
+// viewer after a start finds its statements prepared: what it reads and keeps,
+// what a viewer sees after it, and what ends it.
 import { expect, test } from "bun:test";
+import { warmFeed } from "../../packages/hub/src/adapters/viewer/feed-warm-up.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
-import type { HubRequest } from "../../packages/hub/src/server/types.ts";
+import { readerQueue } from "../../packages/hub/src/storage/viewer-read.ts";
 import { feedReads } from "../../packages/hub/src/viewer/feed-reads.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
-import { openWork, storeWork, WIDGETS } from "./hub-work-fixture.ts";
+import {
+  keepPull,
+  MINUTE,
+  openWork,
+  PULL,
+  SECRETS,
+  storeWork,
+  WIDGETS,
+} from "./hub-work-fixture.ts";
 
 const firstPage = async (hub: TestHub) => {
   const reply = await ask(
@@ -40,27 +49,73 @@ function keptCopies(hub: TestHub) {
   return rows;
 }
 
-test("a start reads a page of every repository for nobody, keeps nothing and shows a viewer only her own", async () => {
+const warmUpOf = (hub: TestHub, maxRows = 10_000) =>
+  warmFeed(
+    {
+      storage: hub.hub,
+      repositories: [WIDGETS, SECRETS],
+      pickupLabels: [],
+      recoveryEpoch: hub.hub.fence.recoveryEpoch,
+      maxRows,
+      moment: () => Date.now(),
+    },
+    new AbortController().signal,
+  );
+
+test("the warm-up reads the work of every bound repository, keeps nothing and shows a viewer only her own", async () => {
   using scratch = enrollmentScratch();
-  await using hub = await openWork(scratch, { warmUp: true });
-  // Alice may read one of the two repositories; the other holds a secret.
+  await using hub = await openWork(scratch);
+  // Alice may read one of the two repositories; the other has a pull request
+  // of its own, which she must not see.
   expect<readonly string[]>(terms.repositories).toEqual([WIDGETS.repoId]);
+  await keepPull(hub, scratch.clock.now() - MINUTE, undefined, {
+    repository: SECRETS,
+  });
+  const hidden = `pull:github.com:${SECRETS.repositoryId}:7`;
   const before = await firstPage(hub);
-  expect(before).not.toContain("A secret");
+  expect(before).toContain(PULL);
+  expect(before).not.toContain(hidden);
 
   await hub.restart();
-  expect(await hub.feed.warmed).toBe(true);
+  expect(await warmUpOf(hub)).toEqual(expect.arrayContaining([PULL, hidden]));
+  // More rows than a snapshot may have: no page, so not warmed.
+  expect(await warmUpOf(hub, 1)).toBeUndefined();
+  expect(await hub.feed.warmUp()).toBe(true);
   expect(keptCopies(hub)).toEqual([{ snapshots: 0, rows: 0 }]);
   expect(await firstPage(hub)).toBe(before);
 });
 
+test("any reader who comes ends the warm-up, and is read", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const warming = warmUpOf(hub);
+  const read = hub.hub.readViewer(Date.now(), async () => "read");
+  await expect(warming).rejects.toThrow();
+  expect(await read).toBe("read");
+});
+
+test("a reader who gives way is ended by the next one to arrive, waiting or reading", async () => {
+  const admitted = readerQueue();
+  const first = new AbortController();
+  const leave = await admitted(first.signal, first);
+  const waiting = new AbortController();
+  const queued = admitted(waiting.signal, waiting);
+  expect(first.signal.aborted).toBe(true);
+  const next = admitted();
+  expect(waiting.signal.aborted).toBe(true);
+  await expect(queued).rejects.toBeDefined();
+  leave();
+  (await next)();
+});
+
 /** A feed whose warm-up reads until something ends it. */
-function heldWarmUp() {
-  const held: { reading?: AbortSignal } = {};
+function heldFeed() {
+  const held: { reading?: AbortSignal; reads: number } = { reads: 0 };
   const hub = {
     fence: { recoveryEpoch: 1 },
     readViewer: (_at: unknown, _run: unknown, signal: AbortSignal) =>
       new Promise((_done, refuse) => {
+        held.reads += 1;
         held.reading = signal;
         signal.addEventListener("abort", () => refuse(signal.reason));
       }),
@@ -69,61 +124,27 @@ function heldWarmUp() {
     hub,
     viewers: {
       feedKey: new Uint8Array(32),
-      verifyAccess: () => ({ ok: false }),
-      accessNow: () => Promise.reject(new Error("not asked here")),
     } as unknown as Parameters<typeof feedReads>[0]["viewers"],
     repositories: [],
     now: () => 0,
-    warmUp: true,
   });
   return { feed, held };
 }
 
-test("a viewer who asks before the warm-up has read its page ends it", async () => {
-  const { feed, held } = heldWarmUp();
-  using _feed = feed;
-  await Promise.resolve();
-  expect(held.reading?.aborted).toBe(false);
-
-  const request = {
-    principal: { session: { access: { principalId: "viewer" } } },
-    message: frame("viewer.snapshot", { views: ["work"] }),
-    signal: new AbortController().signal,
-  } as unknown as HubRequest;
-  await Promise.resolve()
-    .then(() => feed.handlers["viewer.snapshot"](request))
-    .catch(() => undefined);
-  expect(held.reading?.aborted).toBe(true);
-  expect(await feed.warmed).toBe(false);
-});
-
 test("a stop ends a warm-up that is still reading", async () => {
-  const { feed, held } = heldWarmUp();
-  await Promise.resolve();
+  const { feed, held } = heldFeed();
+  const warmed = feed.warmUp();
+  expect(feed.warmUp()).toBe(warmed);
   expect(held.reading?.aborted).toBe(false);
 
   feed[Symbol.dispose]();
   expect(held.reading?.aborted).toBe(true);
-  expect(await feed.warmed).toBe(false);
+  expect(await warmed).toBe(false);
+  expect(held.reads).toBe(1);
 });
 
-test("a feed made without the warm-up reads nothing for nobody", async () => {
-  let reads = 0;
-  const hub = {
-    fence: { recoveryEpoch: 1 },
-    readViewer: () => {
-      reads += 1;
-      return Promise.resolve(undefined);
-    },
-  } as unknown as RecoveredHubStorage;
-  using feed = feedReads({
-    hub,
-    viewers: {
-      feedKey: new Uint8Array(32),
-    } as unknown as Parameters<typeof feedReads>[0]["viewers"],
-    repositories: [],
-    now: () => 0,
-  });
-  expect(await feed.warmed).toBe(false);
-  expect(reads).toBe(0);
+test("a feed reads nothing for nobody until it is asked to warm up", () => {
+  const { feed, held } = heldFeed();
+  using _feed = feed;
+  expect(held.reads).toBe(0);
 });

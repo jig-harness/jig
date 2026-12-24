@@ -278,8 +278,6 @@ export async function openHub(
     readonly sources?: SourcesConfig;
     /** Optional repository icon store for browser viewer feeds. */
     readonly repoIcons?: FeedReadOptions["repoIcons"];
-    /** Read a first page for nobody at each start, as a running Hub does. */
-    readonly warmUp?: boolean;
   } = {},
 ) {
   const { dashboardOrigin = ORIGIN, agentQuestions = () => false } = options;
@@ -406,7 +404,6 @@ export async function openHub(
       pickupLabels: config.pickupLabels,
       sourceHealth: options.sourceHealth?.(hub),
       ...(options.repoIcons ? { repoIcons: options.repoIcons } : {}),
-      warmUp: options.warmUp,
     });
     const viewReads = {
       ...workReadHandlers(views),
