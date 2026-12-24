@@ -378,6 +378,11 @@ pre-flight.
    permission mode, status and verified observability handles in the status
    message and tracker comment. Follow the dispatch handoff where it applies.
 
+   - Exit `11` on the **per-PR** lock → report the existing driver.
+   - Exit `11` on the **worktree** lock → report the holder and which PR it drives.
+   - Exit `0` → the drive already reached a terminal state if the arm reports
+     `finished`. Report the outcome.
+
    Full arm procedure, status handling, observability handles, post-merge
    status rule (`--post-merge`, `do_item.post_merge_state`), and `manual-ops`
    checklist / `ops_pending` rules:
