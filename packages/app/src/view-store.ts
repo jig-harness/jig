@@ -12,6 +12,7 @@ import type {
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
 import { isRepoIconDataUrl } from "@jig/protocol/repo-icon";
+import { iconStillKnown } from "./icon-keep.ts";
 import { type KeptWork, readKeptWork } from "./kept-work.ts";
 import type { CommittedView } from "./viewer-state.ts";
 import { deviceNow } from "./wall-time.ts";
@@ -51,7 +52,12 @@ export interface KeptHead {
   readonly rowCount: number;
   readonly inbox: readonly ViewerInboxItem[];
   readonly health: ViewerHealthSummary;
-  readonly repoIcons?: readonly (readonly [string, string])[];
+  /** Each icon with when the Hub last named it; a list kept before that
+   * time was kept names none, and its icons count from `confirmedAtMs`. */
+  readonly repoIcons?: readonly (
+    | readonly [string, string]
+    | readonly [string, string, number]
+  )[];
   readonly work?: KeptWork | undefined;
   readonly confirmedAtMs: number;
   readonly serverTimeMs: number;
@@ -201,18 +207,22 @@ function newestFirst(a: ViewerRowUpdate, b: ViewerRowUpdate): number {
   );
 }
 
-function icons(
-  raw: KeptHead["repoIcons"],
-): ReadonlyMap<string, string> | undefined {
+/** The kept icons the Hub named within a day, with when it named each. */
+function icons(head: KeptHead, now: number) {
+  const raw = head.repoIcons;
   if (!Array.isArray(raw)) return undefined;
-  const kept = new Map<string, string>();
+  const repoIcons = new Map<string, string>();
+  const repoIconsAt = new Map<string, number>();
   for (const entry of raw) {
     if (!Array.isArray(entry)) continue;
-    const [repoId, uri] = entry;
-    if (typeof repoId === "string" && isRepoIconDataUrl(uri))
-      kept.set(repoId, uri);
+    const [repoId, uri, named] = entry;
+    const at = Number.isSafeInteger(named) ? Number(named) : head.confirmedAtMs;
+    if (typeof repoId !== "string" || !isRepoIconDataUrl(uri)) continue;
+    if (!iconStillKnown(at, now)) continue;
+    repoIcons.set(repoId, uri);
+    repoIconsAt.set(repoId, at);
   }
-  return kept;
+  return { repoIcons, repoIconsAt };
 }
 
 /** The kept list as a view, or undefined when it may not be shown. */
@@ -227,7 +237,7 @@ export function keptView(
     [...rows].sort(newestFirst).map((row) => [row.workId, row]),
   );
   if (sorted.size !== rows.length) return undefined;
-  const repoIcons = icons(head.repoIcons);
+  const kept = icons(head, now);
   return {
     scope: head.scope,
     view: {
@@ -237,12 +247,22 @@ export function keptView(
       rows: sorted,
       inbox: new Map(head.inbox.map((item) => [item.inboxId, item])),
       health: head.health,
-      ...(repoIcons ? { repoIcons } : {}),
+      ...kept,
     },
     work: readKeptWork(head.work, head.scope, now),
     confirmedAtMs: head.confirmedAtMs,
     serverTimeMs: head.serverTimeMs,
   };
+}
+
+/** The icons with their times, whole milliseconds as a head holds them. */
+function keptIcons(view: CommittedView): NonNullable<KeptHead["repoIcons"]> {
+  return [...(view.repoIcons ?? [])].map(([repoId, uri]) => {
+    const at = view.repoIconsAt?.get(repoId);
+    return at === undefined
+      ? ([repoId, uri] as const)
+      : ([repoId, uri, Math.floor(at)] as const);
+  });
 }
 
 function headOf(
@@ -270,7 +290,7 @@ function headOf(
     rowCount: view.rows.size,
     inbox: [...view.inbox.values()],
     health: view.health,
-    ...(view.repoIcons ? { repoIcons: [...view.repoIcons] } : {}),
+    ...(view.repoIcons ? { repoIcons: keptIcons(view) } : {}),
     ...(kept.work ? { work: kept.work } : {}),
     // The page's clocks are fractional; a head holds whole milliseconds.
     confirmedAtMs: Math.floor(kept.confirmedAtMs),
