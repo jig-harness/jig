@@ -186,3 +186,22 @@ test.each([
     ).toContain(`teams.${TEAM_ENG_ID}.repository`);
   },
 );
+
+test("a label that names a repository the publisher does not list is no checked publisher", async () => {
+  world = startStandInWorld({ emptyTracker: true });
+  files = writeTestWorkspace(world, {
+    teamRepositories: { [TEAM_ENG_ID]: labelled },
+    publisherRepos: [REPO_NAME, OTHER_REPO_NAME],
+    publisherTeam: {
+      repository: {
+        byLabel: { ...published.byLabel, "repo:third": "example-owner/third" },
+      },
+    },
+  });
+  expect(
+    await command(
+      ["check", TEAM_ENG_KEY, "--publisher", files.publisherConfig],
+      1,
+    ),
+  ).toContain('Add "example-owner/third" to repositories in publisher.json.');
+});

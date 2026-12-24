@@ -567,18 +567,21 @@ function assertPublishes(
   organizationId: string,
   team: LinearTeamInfo,
 ): void {
-  for (const expected of repositories.map(repoFullName)) {
+  for (const expected of repositories.map(repoFullName))
     if (!publisher.targets.includes(expected))
       throw new BindSourceError(
         `publisher.json: linear.${organizationId}.teams.${team.id}.repository`,
         `publisher.json maps team ${team.key} (${team.id}) to "${publisher.targets.join(", ")}", not "${expected}".`,
       );
-    if (!publisher.repositories.includes(expected))
-      throw new BindSourceError(
-        "publisher.json: repositories",
-        `Add "${expected}" to repositories in publisher.json.`,
-      );
-  }
+  // The host refuses to start with any target it does not list, mapped or not.
+  const unlisted = publisher.targets.find(
+    (target) => !publisher.repositories.includes(target),
+  );
+  if (unlisted !== undefined)
+    throw new BindSourceError(
+      "publisher.json: repositories",
+      `Add "${unlisted}" to repositories in publisher.json.`,
+    );
 }
 
 export async function validateLinearTeamSetup(options: {
