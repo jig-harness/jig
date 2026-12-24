@@ -92,7 +92,14 @@ test("the Hub shows one shared budget, keeps unknowns, and excludes account data
     models: ["claude-sonnet"],
     noReading: "access-expired",
   };
-  expect((await tell(first, [detailed, why], 3)).status).toBe(200);
+  const timed = {
+    ...detailed,
+    windows: detailed.windows.map((window) => ({
+      ...window,
+      durationMs: 7 * 86_400_000,
+    })),
+  };
+  expect((await tell(first, [timed, why], 3)).status).toBe(200);
   expect(await read()).toMatchObject({ status: 200 });
   const accountsOf = async (headers: Record<string, string>) =>
     (
@@ -121,6 +128,13 @@ test("the Hub shows one shared budget, keeps unknowns, and excludes account data
       "x-jig-account-details": "1",
     }),
   ).toEqual([detailed, why]);
+  expect(
+    await accountsOf({
+      "x-jig-account-reasons": "1",
+      "x-jig-account-details": "1",
+      "x-jig-account-window-duration": "1",
+    }),
+  ).toEqual([timed, why]);
   // A scope that shows a shared host for one repository shows no account.
   for (const fleetScope of ["owned", "team-scoped"] as const)
     expect(

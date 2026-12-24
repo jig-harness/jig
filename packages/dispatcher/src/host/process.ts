@@ -348,16 +348,18 @@ export function runTool(
     maxBytes = OUTPUT_LIMIT,
     env,
     cwd,
+    input,
   }: {
     signal: AbortSignal;
     timeoutMs: number;
     maxBytes?: number;
     cwd?: string;
     env?: Readonly<Record<string, string>>;
+    input?: string | undefined;
   },
 ): Promise<string> {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
-  execFile(
+  const child = execFile(
     program,
     args,
     {
@@ -384,5 +386,9 @@ export function runTool(
       );
     },
   );
+  if (input !== undefined && child.stdin) {
+    child.stdin.on("error", reject);
+    child.stdin.end(input);
+  }
   return promise;
 }
