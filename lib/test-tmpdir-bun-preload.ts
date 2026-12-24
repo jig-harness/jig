@@ -54,6 +54,7 @@ import {
   JIG_TEST_STATE_GUARD_ENV,
   JIG_TEST_STATE_REAL_DIR_ENV,
   guardLogReader,
+  guardRealStatePath,
   machineStateDir,
 } from "../plugin/shared/jig-home.ts";
 import { setChildEnv } from "./test-fixture-tracking.ts";
@@ -111,9 +112,21 @@ function guardError(paths: string[]): Error {
 }
 
 let readGuardLog: () => string[] = () => [];
+/** The guard of the test run that started this one, when this is a nested `bun test`. */
+let parentGuard: Record<string, string> | undefined;
 
 function takeGuardViolations(): string[] {
-  return [...new Set(readGuardLog())];
+  const violations = [...new Set(readGuardLog())];
+  // A parent run may ignore this run's exit status, so a path inside the
+  // parent's real state directory is recorded in its guard log too.
+  if (parentGuard !== undefined)
+    for (const path of violations)
+      try {
+        guardRealStatePath(path, parentGuard);
+      } catch {
+        // Recorded in the parent's log, or outside its real state directory.
+      }
+  return violations;
 }
 
 /**
@@ -130,6 +143,13 @@ function launchedWith(name: string, homeName: string): string | undefined {
 const scope = scopeTestTmpdir({
   fixtureStartup: true,
   prepareRoot(root: string): void {
+    const inheritedGuard = process.env[JIG_TEST_STATE_GUARD_ENV]?.trim();
+    const inheritedReal = process.env[JIG_TEST_STATE_REAL_DIR_ENV]?.trim();
+    if (inheritedGuard && inheritedReal)
+      parentGuard = {
+        [JIG_TEST_STATE_GUARD_ENV]: inheritedGuard,
+        [JIG_TEST_STATE_REAL_DIR_ENV]: inheritedReal,
+      };
     const chosenState = launchedWith(JIG_STATE_DIR_ENV, JIG_STATE_DIR_HOME_ENV);
     const chosenLedger = launchedWith(
       JIG_DEFAULT_LEDGER_PATH_ENV,

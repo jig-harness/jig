@@ -46,6 +46,14 @@ const GC_LOCK = join(
   "../packages/harness/src/shared/gc-lock.ts",
 );
 const LIVENESS = join(import.meta.dir, "../plugin/shared/liveness.ts");
+const EVIDENCE_RECORD = join(
+  import.meta.dir,
+  "../plugin/shared/evidence-record.ts",
+);
+const VERIFICATION_FIT = join(
+  import.meta.dir,
+  "../packages/harness/src/skills/drive-pr/verification-fit.ts",
+);
 
 /** The scoped variables a test removes to stand for a run that set none. */
 const UNSCOPED = {
@@ -399,4 +407,92 @@ test("this test process, scoped by the preload, reads the machine's host id file
   expect(hostIdFile()).toBe(
     join(homedir(), ".local", "state", "jig", "host-id"),
   );
+});
+
+test("a nested test run's write into the real state directory fails the run that started it, though it ignores the nested exit", () => {
+  const run = probe(
+    `
+import { test } from "bun:test";
+test("ignores the nested run's exit", () => {
+  // Named explicitly: without the fixture tracker a child gets Bun's startup
+  // environment, not the guard this run's preload set.
+  Bun.spawnSync([process.execPath, "test", "inner.test.ts"], {
+    cwd: import.meta.dir,
+    env: { ...process.env },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+});
+`,
+    {
+      "inner.test.ts": `import { test } from "bun:test";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { sqliteBudgetStore } from ${JSON.stringify(BUDGET)};
+test("inner writes real state", () => {
+  try {
+    sqliteBudgetStore(join(homedir(), ".local", "state", "jig", "tracker", "budget.sqlite")).read("key");
+  } catch {}
+});
+`,
+    },
+  );
+  expectSpawnExitNot(run, 0, "nested real state guard");
+  expect(`${run.stdout}\n${run.stderr}`).toContain(
+    join(run.home, ".local", "state", "jig", "tracker", "budget.sqlite"),
+  );
+});
+
+test.skipIf(process.platform === "win32")(
+  "the guard judges a parent segment after a link where the link points",
+  () => {
+    const dir = mkdtempSync(join(outerScope.root, "guard-dotdot."));
+    const real = join(dir, "real");
+    mkdirSync(join(real, "sub"), { recursive: true });
+    symlinkSync(join(real, "sub"), join(dir, "link"));
+    const env = {
+      JIG_TEST_STATE_GUARD: join(dir, "guard.log"),
+      JIG_TEST_STATE_REAL_DIR: real,
+    };
+    // Spelled by hand: join() would drop the `link/..` the filesystem follows.
+    expect(() =>
+      guardRealStatePath(`${dir}/link/../budget.sqlite`, env),
+    ).toThrow("real state directory");
+    expect(() =>
+      guardRealStatePath(`${dir}/link/../../outside.sqlite`, env),
+    ).not.toThrow();
+  },
+);
+
+test("an explicit evidence store or verification-fit log inside the real state directory is guarded", () => {
+  const dir = mkdtempSync(join(outerScope.root, "guard-file-stores."));
+  const real = join(dir, "real");
+  const script = join(dir, "stores.ts");
+  writeFileSync(
+    script,
+    `import { verifySettings } from ${JSON.stringify(EVIDENCE_RECORD)};
+import { verificationFitLogPath } from ${JSON.stringify(VERIFICATION_FIT)};
+const refused = (body: () => unknown): boolean => {
+  try { body(); return false; } catch (error) { return String(error).includes("real state directory"); }
+};
+console.log(JSON.stringify({
+  store: refused(() => verifySettings({ store: ${JSON.stringify(join(real, "evidence"))} }, ${JSON.stringify(dir)})),
+  log: refused(() => verificationFitLogPath()),
+}));
+`,
+  );
+  const run = Bun.spawnSync([process.execPath, script], {
+    env: {
+      ...process.env,
+      JIG_TEST_STATE_GUARD: join(dir, "guard.log"),
+      JIG_TEST_STATE_REAL_DIR: real,
+      JIG_VERIFICATION_FIT_LOG: join(real, "verification-fit.jsonl"),
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expectSpawnExit(run, 0, `file stores\n${run.stderr.toString()}`);
+  expect(
+    JSON.parse(run.stdout.toString().trim().split("\n").at(-1) ?? ""),
+  ).toEqual({ store: true, log: true });
 });

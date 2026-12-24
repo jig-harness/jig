@@ -19,7 +19,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { errnoCode, JigError } from "./errors.ts";
-import { jigStatePath } from "./jig-home.ts";
+import { guardRealStatePath, jigStatePath } from "./jig-home.ts";
 import { decodeJson, isRecord } from "./guards.ts";
 import {
   type CaseResult,
@@ -150,10 +150,14 @@ function storePath(value: unknown, root: string): string {
   if (value === undefined || value === null) return jigStatePath("evidence");
   if (typeof value !== "string" || value.trim() === "")
     throw new EvidenceError("verify.store must be a nonempty path");
-  if (value === "~") return homedir();
-  if (value.startsWith("~/") || value.startsWith("~\\"))
-    return join(homedir(), value.slice(2));
-  return resolve(root, value);
+  const path =
+    value === "~"
+      ? homedir()
+      : value.startsWith("~/") || value.startsWith("~\\")
+        ? join(homedir(), value.slice(2))
+        : resolve(root, value);
+  guardRealStatePath(path);
+  return path;
 }
 
 /**

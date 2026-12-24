@@ -169,20 +169,33 @@ function inside(root: string, path: string): string | null {
   return rel;
 }
 
+/** The directory holding `path`, through its links where it exists. */
+function parentOf(path: string): string {
+  try {
+    return realpathSync.native(dirname(path));
+  } catch {
+    return dirname(path);
+  }
+}
+
 /** At most this many symbolic links are followed for one path. */
 const MAX_LINKS = 40;
 
 /**
- * `path` with its symbolic links resolved: the existing part through
- * `realpathSync`, a dangling link through its target, and the part not yet
- * created as spelled, so a store opened through a link is judged where it is.
+ * `path` with its symbolic links resolved: the existing part through the
+ * system's `realpath` (it follows a link before a `..` after it, where the
+ * JavaScript `realpathSync` normalizes first), a dangling link through its
+ * target, and the part not yet created as spelled, so a store opened through
+ * a link is judged where it is.
  */
 function physical(path: string): string {
-  let head = resolve(path);
+  // Kept unnormalized: `link/..` is the parent of the link's target, which a
+  // lexical `resolve` would turn into the link's own directory.
+  let head = isAbsolute(path) ? path : `${process.cwd()}${sep}${path}`;
   const tail: string[] = [];
   for (let links = 0; ; ) {
     try {
-      return join(realpathSync(head), ...tail);
+      return join(realpathSync.native(head), ...tail);
     } catch {
       // Not there yet, or a link whose target is not there yet.
     }
@@ -194,7 +207,7 @@ function physical(path: string): string {
     }
     if (target !== undefined && links < MAX_LINKS) {
       links += 1;
-      head = resolve(dirname(head), target);
+      head = isAbsolute(target) ? target : `${parentOf(head)}${sep}${target}`;
       continue;
     }
     const parent = dirname(head);

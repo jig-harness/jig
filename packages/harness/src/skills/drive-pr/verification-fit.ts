@@ -1,6 +1,9 @@
 #!/usr/bin/env bun
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
-import { jigStatePath } from "../../../../../plugin/shared/jig-home.ts";
+import {
+  guardRealStatePath,
+  jigStatePath,
+} from "../../../../../plugin/shared/jig-home.ts";
 import { definedFields } from "../../../../../plugin/shared/defined-fields.ts";
 /**
  * verification-fit.ts — record a verdict on whether the round's demanded
@@ -102,10 +105,15 @@ function die(message: string): never {
   fail(2, `verification-fit: ${message}`);
 }
 
-function logPath(): string {
-  const override = process.env.JIG_VERIFICATION_FIT_LOG;
-  if (override && override.trim() !== "") return override;
-  return jigStatePath("verification-fit.jsonl");
+/** The verdict log: `JIG_VERIFICATION_FIT_LOG`, else under the machine's Jig state. */
+export function verificationFitLogPath(
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const override = env.JIG_VERIFICATION_FIT_LOG;
+  if (!override || override.trim() === "")
+    return jigStatePath("verification-fit.jsonl");
+  guardRealStatePath(override, env);
+  return override;
 }
 
 /**
@@ -460,7 +468,7 @@ export async function main(): Promise<number> {
     plan: planExtract,
   };
 
-  const target = logPath();
+  const target = verificationFitLogPath();
   mkdirSync(dirname(target), { recursive: true });
   appendFileSync(target, `${JSON.stringify(record)}\n`);
 
