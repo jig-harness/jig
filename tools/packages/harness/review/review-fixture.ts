@@ -1,6 +1,7 @@
 /** A scratch consumer repository and the review helper's commands, for the review skill's suites. */
 import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -9,8 +10,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 
 export const cli = resolve(
   import.meta.dir,
@@ -163,4 +165,122 @@ export function cleanupFixtures(): void {
   }
   for (const root of roots.splice(0))
     rmSync(root, { recursive: true, force: true });
+}
+
+/**
+ * An environment whose `lsof` and `find` see no process in a review session
+ * directory, so a collection's proof turns on the lease, a lock and the fence
+ * alone.
+ */
+export function idleHolders(root: string): Record<string, string | undefined> {
+  const bin = mkdtempSync(join(dirname(root), "review tools "));
+  roots.push(bin);
+  writeFakeProgram(
+    join(bin, "lsof"),
+    `#!/bin/sh
+if [ "$1" = -a ]; then
+  printf 'p%s\\nn/\\n' "$$"
+  exit 0
+fi
+exit 1
+`,
+  );
+  writeFakeProgram(
+    join(bin, "find"),
+    "#!/bin/sh\nprintf '/proc/%s\\t/\\n' \"$$\"\n",
+  );
+  return {
+    ...process.env,
+    PATH: [bin, process.env.PATH ?? ""].join(delimiter),
+  };
+}
+
+/** Run a setup in `env` that must succeed, and record its session for cleanup. */
+export function setupWith(
+  root: string,
+  env: Record<string, string | undefined>,
+  ...files: string[]
+) {
+  const result = run(
+    root,
+    process.execPath,
+    [...launch, "setup", ...(files.length ? ["--files", ...files] : [])],
+    env,
+  );
+  expectSpawnExit(result, 0);
+  sessions.push(JSON.parse(result.stdout).session);
+}
+
+/**
+ * A child that holds the session's collection fence until `stop`, which asks
+ * it to leave the fence and waits until it has exited after releasing it.
+ */
+export function holdFence(
+  root: string,
+  directory: string,
+): { ready: Promise<void>; stop: () => Promise<void> } {
+  const marker = join(root, `fence-held-${process.pid}-${directory.length}`);
+  const leave = `${marker}.leave`;
+  const module = resolve(
+    import.meta.dir,
+    "../../../../packages/harness/src/shared/review-session.ts",
+  );
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      "-e",
+      `
+import { existsSync, writeFileSync } from "node:fs";
+import { withReviewSessionFence } from ${JSON.stringify(module)};
+const held = await withReviewSessionFence(${JSON.stringify(directory)}, async () => {
+  writeFileSync(${JSON.stringify(marker)}, "");
+  const deadline = Date.now() + 60000;
+  while (!existsSync(${JSON.stringify(leave)})) {
+    if (Date.now() >= deadline) process.exit(4);
+    // fixed-delay: the pause between polls for the request to leave
+    await Bun.sleep(10);
+  }
+});
+process.exit(held === null ? 3 : 0);
+`,
+    ],
+    // Both commands must find the fence beside the session even when they
+    // use different temporary directories for their own files.
+    {
+      cwd: root,
+      env: { ...process.env, TMPDIR: root, TMP: root, TEMP: root },
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    },
+  );
+  return {
+    ready: (async () => {
+      const deadline = Date.now() + 10_000;
+      while (!existsSync(marker)) {
+        if (Date.now() >= deadline)
+          throw new Error("the fence holder did not start");
+        await Bun.sleep(10);
+      }
+    })(),
+    stop: async () => {
+      writeFileSync(leave, "");
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const left = await Promise.race([
+        child.exited,
+        new Promise<null>((done) => {
+          // fixed-delay: the deadline for the holder to exit
+          timer = setTimeout(() => done(null), 20_000);
+        }),
+      ]).finally(() => clearTimeout(timer));
+      if (left === null) {
+        child.kill("SIGKILL");
+        await child.exited;
+        throw new Error("the fence holder did not leave the fence");
+      }
+      if (left !== 0)
+        throw new Error(`the fence holder exited with status ${left}`);
+    },
+  };
 }
