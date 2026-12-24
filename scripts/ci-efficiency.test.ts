@@ -3,9 +3,9 @@
  * - gates.yml fetches Claude Code only on the checks leg and caches Bun's
  *   install directory across shards.
  * - nightly.yml runs Windows non-test checks once (not on every test shard),
- *   caches Bun's install directory, and skips root `bun install` in website.
- * - website.yml skips root `bun install` (website/ has no root node_modules
- *   dependencies).
+ *   and caches Bun's install directory.
+ * - website.yml and nightly.yml's website job install the root's packages too,
+ *   because the site's live dashboard is built from packages/app.
  * - lefthook.yml formats staged .tsx files at pre-commit alongside .ts/.json.
  */
 import { expect, test } from "bun:test";
@@ -79,7 +79,7 @@ test("gates.yml fetches Claude Code only on checks and caches Bun packages", () 
   expectBunCacheBeforeInstall(wf.jobs["procedures-suite"]);
 });
 
-test("nightly.yml runs Windows non-test checks once, caches Bun packages, and skips root install for website", () => {
+test("nightly.yml runs Windows non-test checks once and caches Bun packages", () => {
   const wf = readYaml(".github/workflows/nightly.yml") as {
     jobs: Record<string, Job>;
   };
@@ -102,7 +102,17 @@ test("nightly.yml runs Windows non-test checks once, caches Bun packages, and sk
   expectBunCacheBeforeInstall(wf.jobs["drive-pr-suite-windows"]);
   expectBunCacheBeforeInstall(wf.jobs["procedures-suite"]);
   expectBunCacheBeforeInstall(wf.jobs.website);
-  expect(hasRootBunInstall(wf.jobs.website)).toBe(false);
+});
+
+test("nightly.yml's website job installs the root's packages and generates the protocol before its tests", () => {
+  const wf = readYaml(".github/workflows/nightly.yml") as {
+    jobs: Record<string, Job>;
+  };
+  expect(hasRootBunInstall(wf.jobs.website)).toBe(true);
+  const runs = stepsOf(wf.jobs.website).map((step) => String(step.run ?? ""));
+  const generated = runs.indexOf("bun run --cwd packages/protocol generate");
+  expect(generated).toBeGreaterThan(bunInstallStepIndex(wf.jobs.website));
+  expect(generated).toBeLessThan(runs.indexOf("bun run test ./website/"));
 });
 
 test("website.yml installs the root's packages, which the live dashboard is built from", () => {
