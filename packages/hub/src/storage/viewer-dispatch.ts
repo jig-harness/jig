@@ -2,6 +2,7 @@
 // lookup, and the single atomic decision that checks viewer authority,
 // obstacles, revision, labels, blockers and quarantine, records one offer and
 // its host-feed event, and saves the keyed replay receipt.
+import { operatesOn } from "../core/viewer/access.ts";
 import type {
   RequestRecordedReply,
   WorkDispatchRequest,
@@ -319,7 +320,7 @@ export function viewerDispatchOperations(
           if (prior.kind === "conflict") return refuse("key-reused");
           if (prior.kind === "prior") {
             const { repoId, receipt } = readReplayReceipt(prior.outcome);
-            return access.repositories.includes(repoId)
+            return operatesOn(access, repoId)
               ? { ...unchanged, receipt }
               : refuse("not-found");
           }

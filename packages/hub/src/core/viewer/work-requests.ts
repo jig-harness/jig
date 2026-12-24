@@ -1,3 +1,4 @@
+import { holdsOn } from "./access.ts";
 import type {
   RequestRecordedReply,
   RequestStatusReply,
@@ -6,7 +7,8 @@ import type {
   WorkRetryRequest,
   WorkStopRequest,
 } from "@jig/protocol/contract";
-import { compareStrings, sha256 } from "./authority.ts";
+import { sha256 } from "./authority.ts";
+import { compareStrings } from "./sorted.ts";
 import {
   type Awaitable,
   refuse,
@@ -299,7 +301,7 @@ export function createWorkRequests(store: ViewerWorkStore) {
           const prior = transaction.replay(key);
           if (!prior.ok) return prior;
           if (prior.value !== undefined) {
-            if (!access.repositories.includes(prior.value.repoId))
+            if (!holdsOn(access, "work.operate", prior.value.repoId))
               return refuse(
                 "not-found",
                 "No such request is visible to the viewer.",
@@ -313,7 +315,7 @@ export function createWorkRequests(store: ViewerWorkStore) {
           }
           const work = transaction.work(payload.workId);
           if (!work.ok) return work;
-          if (!access.repositories.includes(work.value.repoId))
+          if (!holdsOn(access, "work.operate", work.value.repoId))
             return refuse(
               "not-found",
               "No such work is visible to the viewer.",
@@ -358,7 +360,7 @@ export function createWorkRequests(store: ViewerWorkStore) {
       const found = await store.findRequest(requestId, signal);
       if (!found.ok) return found;
       const { repoId, ...status } = found.value;
-      return access.repositories.includes(repoId)
+      return holdsOn(access, "work.read", repoId)
         ? succeed(status)
         : refuse("not-found", "No such request is visible to the viewer.");
     },

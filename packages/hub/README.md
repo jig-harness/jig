@@ -2367,7 +2367,7 @@ tokens cannot take the merge capability.
 | On the server | What it does |
 | --- | --- |
 | `viewers hub.json` | Lists the viewers, their grants and their live tokens. |
-| `allow hub.json <viewer> --scope <file>` | Grants exactly this scope for `--days` (90) in place of the prior one. |
+| `allow hub.json <viewer> --scope <file>` | Grants exactly this scope for `--days` (90) in place of the prior one. For a [person of the company's provider](#people-of-the-companys-identity-provider), without `--scope` it only lifts a revocation and clears the person's own scope. |
 | `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. |
 | `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
 | `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
@@ -2390,6 +2390,49 @@ they were issued for. To end a token for good, revoke it.
 A revoked viewer stays out at once. A change it had prepared is refused where
 it would be recorded, also when the viewer has been allowed again since: the
 new grant has a higher revision.
+
+### People of the company's identity provider
+
+The Hub can decide what the people of one [OpenID Connect](../../GLOSSARY.md#oidc)
+provider may do. The page to sign in on is not there yet, so these settings
+let nobody in so far. They need `"authMode": "both"`:
+
+```json
+"oidc": {
+  "issuer": "https://company.example.com",
+  "groupClaim": "groups",
+  "groupGrants": [
+    {
+      "group": "engineering",
+      "repositories": ["acme/app"],
+      "capabilities": ["work.read", "work.operate"],
+      "fleetScope": "none"
+    }
+  ]
+}
+```
+
+Each entry names one group value as the provider sends it, and what it gives.
+`"repositories": "all"` is every repository the Hub serves. `work.merge` and
+`fleet.admin` are refused there: give them per person, with `allow`.
+
+- A person has what each of their groups gives and what `allow` gave them, side
+  by side. Two of these never add up: reading one repository and operating
+  another does not let anyone operate the first. A group shows machines only
+  beside its own repositories.
+- The groups are those of the sign-in. They end with that session, at most
+  12 hours later, also for the tokens made in it. Somebody taken out of a group
+  at the provider keeps it until then; what `allow` gave stays on a token until
+  the token ends, at most 24 hours. `revoke viewer` ends all of it at once.
+- A person's name is `oidc:` and a digest. The commands also take
+  `oidc-subject:` and the person's ID at the provider, so that access can be
+  given or revoked before the first sign-in. `viewers` shows the email and name
+  of the last sign-in.
+- After `revoke viewer`, a person stays out whatever their groups give, until
+  `allow`.
+- Somebody with neither gets a page that says so, and the Hub keeps nothing
+  about them.
+- A changed mapping counts when the Hub starts with it.
 
 ### Follow the work
 

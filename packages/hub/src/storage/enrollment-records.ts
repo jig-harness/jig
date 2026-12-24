@@ -94,6 +94,8 @@ type EventFamily =
   | "revocation"
   | "audit"
   | "viewer"
+  | "viewer-profile"
+  | "group-grants"
   | "source-binding"
   | "source-owner"
   | "source-give-back";

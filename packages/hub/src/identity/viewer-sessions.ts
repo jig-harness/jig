@@ -4,12 +4,15 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
   createRecoveredViewerDirectory,
+  ownGrant,
   viewerDecisionFailure,
   visibleHosts,
 } from "../adapters/viewer/recovered-directory.ts";
+import { within } from "../core/viewer/access.ts";
 import {
   createViewerAuthority,
   effectiveScope,
+  firstEnd,
   tokenProblem,
 } from "../core/viewer/authority.ts";
 import {
@@ -21,12 +24,14 @@ import {
   type ViewerResult,
   type ViewerSession,
 } from "../core/viewer/ports.ts";
+import { groupAccess } from "../core/viewer/group-access.ts";
 import { createViewerTokens } from "../core/viewer/tokens.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubAuth, ViewerPrincipal } from "../server/types.ts";
 import type { StoredSession } from "../storage/index.ts";
+import { type ViewerProfile, viewerSubject } from "../storage/viewers.ts";
 import { derivedKey, type IdentityContext, secretHash } from "./context.ts";
-import { viewerRefusal, viewerValue } from "./refusals.ts";
+import { accepted, viewerRefusal, viewerValue } from "./refusals.ts";
 import { frontPrincipal } from "./viewer-names.ts";
 
 const SESSION_LIFETIME = 12 * 3_600_000;
@@ -43,17 +48,27 @@ function accessCheck(
   directory: ReturnType<typeof createRecoveredViewerDirectory>,
 ) {
   return (access: ViewerAccess): ViewerResult<undefined> => {
-    const grant = directory.currentGrant(access.principalId);
+    const token =
+      "tokenId" in access ? hub.findToken(String(access.tokenId)) : undefined;
+    const grant = directory.currentGrant(
+      access.principalId,
+      token ? token.sessionHash : access.sessionHash,
+    );
     if (!grant.ok) return grant;
     if (!hub.admitsViewer(access.principalId, access.grantRevision))
       return refuse("grant-changed", "The viewer grant changed meanwhile.");
+    if (grant.value.expiresAtMs <= now())
+      return refuse("grant-stale", "The viewer grant is no longer current.");
+    // A part ends without a new revision: a group's with its session, the
+    // person's own at their end date.
+    if (access.parts && !within(access, { visibleHostIds: [], ...grant.value }))
+      return refuse("grant-changed", "A part of the access has ended.");
     if (
       access.sessionHash !== undefined &&
       !hub.findSession(access.sessionHash)
     )
       return refuse("unauthorized", "The browser session has ended.");
     if (!("tokenId" in access)) return succeed(undefined);
-    const token = hub.findToken(String(access.tokenId));
     return token
       ? (tokenProblem(token, grant.value, now()) ?? succeed(undefined))
       : refuse("unauthorized", "The viewer credential is unknown.");
@@ -71,10 +86,17 @@ function principal({ access, csrfToken, ...rest }: ViewerSession) {
   } satisfies ViewerPrincipal;
 }
 
+/** What the provider verified of a person, for the session it opens. */
+export interface SignedInPerson {
+  readonly groups: readonly string[];
+  readonly profile: ViewerProfile;
+}
+
 export async function viewerSessions(context: IdentityContext) {
-  const { hub, instance, now, random, frontSecret } = context;
+  const { hub, instance, now, random, frontSecret, oidc } = context;
   const { instanceId } = instance;
-  const directory = createRecoveredViewerDirectory(hub);
+  const groups = oidc && groupAccess(oidc.groupGrants, oidc.served);
+  const directory = createRecoveredViewerDirectory(hub, { groups, now });
   const authority = createViewerAuthority(instanceId, directory, now);
   const csrfKey = derivedKey(context, "viewer-csrf");
   const cursorKey = await crypto.subtle.importKey(
@@ -85,11 +107,21 @@ export async function viewerSessions(context: IdentityContext) {
     ["sign", "verify"],
   );
 
-  function currentGrant(principalId: string, path?: string): LiveViewerGrant {
-    const grant = viewerValue(directory.currentGrant(principalId));
-    if (grant.expiresAtMs <= now() && !SIGN_OUT.has(path ?? ""))
-      throw new RequestRefusal("grant-stale");
+  function currentGrant(
+    principalId: string,
+    sessionHash?: string,
+  ): LiveViewerGrant {
+    const grant = viewerValue(directory.currentGrant(principalId, sessionHash));
+    if (grant.expiresAtMs <= now()) throw new RequestRefusal("grant-stale");
     return grant;
+  }
+
+  /** The person whose session is ending, whatever they are still given. */
+  function leavingGrant(principalId: string): LiveViewerGrant {
+    const viewer = hub.findViewer(principalId);
+    return viewer?.status === "active"
+      ? ownGrant(viewer)
+      : currentGrant(principalId);
   }
 
   async function browser(
@@ -109,8 +141,8 @@ export async function viewerSessions(context: IdentityContext) {
       principalKind,
       grantRevision,
       grantExpiresAtMs: Math.min(
-        grant.expiresAtMs,
-        session?.expiresAtMs ?? grant.expiresAtMs,
+        firstEnd(grant),
+        session?.expiresAtMs ?? Number.POSITIVE_INFINITY,
       ),
       ...(session ? { sessionHash: session.sessionHash } : {}),
       ...(await effectiveScope(grant, grant, { teamIds: [], visibleHostIds })),
@@ -155,7 +187,9 @@ export async function viewerSessions(context: IdentityContext) {
       const session = hub.findSession(secretHash(token));
       if (!session) return undefined;
       return await browser(
-        currentGrant(session.principalId, path),
+        SIGN_OUT.has(path)
+          ? leavingGrant(session.principalId)
+          : currentGrant(session.principalId, session.sessionHash),
         session.signedInAtMs,
         session,
       );
@@ -169,7 +203,10 @@ export async function viewerSessions(context: IdentityContext) {
   ): Promise<ViewerResult<ViewerAccess>> {
     if ("tokenHash" in access)
       return await authority.renew(access as BearerViewerAccess, signal);
-    const grant = directory.currentGrant(access.principalId);
+    const grant = directory.currentGrant(
+      access.principalId,
+      access.sessionHash,
+    );
     if (!grant.ok) return grant;
     if (access.sessionHash === undefined)
       return succeed((await browser(grant.value, now())).session.access);
@@ -185,14 +222,18 @@ export async function viewerSessions(context: IdentityContext) {
   return {
     auth,
     directory,
+    /** What the running mapping gives the provider's groups. */
+    groups,
     tokens: createViewerTokens(instanceId, directory, cursorKey, now),
     verifyAccess: accessCheck(context, directory),
     accessNow,
     /** The secret of this instance for the cursors of the feed and the list. */
     feedKey: derivedKey(context, "viewer-feed"),
 
-    /** Open a browser session for a person whose sign-in was just verified. */
-    async openSession(principalId: string) {
+    /** Open a browser session for a person whose sign-in was just verified.
+     * The provider's groups are kept with it. The person's record has reached
+     * every partition before this returns. */
+    async openSession(principalId: string, person?: SignedInPerson) {
       const token = random(32).toString("base64url");
       const signedInAtMs = now();
       const expiresAtMs = signedInAtMs + SESSION_LIFETIME;
@@ -202,10 +243,19 @@ export async function viewerSessions(context: IdentityContext) {
           signedInAtMs,
           expiresAtMs,
           sessionHash: secretHash(token),
+          ...(person ? { groups: person.groups } : {}),
         },
         random(16).toString("hex"),
+        person && {
+          groupAccess: !!groups?.partsOf(person.groups).length,
+          profile: person.profile,
+        },
       );
       if (!stored.ok) throw viewerRefusal(viewerDecisionFailure(stored));
+      if (person) {
+        accepted(await hub.propagateGrant(viewerSubject(principalId)));
+        directory.announce(principalId);
+      }
       return { token, expiresAtMs };
     },
   };
