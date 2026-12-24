@@ -60,13 +60,21 @@ export function demoPage(html: string): string {
   }, html);
 }
 
-async function bundle(entry: string, format: "esm" | "iife"): Promise<string> {
+const SCRIPT = { target: "browser", format: "esm", env: "disable" } as const;
+
+type BuildOptions = Omit<Parameters<typeof Bun.build>[0], "entrypoints">;
+
+/** One entry in one file. Anything else stops the build, so the site never
+ * goes out with a script or a stylesheet that is empty. */
+export async function bundle(
+  entry: string,
+  options: BuildOptions,
+): Promise<string> {
   const result = await Bun.build({
+    ...options,
     entrypoints: [entry],
-    target: "browser",
-    format,
     minify: true,
-    env: "disable",
+    throw: false,
   });
   const [output] = result.outputs;
   if (!result.success || !output)
@@ -96,8 +104,8 @@ export async function buildDemo(out = demoDir): Promise<void> {
   const write = (file: string, text: string) =>
     writeFileSync(join(out, file), text);
   write("index.html", demoPage(read("relay.html")));
-  write("relay.js", await bundle(join(built, "relay.js"), "esm"));
-  write("frame.js", await bundle(FRAME, "iife"));
+  write("relay.js", await bundle(join(built, "relay.js"), SCRIPT));
+  write("frame.js", await bundle(FRAME, { ...SCRIPT, format: "iife" }));
   const styles = join(built, "demo.css");
   const own = readFileSync(FRAME_STYLES, "utf8");
   const font = /url\("?\.?\/?manrope\.ttf"?\)( format\("truetype"\))?/;
@@ -110,12 +118,7 @@ export async function buildDemo(out = demoDir): Promise<void> {
     read("styles.css").replace(font, 'url("./manrope.woff2") format("woff2")') +
       own,
   );
-  const minified = await Bun.build({
-    entrypoints: [styles],
-    minify: true,
-    external: ["*.woff2"],
-  });
-  write("styles.css", (await minified.outputs[0]?.text()) ?? "");
+  write("styles.css", await bundle(styles, { external: ["*.woff2"] }));
   cpSync(
     join(website, "public/fonts/manrope.woff2"),
     join(out, "manrope.woff2"),

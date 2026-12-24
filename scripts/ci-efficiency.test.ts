@@ -54,13 +54,13 @@ const expectBunCacheBeforeInstall = (job: Job | undefined): void => {
   expect(cache).toBeLessThan(install);
 };
 
+const isRootBunInstall = (step: Step): boolean =>
+  typeof step.run === "string" &&
+  step.run.includes("bun install") &&
+  step["working-directory"] === undefined;
+
 const hasRootBunInstall = (job: Job | undefined): boolean =>
-  stepsOf(job).some(
-    (step) =>
-      typeof step.run === "string" &&
-      step.run.includes("bun install") &&
-      step["working-directory"] === undefined,
-  );
+  stepsOf(job).some(isRootBunInstall);
 
 test("gates.yml fetches Claude Code only on checks and caches Bun packages", () => {
   const wf = readYaml(".github/workflows/gates.yml") as {
@@ -111,7 +111,8 @@ test("nightly.yml's website job installs the root's packages and generates the p
   expect(hasRootBunInstall(wf.jobs.website)).toBe(true);
   const runs = stepsOf(wf.jobs.website).map((step) => String(step.run ?? ""));
   const generated = runs.indexOf("bun run --cwd packages/protocol generate");
-  expect(generated).toBeGreaterThan(bunInstallStepIndex(wf.jobs.website));
+  const rootInstall = stepsOf(wf.jobs.website).findIndex(isRootBunInstall);
+  expect(generated).toBeGreaterThan(rootInstall);
   expect(generated).toBeLessThan(runs.indexOf("bun run test ./website/"));
 });
 

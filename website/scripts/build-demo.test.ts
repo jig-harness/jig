@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildDemo, demoPage } from "./build-demo.ts";
+import { buildDemo, bundle, demoPage } from "./build-demo.ts";
 import { MANIFEST, stillProblems, stillsDir } from "./stills.ts";
 
 test("the demo's page asks for nothing but its own files", async () => {
@@ -18,6 +18,13 @@ test("the demo's page asks for nothing but its own files", async () => {
     expect(address).toMatch(/^(\.\/|#)/);
   for (const [, file] of page.matchAll(/(?:src|href)="\.\/([^"]+)"/g))
     expect(existsSync(join(folder, file ?? ""))).toBe(true);
+});
+
+test("a stylesheet that does not build stops the build", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "jig-demo-"));
+  const styles = join(folder, "demo.css");
+  writeFileSync(styles, '@import "./gone.css";');
+  await expect(bundle(styles, {})).rejects.toThrow("gone.css");
 });
 
 test("a dashboard page the edits no longer fit stops the build", () => {
