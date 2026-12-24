@@ -163,6 +163,12 @@ test.skipIf(!address)(
           "INSERT INTO event_record(rowid,p,family,entity,revision,binding,occurred_ms,body) VALUES (?,'work','many',?,1,'b',1,'{}')",
           [10_000 - 3 * at, `entity-${(at * 7) % 450}-${at % 50 ? "" : "\0"}`],
         );
+      // The engines sort these two the other way round.
+      for (const [at, entity] of ["sorted-\0", "sorted-a"].entries())
+        db.run(
+          "INSERT INTO event_record(rowid,p,family,entity,revision,binding,occurred_ms,body) VALUES (?,'work','many',?,1,'b',1,'{}')",
+          [100 + at, entity],
+        );
       db.run("COMMIT");
     }
     const before = await file.read(databaseProof);
