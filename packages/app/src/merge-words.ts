@@ -59,6 +59,17 @@ export function waitDetails({
   ];
 }
 
+/** The failed checks of the current read, beside a merge that a failed check
+ * ended earlier: they may differ from those that ended it. */
+export function failingNow({
+  waitsFor,
+  failedChecks,
+}: Pick<MergeControl, "waitsFor" | "failedChecks">): string[] {
+  return waitsFor.includes("check-failed") && failedChecks?.length
+    ? [`Failing now: ${failedChecks.join(", ")}.`]
+    : [];
+}
+
 export const unavailable = {
   "not-permitted": "Merging needs permission. Ask the owner for access.",
   "no-merge-identity": "Jig is not set up to merge here. Merge on GitHub.",

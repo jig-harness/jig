@@ -23,6 +23,7 @@ import {
 import {
   changedConfirmation,
   ends,
+  failingNow,
   hostWaitText,
   refusalText,
   stages,
@@ -77,9 +78,10 @@ export function status(item: MergeControl): [string, string] {
   )
     return [
       wish.mode === "when-ready" ? "Switch ended" : "Not merged",
-      [`Nothing merged. ${ends[wish.endReason]}`, ...waitDetails(item)].join(
-        " ",
-      ),
+      [
+        `Nothing merged. ${ends[wish.endReason]}`,
+        ...(wish.endReason === "check-failed" ? failingNow(item) : []),
+      ].join(" "),
     ];
   const active = wish && activeStatus(wish, item);
   if (active) return active;

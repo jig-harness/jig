@@ -123,6 +123,31 @@ test("an ended switch names the failed checks that ended it", () => {
     ),
   ).toEqual([
     "Switch ended",
-    "Nothing merged. A required check failed. Failed checks: gates.",
+    "Nothing merged. A required check failed. Failing now: gates.",
+  ]);
+});
+
+test("an ended switch says nothing of what the current read could not see", () => {
+  expect(
+    status(
+      waiting({
+        waitsFor: ["evidence", "check-failed"],
+        unread: ["checks"],
+        failedChecks: ["gates"],
+        wish: {
+          requestId: "request-9",
+          mode: "when-ready",
+          stage: "ended",
+          endReason: "conflict",
+          askedBy: "octo",
+          askedAtMs: 1,
+          endsAtMs: 2,
+          headSha: "a".repeat(40),
+        },
+      }),
+    ),
+  ).toEqual([
+    "Switch ended",
+    "Nothing merged. This pull request has a merge conflict.",
   ]);
 });

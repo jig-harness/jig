@@ -70,7 +70,7 @@ Its message starts with "Switched on by Kit until 27 Dec." for the switch or
 | Hub not reached | | Can't reach the Hub. Last update on 18 Dec 2026 at 14:05 UTC. Merge controls are off. | Disabled |
 | **Why it ended** (Switch ended for the switch, Not merged for a single press; each starts "Nothing merged.") | | | |
 | `withdrawn` | Switch ended | You switched off this request. | What is on offer now |
-| `check-failed` | Switch ended | A required check failed. | What is on offer now |
+| `check-failed` | Switch ended | A required check failed. Then the checks failing in the current read, where the Hub names them: "Failing now: gates." | What is on offer now |
 | `conflict` | Switch ended | This pull request has a merge conflict. | What is on offer now |
 | `head-moved` | Changed | The commit changed from b3af109 to d71c06a. Review the new commit. | Merge when ready · Off |
 | `pushed-by-other` | Switch ended | Kit pushed d71c06a. Review the new commit before switching on again. | Merge when ready · Off |
