@@ -18,6 +18,7 @@
     "./token-file": "./src/token-file.ts",
     "./protected-paths": "./src/protected-paths.ts",
     "./hold-labels": "./src/hold-labels.ts",
+    "./source-kind": "./src/source-kind.ts",
     "./snapshot-comments": "./src/snapshot-comments.ts",
     "./publication-preview": "./src/publication-preview.ts",
     "./repo-icon": "./src/repo-icon.ts",
