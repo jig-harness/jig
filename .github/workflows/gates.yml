@@ -337,6 +337,14 @@ jobs:
         env:
           JIG_CHROMIUM: /opt/google/chrome/chrome
         run: bun run check-demo
+      # Presses the controls of the site's figures at a laptop's and a phone's
+      # size, and fails when an answer shows outside the window.
+      - name: Press the controls of the figures in a browser
+        if: ${{ !cancelled() && contains(needs.areas.outputs.areas, '"website"') && matrix.part == 'checks' }}
+        working-directory: website
+        env:
+          JIG_CHROMIUM: /opt/google/chrome/chrome
+        run: bun run check-figures
       - name: Upload selection-audit failure records
         if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
