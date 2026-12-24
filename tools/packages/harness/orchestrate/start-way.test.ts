@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgv } from "../skill-argv.ts";
-import { startWay } from "../../../../packages/harness/src/skills/orchestrate/start-way.ts";
+import {
+  greet,
+  startWay,
+} from "../../../../packages/harness/src/skills/orchestrate/start-way.ts";
+import { enrollmentScratch, openHub } from "../../hub-enrollment-fixture.ts";
+import { browser, issue, terms, tokens } from "../../hub-viewer-requests.ts";
 
 const REPO = "example-org/example-repo";
 
@@ -38,7 +43,7 @@ describe("how agreed work starts", () => {
         }),
         "factory-bot",
       ),
-    ).toEqual({ way: "hub", label: "jig:hub-pickup" });
+    ).toEqual({ way: "hub" });
     expect(startWay(REPO, hello({ repositories: [REPO] }), undefined)).toEqual({
       way: "hub",
     });
@@ -119,5 +124,31 @@ describe("how agreed work starts", () => {
       expectSpawnExit(refused.result, 2);
       expect(refused.stderr).toContain("usage:");
     }
+  });
+
+  test("a real Hub's greeting to a CLI token names the repositories it may see", async () => {
+    using scratch = enrollmentScratch();
+    await using hub = await openHub(scratch, "hub", {
+      githubPickupLabel: "jig:pickup",
+    });
+    await hub.admin.allowViewer(terms);
+    const issued = await tokens(
+      hub,
+      await browser(hub),
+      "issue",
+      issue("cli", { repositories: ["sample/widgets"] }),
+    );
+    expect(issued.status).toBe(200);
+    const env = {
+      JIG_HUB_URL: `${hub.listeners.feed?.origin}/`,
+      JIG_HUB_TOKEN: issued.payload.token,
+    };
+    expect(startWay("Sample/Widgets", await greet(env), "factory-bot")).toEqual(
+      { way: "hub" },
+    );
+    expect(startWay("sample/other", await greet(env), "factory-bot")).toEqual({
+      way: "dispatcher",
+      identity: "factory-bot",
+    });
   });
 });

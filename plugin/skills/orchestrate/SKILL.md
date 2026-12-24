@@ -228,8 +228,7 @@ session sees nothing else. Then start the approved items the way step 6
 found, and tell the person which way you used.
 
 For `hub`, the Hub starts the work: the Hub refuses this session's tracker
-writes, so give the person the issue keys to start with the Hub's Dispatch,
-or, when `start-way` printed a `label`, by putting that label on each issue.
+writes, so give the person the issue keys to start with the Hub's Dispatch.
 Record which items they started.
 
 For `dispatcher`, start the approved keys from the repository root with the

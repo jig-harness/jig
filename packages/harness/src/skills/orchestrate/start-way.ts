@@ -6,12 +6,13 @@
  *   bun start-way.ts --repo <owner/name> [--identity <identity>]
  *
  * With `JIG_HUB_URL` set, the script greets that Hub as `jig hub hello` does
- * (with `JIG_HUB_TOKEN`); without it no Hub is asked. `--identity` is the
- * repository's `dispatch.identity` when one is configured.
+ * (with `JIG_HUB_TOKEN`) and asks it for the repositories the token may see;
+ * without it no Hub is asked. `--identity` is the repository's
+ * `dispatch.identity` when one is configured.
  *
  * Prints one JSON object whose `way` is:
- *   - `hub`: the Hub names the repository; work starts there, through its
- *     Dispatch or, when the Hub has one, by its pickup label (`label`);
+ *   - `hub`: the Hub names the repository; a person starts the work with the
+ *     Hub's Dispatch;
  *   - `dispatcher`: no Hub names the repository and a dispatch identity is
  *     configured; work starts by assigning it to that identity;
  *   - `none`: neither; file the work and ask the person how to start it;
@@ -25,7 +26,7 @@ import { connectHub } from "../../hub/client.ts";
 
 /** The ways agreed work can start, as `start-way` names them. */
 export type StartWay =
-  | { way: "hub"; label?: string }
+  | { way: "hub" }
   | { way: "dispatcher"; identity: string }
   | { way: "none" }
   | { way: "unclear"; reason: string };
@@ -76,10 +77,7 @@ export function startWay(
     )
   )
     return dispatcher;
-  const label = payload.githubPickupLabel;
-  return typeof label === "string" && label !== ""
-    ? { way: "hub", label }
-    : { way: "hub" };
+  return { way: "hub" };
 }
 
 function parse(
@@ -100,11 +98,11 @@ function parse(
 }
 
 /** The Hub's answer to a greeting, or undefined when no Hub is set up. */
-async function greet(env: NodeJS.ProcessEnv): Promise<unknown> {
+export async function greet(env: NodeJS.ProcessEnv): Promise<unknown> {
   if ((env.JIG_HUB_URL ?? "") === "") return undefined;
   const connection = connectHub(env, new AbortController().signal);
   if ("error" in connection) return connection.error;
-  const hello = await connection.client.hello();
+  const hello = await connection.client.hello({ repositories: true });
   return hello.ok ? hello.reply : hello.error;
 }
 
