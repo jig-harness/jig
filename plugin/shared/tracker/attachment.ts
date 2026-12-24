@@ -10,7 +10,7 @@
  * tracker can hold the file in none of those ways, `attachFile` throws
  * `AttachmentRefused` and writes nothing.
  */
-import { isRateLimited } from "../outbound/budget.ts";
+import { isRateLimited } from "../outbound/budget-governor.ts";
 
 /** A file to attach to an issue. */
 export interface AttachmentFile {

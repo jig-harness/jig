@@ -41,7 +41,10 @@ export type CompanySignIn =
 
 export function companySignIn(
   { oidc }: Pick<IdentityContext, "oidc">,
-  { openSession }: Pick<ViewerSessions, "openSession">,
+  {
+    openSession,
+    groups: access,
+  }: Pick<ViewerSessions, "openSession" | "groups">,
 ) {
   /** Open a session for the person of this verified ID token, or say why not. */
   return async (
@@ -65,9 +68,11 @@ export function companySignIn(
         error.failure.code !== "grant-changed"
       )
         throw error;
-      const reason = oidc.groupGrants.length
-        ? (problem ?? "unmapped")
-        : undefined;
+      // A revoked member of a mapped group is not kept out by their groups.
+      const reason =
+        oidc.groupGrants.length && !access?.partsOf(groups).length
+          ? (problem ?? "unmapped")
+          : undefined;
       return { ok: false, page: refusalPage(principalId, profile, reason) };
     }
   };

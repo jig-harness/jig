@@ -1,12 +1,14 @@
 import type { PushStore } from "./store.ts";
 // Scope: Web Push state machine and authorization for per-owner GitHub token
-// renewal alarms and all-clear recovery notices. Commits incident transitions
+// renewal alarms, raised also while GitHub refuses the owner's token, and
+// all-clear recovery notices. Commits incident transitions
 // and pending notices in one SQLite transaction so restarts never lose or
 // duplicate notices, and verifies currency before sending.
 import type { Database } from "bun:sqlite";
 import type { PushAlertState } from "@jig/protocol/web-push";
 import { holdsOn } from "../core/viewer/access.ts";
 import type { LiveViewerGrant } from "../core/viewer/ports.ts";
+import type { GithubRefusals } from "../program/credential-refusals.ts";
 import type { SourcesConfig } from "../program/sources-config.ts";
 import { inspectTokenRenewals } from "../program/token-renewal-health.ts";
 import type { StoredPendingPush, StoredPushSubscription } from "./store.ts";
@@ -214,21 +216,26 @@ export function canSeeTokenAlarm(
 }
 
 /** Current alarm state for every configured GitHub owner, including owners
- * reverted to a static token with no sidecar (`alarmed: false`). */
+ * reverted to a static token with no sidecar (`alarmed: false`). An owner
+ * whose files raise nothing and whom GitHub has not answered since the start
+ * is left out: an incident raised before a restart then neither clears nor
+ * repeats until GitHub answers. */
 function ownerAlarmStates(
   sources: SourcesConfig,
   nowMs: number,
+  refusals?: GithubRefusals,
 ): readonly { readonly ownerId: string; readonly alarmed: boolean }[] {
   const inspected = new Map(
-    inspectTokenRenewals(sources, nowMs).map(({ ownerId, alarmed }) => [
-      ownerId,
-      alarmed,
-    ]),
+    inspectTokenRenewals(sources, nowMs, undefined, refusals?.githubSince).map(
+      ({ ownerId, alarmed }) => [ownerId, alarmed],
+    ),
   );
-  return (sources.github?.owners ?? []).map(({ ownerId }) => ({
-    ownerId,
-    alarmed: inspected.get(ownerId) ?? false,
-  }));
+  return (sources.github?.owners ?? []).flatMap(({ ownerId }) => {
+    const alarmed = inspected.get(ownerId) ?? false;
+    return alarmed || !refusals || refusals.githubKnown(ownerId)
+      ? [{ ownerId, alarmed }]
+      : [];
+  });
 }
 
 function buildTokenAlarmRows(input: {
@@ -270,13 +277,16 @@ function buildTokenAlarmRows(input: {
 export function ingestTokenAlarms({
   sources,
   commit,
+  refusals,
   ...input
 }: Omit<Parameters<typeof buildTokenAlarmRows>[0], "transitions"> & {
   readonly sources: SourcesConfig | undefined;
   readonly commit: PushStore["commitTokenAlarms"];
+  /** The owners' tokens GitHub refuses now. */
+  readonly refusals?: GithubRefusals | undefined;
 }): void {
   if (!sources) return;
-  const states = ownerAlarmStates(sources, input.nowMs);
+  const states = ownerAlarmStates(sources, input.nowMs, refusals);
   if (!states.length) return;
   commit(
     states,

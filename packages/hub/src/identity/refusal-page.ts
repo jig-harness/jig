@@ -1,17 +1,20 @@
-// Scope: what a person sees whose sign-in the provider verified and this Hub
-// gives nothing: who they are here, so an administrator can find them at the
-// provider, and why their groups gave nothing. It is plain HTML with no script,
-// and every word from the provider is text.
+// Scope: what a person sees whose sign-in opens no session. Where the provider
+// verified them and this Hub gives them nothing: who they are here, so an
+// administrator can find them at the provider, and why their groups gave
+// nothing. Where the sign-in itself failed: what to do next, and never a word
+// the provider sent about it. It is plain HTML with no script, and every word
+// from the provider is text.
 import type { GroupProblem } from "../core/viewer/group-access.ts";
 import type { ViewerProfile } from "../storage/viewers.ts";
 
 export interface RefusalPage {
-  readonly status: 403;
+  readonly status: 403 | 503;
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string;
 }
 
-const HEADERS = {
+/** What each answer of the sign-in routes carries. */
+export const PAGE_HEADERS = {
   "Content-Type": "text/html; charset=utf-8",
   "Cache-Control": "no-store",
   "Referrer-Policy": "no-referrer",
@@ -62,5 +65,33 @@ ${groups ? `<p>${GROUPS[groups]}</p>\n` : ""}<dl>${known.join("")}</dl>
 </body>
 </html>
 `;
-  return { status: 403, headers: HEADERS, body };
+  return { status: 403, headers: PAGE_HEADERS, body };
+}
+
+/** Why a sign-in ended before the Hub knew who the person is. */
+export type SignInProblem = "ended" | "refused" | "failed" | "unavailable";
+
+const PROBLEMS: Readonly<Record<SignInProblem, string>> = {
+  ended:
+    "This sign-in was used already, took longer than 10 minutes, or began in another browser.",
+  refused: "Your company's sign-in did not let you in.",
+  failed:
+    "This Hub could not check the answer of your company's sign-in. If it happens again, tell the administrator of this Hub.",
+  unavailable:
+    "Nobody can sign in at the moment. Whoever is signed in already can go on. Try again in a few minutes.",
+};
+
+export function signInPage(problem: SignInProblem): RefusalPage {
+  const body = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Not signed in</title></head>
+<body>
+<h1>You are not signed in</h1>
+<p>${PROBLEMS[problem]}</p>
+<p><a href="/auth/login">Sign in again</a></p>
+</body>
+</html>
+`;
+  const status = problem === "unavailable" ? 503 : 403;
+  return { status, headers: PAGE_HEADERS, body };
 }

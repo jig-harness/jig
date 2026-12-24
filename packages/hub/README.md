@@ -99,13 +99,20 @@ and that its recovery would succeed. A start refused by one of these checks
 leaves the log's fence alone, so it cannot stop a Hub that is serving. After
 them startup fences the independent log, replays the decisions this database
 missed and passes the recovered authority to the listeners, which sign host
-replies under that fence. Each start verifies every entry and payload of the
-log, and keeps only those after the local checkpoint in memory. An entry or a
-payload that was lost or changed on either side of the checkpoint refuses the
-start. A pause or a stopped recovery logs `hub.recovery-failure` once, with a
-closed code, the kind of partition and the entry it concerns, and never a
-message or a connection string. A cause that concerns no single entry, such as
-a fence that another start moved, names the last decision this Hub recorded.
+replies under that fence. Each start logs `hub.start-step` for every step of
+the start, with its fixed name and elapsed milliseconds, and `hub.started` with
+the whole start's milliseconds once the listeners are reported; a step is
+logged whether or not it crossed the loop-stall threshold. Each start verifies
+every entry and payload of the log, and keeps only those after the local
+checkpoint in memory. The rehearsal and the recovery after fencing each
+verify the retained chain. A lost or changed entry or payload on either side
+of the checkpoint refuses the start. A pause or a stopped recovery logs
+`hub.recovery-failure` once, with a closed code, the kind of partition and
+the entry it concerns. The event excludes messages and connection strings. For
+an entry that this release can't apply it also says
+[what the entry is and what is wrong](#rehearse-a-way-back). A
+cause that concerns no single entry, such as a fence that another start
+moved, names the last decision this Hub recorded.
 The two are left out when recovery stops before it can tell, as when the
 coordinator cannot be read. A new Hub's first start also records a six-minute
 [quarantine](#opening-recovered-storage) from the Hub's clock, and a later
@@ -403,8 +410,64 @@ only when it misses at most one decision, which is then replayed. Always run
 put back before the next start is the same database, and it starts.
 
 A restore refused as `recovery-unsafe` found a copy that does not belong to
-this recovery log, for example another installation's backup, and changed
-nothing in the log.
+this recovery log, for example another installation's backup, or a log with an
+entry that this release can't apply. It changed nothing in the log.
+
+#### Rehearse a way back
+
+A release that changes the database's schema can write decisions that the
+release before it can't replay. Then the older release's `restore` refuses, and
+no backup helps. Find out before you need it, with the **older** release's
+`main.js`, a backup that this release wrote, and the recovery log or a copy of
+it:
+
+```sh
+bun --no-env-file --no-install main.js rehearse-restore hub.json \
+  /srv/backups/hub.sqlite /srv/backups/recovery-log.sqlite
+```
+
+The command only reads the files you name, and restores on private copies in a
+new directory beside the database, which it then deletes. Keep enough free
+space there for the log and two databases. A rehearsal that is killed leaves
+that directory, `hub-restore-rehearsal-` and six characters: delete it, since
+it holds copies of both files. It needs none of the Hub's
+secrets. It prints one line and ends with exit code 0 only when this release can
+replay the whole log onto the database:
+
+```json
+{"rehearsed":{"replays":false,"refused":{"code":"invalid-database","partition":"repo","seq":412,"kind":"future_wait","problem":"unknown-kind"},"originalsUnchanged":true}}
+```
+
+- `replayed` counts the decisions it tried, when all of them apply. Only the
+  kinds of entries that this log holds are proven, so rehearse again with the
+  log of a Hub that has served for a while.
+- `refused` is the first entry that stopped it: the kind of partition, the
+  entry's number there, its `kind` (the table it writes) and, for an event, its
+  `family`.
+- `originalsUnchanged` compares SHA-256 digests of the files from before and
+  after. When a program changed them meanwhile, as a serving Hub does, a
+  rehearsal that found no fault ends as `hub-busy`: give it copies.
+
+It rehearses the replay alone. The real `restore` also checks the installed
+package's digest and the [source bindings](#source-bindings-at-a-restore).
+
+`restore` and `start` log the same fields in `hub.recovery-failure`:
+
+| `problem` | What stands in the way |
+| --- | --- |
+| `unknown-kind` | This release has no such table in its entries. |
+| `unknown-column` | The row has a column that this schema lacks. |
+| `missing-column` | The row lacks a column that this schema has. |
+| `refused-value` | A constraint of this schema refuses a value. |
+| `unreadable-value` | This release can store the row but not read it. |
+| `different-row` | The database holds another row than the entry replaces, as when it isn't this Hub's. |
+| `other-partition` | The row belongs to a partition that the entry may not change. |
+| `malformed` | The entry isn't in the log's form. |
+
+The older release must have this command itself. It rehearses a database and
+a log in files, not in PostgreSQL. The release
+notes of each release that moves the schema say "Way back after serving: yes"
+or "no". With no, plan the switch as forward-only.
 
 #### Source bindings at a restore
 
@@ -489,8 +552,9 @@ release cannot repeat. Go on with this release or a newer one.
 1. Open the dashboard origin in a browser. The auth listener serves Relay
    in `hub` and `both` modes. In `front` mode omit the auth listener and route
    browser requests to the feed listener. Preserve the public Host header.
-2. Try signing in with `GET /auth/login` on the auth listener. Expect
-   `not-found`: sign-in through an identity provider comes after the cutover.
+2. Open `/auth/login` on the auth listener. With the `oidc` settings of
+   [the company's identity provider](#people-of-the-companys-identity-provider)
+   it sends you there to sign in; without them it answers `not-found`.
 3. Request an item with `POST /feed/work/show` on the same dashboard
    origin as Relay. An anonymous request returns `unauthorized`. To read a
    stored item, let a viewer in and [follow the work](#follow-the-work).
@@ -664,7 +728,7 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
 | `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
 | `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. |
-| `pull-open` | A pull request that GitHub says closes the issue is open or a draft, or was not read since it changed. |
+| `pull-open` | A pull request that GitHub says closes the issue is open or a draft, or changed since the Hub read it. The Hub reads up to four changed ones again first, so the rest, and any that could not be read, still hold the issue back. The refusal names them, as many as fit, and counts the others. |
 | `source-unread`, `stale-evidence` | GitHub gave no usable answer, or the issue changed during each of three reads. |
 
 A Linear issue is named by the key that Linear shows:
@@ -2424,13 +2488,18 @@ new grant has a higher revision.
 
 ### People of the company's identity provider
 
-The Hub can decide what the people of one [OpenID Connect](../../GLOSSARY.md#oidc)
-provider may do. The page to sign in on is not there yet, so these settings
-let nobody in so far. They need `"authMode": "both"`:
+People can sign in with one [OpenID Connect](../../GLOSSARY.md#oidc) provider,
+and the Hub decides what each of them may do. The settings need
+`"authMode": "both"` and a `dashboardOrigin` with HTTPS, and every one of them
+is required:
 
 ```json
 "oidc": {
   "issuer": "https://company.example.com",
+  "clientId": "the-client-id",
+  "clientSecretFile": "/etc/jig-hub/oidc-client-secret",
+  "scopes": ["openid", "profile", "email", "groups"],
+  "endpointHosts": [],
   "groupClaim": "groups",
   "groupGrants": [
     {
@@ -2443,7 +2512,43 @@ let nobody in so far. They need `"authMode": "both"`:
 }
 ```
 
-Each entry names one group value as the provider sends it, and what it gives.
+At the provider, register a web application with the authorization code flow, a
+client secret and the redirect address `<dashboardOrigin>/auth/callback`. Put
+the secret alone in `clientSecretFile`, with mode `0600` and owned by the Hub's
+user. `scopes` holds `openid` and never `offline_access`. `endpointHosts` names
+the hosts, other than the issuer's, that the provider's endpoints are on. The
+provider must be at a public address and say that it takes `S256` code
+challenges. The Hub reads the settings and the secret when it starts.
+
+A person signs in at `/auth/login` on the `auth` listener. `?return=/some/page`
+names the page of the dashboard to go back to; anything else goes back to `/`.
+The provider sends the browser to `/auth/callback`, which opens a session of 12
+hours and ends the one the browser had. A sign-in can be completed once, within
+10 minutes, in the browser that began it, and not across a restart of the Hub.
+When two tabs of a browser begin their first sign-in at the same moment, only
+one of them can complete it, and the other says to sign in again.
+
+The Hub keeps at most 1,000 sign-ins open, and five per browser. It cannot tell
+apart the people who are not signed in yet, so whatever stands before the `auth`
+listener limits how often each of them may ask.
+
+When sign-in fails for a reason that the person cannot repair, the log has
+`hub.sign-in-failed` with a `code`, at most once a minute for each:
+
+| `code` | What to look at |
+| --- | --- |
+| `client-refused` | The client ID, or a secret that was replaced at the provider. |
+| `redirect-refused` | The provider answered with a redirect, which the Hub does not follow. |
+| `provider-unavailable` | The provider does not answer. Sessions that are open go on. |
+| `discovery-issuer-mismatch` | `issuer` is not exactly what the provider calls itself. |
+| `discovery-endpoint-refused` | An endpoint is on a host that `endpointHosts` does not name. |
+| `pkce-unsupported` | The provider does not list `S256`. |
+| `too-many-sign-ins` | 1,000 sign-ins are open. |
+
+Any other code says what was wrong with the provider's answer or its ID token.
+
+Each entry of `groupGrants` names one group value as the provider sends it, and
+what it gives.
 `"repositories": "all"` is every repository the Hub serves. `work.merge` and
 `fleet.admin` are refused there: give them per person, with `allow`.
 
@@ -2463,7 +2568,11 @@ Each entry names one group value as the provider sends it, and what it gives.
   `allow`.
 - Somebody with neither gets a page that says so, and the Hub keeps nothing
   about them.
-- A changed mapping counts when the Hub starts with it.
+- A changed mapping counts when the Hub starts with it. A changed `issuer` or
+  `groupClaim` also ends every session that was opened by signing in.
+- `POST /auth/logout-all` ends all of a person's sessions and the tokens made
+  from them. The provider's own session goes on, so signing in again may ask
+  for no password.
 
 ### Follow the work
 
@@ -3452,6 +3561,22 @@ renewals succeed again (without restarting the Hub), Health clears and one
 all-clear notice is sent. New Web Push subscriptions include token renewal
 alarms by default; devices enrolled before this release enable "A GitHub token
 renewal fails or recovers" on the Account page.
+
+When GitHub answers a read with 401, the Hub counts that owner's token as
+refused until GitHub answers it again; a static personal token counts too, and
+so does the registry token, shared or the owner's own, so a token refused at
+the start shows even though no read runs. Only an answer to the token in the
+file now counts: a late answer to a replaced token changes nothing. Health
+shows the owner as failed, with what to do: replace or renew the owner's token
+file, or the shared registry token file. Web Push sends the same token alarm
+and its all-clear. It needs nothing from GitHub, so a Hub whose only repository
+is refused still tells its viewers. A 403 or 404 for one item says nothing
+about the token and raises nothing. The Hub logs `hub.source-credential` once
+when a refusal begins (`state: refused`, `action: replace-token`, the source
+and owner) and once when it ends (`state: answered`). Linear's refused key is
+logged the same way, without a Health entry or a notice. The refusal is kept in
+memory. After a restart an alarm raised before it neither clears nor repeats
+until GitHub answers again.
 
 ### Reviewer health
 

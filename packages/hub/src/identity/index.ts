@@ -26,7 +26,9 @@ import { hostHandlers } from "./hosts.ts";
 import { joinHandlers } from "./joins.ts";
 import { viewerAdministration } from "./viewer-administration.ts";
 import { viewerHandlers } from "./viewer-handlers.ts";
+import { signInHandlers } from "./sign-in.ts";
 import { viewerSessions } from "./viewer-sessions.ts";
+import type { PullReader } from "../viewer/linked-pulls.ts";
 import { leaseHandlers, type OfferedTarget } from "../work/leases.ts";
 import { ownerLeaseHandlers } from "../work/owner-leases.ts";
 import { worldHandlers } from "../work/world.ts";
@@ -39,6 +41,8 @@ export interface HubHandlerOptions extends HubIdentityOptions {
   readonly offeredTarget?: (offerId: string) => OfferedTarget | undefined;
   /** Without it this Hub takes part in no rolling upgrade. */
   readonly rollout?: RolloutOptions | undefined;
+  /** Reads and names a pull request in the way of a retry. */
+  readonly pullReader?: PullReader | undefined;
 }
 
 export async function createHubIdentity({
@@ -46,15 +50,18 @@ export async function createHubIdentity({
   offeredTarget = () => undefined,
   merge,
   rollout,
+  pullReader,
   ...options
 }: HubHandlerOptions) {
   const context = identityContext(options);
   const viewers = await viewerSessions(context);
   const { feed, auth } = viewerHandlers(context, viewers);
+  const signIn = companySignIn(context, viewers);
   const controls: Readonly<Record<string, HubHandler>> = controlHandlers(
     context,
     viewers,
     repositoryOf,
+    pullReader,
   );
   const mergeOptions: MergeOptions = {
     repositories: merge?.repositories ?? [],
@@ -86,7 +93,12 @@ export async function createHubIdentity({
         ...gcCandidateHandlers(context),
         ...worldHandlers(context),
       },
-      auth: { ...auth, ...controls, ...merges },
+      auth: {
+        ...auth,
+        ...controls,
+        ...merges,
+        ...signInHandlers(context, viewers, signIn),
+      },
       feed: { ...feed, ...controls, ...merges },
     },
     administration: {
@@ -96,7 +108,7 @@ export async function createHubIdentity({
     },
     viewers,
     /** What follows once a company's ID token is checked. */
-    signIn: companySignIn(context, viewers),
+    signIn,
     /** What a joining host pins before its first request. */
     keyFingerprint: context.hubKeyFingerprint,
   };

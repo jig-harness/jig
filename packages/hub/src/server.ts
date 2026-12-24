@@ -99,7 +99,11 @@ function writeFrame(
   close: boolean,
 ): void {
   if (response.destroyed) return;
-  const headers = Object.fromEntries(frame.headers);
+  const headers: Record<string, string | string[]> = Object.fromEntries(
+    frame.headers,
+  );
+  const cookies = frame.headers.getSetCookie();
+  if (cookies.length) headers["set-cookie"] = cookies;
   if (close) headers.Connection = "close";
   response.writeHead(frame.status, headers);
   response.end(frame.bytes);

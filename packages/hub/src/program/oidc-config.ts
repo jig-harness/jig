@@ -1,9 +1,9 @@
-// Scope: the settings of the company's identity provider that decide who may
-// do what: its issuer, and what each mapped group gives.
+// Scope: the settings of the company's identity provider: how people sign in
+// there, and what each group it names gives them here.
 import type { ViewerCapability } from "@jig/protocol/contract";
 import type { GroupGrant } from "../core/viewer/group-access.ts";
 import { uniqueSorted } from "../core/viewer/sorted.ts";
-import { exact, fail, list } from "./fields.ts";
+import { exact, fail, list, path } from "./fields.ts";
 
 // `work.merge` needs the person's GitHub login and `fleet.admin` a decision per
 // person, so no group gives either.
@@ -17,9 +17,21 @@ const REPOSITORY = /^(?=.{3,200}$)[a-z0-9._-]+\/[a-z0-9._-]+$/;
 const CLAIM = /^[\x21-\x7e]{1,128}$/;
 const MAX_GRANTS = 200;
 const MAX_REPOSITORIES = 500;
+const CLIENT_ID = /^[\x21-\x7e]{1,256}$/;
+const CLIENT_SECRET = /^[\x21-\x7e]{8,1024}$/;
+// What a scope token may hold (RFC 6749, section 3.3).
+const SCOPE = /^[\x21\x23-\x5b\x5d-\x7e]{1,128}$/;
+const HOST = /^(?=.{1,253}$)[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
+const MAX_SCOPES = 20;
+const MAX_HOSTS = 10;
 
 export interface OidcSettings {
   readonly issuer: string;
+  readonly clientId: string;
+  readonly clientSecretFile: string;
+  readonly scopes: readonly string[];
+  /** Hosts beside the issuer's that the provider's endpoints may be on. */
+  readonly endpointHosts: readonly string[];
   readonly groupClaim: string;
   readonly groupGrants: readonly GroupGrant[];
 }
@@ -91,30 +103,90 @@ function groupGrant(value: unknown): GroupGrant {
   };
 }
 
+function scope(value: unknown): string {
+  if (value === "offline_access")
+    return fail(
+      "Invalid oidc scopes: the Hub keeps no token of the provider, so it asks for no offline_access",
+    );
+  return typeof value === "string" && SCOPE.test(value)
+    ? value
+    : fail("Invalid oidc scopes");
+}
+
+function scopes(value: unknown): readonly string[] {
+  const read = list(value, "oidc scopes", MAX_SCOPES, scope, itself);
+  return read.includes("openid")
+    ? read
+    : fail("Invalid oidc scopes: openid is needed");
+}
+
+const endpointHost = (value: unknown): string =>
+  typeof value === "string" && HOST.test(value)
+    ? value
+    : fail("Invalid oidc endpointHosts: name hosts in lower case, no address");
+
+const isEmpty = (value: unknown) => Array.isArray(value) && !value.length;
+
+/** The client secret, as its file holds it. */
+export function clientSecret(content: string): string {
+  const secret = content.trim();
+  return CLIENT_SECRET.test(secret)
+    ? secret
+    : fail("Invalid oidc client secret");
+}
+
 /** A company's people reach the first delivery through the front only, so the
- * Hub must serve both the front's viewers and signed-in ones. */
+ * Hub must serve both the front's viewers and signed-in ones. Browsers keep
+ * and send the sign-in's cookies over HTTPS only. */
 export function readOidc(
   value: unknown,
-  authMode: unknown,
+  hub: { readonly authMode?: unknown; readonly dashboardOrigin?: unknown },
 ): OidcSettings | undefined {
   if (value === undefined) return undefined;
-  if (authMode !== "both") return fail("oidc needs authMode both");
-  exact(value, ["issuer", "groupClaim", "groupGrants"]);
-  const { groupClaim, groupGrants } = value;
+  if (hub.authMode !== "both") return fail("oidc needs authMode both");
+  const { dashboardOrigin } = hub;
+  if (
+    typeof dashboardOrigin !== "string" ||
+    !dashboardOrigin.startsWith("https://")
+  )
+    return fail("oidc needs a dashboardOrigin with HTTPS");
+  exact(value, [
+    "issuer",
+    "clientId",
+    "clientSecretFile",
+    "scopes",
+    "endpointHosts",
+    "groupClaim",
+    "groupGrants",
+  ]);
+  const { clientId, endpointHosts, groupClaim, groupGrants } = value;
+  if (typeof clientId !== "string" || !CLIENT_ID.test(clientId))
+    return fail("Invalid oidc clientId");
   if (typeof groupClaim !== "string" || !CLAIM.test(groupClaim))
     return fail("Invalid oidc groupClaim");
   return {
     issuer: issuer(value.issuer),
+    clientId,
+    clientSecretFile: path(value.clientSecretFile),
+    scopes: scopes(value.scopes),
+    endpointHosts: isEmpty(endpointHosts)
+      ? []
+      : list(
+          endpointHosts,
+          "oidc endpointHosts",
+          MAX_HOSTS,
+          endpointHost,
+          itself,
+        ),
     groupClaim,
-    groupGrants:
-      Array.isArray(groupGrants) && !groupGrants.length
-        ? []
-        : list(
-            groupGrants,
-            "oidc groupGrants",
-            MAX_GRANTS,
-            groupGrant,
-            ({ group }) => group,
-          ),
+    groupGrants: isEmpty(groupGrants)
+      ? []
+      : list(
+          groupGrants,
+          "oidc groupGrants",
+          MAX_GRANTS,
+          groupGrant,
+          ({ group }) => group,
+        ),
   };
 }
