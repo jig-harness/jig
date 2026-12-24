@@ -55,6 +55,12 @@ export function returnSchema(args: readonly string[]) {
     const { storage } = checked("invalid-configuration", () =>
       readConfig(file, "provision"),
     );
+    if (storage.postgres)
+      throw new Refusal(
+        "invalid-configuration",
+        undefined,
+        "no release before this one keeps its database in PostgreSQL",
+      );
     checked("storage-unavailable", () => {
       verifyStored(storage);
       returnTo(storage.databasePath, takeAway);

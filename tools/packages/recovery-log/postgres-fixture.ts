@@ -1,4 +1,5 @@
 import type { SQL, Socket } from "bun";
+import { documentedGrants } from "./documented-grants.ts";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../../packages/hub/src/recovery-log/port.ts";
 import { HubFixtureError } from "../hub-server-data.ts";
 import { disposableDatabase } from "../postgres-test-database.ts";
@@ -100,10 +101,7 @@ export async function recoveryDatabase(
     await owner`SET search_path TO public`;
     for (const file of sqlFiles)
       await owner.unsafe(await Bun.file(new URL(file, root)).text()).simple();
-    const readme = await Bun.file(
-      new URL("packages/hub/README.md", root),
-    ).text();
-    const grants = (readme.match(/```sql\n([\s\S]*?)\n```/)?.[1] ?? "")
+    const grants = (await documentedGrants())
       .replaceAll("hub_writer", roles.writer)
       .replaceAll("recovery_operator", roles.operator);
     await owner.unsafe(grants).simple();

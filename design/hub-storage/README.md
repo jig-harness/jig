@@ -45,8 +45,12 @@ Use typed, collision-free encodings of stable repository, tracker and
 host identities. Instance identity is implicit only inside this database.
 Include it in external references, log entries, exports, jobs and caches.
 
-Both engines run the same design SQL. Store identifiers and closed
-enums as text, canonical [`RFC 8785`](../hub-protocol/ordering-and-recovery.md#canonical-encodings-and-digest-definitions)
+Both engines run the same design tables and indexes. The SQL is written in
+SQLite's dialect; PostgreSQL replaces the consumed-time trigger with its
+own form ([trial/consumed-time.ts](trial/consumed-time.ts)), and the Hub's
+[PostgreSQL schema](../../packages/hub/src/storage/postgres/schema.ts)
+lists the same translation for the migration steps. Store identifiers and
+closed enums as text, canonical [`RFC 8785`](../hub-protocol/ordering-and-recovery.md#canonical-encodings-and-digest-definitions)
 JSON as text, digests with their algorithm prefix, flags as constrained
 integers and time as integer epoch milliseconds. Bind counters and
 milliseconds as exact integers within the wire schema's bounds. Reject
@@ -110,9 +114,33 @@ personal credentials or worker secrets.
   the connection closes, within about 25 seconds when the machine vanished,
   and after a minute when the Hub stands still.
 
-A rehearsal of a recovery, and proof after a crash that this is the database the
-last run wrote, still need a SQLite file. No Hub can be configured to open
-PostgreSQL yet.
+A PostgreSQL text can't hold the character NUL, and people write the texts that
+the Hub stores. The characters U+FDD0 U+FDD1 stand for it there, and the escape
+in a document changes in the same way. A text that has U+FDD0 of its own gets
+U+FDD2 after it. The connection exchanges them on the way in and out, so every
+text comes back as it was. Such a text sorts elsewhere than in SQLite, which no
+statement of the Hub relies on.
+
+`tools/packages/hub-postgres-storage.test.ts` runs the storage tests of the
+SQLite file once more on PostgreSQL. A test that is about the file itself,
+SQLite's driver or its query plan is left out there. Like every
+`hub-postgres-*.test.ts`, it needs a server made for tests, with its address in
+`JIG_HUB_POSTGRES_TEST_URL`; without the address it is skipped, and the run
+still passes.
+
+- **A recovery is tried first.** What the log holds beyond the database is
+  written in one transaction and undone, and only then the log's fence moves. A
+  Hub that still serves is refused its decisions while that takes, and loses
+  none.
+- **The same proof against a copy.** Beside its own files the Hub keeps the
+  count of the last commit, as it does for a SQLite file. A server that lost
+  commits, a restored one, or a missing count asks for a restore.
+- **The installed Hub is still one file.** The build puts the worker thread's
+  program inside it, so the digest of the Hub covers it.
+
+The [Hub's README](../../packages/hub/README.md#the-database-in-postgresql) says
+how to configure one. A backup is the server's own: the Hub's `backup` command
+copies only a file.
 
 ### Durable records from first use
 
@@ -139,10 +167,10 @@ table leaves out.
 | --- | --- | --- | --- | --- | --- |
 | `approval` | Pull, in its repository partition | The pull | The forge's `decision`, its `coverage`, the comparison (`baseRef`, `headSha`, `baseSha`), optional `requirementsDigest` and `decisionChangedAtMs`, and `reviewDigest` | `OP-SRC-06`, refreshed by `OP-SRC-03` | `OP-SRC-03`, `OP-SRC-06` and the approval columns of `source_item` and merge readiness |
 | `breaker` | Registered outbound key, in the work partition | Immutable registration | `recoveryEpoch`, `probeGeneration`, `backoffStep` and one `state` [hold state](#outbound-holds) | The hub's governed outbound calls, including `OP-SRC-03`, `OP-SRC-04`, `OP-EXT-01` and `OP-EXT-03` | Health holds in `health.check` (`OP-ID-12`) and the dashboard's Health view |
-| `outbound-budget` | Registered outbound key, in the work partition | Immutable registration | The `windowStartAtMs` of the hour and the `grantedUnits` taken from its allowance so far. Only the latest revision is kept | The hub's governed outbound calls, including `OP-SRC-03`, `OP-SRC-04`, `OP-EXT-01` and `OP-EXT-03` | The hub's governed outbound calls, before they [take another block](#outbound-holds) |
+| `outbound-budget` | Registered outbound key, in the work partition | Immutable registration | The `windowStartAtMs` of the hour and the `grantedUnits` taken from its allowance so far. Only the latest revision is kept | The hub's governed outbound calls, including `OP-SRC-03`, `OP-SRC-04`, `OP-EXT-01` and `OP-EXT-03` | The hub's governed outbound calls (`OP-SRC-03`, `OP-SRC-04`, `OP-EXT-01` and `OP-EXT-03`), before they [take another block](#outbound-holds) |
 | `delivery-attempt` | GitHub App, repository and delivery identifier, in the work partition, with the attempt count as the revision | The work partition | Empty | `OP-SRC-01` | `OP-SRC-01` |
 | `delivery-repair` | GitHub App and repository, in the work partition, with the reconciled delivery time as the revision | The work partition | Empty | `OP-SRC-01` | `OP-SRC-01` |
-| `delivery` | Authenticated payload identity, in the source's partition | The source target | The `bodyDigest` and authenticated `authenticatedIdentity` for deduplication, the `pendingRefresh` or `sealedBody`, and the unsigned `providerDeliveryId` retained only as a diagnostic hint | `OP-SRC-01`, `OP-SRC-02` | `OP-SRC-01`, `OP-SRC-02`, authenticated redelivery deduplication and the refresh queue |
+| `delivery` | Authenticated payload identity, in the source's partition | The source target | The `bodyDigest` and authenticated `authenticatedIdentity` for deduplication, the `pendingRefresh` or `sealedBody`, and the unsigned `providerDeliveryId` retained only as a diagnostic hint | `OP-SRC-01`, `OP-SRC-02` | `OP-SRC-01`, `OP-SRC-02` and `OP-SRC-03`, authenticated redelivery deduplication and the refresh queue |
 | `delivery-refresh` | Authenticated payload identity, in the source's partition | The source target | The `capturedWatermark` of the trusted read or verified absence covering the receipt | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-08` | `OP-SRC-01`, `OP-SRC-02` |
 | `issue-offer-clock` | Issue work in the work partition | Latest offer ID | The row time is the time the Hub made that offer | The Hub when it offers an issue | The Hub when it orders issues to offer |
 | `offered-scope` | Acceptance work, in the work partition | The work's evidence revision | The `scope` event identity and `revision`, `criteriaDigest` and `requiredPulls` the offer carried | The hub, when it offers `OP-HOST-15` | `OP-HOST-07` and the scope an acceptance verdict covers |
@@ -156,14 +184,14 @@ table leaves out.
 | `connector-unconfirmed` | Connector event, in the target's source partition, with the event's own revision | The target | The `sourceRevision` of the trusted read that did not bear the event out | Written by `OP-SRC-03` and `OP-SRC-04`, removed by these, `OP-SRC-05` and `OP-SRC-06` when the event is stated again | `OP-SRC-05`, `OP-SRC-06`, which may leave the event out of a later report |
 | `trusted-confirmation` | Source target, in its source partition | The target | What one governed read confirmed: its `kind`, the `sourceRevision` the hub allocated, `coverage`, `factFamilies`, the `evidenceRevision` that recorded it, the source's own `sourceUpdatedAtMs` and the `capturedWatermark` the read started from | `OP-SRC-03`, `OP-SRC-04` | `OP-SRC-03`, `OP-SRC-04`, to allocate the next revision and to date a gap, and the hub for the check state of a commit |
 | `base-move` | Repository | Repository | The `ref` whose stored mergeability was retired | `OP-SRC-01`, `OP-SRC-03`, `OP-EFF-10` | `OP-SRC-03` |
-| `mergeability-attempt` | Pull, in its repository partition | The pull | The `watermark`, the start `since`, the `next` read, the last time the forge was `asked` and whether it is still `unanswered` | `OP-SRC-03` | The hub and the viewer |
-| `readiness-attempt` | Pull, in its repository partition | The pull | The `watermark`, the `headSha`, the start `since` of unsuccessful full readiness reads and the last time the forge was `asked` for one | `OP-SRC-03` | The hub and the viewer |
+| `mergeability-attempt` | Pull, in its repository partition | The pull | The `watermark`, the start `since`, the `next` read, the last time the forge was `asked` and whether it is still `unanswered` | `OP-SRC-03` | The hub (`OP-SRC-03`) and the viewer (`OP-VIEW-02`, `OP-VIEW-03`) |
+| `readiness-attempt` | Pull, in its repository partition | The pull | The `watermark`, the `headSha`, the start `since` of unsuccessful full readiness reads and the last time the forge was `asked` for one | `OP-SRC-03` | The hub (`OP-SRC-03`) and the viewer (`OP-VIEW-02`, `OP-VIEW-03`) |
 | `publisher-base-move` | Repository | Repository | The `ref` retired in the work partition, and the repository's `through` cursor after it applies the event | `OP-EFF-10`, `OP-SRC-03` | `OP-SRC-03` |
-| `pull-readiness` | Pull, in its repository partition | The pull | The comparison’s check and policy `facts`, its `verdict`, and the `evidenceRevision` and `expiresAtMs` that bind it. `roundWait` keeps the start and evidence of a wait on this head | `OP-SRC-03` | The Hub in Work and Merge reads |
-| `repair-place-wait` | Taken-over pull, in its repository partition | The pull | The current wait `reason` and its first observation time. The Hub removes this record when the wait ends | The Hub when it checks repair places | The Hub for automatic takeovers and Work |
-| `reviewer-health` | Managed base, in its repository partition | The managed base | `health` holds reviewer activity, waiting heads and the recovery or start of an incident. `policyObservedAtMs` records when the latest policy read began | `OP-SRC-03` | The Hub when offering, claiming and reporting Health |
-| `pull-settlement` | Pull that an attempt opened or an owner handed over, in its repository partition, with one revision for each change of its end | The pull | The `outcome` (`merged`, `closed` or `reopened`) and, for a merge, the `mergeSha` GitHub names. A merge is final | `OP-SRC-03` | The Hub, to offer the one follow-up of a merge, and Work and Merge reads |
-| `pull-takeover` | Pull that an attempt did not open and an owner handed over, in its repository partition, with one revision for each change of the issue behind it | The work ID of the issue behind it | Its `repo`, `branch` and `baseBranch`, the work ID of the `issue` behind it (its own number when there is none), and the `actor`, `configured-author` when nobody named it | The hub, through the operator's `take-over` command, or by itself for an author that the configuration lists | The hub, wherever it asks whether it looks after the pull: repair rounds, the follow-up, merges, and Work and Merge reads |
+| `pull-readiness` | Pull, in its repository partition | The pull | The comparison’s check and policy `facts`, its `verdict`, and the `evidenceRevision` and `expiresAtMs` that bind it. `roundWait` keeps the start and evidence of a wait on this head | `OP-SRC-03` | The Hub in Work and Merge reads (`OP-VIEW-02`, `OP-VIEW-03`, `OP-VIEW-04`, `OP-VIEW-05`) |
+| `repair-place-wait` | Taken-over pull, in its repository partition | The pull | The current wait `reason` and its first observation time. The Hub removes this record when the wait ends | The Hub when it checks repair places | The Hub for automatic takeovers and Work (`OP-VIEW-02`, `OP-VIEW-03`) |
+| `reviewer-health` | Managed base, in its repository partition | The managed base | `health` holds reviewer activity, waiting heads and the recovery or start of an incident. `policyObservedAtMs` records when the latest policy read began | `OP-SRC-03` | The Hub when offering, claiming and reporting Health (`OP-HOST-01`, `OP-HOST-04`, `OP-VIEW-02`, `OP-VIEW-03`) |
+| `pull-settlement` | Pull that an attempt opened or an owner handed over, in its repository partition, with one revision for each change of its end | The pull | The `outcome` (`merged`, `closed` or `reopened`) and, for a merge, the `mergeSha` GitHub names. A merge is final | `OP-SRC-03` | The Hub, to offer the one follow-up of a merge (`OP-HOST-01`, `OP-HOST-04`), and Work and Merge reads (`OP-VIEW-02`, `OP-VIEW-03`) |
+| `pull-takeover` | Pull that an attempt did not open and an owner handed over, in its repository partition, with one revision for each change of the issue behind it | The work ID of the issue behind it | Its `repo`, `branch` and `baseBranch`, the work ID of the `issue` behind it (its own number when there is none), and the `actor`, `configured-author` when nobody named it | The hub, through the operator's `take-over` command, or by itself for an author that the configuration lists | The hub, wherever it asks whether it looks after the pull: repair rounds, the follow-up, merges (`OP-HOST-01`, `OP-HOST-04`), and Work and Merge reads (`OP-VIEW-02`, `OP-VIEW-03`) |
 | `owner-priorities` | The one individual setting, in the directory partition, with one revision for each change | The setting itself | The `revision` that the individual priorities record states, the `record` and the `weights` as JSON text, and the operating-system `actor`. A `record` of null says that the setting was removed. No version is removed | The hub, through the operator's `priorities` command | The hub, wherever it orders issues to offer |
 | `inbox-message` | One sender's message under one idempotency key, in the work partition, written once | The repository, in lower case | The `sender`'s principal, the `repoId`, the `workId` it concerns or null, the `kind` (`message` or `question`), the `dueAtMs` and the `device` (`phone` or `computer`), each null when not stated, and the `contentDigest` of its free text: the message, what an answer frees and where to answer. The text is sensitive evidence beside the log, under the message and its post time. Every ten minutes the Hub's upkeep purges the text of messages posted 14 days or more before, then removes their records; a failed purge leaves the record for the next pass. It never answers a parked decision, authorizes a write or changes what is eligible | `OP-EXT-12` | `OP-EXT-13`, the Inbox |
 | `coverage-gap` | Source target, or the whole scope of a scan, in its source partition | The target | The `status` (`open` or `closed`), the closed-list `reason` nobody could read it, `holdUntilAtMs` for the earliest retry when known, and the `watermark` the target had when the gap was written | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-08` | `OP-SRC-03`, `OP-SRC-04`, through the refresh queue |
@@ -826,6 +854,22 @@ locks, budgets, replay outcomes, deletions and pending requests.
 Verify destination checkpoints against the same independent log.
 Rebuild derived streams and invalidate cached cursors. Require the
 same proof before switching back.
+
+The Hub's [`transfer` command](../../packages/hub/README.md#move-an-existing-hub-to-postgresql-or-back)
+does this between SQLite and PostgreSQL, in both directions:
+
+- **The source is frozen by the log.** Only the database of the last run is
+  taken, and only after that run recorded its clean end. A rehearsed recovery
+  checks its partition heads against the log first.
+- **All tables go, in one transaction.** That includes the numbers of the rows
+  whose order statements ask for. The digest of a table covers the sorted
+  digests of its rows, with a null, a number and a text each in a form of its
+  own, so it doesn't depend on how an engine sorts. The rows are read back
+  from the destination inside the transaction. `head_change` isn't written:
+  the destination's own triggers make it, and it is compared all the same.
+- **The fence decides who goes on.** Both databases then match the log's last
+  run. The first start from either moves the fence, which shuts the other out.
+  Streams and cursors are then what they are after any restart.
 
 On restore advance the independent recovery epoch before any listener
 opens. Cancel old challenges and cursors. Quarantine at least six

@@ -1,0 +1,99 @@
+---
+// The documentation's tree (lib/docs-nav.ts), with the page's own place in it
+// marked and the pages below that place listed under it.
+import { DOCS_GROUPS, docsPlace } from "../lib/docs-nav.ts";
+
+const here = Astro.url.pathname.replace(/\/?$/, "/");
+const place = docsPlace(here);
+const mark = (href: string, within: boolean) => (here === href ? "page" : within ? "true" : undefined);
+---
+
+<nav class="tree" aria-label="Documentation">
+  <a class="top" href="/docs/" aria-current={mark("/docs/", false)}>Documentation</a>
+  {
+    DOCS_GROUPS.map((g) => (
+      <>
+        <span class="group">{g.title}</span>
+        <ul>
+          {g.links.map((l) => {
+            const inside = place?.entry.href === l.href;
+            return (
+              <li>
+                <a href={l.href} aria-current={mark(l.href, inside)}>{l.label}</a>
+                {inside && place.family.length > 0 && (
+                  <ul class="family">
+                    {place.family.map((m) => (
+                      <li>
+                        <a href={m.href} aria-current={mark(m.href, place.member?.href === m.href)}>{m.label}</a>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </>
+    ))
+  }
+</nav>
+
+<style>
+  .tree {
+    font-size: 14px;
+    line-height: 1.42;
+  }
+  a {
+    display: flex;
+    align-items: center;
+    min-height: 34px;
+    padding: 5px 8px 5px 12px;
+    border-left: 1px solid var(--line);
+    color: var(--muted);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  a:hover,
+  a[aria-current="page"] {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 7%, transparent);
+    color: var(--accent);
+  }
+  a[aria-current="true"] {
+    color: var(--ink);
+  }
+  .top,
+  .top:is(:hover, [aria-current]) {
+    padding-left: 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font-size: 17px;
+    font-weight: 750;
+  }
+  .group {
+    display: block;
+    margin: 20px 0 6px;
+    color: var(--ink);
+    font-weight: 750;
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .family {
+    border-left: 1px solid var(--line);
+  }
+  .family a {
+    min-height: 30px;
+    padding-left: 22px;
+    font-size: 13.5px;
+  }
+  @media (max-width: 760px) {
+    a,
+    .family a {
+      min-height: var(--tap);
+    }
+  }
+</style>

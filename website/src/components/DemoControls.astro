@@ -1,0 +1,32 @@
+---
+// What stands in the bar of the live demo: Pause, and Reset, which brings the
+// sample team back to its start (scripts/dashboard-demo.ts).
+import PauseButton from "./PauseButton.astro";
+---
+
+<PauseButton class="plain" />
+<button type="button" class="reset" data-demo-reset disabled>Reset</button>
+
+<style>
+  :global(.pause.round.plain) {
+    border-color: transparent;
+  }
+  .reset {
+    min-height: var(--tap);
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--r);
+    background: none;
+    color: var(--accent);
+    font: 700 13.5px var(--sans);
+    cursor: pointer;
+  }
+  .reset:hover:enabled {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+  .reset:disabled {
+    color: var(--muted);
+    cursor: default;
+  }
+</style>

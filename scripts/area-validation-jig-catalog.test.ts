@@ -42,6 +42,9 @@ test("on Jig's catalog a change to a file only its own skill uses runs that skil
   expect(paths).not.toContain("./website/");
 });
 
+/** The site serves the app on sample data, so it is built and checked too. */
+const IN_THE_SITE = new Set(["package-app", "package-protocol"]);
+
 test.each([
   [
     pkgFile("protocol", "src/index.ts"),
@@ -63,7 +66,7 @@ test.each([
     const plan = planOf(file);
     expect(plan.areas).toContain(areaId);
     expect(plan.areas).not.toContain("drive-pr");
-    expect(plan.areas).not.toContain("website");
+    expect(plan.areas.includes("website")).toBe(IN_THE_SITE.has(areaId));
     expect(plan.areas).not.toContain("tools-procedures");
     const dirs = [...extraDirs, "./tools/design/", "./tools/packages/"].sort();
     const legs = testsOf(plan.matrix);

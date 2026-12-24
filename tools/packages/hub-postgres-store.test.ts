@@ -17,6 +17,7 @@ import {
   openPostgresStorage,
   provisionPostgres,
 } from "../../packages/hub/src/storage/postgres/connection.ts";
+import { migratePostgresHub } from "../../packages/hub/src/storage/postgres/schema.ts";
 import { awaitCount } from "../../packages/hub/src/storage/postgres/standstill.ts";
 import {
   type ContractEngine,
@@ -218,6 +219,39 @@ for (const at of ["pg_terminate_backend", "pg_xact_status"])
     },
     60_000,
   );
+
+test.skipIf(!address)(
+  "a decision that outlives an unanswered statement is refused as one that waited too long",
+  async () => {
+    await using store = await postgres();
+    await using proxy = await cutProxy(store.database.url);
+    // Long enough for the statements before that one, also on a busy machine.
+    using hub = await openPostgresStorage({
+      ...store.config,
+      url: proxy.url.href,
+      timeoutMs: 5 * STANDSTILL,
+    });
+    await proxy.breakAt({ at: "AS unanswered", how: "answer-lost" });
+    await turn();
+    // As a gathered decision does: one part fails, and the others go on.
+    expect(
+      hub.mutate("work", [], (tx) => {
+        order(tx, "slow");
+        tx.run("SAVEPOINT part");
+        expect(() => tx.all("SELECT 1 AS unanswered")).toThrow(
+          "no answer within",
+        );
+        tx.run("ROLLBACK TO part");
+        return accepted;
+      }),
+    ).toEqual({ ok: false, code: "busy", postgresCode: "deadline" });
+    expect(await proxy.broken()).toBe(true);
+    await turn();
+    expect(orders(hub.db)).toEqual([]);
+    expect(hub.mutate("work", [], work("next"))).toEqual(accepted);
+  },
+  60_000,
+);
 
 test.skipIf(!address)(
   "many statements together keep the Hub waiting no longer than one may",
@@ -482,6 +516,30 @@ test.skipIf(!address)(
         /identity mismatch/,
       );
     await provisionPostgres(store.config);
+    await store.database
+      .owner`INSERT INTO partition_head VALUES ('host:other','tracker',0,NULL,NULL)`;
+    expect(
+      await openPostgresStorage(store.config).then(() => "opened", String),
+    ).toMatch(/invalid tracker partition identity/);
+    await store.database.owner`DELETE FROM partition_head WHERE p='host:other'`;
+    // Its own Hub, an earlier release, must still open what was refused here.
+    await using older = await disposableDatabase(
+      address ?? "",
+      "storage",
+      [],
+      "C",
+    );
+    await migratePostgresHub(older.owner, { target: 5 });
+    await older.owner`INSERT INTO instance_root VALUES (1,'other',1,'d',0)`;
+    expect(
+      await provisionPostgres({
+        ...store.config,
+        url: older.url.href,
+      }).then(() => "opened", String),
+    ).toMatch(/identity mismatch/);
+    expect([
+      ...(await older.owner`SELECT version::int AS version FROM hub_schema`),
+    ]).toEqual([{ version: 5 }]);
     await store.database
       .owner`UPDATE partition_head SET applied_seq=9007199254740992 WHERE p='work'`;
     expect(

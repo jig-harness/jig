@@ -192,7 +192,7 @@ const readReviews = (tx: Queries, pulls: readonly SourceItemRef[]) =>
       sql`(o.p,o.binding) IN ${pairsOf(pulls)}
         AND +o.source IN ('forge-review-page','forge-thread','forge-finding','forge-landed')
         AND (+o.source='forge-thread' OR ${newestSql})
-        ORDER BY o.observed_ms,o.revision`,
+        ORDER BY o.observed_ms,o.revision,o.event_id`,
     ),
     ({ partition, binding }) => itemKey(partition, binding),
   );

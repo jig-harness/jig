@@ -3,9 +3,9 @@
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import type { WaitReason } from "../core/eligibility/index.ts";
 import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
-import type { GithubRepository } from "../intake/github-reader.ts";
 import { LINEAR_WORKFLOW } from "../intake/linear-facts.ts";
 import { issueTarget } from "../intake/targets.ts";
+import { routeRefusalText } from "../intake/team-repositories.ts";
 import {
   OPEN_PICKUP_WORKFLOWS,
   type PickupWorkState,
@@ -23,6 +23,7 @@ import type {
   ResolvedClaimAssignee,
   VerifiedLinearSetup,
 } from "./bind-source-check.ts";
+import { type LinearTeamTarget, teamRepositories } from "./issue-offers.ts";
 import {
   type Answers,
   linearIssueNames,
@@ -69,7 +70,6 @@ function intakeExclusionReasons(
   issue: LinearCheckIssue,
   rules: {
     readonly checkedTeamIds: ReadonlySet<string>;
-    readonly teamRepositories: Readonly<Record<string, string>> | undefined;
     readonly pickupLabel: string | undefined;
   },
 ): IssueExclusionReason[] {
@@ -78,11 +78,6 @@ function intakeExclusionReasons(
     reasons.push({
       kind: "team",
       detail: `team ${issue.team.key} (${issue.team.id}) is outside the checked team(s)`,
-    });
-  } else if (!rules.teamRepositories?.[issue.team.id]) {
-    reasons.push({
-      kind: "team",
-      detail: `team ${issue.team.key} (${issue.team.id}) has no mapping in sources.linear.teamRepositories`,
     });
   }
   if (rules.pickupLabel === undefined) {
@@ -335,7 +330,6 @@ export function liveCandidateIssueIds(
   issues: readonly LinearCheckIssue[],
   rules: {
     readonly checkedTeamIds: ReadonlySet<string>;
-    readonly teamRepositories: Readonly<Record<string, string>> | undefined;
     readonly pickupLabel: string | undefined;
   },
 ): readonly string[] {
@@ -357,17 +351,17 @@ function registerBlockers(
 
 export function classifyCheckIssues(options: {
   readonly organizationId: string;
-  readonly repository: GithubRepository;
+  readonly team: LinearTeamTarget;
+  /** The IDs of the repositories confirmed for the team. */
+  readonly confirmed: ReadonlySet<string>;
   readonly issues: readonly LinearCheckIssue[];
-  readonly checkedTeamIds: ReadonlySet<string>;
-  readonly teamRepositories: Readonly<Record<string, string>> | undefined;
   readonly pickupLabel: string | undefined;
   readonly claimState: LinearStateInfo | undefined;
   readonly claimAssignee: ResolvedClaimAssignee | undefined;
   readonly nowMs: number;
   readonly hubWork?:
     | (Pick<PickupWorkStates, "quarantine" | "states"> & {
-        readonly holdLabels?: RepoHoldLabels;
+        readonly holdLabels?: ReadonlyMap<string, RepoHoldLabels>;
       })
     | undefined;
 }): {
@@ -376,11 +370,13 @@ export function classifyCheckIssues(options: {
 } {
   const names = linearIssueNames(GITHUB_FORGE, {
     organizationId: options.organizationId,
-    teams: [...options.checkedTeamIds].map((teamId) => ({
-      teamId,
-      repository: options.repository,
-    })),
+    teams: [options.team],
   });
+  const repositories = teamRepositories(options.team);
+  const rules = {
+    checkedTeamIds: new Set([options.team.teamId]),
+    pickupLabel: options.pickupLabel,
+  };
   const candidates: PickupCandidate[] = [];
   const byWorkId = new Map<string, LinearCheckIssue>();
   const storedByWorkId = new Map(
@@ -390,14 +386,14 @@ export function classifyCheckIssues(options: {
   const linearExclusions: SkippedIssueSummary[] = [];
 
   for (const issue of dedupeIssues(options.issues)) {
-    const intakeReasons = intakeExclusionReasons(issue, options);
+    const intakeReasons = intakeExclusionReasons(issue, rules);
     if (intakeReasons.length > 0) {
       linearExclusions.push({ ...summaryOf(issue), reasons: intakeReasons });
       continue;
     }
     const candidate = toPickupCandidate(
       names,
-      options.repository.repositoryId,
+      options.team.repository.repositoryId,
       issue,
       options.nowMs,
     );
@@ -417,25 +413,24 @@ export function classifyCheckIssues(options: {
   }
 
   const answers: Answers = {
-    served: new Set([options.repository]),
-    servedTeams: options.checkedTeamIds,
-    granted: new Set([options.repository]),
-    bases: new Map([
-      [
-        options.repository,
+    served: new Set(repositories),
+    servedTeams: new Map([[options.team.teamId, options.confirmed]]),
+    granted: new Set(repositories),
+    bases: new Map(
+      repositories.map((repository) => [
+        repository,
         {
           baseSha: PREVIEW_BASE_SHA,
-          baseBranch: options.repository.baseBranch ?? "main",
+          baseBranch: repository.baseBranch ?? "main",
         },
-      ],
-    ]),
-    ...(options.hubWork?.holdLabels === undefined
-      ? {}
-      : {
-          holdLabels: new Map([
-            [options.repository, options.hubWork.holdLabels],
-          ]),
-        }),
+      ]),
+    ),
+    holdLabels: new Map(
+      repositories.flatMap((repository) => {
+        const held = options.hubWork?.holdLabels?.get(repository.repositoryId);
+        return held === undefined ? [] : [[repository, held] as const];
+      }),
+    ),
   };
   const decision = decidePickups(
     candidates,
@@ -467,9 +462,28 @@ export function classifyCheckIssues(options: {
         : [];
     },
   );
+  const byId = new Map(
+    candidates.map((candidate) => [candidate.issue.workId, candidate]),
+  );
+  const refusals = new Map(
+    decision.unbound.map(({ candidate, refusal }) => [
+      candidate.issue.workId,
+      refusal,
+    ]),
+  );
   for (const wait of decision.waiting) {
     const issue = byWorkId.get(wait.workId);
-    if (!issue) continue;
+    const candidate = byId.get(wait.workId);
+    if (!issue || !candidate) continue;
+    const refusal = refusals.get(wait.workId);
+    if (refusal) {
+      linearExclusions.push({
+        ...summaryOf(issue),
+        reasons: [{ kind: "label", detail: routeRefusalText(refusal) }],
+      });
+      continue;
+    }
+    const { repository } = names.resolve(candidate.issue.item);
     linearExclusions.push({
       ...summaryOf(issue),
       reasons: wait.reasons.flatMap((r) =>
@@ -477,7 +491,7 @@ export function classifyCheckIssues(options: {
           r,
           issue,
           blockerByWorkId,
-          options.hubWork?.holdLabels,
+          options.hubWork?.holdLabels?.get(repository.repositoryId),
         ),
       ),
     });
@@ -527,7 +541,7 @@ export function formatStates(setup: VerifiedLinearSetup) {
 
 export function printBindPlan(result: {
   readonly dryRun: boolean;
-  readonly action: "activate" | "unchanged";
+  readonly action: "activate" | "confirm" | "unchanged";
   readonly setup: VerifiedLinearSetup;
   readonly before: VerifiedBinding | null;
   readonly repoBinding: VerifiedBinding;
@@ -574,7 +588,7 @@ export function printBindPlan(result: {
     );
   console.log(
     `  binding:      ${mode}@${generation} -> ${
-      action === "activate"
+      action !== "unchanged"
         ? `managed(${instanceId})@${generation + 1}`
         : `managed(${instanceId})@${generation}`
     }`,
@@ -582,7 +596,7 @@ export function printBindPlan(result: {
 }
 
 export function emitJsonPlan(
-  action: "activate" | "remove",
+  action: "activate" | "confirm" | "remove",
   instanceId: string,
   team: LinearTeamInfo,
   before: VerifiedBinding | null,
@@ -624,6 +638,12 @@ export function printCheckReport(
   report: {
     readonly team: LinearTeamInfo;
     readonly repository: { readonly name: string };
+    /** Set when the issue's labels choose among several repositories. */
+    readonly repositories?: readonly {
+      readonly name: string;
+      readonly confirmed: boolean;
+      readonly binding: string;
+    }[];
     readonly publisherChecked: boolean;
     readonly binding: {
       readonly team: ReturnType<typeof bindingSummary>;
@@ -657,6 +677,10 @@ export function printCheckReport(
   console.log(
     `  binding: team=${report.binding.team.mode}@${report.binding.team.authorityGeneration}, repository=${report.binding.repository.mode}@${report.binding.repository.authorityGeneration}`,
   );
+  for (const { name, confirmed, binding } of report.repositories ?? [])
+    console.log(
+      `  mapped: ${name} (${confirmed ? "confirmed for the team" : "not confirmed for the team"}, repository ${binding})`,
+    );
   if (!report.binding.team.boundToThisHub)
     console.log(
       `  note: team ${report.team.key} is not yet bound to ${instanceId}; a binding is required for Hub offers.`,

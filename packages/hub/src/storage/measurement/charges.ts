@@ -193,7 +193,7 @@ function landedAt(
   const [landed] = readEvidence(
     tx,
     sql`o.p=${partition} AND o.source='forge-landed' AND o.binding=${target} AND ${newestSql}
-      ORDER BY o.occurred_ms DESC LIMIT 1`,
+      ORDER BY o.occurred_ms DESC,o.event_id LIMIT 1`,
   );
   if (landed)
     return isDisputed(landed) ? undefined : (landed.occurredAtMs ?? undefined);
@@ -202,7 +202,7 @@ function landedAt(
       WHERE ${trimmedEventsOf(partition, "forge-landed", target)} AND NOT EXISTS (
         SELECT 1 FROM trimmed_evidence AS n WHERE n.p=t.p AND n.source=t.source
           AND n.event_id=t.event_id AND n.revision>t.revision)
-      ORDER BY counted_ms DESC LIMIT 1`,
+      ORDER BY counted_ms DESC,event_id LIMIT 1`,
   );
   return !row || row.disputed === 1n
     ? undefined

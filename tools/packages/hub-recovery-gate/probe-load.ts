@@ -41,7 +41,17 @@ export const LANES = 4;
 /** What happened, in order. */
 export type Note =
   | { readonly kind: "sent"; readonly key: string }
-  | { readonly kind: "renewed"; readonly tookMs: number; readonly ok: boolean }
+  | { readonly kind: "renewing"; readonly renewal: number }
+  | {
+      readonly kind: "renewed";
+      readonly renewal: number;
+      readonly tookMs: number;
+      /** CPU time the process spent while the renewal waited. A host that
+       * stalls the process adds none. */
+      readonly cpuMs: number;
+      readonly ok: boolean;
+    }
+  | { readonly kind: "nonce" }
   | { readonly kind: "probing" };
 export type Record = (note: Note) => void;
 
@@ -154,8 +164,17 @@ export const contend = (hub: Process, send: () => Promise<ProbeSend>) =>
     }),
   );
 
+const cpuMs = ({ user, system }: NodeJS.CpuUsage) => (user + system) / 1_000;
+
+/** Names each renewal of this process. */
+let renewals = 0;
+
 async function renew({ hub, clock }: Process, record: Record) {
+  renewals += 1;
+  const renewal = renewals;
+  record({ kind: "renewing", renewal });
   const startedAt = performance.now();
+  const cpuBefore = process.cpuUsage();
   const renewed = await hub.renewLeases({
     hostId: "runner",
     boot: "boot",
@@ -166,14 +185,17 @@ async function renew({ hub, clock }: Process, record: Record) {
   });
   record({
     kind: "renewed",
+    renewal,
     tookMs: performance.now() - startedAt,
+    cpuMs: cpuMs(process.cpuUsage(cpuBefore)),
     ok: renewed.ok && renewed.value[0]?.status === "renewed",
   });
 }
 
 /** Keep the writer busy until `done` answers true: renewals, nonces, ordinary
  * calls of a healthy dependency, calls that the hold refuses, and contenders
- * for the probe. */
+ * for the probe. A lane starts a renewal with a round when none of its own
+ * is waiting, and goes on with the next rounds while one waits. */
 export async function underLoad(
   process: Process,
   record: Record,
@@ -181,12 +203,16 @@ export async function underLoad(
 ) {
   const round = () =>
     Promise.all([
-      renew(process, record),
-      process.hub.recordNonce({
-        credentialId: "runner",
-        nonce: crypto.randomUUID(),
-        retainUntilAtMs: process.clock.wallMs() + 60_000,
-      }),
+      process.hub
+        .recordNonce({
+          credentialId: "runner",
+          nonce: crypto.randomUUID(),
+          retainUntilAtMs: process.clock.wallMs() + 60_000,
+        })
+        .then((stored) => {
+          assert.equal(stored, "recorded");
+          record({ kind: "nonce" });
+        }),
       ...[DELIVERY, DELIVERY, TRACKER].map((key) =>
         call(process, key, async () => {
           record({ kind: "sent", key });
@@ -199,11 +225,16 @@ export async function underLoad(
       }),
     ]);
   async function lane() {
+    let renewing: Promise<void> | undefined;
     while (!done()) {
+      renewing ??= renew(process, record).finally(() => {
+        renewing = undefined;
+      });
       await round();
       // Let the process read its input and the test look at the state.
       await new Promise((resolve) => setImmediate(resolve));
     }
+    await renewing;
   }
   await Promise.all(Array.from({ length: LANES }, lane));
 }

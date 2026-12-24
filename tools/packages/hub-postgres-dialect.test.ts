@@ -13,6 +13,10 @@ import {
   openPostgresStorage,
   provisionPostgres,
 } from "../../packages/hub/src/storage/postgres/connection.ts";
+import {
+  heldValue,
+  storedRow,
+} from "../../packages/hub/src/storage/postgres/values.ts";
 import { postgresText } from "../../packages/hub/src/storage/postgres/dialect.ts";
 import { DIFFERENCES } from "../../packages/hub/src/storage/postgres/differences.ts";
 import { instance } from "../design/hub-storage-fixture.ts";
@@ -308,6 +312,11 @@ const rewritten: readonly (readonly [string, readonly string[], string])[] = [
     "SELECT 1 FROM t WHERE work_id <> ALL((SELECT hub_texts($1::varchar))::text[]) AND other = ANY((SELECT hub_values($2::varchar))::jsonb[])",
   ],
   [
+    "SELECT head_sha AS headSha FROM t AS i",
+    [],
+    'SELECT head_sha AS "headSha" FROM t AS i',
+  ],
+  [
     "INSERT OR IGNORE INTO t VALUES ('it''s -- 1',$1)",
     ["::varchar"],
     "INSERT INTO t VALUES ('it''s -- 1'::varchar,$1::varchar) ON CONFLICT DO NOTHING",
@@ -318,6 +327,35 @@ test("a statement is rewritten where PostgreSQL needs it, and nowhere else", () 
   const plain = (text: string) => text.replaceAll(/\s+/g, " ").trim();
   for (const [sqlite, types, postgres] of rewritten)
     expect(plain(postgresText(sqlite, types))).toBe(postgres);
+});
+
+test("a text comes back as it was, also with the character PostgreSQL can't hold", () => {
+  const texts = [
+    "plain",
+    "\0",
+    "a\0b\0",
+    "says \\u0000 in words",
+    "\uFDD0",
+    "\0\uFDD0\0\uFDD1\uFDD2\uFDD0\uFDD1\uFDD0\uFDD2",
+    "says \\ufdd0 and \\uFdD0 in words",
+    JSON.stringify({ text: "\0 and \\u0000 and \\\\u0000" }),
+    String.raw`{"text":"\u0000\uFDD0\uFdD0\ufdd1\\ufdd0\\\ufdd0"}`,
+  ];
+  for (const text of texts) {
+    const held = heldValue(text);
+    expect(held).not.toMatch(/\0|\\u0000/);
+    expect(storedRow({ text: held })).toEqual({ text });
+  }
+  // A document still says the same as the value that is taken out of it.
+  const value = "\0\\u0000\uFDD0\\ufdd0\\\uFDD0";
+  const documents = [
+    JSON.stringify(value),
+    JSON.stringify(value).replaceAll("\uFDD0", "\\uFDD0"),
+  ];
+  for (const document of documents) {
+    expect(JSON.parse(document)).toBe(value);
+    expect(JSON.parse(String(heldValue(document)))).toBe(heldValue(value));
+  }
 });
 
 test.skipIf(!address)(
