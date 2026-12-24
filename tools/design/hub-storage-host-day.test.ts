@@ -1,3 +1,6 @@
+// What a host did in its last day, from reports as a dispatcher sends them: the
+// one that proposes a result says what the run took, and the one that ends the
+// attempt only says how it ended.
 import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL, sql } from "drizzle-orm/sql";

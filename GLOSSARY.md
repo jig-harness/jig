@@ -3897,12 +3897,12 @@ make, use the entry's term instead.
   working when people leave. On Jira Cloud the hub reads a served site with
   one service account's read credential, and only the dispatcher holds its
   read-and-write credential. See [Jira as a source](design/hub-jira.md).
-- <a id="checkpoint"></a>**Checkpoint** — a signed `checkpoint.json` at
-  the root of a protected [source-binding](#source-binding) registry. It
-  records every subject and the namespace declaration at `atCommit` in
-  canonical JSON and names the preceding checkpoint by its digest when
-  one exists. A verified checkpoint bounds the history a reader must walk
-  to the commits after it. See the [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
+- <a id="checkpoint"></a>**Checkpoint** — a signed snapshot in a protected
+  [source-binding](#source-binding) registry. Its root file `checkpoint.json`
+  holds the snapshot or lists its parts. The snapshot records every subject
+  and the namespace declaration at `atCommit` in canonical JSON and names
+  the preceding checkpoint by its digest when one exists. A verified
+  checkpoint bounds the history a reader must walk to the commits after it. See the [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
 - <a id="checkpoint-authority"></a>**Checkpoint authority** — the registry
   owner's trusted [Ed25519](#ed25519) keys for signing a [checkpoint](#checkpoint).
   The reader gets the public keys through its trusted `checkpointKeys`

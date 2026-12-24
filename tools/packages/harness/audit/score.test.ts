@@ -28,6 +28,7 @@ import {
 } from "../../../../packages/harness/src/skills/audit/lib/record.ts";
 import { loadProfiles } from "../../../../packages/harness/src/skills/audit/lib/profiles.ts";
 import { matchGlob } from "../../../../packages/harness/src/skills/audit/lib/repo.ts";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { commitFiles, git, runScript, scratchRepo } from "./helpers.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "jig-score-"));
@@ -353,6 +354,42 @@ describe("the checklist and the draft record", () => {
     expect(hooks?.split(/(?<!\\)\|/)[6]?.trim()).toStartWith(
       "probe: no tracked file matches",
     );
+  });
+
+  test("backslashes before a pipe in the evidence are escaped with it, in either column", () => {
+    const criteria = join(scratch, "escaped-pipe");
+    mkdirSync(criteria, { recursive: true });
+    const criterion = (id: string, probe: string) =>
+      `  - { id: ${id}, level: lite, requires: mechanical, statement: S., observe: [a], probe: ${probe} }`;
+    const grep = String.raw`{ grep: { files: [AGENTS.md], pattern: 'a\|b\\\|c|d\d' } }`;
+    writeFileSync(
+      join(criteria, "M0-sample.yaml"),
+      [
+        "module: M0",
+        "name: sample",
+        "purpose: Patterns that hold escaped pipes.",
+        "criteria:",
+        criterion("decided", grep),
+        criterion("held-back", `{ mechanical: ${grep} }`),
+        "",
+      ].join("\n"),
+    );
+    const run = runScript(
+      "score.ts",
+      ["--criteria", criteria],
+      repo({ "AGENTS.md": "# Agents\n" }),
+    );
+    expectSpawnExit(
+      { exitCode: run.code, stdout: run.out, stderr: run.err },
+      0,
+    );
+    expect(run.err).toBe("");
+    // A backslash that stands before no pipe stays as the criterion wrote it.
+    const shown = String.raw`no tracked AGENTS.md contains /a\\\|b\\\\\\\|c\|d\d/`;
+    expect(run.out.split("\n").filter((l) => /^\| (d|h)/.test(l))).toEqual([
+      `| decided | lite | mechanical | not met | absent | probe: ${shown} |`,
+      `| held-back | lite | mechanical | capped: ${shown}; at most advisory |  |  |`,
+    ]);
   });
 
   test("the draft carries decided scores, prior answers and declines, and checks once filled", () => {
