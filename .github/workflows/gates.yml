@@ -563,7 +563,7 @@ jobs:
       # Measured shards from tools/packages/ci-shards.ts: `boundary` needs no
       # PostgreSQL, and each PostgreSQL shard gets its own pair.
       matrix:
-        shard: [boundary, first-run, repair-rounds, repair-base, after-merge, program]
+        shard: [boundary, first-run, repair-rounds, repair-base, after-merge, program, hub-postgres]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

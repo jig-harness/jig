@@ -4,8 +4,12 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
-import { planPackageHalves } from "./ci-shard-halves.ts";
 import {
+  planPackageHalves,
+  withDiscoveredPackageTests,
+} from "./ci-shard-halves.ts";
+import {
+  discoverPostgresPackageTests,
   PACKAGE_SHARDS,
   validateShardPartition,
   validateWorkflowShards,
@@ -37,14 +41,14 @@ test("the after-merge shard is refused when its files or its matrix leg are left
     ).filter((problem) => problem.startsWith("packages matrix"));
   };
   const cut = source.replace(
-    "repair-base, after-merge, program]",
-    "repair-base, program]",
+    "repair-base, after-merge, program, hub-postgres]",
+    "repair-base, program, hub-postgres]",
   );
   expect(cut).not.toBe(source);
   expect(matrixProblems(cut)).toHaveLength(1);
 });
 
-// The runtime sends a file that no shard names to `program`, so taking a shard
+// The runtime finds a shard for a file that none names, so taking a shard
 // out of the manifest and the matrix together would pass their own checks and
 // overload that leg again.
 test("the manifest keeps the measured shards and the cases each half runs", () => {
@@ -61,6 +65,7 @@ test("the manifest keeps the measured shards and the cases each half runs", () =
     "repair-base",
     "after-merge",
     "program",
+    "hub-postgres",
   ]);
   expect(files["after-merge"]).toEqual([
     "tools/packages/after-merge.test.ts",
@@ -92,6 +97,19 @@ test("the manifest keeps the measured shards and the cases each half runs", () =
     "a conflict merge against an older base starts another round when the base still conflicts",
     "repair the original base after changing the setting and refuse a retargeted pull",
   ];
+  // The storage tests' second run is as long as the rest of its shard, and
+  // `program` has no room for it.
+  const storage = "tools/packages/hub-postgres-storage.test.ts";
+  const planned = withDiscoveredPackageTests(
+    PACKAGE_SHARDS,
+    discoverPostgresPackageTests(ROOT),
+  );
+  const runs = planned.flatMap(({ name, phases }) =>
+    planPackageHalves(phases)
+      .filter((half) => half.some((batch) => batch.files.includes(storage)))
+      .map((half) => [name, half.flatMap((batch) => batch.files)]),
+  );
+  expect(runs).toEqual([["hub-postgres", [storage]]]);
   expect(halves("repair-rounds")).toEqual([
     [{ only: repairRounds }],
     [{ "all but": repairRounds }],
