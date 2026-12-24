@@ -2,11 +2,14 @@
 // viewer after a start finds its statements prepared: what it reads and keeps,
 // what a viewer sees after it, and what ends it.
 import { expect, test } from "bun:test";
+import { existsSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { warmFeed } from "../../packages/hub/src/adapters/viewer/feed-warm-up.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { readerQueue } from "../../packages/hub/src/storage/viewer-read.ts";
 import { feedReads } from "../../packages/hub/src/viewer/feed-reads.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
+import { withProgram } from "./hub-program-install.ts";
 import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
 import {
   keepPull,
@@ -94,6 +97,26 @@ test("any reader who comes ends the warm-up, and is read", async () => {
   expect(await read).toBe("read");
 });
 
+test("a stop ends a reader who gives way in the storage itself, and the next one is read", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const stop = new AbortController();
+  let readOn = false;
+  const reading = hub.hub.readViewer(
+    Date.now(),
+    async (_view, turn) => {
+      stop.abort(new Error("the Hub stops"));
+      await turn(true);
+      readOn = true;
+    },
+    stop.signal,
+    true,
+  );
+  await expect(reading).rejects.toThrow("the Hub stops");
+  expect(readOn).toBe(false);
+  expect(await hub.hub.readViewer(Date.now(), async () => "read")).toBe("read");
+});
+
 test("a reader who gives way is ended by the next one to arrive, waiting or reading", async () => {
   const admitted = readerQueue();
   const first = new AbortController();
@@ -148,3 +171,38 @@ test("a feed reads nothing for nobody until it is asked to warm up", () => {
   using _feed = feed;
   expect(held.reads).toBe(0);
 });
+
+test("an installed Hub that starts reads a page although nobody asks", async () => {
+  await withProgram(async ({ config, run, serve }) => {
+    const directory = dirname(config.databasePath);
+    const overrides = {
+      recoveryLogPath: join(directory, "recovery-log.sqlite"),
+      recoveryUrlFile: undefined,
+      recoveryOperatorUrlFile: undefined,
+    };
+    // Only a viewer read opens a transaction that does not write.
+    const seen = join(directory, "viewer-read");
+    const preload = join(directory, "watch-reads.js");
+    writeFileSync(
+      preload,
+      `
+        import { Database } from "bun:sqlite";
+        import { writeFileSync } from "node:fs";
+        const { prepare } = Database.prototype;
+        Database.prototype.prepare = function (sql, ...rest) {
+          if (sql === "BEGIN") writeFileSync(${JSON.stringify(seen)}, "");
+          return prepare.call(this, sql, ...rest);
+        };
+      `,
+    );
+    run("provision", overrides);
+    await serve(
+      async () => {
+        for (let tries = 0; !existsSync(seen) && tries < 500; tries++)
+          await Bun.sleep(10);
+        expect(existsSync(seen)).toBe(true);
+      },
+      { overrides, preload },
+    );
+  });
+}, 90_000);
