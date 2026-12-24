@@ -182,6 +182,30 @@ for (const { name, key, tracker } of issueReads) {
   });
 }
 
+test("Jira close asks the check when the description is malformed", async () => {
+  for (const description of [false, 42, ["text"]]) {
+    const unread = await checkClose(
+      jiraRead({ description }),
+      "ENG-5",
+      CHECKED,
+      INCOMPLETE,
+    );
+    expect(unread.asked).toEqual([["bun", "ops.ts", "ENG-5"]]);
+    expect(unread.refused?.moveTo).toBe("ops_pending");
+  }
+});
+
+test("Jira close skips the check for a readable ADF description", async () => {
+  const description = {
+    type: "doc",
+    version: 1,
+    content: [{ type: "paragraph", content: [{ type: "text", text: "Done" }] }],
+  };
+  expect(
+    await checkClose(jiraRead({ description }), "ENG-5", CHECKED, INCOMPLETE),
+  ).toEqual({ refused: null, asked: [] });
+});
+
 test("Jira close asks the check when labels are missing", async () => {
   const unread = await checkClose(
     jiraRead({ labels: undefined }),

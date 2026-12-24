@@ -275,6 +275,12 @@ function nameOf(v: unknown, where: string): string | null {
   return isRecord(v) ? str(v.name, `${where}.name`) : null;
 }
 
+/** Whether Jira showed a description: ADF, plain text, or null when it is
+ * empty. An omitted field or a value of another shape was not shown. */
+function descriptionShown(v: unknown): boolean {
+  return v === null || typeof v === "string" || isRecord(v);
+}
+
 /**
  * A search result or an issue read as the adapter's record; the values of
  * `fieldLabels` join its labels, and those of `facetFields` (the fields a
@@ -301,7 +307,7 @@ export function parseIssue(
     url: `${site}/browse/${key}`,
     title: optStr(f.summary, at("summary")) ?? "",
     description: adfToMarkdown(f.description),
-    ...(f.description === undefined ? { descriptionIncomplete: true } : {}),
+    ...(descriptionShown(f.description) ? {} : { descriptionIncomplete: true }),
     ...(f.labels == null ? { labelsIncomplete: true } : {}),
     status: statusOf(f.status, at("status")),
     resolution: nameOf(f.resolution, at("resolution")),
