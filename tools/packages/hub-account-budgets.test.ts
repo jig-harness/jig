@@ -141,6 +141,7 @@ test("the Hub shows one shared budget, keeps unknowns, and excludes account data
       accountHealth(
         hub.hub,
         {
+          repositories: [],
           capabilities: ["work.read", "health.read"],
           fleetScope,
           visibleHostIds: [first.hostId, second.hostId],

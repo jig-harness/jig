@@ -121,6 +121,13 @@ function viewerScope(value: unknown) {
   } as const;
 }
 
+/** A person of the company's provider may be allowed without terms of their
+ * own, which lifts a revocation and leaves what their groups give. */
+const allowedScope = (input: Input) =>
+  input.scope === undefined && /^oidc(?:-subject)?:/.test(text(input, "viewer"))
+    ? ({ capabilities: [], repositories: [], fleetScope: "none" } as const)
+    : viewerScope(input.scope);
+
 function tokenClass(input: Input) {
   const found = TOKEN_CLASSES.find((name) => name === input.tokenClass);
   if (!found) throw new InvalidCommand("invalid tokenClass");
@@ -133,7 +140,7 @@ export const viewerCommands: Readonly<
   viewers: (operations) => operations.viewers(),
   allow: (operations, input) =>
     operations.allowViewer({
-      ...viewerScope(input.scope),
+      ...allowedScope(input),
       viewer: text(input, "viewer"),
       lifetimeMs: integer(input, "days", MAX_DAYS) * DAY,
       actor: text(input, "actor"),

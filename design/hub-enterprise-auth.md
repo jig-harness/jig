@@ -128,11 +128,13 @@ The maintainers decided both on 2026-12-24.
 | Part | Where | State |
 | --- | --- | --- |
 | Browser sessions: the `__Host-jig_session` cookie, `/auth/me`, `/auth/logout`, `/auth/logout-all` | `packages/hub/src/server/routes.ts`, `packages/hub/src/identity/viewer-handlers.ts` | Live. Nothing opens a session yet. |
-| Opening a session for a person whose sign-in was verified | `openSession` in `packages/hub/src/identity/viewer-sessions.ts` | Live, no caller. A session lasts 12 hours. |
-| Storing a session: only its hash, as a credential of the directory, through the recovery log | `admitSession` in `packages/hub/src/storage/viewers.ts` | Live. Refuses a person who holds no current grant. |
+| Opening a session for a person whose sign-in was verified | `openSession` in `packages/hub/src/identity/viewer-sessions.ts` | Live, called by `companySignIn` only. A session lasts 12 hours. |
+| Storing a session: only its hash, as a credential of the directory, through the recovery log | `admitSession` in `packages/hub/src/storage/viewers.ts` | Live. Refuses a person who is revoked, or has neither a current grant nor a mapped group. |
+| Access by provider group: the mapping `oidc.groupGrants`, applied to the groups kept with the session, beside the per-person grant | `packages/hub/src/core/viewer/access.ts`, `packages/hub/src/core/viewer/group-access.ts`, `packages/hub/src/program/oidc-config.ts` | Live. `openSession` applies it when a session opens, and every request of that session again. The sign-in routes are not built yet, so no person comes with groups. |
+| From checked claims to a session or the refusal page | `companySignIn` in `packages/hub/src/identity/company-sign-in.ts` | Live. No route calls it yet: the sign-in routes are not built. |
 | A separate `auth` listener that reads only the session cookie | `authenticateViewer` in `packages/hub/src/server/auth.ts`; `authMode` (`front`, `hub`, `both`) in `packages/hub/src/program/config.ts` | Live. The installer writes `front` (`tools/hub-install/config.ts`). |
 | CSRF check on every state-changing request: exact `Origin` and a per-session token | `verifyCsrf` in `packages/hub/src/server/auth.ts` | Live. |
-| Viewer names in separate namespaces: `front:`, `github:`, `oidc:`, `service:` | `packages/hub/src/identity/viewer-names.ts` | Live. `oidc:` is reserved and unused. |
+| Viewer names in separate namespaces: `front:`, `github:`, `oidc:`, `service:` | `packages/hub/src/identity/viewer-names.ts` | Live. An `oidc:` name is made from a checked sign-in or, with `oidc-subject:`, from the subject at the provider. |
 | A grant per person: repositories, capabilities (`work.read`, `work.operate`, `work.merge`, `health.read`, `fleet.read`, `fleet.admin`), a host scope, a revision and an end date | `LiveViewerGrant` in `packages/hub/src/core/viewer/ports.ts` | Live. |
 | The administrator's commands: `allow`, `revoke viewer`, `viewers`, `token` | `packages/hub/src/program/administration-cli.ts` | Live. Revoking ends a person's sessions and tokens at once. |
 | The front: names the person from the private network, passes only listed headers, and speaks for that person to the Hub | `packages/front/src/front.ts` | Live. It passes no cookie to the Hub today. |
@@ -141,8 +143,8 @@ The maintainers decided both on 2026-12-24.
 | Governed outbound calls: budget, circuit breaker, closed failure classes | `packages/hub/src/core/governed-call.ts` | Live. |
 | A `team-scoped` host scope in the protocol | `packages/protocol/src/contract/definitions/viewer-1.ts` | In the contract; the Hub shows such a viewer no hosts. |
 
-Not built: any OpenID Connect ([OIDC](../GLOSSARY.md#oidc)) code, the
-`/auth/login` and `/auth/callback` routes, group-to-grant mapping, teams, host
+Not built: the check of an OpenID Connect ([OIDC](../GLOSSARY.md#oidc)) ID
+token, the `/auth/login` and `/auth/callback` routes, teams, host
 self-enrollment and contributor mode.
 
 ### The first delivery: one company, one OIDC provider, Okta first
@@ -256,7 +258,7 @@ than the grant is refused. A merge the person left waiting is bound to the
 revision it was asked under (`storage/standing-merge.ts`), so O4 keeps it
 through a change of the end date alone. The email and display name of the last sign-in
 are kept beside the viewer record, not in it, so writing them raises no
-revision. The Hub keeps a digest of the mapping it last ran with; a changed
+revision. The Hub keeps the mapping it last ran with and its digest; a changed
 mapping, which takes effect when the Hub starts with it, raises the revision
 of every person it narrows. A token's record names the session that made it,
 and a refreshed token keeps that name: the token carries the session's group

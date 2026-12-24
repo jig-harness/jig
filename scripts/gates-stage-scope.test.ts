@@ -15,6 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { outsideDocs, type Plan, plan, STAGE_MODELS } from "./gates-scope.ts";
 import { basePlan, GENERATED_STAGE, stageScope } from "./gates-scope-base.ts";
 import { gateRun, type GateRun, scopeRun } from "./gates.ts";
+import type { StageContext } from "./gates-runner.ts";
 import {
   checkInputs,
   importClosure,
@@ -260,6 +261,7 @@ async function buildStage(
   root: string,
   full: boolean,
   env: Record<string, string> = {},
+  ctx?: StageContext,
 ): Promise<number> {
   const run: GateRun = {
     stages: [{ name: BUILD, command: ["run", "build"] }],
@@ -267,9 +269,28 @@ async function buildStage(
     dispatch: false,
   };
   scopeRun(run, full, { JIG_GATES_BASE: "HEAD", ...env });
-  const stage = run.stages[0] as { check: (root: string) => Promise<number> };
-  return await stage.check(root);
+  const stage = run.stages[0] as {
+    check: (root: string, ctx?: StageContext) => Promise<number>;
+  };
+  return await stage.check(root, ctx);
 }
+
+/** A build that passes only where the runner named the protocol prepared. */
+const PREPARED_BUILD = `// import.meta.main
+process.exit(process.env.JIG_PROTOCOL_PREPARED === "1" ? 0 : 3);
+`;
+
+const preparedContext: StageContext = {
+  withSlot: (fn) => fn(),
+  concurrency: 1,
+  env: { ...process.env, JIG_PROTOCOL_PREPARED: "1" },
+};
+
+test("the scoped build runs with the environment the runner gives its commands", async () => {
+  const { root } = fixture(PREPARED_BUILD);
+  expect(await buildStage(root, true)).toBe(3);
+  expect(await buildStage(root, true, {}, preparedContext)).toBe(0);
+});
 
 describe("same-revision differential: the scoped build fails wherever the full one does", () => {
   // Each mutation with whether the full run's build fails and whether the
@@ -442,6 +463,9 @@ describe("the read audit around a modelled stage", () => {
     async () => {
       expect(strace).not.toBeNull();
       const trace = { JIG_GATES_TRACE_INPUTS: "1" };
+      const prepared = fixture(PREPARED_BUILD).root;
+      expect(await buildStage(prepared, true, trace)).toBe(3);
+      expect(await buildStage(prepared, true, trace, preparedContext)).toBe(0);
       const { root } = fixture();
       expect(await buildStage(root, true, trace)).toBe(0);
       write(root, "docs/secret.md", "read\n");

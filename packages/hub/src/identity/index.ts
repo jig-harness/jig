@@ -20,6 +20,7 @@ import { gcCandidateHandlers } from "../work/gc-candidates.ts";
 import { mergeHandlers, type MergeOptions } from "../work/merge-handlers.ts";
 import { resultHandlers } from "../work/results.ts";
 import { hostAuth } from "./authentication.ts";
+import { companySignIn } from "./company-sign-in.ts";
 import { type HubIdentityOptions, identityContext } from "./context.ts";
 import { hostHandlers } from "./hosts.ts";
 import { joinHandlers } from "./joins.ts";
@@ -94,6 +95,8 @@ export async function createHubIdentity({
       ...effectAdministration(context),
     },
     viewers,
+    /** What follows once a company's ID token is checked. */
+    signIn: companySignIn(context, viewers),
     /** What a joining host pins before its first request. */
     keyFingerprint: context.hubKeyFingerprint,
   };

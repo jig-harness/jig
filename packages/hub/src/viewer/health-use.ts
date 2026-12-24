@@ -5,6 +5,7 @@
 // Hub's own records and are read at most once a minute, whoever asks: one read
 // serves every page that asks while it runs, in short pieces with the event
 // loop free between them.
+import { wholeFleetAccess } from "../core/viewer/access.ts";
 import {
   HEALTH_USE_MAX_HOSTS,
   type HealthUseRequest,
@@ -12,6 +13,7 @@ import {
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
+import type { ViewerAccess } from "../core/viewer/ports.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler } from "../server/types.ts";
@@ -31,7 +33,7 @@ export interface HealthUseOptions {
 
 function healthUseReply(
   replyTo: string,
-  access: ReturnType<typeof sessionOf>["access"],
+  access: ViewerAccess,
   atMs: number,
   use: AccountUse,
   withheld: boolean,
@@ -137,15 +139,15 @@ export function healthUseHandler({
   };
   return {
     async "health.use"(request) {
-      const { access } = sessionOf(request);
+      const { access: viewer } = sessionOf(request);
       const message = request.message as HealthUseRequest;
+      const access = wholeFleetAccess(viewer);
       const allowed = async () => {
         await checkAuthority(hub, request.signal);
-        viewerValue(viewers.verifyAccess(access));
-        if (access.fleetScope !== "all")
-          throw new RequestRefusal("outside-scope");
+        viewerValue(viewers.verifyAccess(viewer));
       };
       await allowed();
+      if (!access) throw new RequestRefusal("outside-scope");
       const withheld = !coversAllRepositories(
         repositories,
         access.repositories,
