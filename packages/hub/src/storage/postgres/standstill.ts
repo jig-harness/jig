@@ -56,3 +56,15 @@ export function standstill(mostMs: number, isShared = true): Standstill {
     },
   };
 }
+
+/** Wait until another thread has counted `flag` on from `seen`. A thread that
+ * is woken need not have its answer: the call that wakes it comes after the
+ * count, so the one for the last answer can arrive during the next wait. */
+export function awaitCount(flag: Int32Array, seen: number, mostMs: number) {
+  const until = performance.now() + mostMs;
+  let left = mostMs;
+  while (Atomics.load(flag, 0) === seen && left > 0) {
+    Atomics.wait(flag, 0, seen, left);
+    left = until - performance.now();
+  }
+}
