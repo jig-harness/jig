@@ -105,6 +105,11 @@ const PAGES: [string, string, string][] = [
     "architecture hub server session machine worker publisher viewer administrator lease claim credentials records merge request offline outage",
   ],
   [
+    "Why Jig: agents write faster than people can review",
+    "/factory/why/",
+    "why review backlog pull requests pile accountable limits not solve when to wait support contract single sign-on start small audit",
+  ],
+  [
     "The line",
     "/factory/line/",
     "line execution work item pull request loop pick up build open drive repair merge follow up stations rails",

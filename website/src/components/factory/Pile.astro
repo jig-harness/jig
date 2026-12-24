@@ -1,0 +1,323 @@
+---
+// Changes on their way to the one person who reads them, on two roads:
+// straight to that person, or past Jig's rules, checks and review. What the
+// person cannot read in time lies on a pile. The steps of the walk set how
+// many agents work; the piles are lib/why.ts's. Written as it stands after
+// the last step, once for a wide page and once for a phone.
+import { SIGNS, type Sign } from "../../lib/scene.ts";
+import { CROWDS, type Road, waiting } from "../../lib/why.ts";
+
+interface Geometry {
+  view: { w: number; h: number };
+  class: string;
+  /** Where each road's part of the drawing begins. */
+  rows: Record<Road, number>;
+  titleX: number;
+  roadY: number;
+  /** The first agent, and the steps to the next column and row. */
+  agents: { x: number; y: number; dx: number; dy: number; w: number; h: number };
+  rules: { x: number; y: number; labelX: number; labelY: number; wire: string };
+  start: number;
+  checks: number;
+  review: number;
+  pile: { x: number; base: number; size: number; lift: number };
+  person: number;
+  r: number;
+  /** The lowest point of the way back to the agents. */
+  backY: number;
+  backX: number;
+  /** Where the words on the way back stand. */
+  said: Record<Road, number>;
+}
+
+const DRAWINGS: readonly Geometry[] = [
+  {
+    view: { w: 856, h: 440 },
+    class: "wide-only",
+    rows: { direct: 6, jig: 224 },
+    titleX: 30,
+    roadY: 116,
+    agents: { x: 112, y: 62, dx: 36, dy: 29, w: 28, h: 21 },
+    rules: { x: 54, y: 116, labelX: 54, labelY: 80, wire: "M79 116H105" },
+    start: 184,
+    checks: 340,
+    review: 480,
+    pile: { x: 645, base: 136, size: 42, lift: 4.6 },
+    person: 790,
+    r: 24,
+    backY: 194,
+    backX: 214,
+    said: { direct: 440, jig: 276 },
+  },
+  {
+    view: { w: 340, h: 480 },
+    class: "narrow-only",
+    rows: { direct: 0, jig: 240 },
+    titleX: 10,
+    roadY: 122,
+    agents: { x: 10, y: 82, dx: 28, dy: 22, w: 22, h: 16 },
+    rules: { x: 34, y: 53, labelX: 74, labelY: 57, wire: "M34 71V80" },
+    start: 66,
+    checks: 124,
+    review: 180,
+    pile: { x: 246, base: 138, size: 30, lift: 3.4 },
+    person: 314,
+    r: 17,
+    backY: 196,
+    backX: 88,
+    said: { direct: 200, jig: 134 },
+  },
+];
+const ROADS: readonly { road: Road; title: string; back: string }[] = [
+  { road: "direct", title: "Changes go straight to a person", back: "back for repair" },
+  { road: "jig", title: "Jig's rules, checks and review come first", back: "repair" },
+];
+
+/** The way back from a mark at `from` to the agents' end of the road. */
+const wayBack = (g: Geometry, from: number) =>
+  `M${from} ${g.roadY + g.r + 4}V${g.backY - 14}Q${from} ${g.backY} ${from - 14} ${g.backY}H${g.backX + 14}Q${g.backX} ${g.backY} ${g.backX} ${g.backY - 14}V${g.roadY + 9}`;
+const sheet = (size: number) => `M${-size} 0 0 ${-size / 2} ${size} 0 0 ${size / 2}Z`;
+const agentsAt = (g: Geometry) =>
+  Array.from({ length: 8 }, (_, i) => ({
+    x: g.agents.x + (i % 2) * g.agents.dx,
+    y: g.agents.y + Math.floor(i / 2) * g.agents.dy,
+  }));
+/** How wide the box of the words on the way back is, at 7.5 a letter. */
+const boxWidth = (words: string) => words.length * 7.5 + 18;
+/** The seconds in which a pile grows, however many changes lie on it. */
+const GROWS = 2.6;
+const marksOf = (g: Geometry, road: Road): { x: number; name: string; sign: Sign; tone: string }[] => [
+  ...(road === "jig"
+    ? ([
+        { x: g.checks, name: "Checks", sign: "publisher", tone: "accent" },
+        { x: g.review, name: "Review", sign: "read", tone: "blue" },
+      ] as const)
+    : []),
+  { x: g.person, name: "A person", sign: "merge", tone: "amber" },
+];
+---
+
+<div class="pile" aria-hidden="true">
+  {
+    DRAWINGS.map((g) => (
+      <svg class={g.class} viewBox={`0 0 ${g.view.w} ${g.view.h}`}>
+        {ROADS.map(({ road, title, back }) => {
+          const route = `M${g.start} ${g.roadY}H${g.person - g.r - 5}`;
+          const returns = road === "direct" ? [g.person] : [g.checks, g.review];
+          return (
+            <g transform={`translate(0 ${g.rows[road]})`}>
+              <text class="title" x={g.titleX} y={g.class === "wide-only" ? 28 : 20}>{title}</text>
+              {road === "jig" && (
+                <g class="accent">
+                  <path class="wire" d={g.rules.wire} />
+                  <circle class="lens" cx={g.rules.x} cy={g.rules.y} r={g.r} />
+                  <g class="sign" transform={`translate(${g.rules.x} ${g.rules.y}) scale(${g.r / 24}) translate(-12 -12)`}><path d={SIGNS.requirements} /></g>
+                  <text class="name" x={g.rules.labelX} y={g.rules.labelY}>Rules</text>
+                </g>
+              )}
+              <text class="name" x={g.agents.x + (g.agents.dx + g.agents.w) / 2} y={g.agents.y + 4 * g.agents.dy + 11}>Agents</text>
+              {agentsAt(g).map(({ x, y }, i) => (
+                <g class:list={["agent", ...CROWDS.flatMap((c, step) => (i < c.agents ? [`on-${step + 1}`] : []))]} transform={`translate(${x} ${y})`}>
+                  <rect width={g.agents.w} height={g.agents.h} rx="4" />
+                  <path d={`M${g.agents.w * 0.24} ${g.agents.h * 0.3}l4 ${g.agents.h * 0.2}-4 ${g.agents.h * 0.2}M${g.agents.w * 0.54} ${g.agents.h * 0.72}h5`} />
+                </g>
+              ))}
+              <g class="amber">
+                {returns.map((from) => <path class="back" d={wayBack(g, from)} />)}
+                <path class="head" d={`M${g.backX - 5} ${g.roadY + 15}l5 -7 5 7`} />
+              </g>
+              <path class="wire accent" d={route} />
+              {CROWDS.map((c, step) => (
+                <g class={`at-${step + 1}`}>
+                  <path class="stream" pathLength="100" d={route} style={`stroke-dasharray:1.6 ${(100 / c.agents / 1.5 - 1.6).toFixed(2)}`} />
+                  {returns.map((from) => (
+                    <path class="stream amber" pathLength="100" d={wayBack(g, from)} style={`stroke-dasharray:1.6 ${(100 / c.agents / 1.5 - 1.6).toFixed(2)}`} />
+                  ))}
+                </g>
+              ))}
+              <path class="place" transform={`translate(${g.pile.x} ${g.pile.base})`} d={sheet(g.pile.size)} />
+              {CROWDS.map((c, step) => {
+                const count = waiting(road, c.agents);
+                return (
+                  <g class={`at-${step + 1}`}>
+                    {Array.from({ length: count }, (_, i) => (
+                      <g transform={`translate(${g.pile.x} ${(g.pile.base - (i + 1) * g.pile.lift).toFixed(1)})`}>
+                        <path class="sheet" d={sheet(g.pile.size)} style={`animation-delay:${(0.7 + (i / count) * GROWS).toFixed(2)}s`} />
+                      </g>
+                    ))}
+                  </g>
+                );
+              })}
+              <text class="name quiet" x={g.pile.x} y={g.pile.base + g.pile.size / 2 + 15}>waiting</text>
+              {marksOf(g, road).map((m) => (
+                <g class={m.tone}>
+                  <circle class="lens" cx={m.x} cy={g.roadY} r={g.r} />
+                  <g class="sign" transform={`translate(${m.x} ${g.roadY}) scale(${g.r / 24}) translate(-12 -12)`}><path d={SIGNS[m.sign]} /></g>
+                  <text class="name" x={m.x} y={g.roadY - g.r - 12}>{m.name}</text>
+                </g>
+              ))}
+              <rect class="box" x={g.said[road] - boxWidth(back) / 2} y={g.backY - 11} width={boxWidth(back)} height="22" rx="11" />
+              <text class="said" x={g.said[road]} y={g.backY + 4}>{back}</text>
+            </g>
+          );
+        })}
+      </svg>
+    ))
+  }
+</div>
+
+<style>
+  .pile {
+    margin: calc(-1 * clamp(16px, 2.2vw, 30px)) calc(-1 * clamp(12px, 2vw, 28px));
+    padding-block: 10px;
+  }
+  svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .narrow-only {
+    padding-inline: 8px;
+  }
+  .accent {
+    --tone: var(--accent);
+  }
+  .blue {
+    --tone: var(--blue);
+  }
+  .amber {
+    --tone: var(--amber);
+  }
+  text {
+    fill: var(--ink);
+    font: 650 14px var(--sans);
+    text-anchor: middle;
+  }
+  .title {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    text-anchor: start;
+  }
+  .quiet {
+    fill: var(--muted);
+  }
+  .said {
+    fill: var(--amber);
+    font: 500 12.5px var(--mono);
+  }
+  .box {
+    fill: var(--card);
+    stroke: var(--line);
+  }
+  .narrow-only text {
+    font-size: 13px;
+  }
+  .narrow-only .title {
+    font-size: 15.5px;
+  }
+  .narrow-only .said {
+    font-size: 12px;
+  }
+  .wire {
+    stroke: var(--tone);
+    stroke-width: 2.6;
+    filter: drop-shadow(0 0 5px color-mix(in srgb, var(--tone) 60%, transparent));
+  }
+  .back,
+  .head {
+    stroke: var(--tone);
+    stroke-width: 1.8;
+  }
+  .back {
+    stroke-dasharray: 5 6;
+    opacity: 0.75;
+  }
+  .lens {
+    fill: color-mix(in srgb, var(--tone) 12%, var(--card));
+    stroke: var(--tone);
+    stroke-width: 1.7;
+    filter: drop-shadow(0 0 9px color-mix(in srgb, var(--tone) 35%, transparent));
+  }
+  .sign {
+    stroke: var(--tone);
+    stroke-width: 1.8;
+  }
+  .agent {
+    stroke: var(--accent);
+    stroke-width: 1.5;
+  }
+  .agent rect {
+    fill: color-mix(in srgb, var(--accent) 14%, var(--card));
+  }
+  .place {
+    stroke: var(--line-strong);
+    stroke-width: 1.4;
+    stroke-dasharray: 4 5;
+  }
+  .sheet {
+    fill: color-mix(in srgb, var(--accent) 13%, var(--card));
+    stroke: var(--accent);
+    stroke-width: 1.3;
+    animation: land 0.45s ease-in both;
+  }
+  @keyframes land {
+    from {
+      opacity: 0;
+      transform: translateY(-26px);
+    }
+  }
+  /* The changes on the road. They run while the pile grows, then are gone. */
+  .stream {
+    stroke: light-dark(var(--ink), #fff);
+    stroke-width: 5;
+    opacity: 0;
+    animation: stream 4.2s linear;
+  }
+  .stream.amber {
+    stroke: var(--amber);
+  }
+  @keyframes stream {
+    from {
+      stroke-dashoffset: 0;
+      opacity: 0;
+    }
+    8%,
+    82% {
+      opacity: 1;
+    }
+    to {
+      stroke-dashoffset: -200;
+      opacity: 0;
+    }
+  }
+
+  /* What belongs to another number of agents is out of the picture. */
+  .at-1,
+  .at-2,
+  :global([data-step="1"]) .at-3,
+  :global([data-step="2"]) .at-3 {
+    display: none;
+  }
+  :global([data-step="1"]) .at-1,
+  :global([data-step="2"]) .at-2 {
+    display: inline;
+  }
+  :global([data-step="1"]) .agent:not(.on-1),
+  :global([data-step="2"]) .agent:not(.on-2) {
+    stroke: var(--line-strong);
+    stroke-dasharray: 3 3;
+  }
+  :global([data-step="1"]) .agent:not(.on-1) rect,
+  :global([data-step="2"]) .agent:not(.on-2) rect {
+    fill: none;
+  }
+  :global([data-step="1"]) .agent:not(.on-1) path,
+  :global([data-step="2"]) .agent:not(.on-2) path {
+    visibility: hidden;
+  }
+</style>

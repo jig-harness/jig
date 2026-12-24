@@ -22,6 +22,7 @@ import { dist, launch, serve } from "./built-site.ts";
 const PAGES: Readonly<Record<string, number>> = {
   "/": 1,
   "/factory/": 2,
+  "/factory/why/": 1,
   "/factory/line/": 1,
   "/factory/unattended/": 2,
   "/factory/architecture/": 3,

@@ -17,6 +17,8 @@ export interface Evidence {
 
 export interface Step {
   id: string;
+  /** What its button shows, where that is not the step's number. */
+  mark?: string;
   title: string;
   text: string;
 }
