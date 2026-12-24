@@ -1246,7 +1246,7 @@ A release goes like this:
    `website/src/lib/repository.ts`) or a check of the build fails, the website
    run fails and the site stays as it was, also for later pushes to `main`,
    until `stable` carries a version it can describe. To see it beforehand, run
-   `JIG_SITE_VERSION=<version> bun run build` in `website/`.
+   `JIG_SITE_VERSION=v0.442.6 bun run build`, with its number, in `website/`.
 
 The workflows push, tag and move the channels as the `jig-release` GitHub
 App, the one actor `main`'s ruleset lets past its pull-request and check
