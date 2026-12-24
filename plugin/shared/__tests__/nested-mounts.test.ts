@@ -476,15 +476,15 @@ ${probe}`;
 /**
  * Runs the mount probe on a snapshot of the target's proc entries: `status`,
  * each thread's `task/<tid>/stat`, and a `task/<tid>/mountinfo` for the
- * threads `tables` names, readable or denied (absent, as a released one is
- * refused, otherwise). `between` runs between the probe's two listings of
- * the threads. The process's mount table cannot be opened, and the real PID
+ * threads `tables` names, readable (with the given lines, or empty),
+ * denied, or absent. `between` runs between the probe's two listings of the
+ * threads. The process's mount table cannot be opened, and the real PID
  * still answers kill -0.
  */
 function probeSnapshot(
   status: string,
   threads: Record<string, string> = {},
-  tables: Readonly<Record<string, "opens" | "denied">> = {},
+  tables: Readonly<Record<string, "opens" | "denied" | readonly string[]>> = {},
   between = "",
 ) {
   const proc = mkdtempSync(join(tmpdir(), "mount-probe-proc-"));
@@ -497,8 +497,15 @@ function probeSnapshot(
       mkdirSync(join(entry, "task", tid), { recursive: true });
       writeFileSync(join(entry, "task", tid, "stat"), stat);
       const table = join(entry, "task", tid, "mountinfo");
-      if (tables[tid] !== undefined) writeFileSync(table, "");
-      if (tables[tid] === "denied") chmodSync(table, 0);
+      const content = tables[tid];
+      if (content !== undefined)
+        writeFileSync(
+          table,
+          Array.isArray(content)
+            ? content.map((line) => `${line}\n`).join("")
+            : "",
+        );
+      if (content === "denied") chmodSync(table, 0);
     }
     const argv = mountsArgv([pid]);
     argv[2] = String(argv[2])
@@ -551,6 +558,93 @@ test.skipIf(process.platform !== "linux")(
       "101": threadStat("101", "R", RUNNING_FLAGS | EXITING),
     });
     expect(nested).toMatchObject({ processes: [] });
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "a process whose leader exited is judged by a live thread's mount table",
+  () => {
+    // The leader releases its own mount table before the thread group is
+    // gone; a thread still running holds the process's mounts.
+    const pid0 = String(process.pid);
+    const live = "201";
+    const mount = "92 90 8:2 /dev/trees/app /workspace";
+    const { pid, nested } = probeSnapshot(
+      "State:\tZ (zombie)\nThreads:\t2\n",
+      {
+        [pid0]: threadStat(pid0, "Z", RUNNING_FLAGS | EXITING),
+        [live]: threadStat(live, "R", RUNNING_FLAGS),
+      },
+      { [live]: [mount] },
+    );
+    expect(nested).toEqual({
+      own: expect.any(Array),
+      processes: [
+        {
+          pid,
+          mounts: [
+            {
+              id: "92",
+              parent: "90",
+              device: "8:2",
+              root: "/dev/trees/app",
+              point: "/workspace",
+            },
+          ],
+        },
+      ],
+    });
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "a live leader's unreadable mount table still blocks collection when a thread's opens",
+  () => {
+    const pid0 = String(process.pid);
+    const { pid, nested } = probeSnapshot(
+      "State:\tR (running)\nThreads:\t2\n",
+      {
+        [pid0]: threadStat(pid0, "R", RUNNING_FLAGS),
+        "201": threadStat("201", "R", RUNNING_FLAGS),
+      },
+      { "201": ["92 90 8:2 /dev/trees/app /workspace"] },
+    );
+    expect("unknown" in nested && nested.unknown).toBe(
+      `process ${pid}'s working directory and mounts cannot be read`,
+    );
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "a live thread's unreadable mount table still blocks collection while its leader exits",
+  () => {
+    const pid0 = String(process.pid);
+    const { pid, nested } = probeSnapshot("State:\tZ (zombie)\nThreads:\t2\n", {
+      [pid0]: threadStat(pid0, "Z", RUNNING_FLAGS | EXITING),
+      "201": threadStat("201", "R", RUNNING_FLAGS),
+    });
+    expect("unknown" in nested && nested.unknown).toBe(
+      `process ${pid}'s working directory and mounts cannot be read`,
+    );
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "a live thread's mount table does not excuse an exiting thread whose table still opens",
+  () => {
+    const pid0 = String(process.pid);
+    const { pid, nested } = probeSnapshot(
+      "State:\tZ (zombie)\nThreads:\t3\n",
+      {
+        [pid0]: threadStat(pid0, "Z", RUNNING_FLAGS | EXITING),
+        "201": threadStat("201", "R", RUNNING_FLAGS),
+        "202": threadStat("202", "R", RUNNING_FLAGS | EXITING),
+      },
+      { "201": ["92 90 8:2 /dev/trees/app /workspace"], "202": "opens" },
+    );
+    expect("unknown" in nested && nested.unknown).toBe(
+      `process ${pid}'s working directory and mounts cannot be read`,
+    );
   },
 );
 

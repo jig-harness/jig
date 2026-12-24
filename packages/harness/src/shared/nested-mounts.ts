@@ -2,10 +2,11 @@
  * Whether a process of a nested PID namespace (a container's), whose working
  * directory the kernel hides from its owner, may work in a tree all the
  * same: its mounts say so. `/proc/<pid>/mountinfo` stays readable where the
- * working directory is not, and names each mount's source as a device and a
- * directory on it, so a tree bound into a container is recognized wherever
- * the container mounts it. The tree gets the same kind of name from the
- * probe's own mounts.
+ * working directory is not (and a live thread's table is read where the
+ * leader's has gone as it exits), and names each mount's source as a device
+ * and a directory on it, so a tree bound into a container is recognized
+ * wherever the container mounts it. The tree gets the same kind of name from
+ * the probe's own mounts.
  */
 import type { RunResult } from "./orca-workspace/runner.ts";
 import { inside } from "./lsof-mounts.ts";
@@ -32,8 +33,9 @@ export type SetAside = readonly NestedMounts[] | { unknown: string };
  * Prints the first five fields of each `mountinfo` line of the probe itself
  * and of every pid argument, each section closed by a return code (`0` read,
  * `1` exited, or every thread exiting with its own mount table released,
- * `2` unreadable without proof of exit). Run as
- * `sh -c <probe> mounts <pid>...`.
+ * `2` unreadable without proof of exit). When the process's own table is
+ * refused because its leader has begun to exit, a live thread's table is
+ * printed instead. Run as `sh -c <probe> mounts <pid>...`.
  */
 const MOUNT_PROBE = `read_mounts() {
   if {
@@ -76,6 +78,53 @@ released_table() {
     *": Invalid argument" | *": No such file" | *": No such file or directory") return 0 ;;
   esac
   return 1
+}
+leader_exiting() {
+  # The leader's own task has begun to exit (PF_EXITING, 0x4 in the flags
+  # field of its stat): only then does a refused process mount table mean its
+  # mounts are being released, not denied.
+  pid=$1
+  line=
+  { read -r line; } 2>/dev/null < "/proc/$pid/task/$pid/stat" || line=
+  [ -n "$line" ] || return 1
+  set -f
+  set -- \${line##*) }
+  set +f
+  case "\${7:-}" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$(( $7 & 4 ))" -ne 0 ]
+}
+live_mounts() {
+  # The leader's own mount table is released before the group is gone, while
+  # another thread may still run with the process's mounts. Print one live
+  # thread's table and require every other live thread's table to open; a
+  # thread that has begun to exit must have released its own, as all_released
+  # requires.
+  pid=$1
+  leader_exiting "$pid" || return 1
+  found=
+  for task in "/proc/$pid/task/"*; do
+    line=
+    { read -r line; } 2>/dev/null < "$task/stat" || line=
+    if [ -z "$line" ]; then
+      [ -e "$task" ] && return 1
+      continue
+    fi
+    set -f
+    set -- \${line##*) }
+    set +f
+    case "\${7:-}" in ''|*[!0-9]*) return 1 ;; esac
+    if [ "$(( $7 & 4 ))" -ne 0 ]; then
+      released_table "$task" || return 1
+      continue
+    fi
+    if [ -n "$found" ]; then
+      { :; } 2>/dev/null < "$task/mountinfo" || return 1
+      continue
+    fi
+    read_mounts "$task/mountinfo" || return 1
+    found=1
+  done
+  [ -n "$found" ]
 }
 released_threads() {
   # Prints the threads listed under task/, failing unless each has begun to
@@ -129,6 +178,7 @@ printf '==rc:%s==\\n' "$?"
 for p do
   printf '==pid:%s==\\n' "$p"
   if read_mounts "/proc/$p/mountinfo"; then rc=0
+  elif live_mounts "$p"; then rc=0
   elif exited "$p"; then rc=1
   else rc=2
   fi
