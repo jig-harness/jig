@@ -3,7 +3,6 @@ import {
   decodeHead,
   digestBytes,
   entryDigest,
-  type EntryRow,
   failure,
   type HeadRow,
   success,
@@ -25,17 +24,21 @@ import {
   type RecoveryCheckpoint,
   type RecoveryCoordinatorPort,
   type RecoveryEvidence,
+  type RecoveryFence,
   type RecoveryPurgeMarker,
   type RecoveryResult,
 } from "./port.ts";
+import { storedEntries } from "./sqlite-entries.ts";
 import {
   openLogFile,
   readFence,
+  rebuildSqliteRecoveryLogFile,
   type SqliteLogFile,
   type SqliteLogOptions,
 } from "./sqlite-file.ts";
 
 export {
+  createSqliteRecoveryCopy,
   createSqliteRecoveryLog,
   type SqliteLogOptions,
 } from "./sqlite-file.ts";
@@ -45,7 +48,6 @@ export {
   RecoveryLogFault,
 } from "./sqlite-place.ts";
 
-const pageEntries = 256;
 const defaultTailBytes = 512 * 1024 * 1024;
 
 type Statements = SqliteLogFile["db"];
@@ -171,30 +173,6 @@ function storeEntry(
     partition,
   ]);
   return success({ seq, digest });
-}
-
-/** Every entry with its payload, a page at a time. */
-function* storedEntries(
-  db: Statements,
-  instanceId: string,
-  partition: string,
-): Iterable<EntryRow> {
-  const page = db.query<EntryRow, [string, string, number]>(
-    `SELECT entry.*,payload.bytes FROM recovery_entry AS entry
-      LEFT JOIN recovery_payload AS payload
-        ON payload.instance_id=entry.instance_id AND payload.digest=entry.payload_digest
-      WHERE entry.instance_id=? AND entry.p=? AND entry.seq>?
-      ORDER BY entry.seq LIMIT ${pageEntries}`,
-  );
-  // No lower bound at first, so an entry below the first one is found.
-  let cursor = Number.MIN_SAFE_INTEGER;
-  for (;;) {
-    const rows = page.all(instanceId, partition, cursor);
-    const last = rows.at(-1);
-    if (!last) return;
-    yield* rows;
-    cursor = Number(last.seq);
-  }
 }
 
 /** Verify every entry and payload from the first one on. Only those after the
@@ -418,4 +396,15 @@ export function openSqliteRecoveryCoordinator(
     },
     [Symbol.dispose]: file.close,
   };
+}
+
+/** Rebuild a lost log from its synchronous copy, under a new recovery epoch.
+ * The epoch transition commits inside the draft before the log is linked into
+ * place, and the copy is then brought to the same fence and entries. */
+export async function rebuildSqliteRecoveryLog(
+  logPath: string,
+  copyPath: string,
+  instanceId: string,
+): Promise<RecoveryResult<RecoveryFence>> {
+  return rebuildSqliteRecoveryLogFile(logPath, copyPath, instanceId);
 }

@@ -45,7 +45,7 @@ import { trackerConfigFrom } from "../../../../../../plugin/shared/tracker/confi
 import {
   type IssueKeys,
   issueKeysOf,
-  keyFromBranch,
+  keysInBranch,
 } from "../../../../../../plugin/shared/tracker/keys.ts";
 import { classifyLinks, type ItemLink } from "./links.ts";
 import { type ScaffoldingHit, scanAddedLines } from "./scaffolding.ts";
@@ -124,12 +124,14 @@ export interface Facts {
   headRefName: string;
   headRefOid: string;
   mergeSha: string | null;
+  /** When the forge merged it. Absent from a run started before it was read. */
+  mergedAt?: string | null;
   range: DiffRange | null;
   changedFiles: string[];
   changeAreas: ChangeAreas;
   /** The first item the merge closes, or `null` when it closes none. */
   item: ClosedItem | null;
-  /** Every item the merge closes (a batch closes several): the `links` of kind `closes`, in order. A branch name never closes one. `item` is the first. */
+  /** Every item the merge closes (a batch closes several): the `links` of kind `closes`, in order. A key only the branch name carries is never one. `item` is the first. */
   items: ClosedItem[];
   /** Every item the pull request names, with how it links it: only `closes` moves an item. Absent from a run started before links were read. */
   links?: ItemLink[];
@@ -166,6 +168,8 @@ export interface PrView {
   title: string;
   state: string;
   mergeCommit: { oid: string } | null;
+  /** When it merged; `null` before that, absent when the forge does not say. */
+  mergedAt?: string | null;
   baseRefName: string;
   headRefName: string;
   headRefOid: string;
@@ -179,7 +183,7 @@ export interface PrView {
 
 /** The `gh pr view` fields `parsePrView` reads. */
 export const PR_VIEW_FIELDS =
-  "number,url,title,state,mergeCommit,baseRefName,headRefName,headRefOid,body,labels,files,commits,closingIssuesReferences";
+  "number,url,title,state,mergeCommit,mergedAt,baseRefName,headRefName,headRefOid,body,labels,files,commits,closingIssuesReferences";
 
 /** The forge's closing references as `gh pr view` prints them, or `null` when they do not read. */
 function closingOf(raw: unknown): ForgeClosing[] | null {
@@ -219,6 +223,7 @@ export function parsePrView(text: string): PrView | null {
     title: str(raw.title),
     state: str(raw.state),
     mergeCommit: merge === "" ? null : { oid: merge },
+    mergedAt: str(raw.mergedAt) || null,
     baseRefName: str(raw.baseRefName),
     headRefName: str(raw.headRefName),
     headRefOid: str(raw.headRefOid),
@@ -566,7 +571,7 @@ export function itemOf(
         ? closingKeys(titleSummary(title), keys)
         : [],
     titleNames: namedKeys(title, keys, qualifiedRepository, readBareLinks),
-    branch: keyFromBranch(branch, keys, branchPattern(values)),
+    branch: keysInBranch(branch, keys, branchPattern(values)),
     forgeCloses: github
       ? forgeClosingKeys(
           keys,
@@ -960,6 +965,7 @@ export async function gatherFacts(
     headRefName: view.headRefName,
     headRefOid: view.headRefOid,
     mergeSha: view.mergeCommit?.oid ?? null,
+    mergedAt: view.mergedAt ?? null,
     ...changes,
     ...described,
     policyCommit: deps.policyCommit,

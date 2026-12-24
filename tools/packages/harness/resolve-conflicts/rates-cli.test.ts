@@ -8,11 +8,17 @@
  * there is kept.
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
-import { isoFromMs } from "../../../../plugin/shared/time.ts";
+import { currentMs, isoFromMs } from "../../../../plugin/shared/time.ts";
 import { Scratch } from "./scratch.ts";
 
 let s: Scratch;
@@ -212,11 +218,73 @@ describe("history.ts --rates", () => {
     expectSpawnExit(r, 3, "a cut listing");
     expect(r.stderr).toContain("bound of 1000 pull requests");
     expect(readFileSync(out, "utf8")).toBe("previous\n");
-    expect(existsSync(cache)).toBe(false);
-    // One listing, bounded: twenty pages of fifty.
+    expect(existsSync(cache)).toBe(true);
+    expect(JSON.parse(readFileSync(cache, "utf8")).cursor).toEqual({
+      after: "1000",
+      listed: 1000,
+      pages: 21,
+      cost: 21,
+    });
+    // One listing, bounded: twenty pages of fifty and one pull request to see whether it ends.
     expect(
       readFileSync(`${forgeFile}.calls`, "utf8").trim().split("\n"),
-    ).toHaveLength(20);
+    ).toHaveLength(21);
+  });
+
+  it("refuses a cohort cache that aliases the rates output", () => {
+    const [template] = history();
+    writeFileSync(forgeFile, JSON.stringify({ endless: true, template }));
+    const out = join(s.home, "rates.json");
+    writeFileSync(out, "previous\n");
+    const alias = join(s.root, "alias");
+    symlinkSync(s.home, alias, "junction");
+
+    const r = run(["--out", out, "--cohort-cache", "alias/rates.json"]);
+
+    expect(readFileSync(out, "utf8")).toBe("previous\n");
+    expectSpawnExit(r, 2, "aliased output and cohort cache");
+    expect(r.stderr).toContain(
+      "--out and --cohort-cache must name different files",
+    );
+    expect(existsSync(`${forgeFile}.calls`)).toBe(false);
+  });
+
+  it("continues a cut listing and includes new and moved pull requests in the rates", () => {
+    const [template] = history();
+    const mergedAt = isoFromMs(currentMs() - 3_600_000);
+    const nodes = Array.from({ length: 1001 }, (_, i) => ({
+      ...template,
+      createdAt: mergedAt,
+      mergedAt,
+      updatedAt: mergedAt,
+      number: i + 1,
+    }));
+    writeFileSync(forgeFile, JSON.stringify({ nodes }));
+    const out = join(s.home, "rates.json");
+    const cache = join(s.home, "cohort.json");
+    const first = run(["--out", out, "--cohort-cache", cache]);
+    expectSpawnExit(first, 3, "a cut listing");
+    expect(existsSync(out)).toBe(false);
+    expect(JSON.parse(readFileSync(cache, "utf8")).cursor.after).toBe("1000");
+    const now = isoFromMs(currentMs());
+    writeFileSync(
+      forgeFile,
+      JSON.stringify({
+        nodes: [
+          { ...template, number: 1002, mergedAt: now, updatedAt: now },
+          { ...nodes[1000], updatedAt: now },
+          ...nodes.slice(0, 1000),
+        ],
+      }),
+    );
+    const second = run(["--out", out, "--cohort-cache", cache]);
+    expectSpawnExit(second, 0, "a continued listing");
+    const rates = JSON.parse(readFileSync(out, "utf8"));
+    expect(rates.cohort.pullRequests).toBe(1002);
+    expect(
+      rates.pullRequests.slice(-2).map((pr: { number: number }) => pr.number),
+    ).toEqual([1001, 1002]);
+    expect(JSON.parse(readFileSync(cache, "utf8")).cursor).toBeNull();
   });
 
   it("refuses --out without --rates, and --rates beside --propose-serialize", () => {

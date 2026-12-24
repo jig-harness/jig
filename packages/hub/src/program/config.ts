@@ -164,7 +164,10 @@ function splitFields(value: unknown) {
   // The log is one file, or a PostgreSQL database that two roles connect to.
   const recoveryFields =
     "recoveryLogPath" in input
-      ? ["recoveryLogPath"]
+      ? [
+          "recoveryLogPath",
+          ...("recoveryCopyPath" in input ? ["recoveryCopyPath"] : []),
+        ]
       : ["recoveryUrlFile", "recoveryOperatorUrlFile"];
   return {
     sources,
@@ -178,6 +181,22 @@ function splitFields(value: unknown) {
     rollout: readRollout(rollout),
     trustsFront,
   };
+}
+
+function readRecoveryPaths(input: Record<string, unknown>) {
+  const recoveryLogPath =
+    input.recoveryLogPath === undefined
+      ? undefined
+      : path(input.recoveryLogPath);
+  const recoveryCopyPath =
+    input.recoveryCopyPath === undefined
+      ? undefined
+      : path(input.recoveryCopyPath);
+  if (recoveryLogPath !== undefined && recoveryCopyPath === recoveryLogPath)
+    throw new ConfigurationError(
+      "recoveryCopyPath must differ from recoveryLogPath",
+    );
+  return { recoveryLogPath, recoveryCopyPath };
 }
 
 function readBase(value: unknown) {
@@ -238,6 +257,7 @@ function readBase(value: unknown) {
   );
   const expectedManifestDigest = digest(input.expectedManifestDigest);
   const signingKeyFile = path(input.signingKeyFile);
+  const { recoveryLogPath, recoveryCopyPath } = readRecoveryPaths(input);
   const config = {
     signingKeyFile,
     storage: {
@@ -254,10 +274,8 @@ function readBase(value: unknown) {
       ].filter((label) => label !== undefined),
       repositories: mergeRepositories(sources),
     },
-    recoveryLogPath:
-      input.recoveryLogPath === undefined
-        ? undefined
-        : path(input.recoveryLogPath),
+    recoveryLogPath,
+    recoveryCopyPath,
     expectedManifestDigest,
     expectedPackageDigest: digest(input.expectedPackageDigest),
     compatiblePackageDigests: digests(input.compatiblePackageDigests),
@@ -320,9 +338,14 @@ function readSecrets(
   if (signingKey.asymmetricKeyType !== "ed25519")
     throw new ConfigurationError("Invalid signing key");
   const vapidKey = loadOptionalVapidKey(config.signingKeyFile);
-  const { recoveryLogPath } = config;
+  const { recoveryLogPath, recoveryCopyPath } = config;
   const recovery = recoveryLogPath
-    ? { logPath: recoveryLogPath }
+    ? {
+        logPath: recoveryLogPath,
+        ...(recoveryCopyPath === undefined
+          ? {}
+          : { copyPath: recoveryCopyPath }),
+      }
     : readConnections(input);
   const { authMode } = config.server;
   return {
@@ -342,7 +365,7 @@ function readSecrets(
 
 /** Where the Hub finds its recovery log. */
 export type RecoverySource =
-  | { readonly logPath: string }
+  | { readonly logPath: string; readonly copyPath?: string }
   | { readonly url: string; readonly readOperatorUrl: () => string };
 
 export type ProvisionConfig = ReturnType<typeof readBase>;

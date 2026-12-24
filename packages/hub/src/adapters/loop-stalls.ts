@@ -74,12 +74,36 @@ function overLimit(
   turn: Turn,
   whole: Turn,
   limit: number,
-  covered: ReadonlySet<Turn>,
+  hasSlowChild: boolean,
 ) {
   if (turn.milliseconds > limit) return { name, turn };
-  if (turn.outermost || covered.has(turn) || whole.milliseconds <= limit)
+  if (turn.outermost || hasSlowChild || whole.milliseconds <= limit)
     return undefined;
   return { name: "loop.combined", turn: whole };
+}
+
+function healthName(
+  name: string,
+  callerIsSlow: boolean,
+  slowChild: string | null | undefined,
+) {
+  if (callerIsSlow && (slowChild === undefined || slowChild === name))
+    return name;
+  if (!callerIsSlow && typeof slowChild === "string") return slowChild;
+  return "loop.combined";
+}
+
+function addSlowChild(
+  children: Map<Turn, string | null>,
+  name: string,
+  outermost: Turn | undefined,
+) {
+  if (!outermost) return;
+  const previous = children.get(outermost);
+  children.set(
+    outermost,
+    previous === undefined || previous === name ? name : null,
+  );
 }
 
 function addNested(caller: Turn, work: NestedWork) {
@@ -139,28 +163,40 @@ function monitor(
   function finish() {
     cancelFlush = undefined;
     const finished: { name: string; turn: Turn }[] = [];
-    const covered = new Set<Turn>();
+    // Each outer turn keeps the name of its slow child, or null when the
+    // pause includes more than one slow operation.
+    const slowChildren = new Map<Turn, string | null>();
     for (const pass of pending) {
       const { name, turn } = pass;
       pass.turn = undefined;
       if (!turn) continue;
       finished.push({ name, turn });
-      if (turn.outermost && turn.milliseconds > limitMs)
-        covered.add(turn.outermost);
+      if (turn.milliseconds > limitMs)
+        addSlowChild(slowChildren, name, turn.outermost);
     }
     pending.clear();
     for (const { name, turn } of finished.sort(
       (a, b) => a.turn.endedAt - b.turn.endedAt,
     )) {
       const whole = wholeTurn(turn);
+      const slowChild = slowChildren.get(turn);
       // Health measures how long the loop was blocked. The journal attributes
       // the work to individual passes so adding its samples counts it once.
-      if (whole.milliseconds > limitMs)
+      if (!turn.outermost && whole.milliseconds > limitMs)
         remember(
-          stallOf(turn.nested ? "loop.combined" : name, whole),
+          stallOf(
+            healthName(name, turn.milliseconds > limitMs, slowChild),
+            whole,
+          ),
           whole.endedAt,
         );
-      const sample = overLimit(name, turn, whole, limitMs, covered);
+      const sample = overLimit(
+        name,
+        turn,
+        whole,
+        limitMs,
+        slowChild !== undefined,
+      );
       if (sample) emit(stallOf(sample.name, sample.turn));
     }
   }

@@ -15,8 +15,10 @@
  *   item no text closes. The follow-up moves nothing and leaves it for a
  *   person: an ambiguous case is never resolved by closing.
  *
- * A branch name never closes an item: a branch is named after the item it
- * was cut for, which may be one the pull request only contributes to.
+ * A branch name is no closing link: a branch is named after the item it was
+ * cut for, which may be one the pull request only contributes to. The
+ * tracker's own integration may still close that item at the merge, so
+ * `referencedItems` reports a contribution found closed by it as ambiguous.
  */
 
 /** Where a pull request names an item. */
@@ -47,8 +49,8 @@ export interface LinkSignals {
   titleCloses: readonly string[];
   /** The keys the title names. */
   titleNames: readonly string[];
-  /** The key the head branch's name carries, or `null`. */
-  branch: string | null;
+  /** The keys the head branch's name carries. */
+  branch: readonly string[];
   /**
    * The keys the forge records the pull request as closing; `null` when
    * the forge was asked and its answer could not be read; `undefined` when
@@ -118,7 +120,7 @@ function openLink(
     closedBy: [],
     namedBy,
     reason: onlyBranch
-      ? `${key} is named only by the branch name, which never closes an item`
+      ? `${key} is named only by the branch name, which is no closing link`
       : `${words(namedBy)} ${verbFor(namedBy, "name")} ${key} without a closing keyword`,
   };
 }
@@ -145,7 +147,7 @@ export function classifyLinks(s: LinkSignals): ItemLink[] {
   add(closedBy, s.forgeCloses ?? [], "forge");
   add(namedBy, s.descriptionNames, "description");
   add(namedBy, s.titleNames, "title");
-  add(namedBy, s.branch === null ? [] : [s.branch], "branch");
+  add(namedBy, s.branch, "branch");
   return order.flatMap((key) => {
     const closing = closedBy.get(key) ?? [];
     // An epic the description is part of is reconciled as an epic, never

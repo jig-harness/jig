@@ -21,6 +21,8 @@ export interface WorktreeEvidence {
    */
   archive?: { paths: string[]; bytes: number } | null;
   requests: WorktreeRequest[] | null;
+  /** Whether HEAD is detached rather than on a branch. */
+  detachedHead?: boolean;
   localOnlyCommits: boolean | null;
   mergedHeadCovers: boolean | null;
   aheadOfBase: number | null;
@@ -188,15 +190,27 @@ function holderGuard(facts: WorktreeEvidence, guardMs: number): Proof | null {
   return null;
 }
 /**
+ * The open pull request kept by the tree, worded for a branch or a detached
+ * HEAD; an unreadable inventory is unknown, and null when none is open.
+ */
+function openRequest(facts: WorktreeEvidence): Proof | null {
+  if (facts.requests === null)
+    return unknown("pull request inventory could not be verified");
+  if (!facts.requests.some((request) => request.state === "OPEN")) return null;
+  return live(
+    facts.detachedHead
+      ? "detached HEAD has an open pull request"
+      : "branch has an open pull request",
+  );
+}
+/**
  * What keeps a tree whatever its ignored content and idleness: an open pull
  * request, or history that is live or cannot be read. Null when history
  * alone would let the tree go.
  */
 export function historyVeto(facts: WorktreeEvidence): Proof | null {
-  if (facts.requests === null)
-    return unknown("pull request inventory could not be verified");
-  if (facts.requests.some((request) => request.state === "OPEN"))
-    return live("branch has an open pull request");
+  const open = openRequest(facts);
+  if (open) return open;
   const proof = lifecycle(facts);
   return proof.state === "live" || proof.state === "unverified" ? proof : null;
 }
@@ -206,10 +220,8 @@ export function classifyWorktree(
 ): Proof {
   const veto = localWorktreeVeto(facts);
   if (veto) return veto;
-  if (facts.requests === null)
-    return unknown("pull request inventory could not be verified");
-  if (facts.requests.some((request) => request.state === "OPEN"))
-    return live("branch has an open pull request");
+  const open = openRequest(facts);
+  if (open) return open;
   const proof = holderGuard(facts, guardMs) ?? lifecycle(facts);
   return facts.emptyHeadReflog
     ? {

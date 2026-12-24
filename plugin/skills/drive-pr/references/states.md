@@ -109,8 +109,9 @@ The [drive end states and exit codes](../../../protocol/drive-exits.md)
 chapter defines the complete contract. The operational table below is a
 held restatement: the chapter's gate checks its pairings against the code
 because the step uses them to decide how to continue.
-`PASS_DEADLINE`, `QUOTA_PARKED`, `MAILBOX_STOPPED`, `MAILBOX_PAUSE_TIMEOUT`, `TAKEN_OVER`, `CI_REPAIR_SPENT` and `CI_INFRA_PERSISTED` are the
-exception: named exits `drive.ts` returns directly, never through this report — a
+`PASS_DEADLINE`, `QUOTA_PARKED`, `MAILBOX_STOPPED`, `MAILBOX_PAUSE_TIMEOUT`,
+`PUSH_HOLD_TIMEOUT`, `TAKEN_OVER`, `CI_REPAIR_SPENT` and `CI_INFRA_PERSISTED`
+are the exception: named exits `drive.ts` returns directly, never through this report — a
 consumer polling `--json` for one of these states will never see it there.
 
 | State | Exit | Meaning |
@@ -126,6 +127,7 @@ consumer polling `--json` for one of these states will never see it there.
 | `QUOTA_PARKED` | 16 | The pass hit a subscription usage wall beyond the sleep bound or a provider account refusal. The dispatcher holds a spent-credit account and can re-arm on another eligible account. `drive.ts` only, and **not a failure of the drive loop** — but the pass may have modified or committed locally before hitting the wall, so read what the stop lists the pass left (the uncommitted paths and the unpushed commits, or that there are none) before re-arming. A *short* window never reaches this state — the drive sleeps through that one and resumes. The exit names the account the wall belongs to and prints the re-arm command: a pass that bills **another** account may pick the drive up now, the same account only after the reset ([§ Picking up a stopped drive](running.md#picking-up-a-stopped-drive)) |
 | `MAILBOX_STOPPED` | 18 | A mailbox `stop` for this driver (one naming its generation, or one naming none) ended `drive.ts` at a round boundary, after any running pass completed; the outbox carries its `ack`. A stop naming no generation stops every later driver too: resume it before re-arming |
 | `MAILBOX_PAUSE_TIMEOUT` | 19 | A mailbox `pause` remained active past `$DRIVE_PR_PAUSE_MAX_SEC` (default 30m). Resume the pause directive and re-arm |
+| `PUSH_HOLD_TIMEOUT` | 27 | A mailbox `hold-push` remained active past the wait the driver gives it after a pass's push was refused (`$DRIVE_PR_PAUSE_MAX_SEC`, default 30m). Resume the hold-push directive and re-arm |
 | `CI_REPAIR_SPENT` | 21 | The diagnosing CI-repair session could not complete the repair on the failing head. Once the CI-repair passes per head and failing check (`drive.ci_repair_rounds`; `DRIVE_PR_CI_REPAIR_ROUNDS` for one run) are spent, the drive starts one `ci-diagnose` session on that head; this is the stop when that session pushes no repair. The handoff carries its diagnosis and the tracker issue it names, when it recorded them. A re-arm on the same head stops here again at once, unless an answer has removed the park its diagnosis named; a new head starts with a fresh budget. Under `jig dispatch` a stop with a diagnosis on the current head is a person's, and one without is re-driven once per head commit. With repair disabled (`0`), or a verdict that names no failing check, the stop stays `1` |
 | `CI_INFRA_PERSISTED` | 23 | The review converged, and every failing check on the head failed on the infrastructure (a lost runner, or a setup step's network failure, with no code diagnostic) through the drive's re-runs and head moves (`DRIVE_PR_CI_INFRA_RERUNS` per head and `DRIVE_PR_CI_INFRA_HEAD_MOVES` per drive, default 2 each). No CI-repair pass was spent and nothing in the code needs repair. Under `jig dispatch` the dispatcher re-drives it after a backoff that doubles with each consecutive such stop, and tells a person once the stops outlast its re-drives |
 | `FORGE_RATE_LIMITED` | 24 | A read of the drive met the forge's spent rate limit for its credential: the report names the reset (`rateLimit.until`), and nothing more is sent before it. Never `INDETERMINATE`. `drive.ts` waits for a reset within `DRIVE_PR_RATE_LIMIT_WAIT` seconds (default 30 minutes) and goes on, during attach, between rounds and during the converged CI watch; past that it stops with this exit, the reset recorded on its stop, and under `jig dispatch` the dispatcher re-drives it after the reset, on any account, without a person |
@@ -300,6 +302,7 @@ active hold while the driver still owns the pull request:
   [`PASS_DEADLINE`](../../../protocol/drive-exits.md) when locks are not
   retained, [`MAILBOX_STOPPED`](../../../protocol/drive-exits.md),
   [`MAILBOX_PAUSE_TIMEOUT`](../../../protocol/drive-exits.md),
+  [`PUSH_HOLD_TIMEOUT`](../../../protocol/drive-exits.md),
   [`REVIEW_SKIPPED`](../../../protocol/drive-exits.md),
   [`CI_REPAIR_SPENT`](../../../protocol/drive-exits.md), and
   [`CI_INFRA_PERSISTED`](../../../protocol/drive-exits.md)). If the live head

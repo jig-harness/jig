@@ -183,6 +183,11 @@ import {
   type ClaimSettings,
   claimSettingsFromBase,
 } from "../../shared/pickup/claim-settings.ts";
+import {
+  pickupHolder,
+  pickupObservation,
+  recordPickupHolder,
+} from "../../shared/pickup/pickup-holder.ts";
 import { claimWithMarkerFor } from "../../shared/pickup/claim-token.ts";
 import {
   consumerRoot,
@@ -565,9 +570,17 @@ async function writeNewClaim(
   if (blocked !== null) return blocked;
   const body = () =>
     claimIssue(tracker, key, { claimFrom: settings.claimFrom ?? null });
-  return settings.claimMarker
-    ? claimWithMarkerFor(tracker, root, key, override, body)
-    : body();
+  const interactive = launchOf() === null;
+  if (settings.claimMarker) {
+    const observed = interactive ? await pickupObservation(root) : null;
+    return claimWithMarkerFor(tracker, root, key, override, observed, body);
+  }
+  const result = await body();
+  if (result.outcome === "claimed" && interactive) {
+    const holder = await pickupHolder(root);
+    if (holder.harness !== null) await recordPickupHolder(tracker, key, holder);
+  }
+  return result;
 }
 
 /**

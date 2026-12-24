@@ -69,6 +69,13 @@ test("paths cannot escape the repository or carry glob syntax", () => {
     readFootprint(footprintBody(record).replace('"v":1', '"v":99'), record.key),
   ).toBeNull();
 });
+test("legacy extra metadata in the holder field does not discard a footprint", () => {
+  const body = footprintBody(record).replace(
+    '"pickup":"session-42"',
+    '"pickup":"session-42","holder":"legacy metadata"',
+  );
+  expect(readFootprint(body, "#42")).toEqual(record);
+});
 test("published shape rejects paths and identifiers that local readers reject", () => {
   for (const paths of [["src/**"], ["/tmp/file"], ["../escape"]])
     expect(() => footprintBody({ ...record, paths })).toThrow();

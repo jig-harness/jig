@@ -112,6 +112,8 @@ const RULES: {
   repoIds: ({ repoId }, wanted) => wanted.includes(repoId),
   // A row names its host only to whoever may see it.
   hostIds: ({ hostId }, wanted) => isOneOf(hostId, wanted),
+  // Storage reads only the items of that machine's ended attempts.
+  endedOn: () => true,
   // Nor does it tell anybody else whether that host is still at work.
   unclaimedOnly: ({ hostId }, wanted, { attempt }) =>
     !wanted ||

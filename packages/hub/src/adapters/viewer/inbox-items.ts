@@ -23,6 +23,7 @@ import {
   awaitsApproval,
   isFollowup,
   isPublished,
+  ROUND_WAIT_EXPIRED,
 } from "./attempt-facts.ts";
 import {
   inConflict,
@@ -217,7 +218,7 @@ function questionEntry(work: WorkItem, repoId: string): RankedItem | undefined {
 }
 
 const ROUND_HANDOFFS: Record<
-  Extract<RoundDecision, { kind: "person" }>["reason"],
+  Exclude<Extract<RoundDecision, { kind: "person" }>["reason"], "wait-expired">,
   string
 > = {
   "no-progress": "Two repair rounds made no progress",
@@ -227,14 +228,22 @@ const ROUND_HANDOFFS: Record<
 };
 
 function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
-  if (!work.open || work.repair?.decision.kind !== "person") return undefined;
-  const { reason } = work.repair.decision;
+  const decision = work.repair?.decision;
+  if (!work.open || decision?.kind !== "person") return undefined;
+  const { reason } = decision;
   const attemptNo = work.attempt?.number ?? 0;
+  const expired = reason === "wait-expired" ? decision : undefined;
+  const occurrence = expired
+    ? `${work.item.headSha}:${expired.waitingFor}:${expired.deadlineAtMs}`
+    : String(attemptNo);
   const inboxId = inboxSubjectId(
     "round",
-    `${work.workId}:${attemptNo}:${reason}`,
+    `${work.workId}:${occurrence}:${reason}`,
   );
-  const text = `${ROUND_HANDOFFS[reason]}: ${itemName(work)}`;
+  const summary =
+    decision.reason === "wait-expired"
+      ? `${ROUND_WAIT_EXPIRED[decision.waitingFor]} — needs a person`
+      : ROUND_HANDOFFS[decision.reason];
   return {
     rank: 2,
     item: {
@@ -243,8 +252,8 @@ function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
       repoId,
       occurrenceId: inboxId,
       category: "budget-exhausted",
-      summary: clipSummary(text),
-      createdAtMs: Math.max(0, work.changedAtMs),
+      summary: clipSummary(`${summary}: ${itemName(work)}`),
+      createdAtMs: expired?.deadlineAtMs ?? Math.max(0, work.changedAtMs),
     },
   };
 }

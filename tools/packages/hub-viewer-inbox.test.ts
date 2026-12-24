@@ -19,14 +19,12 @@ import {
   askChanges,
   askSnapshot,
   assignOutsideMine,
-  BASE_B,
-  BASE_READINESS,
   compactHeaders,
-  HEAD_A,
   keepManagedPull,
   MERGE_SHA,
   mine,
   OPEN_POLICY,
+  readyPullFacts,
   takeOver,
   watchOutsideAttention,
 } from "./hub-viewer-inbox-fixture.ts";
@@ -68,29 +66,6 @@ async function changes(hub: TestHub, cursor: string, payload: object = {}) {
   const answer = await askChanges(hub, { cursor, ...payload });
   expect(answer.status).toBe(200);
   return answer.payload as unknown as Batch;
-}
-
-function readyPullFacts(overrides: Record<string, unknown> = {}) {
-  return {
-    facts: {
-      headSha: HEAD_A,
-      baseSha: BASE_B,
-      mergeableState: "clean" as const,
-      state: "open" as const,
-      isDraft: false,
-      pullLabels: [] as string[],
-      unresolvedThreadCount: 0,
-      title: "Ship clean export",
-      approvalEvidence: {
-        baseRef: "main",
-        forgeDecision: "none" as const,
-        coverage: "complete" as const,
-        events: [],
-      },
-      ...overrides,
-    },
-    readiness: BASE_READINESS,
-  };
 }
 
 test("escalated write appears with item name in snapshot and changes, and leaves when resolved", async () => {

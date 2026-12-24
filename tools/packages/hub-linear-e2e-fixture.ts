@@ -73,6 +73,66 @@ export interface StandInLinearIssue {
   attachments: StandInLinearAttachment[];
   relations: StandInLinearRelation[];
   inverseRelations: StandInLinearRelation[];
+  /** Changes of the state and assignee, oldest first. */
+  history?: StandInHistoryEntry[];
+}
+
+/** One change of an issue's state or assignee, and who made it. */
+export interface StandInHistoryEntry {
+  readonly createdAt: string;
+  readonly actorId: string | null;
+  readonly fromStateId?: string | null;
+  readonly toStateId?: string | null;
+  readonly fromAssigneeId?: string | null;
+  readonly toAssigneeId?: string | null;
+}
+
+/** Add an update's change of the state or assignee, made as `actorId`, to the
+ * issue's history. */
+function recordUpdate(
+  before: { readonly stateId: string; readonly assigneeId: string | null },
+  after: StandInLinearIssue,
+  actorId: string,
+) {
+  const stateId = after.state.id;
+  const assigneeId = after.assignee?.id ?? null;
+  const entry: StandInHistoryEntry = {
+    createdAt: after.updatedAt,
+    actorId,
+    ...(stateId !== before.stateId && {
+      fromStateId: before.stateId,
+      toStateId: stateId,
+    }),
+    ...(assigneeId !== before.assigneeId && {
+      fromAssigneeId: before.assigneeId,
+      toAssigneeId: assigneeId,
+    }),
+  };
+  after.history = [...(after.history ?? []), entry];
+}
+
+/** A person changes the state or assignee at `at`, and the issue's history
+ * says so. */
+export function personEdit(
+  issue: StandInLinearIssue,
+  change: Partial<Pick<StandInLinearIssue, "state" | "assignee">>,
+  at: string,
+  actorId: string | null = "user-p",
+) {
+  const entry: StandInHistoryEntry = {
+    createdAt: at,
+    actorId,
+    ...(change.state && {
+      fromStateId: issue.state.id,
+      toStateId: change.state.id,
+    }),
+    ...(change.assignee !== undefined && {
+      fromAssigneeId: issue.assignee?.id ?? null,
+      toAssigneeId: change.assignee?.id ?? null,
+    }),
+  };
+  issue.history = [...(issue.history ?? []), entry];
+  Object.assign(issue, change, { updatedAt: at });
 }
 
 export type LinearMutationKind =
@@ -361,6 +421,10 @@ export function startStandInLinearServer(
         data: { issueUpdate: { success: false, issue: null } },
       });
     const states = org.teams[found.teamId] ?? [];
+    const before = {
+      stateId: found.state.id,
+      assigneeId: found.assignee?.id ?? null,
+    };
     let kind: LinearMutationKind | undefined;
     if (typeof input.stateId === "string") {
       const outcome = applyStateUpdate(found, states, input.stateId);
@@ -374,7 +438,10 @@ export function startStandInLinearServer(
       kind = "claim-assign";
     }
     const { updatedAt } = found;
-    if (kind) await onAfterMutation?.(kind, { issueId: id });
+    if (kind) {
+      recordUpdate(before, found, org.viewer.id);
+      await onAfterMutation?.(kind, { issueId: id });
+    }
     return Response.json({
       data: {
         organization: { id: org.orgId },
@@ -741,6 +808,41 @@ export function startStandInLinearServer(
     });
   }
 
+  /** The newest changes first, one page of them. */
+  function claimHistoryReply(org: OrgConfig, teamId: string, issueId: string) {
+    const found = issues.get(issueId);
+    const entries = [...(found?.history ?? [])].reverse();
+    const nodes = entries.slice(0, 50).map((entry) => ({
+      fromStateId: null,
+      toStateId: null,
+      fromAssigneeId: null,
+      toAssigneeId: null,
+      ...entry,
+    }));
+    return Response.json({
+      data: {
+        organization: { id: org.orgId },
+        team: {
+          id: teamId,
+          issues: {
+            nodes: found
+              ? [
+                  {
+                    id: found.id,
+                    updatedAt: found.updatedAt,
+                    history: {
+                      nodes,
+                      pageInfo: { hasNextPage: entries.length > 50 },
+                    },
+                  },
+                ]
+              : [],
+          },
+        },
+      },
+    });
+  }
+
   function handleQuery(
     org: OrgConfig,
     query: string,
@@ -765,6 +867,8 @@ export function startStandInLinearServer(
     if (query.includes("JigLinearIssues"))
       return allIssuesReply(org, teamId, states);
     const issueId = typeof variables.issue === "string" ? variables.issue : "";
+    if (query.includes("JigHostLinearClaimHistory"))
+      return claimHistoryReply(org, teamId, issueId);
     if (query.includes("JigHostLinearIssue")) onBeforeRead?.();
     const commentAfter =
       typeof variables.after === "string" ? variables.after : undefined;
@@ -774,6 +878,7 @@ export function startStandInLinearServer(
   let answerEarly:
     | ((query: string) => Response | undefined | Promise<undefined>)
     | undefined;
+  let dropAnswer: ((query: string) => boolean) | undefined;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -794,8 +899,12 @@ export function startStandInLinearServer(
       const early = await answerEarly?.(query);
       if (early) return early;
       const variables = raw.variables ?? {};
-      if (query.trimStart().startsWith("mutation"))
-        return await handleMutation(org, query, variables);
+      if (query.trimStart().startsWith("mutation")) {
+        const answer = await handleMutation(org, query, variables);
+        return dropAnswer?.(query)
+          ? new Response(null, { status: 502 })
+          : answer;
+      }
       return handleQuery(org, query, variables);
     },
   });
@@ -806,6 +915,15 @@ export function startStandInLinearServer(
     mutations,
     answerEarly(fn: typeof answerEarly) {
       answerEarly = fn;
+    },
+    /** Make the write, and then answer 502 when `fn` says so. */
+    dropAnswer(fn: typeof dropAnswer) {
+      dropAnswer = fn;
+    },
+    /** From now on, `orgId`'s token acts as `viewer`, as after a rotation. */
+    actAs(orgId: string, viewer: OrgConfig["viewer"]) {
+      const org = orgs.find((entry) => entry.orgId === orgId);
+      if (org) Object.assign(org, { viewer });
     },
     /** From now on, drop HTML comments from posted comments and the follow-up
      * mark from filed issues. */
