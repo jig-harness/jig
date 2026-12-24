@@ -182,7 +182,7 @@ export function isClosingFenceLine(text: string, openMark: string): boolean {
   );
 }
 
-export function mergeRanges(ranges: [number, number][]): [number, number][] {
+function mergeRanges(ranges: [number, number][]): [number, number][] {
   if (ranges.length === 0) return [];
   const sorted = [...ranges].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const merged: [number, number][] = [sorted[0] as [number, number]];
@@ -925,4 +925,41 @@ export function collectLinkRefs(
     labels,
     fullRefLabels,
   };
+}
+
+/** `out` with the `synthetic` definitions before it, after any byte order mark. */
+export function prependDefinitions(out: string, synthetic: string[]): string {
+  if (synthetic.length === 0) return out;
+  const bom = out.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const body = bom ? out.slice(1) : out;
+  return `${bom}${synthetic.join("\n")}\n\n${body}`;
+}
+
+/** Add the definition `[flat]: tail` once; an empty label adds nothing. */
+export function addDefinition(
+  seen: Set<string>,
+  out: string[],
+  flat: string,
+  tail: string,
+): void {
+  if (flat === "" || seen.has(flat)) return;
+  seen.add(flat);
+  out.push(`[${flat}]: ${tail}`);
+}
+
+/** `content` with every range in `ranges` blanked to spaces, line endings kept. */
+export function applyBlanks(
+  content: string,
+  ranges: [number, number][],
+): string {
+  const merged = mergeRanges(ranges);
+  if (merged.length === 0) return content;
+  let out = "";
+  let cursor = 0;
+  for (const [start, end] of merged) {
+    out += content.slice(cursor, start);
+    out += content.slice(start, end).replace(/[^\r\n]/g, " ");
+    cursor = end;
+  }
+  return out + content.slice(cursor);
 }

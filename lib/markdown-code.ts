@@ -18,12 +18,16 @@
 // consumes their probe markers without leaking them into rendered output.
 
 import {
+  applyInsertionsAndTrims,
   keepOutline,
+  type LabelInsertion,
   type MarkerCodec,
   markAlphabet,
   markerCodec,
 } from "./markdown-marks.ts";
 import {
+  addDefinition,
+  applyBlanks,
   collectLinkRefs,
   CONTAINERS,
   FENCE_LINE,
@@ -35,8 +39,8 @@ import {
   type LinkRefs,
   MARKDOWN_OPTIONS,
   MAX_LABEL_LEN,
-  mergeRanges,
   planLabelTrims,
+  prependDefinitions,
   QUOTE_MARKERS,
   type RefLabel,
   type SourceLine,
@@ -262,57 +266,9 @@ function advanceCursor(
   return next;
 }
 
-interface LabelInsertion {
-  at: number;
-  text: string;
-}
-
 interface MarkedDoc {
   marked: string;
   plainTrimmed?: string;
-}
-
-function applyInsertionsAndTrims(
-  content: string,
-  insertions: LabelInsertion[],
-  trims: TrimRange[],
-  rangeStart = 0,
-  rangeEnd = content.length,
-): string {
-  const sortedIns = insertions
-    .filter((ins) => ins.at >= rangeStart && ins.at <= rangeEnd)
-    .sort((a, b) => a.at - b.at);
-  const sortedTrims = trims
-    .filter((t) => t.start >= rangeStart && t.end <= rangeEnd)
-    .sort((a, b) => a.start - b.start);
-  let out = "";
-  let cursor = rangeStart;
-  let iIdx = 0;
-  let tIdx = 0;
-  while (iIdx < sortedIns.length || tIdx < sortedTrims.length) {
-    const ins = sortedIns[iIdx];
-    const trim = sortedTrims[tIdx];
-    if (ins !== undefined && (trim === undefined || ins.at <= trim.start)) {
-      if (ins.at > cursor) out += content.slice(cursor, ins.at);
-      out += ins.text;
-      cursor = Math.max(cursor, ins.at);
-      iIdx += 1;
-      continue;
-    }
-    if (trim !== undefined) {
-      if (trim.start > cursor) out += content.slice(cursor, trim.start);
-      cursor = Math.max(cursor, trim.end);
-      tIdx += 1;
-    }
-  }
-  return out + content.slice(cursor, rangeEnd);
-}
-
-function prependDefinitions(out: string, synthetic: string[]): string {
-  if (synthetic.length === 0) return out;
-  const bom = out.startsWith("\uFEFF") ? "\uFEFF" : "";
-  const body = bom ? out.slice(1) : out;
-  return `${bom}${synthetic.join("\n")}\n\n${body}`;
 }
 
 function sliceLabelInsertions(
@@ -402,18 +358,6 @@ function expectedOutlineOf(
   if (doc.plainTrimmed === undefined) return plain.outline;
   if (renderStructure(doc.plainTrimmed) !== structure()) return undefined;
   return renderCodePass(doc.plainTrimmed, codec.strip).outline;
-}
-
-/** Add the definition `[flat]: tail` once; an empty label adds nothing. */
-function addDefinition(
-  seen: Set<string>,
-  out: string[],
-  flat: string,
-  tail: string,
-): void {
-  if (flat === "" || seen.has(flat)) return;
-  seen.add(flat);
-  out.push(`[${flat}]: ${tail}`);
 }
 
 /**
@@ -811,13 +755,22 @@ function openFenceLineOf(
     closedFenceLines.has(firstBodyLine - 1)
   )
     return undefined;
-  // A fence's language is its info string's first word, so a fence-shaped
-  // line whose first word differs (an indented block below prose) opens none.
-  const fence = FENCE_LINE.exec(lines[firstBodyLine - 1]?.text ?? "");
-  const word = (fence?.[2] ?? "").trim().split(/[ \t]/)[0];
-  return fence && word === codec.strip(language)
+  const above = lines[firstBodyLine - 1]?.text ?? "";
+  return opensFence(above, codec.strip(language))
     ? firstBodyLine - 1
     : undefined;
+}
+
+/**
+ * Whether `text` can be the opening fence of a block in `language`: a fence's
+ * language is its info string's first word, so a fence-shaped line whose first
+ * word differs (prose above an indented block) opens none.
+ */
+function opensFence(text: string, language: string): boolean {
+  const fence = FENCE_LINE.exec(text);
+  return (
+    fence !== null && (fence[2] ?? "").trim().split(/[ \t]/)[0] === language
+  );
 }
 
 function markBodyLines(
@@ -886,19 +839,6 @@ function collectBlockRanges(
     }
   }
   return ranges;
-}
-
-function applyBlanks(content: string, ranges: [number, number][]): string {
-  const merged = mergeRanges(ranges);
-  if (merged.length === 0) return content;
-  let out = "";
-  let cursor = 0;
-  for (const [start, end] of merged) {
-    out += content.slice(cursor, start);
-    out += content.slice(start, end).replace(/[^\r\n]/g, " ");
-    cursor = end;
-  }
-  return out + content.slice(cursor);
 }
 
 interface HiddenCandidate {
