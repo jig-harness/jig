@@ -223,6 +223,12 @@ test("a file that cannot be read stops only the shard that would run it", async 
     const program = runFixture(root, "program");
     expectSpawnExit(program, 1);
     expect(program.stderr).toContain(NEW_FILE);
+    writeCases(root, NEW_FILE, [NEW_CASE]);
+    // Both match a rule for unnamed files, but other shards name them.
+    for (const file of ["first-run.test.ts", "hub-postgres-store.test.ts"])
+      writeFileSync(join(root, "tools/packages", file), "const broken = ;");
+    for (const name of ["program", "hub-postgres"])
+      expectSpawnExit(runFixture(root, name), 0);
   });
 }, 30_000);
 

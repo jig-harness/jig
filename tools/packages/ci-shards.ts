@@ -863,10 +863,11 @@ export async function runShard(
     console.error("JIG_HUB_POSTGRES_TEST_URL is empty or unset");
     return 1;
   }
+  const named = new Set(shardTestFiles(PACKAGE_SHARDS));
   const discovered = SHARDS_FOR_UNNAMED.has(shard.name)
     ? discoverPostgresPackageTests(
         root,
-        (file) => shardOfUnnamed(file) === shard.name,
+        (file) => !named.has(file) && shardOfUnnamed(file) === shard.name,
       )
     : [];
   const planned = withDiscoveredPackageTests(PACKAGE_SHARDS, discovered);
