@@ -40,6 +40,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import {
   exclusiveGcLock,
+  gcAdmissionBusy,
   sharedFixtureGcLock,
 } from "../packages/harness/src/shared/gc-lock.ts";
 import {
@@ -78,17 +79,30 @@ import { trackFixtureScope } from "./test-fixture-tracking.ts";
 /**
  * A scope without durable fixture membership remains report-only, so a home
  * the admission store cannot be created in (a read-only container or sandbox
- * home) costs no safety. Its owner record alone never permits collection. Every
- * other admission failure, a collection in progress above all, still refuses.
+ * home) costs no safety. Its owner record alone never permits collection. A
+ * lock held past its wait costs none either while no scope encloses the new
+ * one: nothing removes a directory without a registration. Inside another
+ * scope, whose tree a sweep may be moving, it still refuses, as every other
+ * admission failure does.
  */
-function scratchAdmission(): () => void {
+function scratchAdmission(root: string): () => void {
   try {
     return sharedFixtureGcLock();
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "EROFS" || code === "EACCES" || code === "EPERM")
       return () => undefined;
+    if (gcAdmissionBusy(error) && !insideScope(root)) return () => undefined;
     throw error;
+  }
+}
+
+/** Whether a directory above `root` carries a scope's owner record. */
+function insideScope(root: string): boolean {
+  for (let at = dirname(resolve(root)); ; at = dirname(at)) {
+    if (lstatSync(join(at, SCRATCH_OWNER_FILE), { throwIfNoEntry: false }))
+      return true;
+    if (dirname(at) === at) return false;
   }
 }
 
@@ -123,9 +137,9 @@ export interface TestTmpdirScope {
   /** What `os.tmpdir()` resolved to before the scope was applied. */
   systemTmpdir: string;
   /**
-   * Restores the previous environment and removes `root` and everything under
-   * it. Idempotent: safe to call from both an exit handler and a test's own
-   * teardown.
+   * Restores the previous environment, removes `root` and everything under it,
+   * and retires the registration this scope made. Idempotent: safe to call
+   * from both an exit handler and a test's own teardown.
    */
   release(): void;
 }
@@ -208,7 +222,7 @@ export function scopeTestTmpdir(
     root = mkdtempSync(join(systemTmpdir, prefix));
     try {
       options.prepareRoot?.(root);
-      releaseAdmission = scratchAdmission();
+      releaseAdmission = scratchAdmission(root);
       writeScratchOwner(root);
     } catch (error) {
       removeScratchTree(root);
@@ -220,8 +234,9 @@ export function scopeTestTmpdir(
 
   // The live owner protects this root while top-level registration waits for
   // the index and exclusive scratch admission without holding a reader.
+  let releaseRegistration: () => void;
   try {
-    trackFixtureScope(root, options.fixtureStartup);
+    releaseRegistration = trackFixtureScope(root, options.fixtureStartup);
   } catch (error) {
     removeScratchTree(root);
     throw error;
@@ -274,6 +289,7 @@ export function scopeTestTmpdir(
         }
       }
       removed = removeScratchTree(root);
+      if (removed) releaseRegistration();
     },
   };
 }

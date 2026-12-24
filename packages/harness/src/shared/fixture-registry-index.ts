@@ -70,13 +70,13 @@ const SCHEMA = `
     PRAGMA user_version = 1;
 `;
 
-function openIndex(store: string): Database {
+function openIndex(store: string, busyMs: number): Database {
   const file = indexPath(store);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   closeSync(openSync(file, "a", 0o600));
   const db = new Database(file, { create: false });
   try {
-    db.exec("PRAGMA busy_timeout = 10000;");
+    db.exec(`PRAGMA busy_timeout = ${busyMs};`);
     return db;
   } catch (error) {
     db.close();
@@ -274,6 +274,7 @@ export function withFixtureNameIndex<T>(
   store: string,
   use: (index: FixtureNameIndex) => T,
   guard: (body: () => T) => T = (body) => body(),
+  busyMs = 10_000,
 ): Outcome<T> {
   return attempt(
     "fixture-index",
@@ -281,7 +282,7 @@ export function withFixtureNameIndex<T>(
     () => {
       // This is coordination and derived data for test scratch, not an
       // operational Jig records database. A source checkout also owns fixtures.
-      const db = openIndex(store);
+      const db = openIndex(store, busyMs);
       try {
         return db
           .transaction(() =>
@@ -322,6 +323,7 @@ function indexedCount(store: string): number | null {
   if (!lstatSync(file, { throwIfNoEntry: false })) return null;
   const db = new Database(file, { readonly: true });
   try {
+    db.exec("PRAGMA busy_timeout = 1000;");
     return db.transaction(() => {
       if (versionOf(db) !== 1) return null;
       const index = new FixtureNameIndex(db);
@@ -459,4 +461,38 @@ export function retiredFixtureRemainders(
     return found.length < limit;
   });
   return found;
+}
+
+/** How long reading every registration folder's change time may take. */
+const WITNESS_MS = 30_000;
+/** What the store looked like when an index was read: entry count and newest registration-folder change. */
+export interface StoreWitness {
+  entries: number;
+  newestNs: bigint;
+}
+export const RACY_NS = 2_000_000_000n;
+/** Null when the store cannot be summarized inside its time bound. Scope files land by atomic rename, so adding one moves its folder's change time. */
+export function storeWitness(store: string): StoreWitness | null {
+  try {
+    const deadline = performance.now() + WITNESS_MS;
+    let newestNs = 0n;
+    let entries = 0;
+    const complete = visitFixtureRegistryNames(store, (name) => {
+      if (performance.now() > deadline) return false;
+      entries++;
+      const stat = lstatSync(join(store, name), {
+        bigint: true,
+        throwIfNoEntry: false,
+      });
+      if (stat && stat.mtimeNs > newestNs) newestNs = stat.mtimeNs;
+      return true;
+    });
+    return complete ? { entries, newestNs } : null;
+  } catch (error) {
+    swallow(
+      error,
+      "an unreadable store has no witness, so its index is read again",
+    );
+    return null;
+  }
 }

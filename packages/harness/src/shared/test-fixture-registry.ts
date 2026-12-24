@@ -36,7 +36,7 @@ import {
   type Outcome,
 } from "../../../../plugin/shared/outcome.ts";
 import { isRecord } from "../../../../plugin/shared/guards.ts";
-import { failureFields, swallow } from "../../../../plugin/shared/errors.ts";
+import { failureFields } from "../../../../plugin/shared/errors.ts";
 import { log } from "../../../../plugin/shared/log.ts";
 import {
   currentIso,
@@ -46,6 +46,9 @@ import {
 import {
   type FixtureScope,
   fixtureRegistryLimit,
+  RACY_NS,
+  type StoreWitness,
+  storeWitness,
   type FixtureNameIndex,
   recordFixtureNameChange,
   removeFixtureRegistration,
@@ -98,7 +101,7 @@ function publish(file: string, value: unknown): void {
   }
 }
 /** A child keeps its parent's machine store even when its fixture changes HOME. */
-function fixtureLockRoot(store: string): string {
+export function fixtureLockRoot(store: string): string {
   return join(dirname(store), "gc-locks");
 }
 function inFixtureAdmission<T>(registry: string, action: () => T): T {
@@ -116,7 +119,9 @@ function admitted<T>(registry: string, action: () => T): Outcome<T> {
 }
 const ADMISSION_PAGE = 128;
 const ADMISSION_HEADROOM = 64;
-const ADMISSION_MS = 5000;
+const ADMISSION_MS = 2000;
+/** The largest store an admission reads whole, since every other test process waits for its lock meanwhile. */
+const ADMISSION_ENCLOSURE_STORE = 2000;
 
 /** Register outside disposable scratch, so a surviving child cannot erase membership by recreating its root. */
 export function registerFixtureScope(
@@ -142,7 +147,7 @@ export function registerFixtureScope(
         if (index.count() >= limit)
           return failed(
             "fixture-registry-full",
-            `The fixture registry holds ${index.count()} registrations against its bound of ${limit}, with no reusable slot available; run jig gc --collect`,
+            `The fixture registry holds ${index.count()} registrations against its bound of ${limit}, with no reusable slot available; run jig gc --kind scratch --collect`,
           );
         writeFixtureScope(root, membership, true);
         index.add(basename(membership.registry));
@@ -192,9 +197,14 @@ function makeFixtureRoom(
 ): void {
   const { names } = index.page("admission_cursor", ADMISSION_PAGE);
   const deadline = performance.now() + ADMISSION_MS;
+  const readable = index.count() <= ADMISSION_ENCLOSURE_STORE;
   let enclosure: FixtureEnclosureIndex | undefined;
+  // Unread, an opaque launch keeps its registration for a collection to judge.
   const enclosing = () =>
-    (enclosure ??= fixtureEnclosureIndex(store, deadline));
+    (enclosure ??= readable
+      ? fixtureEnclosureIndex(store, deadline)
+      : { roots: new Map(), held: new Map(), complete: false });
+  const unproven: string[] = [];
   for (const name of names) {
     if (performance.now() >= deadline) break;
     index.advance("admission_cursor", name);
@@ -205,12 +215,8 @@ function makeFixtureRoom(
       enclosing,
     );
     if (proof.state !== "dead") {
-      // Keep the conservative refusal, but say why a probe could not prove it.
       if (proof.state === "unverified")
-        log.warn("Cannot prove a fixture registration retired", {
-          registry,
-          reason: proof.reason,
-        });
+        unproven.push(`${name}: ${proof.reason}`);
       continue;
     }
     if (!deleteFixtureRegistration(registry, true).ok) continue;
@@ -218,6 +224,13 @@ function makeFixtureRoom(
     if (index.count() <= Math.max(0, limit - ADMISSION_HEADROOM)) break;
   }
   if (index.count() < limit) recordFixtureNameChange(index, store);
+  else if (unproven.length > 0)
+    // One line says why the refusal stands, not one for each registration.
+    log.warn("Cannot prove fixture registrations retired", {
+      store,
+      count: unproven.length,
+      first: unproven[0],
+    });
 }
 /** This pending edge must land before the spawn. A missed acknowledgement keeps the whole tree unverified. */
 export function beginFixtureLaunch(
@@ -401,8 +414,10 @@ export interface FixtureRegistryPage {
   /** True when this page read every folder the store held. */
   complete: boolean;
 }
-const PAGE_REGISTRIES = 10_000;
-const PAGE_MS = 30_000;
+/** A page holds a full store of the default limit, so one run reaches what a day of test runs added. */
+const PAGE_REGISTRIES = 100_000;
+const PAGE_MS = 120_000;
+const ENCLOSURE_MS = 30_000;
 type PageEntry =
   | { kind: "registration"; registration: FixtureRegistration }
   | { kind: "malformed"; reason: string }
@@ -516,7 +531,7 @@ export interface FixtureEnclosureIndex {
  */
 function fixtureEnclosureIndex(
   store = testFixtureRegistryRoot(),
-  deadline = performance.now() + PAGE_MS,
+  deadline = performance.now() + ENCLOSURE_MS,
 ): FixtureEnclosureIndex {
   const index: FixtureEnclosureIndex = {
     roots: new Map(),
@@ -550,37 +565,6 @@ function fixtureEnclosureIndex(
     index.complete = false;
   }
   return index;
-}
-/** What the store looked like when an index was read: entry count and newest registration-folder change. */
-interface StoreWitness {
-  entries: number;
-  newestNs: bigint;
-}
-const RACY_NS = 2_000_000_000n;
-/** Null when the store cannot be summarized inside its time bound. Scope files land by atomic rename, so adding one moves its folder's change time. */
-function storeWitness(store: string): StoreWitness | null {
-  try {
-    const deadline = currentMs() + PAGE_MS;
-    let newestNs = 0n;
-    let entries = 0;
-    const complete = visitFixtureRegistryNames(store, (name) => {
-      if (currentMs() > deadline) return false;
-      entries++;
-      const stat = lstatSync(join(store, name), {
-        bigint: true,
-        throwIfNoEntry: false,
-      });
-      if (stat && stat.mtimeNs > newestNs) newestNs = stat.mtimeNs;
-      return true;
-    });
-    return complete ? { entries, newestNs } : null;
-  } catch (error) {
-    swallow(
-      error,
-      "an unreadable store has no witness, so its index is read again",
-    );
-    return null;
-  }
 }
 /**
  * An enclosure index reused across batches only while the store is provably

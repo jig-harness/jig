@@ -1,4 +1,5 @@
 /** Fixture launch interception. Only recursively participating Bun programs close their launch edges. */
+import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { fixtureProgram, type LaunchOptions } from "./test-fixture-program.ts";
 import {
@@ -7,6 +8,9 @@ import {
   wrapShellTemplate,
 } from "../plugin/shared/fixture-observer.ts";
 import { JigError } from "../plugin/shared/errors.ts";
+import { fixtureRegistryUsage } from "../packages/harness/src/shared/fixture-registry-index.ts";
+import { releaseFixtureRegistration } from "../packages/harness/src/shared/fixture-release.ts";
+import { gcAdmissionBusy } from "../packages/harness/src/shared/gc-lock.ts";
 import {
   FIXTURE_NODE_ENV,
   FIXTURE_REGISTRY_ENV,
@@ -108,7 +112,9 @@ function must<T>(
 /** Bootstrap executes before the child program, closing its pending launch edge first. */
 function acknowledgeTrackedFixture(): void {
   const membership = inherited();
-  if (!membership) return;
+  // A run that ended took its registration with it; a child that outlived it
+  // starts one of its own at its first scope.
+  if (!membership || !existsSync(membership.registry)) return;
   const trusted = must(acknowledgeFixtureLaunch(membership));
   state.current = membership;
   state.trusted = trusted;
@@ -125,25 +131,46 @@ function staysReportOnly(
   const errno = (cause as NodeJS.ErrnoException | undefined)?.code;
   // The live owner still protects the root, and without durable
   // membership the scratch collector leaves it report-only.
-  const freshRefused =
+  const busy = gcAdmissionBusy(cause) || errno?.startsWith("SQLITE_BUSY");
+  if (
     fresh &&
-    (code === "fixture-registry-full" || code === "fixture-stale-collector");
-  if (!freshRefused && !["EROFS", "EACCES", "EPERM"].includes(errno ?? ""))
-    return false;
+    (busy ||
+      code === "fixture-registry-full" ||
+      code === "fixture-stale-collector")
+  ) {
+    const usage = busy ? fixtureRegistryUsage() : undefined;
+    const size = usage?.ok
+      ? ` (the registry holds ${usage.value.count} registrations against its bound of ${usage.value.limit}; if this repeats, run jig gc --kind scratch --collect)`
+      : "";
+    console.warn(
+      `[test-fixtures] ${reason}${size}; the scope remains report-only: ${root}`,
+    );
+    return true;
+  }
+  if (!["EROFS", "EACCES", "EPERM"].includes(errno ?? "")) return false;
   console.warn(
     `[test-fixtures] ${reason}; the scope remains report-only: ${root}`,
     ...(cause === undefined ? [] : [cause]),
   );
   return true;
 }
-/** Register every scope, including scopes manually nested by tests. */
-export function trackFixtureScope(root: string, startup = false): void {
+/** The membership a new scope joins; one whose registration left with its ended run is none. */
+function enclosingMembership(): FixtureMembership | undefined {
   const parent = state.current ?? inherited();
+  return parent && existsSync(parent.registry) ? parent : undefined;
+}
+/**
+ * Register every scope, including scopes manually nested by tests. Returns
+ * what takes the registration away again once a scope that made one is
+ * removed; a scope that joined another's registration leaves it to that one.
+ */
+export function trackFixtureScope(root: string, startup = false): () => void {
+  const parent = enclosingMembership();
   const rootStartup = !parent && !state.started && startup;
   state.started = true;
   const registration = registerFixtureScope(root, parent);
   if (!registration.ok && staysReportOnly(registration.failure, !parent, root))
-    return;
+    return () => undefined;
   const membership = must(registration);
   // A helper called halfway through a program cannot account for children
   // started before interception. Only the runner's initial preload claims
@@ -156,6 +183,15 @@ export function trackFixtureScope(root: string, startup = false): void {
   // Its durable unknown membership keeps scratch safe without changing its
   // native spawn behavior, even if a later helper claims startup coverage.
   if (state.trusted) install();
+  if (parent) return () => undefined;
+  return () => {
+    const { retired, closed } = releaseFixtureRegistration(root, membership);
+    if (!retired || state.current?.registry !== membership.registry) return;
+    delete state.current;
+    // A watch cycle's next scope can still claim startup coverage when every
+    // launch so far was accounted for and has ended.
+    if (closed) state.started = false;
+  };
 }
 type Launch = { command: string[]; options: LaunchOptions; arrayForm: boolean };
 function launchArguments(args: unknown[]): Launch | null {
@@ -191,6 +227,7 @@ function ensureOpaqueEdge(
 }
 
 function opaqueLaunch(): void {
+  if (!state.current) state.started = true;
   if (state.current && !fixtureObserverActive())
     ensureOpaqueEdge(state.current, "native");
 }
@@ -221,8 +258,12 @@ function install(): void {
   const wrap =
     (original: (...args: unknown[]) => unknown) =>
     (...args: unknown[]): unknown => {
-      if (state.observing || fixtureObserverActive() || !state.current)
+      if (state.observing || fixtureObserverActive()) return original(...args);
+      if (!state.current) {
+        // Between two scopes nothing records this launch.
+        state.started = true;
         return original(...args);
+      }
       const launch = launchArguments(args);
       if (!launch) {
         ensureOpaqueEdge(state.current, "native");

@@ -2089,7 +2089,7 @@ use the admission check for the limit to apply across test runs.
 filesystem containing Jig's state directory and any admission token that
 blocks collection and that gc cannot prove its holder gone. An
 [inode](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is a
-filesystem record needed for each file or directory. An over-limit registry,
+filesystem record needed for each file or directory. A registry at or over its limit,
 less than 10% free inodes or an unprovable admission token fails its check and
 raises a host need in the dispatch dashboard of `main`'s release. The inode check is skipped when the filesystem does not report an
 inode count. A scheduled collector that can only report an over-limit registry
