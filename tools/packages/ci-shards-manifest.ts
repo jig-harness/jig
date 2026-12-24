@@ -256,6 +256,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "a PostgreSQL database holds the same tables, keys and indexes as SQLite at every version",
             "a PostgreSQL database accepts and refuses the same rows as SQLite",
             "a PostgreSQL database sorts identifiers and folds case by bytes, as SQLite does",
+            "a database put back from a dump is still the Hub's",
             "an upgrade that is interrupted leaves the earlier version, and one that ends keeps its rows",
             "a foreign, later or altered database is refused unchanged",
             "provisioning replaces the functions that an earlier Hub left",
