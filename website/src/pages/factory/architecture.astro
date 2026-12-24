@@ -1,363 +1,114 @@
 ---
-// How Jig runs, for a reader who has three minutes: what runs where, one
-// issue's way through, the two rules that hold it together, who may do what,
-// and what happens when a part is out of reach. The words and what proves
-// each figure are in lib/architecture.ts.
+// What runs where, for a reader who has three minutes: the parts and what
+// each may do, what one issue leaves behind on its way, why a new commit
+// needs a new review, and what happens when a part is out of reach. The words
+// and what proves them are in lib/architecture.ts.
 import FreshEvidence from "../../components/architecture/FreshEvidence.astro";
 import Journey from "../../components/architecture/Journey.astro";
-import Proof from "../../components/architecture/Proof.astro";
-import Race from "../../components/architecture/Race.astro";
-import TwoSteps from "../../components/architecture/TwoSteps.astro";
-import HubStatus from "../../components/HubStatus.astro";
-import Stepped from "../../components/Stepped.astro";
+import Parts from "../../components/architecture/Parts.astro";
+import FormerAnchors from "../../components/FormerAnchors.astro";
+import HubNote from "../../components/HubNote.astro";
+import Walk from "../../components/Walk.astro";
 import Relay from "../../layouts/Relay.astro";
-import { EVIDENCE, LOST_CONTACT, ROLES, STEPS } from "../../lib/architecture.ts";
+import { LOST_CONTACT, STEPS } from "../../lib/architecture.ts";
+import { REFERENCE } from "../../lib/factory-anchors.ts";
 import { REPO_URL } from "../../lib/routes.ts";
+import "../../styles/board.css";
 import "../../styles/figures.css";
 
 const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
 ---
 
-<Relay
-  title="Architecture"
-  description="What runs where when Jig works in your session or with a hub, how one issue travels, and who may do what."
->
-  <div class="page wrap architecture">
-    <header class="intro">
-      <span class="eyebrow">How it works · Architecture</span>
-      <h1 class="display">What runs where, and who decides.</h1>
+<Relay title="Architecture" description="What runs where when Jig works in your session or with a hub, how one issue travels, and who may do what.">
+  <section class="wrap band top" id="parts">
+    <FormerAnchors ids={["two-steps", "roles"]} />
+    <div class="opening">
+      <p class="eyebrow">How it works · Architecture</p>
+      <h1 class="display">What runs where, and <em>who decides.</em></h1>
       <p class="lede">
-        Jig comes in two steps, and you can stay with the first. In your session, an agent works on your machine with your sign-ins. With a hub, a
-        server hands out the work, and three parts share the power: one permits, one builds, one publishes.
+        In your session, one agent works on your machine as you. A hub splits that work, so the agent that writes the
+        code cannot publish it. Choose a part to see what it may do.
       </p>
-      <HubStatus />
-      <nav class="jump" aria-label="On this page">
-        <a href="#two-steps">Two steps</a>
-        <a href="#journey">One issue</a>
-        <a href="#race">Two machines</a>
-        <a href="#fresh">A new commit</a>
-        <a href="#roles">Who may do what</a>
-        <a href="#contact">When contact is lost</a>
-        <a href="#planned">Planned</a>
-      </nav>
-    </header>
+    </div>
+    <Parts />
+  </section>
 
-    <section id="two-steps">
-      <h2 class="display">Two steps, side by side</h2>
-      <p class="say">
-        The first step needs no server. The second splits what one session does into parts, so the agent that
-        writes the code is not the part that can publish it.
-      </p>
-      <TwoSteps />
-      <div class="table-wrap">
-        <table class="facts">
-          <thead><tr><th scope="col"><span class="vh">Question</span></th><th scope="col">In your session</th><th scope="col">With a hub</th></tr></thead>
-          <tbody>
-            <tr><th scope="row">What runs</th><td data-in="In your session">Your agent, when you start it.</td><td data-in="With a hub">The hub on a server, and a worker and a publisher on each machine.</td></tr>
-            <tr><th scope="row">Where records live</th><td data-in="In your session">On your machine, in the checkout, and on the issue and pull request.</td><td data-in="With a hub">In the hub's own database and log. Issues and pull requests stay where they are.</td></tr>
-            <tr><th scope="row">Who holds the credentials</th><td data-in="In your session">You do. The agent acts as you.</td><td data-in="With a hub">The publisher holds the tokens that write code, pull requests and comments. The hub and the machine have their own to read, and the hub's can also add the label that starts work in Linear. The worker has no GitHub sign-in.</td></tr>
-            <tr><th scope="row">Who merges</th><td data-in="In your session">A person, by default.</td><td data-in="With a hub">A person, by default.</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <Proof evidence={EVIDENCE.twoSteps} />
-    </section>
+  <section class="wrap band" id="journey">
+    <div class="head-row">
+      <h2 class="display">What one issue leaves behind</h2>
+      <p>With a hub, each part writes down what it did where the next part looks for it. Work that was interrupted can go on from there.</p>
+    </div>
+    <Walk id="journey-figure" label="What an issue leaves behind on its way, in steps" steps={STEPS.journey}><Journey /></Walk>
+  </section>
 
-    <section id="journey">
-      <h2 class="display">One issue, from offer to done</h2>
-      <p class="say">
-        With a hub, each step leaves a record where the next part looks for it. A machine can stop between two steps,
-        and the records say how far the work came.
-      </p>
-      <Stepped id="journey-figure" label="One issue's journey, in steps" steps={STEPS.journey}><Journey /></Stepped>
-      <Proof evidence={EVIDENCE.journey} />
-    </section>
+  <section class="wrap band" id="fresh">
+    <div class="head-row">
+      <h2 class="display">A new commit needs a new review</h2>
+      <p>A review speaks about the code it read. The hub therefore ties each merge request to one commit.</p>
+    </div>
+    <Walk id="fresh-figure" label="A new commit ends an old merge request, in steps" steps={STEPS.fresh}><FreshEvidence /></Walk>
+  </section>
 
-    <section id="race">
-      <h2 class="display">Two machines, one piece of work</h2>
-      <p class="say">
-        A <a href="/glossary/#lease">lease</a> is a right to work that runs out by itself. It settles who works on what, also
-        when a machine disappears and comes back.
-      </p>
-      <Stepped id="race-figure" label="Two machines claim the same work, in steps" steps={STEPS.race}><Race /></Stepped>
-      <p class="limit">
-        <strong>How far this goes.</strong> A mathematical proof covers the rule in a model of the hub: at most one
-        attempt holds the work. Tests check the program against the scenes above. Neither one proves every line of the program.
-      </p>
-      <Proof evidence={EVIDENCE.race} />
-    </section>
+  <section class="wrap band split" id="contact">
+    <FormerAnchors ids={["race", "race-figure"]} />
+    <div>
+      <h2 class="display">When a part is out of reach</h2>
+      <p class="lede">A machine starts new work and writes to GitHub only with the hub's permission, so an outage makes work wait.</p>
+      <a class="go" href="/docs/evidence/">See the tests and proofs behind this page</a>
+    </div>
+    <dl>{LOST_CONTACT.map(({ when, outcome }) => <div><dt>{when}</dt><dd>{outcome}</dd></div>)}</dl>
+  </section>
 
-    <section id="fresh">
-      <h2 class="display">A new commit needs new evidence</h2>
-      <p class="say">
-        A review speaks about the commit it read. When the branch moves, the hub waits for evidence about the
-        new commit before it lets a merge go out.
-      </p>
-      <Stepped id="fresh-figure" label="A new commit ends an old merge request, in steps" steps={STEPS.fresh}><FreshEvidence /></Stepped>
-      <p class="limit">
-        <strong>What counts as evidence</strong> is the repository's own rule: which checks must pass, and whose review a merge needs.
-      </p>
-      <Proof evidence={EVIDENCE.fresh} />
-    </section>
-
-    <section id="roles">
-      <h2 class="display">Who may do what</h2>
-      <p class="say">With a hub, each part holds the rights its own job needs. A grant names repositories and actions, and it can be ended.</p>
-      <div class="table-wrap">
-        <table class="roles">
-          <thead><tr><th scope="col">Who</th><th scope="col">May</th><th scope="col">Limit</th></tr></thead>
-          <tbody>
-            {
-              ROLES.map((role) => (
-                <tr>
-                  <th scope="row">{role.who}<span>{role.is}</span></th>
-                  <td data-in="May">{role.may}</td>
-                  <td data-in="Limit">{role.limit}</td>
-                </tr>
-              ))
-            }
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section id="contact">
-      <h2 class="display">When contact is lost</h2>
-      <p class="say">Without the hub's permission, a machine starts no new work from the hub. Waiting is the safe answer, so work can pause during an outage.</p>
-      <dl class="lost">
-        {LOST_CONTACT.map(({ when, outcome }) => <div><dt>{when}</dt><dd>{outcome}</dd></div>)}
-      </dl>
-      <p class="limit">
-        <strong>The limit.</strong> This is no promise to survive every outage. When the log is one file on one disk,
-        losing that disk loses the hub's records. Jig in your session needs no hub. It publishes only to repositories that no hub manages.
-      </p>
-      <Proof evidence={EVIDENCE.outages} />
-    </section>
-
-    <section id="planned">
-      <h2 class="display">Planned</h2>
-      <p class="say">These parts are designed and not built, or built and not proven in use.</p>
-      <ul class="planned">
-        <li><span class="tag">Planned</span><div><strong>A public release of the hub.</strong> The code is on the main branch, and it installs from source on one Linux machine.</div></li>
-        <li><span class="tag">Planned</span><div><strong>A signed container image.</strong> <a href={source("docs/adr/ADR-0038-a-single-machine-hub-may-run-directly-under-proven-isolation.md")}>The decision</a> requires one for installs across several machines.</div></li>
-        <li><span class="tag">Planned</span><div><strong>Sign-in with GitHub or a company directory.</strong> <a href="/whats-new/#rm-item-63">The roadmap</a> has the order. The hub relies on a private network's sign-in.</div></li>
-        <li><span class="tag">Planned</span><div><strong>Proof with a team's fleet.</strong> Tests run the rules above with two machines. <a href={source("design/post-hub-operations.md")}>The plan</a> lists what a larger install must show.</div></li>
+  <section class="wrap band split" id="planned">
+    <FormerAnchors ids={["more"]} />
+    <div>
+      <h2 class="display">What you can use today</h2>
+      <HubNote />
+      <a class="go" href="/adopt/">Set Jig up in your session</a>
+      <br />
+      <a class="go" href={source("docs/architecture/hub.md")}>Read the hub's architecture in full</a>
+      <br />
+      <a class="go" href={`${REFERENCE}#with-a-hub`}>Read what a hub starts and never does</a>
+    </div>
+    <div>
+      <p class="label">Planned for the hub</p>
+      <ul>
+        <li>A public release. Today it installs from source on one Linux machine.</li>
+        <li><a href={source("docs/adr/ADR-0038-a-single-machine-hub-may-run-directly-under-proven-isolation.md")}>A signed container image</a>, required for installs across several machines.</li>
+        <li><a href="/whats-new/#rm-item-63">Sign-in with GitHub or a company directory.</a> Today the hub relies on the sign-in of a private network.</li>
+        <li><a href={source("design/post-hub-operations.md")}>A trial with a whole team's machines.</a> Tests run the rules with two.</li>
       </ul>
-    </section>
-
-    <section id="more">
-      <h2 class="display">Read further</h2>
-      <ul class="more">
-        <li><a href={source("docs/architecture/hub.md")}>Hub architecture and access</a><span>The parts, the permission for each write, and where the code is.</span></li>
-        <li><a href={source("docs/runbooks/hub.md")}>Operating the hub</a><span>Access, recovery and what to check after an outage.</span></li>
-        <li><a href="/protocol/">The protocol</a><span>The names and values the parts exchange.</span></li>
-        <li><a href={source("SECURITY.md")}>Security policy</a><span>What an agent can reach, and how to report a flaw.</span></li>
-        <li><a href={source("docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md")}>Why the hub is optional</a><span>The decision, its costs and the options it turned down.</span></li>
-        <li><a href="/adopt/">Getting started</a><span>Set Jig up in your session and run a first audit.</span></li>
-      </ul>
-      <p class="checked">Checked against the repository on <time datetime="2026-12-24">24 December 2026</time>.</p>
-    </section>
-  </div>
+    </div>
+  </section>
 </Relay>
 
 <style>
-  section {
-    margin-top: clamp(52px, 7vw, 92px);
-    scroll-margin-top: var(--sticky-top);
+  .top {
+    padding-top: 0;
   }
-  .intro {
-    margin-bottom: 0;
-    gap: 18px;
+  .head-row {
+    margin-bottom: 28px;
   }
-  .say {
-    max-width: 66ch;
-    margin: 12px 0 26px;
-    color: var(--muted);
-    font-size: 17.5px;
-    text-wrap: pretty;
-  }
-  .jump {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 20px;
-    font-size: 15px;
-  }
-  .jump a {
-    display: inline-flex;
-    align-items: center;
-    min-height: 32px;
-  }
-  .limit {
-    max-width: 76ch;
-    margin: 20px 0 0;
-    font-size: 15.5px;
-    text-wrap: pretty;
-  }
-
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 15.5px;
-    line-height: 1.5;
-  }
-  .table-wrap {
-    margin: 26px 0 0;
-  }
-  th,
-  td {
-    padding: 14px 24px 14px 0;
-    border-bottom: 1px solid var(--line);
-    text-align: left;
-    vertical-align: top;
-  }
-  thead th {
-    padding-block: 8px;
-    border-color: var(--line-strong);
-    color: var(--muted);
-    font-size: 14px;
-    font-weight: 600;
-  }
-  tbody th {
-    font-weight: 700;
-  }
-  .facts tbody th {
-    width: 22%;
-  }
-  .facts td {
-    width: 39%;
-  }
-  .roles th {
-    width: 26%;
-  }
-  .roles td {
-    width: 37%;
-  }
-  .roles tbody th {
-    font-size: 17px;
-  }
-  .roles th span {
-    display: block;
-    color: var(--muted);
-    font-size: 14.5px;
-    font-weight: 500;
-  }
-  /* A phone reads each row as a block, each cell under its column's name. */
-  @media (width < 760px) {
-    thead {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-    }
-    table,
-    tbody,
-    tr,
-    tbody th,
-    td {
-      display: block;
-    }
-    .facts tbody th,
-    .facts td,
-    .roles tbody th,
-    .roles td {
-      width: auto;
-      padding: 0;
-      border: 0;
-    }
-    tbody tr {
-      padding: 16px 0;
-      border-bottom: 1px solid var(--line);
-    }
-    td::before {
-      content: attr(data-in);
-      display: block;
-      margin-top: 8px;
-      color: var(--muted);
-      font-size: 13.5px;
-      font-weight: 650;
-    }
-  }
-
-  .lost {
-    margin: 0;
-  }
-  .lost div {
-    display: grid;
-    grid-template-columns: minmax(0, 26fr) minmax(0, 74fr);
-    gap: 4px 0;
-    padding: 14px 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .lost div:first-child {
-    border-top: 1px solid var(--line-strong);
-  }
-  .lost dt {
-    padding-right: 24px;
-    font-weight: 700;
-  }
-  .lost dd {
-    max-width: 70ch;
-    margin: 0;
-  }
-  @media (width < 760px) {
-    .lost div {
-      grid-template-columns: 1fr;
-    }
-  }
-
-  .planned,
-  .more {
+  dl,
+  ul {
     margin: 0;
     padding: 0;
     list-style: none;
   }
-  .planned li {
-    display: grid;
-    grid-template-columns: auto minmax(0, 72ch);
-    justify-content: start;
-    gap: 16px;
-    align-items: baseline;
-    padding: 12px 0;
-    border-bottom: 1px solid var(--line);
+  dl > div,
+  li {
+    padding: 16px 0;
+    border-top: 1px solid var(--line);
+    text-wrap: pretty;
   }
-  .tag {
-    padding: 2px 9px;
-    border: 1px dashed var(--amber);
-    border-radius: 999px;
-    color: var(--amber);
-    font-size: 13px;
-    font-weight: 650;
+  dt {
+    font-weight: 700;
   }
-  @media (width < 560px) {
-    .planned li {
-      grid-template-columns: 1fr;
-      justify-items: start;
-      gap: 6px;
-    }
-  }
-  .more {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
-    gap: 0 36px;
-    margin-top: 20px;
-  }
-  .more li {
-    display: grid;
-    gap: 2px;
-    align-content: start;
-    padding: 14px 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .more a {
-    font-weight: 650;
-  }
-  .more span,
-  .checked {
+  dd {
+    margin: 4px 0 0;
     color: var(--muted);
-    font-size: 15px;
   }
-  .checked {
-    margin: 24px 0 0;
+  .label {
+    margin: 0 0 12px;
   }
 </style>

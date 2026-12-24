@@ -1,0 +1,202 @@
+---
+// Several changes on their way at once, each on its own lane. A light runs
+// along every road; where a change waits, its light waits too. Each mark on a
+// road is a button: resting on it, reaching it with the keyboard or pressing
+// it says below what happened there. The words are lib/changes.ts's.
+import { CHANGES } from "../../lib/changes.ts";
+import { LANES } from "../../lib/scene.ts";
+import PauseButton from "../PauseButton.astro";
+import Lane from "../scene/Lane.astro";
+import Lanes from "../scene/Lanes.astro";
+
+const lanes = CHANGES.map((c, lane) => {
+  const road = LANES[c.state];
+  const at = [...road.stops, ...(road.end === "question" ? [{ x: 284, y: 36 }] : [])];
+  return {
+    ...c,
+    road,
+    delay: lane * 0.45,
+    marks: c.marks.map((m, i) => ({ ...m, ...(at[i] ?? { x: 0, y: 0 }), id: `${c.id}-${i + 1}` })),
+  };
+});
+---
+
+<div class="board floor" data-picks data-loop data-hold data-hover data-start="question-3" role="group" aria-label="Changes on their way">
+  <div class="top">
+    <span>Changes under way <small>Choose a mark on a line</small></span>
+    <PauseButton text />
+  </div>
+  <Lanes lanes={lanes.length} queue="Issues">
+    {
+      lanes.map((c) => (
+        <Lane name={c.name} state={c.state} status={c.status} delay={c.delay}>
+          <svg class:list={["light", c.state]} viewBox="0 0 440 72" aria-hidden="true">
+            <path pathLength="100" d={c.road.route} style={`animation-delay:${1.6 + c.delay}s`} />
+          </svg>
+          {c.marks.map((m) => (
+            <button type="button" class:list={["mark", { detour: "repair" in m && m.repair }]} data-pick={m.id} disabled aria-label={`${c.name}: ${m.title}`} style={`left:${(m.x / 4.4).toFixed(2)}%;top:${(m.y / 0.72).toFixed(2)}%`} />
+          ))}
+        </Lane>
+      ))
+    }
+  </Lanes>
+  <div class="stack said">
+    {
+      lanes.flatMap((c) =>
+        c.marks.map((m) => (
+          <div data-for={m.id} class={c.state}>
+            <p class="which">{c.name}</p>
+            <h2>{m.title}</h2>
+            <p>{m.text}</p>
+          </div>
+        )),
+      )
+    }
+  </div>
+</div>
+
+<script>
+  import "../../scripts/hold.ts";
+</script>
+
+<style>
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 58px;
+    padding-inline: clamp(16px, 2.4vw, 36px);
+    border-bottom: 1px solid var(--line);
+    font-size: 15px;
+    font-weight: 700;
+  }
+  small {
+    margin-left: 14px;
+    color: var(--muted);
+    font: 12px var(--mono);
+    letter-spacing: 0.03em;
+  }
+  .floor:not(:global(.live)) small {
+    display: none;
+  }
+  .light {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    fill: none;
+    stroke: light-dark(var(--ink), #fff);
+    stroke-width: 4.5;
+    stroke-linecap: round;
+    pointer-events: none;
+  }
+  .light path {
+    stroke-dasharray: 3 97;
+    animation: course 6s linear infinite;
+  }
+  .light.repair path {
+    animation-duration: 5s;
+  }
+  .light.moving path {
+    animation-duration: 7s;
+  }
+  /* It comes to the question and stays there a while. */
+  .light.question path {
+    animation: wait-there 7s linear infinite;
+  }
+  @keyframes wait-there {
+    0% {
+      stroke-dashoffset: 0;
+    }
+    42%,
+    92% {
+      stroke-dashoffset: -96;
+      opacity: 1;
+    }
+    100% {
+      stroke-dashoffset: -96;
+      opacity: 0;
+    }
+  }
+  :global(:root:not([data-motion])) .light {
+    display: none;
+  }
+  .mark {
+    position: absolute;
+    z-index: 2;
+    width: min(15.6%, 44px);
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 22px;
+    background: none;
+    color: var(--lane);
+    transform: translate(-50%, -50%);
+  }
+  .mark:enabled {
+    cursor: pointer;
+  }
+  .mark.detour {
+    color: var(--amber);
+  }
+  .mark::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 24px;
+    height: 24px;
+    border: 1.8px solid currentColor;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    opacity: 0;
+    transition: opacity 0.18s;
+  }
+  .mark:enabled:is(:hover, :focus-visible, [aria-pressed="true"])::after {
+    opacity: 1;
+    box-shadow: 0 0 18px currentColor;
+  }
+  .said {
+    padding: 22px clamp(18px, 2.5vw, 40px) 24px;
+    border-top: 1px solid var(--line);
+  }
+  .said > div {
+    --lane: var(--blue);
+  }
+  .said > .ready {
+    --lane: var(--accent);
+  }
+  .said > .question {
+    --lane: var(--amber);
+  }
+  .floor:not(:global(.live)) .said > div + div {
+    margin-top: 18px;
+  }
+  .which {
+    margin: 0;
+    color: var(--lane);
+    font: 500 13px/1.5 var(--mono);
+  }
+  .said h2 {
+    margin: 5px 0 6px;
+    font-size: clamp(18px, 1.5vw, 21px);
+    font-weight: 680;
+    letter-spacing: -0.03em;
+    line-height: 1.3;
+  }
+  .said p:last-child {
+    margin: 0;
+    max-width: 78ch;
+    color: var(--muted);
+    font-size: 15.5px;
+    text-wrap: pretty;
+  }
+  @media (width <= 480px) {
+    small {
+      display: block;
+      margin: 2px 0 0;
+    }
+  }
+</style>

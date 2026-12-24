@@ -1,0 +1,48 @@
+---
+// What the figures under How it works rest on: each statement with the test,
+// the proof or the document that holds it. lib/architecture.test.ts fails
+// when one of them is renamed or removed.
+import Relay from "../../layouts/Relay.astro";
+import { EVIDENCE, EVIDENCE_OF } from "../../lib/architecture.ts";
+import { REPO_URL } from "../../lib/routes.ts";
+---
+
+<Relay title="Tests and proofs behind the figures" description="For each figure on how Jig works with a hub, the tests, proofs and documents that hold what it says.">
+  <section class="page wrap">
+    <article class="main" style="--main-max:860px">
+      <p class="eyebrow">Docs</p>
+      <h1 class="display">Tests and proofs behind the figures</h1>
+      <div class="prose">
+        <p>
+          Each statement of the figures on <a href="/factory/architecture/">Architecture</a> and <a href="/factory/unattended/">With a hub</a>
+          is held by a test, a proof or a decision in the repository. When one of them is renamed or removed, the site's own test fails and the figure is checked again.
+        </p>
+        <p>
+          The proof covers the rule in a model of the hub: one attempt at most holds a piece of work. The tests check the program against the scenes the
+          figures show. Neither proves every line of the program.
+        </p>
+        {
+          EVIDENCE_OF.map(({ key, title }) => (
+            <>
+              <h2 id={key}>{title}</h2>
+              <ul>
+                {EVIDENCE[key].map(({ says, file }) => (
+                  <li>
+                    {says}: <a href={`${REPO_URL}/blob/main/${file}`}>{file.split("/").at(-1)}</a>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ))
+        }
+      </div>
+      <p class="source">Checked against the repository on <time datetime="2026-12-24">24 December 2026</time>.</p>
+    </article>
+  </section>
+</Relay>
+
+<style>
+  h1 {
+    margin: 12px 0 20px;
+  }
+</style>

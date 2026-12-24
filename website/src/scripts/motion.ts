@@ -20,13 +20,37 @@ const EVENT = "jig:motion";
 export const onMotion = (then: (now: Motion) => void): void =>
   document.addEventListener(EVENT, () => then(motion()));
 
+/**
+ * Ends what plays once, at its finished picture. A paused page would hold a
+ * figure at its start otherwise, with the words that are still to arrive
+ * missing.
+ */
+function settle(scope: Document | Element): void {
+  const all =
+    scope instanceof Document
+      ? scope.getAnimations()
+      : scope.getAnimations({ subtree: true });
+  for (const animation of all)
+    if (
+      animation instanceof CSSAnimation &&
+      Number.isFinite(Number(animation.effect?.getComputedTiming().endTime))
+    )
+      animation.finish();
+}
+
 export function setMotion(to: Motion): void {
   if (to === motion()) return;
+  if (to === "paused") settle(document);
   if (to === "none") delete root.dataset.motion;
   else root.dataset.motion = to;
   labelSwitches();
   document.dispatchEvent(new Event(EVENT));
 }
+
+// What a press shows while the page is paused stands at once.
+document.addEventListener("animationstart", ({ target }) => {
+  if (motion() === "paused" && target instanceof Element) settle(target);
+});
 
 // ---------- the pause and replay controls ----------
 const SWITCH = "[data-motion-switch]";

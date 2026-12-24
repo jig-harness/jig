@@ -44,7 +44,10 @@
 /brand/jig-orbit-dark.svg
 /brand/jig-orbit-light.svg
 /docs/
+/docs/evidence/
+/docs/how-it-works/
 /factory/
+/factory/architecture/
 /factory/design/
 /factory/execution/
 /factory/learning-loop/

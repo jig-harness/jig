@@ -53,6 +53,16 @@ export const SIGNS = {
     "M20 9L15 14L10 9L15 4A7 7 0 0 0 6 13L2 17L6 21L11 16A7 7 0 0 0 20 9Z",
   merge: "M16 8A4 4 0 1 1 8 8A4 4 0 1 1 16 8M4 21C4 12 20 12 20 21",
   "follow-up": "M4 12L9 17L19 7M16 16H22M19 13V19",
+  hub: "M12 2.5 20.5 7v10L12 21.5 3.5 17V7ZM3.5 7 12 11.5 20.5 7M12 11.5v10",
+  agent: "M4 5h16v14H4ZM8 10l3 2.5L8 15M13 15h3.5",
+  machine: "M4 5h16v11H4ZM8.5 20h7M12 16v4",
+  publisher:
+    "M12 3 19.5 6v6c0 4.5-3 7.5-7.5 9-4.5-1.5-7.5-4.5-7.5-9V6ZM8.5 12l2.5 2.5 4.5-5",
+  research: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6",
+  requirements: "M5 6h1m4 0h10M5 12h1m4 0h10M5 18h1m4 0h10",
+  architecture: "M3 16h6v5H3zM15 16h6v5h-6zM9 3h6v5H9zm3 5v4m-6 4v-4h12v4",
+  prototype: "M3 4H21V20H3ZM3 9H21M9 9V20",
+  plan: "M6 4h15v14H6zM3 8v13h14M10 9h7m-7 4h4",
 } as const;
 export type Sign = keyof typeof SIGNS;
 

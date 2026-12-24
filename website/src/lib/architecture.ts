@@ -1,9 +1,11 @@
 /**
- * The architecture page's words and what proves them. Each figure's steps are
- * the text beside its drawing (components/architecture/), and each names the
- * tests, proofs or documents that hold it. architecture.test.ts fails when one
- * of them is renamed or removed, so the figure is checked again.
+ * The words of the figures on Architecture and With a hub, and what proves
+ * them. Each names the tests, proofs or documents that hold it, listed for
+ * the reader at /docs/evidence/. architecture.test.ts fails when one of them
+ * is renamed or removed, so the figure is checked again.
  */
+import type { Sign, Tone } from "./scene.ts";
+
 export interface Evidence {
   /** What it shows, for the reader. */
   says: string;
@@ -14,162 +16,293 @@ export interface Evidence {
 }
 
 export interface Step {
+  id: string;
   title: string;
   text: string;
 }
 
-/** The words of each stepped figure, step by step. */
+/** What each part of the map does and holds (components/architecture/Parts.astro).
+    The rights are docs/architecture/hub.md § Who can act. */
+export interface Part {
+  id: string;
+  name: string;
+  sign: Sign;
+  tone: Tone;
+  /** Where the panel says it stands. */
+  where: string;
+  title: string;
+  text: string;
+  facts: readonly { name: string; value: string }[];
+}
+
+const SESSION = "In your session";
+const HUB = "With a hub";
+
+export const SESSION_PARTS: readonly Part[] = [
+  {
+    id: "you",
+    name: "You",
+    sign: "merge",
+    tone: "amber",
+    where: SESSION,
+    title: "You start the agent",
+    text: "You give it an issue, answer what it asks and decide about the merge. No server runs.",
+    facts: [
+      { name: "Decides", value: "What to build, and when to merge" },
+      { name: "Holds", value: "Your own sign-ins, which the agent uses" },
+    ],
+  },
+  {
+    id: "agent",
+    name: "Your agent",
+    sign: "agent",
+    tone: "accent",
+    where: SESSION,
+    title: "Your agent does the work as you",
+    text: "It runs on your machine and follows the rules of the repository. It writes the code, opens the pull request and answers the review.",
+    facts: [
+      {
+        name: "Keeps",
+        value: "Its records, on your machine and in the checkout",
+      },
+      {
+        name: "Holds",
+        value: "Nothing of its own. It acts with your sign-ins",
+      },
+      {
+        name: "Limit",
+        value: "Publishes only where no hub manages the repository",
+      },
+    ],
+  },
+  {
+    id: "forge",
+    name: "GitHub",
+    sign: "open",
+    tone: "blue",
+    where: SESSION,
+    title: "GitHub shows the change to your team",
+    text: "The pull request holds the commits, the review and every answer. The issue may be in GitHub, Linear or Jira.",
+    facts: [
+      { name: "Keeps", value: "The issue, the commits, the review" },
+      { name: "Runs", value: "Your team's checks" },
+    ],
+  },
+];
+
+export const HUB_PARTS: readonly Part[] = [
+  {
+    id: "viewer",
+    name: "You",
+    sign: "merge",
+    tone: "amber",
+    where: HUB,
+    title: "You decide in the dashboard",
+    text: "You see the work of the repositories you were given access to. With further rights you answer questions, hold or stop work, and ask for a merge.",
+    facts: [
+      { name: "Decides", value: "Questions, approvals and merges" },
+      {
+        name: "Limit",
+        value:
+          "Asking for a merge needs a right of its own, and starts switched off",
+      },
+    ],
+  },
+  {
+    id: "hub",
+    name: "The hub",
+    sign: "hub",
+    tone: "accent",
+    where: "With a hub · a server your team runs",
+    title: "The hub hands out the work and permits each write",
+    text: "It reads issues and pull requests and offers work to a machine. An administrator decides which repositories, machines and people it knows.",
+    facts: [
+      {
+        name: "Keeps",
+        value: "Every decision, in a log it writes before its database",
+      },
+      {
+        name: "Holds",
+        value:
+          "Access to read. In Linear it can also add the label that starts work",
+      },
+      { name: "Limit", value: "Runs no agent and writes no code" },
+    ],
+  },
+  {
+    id: "worker",
+    name: "Worker",
+    sign: "agent",
+    tone: "accent",
+    where: "With a hub · on a machine",
+    title: "A worker writes the code and cannot publish it",
+    text: "It is an agent with one task, in a checkout of its own that is closed off from the network. It returns a proposal or a question.",
+    facts: [
+      { name: "May", value: "Read the task and change files" },
+      { name: "Holds", value: "No GitHub sign-in" },
+      { name: "Limit", value: "One task, then it ends" },
+    ],
+  },
+  {
+    id: "publisher",
+    name: "Publisher",
+    sign: "publisher",
+    tone: "accent",
+    where: "With a hub · on the same machine",
+    title: "The publisher sends the result",
+    text: "This program is separate from the worker. It pushes the branch, opens the pull request and replies to reviews, and asks the hub before each write.",
+    facts: [
+      {
+        name: "Holds",
+        value: "The access that writes to GitHub and the tracker",
+      },
+      { name: "Limit", value: "Writes only where and what the hub permitted" },
+      { name: "Waits", value: "For a person, when a protected file changed" },
+    ],
+  },
+  {
+    id: "forge-hub",
+    name: "GitHub",
+    sign: "open",
+    tone: "blue",
+    where: HUB,
+    title: "GitHub stays the place of the code",
+    text: "Commits, reviews and checks stay where your team reads them. The hub learns of a change there and decides what comes next.",
+    facts: [
+      { name: "Keeps", value: "The commits, the review, the checks" },
+      {
+        name: "Refuses",
+        value: "A merge when the branch moved after the request",
+      },
+    ],
+  },
+];
+
+/** The words of each figure that plays in steps. */
 export const STEPS = {
   journey: [
     {
-      title: "An issue is ready",
-      text: "The hub reads the issue from the tracker, checks that nothing holds it, and offers it to one machine.",
+      id: "offered",
+      title: "The hub offers an issue",
+      text: "It reads the issue from the tracker, sees that nothing holds it back, and offers it to a machine.",
     },
     {
+      id: "claimed",
       title: "A machine claims it",
-      text: "The machine checks its free capacity and claims the offer. It gets a lease: the sole right to work on this issue for five minutes, renewed while it works. Where the team has set it up, the tracker now shows the issue as in progress and assigned.",
+      text: "The hub writes down which machine has the issue and until when. Where the team has set it up, the tracker shows the issue as in progress.",
     },
     {
-      title: "A worker builds",
-      text: "An agent works on a frozen copy of the issue, in an isolated checkout without a GitHub sign-in. It returns a proposed patch and the text for a pull request. The patch stays on the machine, and the hub records its fingerprint.",
+      id: "built",
+      title: "A worker makes the change",
+      text: "It works on a copy of the issue that no longer changes. The proposed patch stays on the machine, and the hub keeps its fingerprint.",
     },
     {
+      id: "published",
       title: "The publisher opens a draft",
-      text: "The publisher asks the hub before each write, and the hub records each permission. It pushes the branch and opens a draft pull request.",
+      text: "The hub records its permission for each write. Then the branch and a draft pull request appear on GitHub.",
     },
     {
-      title: "Review finds something",
-      text: "The hub offers a repair round for the open threads and failed checks. An agent works on them, and the publisher pushes the commit and posts the replies. When the rounds run out, a person takes over.",
+      id: "repaired",
+      title: "Review comments get their answers",
+      text: "The hub starts a repair round for the open comments and the failed checks. The pull request gets a corrected commit and a reply to each comment.",
     },
     {
+      id: "merged",
       title: "A person merges",
-      text: "You decide by default. A team can allow merges from the dashboard, and they are off until it does.",
+      text: "GitHub keeps the merge commit. The hub reads that the pull request was merged.",
     },
     {
-      title: "Jig follows up",
-      text: "The hub sees the merge and offers the follow-up. An agent checks what the issue still owes. The publisher comments on the issue, and closes it when nothing is left. The hub records the result.",
+      id: "settled",
+      title: "The issue is settled",
+      text: "An agent checks what the issue still asks for. The publisher comments on it, and closes it when nothing is left.",
     },
   ],
-  race: [
+  fleet: [
     {
-      title: "Both machines hear of the work",
-      text: "The hub offers the work to machine B first. B lets the offer run out, so the hub offers the work to machine A.",
+      id: "ready",
+      title: "The hub sees which work is ready",
+      text: "It reads the issues and the pull requests. An issue is ready when it carries the label your team chose, no open issue blocks it and nobody holds it.",
     },
     {
-      title: "Both claim it",
-      text: "B answers its old offer after all, and both claims reach the hub at the same moment.",
+      id: "handed-out",
+      title: "Machines with room take it",
+      text: "Each machine says how many agents it can run. It claims an issue for five minutes and renews the claim every minute while its agent works. Two machines never work on the same issue.",
     },
     {
-      title: "One wins",
-      text: "Machine A holds the offer that is still open, so the hub gives A the lease. It refuses machine B, which starts nothing.",
+      id: "asks",
+      title: "A question waits for you, and other work goes on",
+      text: "An agent that needs a decision sends you its question and ends. Its place is free for the next issue. When you have answered, an agent goes on with your answer. Agents ask only if your team allows it.",
     },
     {
-      title: "The winner falls silent",
-      text: "Machine A stops renewing. Its lease runs out, and about a minute later the hub ends the attempt. Machine B gets the work under a new lease.",
+      id: "gone",
+      title: "A machine disappears",
+      text: "Machine B no longer renews its claim. The claim runs out, and about a minute later the hub takes the issue back.",
     },
     {
-      title: "The late result changes nothing",
-      text: "Machine A comes back with a result. The hub keeps the report on record, but the attempt stays closed, and it refuses to let A publish.",
-    },
-    {
-      title: "The current result counts",
-      text: "Machine B reports under the live lease. Its publisher may send the proposal.",
+      id: "taken-over",
+      title: "Another machine takes over",
+      text: "Machine A gets the issue and starts on it. If machine B comes back with a late result, the hub notes it and does not let it publish. After a second loss, a person decides.",
     },
   ],
   fresh: [
     {
+      id: "commit-a",
       title: "Commit A is ready",
-      text: "The review and the checks that the repository requires have passed. The hub calls the pull request ready, for commit A only.",
+      text: "The review and the required checks have passed. The hub calls the pull request ready, for commit A only.",
     },
     {
+      id: "asked",
       title: "A person asks for the merge",
-      text: "The request names commit A. The publisher will check it once more before it sends anything.",
+      text: "The request names commit A. The publisher checks it once more before it sends anything.",
     },
     {
-      title: "Commit B arrives",
-      text: "What was said about commit A no longer makes the pull request ready. The merge request ends too, and stays ended even if commit B is taken back.",
+      id: "commit-b",
+      title: "Someone pushes commit B",
+      text: "The review of commit A says nothing about commit B, so the pull request is no longer ready. The merge request ends, and stays ended even if commit B is taken back.",
     },
     {
-      title: "Commit B earns its own evidence",
-      text: "Review and checks report on commit B. The hub reads them and calls the pull request ready again.",
+      id: "read-again",
+      title: "Commit B is reviewed and checked",
+      text: "The hub reads the new results and calls the pull request ready again.",
     },
     {
-      title: "A new request merges it",
-      text: "A person asks again. The publisher checks commit B and sends its exact ID along, so GitHub refuses the merge if the branch has moved.",
+      id: "merged-b",
+      title: "A new request merges commit B",
+      text: "A person asks again. The publisher tells GitHub which commit it means, so GitHub refuses the merge if the branch has moved.",
     },
   ],
 } as const satisfies Record<string, readonly Step[]>;
 
-/** Who may do what. The scopes are docs/architecture/hub.md § Who can act. */
-export const ROLES = [
-  {
-    who: "Viewer",
-    is: "A person, a command line or a service with a grant",
-    may: "See the work of the repositories the grant names. With further grants: answer a question, hold or stop work, ask for a merge.",
-    limit:
-      "A service only reads. A merge needs its own grant, and dashboard merges start switched off.",
-  },
-  {
-    who: "Machine",
-    is: "A computer where agents work, enrolled by an administrator",
-    may: "Claim work for its repositories, and refuse it when capacity or an account's limit says no.",
-    limit: "It needs the hub's permission for each launch and each write.",
-  },
-  {
-    who: "Worker",
-    is: "One agent on one task, in an isolated checkout",
-    may: "Read the task, change files, and return a proposal or a question.",
-    limit: "It has no GitHub sign-in, so it cannot publish.",
-  },
-  {
-    who: "Publisher",
-    is: "A program on the machine, separate from the worker",
-    may: "Push a branch, open a pull request, reply to reviews, comment on and close the issue, and send a merge that a person asked for.",
-    limit:
-      "It writes only to the place and for the action the hub permitted. Protected files can wait for a person's approval.",
-  },
-  {
-    who: "Administrator",
-    is: "Whoever runs the hub",
-    may: "Connect repositories and trackers, enroll machines, give and end grants, and recover the hub.",
-    limit:
-      "Running the hub does not include merging from the dashboard. That takes a grant, which an administrator can give.",
-  },
-] as const;
-
+/** What happens when a part is out of reach. A machine that is gone is the
+    fleet figure's subject. */
 export const LOST_CONTACT = [
   {
-    when: "A machine loses the hub",
+    when: "A machine cannot reach the hub",
     outcome:
-      "It starts no new work from the hub and sends no new write. An agent that is running stops shortly before its lease ends. Finished work stays on the machine, which hands it in once the hub answers, if the attempt is still open. A restart of the machine's program in between can leave it to a person.",
+      "It starts nothing new and sends nothing. A running agent stops shortly before its claim ends. A finished result waits on the machine until the hub answers.",
   },
   {
-    when: "A machine is gone",
+    when: "Every machine is off",
     outcome:
-      "Its lease runs out and the hub offers the issue to another machine, once. After a second loss a person decides. If the lost machine had already reported a result, the hub does not offer the issue again, because only that machine has the patch. A person decides whether to wait for the machine or to stop the work.",
+      "The dashboard shows the work and takes your answers. New work waits for a machine.",
   },
   {
-    when: "All machines are offline",
+    when: "GitHub's answer to a write is lost",
     outcome:
-      "The dashboard shows the work and takes requests. New work waits for a machine.",
-  },
-  {
-    when: "The answer to a write is lost",
-    outcome:
-      "The publisher looks at GitHub before anything is sent a second time. When what it finds settles nothing, a person decides.",
+      "The publisher looks at GitHub before it sends anything a second time. When that settles nothing, a person decides.",
   },
   {
     when: "The hub's database is lost",
     outcome:
-      "Each decision went to a separate log first. An administrator restores the hub from that log, and it admits no work until the restore is checked.",
+      "An administrator restores it from the log. No work starts until the restore is checked. If the log was on the same disk and has no copy, it is lost with it.",
   },
 ] as const;
 
-/** What proves each figure, and LOST_CONTACT with ROLES (`outages`). */
+/** What proves each figure, and LOST_CONTACT (`outages`). */
 export const EVIDENCE = {
-  twoSteps: [
+  parts: [
     {
-      says: "The two steps are the decided shape of Jig",
+      says: "Jig runs in your session, or with a hub",
       file: "docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md",
       holds: "Two steps: in your session, and with a hub (v1.17)",
     },
@@ -220,7 +353,7 @@ export const EVIDENCE = {
       holds: "a round writes only to what it was offered for, and once",
     },
   ],
-  race: [
+  fleet: [
     {
       says: "Two machines claim one round, and one gets it",
       file: "tools/packages/hub-rounds.test.ts",
@@ -319,3 +452,15 @@ export const EVIDENCE = {
     },
   ],
 } as const satisfies Record<string, readonly Evidence[]>;
+
+/** The figures in the evidence page's order, each with its heading there. */
+export const EVIDENCE_OF: readonly {
+  key: keyof typeof EVIDENCE;
+  title: string;
+}[] = [
+  { key: "parts", title: "What runs in your session and with a hub" },
+  { key: "journey", title: "What an issue leaves behind on its way" },
+  { key: "fresh", title: "A new commit needs a new review" },
+  { key: "fleet", title: "Which machine works on what" },
+  { key: "outages", title: "When a part is out of reach" },
+];

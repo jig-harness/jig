@@ -141,21 +141,21 @@ describe("resolveHref", () => {
       ),
     ).toBe("/whats-new/#rm-item-10");
     expect(resolveHref("#the-loop-that-sharpens-it", "FACTORY.md")).toBe(
-      "/factory/learning-loop/#learning",
+      "/docs/how-it-works/#the-loop-that-sharpens-it",
     );
     expect(resolveHref("#what-stays-with-a-person", "FACTORY.md")).toBe(
-      "/factory/#person",
+      "/docs/how-it-works/#what-stays-with-a-person",
     );
     expect(resolveHref("#with-nobody-at-the-keyboard", "FACTORY.md")).toBe(
-      "/factory/unattended/#unattended",
+      "/docs/how-it-works/#with-a-hub",
     );
     expect(resolveHref("FACTORY.md#the-line", "README.md")).toBe(
-      "/factory/line/#line",
+      "/docs/how-it-works/#the-line",
     );
     // A link written against a heading FACTORY.md had before still lands.
     expect(
       resolveHref("FACTORY.md#execution-the-work-item-line", "README.md"),
-    ).toBe("/factory/line/#line");
+    ).toBe("/docs/how-it-works/#the-line");
   });
 });
 

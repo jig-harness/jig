@@ -1,0 +1,20 @@
+---
+// How far the hub is, as ordinary text at the place where a reader would act
+// on it. The version is read from the repository.
+import { currentRelease } from "../lib/site.ts";
+
+const { version } = currentRelease();
+---
+
+<p class="hub-note">
+  The hub runs Jig's own development and has no public release yet. The version you can install,
+  <a href={`/whats-new/#v${version}`}>v{version}</a>, runs Jig in your session.
+</p>
+
+<style>
+  p {
+    max-width: 62ch;
+    margin: 18px 0 0;
+    text-wrap: pretty;
+  }
+</style>

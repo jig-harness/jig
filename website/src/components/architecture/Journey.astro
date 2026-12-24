@@ -1,7 +1,7 @@
 ---
-// Figure 2: one issue's way from offer to done. The route runs through the
-// four places where work leaves something behind, and each step's records stay
-// beside it. What proves it: EVIDENCE.journey in lib/architecture.ts.
+// An issue's way with a hub, from offer to settled. The route runs through
+// the four places where work leaves something behind, and each step's records
+// stay beside it. What proves it: EVIDENCE.journey in lib/architecture.ts.
 import type { IconName } from "./icons.ts";
 import Chip from "./Chip.astro";
 import Icon from "./Icon.astro";
@@ -11,7 +11,7 @@ import Wire from "./Wire.astro";
 const PLACES: readonly { name: string; short: string; icon: IconName }[] = [
   { name: "Issue tracker", short: "Tracker", icon: "tracker" },
   { name: "The hub", short: "Hub", icon: "hub" },
-  { name: "The machine", short: "Machine", icon: "machine" },
+  { name: "Machine", short: "Machine", icon: "machine" },
   { name: "Pull request", short: "Pull req.", icon: "pull" },
 ];
 /** Each step: the place it happens at, and what it leaves in which place. The
@@ -19,7 +19,7 @@ const PLACES: readonly { name: string; short: string; icon: IconName }[] = [
     shorter ones of BRIEF. */
 const STEPS: readonly { at: number; leaves: readonly (readonly [number, string, string?])[] }[] = [
   { at: 0, leaves: [[0, "The issue"], [1, "Offer for one", "machine"]] },
-  { at: 1, leaves: [[1, "Lease,", "five minutes"], [0, "In progress,", "if set up"]] },
+  { at: 1, leaves: [[1, "Who has it,", "until when"], [0, "In progress,", "if set up"]] },
   { at: 2, leaves: [[2, "Proposed patch"], [1, "Its fingerprint"]] },
   { at: 3, leaves: [[3, "Branch and draft", "pull request"], [1, "Permission for", "each write"]] },
   { at: 3, leaves: [[3, "Fix commit,", "replies"], [1, "The repair round"]] },
@@ -34,50 +34,57 @@ const BRIEF: Readonly<Record<string, string>> = {
 };
 
 const label =
-  "One issue's journey in seven steps, through the issue tracker, the hub, a machine and the pull request, then back to the tracker. Each step leaves records in those places. The list of steps describes each.";
+  "The way of an issue through the issue tracker, the hub, a machine and the pull request, then back to the tracker. Each step leaves records in those places, which the text of the step describes.";
 
 const brief = (text: readonly (string | undefined)[]) => {
   const whole = text.filter((t) => t !== undefined).join(" ");
   return BRIEF[whole] ?? whole;
 };
 
-/** The route from one stop to the next: down, across in the gap, down. */
-function route(x0: number, y0: number, x1: number, y1: number, turn: number, r: number) {
+/** The way down a phone: down, across in the gap, down. */
+function down(x0: number, y0: number, x1: number, y1: number, turn: number, r: number) {
   if (x0 === x1) return `M${x0} ${y0}V${y1}`;
   const way = x1 > x0 ? r : -r;
   return `M${x0} ${y0}V${turn - r}Q${x0} ${turn} ${x0 + way} ${turn}H${x1 - way}Q${x1} ${turn} ${x1} ${turn + r}V${y1}`;
 }
+/** The way over a wide page: along a place's line, over to another between
+    two steps, along. */
+function along(x0: number, y0: number, x1: number, y1: number, turn: number, r: number) {
+  if (y0 === y1) return `M${x0} ${y0}H${x1}`;
+  const way = y1 > y0 ? r : -r;
+  return `M${x0} ${y0}H${turn - r}Q${turn} ${y0} ${turn} ${y0 + way}V${y1 - way}Q${turn} ${y1} ${turn + r} ${y1}H${x1}`;
+}
 
-const wide = { x: (lane: number) => 20 + lane * 190, y: (row: number) => 84 + row * 80, r: 14 };
-const slim = { x: (lane: number) => 12 + lane * 24, y: (row: number) => 66 + row * 78, r: 11 };
-const legs = (at: typeof wide, drop: number) =>
-  STEPS.slice(1).map((step, i) => {
-    const from = STEPS[i]?.at ?? 0;
-    const y0 = at.y(i) + at.r;
-    const y1 = at.y(i + 1) - at.r;
-    return route(at.x(from), y0, at.x(step.at), y1, y1 - drop, 8);
-  });
+const wide = { x: (step: number) => 230 + step * 150, y: (place: number) => 30 + place * 94, r: 14 };
+const slim = { x: (place: number) => 12 + place * 24, y: (row: number) => 66 + row * 78, r: 11 };
+const legsAlong = STEPS.slice(1).map((step, i) =>
+  along(wide.x(i) + wide.r, wide.y(STEPS[i]?.at ?? 0), wide.x(i + 1) - wide.r, wide.y(step.at), wide.x(i) + 75, 9),
+);
+const legsDown = STEPS.slice(1).map((step, i) => {
+  const y1 = slim.y(i + 1) - slim.r;
+  return down(slim.x(STEPS[i]?.at ?? 0), slim.y(i) + slim.r, slim.x(step.at), y1, y1 - 14, 8);
+});
 ---
 
 <div class="fig">
-  <svg class="wide" viewBox="0 0 764 600" role="img" aria-label={label}>
+  <svg class="wide" viewBox="0 0 1212 384" role="img" aria-label={label}>
     {
       PLACES.map((place, i) => (
         <g>
-          <line class="life" x1={wide.x(i)} x2={wide.x(i)} y1="44" y2="590" />
-          <g class="place"><Icon name={place.icon} x={wide.x(i) - 13} y={8} size={26} /></g>
-          <text x={wide.x(i) + 22} y="27" font-size="16">{place.name}</text>
+          <line class="life" x1="160" x2="1200" y1={wide.y(i)} y2={wide.y(i)} />
+          <g class="place"><Icon name={place.icon} x={4} y={wide.y(i) - 13} size={26} /></g>
+          <text x="40" y={wide.y(i) + 6} font-size="16">{place.name}</text>
         </g>
       ))
     }
-    {legs(wide, 26).map((d, i) => <Wire d={d} from={i + 2} ghost />)}
+    {legsAlong.map((d, i) => <Wire d={d} from={i + 2} ghost />)}
     {
-      STEPS.map((step, row) => (
+      STEPS.map((step, i) => (
         <>
-          {step.leaves.map(([lane, ...text]) => (
-            <Chip x={wide.x(lane) + 22} y={wide.y(row) - 23} w={150} h={46} text={text.filter((t) => t !== undefined)} from={row + 1} ghost />
+          {step.leaves.map(([place, ...text]) => (
+            <Chip x={wide.x(i) - 66} y={wide.y(place) + 20} w={132} h={46} text={text.filter((t) => t !== undefined)} from={i + 1} ghost />
           ))}
-          <Stop n={row + 1} x={wide.x(step.at)} y={wide.y(row)} r={wide.r} />
+          <Stop n={i + 1} x={wide.x(i)} y={wide.y(step.at)} r={wide.r} />
         </>
       ))
     }
@@ -92,7 +99,7 @@ const legs = (at: typeof wide, drop: number) =>
       ))
     }
     <text class="quiet" x="108" y="18" font-size="13.5">What each step leaves</text>
-    {legs(slim, 14).map((d, i) => <Wire d={d} from={i + 2} ghost />)}
+    {legsDown.map((d, i) => <Wire d={d} from={i + 2} ghost />)}
     {
       STEPS.map((step, row) => (
         <>
@@ -150,7 +157,7 @@ const legs = (at: typeof wide, drop: number) =>
     color: var(--accent);
     flex: none;
   }
-  @container (width >= 600px) {
+  @container (width >= 900px) {
     .key {
       display: none;
     }

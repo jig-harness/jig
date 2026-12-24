@@ -1,0 +1,118 @@
+---
+// A mistake that every check missed becomes a check: replayed against the old
+// code it must fail, against the corrected code it must pass, and then a
+// person approves it. The reader runs the check on either code.
+const RUNS = [
+  { id: "old", name: "On the old code", found: "Filter: none", verdict: "Fails. The check found the mistake.", ok: false },
+  { id: "new", name: "On the corrected code", found: "Filter: open bookings", verdict: "Passes. The check accepts the correction.", ok: true },
+];
+---
+
+<div class="board replay" data-picks role="group" aria-label="Try the new check">
+  <p class="eyebrow">The new check</p>
+  <p class="rule">Choose a filter, open a booking, go back. The filter is still there.</p>
+  <div class="choices">
+    {RUNS.map((r) => <button type="button" data-pick={r.id} disabled>{r.name}</button>)}
+  </div>
+  <div class="stack">
+    {
+      RUNS.map((r) => (
+        <div data-for={r.id} class:list={["run", r.ok ? "passes" : "fails"]}>
+          <p class="only">{r.name}</p>
+          <p class="screen"><span>After going back</span><code>{r.found}</code></p>
+          <p class="verdict"><i aria-hidden="true">{r.ok ? "✓" : "✕"}</i>{r.verdict}</p>
+        </div>
+      ))
+    }
+  </div>
+</div>
+
+<script>
+  import "../../scripts/pick.ts";
+</script>
+
+<style>
+  .replay {
+    padding: clamp(20px, 2vw, 30px);
+  }
+  .eyebrow {
+    margin: 0;
+  }
+  .rule {
+    margin: 10px 0 18px;
+    font-weight: 650;
+    text-wrap: pretty;
+  }
+  .choices {
+    display: none;
+    width: fit-content;
+    max-width: 100%;
+    padding: 3px;
+    border: 1px solid var(--line-strong);
+    border-radius: 11px;
+  }
+  :global(.live) > .choices {
+    display: flex;
+  }
+  button {
+    min-height: var(--tap);
+    padding: 4px 16px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--muted);
+    font: 650 14.5px/1.25 var(--sans);
+    cursor: pointer;
+  }
+  button:hover {
+    color: var(--ink);
+  }
+  button[aria-pressed="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .run {
+    margin-top: 18px;
+  }
+  .only {
+    margin: 0 0 8px;
+    font-weight: 700;
+  }
+  :global(.live) .only {
+    display: none;
+  }
+  .screen {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 16px;
+    margin: 0;
+    padding: 13px 16px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--sunk);
+  }
+  .screen span {
+    color: var(--muted);
+    font-size: 14px;
+  }
+  code {
+    font: 500 15px var(--mono);
+  }
+  .verdict {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 14px 0 0;
+    font-weight: 680;
+  }
+  i {
+    font: 600 17px var(--mono);
+  }
+  .fails .verdict {
+    color: var(--red);
+  }
+  .passes .verdict {
+    color: var(--accent);
+  }
+</style>

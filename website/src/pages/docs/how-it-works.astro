@@ -1,0 +1,45 @@
+---
+// FACTORY.md in full: the exact rules behind the pages under How it works,
+// for a reader who has seen the picture and wants the details.
+import SideIndex from "../../components/SideIndex.astro";
+import Relay from "../../layouts/Relay.astro";
+import { md } from "../../lib/markdown.ts";
+import { REPO_URL } from "../../lib/routes.ts";
+import { read } from "../../lib/site.ts";
+import { sections, withoutTitle } from "../../lib/source.ts";
+import { headingId } from "../../lib/view.ts";
+
+const text = read("FACTORY.md");
+const html = await md(withoutTitle(text), "FACTORY.md");
+const items = sections(text)
+  .slice(1)
+  .map((s) => ({ label: s.title, href: `#${headingId(s.title)}` }));
+---
+
+<Relay
+  title="How it works, in full"
+  description="The exact rules of the line and its stations, what a hub starts, how a team decides what to build, what the agents stand on and what stays with a person."
+>
+  <section class="page wrap with-side">
+    <SideIndex title="On this page" items={items} />
+    <article class="main" style="--main-max:860px">
+      <p class="eyebrow">Docs</p>
+      <h1 class="display">How it works, in full</h1>
+      <p class="seen">
+        This page holds the exact rules. The pages under <a href="/factory/">How it works</a> show the same thing in pictures.
+      </p>
+      <div class="prose" set:html={html} />
+      <p class="source"><a class="out" href={`${REPO_URL}/blob/main/FACTORY.md`}>Source: FACTORY.md</a></p>
+    </article>
+  </section>
+</Relay>
+
+<style>
+  h1 {
+    margin: 12px 0 16px;
+  }
+  .seen {
+    margin: 0 0 28px;
+    color: var(--muted);
+  }
+</style>

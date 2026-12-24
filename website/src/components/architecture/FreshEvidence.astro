@@ -1,57 +1,55 @@
 ---
-// Figure 4: a merge rests on evidence about one commit. Each row is a commit
-// with what was said about it; a new commit starts a row of its own. What
-// proves it: EVIDENCE.fresh in lib/architecture.ts.
+// A review and its checks count for the commit they read. Commit A is ready
+// and a merge is asked for; commit B arrives and ends both, until B has a
+// review and checks of its own. What proves it: EVIDENCE.fresh in
+// lib/architecture.ts.
 import Chip from "./Chip.astro";
-import Icon from "./Icon.astro";
-import Stop from "./Stop.astro";
 import Wire from "./Wire.astro";
 
 const label =
-  "Two commits of one pull request, each with its evidence and its merge request. Commit A was ready and its merge requested. Commit B arrives, and both end. Commit B gets its own review, checks and merge request, and is merged.";
+  "Commit A was reviewed and checked and was ready to merge, and a person asked for the merge. Then commit B arrived. Commit A is no longer ready and the request ended. Commit B was reviewed and checked, became ready, and a new request merged it into the main branch.";
+const HEADS = [
+  [206, "Review and checks"],
+  [560, "Ready to merge"],
+  [806, "Merge request"],
+] as const;
 ---
 
 <div class="fig">
-  <svg class="wide" viewBox="0 0 764 430" role="img" aria-label={label}>
-    <g class="quiet-heads">
-      <text class="quiet" x="64" y="22" font-size="14">Commit</text>
-      <text class="quiet" x="196" y="22" font-size="14">Evidence</text>
-      <text class="quiet" x="386" y="22" font-size="14">Ready to merge</text>
-      <text class="quiet" x="582" y="22" font-size="14">Merge request</text>
-    </g>
-    <rect class="frame" x="8" y="38" width="748" height="140" rx="17" />
-    <g data-from="1"><g><circle class="commit" cx="40" cy="108" r="12" /><text x="64" y="114" font-size="17">Commit A</text></g></g>
-    <Chip x={196} y={62} w={160} h={40} tone="ok" text="review" size={15} from={1} until={2} />
-    <Chip x={196} y={114} w={160} h={40} tone="ok" text="checks" size={15} from={1} until={2} />
-    <Chip x={386} y={88} w={166} h={40} tone="ok" text="yes, commit A" size={15} from={1} until={2} />
-    <Wire d="M356 108H376" from={1} />
-    <Chip x={582} y={88} w={160} h={40} tone="wait" text="merge A" size={15} from={2} until={2} />
-    <Chip x={196} y={62} w={160} h={40} text="review of A" size={15} from={3} />
-    <Chip x={196} y={114} w={160} h={40} text="checks of A" size={15} from={3} />
-    <Chip x={386} y={88} w={166} h={40} tone="stop" text="no longer" size={15} from={3} />
-    <Chip x={582} y={88} w={160} h={40} tone="stop" text="ended" size={15} from={3} />
-    <Stop n={1} x={534} y={64} />
-    <Stop n={2} x={724} y={64} />
+  <svg class="wide" viewBox="0 0 1212 300" role="img" aria-label={label}>
+    {HEADS.map(([x, name]) => <text class="quiet" x={x} y="18" font-size="15">{name}</text>)}
+    <rect class="frame" x="2" y="34" width="994" height="116" rx="17" />
+    <circle class="commit" cx="36" cy="92" r="12" />
+    <text x="62" y="98" font-size="18">Commit A</text>
+    <Chip x={206} y={69} w={150} h={46} size={16} tone="ok" text="review" from={1} until={2} />
+    <Chip x={370} y={69} w={150} h={46} size={16} tone="ok" text="checks" from={1} until={2} />
+    <Chip x={206} y={69} w={150} h={46} size={16} text="review of A" from={3} />
+    <Chip x={370} y={69} w={150} h={46} size={16} text="checks of A" from={3} />
+    <Chip x={560} y={69} w={200} h={46} size={16} tone="ok" text="yes, commit A" from={1} until={2} />
+    <Chip x={560} y={69} w={200} h={46} size={16} tone="stop" text="no longer" from={3} />
+    <Chip x={806} y={69} w={166} h={46} size={16} tone="wait" text="merge A" from={2} until={2} />
+    <Chip x={806} y={69} w={166} h={46} size={16} tone="stop" text="ended" from={3} />
+    <Wire d="M520 92H552" tip={[558, 92, 0]} from={1} />
 
-    <g data-from="3" class="ghost"><g><rect class="frame new" x="8" y="200" width="748" height="140" rx="17" /><circle class="commit" cx="40" cy="270" r="12" /><text x="64" y="276" font-size="17">Commit B</text></g></g>
-    <Wire d="M40 120V257" from={3} />
-    <Stop n={3} x={98} y={228} />
-    <Chip x={196} y={250} w={160} h={40} tone="wait" text="none for B" size={15} from={3} until={3} />
-    <Chip x={386} y={250} w={166} h={40} tone="wait" text="checking" size={15} from={3} until={3} />
-    <Chip x={196} y={224} w={160} h={40} tone="ok" text="review" size={15} from={4} />
-    <Chip x={196} y={276} w={160} h={40} tone="ok" text="checks" size={15} from={4} />
-    <Wire d="M356 270H376" from={4} />
-    <Chip x={386} y={250} w={166} h={40} tone="ok" text="yes, commit B" size={15} from={4} />
-    <Stop n={4} x={534} y={226} />
-    <Chip x={582} y={250} w={160} h={40} tone="ok" text="merge B" size={15} from={5} />
-    <Stop n={5} x={724} y={226} />
-    <Wire d="M662 290V379" tip={[662, 388, 90]} from={5} />
-    <g data-from="5" class="ghost"><g><rect class="base" x="8" y="388" width="748" height="36" rx="12" /><g class="place"><Icon name="pull" x={22} y={395} size={22} /></g><text x="54" y="411" font-size="15">The base branch, now with commit B</text></g></g>
+    <Wire d="M36 104V214" from={3} />
+    <g data-from="3" class="ghost"><g><rect class="frame new" x="2" y="168" width="994" height="116" rx="17" /><circle class="commit" cx="36" cy="226" r="12" /><text x="62" y="232" font-size="18">Commit B</text></g></g>
+    <Chip x={206} y={203} w={314} h={46} size={16} tone="wait" text="nobody has read it yet" from={3} until={3} />
+    <Chip x={560} y={203} w={200} h={46} size={16} tone="wait" text="waiting" from={3} until={3} />
+    <Chip x={206} y={203} w={150} h={46} size={16} tone="ok" text="review" from={4} />
+    <Chip x={370} y={203} w={150} h={46} size={16} tone="ok" text="checks" from={4} />
+    <Wire d="M520 226H552" tip={[558, 226, 0]} from={4} />
+    <Chip x={560} y={203} w={200} h={46} size={16} tone="ok" text="yes, commit B" from={4} />
+    <Wire d="M760 226H798" tip={[804, 226, 0]} from={5} />
+    <Chip x={806} y={203} w={166} h={46} size={16} tone="ok" text="merge B" from={5} />
+    <Wire d="M972 226H1056" tip={[1064, 226, 0]} from={5} />
+    <line class="life" x1="1138" x2="1138" y1="20" y2="292" />
+    <text x="1138" y="12" font-size="15" text-anchor="middle">Main branch</text>
+    <g data-from="5" class="ghost"><g><rect class="base" x="1066" y="203" width="144" height="46" rx="12" /><text x="1138" y="232" font-size="16" text-anchor="middle">commit B</text></g></g>
   </svg>
-  <svg class="slim" viewBox="0 0 288 640" role="img" aria-label={label}>
-    <rect class="frame" x="2" y="2" width="284" height="268" rx="17" />
-    <g data-from="1"><g><circle class="commit" cx="24" cy="30" r="10" /><text x="44" y="35" font-size="16">Commit A</text></g></g>
-    <text class="quiet" x="44" y="66" font-size="13.25">Evidence</text>
+  <svg class="slim" viewBox="0 0 288 622" role="img" aria-label={label}>
+    <rect class="frame" x="2" y="2" width="284" height="258" rx="17" />
+    <circle class="commit" cx="24" cy="30" r="10" /><text x="44" y="35" font-size="16">Commit A</text>
+    <text class="quiet" x="44" y="66" font-size="13.25">Review and checks</text>
     <Chip x={44} y={74} w={112} h={36} tone="ok" text="review" size={13.5} from={1} until={2} />
     <Chip x={164} y={74} w={112} h={36} tone="ok" text="checks" size={13.5} from={1} until={2} />
     <Chip x={44} y={74} w={112} h={36} text="review of A" size={13.5} from={3} />
@@ -62,27 +60,22 @@ const label =
     <text class="quiet" x="44" y="202" font-size="13.25">Merge request</text>
     <Chip x={44} y={210} w={196} h={36} tone="wait" text="merge A" size={13.5} from={2} until={2} />
     <Chip x={44} y={210} w={196} h={36} tone="stop" text="ended" size={13.5} from={3} />
-    <Stop n={1} x={264} y={160} r={11} />
-    <Stop n={2} x={264} y={228} r={11} />
 
-    <g data-from="3" class="ghost"><g><rect class="frame new" x="2" y="284" width="284" height="268" rx="17" /><circle class="commit" cx="24" cy="312" r="10" /><text x="44" y="317" font-size="16">Commit B</text></g></g>
-    <Wire d="M24 40V301" from={3} />
-    <Stop n={3} x={264} y={312} r={11} />
-    <Chip x={44} y={356} w={196} h={36} tone="wait" text="none for B" size={13.5} from={3} until={3} />
+    <Wire d="M24 40V292" from={3} />
+    <g data-from="3" class="ghost"><g><rect class="frame new" x="2" y="274" width="284" height="258" rx="17" /><circle class="commit" cx="24" cy="302" r="10" /><text x="44" y="307" font-size="16">Commit B</text></g></g>
     <g data-from="3"><g>
-      <text class="quiet" x="44" y="348" font-size="13.25">Evidence</text>
-      <text class="quiet" x="44" y="416" font-size="13.25">Ready to merge</text>
-      <text class="quiet" x="44" y="484" font-size="13.25">Merge request</text>
+      <text class="quiet" x="44" y="338" font-size="13.25">Review and checks</text>
+      <text class="quiet" x="44" y="406" font-size="13.25">Ready to merge</text>
+      <text class="quiet" x="44" y="474" font-size="13.25">Merge request</text>
     </g></g>
-    <Chip x={44} y={424} w={196} h={36} tone="wait" text="checking" size={13.5} from={3} until={3} />
-    <Chip x={44} y={356} w={112} h={36} tone="ok" text="review" size={13.5} from={4} />
-    <Chip x={164} y={356} w={112} h={36} tone="ok" text="checks" size={13.5} from={4} />
-    <Chip x={44} y={424} w={196} h={36} tone="ok" text="yes, commit B" size={13.5} from={4} />
-    <Stop n={4} x={264} y={442} r={11} />
-    <Chip x={44} y={492} w={196} h={36} tone="ok" text="merge B" size={13.5} from={5} />
-    <Stop n={5} x={264} y={510} r={11} />
-    <Wire d="M142 528V583" tip={[142, 592, 90]} from={5} />
-    <g data-from="5" class="ghost"><g><rect class="base" x="2" y="592" width="284" height="44" rx="12" /><g class="place"><Icon name="pull" x={12} y={604} size={20} /></g><text x="40" y="619" font-size="13.5">The base branch, with commit B</text></g></g>
+    <Chip x={44} y={346} w={196} h={36} tone="wait" text="nobody has read it yet" size={13.5} from={3} until={3} />
+    <Chip x={44} y={414} w={196} h={36} tone="wait" text="waiting" size={13.5} from={3} until={3} />
+    <Chip x={44} y={346} w={112} h={36} tone="ok" text="review" size={13.5} from={4} />
+    <Chip x={164} y={346} w={112} h={36} tone="ok" text="checks" size={13.5} from={4} />
+    <Chip x={44} y={414} w={196} h={36} tone="ok" text="yes, commit B" size={13.5} from={4} />
+    <Chip x={44} y={482} w={196} h={36} tone="ok" text="merge B" size={13.5} from={5} />
+    <Wire d="M142 518V566" tip={[142, 574, 90]} from={5} />
+    <g data-from="5" class="ghost"><g><rect class="base" x="2" y="576" width="284" height="42" rx="12" /><text x="144" y="602" font-size="14" text-anchor="middle">Main branch, with commit B</text></g></g>
   </svg>
 </div>
 
@@ -98,8 +91,5 @@ const label =
   .base {
     fill: var(--accent-soft);
     stroke: var(--accent);
-  }
-  .place {
-    color: var(--accent);
   }
 </style>

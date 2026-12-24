@@ -9,14 +9,11 @@ import { parseFlywheel } from "./flywheel.ts";
 import {
   DESIGN_NOT_BUILT,
   HUB_STARTS,
-  HANDOFFS,
   NOT_BUILT,
-  VERIFY_PHASES,
-  VERIFY_WHEN,
-  hubTaps,
   jobsByModule,
   parseFactory,
 } from "./factory.ts";
+import { STATION_WORDS } from "../stations.ts";
 import {
   LEVELS,
   parseMappings,
@@ -388,7 +385,6 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
         lead: s.lead,
         at: true,
       });
-    expect([...hubTaps(f).keys()]).toEqual(["b1", "b4", "b5", "b7"]);
     // The figure's "reads" and "tells a person" lists, from the sentences
     // that open their parts, one phrase each.
     for (const list of [u.reads, u.tells]) {
@@ -520,41 +516,12 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
       });
   });
 
-  test("every station has a handoff, and its own text still says what it stands for", () => {
-    const stations = [...f.pipeline, ...f.line];
-    expect(Object.keys(HANDOFFS).sort()).toEqual(
-      stations.map((s) => s.id).sort(),
+  test("what the map says about a station still stands in its own text", () => {
+    expect(Object.keys(STATION_WORDS).sort()).toEqual(
+      f.line.map((s) => s.id).sort(),
     );
-    for (const s of stations) {
-      const h = HANDOFFS[s.id];
-      expect(s.what, `${s.id}: ${h?.label}`).toMatch(h?.says ?? /^$/);
-    }
-  });
-
-  test("the verification axis places exactly the verification job's modules", () => {
-    const job = f.jobs.find((j) => j.id === "verification");
-    expect(job).toBeDefined();
-    const guides = new Set(job?.modules);
-    const catches = new Set(job?.catches);
-    expect(Object.keys(VERIFY_WHEN).sort()).toEqual(
-      [...new Set([...guides, ...catches])].sort(),
-    );
-    const placed = Object.entries(VERIFY_WHEN);
-    for (const [id, w] of placed)
-      for (const at of w.at)
-        expect(
-          Number.isInteger(at) && at >= 0 && at < VERIFY_PHASES.length,
-          `${id} at ${at}`,
-        ).toBe(true);
-    // The first two phases guide, the last two catch: each set the axis
-    // draws is exactly the set the job names.
-    const drawn = (catching: boolean) =>
-      placed
-        .filter(([, w]) => w.at.some((at) => at >= 2 === catching))
-        .map(([id]) => id)
-        .sort();
-    expect(drawn(false)).toEqual([...guides].sort());
-    expect(drawn(true)).toEqual([...catches].sort());
+    for (const s of f.line)
+      expect(s.what, s.id).toMatch(STATION_WORDS[s.id]?.says ?? /^$/);
   });
 
   test("every roadmap item marked not built is still open", () => {

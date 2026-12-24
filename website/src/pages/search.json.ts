@@ -1,6 +1,7 @@
 // The search index: pages, modules and their levels, the factory's stations
 // and scaffolding jobs, skills and terms. Built at build time; the browser
 // filters it (scripts/header.ts).
+import { REFERENCE, stationHref } from "../lib/factory-anchors.ts";
 import {
   factory,
   features,
@@ -89,9 +90,9 @@ const PAGES: [string, string, string][] = [
     "kickoff phases new project",
   ],
   [
-    "Jig as a software factory",
+    "How it works: many changes at once",
     "/factory/",
-    "software factory line hub scaffolding context verification guides catches knowledge stations design planning pipeline pr loop learning loop flywheel platform person merge",
+    "software factory overview lanes changes agents parallel share instructions checks knowledge before after merge learning loop",
   ],
   [
     "Architecture: what runs where, and who decides",
@@ -109,19 +110,14 @@ const PAGES: [string, string, string][] = [
     "hub server machine unattended nobody at the keyboard pickup review round repair follow-up inbox queue merge health notification phone dashboard account usage limit reserve lease isolated agent publisher webhook",
   ],
   [
-    "Deciding what to build: the feature pipeline",
-    "/factory/design/",
-    "design planning feature pipeline research requirements prd architecture prototype plan epic stages",
+    "How it works, in full: the exact rules",
+    REFERENCE,
+    "factory stations rules design planning feature pipeline research requirements prd architecture prototype plan epic scaffolding context verification guides catches knowledge jobs modules learning loop flywheel miss lens reflection platform person",
   ],
   [
-    "What it stands on: the scaffolding",
-    "/factory/scaffolding/",
-    "scaffolding context verification guides catches knowledge jobs modules configuration layers tracker interface adapters",
-  ],
-  [
-    "The loop that sharpens it",
-    "/factory/learning-loop/",
-    "learning loop flywheel miss lens fixture validate measure reflection memory promotion",
+    "Tests and proofs behind the architecture",
+    "/docs/evidence/",
+    "evidence tests proofs formal lease hub architecture",
   ],
   [
     "What's new and what's next",
@@ -194,7 +190,7 @@ function stationEntries(): SearchEntry[] {
       kind: "Station",
       label: stationLabel(s),
       sub: who,
-      href: `/factory/#station-${s.id}`,
+      href: stationHref(s.id),
       key: `${partOf(s)} ${s.name} station ${who}`.toLowerCase(),
     };
   });
@@ -207,7 +203,7 @@ const jobEntries = (): SearchEntry[] =>
       kind: "Scaffolding",
       label: j.name + (ver ? " · guides and catches" : ""),
       sub: clip(plain(j.means)),
-      href: `/factory/scaffolding/#job-${j.id}`,
+      href: `${REFERENCE}#what-it-stands-on`,
       key: `scaffolding ${j.name} ${plain(j.means)}${ver ? " guide guides catch catches" : ""}`.toLowerCase(),
     };
   });
