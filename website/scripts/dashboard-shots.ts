@@ -35,7 +35,7 @@ const devices = {
 const themes = ["light", "dark"] as const;
 type View = (typeof dashboardViews)[number]["id"];
 const content: Record<View, string> = {
-  work: "Keep a pass valid across midnight",
+  work: "Show places left on the workshop list",
   merge: "Put the room name in reminders",
   inbox: "How long should someone have to claim a free spot?",
   queue: "Keep consecutive slots together",
@@ -208,14 +208,9 @@ try {
               .getByText("Offer a spot from the waiting list", { exact: true })
               .first()
               .waitFor();
-            await view
-              .getByText("Waiting for approval", { exact: true })
-              .first()
-              .waitFor();
-            await view
-              .getByText("Repair rounds 1", { exact: true })
-              .first()
-              .waitFor();
+            await view.getByText("On hold", { exact: true }).first().waitFor();
+            if (await view.getByText("Sort rows", { exact: true }).isVisible())
+              throw new CaptureError("The sample rows are out of order");
           }
           if (id === "merge") {
             await view
@@ -223,12 +218,12 @@ try {
               .waitFor();
             if (device === "desktop")
               await view
-                .getByRole("switch", { name: "Merge when ready" })
+                .getByRole("button", { name: "Merge", exact: true })
                 .waitFor();
           }
           if (id === "health")
             await view
-              .getByText("3 of 7 slots busy now", { exact: true })
+              .getByText("4 of 4 slots busy now", { exact: true })
               .waitFor();
           await page.evaluate(() => document.fonts.ready);
           const png = join(scratch, "capture.png");

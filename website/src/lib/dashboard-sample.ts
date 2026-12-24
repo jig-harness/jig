@@ -17,7 +17,7 @@ import type {
   ViewerCalls,
 } from "../../../packages/app/src/protocol.ts";
 
-export const sampleTime = Date.UTC(2026, 9, 21, 14, 8);
+export const sampleTime = Date.UTC(2026, 11, 23, 14, 8);
 const minutesAgo = (minutes: number) => sampleTime - minutes * 60_000;
 const inMinutes = (minutes: number) => minutesAgo(-minutes);
 const stamp = {
@@ -35,10 +35,16 @@ const people = {
   owen: "owen-burrwick",
   tavi: "tavi-rillmere",
 };
-const questionId = "offer-expiry";
+const questionId = "question:offer-expiry";
+const pickupLabel = "ready-to-build";
 const east = "d8".repeat(16);
 const west = "e9".repeat(16);
 
+const sampleCommit = (id: number) =>
+  (id * 2_654_435_761).toString(16).repeat(4).slice(0, 40);
+
+// The rows keep to what the Hub sends: an open GitHub issue has no workflow
+// state, and a question puts its issue on hold.
 function issue(
   repo: typeof booking,
   id: number,
@@ -60,8 +66,7 @@ function issue(
     url: `https://forge.example/${repo.slug}/issues/${id}`,
     evidenceRevision: 12,
     updatedAtMs: minutesAgo(minutes),
-    state: "queued",
-    workflowState: "queued",
+    state: "waiting",
     hostId: null,
     blockedBy: [],
     ...fields,
@@ -81,8 +86,8 @@ function pull(
     repoId: repo.slug,
     pullId: `pull-${id}`,
     prNumber: id,
-    headSha: `${id}`.padStart(40, "c"),
-    baseSha: "de".repeat(20),
+    headSha: sampleCommit(id),
+    baseSha: sampleCommit(id - 31),
     baseRef: "main",
     evidenceRevision: 12,
   };
@@ -103,15 +108,14 @@ function pull(
 }
 
 const question = issue(booking, 681, "Offer a spot from the waiting list", 23, {
-  state: "waiting",
-  workflowState: "in-progress",
   hostId: east,
   attempt: 2,
+  agentAccount: "loom-day",
   assignee: people.mira,
   priority: 2,
-  blockerKinds: ["human-decision"],
+  blockerKinds: ["hold"],
   holds: [{ holdId: questionId, kind: "hold", placedBy: "hub" }],
-  reason: "The agent needs a decision about when an offer expires.",
+  reason: "On hold. Attempt 2 asked a person and waits for the answer.",
 });
 const repair = pull(
   access,
@@ -121,9 +125,9 @@ const repair = pull(
   people.owen,
   {
     state: "running",
-    driveState: "driving",
     hostId: east,
-    attempt: 2,
+    attempt: 1,
+    agentAccount: "loom-review",
     agentStartedAtMs: minutesAgo(16),
     ciStatus: "failed",
     blockerKinds: ["ci-failing"],
@@ -131,7 +135,7 @@ const repair = pull(
     repairRounds: 1,
     additions: 59,
     deletions: 14,
-    reason: "Repairing the overnight access check.",
+    reason: "Repair round 1 is running.",
     priority: 2,
   },
 );
@@ -143,7 +147,6 @@ const ready = pull(
   people.tavi,
   {
     state: "ready-to-merge",
-    driveState: "ready",
     ciStatus: "passed",
     mergeableState: "clean",
     mergeReadiness: "ready",
@@ -163,7 +166,6 @@ const held = pull(
   people.mira,
   {
     state: "blocked",
-    driveState: "held",
     ciStatus: "passed",
     mergeReadiness: "blocked",
     blockerKinds: ["hold"],
@@ -178,56 +180,76 @@ const held = pull(
     additions: 91,
     deletions: 32,
     priority: 3,
-    reason: "Held until the front desk checks its template list.",
+    reason: "On hold. Waiting for the hold to be lifted.",
   },
 );
 const guide = issue(access, 879, "Add a large-print check-in sheet", 69, {
   priority: 3,
   assignee: people.owen,
 });
+const running = (
+  hostId: string,
+  attempt: number,
+  minutes: number,
+  assignee: string,
+  priority: number,
+): Partial<ViewerRowUpdate> => ({
+  state: "running",
+  hostId,
+  attempt,
+  agentAccount: hostId === east ? "loom-day" : "loom-review",
+  agentStartedAtMs: minutesAgo(minutes),
+  assignee,
+  priority,
+  reason: `Attempt ${attempt} is running.`,
+});
+// Work lists pull requests in their own group, so these are all issues.
 const active = [
-  repair,
+  issue(
+    booking,
+    694,
+    "Show places left on the workshop list",
+    11,
+    running(east, 1, 27, people.mira, 2),
+  ),
   question,
-  issue(booking, 694, "Show places left on the workshop list", 11, {
-    state: "running",
-    workflowState: "in-progress",
-    hostId: east,
-    attempt: 1,
-    agentStartedAtMs: minutesAgo(27),
-    assignee: people.mira,
-    priority: 3,
-  }),
-  issue(mail, 748, "Group reminders for shared bookings", 18, {
-    state: "running",
-    workflowState: "in-progress",
-    hostId: west,
-    attempt: 1,
-    agentStartedAtMs: minutesAgo(43),
-    assignee: people.tavi,
-    priority: 3,
-  }),
+  issue(
+    mail,
+    754,
+    "Let people pause workshop news",
+    6,
+    running(west, 2, 12, people.owen, 3),
+  ),
+  issue(
+    mail,
+    748,
+    "Group reminders for shared bookings",
+    18,
+    running(west, 1, 43, people.tavi, 3),
+  ),
 ];
 const pulls = [
   ready,
   repair,
   held,
   pull(mail, 769, "Preview a reminder before sending", 14, people.tavi, {
-    state: "checking",
-    driveState: "checking",
-    checking: true,
+    state: "blocked",
     ciStatus: "running",
-    mergeReadiness: "checking",
+    mergeReadiness: "blocked",
     additions: 118,
     deletions: 26,
     priority: 3,
+    reason: "Waiting for checks to finish.",
   }),
   pull(access, 908, "Save the check-in desk choice", 51, people.owen, {
+    state: "blocked",
     ciStatus: "passed",
     mergeReadiness: "blocked",
     blockerKinds: ["review-needed"],
     additions: 47,
     deletions: 9,
     priority: 4,
+    reason: "Waiting for the reviewer to review this commit.",
   }),
 ];
 const queue = [
@@ -241,7 +263,7 @@ const queue = [
   }),
   issue(booking, 702, "Show next month's holiday hours", 74, { priority: 4 }),
   issue(mail, 757, "Update the reminder footer", 101, { priority: 4 }),
-];
+].map((row) => ({ ...row, issueLabels: [pickupLabel] }));
 const rows = [...new Set([...active, ...pulls, ...queue])];
 
 const questionDigest = `sha256:${"6".repeat(64)}`;
@@ -258,7 +280,7 @@ const inbox: ViewerInboxItem[] = [
     decision: {
       occurrenceId: questionId,
       questionDigest,
-      receiver: "slotboard-pickup",
+      receiver: `pickup@${booking.slug}#681`,
       destination: {
         kind: "issue",
         issueRef: {
@@ -268,7 +290,7 @@ const inbox: ViewerInboxItem[] = [
           issueKey: "681",
         },
       },
-      key: questionId,
+      key: "question-2",
       framingDigest: "86858a03dbe2",
       answerTo: "hub",
       framing: {
@@ -350,8 +372,8 @@ function machine(
   };
 }
 const hosts = [
-  machine(east, "spindle-east", 4, 2, [booking.slug, access.slug]),
-  machine(west, "spindle-west", 3, 1, [mail.slug]),
+  machine(east, "spindle-east", 2, 2, [booking.slug, access.slug]),
+  machine(west, "spindle-west", 2, 2, [mail.slug]),
 ];
 const budgets = [
   { name: "loom-day", shared: true, used: 23, week: 37 },
@@ -430,7 +452,7 @@ const hello: ViewerHelloReply["payload"] = {
   csrfToken: "sample-viewer".repeat(3),
   repositories: [booking.slug, access.slug, mail.slug],
   workIdentities: [{ source: "github", id: people.mira }],
-  githubPickupLabel: "ready-to-build",
+  githubPickupLabel: pickupLabel,
 };
 
 const covers = [booking.slug, access.slug, mail.slug];
@@ -500,7 +522,7 @@ export const sampleReplies = {
     hostsLeftOut: 0,
     withheld: false,
     waitingForHost: 0,
-    waitingForApproval: 1,
+    waitingForApproval: 0,
   },
   "rollout.status": {
     generation: 0,
@@ -607,7 +629,9 @@ export function sampleMergeShow(workIds: string[]): ViewerAnswer<"merge.show"> {
           headSha: target.headSha,
           baseRef: target.baseRef,
           button: canMerge ? "merge" : "none",
-          whenReady: onHold ? "unavailable" : "off",
+          // The Hub offers the switch only while the change still waits.
+          whenReady:
+            canMerge || onHold || row === repair ? "unavailable" : "off",
           waitsFor,
           ...(onHold ? { unavailable: "held" } : {}),
           ...(canMerge
