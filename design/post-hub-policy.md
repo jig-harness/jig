@@ -80,8 +80,11 @@ Discard obsolete observations. A gap requires an authoritative reread.
 Claim once per organization, source instance, repository, target and stage
 across all users and hosts. Bind the attempt to the current assignment,
 publisher, selected execution account, payer, consent and grant revisions.
-Recheck at claim, launch and before publishing. Reassignment invalidates
-the old offer, stops further effects and drains or fences outstanding work.
+Recheck at claim, launch and before publishing. For an attempt on a person's
+own account, reassignment invalidates the old offer, stops further effects and
+drains or fences outstanding work. On a shared account a finished result is
+still published, as [each moment of a reassignment](hub-two-people.md#reassignment)
+sets out.
 Reconcile an uncertain publication and settle its original reservation
 before admitting a successor. Never transfer credentials or charges.
 An executor can serve both developers without owning either identity.
@@ -164,7 +167,8 @@ to procedure inputs and sends, including cached evidence.
 
 ## Build order
 
-1. [Small organization scenarios](https://github.com/jig-harness/jig/issues/3809).
+1. [Small organization scenarios](hub-two-people.md)
+   ([#3809](https://github.com/jig-harness/jig/issues/3809)).
    Replay two people on one repository and two hosts. Switch browser users,
    revoke during a watch, inspect totals and image requests, race issue and
    pull request reassignment against publication and prove one drive.

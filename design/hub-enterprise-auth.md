@@ -167,7 +167,8 @@ provider or per person.
 
 The steps are tracked as #5033 to #5039 under #3585. O3 and O4 can be built
 side by side after O2. O5 can start against a fake
-provider once O3's routes are fixed. Teams follow O7, as #3809, #5040,
+provider once O3's routes are fixed. Teams follow O7, as #3809
+([scenarios for two people on one repository](hub-two-people.md)), #5040,
 #3849 and #3586 under #3539.
 
 **The settings.** The Hub's configuration gains `oidc` (the sections below
