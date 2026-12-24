@@ -302,6 +302,12 @@ export function viewerDispatchOperations(
       );
     },
 
+    /** Whether the page that sent a dispatch showed another attempt than the
+     * newest one. */
+    attemptUnseen(workId: string, shown: number | null | undefined): boolean {
+      return readQuery(() => attemptUnseen(read, workId, shown));
+    },
+
     /** Check whether a viewer dispatch idempotency key already committed. */
     findViewerDispatchReplay(
       principalId: string,
@@ -350,10 +356,12 @@ export function viewerDispatchOperations(
           const targets = helpers.heldTargets(tx, terms);
           if (helpers.held(tx, sourceIds(targets)))
             return refuse("recovery-paused");
-          const free = helpers.obstacle(tx, { ...terms, targets }, nowMs);
-          if (!free.ok) return free;
+          // An attempt the page did not show is refused as such, also while
+          // it is open.
           if (attemptUnseen(tx, terms.workId, message.payload.attempt))
             return refuse("stale-revision");
+          const free = helpers.obstacle(tx, { ...terms, targets }, nowMs);
+          if (!free.ok) return free;
           const issueProblem = checkIssueReady(
             tx,
             terms,

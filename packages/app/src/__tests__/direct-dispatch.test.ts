@@ -818,3 +818,33 @@ test("a dispatch kept by an older page is repeated as it was sent, without an at
   }
   expect(kept({ attempt: 0 })).toBeUndefined();
 });
+
+test("a hub that kept the key without an attempt answers the repeat, and no other refusal is sent again", async () => {
+  for (const [code, sends] of [
+    ["key-reused", 2],
+    ["stale-revision", 1],
+    ["exclusivity-held", 1],
+  ] as const) {
+    const sent: Record<string, unknown>[] = [];
+    const viewer = {
+      change: async (_kind: string, payload: Record<string, unknown>) => {
+        sent.push(payload);
+        if ("attempt" in payload) throw new ViewerRefusal(code);
+        return appliedReply();
+      },
+    } as unknown as Parameters<typeof runHubDispatch>[0];
+    const step = await runHubDispatch(viewer, hostedRow, "kept", signal);
+    expect(step.ok).toBe(sends === 2);
+    expect(sent).toHaveLength(sends);
+    expect(sent[0]).toEqual({
+      workId: hostedRow.workId,
+      expectedEvidenceRevision: 12,
+      idempotencyKey: "kept",
+      attempt: null,
+    });
+    if (sends === 2) {
+      const { attempt: _attempt, ...plain } = sent[0] ?? {};
+      expect(sent[1]).toEqual(plain);
+    }
+  }
+});

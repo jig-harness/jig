@@ -416,3 +416,27 @@ for (const [named, status] of [
     } else expect((await env.feed.poll(null)).events).toHaveLength(1);
   });
 }
+
+test("a dispatch that did not show the open attempt is refused as stale, not as taken", async () => {
+  await using env = await openDirectDispatch();
+  const expectedEvidenceRevision = await env.seedIssue(12);
+  const before = {
+    expectedEvidenceRevision,
+    attempt: null,
+    idempotencyKey: "before-attempt-1",
+  };
+  const first = await press(env.dispatchRequest(before));
+  expect(first.status).toBe(200);
+  await attempt(env, 1);
+  expect(await press(env.dispatchRequest(before))).toEqual(first);
+  expect(
+    await press(
+      env.dispatchRequest({ expectedEvidenceRevision, attempt: null }),
+    ),
+  ).toMatchObject({ status: 409, code: "stale-revision" });
+  for (const named of [{}, { attempt: 1 }])
+    expect(
+      await press(env.dispatchRequest({ expectedEvidenceRevision, ...named })),
+    ).toMatchObject({ status: 409, code: "exclusivity-held" });
+  expect((await env.feed.poll(null)).events).toEqual([]);
+});
