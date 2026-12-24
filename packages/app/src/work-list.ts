@@ -299,7 +299,6 @@ export class WorkList {
   };
 
   #outsideReadDue(state: LiveState): boolean {
-    const filter = this.#query.filter;
     return (
       this.#section === "work" &&
       onDemandReadDue(state, this.#askedAt) &&
@@ -308,8 +307,8 @@ export class WorkList {
         this.#group === "outside" ||
         (this.#group === "queue" &&
           this.#groupCounts?.outsideProgress !== undefined) ||
-        hasWorkSearch(filter) ||
-        filter.includeRecentlyDone === true)
+        hasWorkSearch(this.#query.filter) ||
+        this.#query.filter.includeRecentlyDone === true)
     );
   }
 
