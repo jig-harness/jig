@@ -142,8 +142,8 @@ export const INSTALLING: readonly Point[] = [
     sign: "key",
     title: "Which GitHub rights it uses",
     holds:
-      "Those of the person who is signed in to GitHub's command-line tool on the machine. The plugin brings no GitHub account or app of its own. In unattended review rounds it refuses merge commands and direct pushes.",
-    gap: "An agent can get around that refusal. An unattended agent has the rights of that person in every repository they can push to.",
+      "Those of the person who is signed in to GitHub's command-line tool on the machine. The plugin brings no GitHub account or app of its own. In unattended review rounds, a check refuses the merge commands and direct pushes it sees.",
+    gap: "An agent can get around that check, and on Windows it does not run for every agent tool. An unattended agent has the rights of that person in every repository they can push to.",
     link: {
       label: "Sign-ins each skill needs",
       href: `${PLUGIN_GUIDE}#requirements`,
@@ -271,6 +271,15 @@ export const POINTS: readonly Point[] = [
     link: { label: "The license", href: "LICENSE" },
   },
 ];
+
+/** What a file of the released plugin holds: each statement with its words. */
+const released = (file: string, held: Record<string, string>): Evidence[] =>
+  Object.entries(held).map(([says, holds]) => ({
+    says,
+    file,
+    holds,
+    at: RELEASED,
+  }));
 
 export const SECURITY_EVIDENCE = {
   follow: [
@@ -440,97 +449,46 @@ export const SECURITY_EVIDENCE = {
     },
   ],
   installing: [
-    {
-      says: "Claude Code runs one program of the plugin before each tool call",
-      file: "plugin/hooks/hooks.json",
-      holds: "hooks/turn-budget-guard.ts",
-      at: RELEASED,
-    },
-    {
-      says: "It counts turns in the session's transcript",
-      file: "plugin/hooks/turn-budget-guard.ts",
-      holds: "so the count is the distinct request ids since the last",
-      at: RELEASED,
-    },
-    {
-      says: "Codex runs it after one approval",
-      file: "plugin/README.md",
-      holds: "so approve it once with `/hooks`",
-      at: RELEASED,
-    },
-    {
-      says: "Scheduled jobs are written when someone confirms them",
-      file: "plugin/README.md",
-      holds:
+    ...released("plugin/hooks/hooks.json", {
+      "Claude Code runs one program of the plugin before each tool call":
+        "hooks/turn-budget-guard.ts",
+    }),
+    ...released("plugin/hooks/turn-budget-guard.ts", {
+      "It counts turns in the session's transcript":
+        "so the count is the distinct request ids since the last",
+    }),
+    ...released("plugin/README.md", {
+      "Codex runs it after one approval": "so approve it once with `/hooks`",
+      "Scheduled jobs are written when someone confirms them":
         "previews each component's scheduled job, and writes it with `--yes`",
-      at: RELEASED,
-    },
-    {
-      says: "Skills run scripts as the person, also unattended",
-      file: "SECURITY.md",
-      holds: "GitHub login, the issue-tracker token and the push rights",
-      at: RELEASED,
-    },
-    {
-      says: "Commands a repository's settings name run the same way",
-      file: "SECURITY.md",
-      holds: "so the configuration is as sensitive as a script",
-      at: RELEASED,
-    },
-    {
-      says: "The plugin's scripts load no packages",
-      file: "SECURITY.md",
-      holds: "The plugin loads no package at run time",
-      at: RELEASED,
-    },
-    {
-      says: "The plugin works in every repository on the machine",
-      file: "plugin/README.md",
-      holds: "the plugin changes every repository on the machine",
-      at: RELEASED,
-    },
-    {
-      says: "Claude Code updates it only when asked, unless auto-update is on",
-      file: "plugin/README.md",
-      holds: "asked, unless auto-update is on for it",
-      at: RELEASED,
-    },
-    {
-      says: "Scheduled jobs update it too",
-      file: "plugin/README.md",
-      holds: "**The timers keep the plugin current.**",
-      at: RELEASED,
-    },
-    {
-      says: "A version reaches stable when the maintainers promote it",
-      file: "SECURITY.md",
-      holds: "promote a version to `stable` only after it has spent 72 hours",
-      at: RELEASED,
-    },
-    {
-      says: "Only the release program writes to the channels",
-      file: ".github/workflows/channels.yml",
-      holds: "the one actor the channels' ruleset lets update them",
-      at: RELEASED,
-    },
-    {
-      says: "A pinned machine gets nothing new",
-      file: "plugin/README.md",
-      holds: "A pinned machine receives nothing until you move the pin",
-      at: RELEASED,
-    },
-    {
-      says: "It uses the person's sign-in to GitHub's command-line tool",
-      file: "plugin/README.md",
-      holds: "the signed-in `gh` above and nothing more",
-      at: RELEASED,
-    },
-    {
-      says: "Merge commands and direct pushes are refused, with gaps",
-      file: "plugin/CONFIGURATION.md",
-      holds: "direct pushes and merge commands when the harness runs it",
-      at: RELEASED,
-    },
+      "The plugin works in every repository on the machine":
+        "the plugin changes every repository on the machine",
+      "Claude Code updates it only when asked, unless auto-update is on":
+        "asked, unless auto-update is on for it",
+      "Scheduled jobs update it too": "**The timers keep the plugin current.**",
+      "A pinned machine gets nothing new":
+        "A pinned machine receives nothing until you move the pin",
+      "It uses the person's sign-in to GitHub's command-line tool":
+        "the signed-in `gh` above and nothing more",
+    }),
+    ...released("SECURITY.md", {
+      "Skills run scripts as the person, also unattended":
+        "GitHub login, the issue-tracker token and the push rights",
+      "Commands a repository's settings name run the same way":
+        "so the configuration is as sensitive as a script",
+      "The plugin's scripts load no packages":
+        "The plugin loads no package at run time",
+      "A version reaches stable when the maintainers promote it":
+        "promote a version to `stable` only after it has spent 72 hours",
+    }),
+    ...released(".github/workflows/channels.yml", {
+      "Only the release program writes to the channels":
+        "the one actor the channels' ruleset lets update them",
+    }),
+    ...released("plugin/CONFIGURATION.md", {
+      "Merge commands and direct pushes are refused, with gaps":
+        "direct pushes and merge commands when the harness runs it",
+    }),
   ],
   review: [
     {

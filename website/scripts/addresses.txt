@@ -75,6 +75,7 @@
 /glossary.json
 /glossary/
 /llms.txt
+/models-and-learning/
 /models/doweling-jig.glb
 /modules/
 /modules/M0/

@@ -90,7 +90,11 @@ function setUp(figure: HTMLElement): void {
     waiting?.cancel();
     pace();
   });
-  onMotion(pace);
+  onMotion(() => {
+    // A page that opened with reduced motion has no clock to go on with.
+    if (!waiting) stand();
+    pace();
+  });
   watchView(figure, (seen) => {
     inView = seen;
     pace();
