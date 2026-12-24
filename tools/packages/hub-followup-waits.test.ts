@@ -13,7 +13,9 @@ import { type Grant, hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import {
   RequestLimited,
   retryAtOf,
+  untilLimited,
 } from "../../packages/dispatcher/src/host/request-limit.ts";
+import { LinearRateLimited } from "../../packages/dispatcher/src/publisher/problem.ts";
 import {
   type Offer,
   openSlots,
@@ -160,6 +162,20 @@ exit 1
   },
   60_000,
 );
+
+test("Linear's limit passes the time it names on, and another failure stays as it is", async () => {
+  const limits = { signal: new AbortController().signal, timeoutMs: 1_000 };
+  const reading = (error: Error) =>
+    untilLimited({ gh: "/nonexistent" }, limits, () => Promise.reject(error));
+  await expect(
+    reading(new LinearRateLimited(9 * MINUTE)),
+  ).rejects.toMatchObject({ waitMs: 9 * MINUTE });
+  await expect(reading(new LinearRateLimited())).rejects.toBeInstanceOf(
+    RequestLimited,
+  );
+  const other = new Error("another failure");
+  await expect(reading(other)).rejects.toBe(other);
+});
 
 test("the wait is named on the Hub's clock, and lasts a minute at least", () => {
   // This machine's clock is ten minutes behind the Hub's.
