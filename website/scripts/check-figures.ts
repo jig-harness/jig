@@ -55,7 +55,7 @@ const look = (page: Page, figure: number, control: number) =>
       const pressed = root?.querySelectorAll<HTMLElement>(controls)[c];
       const said = root?.matches("[data-next]")
         ? root.querySelector("ol")
-        : root?.querySelector(".stack > .now");
+        : root?.querySelector<HTMLElement>(".stack > .now");
       if (!root || !pressed || !said) return undefined;
       const part = (e: Element) => {
         const { top, bottom, left, right } = e.getBoundingClientRect();
