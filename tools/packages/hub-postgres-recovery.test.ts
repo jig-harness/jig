@@ -329,30 +329,43 @@ for (const [name, change] of [
     60_000,
   );
 
-test.skipIf(!address)(
-  "a new read session on another instance's database reads nothing from it",
-  async () => {
-    await using f = await prepared();
-    const timeoutMs = 1_000;
-    using hub = await openHub(f.url, f.anchor, {
-      timeoutMs,
-      onFailure: () => undefined,
-    });
-    expect(positionOf(hub)).toBe(0);
-    await f.database.owner`UPDATE instance_root SET instance_id='another'`;
-    await f.database
-      .owner`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()`;
-    // The first read finds its session gone, and the next one opens another.
-    expect(() => positionOf(hub)).toThrow();
-    await turn();
-    expect(() => positionOf(hub)).toThrow("Hub instance identity mismatch");
-    await Bun.sleep(timeoutMs);
-    await expect(
-      hub.readViewer(NOW, async (view) => view.feedPosition(NOW, []).serial),
-    ).rejects.toThrow();
-  },
-  60_000,
-);
+for (const [name, change, refusal] of [
+  [
+    "another instance's database",
+    "UPDATE instance_root SET instance_id='another'",
+    "Hub instance identity mismatch",
+  ],
+  [
+    "an older copy of its own database",
+    "UPDATE database_origin SET commits=commits-1",
+    "The Hub database was replaced",
+  ],
+] as const)
+  test.skipIf(!address)(
+    `a new read session on ${name} reads nothing from it`,
+    async () => {
+      await using f = await prepared();
+      const timeoutMs = 1_000;
+      using hub = await openHub(f.url, f.anchor, {
+        timeoutMs,
+        onFailure: () => undefined,
+      });
+      expect(positionOf(hub)).toBe(0);
+      expect(await hub.recordDirectoryGrant(grant)).toEqual(accepted);
+      await f.database.owner.unsafe(change);
+      await f.database
+        .owner`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()`;
+      // The first read finds its session gone, and the next one opens another.
+      expect(() => positionOf(hub)).toThrow();
+      await turn();
+      expect(() => positionOf(hub)).toThrow(refusal);
+      await Bun.sleep(timeoutMs);
+      await expect(
+        hub.readViewer(NOW, async (view) => view.feedPosition(NOW, []).serial),
+      ).rejects.toThrow();
+    },
+    60_000,
+  );
 
 test.skipIf(!address)(
   "a decision that can't be undone for certain pauses the Hub at once, and a paused Hub records no clean end",
@@ -487,6 +500,8 @@ test.skipIf(!address)(
         onFailure: () => undefined,
       });
       expect(await hub.recordDirectoryGrant(grant)).toEqual(accepted);
+      // The reads have their session already.
+      expect(positionOf(hub)).toBe(1);
       await f.database.owner.unsafe(
         `UPDATE database_origin SET commits=${change}`,
       );
