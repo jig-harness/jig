@@ -77,7 +77,9 @@ export function status(item: MergeControl): [string, string] {
   )
     return [
       wish.mode === "when-ready" ? "Switch ended" : "Not merged",
-      `Nothing merged. ${ends[wish.endReason]}`,
+      [`Nothing merged. ${ends[wish.endReason]}`, ...waitDetails(item)].join(
+        " ",
+      ),
     ];
   const active = wish && activeStatus(wish, item);
   if (active) return active;

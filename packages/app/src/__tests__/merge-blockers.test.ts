@@ -102,3 +102,27 @@ test("the comparison reads as a complete, trusted one", () => {
     "Waiting for fresh facts from GitHub. Jig could not read a complete, trusted comparison with the base branch.",
   );
 });
+
+test("an ended switch names the failed checks that ended it", () => {
+  expect(
+    status(
+      waiting({
+        waitsFor: ["check-failed"],
+        failedChecks: ["gates"],
+        wish: {
+          requestId: "request-9",
+          mode: "when-ready",
+          stage: "ended",
+          endReason: "check-failed",
+          askedBy: "octo",
+          askedAtMs: 1,
+          endsAtMs: 2,
+          headSha: "a".repeat(40),
+        },
+      }),
+    ),
+  ).toEqual([
+    "Switch ended",
+    "Nothing merged. A required check failed. Failed checks: gates.",
+  ]);
+});
