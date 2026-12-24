@@ -248,7 +248,7 @@ import {
 import { reviewedBranchOf } from "../../shared/drive/default-branch.ts";
 import { owedBeforeClosing } from "./lib/owed-before-closing.ts";
 import { trustedPolicyRemote } from "../../shared/pickup/policy-remote.ts";
-import { claimTrackerBinding } from "./lib/claim-policy.ts";
+import { claimKey, claimTrackerBinding } from "./lib/claim-policy.ts";
 
 const USAGE = `usage:
   jig skill do-item tracker children <issue-key>
@@ -540,7 +540,9 @@ async function claim(
   if (config.adapter === "github" && config.github.repository === null)
     config.github.repository = slug(homeRepo(null, () => url));
   const shape = issueKeysOf(config);
-  const normalized = shape?.normalize(key) ?? key;
+  const named = claimKey(key, config);
+  if (!named.ok) return unreadablePreflight(key, named.failure.reason);
+  const normalized = named.value;
   const tracker = openTracker(config, root);
   const overlay = readOverlay();
   // A post-merge policy the issue link cannot honour is refused before the claim writes.

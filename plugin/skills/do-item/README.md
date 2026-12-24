@@ -255,8 +255,8 @@ the claim lock and before anything is written, so `do-item`, `work-batch` and
 a dispatched pickup all honour it without any of them remembering to call it.
 The [repository commands chapter](../../protocol/repo-commands.md) gives
 its input, exits, deadline and command-store rules. The command text comes
-from the default branch, but a repository-relative program it names is the
-branch's copy: name an executable trusted independently of the branch when
+from the claim's policy snapshot, described below, but a repository-relative
+program it names is the branch's copy: name an executable trusted independently of the branch when
 the start rule must hold against a branch editing its own scripts.
 Telling the agent to proceed does not clear a refusal: the
 item or the command changes. The exception is a refusal for open blockers
@@ -267,8 +267,9 @@ in the dispatcher's queue as held, with the reason, until the item changes.
 The claim reads its settings from one branch snapshot. It uses the default
 branch or a reviewed base when work is routed there, and refuses when no
 default branch can be read. The working tree's tracker settings for the
-issue's repository or site, states and labels must agree with that snapshot,
-and with the default branch where its base rules route the item. Jig takes the
+issue's repository or site, states, labels and relations must agree with that
+snapshot, and with the default branch where its base rules route the item. On
+GitHub, a key that names another repository's issue is refused. Jig takes the
 policy remote from the clone's Git configuration, at the address Git fetches
 from. A clone with several remotes
 requires an operator to set the local Git configuration key

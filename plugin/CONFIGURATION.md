@@ -1133,10 +1133,12 @@ dispatch settings from that remote’s default branch. A claim refuses when no d
 branch can be read, and when one of these `issue_tracker` settings differs in
 the working tree from the branch the policy is read from, or from the default
 branch when its `pull_requests.base_rules` route the item: `adapter`, `team`,
-`states`, `github.repository`, `github.states_from`, `github.project`,
+`states`, `labels.epic`, `labels.epic_types`, `github.repository`, `github.states_from`, `github.project`,
 `github.status_field`, `github.priority_labels` (or the labels
 `facets.priority` names), `jira.site`, `jira.api_base`, `jira.states_by_type`,
-`jira.resolutions` and `jira.field_labels`.
+`jira.resolutions`, `jira.field_labels` and `jira.link_types`. On GitHub, a
+claim also refuses a key that names an issue of another repository than the
+one these settings give.
 
 | Field | Type | When absent | Read by | What it does |
 |-------|------|-------------|---------|--------------|

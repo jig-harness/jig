@@ -6,8 +6,9 @@ release: minor
 
 - Claims use Git metadata to select the policy remote, at the address Git
   fetches from. They refuse when the working tree's tracker settings for the
-  issue's repository or site, states or labels differ from the claim policy
-  snapshot.
+  issue's repository or site, states, labels or relations differ from the
+  claim policy snapshot, and when a GitHub key names another repository's
+  issue.
   **Breaking:** Claims refuse when no default branch can be read. Claims
   and `tracker start` require an explicit policy remote in clones with
   several remotes.

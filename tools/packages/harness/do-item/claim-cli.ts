@@ -68,7 +68,8 @@ const REMOTE = "https://github.com/acme/app.git";
  */
 function gitWithForge(dir: string): string {
   const bin = join(dir, "forge-bin");
-  mkdirSync(bin);
+  // A caller-owned checkout runs several commands.
+  mkdirSync(bin, { recursive: true });
   writeFakeProgram(
     join(bin, "git"),
     `#!/usr/bin/env bun

@@ -55,6 +55,31 @@ describe("tracker.ts claim and its policy snapshot", () => {
         expect(JSON.parse(out.stdout).outcome).toBe("claimed");
       }
     });
+
+    it("refuses a key that names another repository's issue, before contacting the tracker", async () => {
+      for (const issueKey of [
+        "acme/other#5",
+        "https://github.com/acme/other/issues/5",
+      ]) {
+        const seen: string[] = [];
+        const out = await cli([], [], undefined, { issueKey, seen });
+        expectSpawnExit(out, 3);
+        expect(out.stderr).toContain(
+          "acme/other#5 is not an issue of acme/app",
+        );
+        expect(out.writes).toEqual([]);
+        expect(seen).toEqual([]);
+      }
+    });
+
+    it("claims its own issue by a qualified key under the canonical one", async () => {
+      const out = await cli([], [], undefined, { issueKey: "Acme/App#5" });
+      expectSpawnExit(out, 0);
+      expect(JSON.parse(out.stdout)).toMatchObject({
+        issue: "#5",
+        outcome: "claimed",
+      });
+    });
   });
 
   it("keeps the pinned remote's claim policy when the branch selects a fork", async () => {
@@ -141,6 +166,15 @@ describe("claimTrackerBinding", () => {
       { ...jira, jira: { api_base: "https://api.atlassian.com/ex/jira/a-1" } },
     ],
     ["jira.field_labels", { ...jira, jira: { field_labels: { Team: "t" } } }],
+    [
+      "jira.link_types",
+      {
+        ...jira,
+        jira: { link_types: { blocks: "Relates", related: "Blocks" } },
+      },
+    ],
+    ["labels.epic", { ...jira, labels: { epic: "umbrella" } }],
+    ["labels.epic_types", { ...jira, labels: { epic_types: ["Epic"] } }],
   ])("refuses a working tree whose %s differs", (field, working) => {
     expect(bind(jira, jira).ok).toBe(true);
     expect(bind(working, working).ok).toBe(true);
@@ -148,5 +182,22 @@ describe("claimTrackerBinding", () => {
     expect(!out.ok && out.failure.reason).toBe(
       `issue_tracker.${field} differs from origin/main, which supplies the claim policy`,
     );
+  });
+
+  it("reads the epic label from its legacy field on both sides", () => {
+    const review = { taxonomy: { epic_label: "umbrella" } };
+    const committed = (extra: object) =>
+      claimTrackerBinding(
+        {
+          ref: "origin/main",
+          commit: "a".repeat(40),
+          config: { issue_tracker: jira, ...extra },
+          stale: false,
+        },
+        parseTrackerConfig({ issue_tracker: jira, review }),
+        null,
+      ).ok;
+    expect(committed({ review })).toBe(true);
+    expect(committed({})).toBe(false);
   });
 });
