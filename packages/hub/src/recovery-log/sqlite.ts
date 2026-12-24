@@ -38,6 +38,7 @@ import {
 } from "./sqlite-file.ts";
 
 export {
+  adoptRehearsalCopy,
   createSqliteRecoveryCopy,
   createSqliteRecoveryLog,
   type SqliteLogOptions,
