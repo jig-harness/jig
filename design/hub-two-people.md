@@ -17,7 +17,9 @@ This is step T1 of the work on teams
 starts from the company sign-in of
 [hub-enterprise-auth.md](hub-enterprise-auth.md#the-hosted-hub-what-is-live-and-company-sign-in-first)
 and makes the first step of [post-hub-policy.md](post-hub-policy.md#build-order)
-concrete. It changes no decision record.
+concrete. It changes no decision record. Choices that are not made yet stand
+under [Open questions](#open-questions). Where the text rests on one, it
+follows the recommendation there and names the question.
 
 ## The cast
 
@@ -61,12 +63,12 @@ that the tracker states. It decides whose **My work** shows the item.
    `work.operate` on the repository. *Whether* anybody has an issue can matter:
    an assigned bug has its own place in the order, and a Linear issue that
    somebody has is not picked up. *Who* has it does not. On a person's own
-   account, only what that person started runs.
+   account, only what that person started runs (question 5).
 3. **A reassignment stops work only while it can still be stopped cleanly, or
    when it takes the issue away from the Hub.** The
    [table below](#reassignment) has each moment. Work on one person's own
    account follows a stricter rule: it stops when the assignment leaves that
-   person, because their consent covered their own work.
+   person, because their consent covered their own work (question 4).
 4. **Silence is not an answer.** An assignee that no complete read stated is
    unknown. Only a stated empty list is unassigned, and only that lets Linear
    work start. In My work both look the same: work the Hub has whose assignee it
@@ -92,14 +94,14 @@ File names without a folder are in `tools/packages/`.
 
 | # | Scenario | Expected | State | Built by |
 | --- | --- | --- | --- | --- |
-| A1 | Alice signs in with the company's provider, and later signs out. | A session of at most 12 hours. After sign-out the session is refused, a prepared request is not stored, and the page keeps nothing on the device. | Partly. The session's life holds (`hub-viewer-sessions.test.ts`; `live-viewer-kept.test.ts` in `packages/app/src/__tests__/`). No route opens one. | [#5035](https://github.com/jig-harness/jig/issues/5035) (O3), [#5037](https://github.com/jig-harness/jig/issues/5037) (O5) |
-| A2 | Bob signs in on the browser Alice just used, with a second tab still open. | Bob never sees a row of `acme/site`, also not from what the device kept. The old tab empties when Alice signs out. | Holds for the page (`live-viewer-kept.test.ts` and `signed-out-elsewhere.test.ts`, both in `packages/app/src/__tests__/`). To be repeated with two provider sign-ins, where the callback ends the session the browser carried. | [#5038](https://github.com/jig-harness/jig/issues/5038) (O6) |
+| A1 | Alice signs in with the company's provider, and later signs out. | A session of at most 12 hours. After sign-out the session is refused, a prepared request is not stored, and the page keeps nothing on the device. | Partly. The Hub's side holds: the sign-in (`hub-oidc-sign-in.test.ts`), the session's life (`hub-viewer-sessions.test.ts`) and what the page keeps (`live-viewer-kept.test.ts` in `packages/app/src/__tests__/`). The front passes no sign-in on yet. | [#5037](https://github.com/jig-harness/jig/issues/5037) (O5) |
+| A2 | Bob signs in on the browser Alice just used, with a second tab still open. | Bob never sees a row of `acme/site`, also not from what the device kept. The old tab empties when Alice signs out. | Holds for the page (`live-viewer-kept.test.ts` and `signed-out-elsewhere.test.ts`, both in `packages/app/src/__tests__/`). A provider sign-in ends the session the browser carried (`hub-oidc-sign-in.test.ts`). To be repeated with two people through the front. | [#5038](https://github.com/jig-harness/jig/issues/5038) (O6) |
 | A3 | Bob asks for `acme/site`: in a list, a search, a total, by its exact work ID, through the command line and through MCP. | Each answer is the same as for work that does not exist. | Holds, for every mounted viewer route (`hub-viewer-disclosure.test.ts`, `hub-work-list.test.ts`). With two provider identities: O6. | [#5038](https://github.com/jig-harness/jig/issues/5038) (O6) |
 | A4 | Alice is in one group that reads `acme/site` and in another that operates `acme/app`. | She cannot operate `acme/site`. | Holds (`hub-oidc-access.test.ts`, `hub-oidc-reads.test.ts`). | — |
 | A5 | Alice uses one GitHub login for `acme` and another for `acme-labs`. | A merge is asked for and recorded under the login of the repository's owner. An owner without a login has none. | Holds, for logins Carol typed (`hub-merge-grant.test.ts`). | — |
 | A6 | Alice links a second GitHub identity or a tracker account herself. | The Hub accepts it only with proof from that provider. The same account cannot be linked to two people. Unlinking takes effect at once. | Open. Today Carol types the accounts, unproved. Two grants may name the same account. | [#3585](https://github.com/jig-harness/jig/issues/3585), with its verified GitHub login |
 | A7 | Alice opens her repository picker. | It offers every repository she may read and no other. She picks `acme/app`; lists and totals then follow the choice. An empty choice shows nothing. A repository she may no longer read is not shown, whatever she chose. | Partly. The filter exists for one page and is not remembered. | [#3849](https://github.com/jig-harness/jig/issues/3849) (T3) |
-| A8 | Each repository in the picker shows an image. | The configured icon, or the one at a usual place in the repository. Without one, a mark made from the repository's name, always the same. Bob's replies carry no icon of `acme/site`, and his browser asks no outside server for one. | Partly. The icon and its scope hold (`hub-repo-icon.test.ts`). All repositories without one share one neutral mark. | [#3849](https://github.com/jig-harness/jig/issues/3849) (T3), with the picker |
+| A8 | Each repository in the picker shows an image. | The configured icon, or the one at a usual place in the repository. Without one, a mark made from the repository's name, always the same (question 1). Bob's replies carry no icon of `acme/site`, and his browser asks no outside server for one. | Partly. The icon and its scope hold (`hub-repo-icon.test.ts`). All repositories without one share one neutral mark. | [#3849](https://github.com/jig-harness/jig/issues/3849) (T3), with the picker |
 | A9 | Carol takes `acme/app` from Bob while his page waits for changes. | The waiting request ends without a row of `acme/app`, the page is told to start over, and the next answers do not know the repository. | Holds (`hub-viewer-server.test.ts`, `hub-viewer-feed.test.ts`). | — |
 | A10 | Carol revokes Bob during a watch. He signs in again; his group still maps to `acme/app`. | The watch ends, his tokens end, and the sign-in is refused until Carol allows him. | Holds below the sign-in route (`hub-oidc-access.test.ts`). Through the route: O6. | [#5038](https://github.com/jig-harness/jig/issues/5038) (O6) |
 | A11 | Alice dispatched work as `front:alice` and now signs in through the provider. | The Hub sees two people. What the first one dispatched is in the second one's My work only if it is assigned to her. The administrator revokes both names to end her access. | By design. The warning of `doctor` is not built. | [#5038](https://github.com/jig-harness/jig/issues/5038) (O6) |
@@ -159,7 +161,7 @@ labels and its holds, never on its assignee.
 | C2 | Alice is in the team that has North. | She sees North's name, state, slots and wait, and nothing of South. | Open. A `team-scoped` viewer sees no host. | [#5040](https://github.com/jig-harness/jig/issues/5040) (T2) |
 | C3 | North also works on `acme/site`, and Bob joins Alice's team. | He sees North. Its work and leases for `acme/site` are neither named nor counted for him. | Open for teams. The same rule holds for the whole-fleet scope's repository names. | [#5040](https://github.com/jig-harness/jig/issues/5040) (T2) |
 | C4 | Alice is taken out of the team's group. | She loses North at her next sign-in, at the latest when her session ends after 12 hours. `revoke viewer` ends it at once. | Open for hosts; holds for a group's repositories (`hub-oidc-access.test.ts`). | [#5040](https://github.com/jig-harness/jig/issues/5040) (T2) |
-| C5 | Alice asks which accounts could run her work now. | Each account she may use, with model, payer, whether it can start now, the time of the last reading, and one reason if it cannot. A reading older than two minutes says "unknown", not "free". The slots of a shared account in use are for viewers of the whole fleet only: their number would tell of hidden work. Bob's own accounts are not in the list. | Partly. Whoever sees the whole fleet sees accounts, their windows and the age of a reading (`hub-account-budgets.test.ts`). Nothing is worked out per person. | [#3849](https://github.com/jig-harness/jig/issues/3849) (T3) for the shared accounts; [#5105](https://github.com/jig-harness/jig/issues/5105) for a person's own |
+| C5 | Alice asks which accounts could run her work now. | Each account she may use, with model, payer, whether it can start now, the time of the last reading, and one reason if it cannot. A reading older than two minutes says "unknown", not "free". The slots of a shared account in use are for viewers of the whole fleet only: their number would tell of hidden work (question 6). Bob's own accounts are not in the list. | Partly. Whoever sees the whole fleet sees accounts, their windows and the age of a reading (`hub-account-budgets.test.ts`). Nothing is worked out per person. | [#3849](https://github.com/jig-harness/jig/issues/3849) (T3) for the shared accounts; [#5105](https://github.com/jig-harness/jig/issues/5105) for a person's own |
 | C6 | North and South share one subscription whose provider allows that. | Either one machine runs it alone, or its slots are divided by hand and the sum stays within the provider's limit. Both hosts at full load never pass the sum. | By design: each host keeps to the `slots` of its runner. Nothing checks that the sum is right. | The operator. Lending free slots stays with [#3408](https://github.com/jig-harness/jig/issues/3408) |
 
 ### D. Who pays
@@ -174,17 +176,19 @@ the outcome is unknown, and is settled once.
 | D2 | North and South each want the last share of the account's day. | One starts. The other's work goes to another runner the host may use, or waits with the reason. | Holds, same file. | — |
 | D3 | A run ends without a usage report, or the host dies. | The full ceiling of the run stays counted until a complete report replaces it. | Holds, same file. | — |
 | D4 | A restored backup is older than today's launches. | Nothing spent is forgotten or counted twice. | Holds, same file. | — |
-| D5 | The runner of an account fails or reaches its limit, and another runner is free. | Another runner takes the work only if the administrator said that its payer may stand in. The receipt names the account that ran it. A person who chose a route sees it wait. | Partly. The host goes on to the next eligible runner, whoever pays for that one. An issue with a `runner:<name>` label waits for that runner. No personal route exists, so no person is charged. | [#3849](https://github.com/jig-harness/jig/issues/3849) (T3) |
+| D5 | The runner of an account fails or reaches its limit, and another runner is free. | Another runner takes the work only if the administrator said that its payer may stand in (question 3). The receipt names the account that ran it. A person who chose a route sees it wait. | Partly. The host goes on to the next eligible runner, whoever pays for that one. An issue with a `runner:<name>` label waits for that runner. No personal route exists, so no person is charged. | [#3849](https://github.com/jig-harness/jig/issues/3849) (T3) |
 | D6 | Alice lets the Hub use her own account for work she starts herself in `acme/app` until Friday. | Consent is hers alone and names account, payer, repositories, stages, machines, ceiling and end. Carol cannot give it for her. It is checked at the claim, at the launch and before publishing. From its end on, nothing starts; a run under way is settled on her account. | Open. The adapter's admission checks such a grant in tests only (`packages/dispatcher/replay/antigravity-workload.test.ts`). | [#5105](https://github.com/jig-harness/jig/issues/5105), after [#3811](https://github.com/jig-harness/jig/issues/3811) |
 | D7 | Alice withdraws consent while North works for her and South has an offer. South is cut off from the Hub. | South's offer ends, and South cannot launch, because a launch needs the Hub's answer. North starts nothing more, and what it has already spent is settled on her account. Bob's work goes on. Signing out alone withdraws nothing, and the page says so. | Open. | [#5105](https://github.com/jig-harness/jig/issues/5105) |
 | D8 | Bob writes an issue and assigns it to Alice, whose consent is open. Or he retries or answers work that Alice started on her account. | Nothing starts on her account. Her own dispatch does it, or her own retry or answer. | Open. | [#5105](https://github.com/jig-harness/jig/issues/5105) |
-| D9 | Carol revokes Alice, or one of her two names. | Every consent of hers is suspended with it, and `allow` alone does not bring it back. Work she had dispatched on a shared account goes on, as the organization's. | Open for consent. By design for shared accounts. | [#5105](https://github.com/jig-harness/jig/issues/5105) |
+| D9 | Carol revokes Alice, or one of her two names. | Every consent of hers is suspended with it, and `allow` alone does not bring it back (question 5). Work she had dispatched on a shared account goes on, as the organization's. | Open for consent. By design for shared accounts. | [#5105](https://github.com/jig-harness/jig/issues/5105) |
 
 ## What T2 builds (#5040)
 
 T2 fills the `team-scoped` host scope. It needs no new protocol field: the
 scope, and `ownership: "team"` on a host's row, are in the contract, and the
 page already names them.
+
+The shape below is the recommendation of question 7.
 
 - **A team** has a name, the provider group values that make someone a member,
   and the IDs of its hosts. The Hub's settings hold the teams beside
@@ -249,9 +253,9 @@ These are the ones the scenarios need, so they come first:
 
 | Setting | Who decides | What the scenarios ask |
 | --- | --- | --- |
-| Working set (A7, A8) | A default for the team; the person chooses otherwise | It only filters lists and their totals, never the picker, Inbox or notifications, so nobody misses a question. The Hub keeps the choice and applies the current grant to it at each request, so the end of a session or of a grant loses nothing of it. Before a first choice the team's default applies, for several teams all of theirs together, and without one every repository |
+| Working set (A7, A8), question 2 | A default for the team; the person chooses otherwise | It only filters lists and their totals, never the picker, Inbox or notifications, so nobody misses a question. The Hub keeps the choice and applies the current grant to it at each request, so the end of a session or of a grant loses nothing of it. Before a first choice the team's default applies, for several teams all of theirs together, and without one every repository |
 | Accounts a person may choose (C5) | The administrator bounds; the host and the provider restrict; the person picks | Without a pick, work runs on the shared accounts as today, and never on a personal one |
-| Payer when a runner cannot start (D5) | The administrator says in the Hub's settings which accounts may stand in for which | Default: the shared accounts of one payer stand in for each other. None stands in for a personal account or the other way round, and a route someone picked waits |
+| Payer when a runner cannot start (D5), question 3 | The administrator says in the Hub's settings which accounts may stand in for which | Default: the shared accounts of one payer stand in for each other. None stands in for a personal account or the other way round, and a route someone picked waits |
 | Data destination of a run | The administrator locks | A removed destination stops the next launch |
 
 T3 decides where a person's values are kept. These rules bind it:
@@ -283,7 +287,7 @@ route stays unavailable and the page says so.
 **Limits.** The person signs in with the provider's own program, on the
 machine, in a profile of their own. The Hub never receives, stores or forwards
 a login, a session token or a refresh token, also not encrypted. Copying a
-sign-in from one machine to another is not part of the experiment.
+sign-in from one machine to another is not part of the experiment (question 8).
 
 1. Alice signs in on North and on South, each in its own profile that no other
    attempt can read. If the provider allows one machine only, she signs in on
@@ -369,11 +373,47 @@ to work side by side. T3 adds the working set and the payer.
 An undo proves that each step can fail: with the assignee check, the scope
 filter or the reservation taken out, that step must turn red.
 
+## Open questions
+
+The maintainers decide these. None is decided by this document.
+
+1. **Does a repository without an icon show its social preview?** #3809 asks
+   for one where it is available. It costs one more outside read and image for
+   each repository. *Recommendation:* no, go from the icon to the mark made
+   from the name, until people cannot tell repositories apart.
+2. **What does a person see before they choose a working set, and what does it
+   filter?** A narrow start can hide work; a wide one is noisy. *Recommendation:*
+   the team's default, or every repository without one. It filters lists and
+   totals, never Inbox or notifications, so nobody misses a question.
+3. **Who may pay when a runner cannot start?** Today the next eligible runner
+   takes over, whoever pays. *Recommendation:* the shared accounts of one payer
+   stand in for each other, and any other pair only if the administrator lists
+   it. A personal account never stands in.
+4. **Is a finished result published after the issue is reassigned?** `main`
+   does it on a shared account; the policy said it must stop.
+   *Recommendation:* publish on a shared account, because the money is spent,
+   and stop on a person's own.
+5. **What may start work on a person's own account?** An assignment can come
+   from anybody. *Recommendation:* only that person's own dispatch, retry or
+   answer. After a revocation they consent again.
+6. **Who sees how many slots of a shared account are in use?** The policy shows
+   remaining slots in My work, but the number tells of work a viewer may not
+   see. *Recommendation:* viewers of the whole fleet only; others read whether
+   work can start now.
+7. **Where are teams kept, and who can be in one?** The first shape should need
+   no new screen or protocol field. *Recommendation:* in the Hub's settings, by
+   provider group only, with shared hosts only. People who come in through the
+   private-network front have no team yet.
+8. **May a person's sign-in travel between machines as an encrypted lease?**
+   The [provider design](post-hub-providers.md#can-a-personal-account-move-between-machines)
+   considers it. *Recommendation:* no. The person signs in on each machine, so
+   the Hub never holds a login.
+
 ## What is missing, and who builds it
 
 | Gap | Effect until then | Owner |
 | --- | --- | --- |
-| No route opens a session, and the front does not pass one | People come in through the private-network front only | [#5035](https://github.com/jig-harness/jig/issues/5035), [#5037](https://github.com/jig-harness/jig/issues/5037) |
+| The Hub signs people in through the provider, but the front passes neither the sign-in nor its session on | People come in as the private network names them | [#5037](https://github.com/jig-harness/jig/issues/5037) |
 | Tracker and GitHub accounts are typed by the administrator, without proof, and two people may be given the same one | My work can be wrong, and a merge can be asked for under a login that is not the person's. Reading and dispatch cannot widen | [#3585](https://github.com/jig-harness/jig/issues/3585) |
 | The sources state who a pull request is assigned to, but no route runs work for its assignee | All work runs on shared accounts | [#3811](https://github.com/jig-harness/jig/issues/3811) for the first seat, [#5105](https://github.com/jig-harness/jig/issues/5105) for several people |
 | No team, and no host for a `team-scoped` viewer | Machines are shown to all or to none | [#5040](https://github.com/jig-harness/jig/issues/5040) |
@@ -386,10 +426,7 @@ filter or the reservation taken out, that step must turn red.
 
 - Nested teams, moving a host between teams, and managers who read across
   teams: [#3586](https://github.com/jig-harness/jig/issues/3586).
-- Reading a repository's social preview. It is one more outside read and image
-  for each repository, and the mark made from the name serves the same end.
-  So no preview is available on this Hub, and A8 goes from the icon to the mark.
-  It returns when people cannot tell repositories apart.
+- Reading a repository's social preview, unless question 1 is answered with yes.
 - An offer to one named person on a shared account. My work and the dispatch
   button do this already.
 - A gateway that Jig ships or operates.

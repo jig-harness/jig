@@ -40,7 +40,8 @@ cannot stand in for proof. Unlinking stops dependent routes immediately.
 For each selected identity intersect current GitHub access, organization
 and repository grants, viewer scope and any required team restriction.
 A tracker fact also needs current tracker access. A personal working set
-then filters lists and their totals, never Inbox or notifications.
+then filters lists and their totals, never Inbox or notifications (proposed,
+[question 2](hub-two-people.md#open-questions)).
 The picker offers all eligible repositories, including
 permitted extras outside the team default. An empty selection shows none.
 Use stable repository IDs across renames and reverify transfers. Show a
@@ -85,12 +86,14 @@ Recheck at claim, launch and before publishing. For an attempt on a person's
 own account, reassignment invalidates the old offer, stops further effects and
 drains or fences outstanding work. On a shared account a finished result is
 still published, unless the claim itself assigned the issue and somebody took it
-away ([each moment of a reassignment](hub-two-people.md#reassignment)).
+away ([each moment of a reassignment](hub-two-people.md#reassignment);
+whether it stays so is [question 4](hub-two-people.md#open-questions)).
 Reconcile an uncertain publication and settle its original reservation
 before admitting a successor. Never transfer credentials or charges.
 An executor can serve both developers without owning either identity.
 
-My work shows eligible accounts, model, payer, remaining slots, quota,
+My work shows eligible accounts, model, payer, remaining slots
+([question 6](hub-two-people.md#open-questions)), quota,
 last refresh and a safe reason for waiting. Hide other people's private
 accounts. Require provider-supported personal consent on the executor,
 with scoped revocation. Account freshness, monetary reservations and slot
