@@ -90,8 +90,18 @@ export function enrollmentPrograms(
     return code === 0 ? JSON.parse(stdout.trim()) : stderr.trim();
   }
 
-  const administer = (args: string[], code?: number) =>
+  /** Hosts a redeem enrolled after the Hub's request deadline had passed. Their
+   * join program never got the credential, so the fixture revoked them. */
+  const leftBehind = new Set<string>();
+  const run_ = (args: string[], code?: number) =>
     run("hub", [args[0] ?? "", "config.json", ...args.slice(1)], code);
+  async function administer(args: string[], code?: number) {
+    const answer = await run_(args, code);
+    if (args[0] !== "hosts" || code || !leftBehind.size) return answer;
+    return (answer as { hostId: string }[]).filter(
+      ({ hostId }) => !leftBehind.has(hostId),
+    );
+  }
   const host = (name: string, args: string[] = [], code?: number) =>
     run("dispatcher", [name, ...hostArguments, ...args], code);
 
@@ -124,11 +134,15 @@ export function enrollmentPrograms(
   async function join_(as = runner) {
     const passed: string[] = [];
     for (;;) {
+      let approved: string | undefined;
       try {
-        return await joinOnce(as, passed.length);
+        return await joinOnce(as, passed.length, (hostId) => {
+          approved = hostId;
+        });
       } catch (error) {
         if (!passedDeadline(error)) throw error;
         passed.push(error.message);
+        if (approved) await revokeLeftBehind(approved);
         if (passed.length === JOIN_TRIES)
           throw new HubFixtureError(
             `the Hub's request deadline passed on ${JOIN_TRIES} joins\n${passed.join("\n")}`,
@@ -137,8 +151,25 @@ export function enrollmentPrograms(
     }
   }
 
-  /** One join; `earlier` joins passed the deadline and may still be open. */
-  async function joinOnce(as: JoinAs, earlier: number) {
+  /** The Hub can enroll a host and still answer its redeem with the deadline.
+   * No credential reached that host, so it is revoked before the next join. */
+  async function revokeLeftBehind(hostId: string) {
+    const hosts = (await run_(["hosts"])) as { hostId: string }[];
+    if (!hosts.some((enrolled) => enrolled.hostId === hostId)) return;
+    expect(await run_(["revoke", "host", hostId])).toMatchObject({
+      hostId,
+      alreadyRevoked: false,
+    });
+    leftBehind.add(hostId);
+  }
+
+  /** One join; `earlier` joins passed the deadline and may still be open.
+   * `onApproved` learns the host the approval named. */
+  async function joinOnce(
+    as: JoinAs,
+    earlier: number,
+    onApproved: (hostId: string) => void,
+  ) {
     writeScope(as.scope);
     const child = Bun.spawn(
       command("dispatcher", ["join", ...hostArguments, ...joinArguments(as)]),
@@ -185,6 +216,7 @@ export function enrollmentPrograms(
       );
       const approved = await approve(notice.keyFingerprint);
       expect(approved).toMatchObject({ status: "approved" });
+      onApproved(approved.hostId);
       const joined = JSON.parse(
         await waitForProgramOutput(
           child,
