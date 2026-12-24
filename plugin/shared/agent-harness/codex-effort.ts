@@ -9,9 +9,7 @@
  */
 
 /** The first Codex release whose `codex exec` takes `--effort`. */
-export const CODEX_EFFORT_FLAG_SINCE: readonly [number, number, number] = [
-  0, 180, 0,
-];
+const CODEX_EFFORT_FLAG_SINCE: readonly [number, number, number] = [0, 180, 0];
 
 /**
  * Whether the Codex `version` (`0.180.0`, or `codex --version`'s
@@ -19,9 +17,7 @@ export const CODEX_EFFORT_FLAG_SINCE: readonly [number, number, number] = [
  * `+build.1`) takes `codex exec --effort`; `false` for a version that is not
  * known, cannot be read, or is a pre-release of 0.180.0.
  */
-export function codexExecTakesEffort(
-  version: string | null | undefined,
-): boolean {
+function codexExecTakesEffort(version: string | null | undefined): boolean {
   const found =
     /(?:^|\s)v?(\d+)\.(\d+)\.(\d+)(-[^\s+]+)?(?:\+\S+)?(?:\s|$)/.exec(
       version?.trim() ?? "",
