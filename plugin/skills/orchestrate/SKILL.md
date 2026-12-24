@@ -157,11 +157,10 @@ the rule itself before answering: a survey's summary is not the rule.
 
 ### 6. Prepare filing and work starts
 
-Before filing defects or agreed work, determine the configured work-start
-mechanism and, on a dispatcher host, its factory identity. Do this even when
-the surveys found no defects: the agreed work may still need to be filed and
-started. Read the identity through the shared configuration reader; never
-invent an identity or start command:
+Before filing defects or agreed work, find out how work starts in the
+repository. Do this even when the surveys found no defects: the agreed work
+may still need to be filed and started. Read the dispatch identity through
+the shared configuration reader; never invent an identity or start command:
 
 ```bash
 bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config dispatch.identity --json
@@ -169,9 +168,19 @@ bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CL
 
 `${CLAUDE_SKILL_DIR}` means the directory holding this file. Claude Code
 fills it in; another harness substitutes the installed absolute path before
-running the command from the consumer repository's root. If the identity or
-procedure cannot be determined, file verified work but ask the person how to
-start it; do not improvise.
+running the command from the consumer repository's root. Then decide the way.
+With `JIG_HUB_URL` set, `start-way` greets that Hub as `jig hub hello` does;
+pass `--identity` only when the read above printed one:
+
+```bash
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill orchestrate start-way --repo "<owner/name>" --identity "<identity>"
+```
+
+Its `way` is `hub` when the Hub names the repository, `dispatcher` when no
+Hub does and an identity is configured, `none` when neither, and `unclear`
+with a `reason` when what was read does not settle it. Tell the person which
+way it found. For `none` or `unclear`, file verified work but ask the person
+how to start it; do not improvise.
 
 ### 7. File the defects
 
@@ -215,12 +224,19 @@ handoff has no plan keeper.
 
 After approval, send the first wave to a fresh filing session using
 `/jig:file-issue`. Each issue carries the decisions in its body: its pickup
-session sees nothing else. On a host with a dispatcher, start the approved
-keys from the repository root with the tracker identity established in
-step 6. Use `factory` for the repository's factory identity. The tracker
-credential must belong to a person allowed to start work in that
-repository. Run the command in the foreground and allow up to six minutes
-per item for the tracker's creation window and requests.
+session sees nothing else. Then start the approved items the way step 6
+found, and tell the person which way you used.
+
+For `hub`, the Hub starts the work: the Hub refuses this session's tracker
+writes, so give the person the issue keys to start with the Hub's Dispatch,
+or, when `start-way` printed a `label`, by putting that label on each issue.
+Record which items they started.
+
+For `dispatcher`, start the approved keys from the repository root with the
+identity established in step 6. Use `factory` for the repository's factory
+identity. The tracker credential must belong to a person allowed to start
+work in that repository. Run the command in the foreground and allow up to
+six minutes per item for the tracker's creation window and requests.
 
 ```bash
 bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker start "<KEY>" "<KEY>" --to "<identity>"
@@ -228,9 +244,9 @@ bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CL
 
 Read each item's result. A refusal of one item leaves the other results
 usable.
-Where the host has no dispatcher, use its configured work-start procedure
-(a single issue's pickup belongs to `/jig:do-item`); if none is configured,
-ask the person how to start the filed issues. Record what actually started.
+For `none` or `unclear`, use the work-start procedure the person names (a
+single issue's pickup belongs to `/jig:do-item`). Record what actually
+started.
 
 ### 11. Pick up the state on every return
 
