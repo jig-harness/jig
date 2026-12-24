@@ -13,11 +13,13 @@
  * Prints one JSON object whose `way` is:
  *   - `hub`: the Hub names the repository; a person starts the work with the
  *     Hub's Dispatch;
- *   - `dispatcher`: no Hub names the repository and a dispatch identity is
- *     configured; work starts by assigning it to that identity;
+ *   - `dispatcher`: no Hub is set up and a dispatch identity is configured;
+ *     work starts by assigning it to that identity;
  *   - `none`: neither; file the work and ask the person how to start it;
  *   - `unclear`: what was read does not settle it (`reason`); file the work
- *     and ask the person how to start it.
+ *     and ask the person how to start it. A Hub that does not name the
+ *     repository is such a case: its list is what the token may see, not all
+ *     that the Hub manages.
  *
  * Exit 0 decided (any `way`); 2 usage.
  */
@@ -45,11 +47,10 @@ export function startWay(
   reply: unknown,
   identity: string | undefined,
 ): StartWay {
-  const dispatcher: StartWay =
-    identity === undefined || identity.trim() === ""
+  if (reply === undefined)
+    return identity === undefined || identity.trim() === ""
       ? { way: "none" }
       : { way: "dispatcher", identity: identity.trim() };
-  if (reply === undefined) return dispatcher;
   if (!isRecord(reply) || reply.kind !== "viewer.hello") {
     const code =
       isRecord(reply) && reply.kind === "error" && isRecord(reply.payload)
@@ -68,7 +69,7 @@ export function startWay(
   if (!Array.isArray(repositories))
     return {
       way: "unclear",
-      reason: "the Hub does not say which repositories it manages",
+      reason: "the Hub does not say which repositories the token may see",
     };
   const wanted = repo.toLowerCase();
   if (
@@ -76,7 +77,11 @@ export function startWay(
       (name) => typeof name === "string" && name.toLowerCase() === wanted,
     )
   )
-    return dispatcher;
+    return {
+      way: "unclear",
+      reason:
+        "the Hub does not name this repository to the token, and the token may not see every repository the Hub manages",
+    };
   return { way: "hub" };
 }
 

@@ -9,6 +9,8 @@ import { enrollmentScratch, openHub } from "../../hub-enrollment-fixture.ts";
 import { browser, issue, terms, tokens } from "../../hub-viewer-requests.ts";
 
 const REPO = "example-org/example-repo";
+const UNNAMED =
+  "the Hub does not name this repository to the token, and the token may not see every repository the Hub manages";
 
 function hello(payload: Record<string, unknown>) {
   return {
@@ -49,33 +51,32 @@ describe("how agreed work starts", () => {
     });
   });
 
-  test("a configured way: without a Hub for the repository, the dispatch identity starts it", () => {
+  test("a configured way: without a Hub, the dispatch identity starts it", () => {
     expect(startWay(REPO, undefined, "factory-bot")).toEqual({
       way: "dispatcher",
       identity: "factory-bot",
     });
-    expect(
-      startWay(
-        REPO,
-        hello({ repositories: ["example-org/other"] }),
-        "factory-bot",
-      ),
-    ).toEqual({ way: "dispatcher", identity: "factory-bot" });
   });
 
-  test("a missing way: no Hub names the repository and no identity is configured", () => {
+  test("a missing way: no Hub is set up and no identity is configured", () => {
     expect(startWay(REPO, undefined, undefined)).toEqual({ way: "none" });
     expect(startWay(REPO, undefined, "  ")).toEqual({ way: "none" });
-    expect(
-      startWay(REPO, hello({ repositories: ["example-org/other"] }), undefined),
-    ).toEqual({ way: "none" });
+  });
+
+  test("an unclear way: a Hub that does not name the repository may still manage it", () => {
+    for (const repositories of [[], ["example-org/other"]])
+      for (const identity of ["factory-bot", undefined])
+        expect(startWay(REPO, hello({ repositories }), identity)).toEqual({
+          way: "unclear",
+          reason: UNNAMED,
+        });
   });
 
   test("an unclear way: what the Hub answered does not settle it", () => {
     const unclear = (reply: unknown) => startWay(REPO, reply, "factory-bot");
     expect(unclear(hello({}))).toEqual({
       way: "unclear",
-      reason: "the Hub does not say which repositories it manages",
+      reason: "the Hub does not say which repositories the token may see",
     });
     expect(
       unclear({
@@ -131,7 +132,10 @@ describe("how agreed work starts", () => {
     await using hub = await openHub(scratch, "hub", {
       githubPickupLabel: "jig:pickup",
     });
-    await hub.admin.allowViewer(terms);
+    await hub.admin.allowViewer({
+      ...terms,
+      repositories: ["sample/widgets", "sample/other"],
+    });
     const issued = await tokens(
       hub,
       await browser(hub),
@@ -146,9 +150,10 @@ describe("how agreed work starts", () => {
     expect(startWay("Sample/Widgets", await greet(env), "factory-bot")).toEqual(
       { way: "hub" },
     );
+    // The person may see this one too, but the token was issued without it.
     expect(startWay("sample/other", await greet(env), "factory-bot")).toEqual({
-      way: "dispatcher",
-      identity: "factory-bot",
+      way: "unclear",
+      reason: UNNAMED,
     });
   });
 });

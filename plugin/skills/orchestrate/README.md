@@ -11,11 +11,11 @@ Verified defects are filed separately. Work spanning several pull requests
 gets a plan for review; after approval the first wave becomes issues and
 starts the way the session finds and tells you. When the repository's Hub
 names it, you start the issues with the Hub's Dispatch.
-Otherwise, with a configured dispatch identity, the tracker script queues
-the approved keys for it or a served person. With neither, or when it cannot
-tell, the session files the work and asks you how to start it. A separate plan
-keeper keeps the plan, and the topic's notebook keeps what was agreed and
-what is still owed.
+Without a Hub but with a configured dispatch identity, the tracker script
+queues the approved keys for it or a served person. With neither, or when it
+cannot tell, the session files the work and asks you how to start it. A
+separate plan keeper keeps the plan, and the topic's notebook keeps what was
+agreed and what is still owed.
 
 The notebook is a folder on your machine, `~/.jig/orchestrate/<topic>/`
 (under `JIG_HOME` when that is set), outside every repository and never

@@ -177,10 +177,11 @@ bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CL
 ```
 
 Its `way` is `hub` when the Hub names the repository, `dispatcher` when no
-Hub does and an identity is configured, `none` when neither, and `unclear`
-with a `reason` when what was read does not settle it. Tell the person which
-way it found. For `none` or `unclear`, file verified work but ask the person
-how to start it; do not improvise.
+Hub is set up and an identity is configured, `none` when neither, and
+`unclear` with a `reason` when what was read does not settle it, as when the
+Hub does not name the repository to this token. Tell the person which way it
+found. For `none` or `unclear`, file verified work but ask the person how to
+start it; do not improvise.
 
 ### 7. File the defects
 
@@ -227,9 +228,9 @@ After approval, send the first wave to a fresh filing session using
 session sees nothing else. Then start the approved items the way step 6
 found, and tell the person which way you used.
 
-For `hub`, the Hub starts the work: the Hub refuses this session's tracker
-writes, so give the person the issue keys to start with the Hub's Dispatch.
-Record which items they started.
+For `hub`, a person starts the work: give them the issue keys to start with
+the Hub's Dispatch, and do not assign the issues yourself. If the Hub does
+not let them, ask how to start the work. Record which items they started.
 
 For `dispatcher`, start the approved keys from the repository root with the
 identity established in step 6. Use `factory` for the repository's factory
