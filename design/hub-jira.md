@@ -117,7 +117,10 @@ history attributes to that person. The served identity is the account made
 for the Hub. With a 3LO app that account looks like a person's in Jira, so the
 Hub knows it by its account ID, never by its kind: a change made by that ID is
 the Hub's own and never counts as a person's assignment, also when somebody
-signed in as it by hand.
+signed in as it by hand. The same rule covers comments and labels: nothing
+that account writes is a person's instruction. The Jira core's check of a
+comment's author goes by the kind of account and would trust it, so the Hub
+and the dispatcher ask for the ID first.
 
 ### Claiming
 
@@ -191,16 +194,16 @@ take a Jira seat. A service account cannot do this part: it
 Nobody works in Jira as this account, because the claim rules read every
 change it makes as the Hub's.
 
-**The apps.** Signed in as that account, the team creates two apps in
+**The apps.** Signed in as that account, the team creates these apps in
 Atlassian's developer console, each with the resource-level grant, whose
 tokens work only on the site chosen at consent:
 
 | App | Held by | Scopes |
 | --- | --- | --- |
 | Read | the Hub | `read:jira-work`, `read:jira-user`, `offline_access` |
-| Write | one dispatcher | those, and `write:jira-work` |
+| Write, one for each dispatcher | that dispatcher | those, and `write:jira-work` |
 
-- **Two apps, not one,** because "only one grant exists per app for a given
+- **Reading and writing are separate apps** because "only one grant exists per app for a given
   Atlassian account" and the scopes of a new consent replace the earlier ones
   (Atlassian's 3LO page). One app would give the Hub the dispatcher's rights.
   Both act as the same account, so the claim's proof has one author.
@@ -209,7 +212,7 @@ tokens work only on the site chosen at consent:
   go when a person does. The console now allows
   [several administrators and a change of owner](https://developer.atlassian.com/cloud/oauth/changelog/);
   add a second one.
-- **A second dispatcher needs a write app of its own.** Two machines cannot
+- **Each dispatcher needs a write app of its own.** Two machines cannot
   share a refresh token that is replaced at every use. A site with many
   dispatchers is better served by the service account.
 
@@ -234,12 +237,18 @@ of step 7 files an issue with one.
    whoever is signed in already.
 2. Atlassian sends the browser to the callback,
    `<dashboardOrigin>/sources/jira/callback` on the Hub's
-   [front](../GLOSSARY.md#private-network-front). The front passes this one path on. The Hub accepts
-   only a `state` that a waiting command registered, keeps the code for that
-   command in memory, and shows "Go back to your terminal". It asks for no
-   Hub session, which a private window does not have. The dispatcher's
-   command registers its `state`, and gets its code, over the dispatcher's
-   own connection to the Hub.
+   [front](../GLOSSARY.md#private-network-front). Today's front drops every query, so it
+   learns to pass this one path with exactly `code`, `state` and `error`, each
+   once and bounded in length, and logs none of them. The browser must be on
+   the private network, where the front names its person; the Hub asks for no
+   session, which a private window does not have. The Hub's `feed` listener
+   takes the call from the front only.
+   A command registers its `state` first: on the Hub's machine over the
+   administration socket, on a dispatcher's over that dispatcher's own
+   connection. The Hub takes a `state` once, hands the code only to the
+   command that registered it, and shows "Go back to your terminal". Both are
+   in memory; if that Hub process has gone, the operator pastes the address,
+   as below.
 3. The waiting command collects the code and exchanges it. The exchange needs
    the app's secret, which only that machine has. So the Hub can carry the
    write app's code without being able to use it.
@@ -248,8 +257,15 @@ of step 7 files an issue with one.
    scopes above and no other; `myself` names the account, and the operator confirms
    that it is the one made for the Hub; its rights must not include
    administering the site, or reaching a project the Hub does not serve. The
-   account ID is stored. A later consent by another account is refused, since
-   it would change whose edits count as the Hub's.
+   account ID that the read app's consent stores is the only one: a
+   dispatcher's command gets it from the Hub, and every consent by another
+   account is refused, since it would change whose edits count as the Hub's.
+   So the read app is consented to first.
+
+**Changing the account,** because it was lost or the site moves to a service
+account, is a command of its own. It works only while no claim or write on
+that site is open, keeps the earlier IDs as the Hub's own for reading history,
+and then asks for every consent again.
 
 **A site without a public address** loses nothing here: the callback is opened
 by the operator's browser, not by Atlassian, so the browser reaching the front
@@ -277,17 +293,27 @@ timer starts and which already renews the forge's tokens, gets a Jira kind with
 a unit of its own. Only it and the consent command read the client secret and
 the sign-in file (the refresh token, the account ID, the site and the scopes),
 and the consent command replaces that file under the same lock. The Hub and the
-dispatcher, which run all the time, read only the access-token file beside it.
+dispatcher, which run all the time, read only the access-token file.
 So two Hub processes side by side during an upgrade are two readers, not two
-renewers.
+renewers. The sign-in file and the secret lie in a directory of their own that
+only root can enter, never beside the access token: the renewal gives a file
+the owner of its directory, and the token's directory is its reader's.
+
+`renew-tokens` is set up today on the machine that runs the Hub. A dispatcher
+on another machine gets the same program, unit and timer for its write app,
+and tells the Hub the state of its sign-in, so that the page can show it.
 
 One renewal:
 
-1. **Take the file's lock,** the one that `renew-tokens` has. It ends with the
+1. **Take the file's lock,** the kind that `renew-tokens` has. It ends with the
    process that holds it. Read the sign-in file only under the lock, so a
-   second renewer finds the new token and has nothing to do.
+   second renewer finds the new token and has nothing to do. The consent
+   command takes the lock before it exchanges the code. The longest wait for
+   the lock is longer than two deadlines and the writes together.
 2. **Renew at half of the access token's life,** so that many attempts are
-   left before reading stops. The timer runs every minute and at start; a run
+   left before reading stops. Whether that is due is read from the
+   access-token file, and one that is missing or does not belong to the
+   sign-in file's last renewal is due at once. The timer runs every minute and at start; a run
    with nothing to renew sends nothing.
 3. **Note the attempt and its time in the sign-in file,** then send it with a
    deadline of 15 seconds, as the forge's renewal has. The exchange at consent
@@ -300,10 +326,11 @@ One renewal:
 | --- | --- |
 | The answer is lost | The same run sends the same refresh token once more, and the next runs go on every minute. Within the 10 minutes Atlassian answers it with a new pair. |
 | The process is killed before step 4 | The timer starts the next run within a minute. It finds the noted attempt and sends the same refresh token, well within the 10 minutes. |
+| The process is killed between the two writes of step 4 | The new refresh token is on disk, the access-token file is still the old one. The next run sees that they do not match and renews at once with the new refresh token. |
 | No answer for longer: an outage of Atlassian or the network | The runs go on every minute, slowing to one in ten minutes after the first ten. If Atlassian never got the request, the token is unused and still works. If it did, the token's successor is lost to us already, so trying costs nothing. |
 | The machine restarts | The files are on disk, and the timer also runs at start. A restart costs the sign-in only when it lost an answer and then took more than 10 minutes, or when consent ended meanwhile, as after 90 days off. |
 | The Hub's database is restored | Nothing: the sign-in is not in the database or its [backup](../packages/hub/README.md), so a restore cannot put a used token back. |
-| The machine is lost, or its disk goes back to an old image | The old refresh token was used, so Atlassian refuses it. One new consent by the same account for each app whose files were there, so two where the Hub and the dispatcher shared the machine; the cursor and the claims go on. |
+| The machine is lost, or its disk goes back to an old image | The old refresh token was used, so Atlassian refuses it. One new consent by the same account for each app whose files were there; the cursor and the claims go on. |
 | Somebody copies the files to a second machine | Both would renew, and Atlassian would end the sign-in for both. Moving is allowed, copying is not, and a rehearsal of a restore leaves these files out. |
 | Atlassian refuses with `invalid_grant` | Under the lock, the sign-in has ended. The program stops trying and records it. Every other refusal keeps the token and is retried. |
 
@@ -354,7 +381,7 @@ for each dispatcher.
   before it. A new token replaces the file through the same command and checks,
   without a restart.
 
- An organization has
+An organization has
 [five service accounts free](https://support.atlassian.com/user-management/docs/understand-service-accounts/);
 more need Atlassian Guard, and the OAuth credential needs the organization's
 centralized user management. The checks at setup are the same: it refuses
@@ -440,8 +467,9 @@ and Linear issues as before.
    breaker on Jira's quota. It reads its access token from a file and does
    not know how the token got there.
 5. **Sign-in with a 3LO app, and setup:** the consent command, the callback
-   on the front, the renewal and its files, the read-only setup check, source
-   health with the ended sign-in, and the install step.
+   through the front, the renewal and its files on the Hub's and on a
+   dispatcher's machine, the read-only setup check, source health with the
+   ended sign-in, and the install step.
 6. **The dispatcher claims on Jira,** through the steps above, with race
    tests: a concurrent assignment, a lost answer, a transition Jira does
    not offer, and history that shows a write late.
@@ -456,7 +484,7 @@ assumptions and carry no Jira risk.
 | Step | Needs a sign-in to build | Starts |
 | --- | --- | --- |
 | 4 | No: a fake Jira and a token file | Now |
-| 5 | No: a fake authorization server. Its live proof needs Jig's own site, the account and two apps | Now |
+| 5 | No: a fake authorization server. Its live proof needs Jig's own site, the account and its apps | Now |
 | 6, 7 | No: the fake Jira. Their live proof needs 5 | After 4, when a team on Jira has a start date |
 | 8 | No: the same fake authorization server. Its live proof needs a service account | After 5 |
 
@@ -466,7 +494,8 @@ Atlassian's published OpenAPI description of the version 3 API, test every
 step. A fake authorization server replaces refresh tokens as Atlassian does,
 with the 10 minutes, so the renewal's table above is tested row by row.
 Before the first team, a Jira Cloud site of Jig's own on the Free plan, with
-one account made for the Hub and its two apps, proves what fakes cannot: the
+one account made for the Hub, a read app and a write app for each of two
+dispatchers, proves what fakes cannot: the
 claim race, transitions, how soon history shows a write, how far search lags,
 that a used refresh token is accepted again within the 10 minutes, and that a
 callback on a private address is accepted. For the service account it proves
@@ -497,5 +526,7 @@ wrote neither the design nor its first step: the design at commit
 `a46ff98712`, checked against the Jira adapter there and the pull request
 that builds step 1.
 
-The two ways to sign in, the webhooks' expiry and the build order were
-rewritten later on 2026-12-24 and are not covered by that review.
+Reviewed again on 2026-12-24 by an independent session with fresh context,
+which did not write it: the two ways to sign in, the webhooks and the build
+order at commit `26ebcd3d23`, checked against the renewal program, the front,
+the Hub's routes and the Jira core there, and against Atlassian's 3LO page.
