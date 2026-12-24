@@ -352,7 +352,7 @@ test("a whole price replaces the ceiling of its run and makes room", async () =>
     runs: {
       "run-issue:tracker:1": {
         micros: 300_000,
-        tokens: 1_100_000,
+        tokens: { "sample/model-a": [0, 0, 1_000_000, 100_000] },
         whole: true,
       },
     },
@@ -389,16 +389,22 @@ test("a repeated, smaller or later report never adds to a run or takes from it",
   expect((await m.ask()).reply).toMatchObject(admitted);
 });
 
-test("a report of more tokens than the complete one leaves the run at its ceiling", async () => {
+test("a report of tokens that the complete one lacks leaves the run at its ceiling", async () => {
   // In either order, and also when a model without a price adds the tokens.
-  for (const more of [{ coverage: "partial" }, { model: "model-b" }] as const)
+  for (const [tokens, more] of [
+    [{ input: 200_000 }, { coverage: "partial" }],
+    [{ input: 200_000 }, { model: "model-b" }],
+    // As many tokens, but not the same ones.
+    [{ input: 100_000 }, { model: "model-b", coverage: "partial" }],
+    [{ output: 25_000 }, { coverage: "partial" }],
+  ] as const)
     for (const isFirst of [true, false]) {
       using f = recoveryFixture();
       const m = await cappedHub(f, capsOf(4.9));
       const run = await m.start();
       const whole = () => m.report(run, { input: 100_000 }, { key: "whole" });
       if (!isFirst) await whole();
-      await m.report(run, { input: 200_000 }, { ...more, key: "more" });
+      await m.report(run, tokens, { ...more, key: "more" });
       if (isFirst) await whole();
       await m.exit(run);
       expect((await m.ask()).reply).toEqual(reached(12 * HOUR));
@@ -411,7 +417,9 @@ test("a launch that nothing settled counts however old it is", async () => {
   const run = await m.start();
   m.clock.ms += 30 * DAY;
   expect((await m.ask()).reply).toEqual(reached(600_000));
+  // The day it ends pays for it as well.
   await m.exit(run);
+  expect((await m.ask()).reply).toEqual(reached(12 * HOUR));
   m.clock.ms += DAY;
   expect((await m.ask()).reply).toMatchObject(admitted);
 });
@@ -439,6 +447,20 @@ test("a cap that is set while agents run counts them", async () => {
   await m.report(running, { input: 2_300_000 });
   await m.exit(running);
   expect((await m.ask()).reply).toMatchObject(admitted);
+});
+
+test("a cap that is set after a run of many days ended today counts it", async () => {
+  using f = recoveryFixture();
+  const caps = new Map(capsOf(2.5));
+  const cap = caps.get("Cedar");
+  assert(cap);
+  caps.clear();
+  const m = await cappedHub(f, caps);
+  const run = await m.start(runner, { runner: "sample", account: "Cedar" });
+  m.clock.ms += 3 * DAY;
+  await m.exit(run);
+  caps.set("Cedar", cap);
+  expect((await m.ask()).reply).toEqual(reached(12 * HOUR));
 });
 
 test("an overrun counts in full and waits for the account's next day", async () => {

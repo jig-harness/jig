@@ -38,19 +38,19 @@ export interface SpendRefusal {
 const FAMILY = "launch-spend";
 const TOKENS_PER_PRICE = 1_000_000;
 const DAY_MS = 86_400_000;
-/** A run that goes on past midnight counts on both days. A host ends each run
- * long before this. One that no proof settled counts however old it is. */
-const LONGEST_RUN_MS = 7 * DAY_MS;
 /** Runs under way may cost less than their ceiling and so make room. */
 const ROOM_RETRY_MS = 600_000;
 /** Only the owner's settings end these refusals. */
 const SETTINGS_RETRY_MS = 3_600_000;
 
+/** Input, output, cache read and cache write tokens. */
+type Tokens = readonly [number, number, number, number];
+
 interface RunCost {
   readonly micros: number;
-  /** The most tokens that one report of the run named. */
-  readonly tokens: number;
-  /** Whether a report of that many tokens was complete and wholly priced. */
+  /** The most tokens of each kind that a report named, by model. */
+  readonly tokens: Readonly<Record<string, Tokens>>;
+  /** Whether one complete and wholly priced report covers all those tokens. */
   readonly whole: boolean;
 }
 
@@ -116,13 +116,12 @@ function costOf({ perRunMicros, runs }: SpendRecord): number {
 }
 
 interface StoredLaunch {
-  readonly body: string;
-  readonly at: bigint;
-  readonly status: string | null;
-  readonly expires: bigint | null;
+  /** None when the account had no cap at the launch and nothing was reported. */
+  readonly body: string | null;
+  readonly status: string;
+  readonly expires: bigint;
   readonly fenced: bigint;
   readonly absent: bigint;
-  readonly exited: bigint | null;
 }
 
 /** Whether no agent can have run on this launch. */
@@ -132,7 +131,7 @@ function neverRan(launch: StoredLaunch, nowMs: number): boolean {
     case "definite-refusal":
       return true;
     case "reserved":
-      return launch.expires !== null && Number(launch.expires) <= nowMs;
+      return Number(launch.expires) <= nowMs;
     case "confirmed-absent":
       return launch.fenced !== 1n;
     case "operator-resolved":
@@ -150,7 +149,10 @@ const UNDER_WAY = new Set([
   "escalated",
 ]);
 const underWay = sql.raw(
-  `status IN (${[...UNDER_WAY].map((status) => `'${status}'`).join(",")})`,
+  `e.status IN (${[...UNDER_WAY].map((status) => `'${status}'`).join(",")})`,
+);
+const exitedAt = sql.raw(
+  "CAST(json_extract(e.evidence,'$.appliedProof.exitedAtMs') AS INTEGER)",
 );
 
 const launchAccount = sql.raw("json_extract(e.target_body,'$.route.account')");
@@ -173,66 +175,36 @@ function keep(
     ON CONFLICT(p,family,entity,revision) DO UPDATE SET body=excluded.body`);
 }
 
-/** Give each launch of the account that began before it had a cap its record, so
- * a cap that is set while agents run counts them too. */
-function adoptLaunches(
+/** What the launches of `account` cost the day that began at `startMs`, apart
+ * by whether the amount can still change. A run that goes on past midnight
+ * counts on both days, and one that nothing settled counts however old it is. */
+function spentSince(
   tx: Queries,
   account: string,
   cap: SpendCap,
   startMs: number,
-) {
-  const rows = tx.all<{
-    reservation: string;
-    work_id: string;
-    attempt_no: bigint;
-    at: bigint;
-  }>(
-    sql`SELECT e.reservation,e.work_id,e.attempt_no,COALESCE(e.consumed_ms,e.expires_ms) AS at
-      FROM effect AS e WHERE e.p='work' AND e.effect_kind='launch'
-        AND (${underWay} OR (e.status IN ('settled','confirmed-absent','operator-resolved')
-          AND e.expires_ms>=${startMs - DAY_MS}))
-        AND ${launchAccount}=${account}
-        AND NOT EXISTS (SELECT 1 FROM event_record AS s WHERE s.p=e.p
-          AND s.family=${FAMILY} AND s.entity=e.reservation)`,
-  );
-  for (const { reservation, work_id, attempt_no, at } of rows)
-    keep(
-      tx,
-      reservation,
-      account,
-      storedInteger(at, "launch time"),
-      emptyRecord(cap, work_id, storedInteger(attempt_no, "attempt", 1)),
-    );
-}
-
-/** What the launches of `account` cost the day that began at `startMs`, apart
- * by whether the amount can still change. */
-function spentSince(
-  tx: Queries,
-  account: string,
-  startMs: number,
   nowMs: number,
 ) {
   const rows = tx.all<StoredLaunch>(
-    sql`SELECT s.body,s.occurred_ms AS at,e.status,e.expires_ms AS expires,
+    sql`SELECT s.body,e.status,e.expires_ms AS expires,
       COALESCE(json_extract(e.evidence,'$.absenceEvidence.kind')='runtime-fence',0) AS fenced,
-      COALESCE(json_extract(e.evidence,'$.operatorDecision.decision')='absent',0) AS absent,
-      CAST(json_extract(e.evidence,'$.appliedProof.exitedAtMs') AS INTEGER) AS exited
-      FROM event_record AS s LEFT JOIN effect AS e ON e.p=s.p AND e.reservation=s.entity
-      WHERE s.p='work' AND s.family=${FAMILY} AND s.binding=${account}
-        AND (s.occurred_ms>=${startMs - LONGEST_RUN_MS}
-          OR s.entity IN (SELECT reservation FROM effect WHERE p='work' AND ${underWay}))`,
+      COALESCE(json_extract(e.evidence,'$.operatorDecision.decision')='absent',0) AS absent
+      FROM effect AS e LEFT JOIN event_record AS s
+        ON s.p=e.p AND s.family=${FAMILY} AND s.entity=e.reservation
+      WHERE e.p='work' AND e.effect_kind='launch'
+        AND (${underWay} OR COALESCE(e.consumed_ms,e.expires_ms)>=${startMs}
+          OR ${exitedAt}>=${startMs})
+        AND ${launchAccount}=${account}`,
   );
   let settled = 0;
   let open = 0;
   for (const row of rows) {
     if (neverRan(row, nowMs)) continue;
-    const isOpen = UNDER_WAY.has(row.status ?? "");
-    const atMs = storedInteger(row.at, "launch spend time");
-    const endedMs = row.exited === null ? atMs : Number(row.exited);
-    if (!isOpen && Math.max(atMs, endedMs) < startMs) continue;
-    const cost = costOf(parseStoredJson(row.body) as SpendRecord);
-    if (isOpen) open += cost;
+    const cost =
+      row.body === null
+        ? cap.perRunMicros
+        : costOf(parseStoredJson(row.body) as SpendRecord);
+    if (UNDER_WAY.has(row.status)) open += cost;
     else settled += cost;
   }
   return { settled, open };
@@ -276,8 +248,7 @@ export function reserveSpend(
       SETTINGS_RETRY_MS,
     );
   const day = dayOf(nowMs, cap.timeZone);
-  adoptLaunches(tx, account, cap, day.startMs);
-  const { settled, open } = spentSince(tx, account, day.startMs, nowMs);
+  const { settled, open } = spentSince(tx, account, cap, day.startMs, nowMs);
   const room = cap.dailyMicros - cap.perRunMicros;
   if (settled + open > room)
     return refusal(
@@ -290,47 +261,66 @@ export function reserveSpend(
   return undefined;
 }
 
+const largest = (one: Tokens, other: Tokens): Tokens => [
+  Math.max(one[0], other[0]),
+  Math.max(one[1], other[1]),
+  Math.max(one[2], other[2]),
+  Math.max(one[3], other[3]),
+];
+
 /** What the reported tokens cost at the prices of `cap`. A line without a price
  * leaves the cost open. */
 function pricedRun(cap: SpendCap, result: Reported): RunCost {
   const lines = result.usage?.tokenBreakdown ?? [];
   let units = 0;
-  let tokens = 0;
+  const tokens = new Map<string, Tokens>();
   let whole = lines.length > 0 && result.runEvidence?.coverage === "complete";
   for (const line of lines) {
+    const { inputTokens, outputTokens } = line;
     const { cacheReadTokens = 0, cacheWriteTokens = 0 } = line;
-    tokens +=
-      line.inputTokens + line.outputTokens + cacheReadTokens + cacheWriteTokens;
+    const key = `${line.provider}/${line.model}`;
+    const [input, output, read, write] = tokens.get(key) ?? [0, 0, 0, 0];
+    tokens.set(key, [
+      input + inputTokens,
+      output + outputTokens,
+      read + cacheReadTokens,
+      write + cacheWriteTokens,
+    ]);
     const price = priceOf(cap, line.model, line.provider);
     if (!price) {
       whole = false;
       continue;
     }
     units +=
-      line.inputTokens * price.input +
-      line.outputTokens * price.output +
+      inputTokens * price.input +
+      outputTokens * price.output +
       cacheReadTokens * price.cacheRead +
       cacheWriteTokens * price.cacheWrite;
   }
   const micros = Math.ceil(units / TOKENS_PER_PRICE);
-  return Number.isSafeInteger(micros) && Number.isSafeInteger(tokens)
-    ? { micros, tokens, whole }
-    : {
-        micros: Number.MAX_SAFE_INTEGER,
-        tokens: Number.MAX_SAFE_INTEGER,
-        whole: false,
-      };
+  const isExact = Number.isSafeInteger(micros);
+  return {
+    micros: isExact ? micros : Number.MAX_SAFE_INTEGER,
+    tokens: Object.fromEntries(tokens),
+    whole: whole && isExact,
+  };
 }
 
-/** One run by two of its reports, in either order. Only a report of all tokens
- * known so far can say that the price is whole. */
+/** One run by two of its reports, in either order. The price is whole only when
+ * a wholly priced report covers every token that the other one names. */
 function merged(one: RunCost, other: RunCost | undefined): RunCost {
   if (!other) return one;
-  const tokens = Math.max(one.tokens, other.tokens);
+  const tokens = new Map(Object.entries(one.tokens));
+  for (const [key, line] of Object.entries(other.tokens))
+    tokens.set(key, largest(line, tokens.get(key) ?? line));
+  const covers = (run: RunCost) =>
+    [...tokens].every(([key, line]) =>
+      line.every((count, kind) => count === (run.tokens[key]?.[kind] ?? 0)),
+    );
   return {
     micros: Math.max(one.micros, other.micros),
-    tokens,
-    whole: [one, other].some((run) => run.whole && run.tokens === tokens),
+    tokens: Object.fromEntries(tokens),
+    whole: [one, other].some((run) => run.whole && covers(run)),
   };
 }
 
