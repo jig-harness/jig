@@ -172,6 +172,8 @@ export async function openTakeover(
     ...on,
     store,
     host,
+    /** The enrolled host as the feed fixture signs for it. */
+    hostState: on.host,
     offer,
     at: (seconds = 0) =>
       Temporal.Instant.fromEpochMilliseconds(

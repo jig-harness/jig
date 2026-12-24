@@ -94,6 +94,7 @@ import { sourceHealth } from "./source-health.ts";
 import {
   createGithubReadersByOwner,
   forgeByOwner,
+  managedBaseRecorder,
   ownerKey,
   ownerKeys,
   readsOf,
@@ -631,21 +632,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         isTakenOver: (workId) =>
           storage.isTakenOver(workId) || isByListedAuthor(workId),
         relabelled: (target) => (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
-        onManagedReviewer: async (id, base, observedAtMs) => {
-          const configured = github.repositories.find(
-            ({ repositoryId }) => repositoryId === id,
-          )?.baseBranch;
-          if (configured !== undefined && configured !== base.baseBranch)
-            return;
-          if (base.reviewerPolicy !== undefined)
-            await storage.recordReviewerBase(
-              GITHUB_FORGE,
-              id,
-              base.baseBranch,
-              base.reviewerPolicy,
-              observedAtMs,
-            );
-        },
+        onManagedBase: managedBaseRecorder(github.repositories, storage),
         onHubMark: noteHub,
         readEpicChildFacts,
       });

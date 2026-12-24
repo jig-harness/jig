@@ -7,6 +7,11 @@ import {
   parseHoldLabels,
 } from "@jig/protocol/hold-labels";
 import {
+  MISE_FILES,
+  readPinnedToolsWith,
+  type PinnedTool,
+} from "@jig/protocol/pinned-tools";
+import {
   type ReviewSizeBounds,
   reviewSizeBounds,
 } from "../../../../plugin/shared/pickup/review-size.ts";
@@ -43,6 +48,8 @@ export interface Setup {
   readonly minutes: number;
   /** The paths of the lockfiles that the base commit holds. */
   readonly lockfiles: readonly string[];
+  /** The tools that the base commit's mise configuration pins. */
+  readonly tools?: readonly PinnedTool[];
 }
 
 /** The public registries that lockfiles ask for, as `host:port`. */
@@ -108,7 +115,7 @@ export async function readSetup(
   const listed = await git(
     [
       ...["diff-tree", "-r", "-z", EMPTY_TREE, base, "--"],
-      ...[CONFIG, ...names.map((name) => `:(glob)**/${name}`)],
+      ...[CONFIG, ...MISE_FILES, ...names.map((name) => `:(glob)**/${name}`)],
     ],
     signal,
   );
@@ -120,7 +127,28 @@ export async function readSetup(
   const said = files.includes(CONFIG)
     ? parseSetup(await git(["cat-file", "blob", `${base}:${CONFIG}`], signal))
     : { minutes: DEFAULT_MINUTES };
-  return { ...said, lockfiles: files.filter((path) => path !== CONFIG) };
+  const miseFiles = new Map<string, string>();
+  for (const file of MISE_FILES) {
+    if (files.includes(file))
+      miseFiles.set(
+        file,
+        await git(["cat-file", "blob", `${base}:${file}`], signal),
+      );
+  }
+  const parsed = readPinnedToolsWith((file) => {
+    const text = miseFiles.get(file);
+    return text === undefined ? {} : { text };
+  });
+  if (!parsed.ok)
+    throw new ProgramFailed(
+      `The base commit's mise configuration cannot be used: ${parsed.reason}`,
+    );
+  const mise = new Set<string>(MISE_FILES);
+  return {
+    ...said,
+    lockfiles: files.filter((path) => path !== CONFIG && !mise.has(path)),
+    ...(parsed.tools.length === 0 ? {} : { tools: parsed.tools }),
+  };
 }
 
 /** Read the regular configuration file at the base commit, if present. */

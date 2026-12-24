@@ -121,9 +121,9 @@ test("a list of 1,000 open pull requests stays near the statements counted for A
       expect(rows).toHaveLength(200);
       pageCursor = page.nextCursor;
     });
-  // Read a hundred items at a time, not one by one.
+  // Read two hundred items at a time, not one by one.
   const first = await page();
   expect(first).toBeGreaterThan(0);
-  expect(first).toBeLessThan(420);
+  expect(first).toBeLessThan(210);
   expect(await page()).toBeLessThan(10);
 }, 60_000);

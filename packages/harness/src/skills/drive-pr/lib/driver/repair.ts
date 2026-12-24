@@ -44,6 +44,20 @@ import {
 
 import { span } from "../../../../../../../plugin/shared/trace.ts";
 
+import { launchOf } from "../../../../../../../plugin/shared/launched-session.ts";
+import { clearPassFinish, readPassFinish } from "../state/pass-finish.ts";
+import { resolveStateDir } from "../state/store.ts";
+import { passAncestors } from "./pass-ancestry.ts";
+import {
+  currentCgroupNamespace,
+  newPassToken,
+  PASS_TOKEN_VARIABLE,
+  type PendingPass,
+  pendingPassCgroup,
+  pendingPassStart,
+} from "./pass-processes.ts";
+import { retainHeldPass, stopHeldPassTasks } from "./held-pass-tasks.ts";
+
 import { finishDriverPassRegistrations, touchLock } from "./lifecycle.ts";
 
 import type { FailingStatus } from "../../../../shared/ci-status.ts";
@@ -256,7 +270,14 @@ export async function runRepairPass(
   // Read the pass's round before checking dispatch authorization.
   const pr = process.env.DRIVE_PR_TARGET ?? "";
   const round = await repairRound(pr);
+  // A finish record from an earlier pass at the same round must not answer
+  // for this one, exactly as a review pass retires its predecessor's record.
+  const stateDir = await resolveStateDir();
+  clearPassFinish(stateDir, pr);
   const env = withPassRound(passEnv({ task, detail, ...ci }), round);
+  // Everything the pass starts inherits it, so a task a held pass leaves
+  // running can be found before the round runs again.
+  env[PASS_TOKEN_VARIABLE] = newPassToken();
   // Route documented repair passes through drive-pr: it gates the dispatched
   // task before loading any task-specific repair guidance.
   const repairAgent = withRepairPassPrompt(agent, {
@@ -285,6 +306,8 @@ export async function runRepairPass(
   let identity!: ReturnType<typeof resolveAccountIdentity>;
   let preexisting!: ReturnType<typeof snapshotQuotaSessions>;
   let passStartedAt!: ReturnType<typeof Temporal.Now.instant>;
+  // Where the pass's descendants are looked for; the spawn fills in its pid.
+  const spawned = repairPassIdentity(env);
   try {
     // Walked before the checkpoint, as a review pass's is: the walk covers
     // every vendor's session tree synchronously and can block for seconds.
@@ -313,6 +336,10 @@ export async function runRepairPass(
           ...(resolvedDeadlineSec > 0
             ? { timeoutSec: resolvedDeadlineSec }
             : {}),
+          onSpawn: (spawnedHandle) => {
+            spawned.pgid = spawnedHandle.pid;
+            spawned.start = pendingPassStart(spawnedHandle.pid);
+          },
         },
       ),
     );
@@ -333,6 +360,7 @@ export async function runRepairPass(
       dispatched: true,
       code: 1,
       timedOut: false,
+      pushHeld: false,
       // Cleanup could not be confirmed and the locks were dropped.
       unwitnessed: true,
       postPassMailboxExit: null,
@@ -367,10 +395,20 @@ export async function runRepairPass(
   // null: the pass already ran, so the caller reports its real result either
   // way, once it has committed the budget this confirmed dispatch earned.
   const mailboxAfterRepairPass = await mailboxCheckpoint();
+  const pushHeld = repairPushHeld(stateDir, pr, round, res);
+  const heldTasksLeft = await unstoppedHeldTasks(
+    pushHeld,
+    spawned,
+    task,
+    res,
+    locks,
+  );
+  if (heldTasksLeft !== null) return heldTasksLeft;
   return {
     dispatched: true,
     code: res.code,
     timedOut: res.timedOut,
+    pushHeld,
     providerWall: res.providerWall,
     providerTransportReset: res.providerTransportReset,
     providerIdentity: identity,
@@ -399,6 +437,68 @@ export async function runRepairPass(
  * ordinary path does the same witness via `passHandle.stop()` re-joining
  * the memoised wait `RunHandle.stop()` performs.
  */
+/** Whether this pass's launch- and round-bound finish record reports `PUSH_HELD`; a driver timeout outranks it. */
+function repairPushHeld(
+  stateDir: string,
+  pr: string,
+  round: number,
+  res: RoundPassResult,
+): boolean {
+  if (res.timedOut) return false;
+  const launch = launchOf(process.env) ?? "";
+  return readPassFinish(stateDir, pr, launch, round)?.state === "PUSH_HELD";
+}
+
+/** Where a repair pass's descendants are looked for, before its spawn. */
+function repairPassIdentity(env: NodeJS.ProcessEnv): PendingPass {
+  const ancestors = passAncestors();
+  const cgroup = pendingPassCgroup();
+  const cgroupNamespace = currentCgroupNamespace();
+  return {
+    token: env[PASS_TOKEN_VARIABLE] ?? "",
+    pgid: undefined,
+    start: undefined,
+    ...(ancestors === undefined ? {} : { ancestors }),
+    ...(cgroup === undefined ? {} : { cgroup }),
+    ...(cgroupNamespace === undefined ? {} : { cgroupNamespace }),
+  };
+}
+
+/**
+ * A held pass is retried, so what it left running is stopped, witnessed,
+ * before the next pass can share the tree or a hold timeout drop the locks.
+ * The dispatch to report when a task could not be witnessed gone (the locks
+ * are kept, with the pass recorded for the next driver), or `null`.
+ */
+async function unstoppedHeldTasks(
+  pushHeld: boolean,
+  spawned: PendingPass,
+  task: string,
+  res: RoundPassResult,
+  locks: DriveLock[],
+): Promise<RepairDispatch | null> {
+  if (!pushHeld) return null;
+  const unstopped = await stopHeldPassTasks(spawned, task);
+  if (unstopped === null) return null;
+  if ((await retainHeldPass(locks, spawned, unstopped)) === "gone") {
+    console.error("  They are gone now.");
+    return null;
+  }
+  driverRuntime.retainedPassStop = true;
+  console.error(
+    `  They could NOT be witnessed gone (${unstopped}). NOT releasing this drive's locks: a live task under a released lock could go on writing the tree. Stop them, then re-arm.`,
+  );
+  locks.length = 0;
+  return {
+    dispatched: true,
+    code: res.code === 0 ? 1 : res.code,
+    timedOut: false,
+    pushHeld: false,
+    unwitnessed: true,
+    postPassMailboxExit: null,
+  };
+}
+
 async function unwitnessedRepairTimeout(
   res: RoundPassResult,
   handle: (typeof driverRuntime)["activePass"],
@@ -426,6 +526,7 @@ async function unwitnessedRepairTimeout(
     dispatched: true,
     code: res.code,
     timedOut: true,
+    pushHeld: false,
     unwitnessed: true,
     postPassMailboxExit: null,
   };

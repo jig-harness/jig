@@ -7,6 +7,7 @@ import type { WeightedLane } from "../../core/eligibility/index.ts";
 import type { WorkItem } from "../../storage/index.ts";
 import {
   MAX_ROUNDS,
+  type RepairPlace,
   type RepairReadWait,
   type RoundDecision,
 } from "../../drives/round.ts";
@@ -49,6 +50,7 @@ const FOLLOWUPS: Record<
   working: "Its follow-up is under way.",
   unsettled:
     "Its follow-up waits until it is known how an earlier write ended.",
+  waiting: "Its follow-up waits for the tracker's request limit.",
   held: "Its follow-up waits until the hold or stop is released.",
   person: "Its follow-up failed too often, so a person takes over or retries.",
   done: "Its follow-up is done.",
@@ -57,12 +59,15 @@ const FOLLOWUPS: Record<
 /** How the pull request of this work ended, and where its follow-up stands. */
 export function settledText({ settled }: WorkItem): string[] {
   if (!settled) return [];
-  const { prNumber, settlement, followup } = settled;
+  const { prNumber, settlement, followup, followupUntilMs } = settled;
   if (settlement.outcome !== "merged")
     return [`Pull request #${prNumber} was closed without a merge.`];
   return [
     `Pull request #${prNumber} was merged as ${settlement.mergeSha.slice(0, 12)}.`,
     ...(followup ? [FOLLOWUPS[followup]] : []),
+    ...(followupUntilMs === undefined
+      ? []
+      : [`No machine starts it before ${time(followupUntilMs)}.`]),
   ];
 }
 
@@ -96,6 +101,21 @@ const ROUND_WAITS: Record<
   "refused-at-source":
     "Machines keep finding this pull request held or closed on GitHub, but Jig does not, so a person takes over. To go on, push a commit, or set a hold label until Jig shows it and take it off.",
 };
+
+/** Why a taken-over pull request holds one of the bounded repair places. */
+const PLACE_TEXT: Record<RepairPlace, string> = {
+  attempt: "Its running attempt holds one of the repair places.",
+  checks:
+    "The checks of its head hold one of the repair places while they run.",
+  round: "Its due repair round holds one of the repair places.",
+  read: "Its recent wait for the next round holds one of the repair places.",
+};
+
+/** Why a taken-over pull request holds one of the bounded repair places. A
+ * row keeps it however long its other sentences are. */
+export function placeText({ repair }: WorkItem): string[] {
+  return repair?.place ? [PLACE_TEXT[repair.place]] : [];
+}
 
 export const ROUND_WAIT_EXPIRED: Record<RepairReadWait, string> = {
   checks: "The checks did not finish in time",

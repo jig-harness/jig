@@ -608,7 +608,7 @@ test("a snapshot checks cancellation between bounded round reads", async () => {
   using scratch = enrollmentScratch();
   const base = scratch.clock.now();
   await using hub = await opened(scratch);
-  for (let prNumber = 7; prNumber < 59; prNumber++) {
+  for (let prNumber = 7; prNumber < 209; prNumber++) {
     await commitForge(hub, WIDGETS, prNumber, base + HOUR);
   }
   const original = hub.hub.readViewer;
@@ -641,7 +641,7 @@ test("a snapshot checks cancellation between bounded round reads", async () => {
       snapshotQuery,
       asking,
     );
-    expect(batches).toEqual([50, 2]);
+    expect(batches).toEqual([200, 2]);
     expect(checkedBetweenReads).toBe(true);
   } finally {
     hub.hub.readViewer = original;
@@ -743,12 +743,12 @@ test("a page of rows takes as many reads as one row", async () => {
     run: db.run.bind(db),
     all<T>(query: SQL): T[] {
       const { sql: text } = dialect.sqlToQuery(query);
-      if (/LAG\(|family='approval'/.test(text))
+      if (/head_change|family='approval'/.test(text))
         plans.push(
           db
             .all<{ detail: string }>(sql`EXPLAIN QUERY PLAN ${query}`)
             .map(({ detail }) => detail)
-            .filter((line) => /^(SEARCH|SCAN) (o|e|event_record)\b/.test(line)),
+            .filter((line) => /^(SEARCH|SCAN) (c|e|event_record)\b/.test(line)),
         );
       return db.all<T>(query);
     },

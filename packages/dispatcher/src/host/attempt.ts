@@ -65,6 +65,7 @@ import { PROCEDURES, readRoundEvidence, roundOf } from "./round.ts";
 import { offerRoutes, routedLaunch } from "./attempt-route.ts";
 import { launchGuidance } from "./guidance.ts";
 import { type Decline, offerRefusals } from "./attempt-refusal.ts";
+import { RequestLimited, retryAtOf } from "./request-limit.ts";
 import type { AttemptRunners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
 import {
@@ -429,6 +430,7 @@ export function hostAttempts(
         target,
         ports.linear?.readIssue,
         withHolds,
+        clock.now,
       ),
       order: ({ delivery }, runner) => ({
         kind: "followup.execute",
@@ -844,6 +846,7 @@ export function hostAttempts(
     async function run() {
       let reason: ReleaseReason | "lease-lapsed" | undefined =
         "refused-before-launch";
+      let retryAtMs: number | undefined;
       {
         await using lease = kept;
         try {
@@ -856,6 +859,8 @@ export function hostAttempts(
               : freeEnd(error);
           if (free)
             reason = signal.reason === "work-stopped" ? "stopped" : free;
+          if (error instanceof RequestLimited)
+            retryAtMs = retryAtOf(error, grant, clock.now());
           log("not-started", { workId: grant.workId, reason: error.message });
         } finally {
           runners.ended(seat.runner(), grant.leaseId);
@@ -863,7 +868,8 @@ export function hostAttempts(
         }
       }
       if (reason === "lease-lapsed") await leaveToLapse(slot, offer, grant);
-      else if (reason) await release(slot, offer, grant, reason);
+      else if (reason)
+        await release(slot, offer, grant, reason, true, retryAtMs);
       else {
         // The slot stays on disk, where the next process finds it.
         log("left-waiting", { workId: grant.workId, attempt: grant.attempt });
