@@ -13,3 +13,5 @@ release: patch
   and jobs whose timeout evidence is unreadable or still being checked. A partial re-run
   needs a report for every known matrix leg, including legs that share a
   name. A skipped job in a failed, cancelled or unstarted run gives no result.
+  A result that a partial re-run carried from an earlier attempt still counts
+  when its job started no earlier than the cancelled run.

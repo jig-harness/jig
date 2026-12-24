@@ -229,12 +229,31 @@ function attemptJobsOf(
   });
 }
 
+/** Whether the run's latest attempt completed with a job that ran. */
 function hasResult(run: WorkflowRun, jobs: readonly JobEvidence[]): boolean {
+  return (
+    concludedWithResult(run) &&
+    attemptJobsOf(run, jobs).some(hasCompletedResult)
+  );
+}
+
+function concludedWithResult(run: WorkflowRun): boolean {
   return (
     run.status === "completed" &&
     run.conclusion !== null &&
-    RESULT_CONCLUSIONS.has(run.conclusion) &&
-    attemptJobsOf(run, jobs).some(hasCompletedResult)
+    RESULT_CONCLUSIONS.has(run.conclusion)
+  );
+}
+
+/**
+ * A result an earlier attempt left in the run's check suite, carried by a
+ * partial re-run that did not repeat the job. It speaks about a cancelled run
+ * only when its job started no earlier than that run (`since`).
+ */
+function isCarriedResult(job: JobEvidence, since: number): boolean {
+  return (
+    hasCompletedResult(job) &&
+    parseMs(job.started ?? job.startedAt ?? "") >= since
   );
 }
 
@@ -244,6 +263,15 @@ function hasCompletedResult(job: JobEvidence): boolean {
     job.conclusion !== null &&
     RESULT_CONCLUSIONS.has(job.conclusion)
   );
+}
+
+/** The runs that can answer a cancelled job, and when its own run started. */
+interface Successors {
+  /** The cancelled job's own run. */
+  of: WorkflowRun;
+  runs: readonly WorkflowRun[];
+  /** A result carried from an earlier attempt counts from this time on. */
+  since: number;
 }
 
 /**
@@ -257,13 +285,15 @@ function hasCompletedResult(job: JobEvidence): boolean {
  * group can cancel the higher id in favour of a lower one started in the same
  * second, and the times have one-second precision. And the replacing run must
  * show a job that ran: a run that skipped everything, or never started any,
- * has not looked at the code.
+ * has not looked at the code. For a re-run that job is one of its latest
+ * attempt, or one carried from an earlier attempt that itself started no
+ * earlier than the cancelled run.
  */
 function replacedSuites(
   jobs: readonly JobEvidence[],
   workflowRuns: readonly WorkflowRun[],
-): Map<number, WorkflowRun[]> {
-  const replaced = new Map<number, WorkflowRun[]>();
+): Map<number, Successors> {
+  const replaced = new Map<number, Successors>();
   for (const run of workflowRuns) {
     if (run.status !== "completed" || run.conclusion !== "cancelled") continue;
     const started = parseMs(run.startedAt);
@@ -272,9 +302,20 @@ function replacedSuites(
         other.id !== run.id &&
         other.workflowId === run.workflowId &&
         parseMs(other.startedAt) >= started &&
-        hasResult(other, jobs),
+        (hasResult(other, jobs) ||
+          (concludedWithResult(other) &&
+            jobs.some(
+              (job) =>
+                job.suiteId === other.checkSuiteId &&
+                isCarriedResult(job, started),
+            ))),
     );
-    if (successors.length > 0) replaced.set(run.checkSuiteId, successors);
+    if (successors.length > 0)
+      replaced.set(run.checkSuiteId, {
+        of: run,
+        runs: successors,
+        since: started,
+      });
   }
   return replaced;
 }
@@ -297,12 +338,14 @@ function keepsCancellationOnSkip(
  * cancelled job (by exact name, or by expanding an unexpanded matrix template
  * whose literal parts match every skipped leg), or when no successor reports
  * the name at all, nor any name of its matrix (a check the later run does not
- * have). For a re-run successor (`attempt > 1`), only the latest attempt's
- * reports can satisfy the check; a retained earlier-attempt report still marks
- * the job as belonging to the workflow so a partial re-run that omitted it
- * does not retire another run's cancellation. A successor that reports the name
- * without a result (it skipped) answers nothing for a failed job, when the
- * successor run did not complete successfully (it failed, was cancelled or
+ * have). For a re-run successor (`attempt > 1`), a skip counts only from the
+ * latest attempt; a result carried from an earlier attempt counts when its job
+ * started no earlier than the cancelled run. Any other retained report still
+ * marks the job as belonging to the workflow, so a partial re-run that omitted
+ * it does not retire another run's cancellation. Skips must also cover every
+ * same-named leg the cancelled run is known to have. A successor that reports
+ * the name without a result (it skipped) answers nothing for a failed job, when
+ * the successor run did not complete successfully (it failed, was cancelled or
  * never got going), or when `opts` holds the check out of skip replacement, so
  * the job stays unless another successor did supply a result. A successor that
  * reports a plain name only under prefix-extending names (`tests (1/2)` or
@@ -313,113 +356,152 @@ function keepsCancellationOnSkip(
  */
 function answeredBySkip(
   job: JobEvidence,
-  successors: readonly WorkflowRun[],
+  successors: Successors,
   jobs: readonly JobEvidence[],
-  suiteJobs: readonly JobEvidence[],
   opts?: WithoutSupersededOptions,
 ): boolean {
   const name = job.name;
   if (name === undefined) return false;
   if (job.conclusion !== null && PASSING_CONCLUSIONS.has(job.conclusion))
     return false;
-  const template = matrixTemplate(name);
-  const matrixName = template === name ? undefined : name;
-  const prefix = `${template} (`;
   const skipAllowed =
     job.conclusion === "cancelled" && !keepsCancellationOnSkip(job, opts);
   // Judged within each successor: one successor's skipped report must not hide
   // the completed legs another successor ran.
+  const legs = knownLegs(job, jobs, successors.of);
   let reported = false;
-  for (const successor of successors) {
-    const report = successorReports(
+  for (const successor of successors.runs) {
+    const reports = successorReports(
       successor,
       jobs,
-      suiteJobs,
       name,
-      prefix,
       successor.checkSuiteId === job.suiteId,
     );
-    if (report === "unreported") continue;
+    if (reports === null) continue;
     reported = true;
-    if (report === "earlier-attempt") continue;
-
-    const canSkipReplace = skipAllowed && successor.conclusion === "success";
-    if (everyReportComplete(report, canSkipReplace, matrixName)) return false;
+    const canSkipReplace =
+      skipAllowed &&
+      successor.conclusion === "success" &&
+      hasResult(successor, jobs);
+    if (answersEveryLeg(job, reports, legs, successors.since, canSkipReplace))
+      return false;
   }
   return reported;
 }
 
-type SuccessorReports = { jobs: JobEvidence[]; exact: boolean };
+/** What one successor reports about a cancelled job's name, by attempt. */
+interface SuccessorReports {
+  latest: JobEvidence[];
+  earlier: JobEvidence[];
+  /** The reports carry the job's own name, not a leg's. */
+  exact: boolean;
+}
 
+/** `null` when the successor does not report the name at all. */
 function successorReports(
   successor: WorkflowRun,
   jobs: readonly JobEvidence[],
-  suiteJobs: readonly JobEvidence[],
   name: string,
-  prefix: string,
   sameRun: boolean,
-): SuccessorReports | "unreported" | "earlier-attempt" {
+): SuccessorReports | null {
   const attempt = attemptJobsOf(successor, jobs);
-  const latest = new Set(attempt);
-  const earlier = suiteJobs.filter(
-    (job) => job.suiteId === successor.checkSuiteId && !latest.has(job),
+  const inAttempt = new Set(attempt);
+  const retained = jobs.filter(
+    (job) => job.suiteId === successor.checkSuiteId && !inAttempt.has(job),
   );
-  const exact = attempt.filter((job) => job.name === name);
-  const earlierExact = earlier.filter((job) => job.name === name);
-  if (exact.length > 0)
-    return exact.length >= earlierExact.length
-      ? { jobs: exact, exact: true }
-      : "earlier-attempt";
-  if (!sameRun && earlierExact.length > 0) return "earlier-attempt";
-
-  const legs = attempt.filter((job) => job.name?.startsWith(prefix));
-  const earlierLegs = earlier.filter((job) => job.name?.startsWith(prefix));
-  if (legs.length === 0)
-    return !sameRun && earlierLegs.length > 0
-      ? "earlier-attempt"
-      : "unreported";
-  if (!coversEarlierLegs(legs, earlierLegs)) return "earlier-attempt";
-  return { jobs: legs, exact: false };
+  const prefix = `${matrixTemplate(name)} (`;
+  const matchers = [
+    (job: JobEvidence) => job.name === name,
+    (job: JobEvidence) => job.name?.startsWith(prefix) === true,
+  ];
+  for (const [index, matches] of matchers.entries()) {
+    const latest = attempt.filter(matches);
+    const earlier = retained.filter(matches);
+    // A run's own retained reports include the job being judged, so only its
+    // latest attempt can report the name.
+    if (latest.length > 0 || (!sameRun && earlier.length > 0))
+      return { latest, earlier, exact: index === 0 };
+  }
+  return null;
 }
 
 /**
- * Jobs with identical display names can be separate matrix legs. With no
- * leg identity in check-run evidence, each earlier report needs a report
- * with the same name in the latest attempt.
+ * Whether the reports answer the cancelled job. Check runs carry no leg
+ * identity, so legs that share a name are told apart only by their number.
  */
-function coversEarlierLegs(
-  latest: readonly JobEvidence[],
-  earlier: readonly JobEvidence[],
+function answersEveryLeg(
+  job: JobEvidence,
+  reports: SuccessorReports,
+  legs: number,
+  since: number,
+  canSkipReplace: boolean,
 ): boolean {
-  const counts = new Map<string | undefined, number>();
-  for (const job of latest)
-    counts.set(job.name, (counts.get(job.name) ?? 0) + 1);
-  for (const job of earlier) {
-    const count = counts.get(job.name) ?? 0;
-    if (count === 0) return false;
-    counts.set(job.name, count - 1);
-  }
-  return true;
+  const { latest, earlier } = reports;
+  const answers = latest.every(
+    (report) =>
+      hasCompletedResult(report) ||
+      (canSkipReplace && isSkipOf(job, report, reports.exact)),
+  );
+  if (!answers) return false;
+  const skips = latest.some((report) => !hasCompletedResult(report));
+  if (skips && latest.length < legs) return false;
+  const names = new Set(earlier.map((report) => report.name));
+  return [...names].every((name) =>
+    coversRetained(
+      latest.filter((report) => report.name === name),
+      earlier.filter((report) => report.name === name),
+      since,
+    ),
+  );
 }
 
-function everyReportComplete(
-  report: SuccessorReports,
-  canSkipReplace: boolean,
-  matrixName: string | undefined,
+function isSkipOf(
+  job: JobEvidence,
+  report: JobEvidence,
+  exact: boolean,
 ): boolean {
-  // Jobs sharing a name can be separate legs of a matrix. Each needs a
-  // result or a skip that names the job directly or expands its template.
-  return report.jobs.every(
-    (job) =>
-      hasCompletedResult(job) ||
-      (canSkipReplace &&
-        job.status === "completed" &&
-        job.conclusion === "skipped" &&
-        (report.exact ||
-          (matrixName !== undefined &&
-            job.name !== undefined &&
-            matchesTemplate(matrixName, job.name)))),
+  return (
+    report.status === "completed" &&
+    report.conclusion === "skipped" &&
+    (exact || matchesTemplate(job.name ?? "", report.name ?? ""))
   );
+}
+
+/**
+ * How many legs with the job's name its own run is known to have. The larger
+ * of its latest attempt and what earlier ones left counts, since a partial
+ * re-run repeats only some of them.
+ */
+function knownLegs(
+  job: JobEvidence,
+  jobs: readonly JobEvidence[],
+  run: WorkflowRun,
+): number {
+  const legs = jobs.filter(
+    (other) => other.suiteId === job.suiteId && other.name === job.name,
+  );
+  const latest = attemptJobsOf(run, legs).length;
+  return Math.max(latest, legs.length - latest);
+}
+
+/**
+ * Whether one name's reports in the latest attempt cover those retained from
+ * earlier attempts. A carried result answers for its own leg. Beside a skip it
+ * does not: the skip may be of the very leg that passed before.
+ */
+function coversRetained(
+  latest: readonly JobEvidence[],
+  earlier: readonly JobEvidence[],
+  since: number,
+): boolean {
+  if (!latest.every(hasCompletedResult)) return latest.length >= earlier.length;
+  const carried = earlier.filter(
+    (report) =>
+      isCarriedResult(report, since) &&
+      // A repeated name leaves open which leg an earlier failure was.
+      (latest.length === 0 || PASSING_CONCLUSIONS.has(report.conclusion ?? "")),
+  );
+  return latest.length >= earlier.length - carried.length;
 }
 
 /**
@@ -533,8 +615,7 @@ export function withoutSuperseded<T extends JobEvidence>(
     if (job.suiteId === undefined || job.suiteId === null) return true;
     const successors = replaced.get(job.suiteId);
     return (
-      successors === undefined ||
-      answeredBySkip(job, successors, current, jobs, opts)
+      successors === undefined || answeredBySkip(job, successors, current, opts)
     );
   });
 }
@@ -581,10 +662,9 @@ function replacedAttempt(
   const started = parseMs(job.started ?? job.startedAt ?? "");
   if (!Number.isFinite(started) || !Number.isFinite(floor) || started >= floor)
     return false;
-  const latest = attemptJobsOf(run, jobs);
-  return (
-    hasResult(run, latest) && !answeredBySkip(job, [run], latest, jobs, opts)
-  );
+  // Its own earlier results count whenever they started.
+  const own = { of: run, runs: [run], since: Number.NEGATIVE_INFINITY };
+  return hasResult(run, jobs) && !answeredBySkip(job, own, jobs, opts);
 }
 
 /**

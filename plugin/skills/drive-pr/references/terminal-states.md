@@ -1793,7 +1793,8 @@ false "green":
   the same workflow on the head, started no earlier, has completed with a
   result: by start time, because a concurrency group can cancel the higher run
   id in favour of a lower one started in the same second; with a job that
-  ran (in its latest attempt for a re-run), because a run that skipped
+  ran (for a re-run, in its latest attempt, or carried from an earlier one
+  by a job that started no earlier than the cancelled run), because a run that skipped
   everything has looked at nothing. A cancelled job stays unknown when the
   replacing run reports its name as skipped without completing successfully,
   when a partial re-run leaves out any known leg, including legs that have the

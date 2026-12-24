@@ -358,6 +358,95 @@ describe("a cancelled check never reads as passing", () => {
     },
   );
 
+  type Reports = readonly (readonly [string, string])[];
+  // Run 41 is cancelled at T1; run 40's first attempt starts at `firstAt`, and
+  // its successful second attempt at T3.
+  const partialRerunEvidence = (
+    cancelled: readonly string[],
+    first: Reports,
+    latest: Reports,
+    firstAt = T2,
+  ): [CheckRun[], WorkflowRun[]] => [
+    [
+      ...cancelled.map((name) => job(name, "cancelled", 41)),
+      ...first.map(([name, conclusion]) =>
+        job(name, conclusion, 40, { started: firstAt }),
+      ),
+      ...latest.map(([name, conclusion]) =>
+        job(name, conclusion, 40, { started: T3 }),
+      ),
+    ],
+    [
+      workflowRun(40, "success", T3, { createdAt: firstAt, attempt: 2 }),
+      otherRun,
+    ],
+  ];
+  type PartialRerun = Parameters<typeof partialRerunEvidence>;
+  const partialRerun = (...args: PartialRerun) =>
+    verdict(...partialRerunEvidence(...args));
+  // The verdict reads the newest check of a name; recovery reads every
+  // cancelled job that is left.
+  const cancelledLeft = (...args: PartialRerun) =>
+    withoutSuperseded(...partialRerunEvidence(...args)).filter(
+      (check) => check.conclusion === "cancelled",
+    ).length;
+  const lint = ["lint", "success"] as const;
+
+  it.each([
+    { carried: "its matrix leg", first: [["gate (1/1)", "success"]] },
+    { carried: "its own name", first: [["gate", "success"]] },
+  ] as const)(
+    "keeps the result a partial rerun carried under $carried",
+    ({ first }) => {
+      expect(partialRerun(["gate"], first, [lint])).toBe("green");
+      // The carried job is the only one that ran.
+      expect(partialRerun(["gate"], first, [["lint", "skipped"]])).toBe(
+        "green",
+      );
+      // Started before the cancelled run, it says nothing about it.
+      expect(cancelledLeft(["gate"], first, [lint], T0)).toBe(1);
+    },
+  );
+
+  it("joins carried legs with the ones the partial rerun repeated", () => {
+    const first = [
+      ["gate (1/2)", "success"],
+      ["gate (2/2)", "cancelled"],
+    ] as const;
+    expect(partialRerun(["gate"], first, [["gate (2/2)", "success"]])).toBe(
+      "green",
+    );
+    expect(
+      partialRerun(["gate"], first, [["gate (2/2)", "skipped"], lint]),
+    ).toContain("cancelled: gate");
+  });
+
+  it("does not take a carried skip for a result", () => {
+    expect(partialRerun(["gate"], [["gate", "skipped"]], [lint])).toBe(
+      "cancelled: gate",
+    );
+  });
+
+  it("needs a skip for every cancelled leg that shares a name", () => {
+    const legs = ["gate", "gate"];
+    const skip = ["gate", "skipped"] as const;
+    expect(partialRerun(legs, [skip], [skip, lint])).toBe("cancelled: gate");
+    // The check-run reader's default listing leaves the earlier skip out.
+    expect(partialRerun(legs, [], [skip, lint])).toBe("cancelled: gate");
+    // A skip can be of the leg that passed before.
+    expect(cancelledLeft(legs, [["gate", "success"]], [skip, lint])).toBe(2);
+    expect(partialRerun(legs, [skip], [skip, skip, lint])).toBe("green");
+  });
+
+  it("keeps a passed leg's result when its own run repeats the cancelled one", () => {
+    const jobs = [
+      job("gate", "success", 40, { started: T0 }),
+      job("gate", "cancelled", 40, { started: T0 }),
+      job("gate", "success", 40, { started: T2 }),
+    ];
+    expect(verdict(jobs, [successfulRerun])).toBe("green");
+  });
+
   it("keeps a cancelled job when a successful successor only skips prefix-extending jobs without matrix evidence", () => {
     for (const legs of [
       [["tests (integration)", "skipped"]],

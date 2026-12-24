@@ -292,6 +292,45 @@ describe("a successor that skipped the cancelled run's jobs", () => {
     await recoverCancelled("5", "head", jobs, runs, f.deps);
     return f.calls;
   };
+  const partialRerun = (
+    first: Array<[string, string]>,
+    latest: Array<[string, string]>,
+  ): ReturnType<typeof later> => {
+    const at = (time: string, jobs: Array<[string, string]>) =>
+      later(2, jobs).jobs.map((check) => ({ ...check, startedAt: time }));
+    return {
+      run: {
+        ...run(2),
+        conclusion: "success",
+        attempt: 2,
+        startedAt: "2026-01-01T00:02:00Z",
+      },
+      jobs: [
+        ...at("2026-01-01T00:01:00Z", first),
+        ...at("2026-01-01T00:02:00Z", latest),
+      ],
+    };
+  };
+  test("does not re-run a workflow whose partial re-run carried the result", async () => {
+    expect(
+      await selected(
+        partialRerun([["gate (1/1)", "success"]], [["lint", "success"]]),
+      ),
+    ).toEqual([]);
+  });
+  test("re-runs it when one skip stands for two cancelled legs of one name", async () => {
+    const successor = partialRerun(
+      [["gate", "skipped"]],
+      [
+        ["gate", "skipped"],
+        ["lint", "success"],
+      ],
+    );
+    expect(await selected(successor)).toEqual([]);
+    expect(
+      await selected({ ...successor, jobs: [job, ...successor.jobs] }),
+    ).toEqual([1]);
+  });
   test("does not replace it when the successful run skipped all of them and ran nothing else", async () => {
     expect(await selected(later(2, [["gate", "skipped"]]))).toEqual([1]);
   });
