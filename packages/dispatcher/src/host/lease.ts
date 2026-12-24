@@ -9,14 +9,18 @@ import { type CancelReason, CLEANUP_MS } from "./harness.ts";
 import {
   type Grant,
   type HostHub,
+  hubUnreachable,
   isDisowned,
   mayAnswerLater,
   type Renewal,
   signatureRetries,
 } from "./hub.ts";
+import { ProgramFailed } from "./process.ts";
 
 const RENEW_MS = 60_000;
 const RETRY_MS = 5_000;
+/** Time for the evidence read, even when the Hub keeps renewing the lease. */
+const HUB_READ_MS = 180_000;
 /** The longest a timer can wait. */
 const UNTIL_WOKEN_MS = 2 ** 31 - 1;
 /** The end of a harness that has to be killed still fits in this. */
@@ -67,6 +71,42 @@ export async function untilAnswered<T>(
         throw error;
       await pause(RETRY_MS, signal);
     }
+}
+
+export class HubReadCancelled extends ProgramFailed {
+  readonly releaseReason: "stopped" | "host-shutdown" | "lease-lapsed";
+
+  constructor(reason: unknown) {
+    super("The attempt ended before the Hub evidence arrived");
+    this.releaseReason =
+      reason === "host-shutdown"
+        ? "host-shutdown"
+        : reason === "work-stopped"
+          ? "stopped"
+          : "lease-lapsed";
+  }
+}
+
+/** Read the evidence for launch again with a fresh request deadline, bounded
+ * by both the evidence read's own deadline and the attempt's lease cutoff. */
+export async function untilHubRead<T>(
+  read: (signal: AbortSignal) => Promise<T>,
+  lease: AbortSignal,
+  deadline = AbortSignal.timeout(HUB_READ_MS),
+): Promise<T> {
+  const signal = AbortSignal.any([lease, deadline]);
+  while (!signal.aborted) {
+    try {
+      const evidence = await read(signal);
+      if (!signal.aborted) return evidence;
+    } catch (error) {
+      if (signal.aborted && error instanceof ProgramFailed) break;
+      if (!hubUnreachable(error)) throw error;
+      await pause(RETRY_MS, signal);
+    }
+  }
+  if (lease.aborted) throw new HubReadCancelled(lease.reason);
+  throw new ProgramFailed("The Hub evidence read timed out");
 }
 
 /** How often a report that nothing waits for may fail in the hub itself. */

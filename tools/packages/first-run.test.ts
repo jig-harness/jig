@@ -194,8 +194,18 @@ test.skipIf(isSkipped).each(["host link", "Hub restart"] as const)(
       if (outage === "host link") {
         await serve(async () => {
           await launch();
+          const pid = world.mainPid();
           program.hostConnection(false);
           try {
+            await world.event("hub-disconnected");
+            program.clock.set(120_000);
+            expect(world.leaseExpiry(issue)).toBeGreaterThan(
+              program.clock.now(),
+            );
+            expect(world.mainPid()).toBe(pid);
+            expect(world.events().map(({ event }) => event)).not.toContain(
+              "stopping",
+            );
             await finishOffline();
             expect(await world.dispatch(issue, 1)).toStartWith(
               "already-claimed:",
@@ -204,6 +214,7 @@ test.skipIf(isSkipped).each(["host link", "Hub restart"] as const)(
             program.hostConnection(true);
           }
           await publish();
+          expect(world.mainPid()).toBe(pid);
         });
       } else {
         await serve(launch, { crash: true });
