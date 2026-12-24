@@ -335,7 +335,7 @@ asks for the whole decision. One adapter owns the [Drizzle](../GLOSSARY.md#drizz
 [table declarations](https://orm.drizzle.team/docs/sql-schema-declaration),
 queries and [transactions](https://orm.drizzle.team/docs/transactions) for
 both engines, and one place in it holds what PostgreSQL needs in other words
-([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v119)).
+([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v120)).
 Keep generic row edits out of the port. Design for [SQLite's single
 writer](https://sqlite.org/isolation.html). For PostgreSQL specify
 [isolation](https://www.postgresql.org/docs/current/transaction-iso.html),

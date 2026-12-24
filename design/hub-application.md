@@ -129,7 +129,7 @@ independent of the log.
 
 A Hub whose own database is PostgreSQL needs that database on the same
 machine or in the same data centre: the Hub waits for each statement
-([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v119)).
+([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v120)).
 No released Hub can use one yet.
 
 ## Production prerequisites

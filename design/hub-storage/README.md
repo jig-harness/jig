@@ -60,7 +60,7 @@ transfer. Use UTF-8 byte order for identifiers and encoded sort keys.
 
 Define the storage interface around complete operations. Both engines run the
 same ones
-([ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v119)):
+([ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v120)):
 the PostgreSQL connection runs in a worker thread that the Hub waits on under
 a deadline, and one place holds the statements it needs in other words. The
 adapter owns the [Drizzle](../../GLOSSARY.md#drizzle) queries, decoding,

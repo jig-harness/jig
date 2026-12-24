@@ -4,7 +4,7 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.19"
+version: "1.20"
 last_updated: 2026-12-23
 owner: maintainers
 decision_date: 2026-11-17
@@ -134,7 +134,7 @@ units off the webhook listener's event loop.
   SQL, written freely, JSON functions included. PostgreSQL
   runs the same operations through a connection of its own, with what it
   says differently in one place, held to SQLite by one contract suite
-  ([2026-12-23](#2026-12-23--postgresql-runs-the-same-storage-operations-v119)). Drizzle reaches the plugin as a
+  ([2026-12-23](#2026-12-23--postgresql-runs-the-same-storage-operations-v120)). Drizzle reaches the plugin as a
   bundle Jig builds from the pinned package and vendors, as
   [ADR-0001](ADR-0001-bun-typescript-toolchain.md) requires of code that
   runs from the plugin; `drizzle-kit` is a development dependency that
