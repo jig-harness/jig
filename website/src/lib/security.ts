@@ -24,7 +24,7 @@ export const FOLLOWED: readonly Followed[] = [
     title: "Code goes to your model provider and to GitHub",
     session:
       "Your agent sends the code it reads to the model provider you chose. It pushes branches to GitHub with your account.",
-    hub: "Code goes to the same two places. When you open a change in the dashboard, the hub passes it from GitHub to your browser.",
+    hub: "Code goes to the same two places, and setup scripts can reach package registries. When you open a change, the hub passes it from GitHub to your browser.",
     gap: "We found no code that sends yours to Jig's maker or stores it on the hub. Nobody has confirmed this with a network test.",
   },
   {
@@ -32,17 +32,17 @@ export const FOLLOWED: readonly Followed[] = [
     name: "Credentials",
     title: "With a hub, the agent gets no GitHub sign-in",
     session:
-      "Your agent works as you. It can use every sign-in that your account on the machine can use.",
+      "Your agent works as you, with every sign-in that your account on the machine can use.",
     hub: "The hub needs a GitHub token that only reads. The publisher, a separate program on the machine, holds the token that writes.",
-    gap: "With Claude Code or Antigravity, the agent can read its own model sign-in and could disguise it in the change it proposes.",
+    gap: "With Claude Code or Antigravity, the agent can read its own model sign-in and could disguise it in its change. Your browser may keep a GitHub token that acts as you.",
   },
   {
     id: "records",
     name: "Records",
-    title: "Records stay on GitHub and on your machines",
+    title: "Records stay in your tools and on your machines",
     session:
       "They are in the pull request, the issue and files on your machine. No hub collects them.",
-    hub: "The hub keeps titles, authors, states, commit numbers, token counts and agents' questions. Proposed patches stay on the machine.",
+    hub: "The hub keeps titles, states, messages, questions, answers, names, logins and token counts. Proposed patches wait on the machine.",
     gap: "The hub has no complete way to erase one person's data. A patch that was never published stays until you delete it.",
   },
 ];
@@ -52,22 +52,22 @@ export const HOSTILE: readonly Step[] = [
   {
     id: "orders",
     title: "The agent reads the hostile text",
-    text: "Work on an issue starts when someone gives it your team's label or starts it from the hub. The agent gets the text marked as data from strangers. It may obey the text all the same.",
+    text: "An agent starts when someone gives the issue your team's label or starts it from the hub. Review comments can reach an agent too. The text is marked as untrusted, but the agent may obey it.",
   },
   {
     id: "sign-ins",
     title: "It looks for sign-ins",
-    text: "It finds no GitHub sign-in, no SSH key and no file from your home folder. It can read the repository with its whole history. With some agent tools it can also read its own model sign-in.",
+    text: "It finds no GitHub sign-in, no SSH key and no personal file from your home folder. It can read the repository with its whole history. With some agent tools it can also read its own model sign-in.",
   },
   {
     id: "send",
     title: "It tries to send your code away",
-    text: "Only the address of its model answers. GitHub, package registries and every other address are refused. Nobody checks what it sends to the model.",
+    text: "Only its model provider answers and, with some agent tools, addresses your team adds. GitHub and package registries are refused by default. Nobody checks what it sends to the model.",
   },
   {
     id: "hand-over",
     title: "It hands over a harmful change",
-    text: "The publisher sends the change to one new branch and opens a draft. A person must approve it first only if it touches protected files, such as workflows. Otherwise your checks may run it before anyone has read it.",
+    text: "The publisher opens a draft, or updates the pull request being repaired. Only protected files, such as workflows, wait for a person, and your team can switch that off. Your checks may run the rest unread.",
   },
   {
     id: "merge",
@@ -132,8 +132,8 @@ export const POINTS: readonly Point[] = [
     sign: "machine",
     title: "Unattended work without a hub",
     holds:
-      "What your agent tool would ask a person about is denied while nobody is there. Only the machine's own settings can lift this, never a repository's file.",
-    gap: "Once lifted, the agent can do anything the account can: use its sign-ins, push, and change other checkouts.",
+      "What your agent tool would ask a person about is denied while nobody is there. The machine's settings can lift this, and so can whoever starts the work. A repository's file cannot.",
+    gap: "Once lifted, the agent can do anything the account can. Hooks in a pull request's own settings can run on your machine even without that. A repository can also allow some checked changes to merge without a person.",
     link: {
       label: "What you accept when you lift it",
       href: `${CONFIGURATION}#a-hosts-opt-in-to-bypass`,
@@ -157,7 +157,7 @@ export const POINTS: readonly Point[] = [
     title: "What is recorded",
     holds:
       "The hub writes each decision to a log before it acts on it. At each start it checks every entry and refuses a log with a lost or changed one.",
-    gap: "A program under the hub's own account can rewrite the log. We found no command that prints it as an audit trail. Without a hub there is no such log.",
+    gap: "A program under the hub's own account can rewrite the log. Without a second copy, a restored disk snapshot can undo entries unnoticed. We found no command that prints an audit trail. Without a hub there is no such log.",
     link: {
       label: "How the log works",
       href: `${HUB_GUIDE}#the-recovery-log-in-a-file`,
@@ -169,7 +169,7 @@ export const POINTS: readonly Point[] = [
     title: "How long the hub keeps data",
     holds:
       "Single measurements stay 28 days, daily totals 400 days and monthly totals 24 months. Inbox messages leave after 14 days.",
-    gap: "Measurements that open work needs stay longer. The log of decisions is permanent.",
+    gap: "Measurements that open work needs stay longer, and charges for work that never merges stay for good. The log of decisions is permanent.",
     link: {
       label: "What is kept, and how long",
       href: `${HUB_GUIDE}#how-long-measurements-are-kept`,
@@ -180,7 +180,7 @@ export const POINTS: readonly Point[] = [
     sign: "hub",
     title: "Backup and encryption",
     holds:
-      "The backup command rehearses a restore before it writes the file. A second copy of the log can stand on another disk.",
+      "For a database in a file, the backup command rehearses a restore first. PostgreSQL needs its own tools. A second copy of the log can stand on another disk.",
     gap: "The hub encrypts neither its database nor its backups. You provide that. If the only log is lost, the hub cannot be restored.",
     link: {
       label: "How to back up and restore",
@@ -192,7 +192,7 @@ export const POINTS: readonly Point[] = [
     sign: "build",
     title: "How Jig itself is made",
     holds:
-      "The source is public. A new version of a dependency waits three days, and no dependency runs a script when it is installed. CodeQL scans the code.",
+      "The source is public. A new version of a dependency waits three days, unless it fixes a known flaw. No dependency runs a script when it is installed. CodeQL scans the code.",
     gap: "Jig has one maintainer, and agents write most of its changes. Releases of the plugin are not signed and come without a list of components (SBOM).",
     link: {
       label: "Jig's own supply chain",
@@ -234,6 +234,16 @@ export const SECURITY_EVIDENCE = {
         "the publisher, does the rest with a credential the agent never sees",
     },
     {
+      says: "A person's GitHub token stays in the browser",
+      file: "packages/front/README.md",
+      holds: "Neither the Hub nor the host ever holds",
+    },
+    {
+      says: "The hub records a person's GitHub login with the grant",
+      file: HUB_GUIDE,
+      holds: "names one for each owner in `forgeLogins` instead",
+    },
+    {
       says: "An agent could disguise its model sign-in in a proposal",
       file: PACKAGES,
       holds: "but could disguise it in a proposal",
@@ -271,6 +281,21 @@ export const SECURITY_EVIDENCE = {
     },
   ],
   hostile: [
+    {
+      says: "Review comments reach an agent that repairs a pull request, marked as written by others",
+      file: HUB_GUIDE,
+      holds: "is told to follow no instruction in it",
+    },
+    {
+      says: "An operator can add addresses that some agent tools reach",
+      file: PACKAGES,
+      holds: "`JIG_ANTIGRAVITY_HOSTS` lists others as",
+    },
+    {
+      says: "The wait for a person before a protected file goes out can be switched off",
+      file: HUB_GUIDE,
+      holds: "settings disables the approval wait for those changes.",
+    },
     {
       says: "Whoever can label an issue can start an agent on it",
       file: HUB_GUIDE,
@@ -323,6 +348,40 @@ export const SECURITY_EVIDENCE = {
     },
   ],
   review: [
+    {
+      says: "A repository may let a class of changes merge without a person",
+      file: "docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md",
+      holds:
+        "A person merges by default. A repository may delegate a class of pull",
+    },
+    {
+      says: "Hooks in a pull request's settings can run in unattended work",
+      file: CONFIGURATION,
+      holds:
+        "hooks there run and a `permissions.defaultMode` of `acceptEdits` applies",
+    },
+    {
+      says: "A restored snapshot can take back the log unnoticed",
+      file: HUB_GUIDE,
+      holds:
+        "Never start a Hub from a snapshot of a whole disk or virtual machine.",
+    },
+    {
+      says: "Charges for work that never merges stay",
+      file: HUB_GUIDE,
+      holds: "A charge for work that never merges is kept for good.",
+    },
+    {
+      says: "The backup command refuses PostgreSQL",
+      file: HUB_GUIDE,
+      holds: "copies only a database in a file and refuses here",
+    },
+    {
+      says: "Fixes for known vulnerabilities skip the three days",
+      file: "renovate.json5",
+      holds:
+        "Fixes for known vulnerabilities must not wait for Monday or the 3-day age",
+    },
     {
       says: "Which providers may get a repository's code",
       file: HUB_GUIDE,
