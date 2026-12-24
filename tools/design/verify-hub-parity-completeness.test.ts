@@ -53,10 +53,9 @@ describe("hub parity record completeness", () => {
     const list = JSON.parse(readFileSync(path, "utf8")) as {
       deletions: { workflows: string[] }[];
     };
-    for (const deletion of list.deletions)
-      deletion.workflows = deletion.workflows.filter(
-        (id) => id !== "skill:steward",
-      );
+    list.deletions = list.deletions.filter(
+      ({ workflows }) => !workflows.includes("skill:steward"),
+    );
     writeFileSync(path, JSON.stringify(list));
     const unlisted = verifyHubParity(REPO_ROOT, dir).filter((problem) =>
       problem.includes("lists no deletion of it"),

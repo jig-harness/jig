@@ -280,6 +280,7 @@ still denies and records calls to bind a socket.
 | `integration-restart-fixture.ts`, `integration-hub-fixture.ts` | Test support: a poller process to interrupt and restart, against a simulated and a running Hub. |
 | `hub-merge-fixture.ts` | Test support: a kept pull, the viewer's merge controls, and a publisher enrolled for dashboard merges. |
 | `hub-recovery-gate.ts`, `hub-recovery-gate/` | The [recovery gate](#recovery-gate) of the hosted Hub, and its suites and fixtures. |
+| `hub-team-load.ts`, `hub-team-load/` | The [Team load run](#team-load-run) of the hosted Hub: its profile, players and verdict. |
 
 The tests that build copy the workspace to a temporary directory and never
 write to the checkout.
@@ -460,6 +461,42 @@ In this baseline, the slowest chain was `restore`, where the log damage suite to
 time. Its slowest case took 5.2 s. A run on a log that accepted a decision over
 a lost entry named its first failure after 87.8 s, because a suite is reported
 when it ends. Run one suite with `bun test` to see a failure sooner.
+
+## Team load run
+
+One Hub is [sized for a Team](../../design/control-plane.md#the-size-it-is-built-for).
+Suites elsewhere measure single requests. This run puts the whole load on one
+installed Hub at once and checks that nothing is lost, doubled or disclosed, and
+that the Hub still answers in time.
+
+```sh
+bun tools/packages/hub-team-load.ts [--small] [--out <file>]
+```
+
+It enrolls 50 hosts on 30 repositories with 510 open issues. For a minute the
+source then sends 20 signed deliveries a second, while ten Work pages stay open,
+every host holds its feed and renews its lease, all of them report usage, and
+the Hub prunes reports whose time is over. The run takes about four minutes, most
+of which it waits for the Hub's own copy to catch up with the source. Run it on a
+machine that has little else to do.
+
+| It proves | It does not prove |
+| --- | --- |
+| Webhook answers stay within 1 s at the 99th percentile, snapshots within 300 ms and host reads within 500 ms at the 95th. | The times of a real network, or of a machine that other work slows down. |
+| Every delivery is recorded, and the last change of every issue reaches Work. | The limits of the real GitHub, which is a stand-in here. |
+| Of two hosts that claim one offer, one gets it. Every renewal is accepted. | What a host does with the work. |
+| A usage report sent again on a new connection leaves the first row as it was, with its source and time. | A report that the Hub has from before a restore: the [recovery gate](#recovery-gate) restores backups. |
+| When a person loses a repository during the load, no later answer to them names it: no row, no page and no Health total. | The dashboard's drawing in a browser. |
+
+The JSON it prints, and writes to `--out`, names the commit, the package digests
+and the machine, and has each target and count beside what was found. It also
+records what has no limit: the delay at the source apart from the time between a
+change and the first page that shows it, the calls to the source, and the growth
+of the database and the log.
+
+The command exits 0 when every target and count holds, 1 when one does not, and
+2 when the run did not reach its end. `--small` runs 4 hosts for 4 seconds and
+answers for the counts alone. The tests run that size.
 
 ## Source bindings on GitHub
 
