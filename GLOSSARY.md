@@ -723,12 +723,25 @@ make, use the entry's term instead.
   build and test tasks by their dependencies and reuses matching
   results. The [hub proposal](design/hub-verification.md#how-to-build-and-release)
   uses it across packages managed together by Bun.
-- <a id="proof-obligation"></a>**Proof obligation** — a requirement that a
-  handler keeps a proof: an entry in the *boundary map* naming the handler's
-  path, the package that owns it and the task whose evidence proves it.
-  Moving or deleting the handler fails the package check unless the entry
-  follows it, names a replacement that takes it over, or is retired with a
-  reason ([packages](packages/README.md#the-boundary-map)).
+- <a id="proof-obligation"></a>**Proof obligation** — a requirement that
+  something keeps a proof. It takes two forms. A handler's obligation is an
+  entry in the *boundary map* naming the handler's path, the package that
+  owns it and the task whose evidence proves it; moving or deleting the
+  handler fails the package check unless the entry follows it, names a
+  replacement that takes it over, or is retired with a reason
+  ([packages](packages/README.md#the-boundary-map)). A theorem's obligation
+  is an entry in the *obligation register* naming the theorem, its expected
+  statement, the axioms and constants it may use, and the *retirement
+  records* of the tests it replaces; the compiled check fails when the
+  theorem is missing or differs
+  ([replacing a test with a proof](formal/README.md#replacing-a-test-with-a-proof)).
+- <a id="obligation-register"></a>**Obligation register** — the Lean file
+  `formal/JigFormal/Obligations.lean` that lists every theorem obligation.
+  The compiled check builds it and fails when the register is empty, a
+  listed theorem is missing or states something else, the project constants
+  its statement and proof use directly differ from the entry's list, or
+  anything it depends on rests on an axiom the entry does not allow
+  ([replacing a test with a proof](formal/README.md#replacing-a-test-with-a-proof)).
 - <a id="retirement-record"></a>**Retirement record** — the entry under a
   theorem that identifies one retired test assertion, its production replay,
   and the evidence that a deliberate defect caused a check to fail both
