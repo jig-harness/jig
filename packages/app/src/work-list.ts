@@ -307,6 +307,7 @@ export class WorkList {
       (this.#scope === "everyone" ||
         this.#ended !== undefined ||
         this.#group === "outside" ||
+        this.#group === "queue" ||
         hasWorkSearch(filter) ||
         filter.includeRecentlyDone === true)
     );
