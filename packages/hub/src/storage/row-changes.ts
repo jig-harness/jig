@@ -68,6 +68,23 @@ export const RECORDED_TABLES = [
   "rollout_audit",
 ] as const;
 
+// The schema's own triggers keep `head_change` from the observations above. An
+// entry leaves it out, because replaying those rows makes it again.
+const HEAD_CHANGE_KEY = "p,binding,observed_ms,revision,event_id";
+
+/** A kept change that its reads don't tell of, or tell of otherwise. It finds
+ * each row that something else than the triggers wrote or took away. They never
+ * update one, so an update counts as a write that nobody recorded. */
+const STRAY_HEAD_CHANGE = `SELECT 1 FROM temp.recovery_kept AS k
+  LEFT JOIN main.head_change AS c USING (${HEAD_CHANGE_KEY})
+  LEFT JOIN main.forge_head AS f USING (${HEAD_CHANGE_KEY})
+  WHERE (c.head,c.state,c.closed_ms) IS NOT (
+    SELECT f.head,f.state,f.closed_ms WHERE f.state IN ('closed','merged') OR f.head IS NOT (
+      SELECT e.head FROM main.forge_head AS e WHERE e.p=k.p AND e.binding=k.binding
+        AND (e.observed_ms,e.revision,e.event_id)<(k.observed_ms,k.revision,k.event_id)
+      ORDER BY e.observed_ms DESC,e.revision DESC,e.event_id DESC LIMIT 1))
+  LIMIT 1`;
+
 /** How many columns a later schema version added at the end of a table. An entry
  * from before it has rows without them, which read as null. */
 const added: Readonly<Record<string, number>> = {
@@ -451,6 +468,19 @@ export function recoveryRows(sqlite: Database) {
             END`);
         }
       }
+      sqlite.exec(`CREATE TEMP TABLE recovery_kept (${HEAD_CHANGE_KEY})`);
+      for (const [action, row] of [
+        ["INSERT", "NEW"],
+        ["DELETE", "OLD"],
+      ])
+        sqlite.exec(`CREATE TEMP TRIGGER kept_head_change_${action}
+          AFTER ${action} ON main.head_change BEGIN
+            INSERT INTO recovery_kept VALUES (${HEAD_CHANGE_KEY.replaceAll(/\w+/g, `${row}.$&`)});
+          END`);
+      const stray = sqlite.query(STRAY_HEAD_CHANGE);
+      const kept = sqlite.query<{ count: bigint }, []>(
+        "SELECT count(*) AS count FROM recovery_kept",
+      );
       const total = sqlite.query<{ count: bigint }, []>(
         "SELECT total_changes() AS count",
       );
@@ -462,12 +492,21 @@ export function recoveryRows(sqlite: Database) {
       }
       return (partition: string) => {
         sqlite.run("DELETE FROM recovery_changes");
+        sqlite.run("DELETE FROM recovery_kept");
         const before = count();
         /** `discarded` counts the changes a rolled-back savepoint undid:
          * total_changes keeps them, the capture table does not. */
         return (discarded = 0n) => {
           const changes = snapshot.all();
-          return encode(partition, changes, count() - before - discarded);
+          if (stray.get()) invalidChange();
+          // The rows that the schema's triggers keep count twice as well: once
+          // themselves and once for the trigger that counts them here.
+          const derived = (kept.get()?.count ?? 0n) * 2n;
+          return encode(
+            partition,
+            changes,
+            count() - before - discarded - derived,
+          );
         };
       };
     },

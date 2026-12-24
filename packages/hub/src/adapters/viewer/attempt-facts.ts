@@ -50,6 +50,7 @@ const FOLLOWUPS: Record<
   working: "Its follow-up is under way.",
   unsettled:
     "Its follow-up waits until it is known how an earlier write ended.",
+  waiting: "Its follow-up waits for the tracker's request limit.",
   held: "Its follow-up waits until the hold or stop is released.",
   person: "Its follow-up failed too often, so a person takes over or retries.",
   done: "Its follow-up is done.",
@@ -58,12 +59,15 @@ const FOLLOWUPS: Record<
 /** How the pull request of this work ended, and where its follow-up stands. */
 export function settledText({ settled }: WorkItem): string[] {
   if (!settled) return [];
-  const { prNumber, settlement, followup } = settled;
+  const { prNumber, settlement, followup, followupUntilMs } = settled;
   if (settlement.outcome !== "merged")
     return [`Pull request #${prNumber} was closed without a merge.`];
   return [
     `Pull request #${prNumber} was merged as ${settlement.mergeSha.slice(0, 12)}.`,
     ...(followup ? [FOLLOWUPS[followup]] : []),
+    ...(followupUntilMs === undefined
+      ? []
+      : [`No machine starts it before ${time(followupUntilMs)}.`]),
   ];
 }
 

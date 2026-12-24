@@ -3,6 +3,7 @@
 // caller applies the viewer's scope to every row it builds from them.
 import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
+import { followupWaitDeadlinesAfter } from "./followup-waits.ts";
 import {
   type Decision,
   first,
@@ -157,6 +158,7 @@ function lapsed(
     sql`SELECT work_id AS id FROM attempt WHERE p='work' AND terminal IS NULL AND ${ended}
       UNION SELECT work_id FROM offer WHERE p='work' AND status='pending' AND ${ended}
       UNION SELECT id FROM (${sourceIneligibleDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
+      UNION SELECT id FROM (${followupWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
       UNION SELECT pull_id FROM merge_wish WHERE p='work'
         AND json_extract(body,'$.wish.stage') IN ('waiting','checking','sending')
         AND json_extract(body,'$.wish.endsAtMs')>${fromMs}

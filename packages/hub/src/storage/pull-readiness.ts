@@ -4,11 +4,13 @@ import { publisherBasePending } from "./base-mergeability.ts";
 // the pull projection. Both replay through the existing durable tables.
 import { sql } from "drizzle-orm/sql";
 import {
+  FAILED_CHECK_NAMES,
   judgePull,
   MERGE_REASONS,
   type MergeReason,
   type PullJudgment,
   type PullReadinessFacts,
+  UNREAD_FACTS,
 } from "../core/pull-readiness.ts";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { decidedNow } from "./records.ts";
@@ -274,6 +276,7 @@ function recordedVerdict(
   return {
     checkedAtMs: event.occurredAtMs,
     ...fileFacts(event.body.facts, item),
+    ...blockerFacts(verdict as PullJudgment),
     reasons: Array.isArray(reasons)
       ? MERGE_REASONS.filter((reason) => reasons.includes(reason))
       : ["evidence"],
@@ -281,6 +284,30 @@ function recordedVerdict(
       checks === "failed" || checks === "queued" || checks === "passed"
         ? checks
         : null,
+  };
+}
+
+/** The failed checks and unread facts a stored verdict names, where they are
+ * of the expected form. An older verdict names neither. */
+function blockerFacts({
+  failedChecks,
+  unread,
+}: PullJudgment): Pick<PullJudgment, "failedChecks" | "unread"> {
+  const names =
+    Array.isArray(failedChecks) &&
+    failedChecks.length <= FAILED_CHECK_NAMES &&
+    failedChecks.every(
+      (name) =>
+        typeof name === "string" && name.length > 0 && name.length <= 256,
+    )
+      ? [...new Set(failedChecks)]
+      : [];
+  const facts = Array.isArray(unread)
+    ? UNREAD_FACTS.filter((fact) => unread.includes(fact))
+    : [];
+  return {
+    ...(names.length ? { failedChecks: names } : {}),
+    ...(facts.length ? { unread: facts } : {}),
   };
 }
 

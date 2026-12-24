@@ -509,15 +509,17 @@ grow. The added time is calculated for a round trip of 0.5 ms:
 | Call                                   | Statements | Added time |
 | -------------------------------------- | ---------: | ---------: |
 | Claim                                  |         63 |      32 ms |
-| First page, 1,000 open pull requests   |        408 |      0.2 s |
+| First page, 1,000 open pull requests   |        197 |      0.1 s |
 | A later page of the same list          |          7 |       4 ms |
 
 **So PostgreSQL serves nobody until two limits hold:**
 
 - The first page with 1,000 open pull requests takes less than 1 s with the
-  database 0.5 ms away. The Hub reads a hundred items together, on both
-  engines. Item by item, the same page took 57,509 statements, or 29 s. The
-  whole time is still to be measured on PostgreSQL.
+  database 0.5 ms away. The Hub reads two hundred items together, on
+  both engines. Item by item, the same page took 57,509 statements, or 29 s.
+  With its reads answered by PostgreSQL the page takes 0.5 to 0.6 s on a
+  machine that also runs other tests. When every core of the machine has more
+  work than it can do, both engines take two to four times as long.
 - No single request keeps the Hub waiting for the database longer than the
   deadline, however many statements it sends.
 

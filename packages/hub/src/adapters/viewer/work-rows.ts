@@ -36,6 +36,7 @@ import {
   sourceEnd,
 } from "./merge-facts.ts";
 import type { WorkRepository } from "../../storage/work-repositories.ts";
+import { changeAreasOf } from "./change-area-row.ts";
 import { linkFacts } from "./work-links.ts";
 
 type Row = ViewerRowUpdate;
@@ -523,6 +524,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...timesOf(work, linked, repoId, visibleHostIds, nowMs),
       ...runFactsOf(work, repoId, hostVisible),
       ...mergeRow(work, repoId, nowMs),
+      ...changeAreasOf(work),
       state: stateOf(work, nowMs, hostVisible),
       evidenceRevision,
       updatedAtMs: Math.max(

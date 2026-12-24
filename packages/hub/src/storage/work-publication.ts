@@ -18,6 +18,8 @@ export interface SettledPull {
   readonly settlement: Settlement;
   /** Only after a merge. */
   readonly followup?: FollowupState["kind"];
+  /** When a follow-up that waits for a request limit goes on. */
+  readonly followupUntilMs?: number;
 }
 
 interface PullState {
@@ -57,11 +59,14 @@ function settledPull(
     pullId,
     nowMs,
     sharedOpenings ? { openings: () => sharedOpenings.pulls } : undefined,
-  )?.kind;
+  );
   return {
     prNumber: Number(pullId.split(":").at(-1)),
     settlement,
-    ...(followup ? { followup } : {}),
+    ...(followup ? { followup: followup.kind } : {}),
+    ...(followup?.kind === "waiting"
+      ? { followupUntilMs: followup.untilMs }
+      : {}),
   };
 }
 

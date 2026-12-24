@@ -158,18 +158,9 @@ function stepsOf(tx: Queries, pulls: readonly SourceItemRef[]) {
     state: string | null;
     closed_ms: bigint | number | null;
   }>(
-    sql`SELECT p,binding,observed_ms,head,state,closed_ms FROM (
-        SELECT p,binding,observed_ms,revision,head,state,closed_ms,
-          LAG(head) OVER (PARTITION BY p,binding ORDER BY observed_ms,revision) AS earlier
-        FROM (SELECT o.p,o.binding,o.observed_ms,o.revision,
-            json_extract(o.details,'$.observation.headSha') AS head,
-            json_extract(o.details,'$.observation.state') AS state,
-            json_extract(o.details,'$.observation.closedAtMs') AS closed_ms
-          FROM ${eachPull(pulls)} CROSS JOIN observation AS o ON o.p=k.p AND o.binding=k.item
-          WHERE +o.source='forge' AND json_extract(o.details,'$.trust')='trusted')
-        WHERE length(head)=40 AND head NOT GLOB '*[^0-9a-f]*')
-      WHERE head IS NOT earlier OR state IN ('closed','merged')
-      ORDER BY observed_ms,revision`,
+    sql`SELECT c.p,c.binding,c.observed_ms,c.head,c.state,c.closed_ms
+      FROM ${eachPull(pulls)} CROSS JOIN head_change AS c ON c.p=k.p AND c.binding=k.item
+      ORDER BY c.observed_ms,c.revision,c.event_id`,
   );
   return grouped(
     rows.map((row) => {
