@@ -8,6 +8,7 @@
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import type { Facet } from "../../../../../../plugin/shared/tracker/port.ts";
 import { adfToMarkdown } from "./adf.ts";
+import { type AdfReading, readAdf } from "./adf-shape.ts";
 import type { JiraStatus, StateInput } from "./model.ts";
 import { JiraApiError } from "./transport.ts";
 import { isoFromMs, parseMs } from "../../../../../../plugin/shared/time.ts";
@@ -84,6 +85,8 @@ export interface JiraIssue {
   url: string;
   title: string;
   description: string;
+  descriptionIncomplete?: true;
+  labelsIncomplete?: true;
   status: JiraStatus;
   resolution: string | null;
   resolutionDate: string | null;
@@ -273,6 +276,13 @@ function nameOf(v: unknown, where: string): string | null {
   return isRecord(v) ? str(v.name, `${where}.name`) : null;
 }
 
+/** What Jira showed of a description: an ADF document, plain text, or null
+ * when it is empty. An omitted field or a value of another shape was not
+ * shown. */
+function descriptionReading(v: unknown): AdfReading {
+  return v === null || typeof v === "string" ? "complete" : readAdf(v);
+}
+
 /**
  * A search result or an issue read as the adapter's record; the values of
  * `fieldLabels` join its labels, and those of `facetFields` (the fields a
@@ -293,12 +303,15 @@ export function parseIssue(
   const jiraLabels = labelsOf(f.labels, at("labels"));
   const asked = (id: string) =>
     requested.includes(id) || requested.includes("*all");
+  const reading = descriptionReading(f.description);
   return {
     id: String(raw.id ?? ""),
     key,
     url: `${site}/browse/${key}`,
     title: optStr(f.summary, at("summary")) ?? "",
-    description: adfToMarkdown(f.description),
+    description: reading === "unread" ? "" : adfToMarkdown(f.description),
+    ...(reading === "complete" ? {} : { descriptionIncomplete: true }),
+    ...(f.labels == null ? { labelsIncomplete: true } : {}),
     status: statusOf(f.status, at("status")),
     resolution: nameOf(f.resolution, at("resolution")),
     resolutionDate: optIso(f.resolutiondate, at("resolutiondate")),

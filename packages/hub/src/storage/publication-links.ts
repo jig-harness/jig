@@ -94,9 +94,9 @@ export function* publicationLinks(
       SELECT e.work_id AS id,'issue' AS kind,e.effect_row
       FROM proven AS e WHERE e.work_id IN (SELECT id FROM requested WHERE kind='issue')
       UNION ALL
-      SELECT r.id,r.kind,e.effect_row
-      FROM proven AS e JOIN requested_pulls AS r ON r.number=e.number
-      WHERE ${opensPullInRepo(sql`r.forge`, sql`r.repo`)}
+      SELECT pull.id,pull.kind,e.effect_row
+      FROM proven AS e JOIN requested_pulls AS pull ON pull.number=e.number
+      WHERE ${opensPullInRepo(sql`pull.forge`, sql`pull.repo`)}
     ), opened AS (
       SELECT r.id AS requested_id,e.work_id,e.attempt_no,
         CASE WHEN r.kind='pull' THEN r.id END AS pull_id,${openedPullNumber} AS number,
