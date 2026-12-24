@@ -180,7 +180,10 @@ and Linear issues as before.
    "GitHub, else Linear" tests; the tracker-assignment claim key includes
    the source instance, and leases and offers stored without it keep
    counting; the app accepts issue identifiers that are not UUIDs. An
-   earlier release cannot read an offer stored with the new key. Proved by
+   earlier release cannot read an offer stored with the new key, so the Hub
+   stores the key without the instance until `sourceInstanceClaimKeys` is
+   on. A later release turns it on, once the release to return to reads
+   both keys. Two sources of one kind need it on. Proved by
    every GitHub and Linear suite passing unchanged, and by a fake third
    source carried through offer, lease and claim.
 2. **Source kinds in the Hub's configuration.** The configuration lists
