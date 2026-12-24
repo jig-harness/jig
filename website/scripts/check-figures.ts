@@ -7,7 +7,8 @@
  *  - on 1280 by 720, a control of the first figure or the beginning of its
  *    explanation lies outside the unscrolled window;
  *  - on a phone (390 by 700), a control or an explanation of an opening figure
- *    is out of view before anyone scrolls, or an explanation is out of view at the moment its
+ *    is out of view before anyone scrolls (a drawing in steps and a part's
+ *    named facts may run on below), or an explanation is out of view at the moment its
  *    control can first be pressed on the way down the page;
  *  - a press moves the page: its height, scroll position, headline, address
  *    or history;

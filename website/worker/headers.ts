@@ -47,6 +47,10 @@ const APP = [
   "frame-ancestors 'self'",
 ].join("; ");
 
+/** The scripts the policy of an address lets a page carry in itself. */
+export const inlineScriptsAt = (pathname: string): readonly string[] =>
+  pathname.startsWith(FRAMED) ? [] : INLINE_SCRIPTS;
+
 const headersFor = (pathname: string): Record<string, string> => {
   const framed = pathname.startsWith(FRAMED);
   return {

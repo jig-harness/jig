@@ -54,4 +54,12 @@ export const install = (): Install => installFrom(read(FROM));
  * an address after each part of its path. Joined, they are the command.
  */
 export const breakable = (command: string): string[] =>
-  command.match(/\s+|[^\s/]*\/\/[^\s/]*\/?|[^\s/]+\/?|\//g) ?? [];
+  command
+    .split(/(\s+)/)
+    .flatMap((word) => {
+      const [scheme, path] = word.split("://");
+      if (!path) return [word];
+      const [host = "", ...parts] = path.split(/(?<=\/)/);
+      return [`${scheme}://${host}`, ...parts];
+    })
+    .filter(Boolean);

@@ -39,4 +39,5 @@ test("breaks a command only between words and after a part of an address", () =>
     "team/",
     "jig.git#stable",
   ]);
+  expect(breakable("/jig:audit")).toEqual(["/jig:audit"]);
 });

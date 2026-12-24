@@ -346,10 +346,12 @@ These rules bind everything a reader can press:
   by 790 the first figure of a page and its explanation are in view before
   anyone scrolls, and a later figure fits the window whole. At 1280 by 720 the
   chosen station and the beginning of its explanation are. On a phone (390 by
-  700) a page under How it works opens with its figure whole, controls and
-  explanation, and its first sentence stands after it. Any other explanation is
-  in view from the moment its control can be pressed: it stays at the window's
-  edge while the figure passes. Where the height is short on a wide window, the
+  700) a page under How it works opens with its figure: every control and what
+  it says are in view before anyone scrolls, and the page's first sentence
+  stands after the figure. A drawing in steps may run on below its text, and a
+  part's named facts below what it says. In any other figure the explanation, or
+  the first 160 pixels of a longer one, is in view from the moment its control
+  can be pressed: it stays at the window's edge while the figure passes. Where the height is short on a wide window, the
   explanation stands beside the drawing. `bun run check-figures`,
   in `website/` after a build, presses every control and measures this and the
   next rule.
