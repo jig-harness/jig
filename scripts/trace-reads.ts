@@ -1,13 +1,10 @@
-// Scope: the read audit that holds a check to its input model
-// (scripts/scope-inputs.ts). Two callers run it: each generated-file check
-// (scripts/check-generated-files.ts) and each modelled gate stage that runs
-// (scripts/gates-stage-scope.ts, such as `bun run build`). The check runs
-// under strace, which records every path any process of the check names to
-// the kernel: files opened or probed, directories listed, programs started.
-// Each path inside the repository must be one of the check's inputs, or the
-// audit reports it, so the model the gate planner skips by is never narrower
-// than what the check reads. Linux only (strace); CI runs it on every
-// generated-file check and modelled stage it runs.
+// Scope: the read audit that holds a check (each generated-file check, and
+// each modelled gate stage that runs, such as `bun run build`) to its input
+// model (scripts/scope-inputs.ts). The check runs under strace, which records
+// every path any of its processes names to the kernel: files opened or probed,
+// directories listed, programs started. Each path inside the repository must
+// be an input of the check, or the audit reports it, so the model the gate
+// planner skips by is never narrower than what the check reads. Linux only.
 //
 // What counts, per path inside the repository (after resolving symlinks, so
 // a read through `node_modules/<workspace link>` counts as the package file
