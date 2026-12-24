@@ -165,6 +165,11 @@ export const FIXED_PAGES: Readonly<Record<string, readonly Link[]>> = {
       note: "what runs where in your session and with a hub, what each part may do, what one issue leaves behind, and what happens when a part is out of reach",
     },
     {
+      title: "Models and learning",
+      route: "/models-and-learning/",
+      note: "how a repository's rules choose a level of model for each issue, what happens when an account runs out, how models are compared, and how a mistake becomes a rule a person approved",
+    },
+    {
       title: "How it works, in full",
       route: "/docs/how-it-works/",
       note: "the exact rules: the stations, what a hub starts and never does, deciding what to build, the scaffolding, the learning loop, and what stays with a person",

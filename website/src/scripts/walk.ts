@@ -5,13 +5,9 @@
  * it there; Play goes on from there, or from the start again after the last.
  * The controls and the texts are scripts/pick.ts's.
  */
-import { shownAt } from "../lib/stepped.ts";
+import { dwellFor, shownAt } from "../lib/stepped.ts";
 import { motion, onMotion, setMotion, watchView } from "./motion.ts";
 import { choose } from "./pick.ts";
-
-/** Reading time at about 200 words a minute, with time to find the change. */
-const dwellFor = (text: string): number =>
-  1800 + text.trim().split(/\s+/).length * 290;
 
 function setUp(figure: HTMLElement): void {
   const texts = [...figure.querySelectorAll<HTMLElement>("[data-for]")];

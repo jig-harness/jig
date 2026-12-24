@@ -72,6 +72,7 @@ export const NAV: readonly NavEntry[] = [
   },
   { label: "Dashboard", href: "/dashboard/" },
   { label: "Security", href: "/security/" },
+  { label: "Models and learning", href: "/models-and-learning/" },
   {
     label: "Adopt",
     href: "/adopt/",

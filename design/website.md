@@ -79,6 +79,7 @@ These rules bind every page:
 | **How it works** `/factory/` | Overview, The line, With a hub, Architecture `/factory/architecture/` | Evaluator: what runs where, and who decides? |
 | **Dashboard** `/dashboard/` | The dashboard itself, running on sample data | Evaluator: what will I see and do? |
 | **Security** `/security/` | One page | Head of information security (CISO): what can an agent reach, and what is missing? |
+| **Models and learning** `/models-and-learning/` | One page | Evaluator: which model does which work, what does it cost, and how do Jig's rules change? |
 | **Adopt** `/adopt/` | Getting started, the guides, the plugin, configuration, extending, mechanisms | Adopter: how do I start? |
 | **Docs** `/docs/` | Index of all reference pages, modules, skills, principles, glossary, the Protocol, what's new, statistics | Adopter, agent: where is the exact rule? |
 
@@ -86,7 +87,6 @@ These pages follow later, and join the menu when they are live:
 
 | Page | Reader and question |
 |------|---------------------|
-| **Models and learning** `/models-and-learning/` | Evaluator: how is a model chosen, and how does Jig improve? |
 | **Why Jig**, under How it works | Evaluator: why this, and not something else? |
 
 - **Published together.** The pages of the first table go live in one
@@ -290,8 +290,6 @@ maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions
 | `/` | README.md, FACTORY.md | [the home page](#the-home-page): the scene that explains the steps, a figure for each way to run Jig, the dashboard's pictures and the audit command |
 | `/dashboard/` | `packages/app`, the [hub operator guide](../packages/hub/README.md) | [the dashboard, running on sample data](#the-dashboard-page) on a desktop and a phone; what a person with a grant can do, and the hub's status |
 | `/docs/` | the route and document indexes | the front of the documentation: the audit command, rows to every guide and reference page, every module and skill by name, and the copies made for agents |
-| `/models-and-learning/` (later) | to be named by the page's pull request | how a model is chosen and how Jig improves, each point with its gap |
-| `/security/` | website/src/lib/security.ts, from SECURITY.md, the hub and package guides, CONFIGURATION.md and the hub's code | where code, credentials and records go in a session and with a hub, what an isolated agent can do after it has read hostile text, and the rest of a review, each point beside what is missing |
 | `/features/` | FEATURES.md, the plugin README's skill tables, ROADMAP.md, FACTORY.md | reference under Docs: what a team gets, a section per feature with its problem, its prose, the skills that run it, the modules that state the practice, its stations and what is on the roadmap |
 | `/modules/` | modules/README.md, profiles.yaml | every module at three levels, in id order, with a profile switch, scaffolding jobs and the skills that run each |
 | `/modules/<Mn>/` | the module README, its criteria YAML, its mappings.md | the rule, what each level asks with the criteria the audit checks, how to adopt it, the mechanics, a link to its mappings, and at the top the commands, scaffolding job, target per profile and adoption order |
@@ -300,6 +298,7 @@ maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions
 | `/factory/line/` | FACTORY.md | the line, its stations: a map with the repair loop and what the hub can start, a panel per station (what arrives, what it hands on, who acts), and what must hold before a person merges; `/factory/execution/`, its address before, forwards to it |
 | `/factory/unattended/` | FACTORY.md, packages/hub/README.md | who starts the work: a hub, two machines and three issues in steps (a question waits, a machine disappears, another takes over), and one issue whose situation the reader sets to see what the hub does with it |
 | `/factory/architecture/` | docs/architecture/hub.md, the hub's tests | what runs where: the parts of a session and of a hub with what each may do, what one issue leaves behind, why a new commit needs a new review, and what happens when a part is out of reach |
+| `/models-and-learning/` | plugin/CONFIGURATION.md § routing, packages/hub/README.md, the review-reflections skill, M8 | which model does which work: an issue whose kind, size and risk the reader sets, with the level Jig's default rules give it (`model-choice.test.ts` compares them with do-item's own); two accounts of a machine in steps, one of them at its limit; the report that compares models in its empty form; and how a mistake becomes a rule that can be taken back. `website/src/lib/models.ts` names the source of each statement and `models.test.ts` fails when one is gone |
 | `/docs/how-it-works/` | FACTORY.md | the document in full, with an anchor per heading. `/factory/design/`, `/factory/scaffolding/` and `/factory/learning-loop/` forward to its sections |
 | `/docs/evidence/` | website/src/lib/architecture.ts, website/src/lib/security.ts | the tests, proofs, documents and code that hold what the architecture and security pages say; `architecture.test.ts` fails when one is gone |
 | `/adopt/` | plugin/README.md for the commands and the agent prompt | the visitor's page: the install commands per agent tool, what happens during an audit as a station map, the parts of its report drawn with sample data, and what to do next in an existing repository or a new project |

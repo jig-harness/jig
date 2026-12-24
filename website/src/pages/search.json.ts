@@ -110,6 +110,11 @@ const PAGES: [string, string, string][] = [
     "security ciso data credentials tokens secrets isolation sandbox prompt injection hostile issue provider privacy retention audit log encryption backup single sign-on sbom vulnerability report supply chain",
   ],
   [
+    "Models and learning: which model does which work",
+    "/models-and-learning/",
+    "model choice routing level tier simple standard complex effort claude codex sonnet opus account usage limit cost price spend cap rounds compare performance learning mistake rule check reflection withdraw",
+  ],
+  [
     "The line",
     "/factory/line/",
     "line execution work item pull request loop pick up build open drive repair merge follow up stations rails",
