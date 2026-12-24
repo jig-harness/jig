@@ -11,6 +11,8 @@ release: patch
   first stopped, so both stood down and the started item had no worker. The
   one listed first now reads until that record lands, and so keeps the item.
   It reads this long only while every claim it waits on is listed after its
-  own marker, and for at most the ten minutes a marker holds the item. A claim
-  that crashed before recording its outcome leaves it standing down
-  `unresolved` then, for a person to check.
+  own marker, and at most until its own marker lapses, ten minutes after its
+  post was sent. A claim that crashed before recording its outcome leaves it
+  standing down `unresolved` then, for a person to check. No claim takes an
+  item back once its own marker has lapsed, since a new claim may hold the
+  item by then.
