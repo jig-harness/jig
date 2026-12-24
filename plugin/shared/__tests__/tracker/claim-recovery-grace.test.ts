@@ -42,12 +42,16 @@ const comment = (id: string, body: string, at = START): CommentFact => ({
   trusted: true,
 });
 
-/** The other attempt's marker and the outcome it records, both of `at`. */
-function otherAttempt(outcome: ClaimOutcome, at = START) {
-  const facts = { attempt: "other", at: isoFromMs(at) };
+/** Another attempt's marker and the outcome it records, both of `at`. */
+function otherAttempt(outcome: ClaimOutcome, at = START, attempt = "other") {
+  const facts = { attempt, at: isoFromMs(at) };
   return {
-    marker: comment("x", claimMarkerBody({ ...facts, ...FACTS }), at),
-    recorded: comment("x-outcome", claimOutcomeBody({ ...facts, outcome }), at),
+    marker: comment(attempt, claimMarkerBody({ ...facts, ...FACTS }), at),
+    recorded: comment(
+      `${attempt}-outcome`,
+      claimOutcomeBody({ ...facts, outcome }),
+      at,
+    ),
   };
 }
 
@@ -270,4 +274,25 @@ it("still claims over a later marker while its own marker holds", async () => {
   const { out } = await outlastedBy([marker], 60_000);
   expect(out).toMatchObject({ outcome: "claimed" });
   expect(out.recovery).toBeUndefined();
+});
+
+it("stands down as held when an earlier marker also still holds and the later claim recorded that it claimed the item", async () => {
+  // Created a second earlier: no tie, and it never records an outcome.
+  const before = otherAttempt("unresolved", START - 1_000, "before");
+  const { marker, recorded } = otherAttempt("claimed", TAKEN_AT);
+  const { out } = await claimAgainst(
+    ({ read, posted }) =>
+      read === 1 ? [...posted] : [before.marker, ...posted, marker, recorded],
+    { writeMs: CLAIM_LAPSE_MS + 60_000 },
+  );
+  expect(out).toMatchObject({ outcome: "stood_down", recovery: "held" });
+});
+
+it("stands down as held when its own marker is gone and the later claim recorded that it claimed the item", async () => {
+  const { marker, recorded } = otherAttempt("claimed", TAKEN_AT);
+  const { out } = await claimAgainst(
+    ({ read, posted }) => (read === 1 ? [...posted] : [marker, recorded]),
+    { writeMs: CLAIM_LAPSE_MS + 60_000 },
+  );
+  expect(out).toMatchObject({ outcome: "stood_down", recovery: "held" });
 });

@@ -235,12 +235,18 @@ function earlier(v: View, attempt: string): Marker[] | "missing" {
 }
 
 /**
- * The markers listed after `attempt`'s own that still hold. Whether one has
- * lapsed in turn is not asked: its attempt may have recorded `claimed` first.
+ * The markers listed after `attempt`'s own that still hold or, with its own
+ * gone, those posted after it, by the time its marker carried when it was
+ * last seen. Whether one has lapsed in turn is not asked: its attempt may
+ * have recorded `claimed` first.
  */
-function laterHolding(v: View, attempt: string): Marker[] {
+function laterHolding(v: View, attempt: string, ownAt: number): Marker[] {
   const at = v.markers.findIndex((m) => m.attempt === attempt);
-  return v.markers.slice(at + 1).filter((m) => !released(v, m.attempt));
+  return (
+    at < 0
+      ? v.markers.filter((m) => m.createdAt > ownAt)
+      : v.markers.slice(at + 1)
+  ).filter((m) => !released(v, m.attempt));
 }
 
 /**
@@ -401,26 +407,26 @@ export async function claimWithMarker(
       marker: { posted: true, confirmed: false, reason: reasonOf(error) },
     };
   }
-  let now = earlier(after, attempt);
-  // Past its lapse this attempt's marker no longer refused a new claim. A
-  // release the first listing showed counts, though this one may lag.
-  if (now !== "missing" && now.length === 0 && clock.now() >= lapsesAt)
-    now = laterHolding(after, attempt).filter(
-      (m) => !released(first, m.attempt),
-    );
-  if (now !== "missing" && now.length === 0) {
-    await record("claimed");
-    return { ...result, marker: { posted: true, confirmed: true } };
-  }
   // The read before the write listed this attempt's own marker, or it refused.
   const ownAt = (first.markers.find((m) => m.attempt === attempt) as Marker)
     .createdAt;
-  // The markers in question that `after` lists or, with its own gone, those that may precede it.
-  return recover(
-    (now === "missing" ? postedBefore(after, attempt, ownAt) : now).map(
-      (m) => m.attempt,
-    ),
-  );
+  const now = earlier(after, attempt);
+  // The earlier markers `after` lists or, with its own gone, those that may precede it.
+  const before = now === "missing" ? postedBefore(after, attempt, ownAt) : now;
+  // Past its lapse this attempt's marker no longer refused a new claim, so
+  // the markers after it are in question too. A release the first listing
+  // showed counts, though this one may lag.
+  const later =
+    clock.now() >= lapsesAt
+      ? laterHolding(after, attempt, ownAt).filter(
+          (m) => !released(first, m.attempt),
+        )
+      : [];
+  if (now !== "missing" && before.length === 0 && later.length === 0) {
+    await record("claimed");
+    return { ...result, marker: { posted: true, confirmed: true } };
+  }
+  return recover([...before, ...later].map((m) => m.attempt));
 
   /**
    * Settle who owns the item this attempt has written, from the outcome
