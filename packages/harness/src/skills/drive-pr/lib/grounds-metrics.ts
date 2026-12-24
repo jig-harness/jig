@@ -202,7 +202,8 @@ function readBotGrounds(sample: PrSample, input: GroundsReplayInput) {
   const verdicts = new Map(input.ladderVerdicts?.map((v) => [v.key, v]));
   const ungrounded: (RecordedLadderVerdict | undefined)[] = [];
   for (const claim of severeClaims(sample, input.summaryFindings ?? [])) {
-    const bucket = (byAuthor[claim.reviewer] ??= emptyGrounds());
+    const bucket = byAuthor[claim.reviewer] ?? emptyGrounds();
+    byAuthor[claim.reviewer] = bucket;
     // A recorded judgment applies only to the severity it was made for.
     const recorded = verdicts.get(claim.key);
     const verdict =

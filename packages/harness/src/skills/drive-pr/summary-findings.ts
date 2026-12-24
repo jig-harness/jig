@@ -165,8 +165,7 @@ export interface SummaryFinding {
   /** A `categories` token from `.config/review-triage.yaml`, or `unknown` — see `categoryOf`. */
   category: string;
   text: string;
-  /** The login whose summary or review body states it; absent when not known. */
-  reviewer?: string;
+  reviewer?: string | undefined; // the login whose summary states it
   addressed: boolean;
   backlogEvidence?: BacklogEvidence;
   answerOutcome?: string;
@@ -323,10 +322,7 @@ export interface ClassifyInput {
    * summary-only finding on `a.ts` forever. And it is keyed per FINDING, not
    * per path, so when two findings target `a.ts` and only one gets a thread,
    * the other still counts as open work instead of being suppressed by its
-   * neighbour.
-   */
-  /**
-   * One entry per inline comment the reviewer anchored THIS round, duplicates
+   * neighbour. One entry per inline comment the reviewer anchored THIS round, duplicates
    * preserved. A Set here would be the bug: `path:line` is a position, not an
    * identity, so deduplicating it makes one comment stand for any number of
    * findings sharing that position.
@@ -359,7 +355,7 @@ export function classify(input: ClassifyInput): SummaryReport {
     const answer = input.addressedOutcomes?.get(f.fingerprint);
     findings.push({
       ...f,
-      ...(input.stickyAuthor ? { reviewer: input.stickyAuthor } : {}),
+      reviewer: input.stickyAuthor ?? undefined,
       addressed: addressedFingerprints.has(f.fingerprint),
       ...(answer !== undefined
         ? {
