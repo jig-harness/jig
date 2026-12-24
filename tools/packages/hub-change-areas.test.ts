@@ -259,7 +259,14 @@ test("pulls against one base commit share a single read of its catalog", async (
 test("a glob whose pattern could backtrack on a long name is invalid", () => {
   const area = (glob: string) =>
     declaration(`areas:\n  a:\n    paths: ["${glob}"]\n`);
-  for (const glob of ["src/*a*b", "**/x/**", "src/a**", "*a*a*a*b"])
+  for (const glob of [
+    "src/*a*b",
+    "**/x/**",
+    "src/a**",
+    "*a*a*a*b",
+    "{a,aa}{a,aa}{a,aa}b",
+    "src/{*.ts,*.js}",
+  ])
     expect(changeAreaFacts(area(glob), FILES, BASE)).toEqual({
       state: "unknown",
       reason: "invalid-declaration",

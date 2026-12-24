@@ -54,9 +54,12 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 /** Whether a glob's compiled pattern matches in bounded time: one `*` within
- * a path segment, and `**` only as a whole segment and only once. Wider
- * shapes backtrack on long names, and the plugin's own catalogs need none. */
+ * a path segment, `**` only as a whole segment and only once, and one brace
+ * group of plain alternatives. Wider shapes backtrack on long names, and the
+ * plugin's own catalogs need none. */
 function boundedShape(glob: string): boolean {
+  const braces = glob.split("{").length - 1;
+  if (braces > 1 || (braces === 1 && /\{[^}]*[*{]/.test(glob))) return false;
   let spans = 0;
   for (const segment of glob.split("/")) {
     if (segment === "**") spans += 1;
