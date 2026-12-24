@@ -215,11 +215,20 @@ test("an attempt that was interrupted while it wrote leaves its links with what 
 test("a link that does not fit whole is left out, and one that an older host cut is not linked", async () => {
   await using on = await mergedPull();
   const long = `${FILED}?${"x".repeat(930)}`;
-  await on.report(await on.claimed(), {
+  const first = await on.claimed();
+  const failed = {
     state: "failed",
     reason: "Closing the issue did not succeed",
     written: [{ action: "create-followup", url: long }, written[1]],
-  });
+  } as const;
+  const told = terminalResult(
+    { claim: first as unknown as PublicationClaim },
+    { end: failed, endedAtMs: 0 },
+  );
+  expect("summary" in told && told.summary).toBe(
+    `Filed ${long}\n${failed.reason}`.slice(0, 1_024),
+  );
+  await on.report(first, failed);
   expect((await on.row()).followupWrites).toEqual([
     { what: "Filed", url: long },
   ]);

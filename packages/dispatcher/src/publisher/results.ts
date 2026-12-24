@@ -280,7 +280,8 @@ function afterWrites(
 ): string {
   const lines: string[] = [];
   let room = RESULT_SUMMARY_LIMIT;
-  for (const line of written.map(writeLine)) {
+  for (const write of written) {
+    const line = writeLine(write);
     if (line.length >= room) continue;
     lines.push(line);
     room -= line.length + 1;
