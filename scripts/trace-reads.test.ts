@@ -816,15 +816,13 @@ describe("the audit around a real check", () => {
     temps.push(dir);
     const read = `10 openat(AT_FDCWD</repo>, "a.ts", O_RDONLY) = 3`;
     const lost = `${LOST_CALL_PROBLEM} 11, so what that call read is unknown`;
+    const firstTrace = `${read}\n11  <... ??? resumed>)                = ?\n10 +++ exited with 0 +++\n`;
     // The first run's trace holds a lost resumed call and ends with exit 0;
     // the repeat (a real process under the bounded runner) leaves `next`.
-    const audited = async (next: string) => {
+    const audited = async (next: string, maxBytes?: number) => {
       const trace = join(dir, "trace");
       const replacement = join(dir, "next");
-      writeFileSync(
-        trace,
-        `${read}\n11  <... ??? resumed>)                = ?\n10 +++ exited with 0 +++\n`,
-      );
+      writeFileSync(trace, firstTrace);
       writeFileSync(replacement, next);
       const run = {
         command: [
@@ -836,21 +834,45 @@ describe("the audit around a real check", () => {
         // The test removes `dir` itself.
         cleanup: () => undefined,
       };
-      const violations = await auditTracedRun(run, dir, () =>
-        auditTraceFile(trace, inputs(["a.ts"]), tree(["a.ts"]), ROOT, none, []),
-      );
+      const audit = () =>
+        auditTraceFile(
+          trace,
+          inputs(["a.ts"]),
+          tree(["a.ts", "b.ts"]),
+          ROOT,
+          none,
+          [],
+          maxBytes,
+        );
+      const violations = await auditTracedRun(run, dir, audit, maxBytes);
       return violations.map((v) => v.problem);
     };
-    expect(await audited(`${read}\n10 +++ exited with 0 +++\n`)).toEqual([]);
+    // Each trace names its own first process.
+    const again = `20 openat(AT_FDCWD</repo>, "a.ts", O_RDONLY) = 3`;
+    expect(await audited(`${again}\n20 +++ exited with 0 +++\n`)).toEqual([]);
+    // The repeat's trace decides the audit, so its reads are held to the
+    // inputs as the first run's are.
+    expect(
+      await audited(
+        `${again}\n20 openat(AT_FDCWD</repo>, "b.ts", O_RDONLY) = 3\n20 +++ exited with 0 +++\n`,
+      ),
+    ).toEqual(["reads a file that is not an input"]);
     // A whole trace that does not show the first process ending, or shows it
     // ending otherwise, is no evidence of what the first run read.
-    expect(await audited(`${read}\n`)).toEqual([
+    expect(await audited(`${again}\n`)).toEqual([
       lost,
       "could not be traced again after a lost call: the repeat left a trace that does not show it ending",
     ]);
-    expect(await audited(`${read}\n10 +++ exited with 1 +++\n`)).toEqual([
+    expect(await audited(`${again}\n20 +++ exited with 1 +++\n`)).toEqual([
       lost,
       "could not be traced again after a lost call: the repeat exited 1, not the first run's 0",
+    ]);
+    // A repeat's trace over the bound is not read for its end either.
+    const large = `${`${again}\n`.repeat(8)}20 +++ exited with 0 +++\n`;
+    const first = Buffer.byteLength(firstTrace);
+    expect(await audited(large, first)).toEqual([
+      lost,
+      `could not be traced again after a lost call: the repeat left a trace of ${Buffer.byteLength(large)} bytes, over the ${first} the audit reads`,
     ]);
   });
 

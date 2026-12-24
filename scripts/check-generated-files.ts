@@ -14,7 +14,7 @@
 // under the read audit (scripts/trace-reads.ts): a check that reads a file
 // outside its input model is a finding, so the model the planner skips by
 // stays true. Run alone, this script runs every check and audits none.
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { runShell } from "../lib/bounded-shell.ts";
 import { cli } from "../lib/cli.ts";
@@ -30,6 +30,7 @@ import { byCheck, checkInputs, workingTree } from "./scope-inputs.ts";
 import {
   auditTraceFile,
   auditWithRetries,
+  MAX_TRACE_BYTES,
   rootExit,
   type TracedCommand,
   tracedCommand,
@@ -54,7 +55,8 @@ const SHOWN = 20;
  * Runs `run` again under the bounded runner the original used (its deadline,
  * its process-tree cleanup) and says why the repeat cannot stand in for the
  * first run, if it cannot: it timed out, was killed or left processes
- * running, was cut off or could not start, or ended with a different exit
+ * running, was cut off or could not start, left a trace over the `maxBytes`
+ * the audit reads (not read for its end), or ended with a different exit
  * than the first run's trace shows.
  */
 export async function repeatTraced(
@@ -62,6 +64,7 @@ export async function repeatTraced(
   root: string,
   before: number | undefined,
   exitNow: () => number | undefined,
+  maxBytes = MAX_TRACE_BYTES,
 ): Promise<string | undefined> {
   if (before === undefined) return "has no first run whose end the trace shows";
   let result: Awaited<ReturnType<typeof runShell>>;
@@ -76,6 +79,9 @@ export async function repeatTraced(
   // The runner reports -1 for a command it killed or whose process tree it
   // could not clean up, even when the first process ended with its own code.
   if (result.exitCode === -1) return "was killed or left processes running";
+  const size = statSync(run.trace).size;
+  if (size > maxBytes)
+    return `left a trace of ${size} bytes, over the ${maxBytes} the audit reads`;
   const after = exitNow();
   if (after === undefined) return "left a trace that does not show it ending";
   if (after !== before) return `exited ${after}, not the first run's ${before}`;
@@ -92,12 +98,13 @@ export function auditTracedRun(
   run: TracedCommand<string | string[]>,
   root: string,
   audit: () => Violation[],
+  maxBytes = MAX_TRACE_BYTES,
 ): Promise<Violation[]> {
   const exitNow = () => rootExit(readFileSync(run.trace, "utf8"));
   let first: { exit: number | undefined } | undefined;
   return auditWithRetries(audit, () => {
     first ??= { exit: exitNow() };
-    return repeatTraced(run, root, first.exit, exitNow);
+    return repeatTraced(run, root, first.exit, exitNow, maxBytes);
   });
 }
 
