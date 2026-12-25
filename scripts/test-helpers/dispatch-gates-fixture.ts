@@ -101,6 +101,7 @@ export function runStageCaptured(
     env: stageEnv ?? stage.env ?? process.env,
     stdout: "pipe",
     stderr: "pipe",
+    timeout: STAGE_BUDGET_MS,
   });
   const elapsedMs = performance.now() - t0;
   const cpuMs = Number(spawn.resourceUsage.cpuTime.total) / 1_000;

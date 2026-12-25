@@ -81,7 +81,7 @@ const red = () => ({
  * thread; the second (the CI-repair pass) makes it green again. The log and
  * program share one temporary directory the caller removes.
  */
-function claudeStub(): { bin: string; claude: string; log: string } {
+export function claudeStub(): { bin: string; claude: string; log: string } {
   const bin = mkdtempSync(join(tmpdir(), "drive-pass-model-claude-"));
   const log = join(bin, "argv.log");
   writeFakeProgram(

@@ -36,9 +36,10 @@ let whole: ScratchCopy;
 let light: ScratchCopy;
 
 /**
- * Most of a run goes into reading the built programs for what they load, which
- * `artifact-check.test.ts` covers. A case about the base or about a task that
- * fails needs every task to run and leave evidence, but not that reading.
+ * Most of a run goes into reading the built programs for what they load. The
+ * cases on this copy leave that out: what they assert is about the base or the
+ * boundary map. The other cases, a full run and a failing one among them, read
+ * the programs.
  */
 function lightWorkspace(): ScratchCopy {
   const copy = scratchWorkspace(root, "jig-check-light-");
@@ -363,7 +364,7 @@ describe.skipIf(
   test(
     "a failing task exits 1 and does not report unrelated packages as missing",
     () => {
-      const { ws, branch } = light;
+      const { ws, branch } = whole;
       branch("failing");
       const display = join(ws, "packages", "app", "src", "display.ts");
       writeFileSync(

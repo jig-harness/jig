@@ -72,6 +72,42 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         "SELECT json_extract(details,'$.payload.accountWalls') FROM observation WHERE source='host-status' ORDER BY revision",
       ).map(([wall]) => JSON.parse(String(wall)));
 
+    const reportCodexLimit = (world: World, ...more: string[]) => {
+      const ran = Bun.spawnSync([
+        process.execPath,
+        join(import.meta.dir, "../../packages/dispatcher/src/main.ts"),
+        "report-limit",
+        "--config",
+        world.path("host.json"),
+        "--runner",
+        "codex",
+        ...more,
+      ]);
+      expectSpawnExit(ran, 0, "report limit");
+    };
+    /** Codex's launch waits on `hold` once `reached` was called; the limit is
+     * reported there, and Claude Code starts the one launch handed over. */
+    const limitReportedWhileHeld = async (
+      world: World,
+      hold: string,
+      reached: string,
+    ) => {
+      both(world, {});
+      const busy = world.path(hold);
+      writeFileSync(busy, "");
+      const loop = world.start();
+      await loop.event("following");
+      await offer(world, [21]);
+      await eventually(
+        `the launch reached ${reached}`,
+        () => called(world, reached).length > 0,
+      );
+      reportCodexLimit(world);
+      rmSync(busy);
+      expect(await loop.event("started")).toMatchObject({ runner: "claude" });
+      expect(called(world, "handed-over")).toHaveLength(1);
+    };
+
     test(
       "an outside limit report survives a dispatcher start and names the skip",
       async () => {
@@ -80,18 +116,7 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         const reset = Temporal.Instant.fromEpochMilliseconds(
           world.clock.now() + 3_600_000,
         ).toString();
-        const ran = Bun.spawnSync([
-          process.execPath,
-          join(import.meta.dir, "../../packages/dispatcher/src/main.ts"),
-          "report-limit",
-          "--config",
-          world.path("host.json"),
-          "--runner",
-          "codex",
-          "--reset",
-          reset,
-        ]);
-        expectSpawnExit(ran, 0, "report limit");
+        reportCodexLimit(world, "--reset", reset);
         const loop = world.start();
         await loop.event("following");
         await offer(world, [21]);
@@ -110,29 +135,7 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
       "a report received in the launch queue moves a claim without a second launch",
       async () => {
         await using world = await openExecutionHost(suite, "limit-after-claim");
-        both(world, {});
-        const busy = world.path("ledger-busy");
-        writeFileSync(busy, "");
-        const loop = world.start();
-        await loop.event("following");
-        await offer(world, [21]);
-        await eventually(
-          "the launch reached the ledger",
-          () => called(world, "perform").length > 0,
-        );
-        const ran = Bun.spawnSync([
-          process.execPath,
-          join(import.meta.dir, "../../packages/dispatcher/src/main.ts"),
-          "report-limit",
-          "--config",
-          world.path("host.json"),
-          "--runner",
-          "codex",
-        ]);
-        expectSpawnExit(ran, 0, "report limit");
-        rmSync(busy);
-        expect(await loop.event("started")).toMatchObject({ runner: "claude" });
-        expect(called(world, "handed-over")).toHaveLength(1);
+        await limitReportedWhileHeld(world, "ledger-busy", "perform");
         expect(models(world)).toEqual([[workIdOf(21), 1, "claude-sonnet-5-5"]]);
       },
       SLOW,
@@ -142,29 +145,7 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
       "a report between the launch's admission and its start moves it too",
       async () => {
         await using world = await openExecutionHost(suite, "limit-admitted");
-        both(world, {});
-        const busy = world.path("hand-over-busy");
-        writeFileSync(busy, "");
-        const loop = world.start();
-        await loop.event("following");
-        await offer(world, [21]);
-        await eventually(
-          "the launch was admitted",
-          () => called(world, "admitted").length > 0,
-        );
-        const ran = Bun.spawnSync([
-          process.execPath,
-          join(import.meta.dir, "../../packages/dispatcher/src/main.ts"),
-          "report-limit",
-          "--config",
-          world.path("host.json"),
-          "--runner",
-          "codex",
-        ]);
-        expectSpawnExit(ran, 0, "report limit");
-        rmSync(busy);
-        expect(await loop.event("started")).toMatchObject({ runner: "claude" });
-        expect(called(world, "handed-over")).toHaveLength(1);
+        await limitReportedWhileHeld(world, "hand-over-busy", "admitted");
         // The withdrawn launch is on record too, and Work shows the real one.
         expect(
           query(
