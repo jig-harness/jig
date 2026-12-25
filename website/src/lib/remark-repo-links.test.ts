@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
@@ -147,6 +147,57 @@ test("a bare glossary link whose text names several entries fails, naming the pa
       "/glossary/#provider-account",
       "/glossary/#gate",
     ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a released changelog link whose page or anchor is gone opens the frozen release", () => {
+  const root = mkdtempSync(join(tmpdir(), "changelog-links-"));
+  try {
+    writeFileSync(
+      join(root, "GLOSSARY.md"),
+      "# Glossary\n\n- **Drift** — a copy that no longer matches.\n",
+    );
+    mkdirSync(join(root, "plugin/skills/gone"), { recursive: true });
+    writeFileSync(
+      join(root, "plugin/CONFIGURATION.md"),
+      '# Configuration\n\n## Kept\n\n<a id="html-anchor"></a>text\n',
+    );
+    writeFileSync(join(root, "CHANGELOG.md"), "# Changelog\n");
+    const tree = fromMarkdown(
+      "[gone](plugin/skills/gone/README.md), [old](plugin/CONFIGURATION.md#removed-anchor), [kept](plugin/CONFIGURATION.md#kept), [html](plugin/CONFIGURATION.md#html-anchor), [glossary](GLOSSARY.md#drift), [outside](https://example.com/x).\n",
+    );
+    remarkRepoLinks({ repoRoot: root })()(tree as never, {
+      path: join(root, "CHANGELOG.md"),
+    });
+    const links = (
+      tree as {
+        children: { children: { url?: string }[] }[];
+      }
+    ).children[0]?.children
+      .filter((c) => c.url !== undefined)
+      .map((c) => c.url);
+    expect(links).toEqual([
+      "https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/gone/README.md",
+      "https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#removed-anchor",
+      "/adopt/configuration/#kept",
+      "/adopt/configuration/#html-anchor",
+      "/glossary/#drift",
+      "https://example.com/x",
+    ]);
+    // Another document resolves the same missing page as before.
+    const other = fromMarkdown("[gone](notes/old.md)\n");
+    remarkRepoLinks({ repoRoot: root })()(other as never, {
+      path: join(root, "FEATURES.md"),
+    });
+    expect(
+      (
+        other as {
+          children: { children: { url?: string }[] }[];
+        }
+      ).children[0]?.children[0]?.url,
+    ).toBe("https://github.com/jig-harness/jig/blob/main/notes/old.md");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
