@@ -210,7 +210,7 @@ export function acquire(lock: DriveLock, pr: string, checked?: LockRow): void {
       `drive.ts: another driver already holds the ${lock.what} lock (pid ${held.pid} on ${held.host || "this host"}) — refusing to start a second loop.`,
       ...about,
       `Lock: ${lockLabel(lock)}. List live drives: drives.ts (same directory); stop one: drives.ts --stop <PR>.`,
-      "If that loop is genuinely gone, run drives.ts --stop <PR> or wait for its heartbeat to age out.",
+      "If that loop hangs or is gone, run drives.ts --stop <PR>. An aged heartbeat frees the lock only when its holder cannot be confirmed running.",
     );
   }
   if (

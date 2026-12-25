@@ -11,12 +11,14 @@
  * and no Windows host has shown that this tree names only the pass's own.
  */
 import {
+  processStartMs,
   processTable,
   type ProcessRow,
 } from "../../../../../../../plugin/shared/process-table.ts";
 import { currentMs } from "../../../../../../../plugin/shared/time.ts";
 import {
   followWindowsPass,
+  isSystem,
   type WindowsPassLeft,
   type WindowsPassTree,
 } from "./windows-pass-tree.ts";
@@ -87,4 +89,19 @@ export async function scanWindowsPass(
   return {
     unknown: `possible pass processes could not be ruled out: ${named.join(", ")}`,
   };
+}
+
+/**
+ * Whether the host has restarted since `atMs`: nothing it lists is older, its
+ * services included. Whatever a pass left running then is gone. One process
+ * whose creation date cannot be read withholds the answer.
+ */
+export async function windowsRestartedSince(
+  atMs: number,
+  table: () => Promise<ProcessRow[] | null> = processTable,
+): Promise<boolean> {
+  const dated = (await table())?.filter((row) => !isSystem(row)) ?? [];
+  return (
+    dated.length > 0 && dated.every((row) => processStartMs(row.start) > atMs)
+  );
 }

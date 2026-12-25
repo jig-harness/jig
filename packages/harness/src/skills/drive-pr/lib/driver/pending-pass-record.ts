@@ -1,4 +1,5 @@
 import { describeTasks, pendingTasks } from "./pass-processes.ts";
+import { windowsRestartedSince } from "./pass-windows-tasks.ts";
 /** Local evidence needed to recheck a stopped drive's retained locks. */
 import {
   readFileSync,
@@ -9,6 +10,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
+import { parseMs } from "../../../../../../../plugin/shared/time.ts";
 import {
   type Infer,
   matches,
@@ -215,8 +217,6 @@ export async function pendingPassFault(
   const pass = pendingPassOf(row) ?? fallback;
   if (pass === null) return null;
   if (pass === "unreadable") return "the retained pass identity is unreadable";
-  if (process.platform === "win32")
-    return "a retained pass cannot be witnessed gone on Windows";
   if (
     !samePidNamespace({
       host: row.host,
@@ -225,6 +225,10 @@ export async function pendingPassFault(
     })
   )
     return "only the original host and PID namespace can recheck the retained pass";
+  if (process.platform === "win32")
+    return (await windowsRestartedSince(parseMs(row.renewed_at)))
+      ? null
+      : "a retained pass cannot be witnessed gone on Windows until the host has restarted";
   const { bootId } = lockIdentity();
   if (bootId !== "" && row.boot_id !== "" && bootId !== row.boot_id)
     return null;

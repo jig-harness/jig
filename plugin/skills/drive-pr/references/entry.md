@@ -310,7 +310,8 @@ pass's number is never signalled, and one that cannot be told apart keeps the
 locks. On Windows the driver follows the process
 tree while the pass runs, and ends nothing it finds there: it names the
 processes, stays alive and keeps the locks until they are gone, so end them
-yourself. A process that may be the pass's, because its creator came and went
+yourself. If that driver is ended first, its locks stay until the host has
+restarted: no later driver can tell whose those processes are. A process that may be the pass's, because its creator came and went
 between two readings or its creation date cannot be read, counts as one. A
 failed review pass and every repair pass, held push or not, get the same scan
 before any post-pass mailbox checkpoint; their tasks are

@@ -281,9 +281,10 @@ function sawEmptied(
 /**
  * Adds the processes that only their group's number speaks for (`byGroup`) to
  * the pass's `tasks` when a live member shows that the group is the pass's:
- * one that carries the token, or the pass's own process (`ownGroup` compared
- * its start). Otherwise the group may have emptied before the first look, and
- * its number may have gone to a stranger's: they are left uninspected.
+ * one that carries the token, or the pass's own process, by its start: a
+ * stranger may have got its pid since `ownGroup` looked. Otherwise the group
+ * may have emptied before the first look, and its number may have gone to a
+ * stranger's: they are left uninspected.
  */
 function judgeGroup(
   pass: PendingPass,
@@ -291,8 +292,12 @@ function judgeGroup(
   { tasks, uninspected }: { tasks: PendingTask[]; uninspected: string[] },
 ): void {
   const shown =
-    byGroup.some((task) => task.pid === pass.pgid) ||
-    tasks.some((task) => task.pgrp === pass.pgid);
+    byGroup.some(
+      (task) =>
+        task.pid === pass.pgid &&
+        pass.start !== undefined &&
+        comparableTicks(task.start) === pass.start,
+    ) || tasks.some((task) => task.pgrp === pass.pgid);
   if (shown) tasks.push(...byGroup);
   else
     for (const { pid, command } of byGroup)
@@ -481,6 +486,9 @@ function stillSame(found: PendingTask[]): PendingTask[] {
 
 /** Send `sig` to `pid`; the reason when it was refused, `null` when sent or gone. */
 function signalOf(pid: number, sig: NodeJS.Signals): string | null {
+  // 0 and -1 address the driver's own group and every process of the user.
+  if (!Number.isSafeInteger(pid) || Math.abs(pid) <= 1)
+    return `${sig} to ${pid} was withheld: no process of a pass has that number`;
   try {
     process.kill(pid, sig);
     return null;

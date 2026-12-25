@@ -486,3 +486,40 @@ it.skipIf(skipsOnWindows("git-bash", "the fixture is a POSIX shell program"))(
   },
   70_000,
 );
+
+it.skipIf(skipsOnWindows("git-bash", "the fixture is a POSIX shell program"))(
+  "keeps the locks of an ended Windows driver until the host has restarted",
+  () => {
+    expect(
+      onWindows([
+        'const { acquire, inspectLock } = await import(lib + "/driver/locks.ts");',
+        'const record = await import(lib + "/driver/pending-pass-record.ts");',
+        'const { driveDb } = await import(lib + "/state/db.ts");',
+        'const { readLockRow } = await import(lib + "/state/lock.ts");',
+        AS_WINDOWS,
+        "const system = JSON.parse(await Bun.file('table.json').text());",
+        "const dated = (pid, ms) => ({ ProcessId: pid, ParentProcessId: 1, CreationDate: ms === null ? null : new Date(ms).toISOString().replace('Z', '0000Z'), CommandLine: 'helper' });",
+        "const list = (...rows) => Bun.write('table.json', JSON.stringify([...system, ...rows]));",
+        "await list(dated(process.pid, Date.now() - 60_000));",
+        "const locks = ['pr-drive-9', 'pr-drive-worktree-x'].map((name) => ({ stateDir: process.cwd() + '/state/clone', name, what: name }));",
+        "for (const lock of locks) acquire(lock, '9');",
+        "record.rememberPendingPass(locks, { token: '', pgid: 7, start: undefined }, 'unwitnessed');",
+        "const fault = () => record.pendingPassFault(readLockRow(driveDb(locks[0].stateDir), locks[0].name));",
+        "const before = await fault();",
+        "const later = Date.now() + 60_000;",
+        "await list(dated(700, later), dated(701, null));",
+        "const undated = await fault();",
+        "await Bun.write('table.json', 'unreadable');",
+        "const unread = await fault();",
+        "await list(dated(700, later), dated(701, later));",
+        "console.log(JSON.stringify({ before, undated, unread, restarted: await fault() }));",
+      ]),
+    ).toEqual({
+      before: expect.stringContaining("until the host has restarted"),
+      undated: expect.stringContaining("until the host has restarted"),
+      unread: expect.stringContaining("until the host has restarted"),
+      restarted: null,
+    });
+  },
+  70_000,
+);

@@ -52,7 +52,7 @@ const CLOCK_TICK_MS = 20;
  * The system's own process, which no other one created: it runs from the boot
  * on, so it holds its PID also when no creation date tells.
  */
-const isSystem = (row: ProcessRow): boolean =>
+export const isSystem = (row: ProcessRow): boolean =>
   row.start === "" && row.ppid === 0 && row.reusedPpid === undefined;
 
 const keyOf = (row: { pid: number; start: string }): string =>

@@ -213,6 +213,8 @@ it.skipIf(process.platform !== "linux")(
     expectSpawnExit({ ...rival, stdout: null }, 11);
     expect(rival.stderr).toContain("another driver already holds");
     expect(rival.stderr).not.toContain("recovered a stale");
+    // Waiting would never free it: the refusal names the way that does.
+    expect(rival.stderr).toContain("run drives.ts --stop <PR>. An aged");
     process.kill(row.pid, "SIGTERM");
     const [stoppedErr, stoppedCode] = await Promise.all([
       new Response(running.stderr).text(),

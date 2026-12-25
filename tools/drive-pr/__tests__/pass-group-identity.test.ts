@@ -3,13 +3,15 @@
  * can still be the pass's. A stranger that got the pass's pid is never
  * signalled.
  */
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -180,6 +182,74 @@ describe.skipIf(!linux)("a pass's process group once it was seen empty", () => {
       tasks: [{ pid: 81 }, { pid: 80 }],
     });
   });
+
+  it("is not the pass's when a stranger gets the leader's pid during the look", async () => {
+    // The process listed first holds the look up at a pipe until the pass's
+    // pid, which nobody held when the look began, belongs to a stranger.
+    for (const pid of [77, 78]) mkdirSync(join(root, String(pid)));
+    const [first, leader] = readdirSync(root).map(Number);
+    if (first === undefined || leader === undefined) throw new Error("no list");
+    rmSync(join(root, String(first)), { recursive: true });
+    rmSync(join(root, String(leader)), { recursive: true });
+    list(first, first, 6);
+    mkdirSync(join(root, String(leader)));
+    const stat = join(root, "stranger-stat");
+    symlinkSync(stat, join(root, String(leader), "stat"));
+    writeFileSync(join(root, String(leader), "environ"), "OTHER=value\0");
+    const pipe = join(root, String(first), "environ");
+    rmSync(pipe);
+    const made = Bun.spawnSync(["mkfifo", pipe]);
+    expectSpawnExit(
+      { exitCode: made.exitCode, stdout: null, stderr: made.stderr.toString() },
+      0,
+    );
+    expect(
+      readdirSync(root)
+        .filter((n) => /^\d+$/.test(n))
+        .map(Number),
+    ).toEqual([first, leader]);
+    const rest = [...Array<string>(16).fill("0"), "9"].join(" ");
+    const line = `${leader} (stranger) S 1 ${leader} ${rest}`;
+    const writer = Bun.spawn([
+      "sh",
+      "-c",
+      'exec 3>"$1"; rm "$1"; : >"$1"; printf "%s\\n" "$2" >"$3"; exec 3>&-',
+      "sh",
+      pipe,
+      line,
+      stat,
+    ]);
+    const pass = { token: "fixture", pgid: leader, start: 5 };
+    const scan = await pendingTasks(pass);
+    await writer.exited;
+    // The next look sees the stranger's start and rules it out.
+    expect(scan).toEqual({ tasks: [] });
+  }, 30_000);
+
+  it.each([0, 1])(
+    "never signals group %i",
+    async (pgid) => {
+      list(80, pgid, 6);
+      writeFileSync(
+        join(root, "80", "environ"),
+        "JIG_DRIVE_PASS_TOKEN=fixture\0",
+      );
+      const signalled: number[] = [];
+      const kill = spyOn(process, "kill").mockImplementation((pid) => {
+        signalled.push(pid);
+        rmSync(join(root, "80"), { recursive: true, force: true });
+        return true;
+      });
+      try {
+        const pass = { token: "fixture", pgid, start: 5 };
+        expect(await stopPendingTasks(pass)).toBeNull();
+      } finally {
+        kill.mockRestore();
+      }
+      expect(signalled).toEqual([80]);
+    },
+    30_000,
+  );
 
   it("still rules out an unreadable process below an unrelated one", async () => {
     const pass = {
