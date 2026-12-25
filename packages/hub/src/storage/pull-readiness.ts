@@ -35,7 +35,7 @@ import {
   takeoverOfWork,
 } from "./pull-takeover.ts";
 import { appendEvent, decidingRevision, latestEvent } from "./source-events.ts";
-import { hasUnconfirmedDelivery } from "./source-fence.ts";
+import { unconfirmedDeliveries } from "./source-fence.ts";
 import { pullItem } from "./source-facts.ts";
 import {
   noteReadinessAttempt,
@@ -480,6 +480,8 @@ function openingWork(
 interface DuePull extends CapturedTarget {
   readonly number: string;
   readonly readAtMs: number | null;
+  /** Whether that read lacked a part of what its verdict needs. */
+  readonly isInPart: boolean;
   readonly isClosed: boolean;
 }
 
@@ -508,6 +510,7 @@ function waitingSince(
   db: Queries,
   partition: string,
   repo: string,
+  targets: readonly string[],
   nowMs: number,
 ): (pull: DuePull) => number {
   const opened = new Map(
@@ -520,20 +523,23 @@ function waitingSince(
       )
       .map(({ number, at }) => [number, at]),
   );
-  return ({ number, target }) => {
-    const noted = first<{ at: bigint | null }>(
-      db,
-      sql`SELECT MIN(occurred_ms) AS at FROM event_record
-        WHERE p=${partition} AND entity=${target}
-          AND family IN (${TAKEOVER_FAMILY},${READINESS_ATTEMPT},'coverage-gap')`,
-    )?.at;
-    return Math.min(
+  const noted = new Map(
+    db
+      .all<{ target: string; at: bigint }>(
+        sql`SELECT entity AS target,MIN(occurred_ms) AS at FROM event_record
+          WHERE p=${partition} AND entity IN ${targets}
+            AND family IN (${TAKEOVER_FAMILY},${READINESS_ATTEMPT},'coverage-gap')
+          GROUP BY entity`,
+      )
+      .map(({ target, at }) => [target, at]),
+  );
+  return ({ number, target }) =>
+    Math.min(
       nowMs,
-      ...[opened.get(number), noted].flatMap((at) =>
+      ...[opened.get(number), noted.get(target)].flatMap((at) =>
         at == null ? [] : [Number(at)],
       ),
     );
-  };
 }
 
 /** A check or pull delivery clears the expiry, which makes a quiet pull due. */
@@ -550,6 +556,7 @@ function duePulls(
       number: string;
       watermark: bigint;
       readAtMs: bigint | null;
+      lacking: bigint | null;
       state: string | null;
     }>(sql`
         WITH opened AS (
@@ -559,7 +566,9 @@ function duePulls(
           UNION ${authoredNumbers(partition, authors)}
         )
         SELECT o.number,COALESCE(f.latest,0) AS watermark,
-          readiness.occurred_ms AS "readAtMs",i.source_state AS state FROM opened AS o
+          readiness.occurred_ms AS "readAtMs",i.source_state AS state,
+          (SELECT MAX(1) FROM json_each(readiness.body,'$.verdict.reasons') WHERE value='evidence') AS lacking
+        FROM opened AS o
         LEFT JOIN source_item AS i ON i.p=${partition}
           AND i.item=json_array('pull',CAST(o.number AS INTEGER))
         LEFT JOIN event_record AS readiness ON readiness.p=i.p AND readiness.entity=i.item
@@ -582,12 +591,13 @@ function duePulls(
             AND COALESCE(readiness.occurred_ms,0)>${nowMs - QUIET_POLL_MS}
             AND json_extract(readiness.body,'$.quiet') IS 1)
         ORDER BY i.source_state IS 'closed',COALESCE(readiness.occurred_ms,0),o.number LIMIT ${limit}`)
-    .flatMap(({ number, watermark, readAtMs, state }) =>
+    .flatMap(({ number, watermark, readAtMs, lacking, state }) =>
       /^[1-9]\d{0,14}$/.test(number)
         ? [
             {
               number,
               readAtMs: readAtMs === null ? null : Number(readAtMs),
+              isInPart: lacking !== null,
               isClosed: state === "closed" || state === "merged",
               partition,
               target: pullItem(Number(number)),
@@ -661,14 +671,17 @@ export function pullReadinessOperations(db: Queries) {
         const unread = duePulls(db, partition, repo, nowMs, authors, -1).filter(
           (pull) =>
             !pull.isClosed &&
-            (pull.readAtMs === null || !hadFullRead(db, pull)),
+            (pull.readAtMs === null ||
+              (pull.isInPart && !hadFullRead(db, pull))),
         );
         if (unread.length === 0) return [];
-        const since = waitingSince(db, partition, repo, nowMs);
+        const targets = unread.map(({ target }) => target);
+        const since = waitingSince(db, partition, repo, targets, nowMs);
+        const delivered = unconfirmedDeliveries(db, partition, targets);
         return unread.map((pull) => ({
           ...capturedOf(pull),
           sinceMs: since(pull),
-          delivered: hasUnconfirmedDelivery(db, pull),
+          delivered: delivered.has(pull.target),
         }));
       });
     },

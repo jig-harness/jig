@@ -32,7 +32,7 @@ export interface FirstReadOptions<Repository extends FirstReadRepository> {
   readonly onDefect: OnDefect;
 }
 
-/** The most pull requests that one turn begins to read, up to a last batch. */
+/** A turn that read so many pull requests begins no other batch. */
 const TURN_READS = 20;
 /** How long an unchanged repository's list stands. Only the end of a hold can
  * add to it without a decision. */
@@ -220,7 +220,8 @@ function createOwnerTurns<Repository extends FirstReadRepository>(
     faults = stop ? faults + 1 : 0;
     if (stop && faults >= FAULTS) {
       faults = 0;
-      close(stop, head);
+      // Its hold is its own, and can be far longer than an outage.
+      close({ ...stop, holdUntilAtMs: null }, head);
     }
     return true;
   }
@@ -228,15 +229,16 @@ function createOwnerTurns<Repository extends FirstReadRepository>(
   return async function turn(signal?: AbortSignal) {
     const read: SourceTarget[] = [];
     const begun = new Set<string>();
+    let answers = 0;
     while (!signal?.aborted) {
       // Every batch follows a new look, and so does the end of the turn.
       const batch = batchOf(await look(begun));
       const [head] = batch;
       if (!head) break;
-      if (begun.size >= TURN_READS) return { read, more: true };
+      if (answers >= TURN_READS) return { read, more: true };
       for (const row of batch) begun.add(`${row.lane} ${keyOf(row)}`);
       for (const answer of await readBatch(batch, head, signal))
-        if (take(answer, head)) read.push(answer.target);
+        if (take(answer, head)) answers = read.push(answer.target);
     }
     return { read, more: false };
   };

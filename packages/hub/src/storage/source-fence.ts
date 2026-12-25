@@ -34,17 +34,22 @@ export const trustedDelta = (alias: string) =>
     `CASE WHEN json_valid(${alias}.delta) THEN json_extract(${alias}.delta,'$.trust') END`,
   );
 
-/** Whether a change that some event brought to this target waits for a trusted
- * read, as `pendingSourceRefreshes` finds it. */
-export const hasUnconfirmedDelivery = (
+/** Those of these targets for which a change that some event brought waits for
+ * a trusted read, as `pendingSourceRefreshes` finds it. */
+export const unconfirmedDeliveries = (
   db: Queries,
-  { partition, target }: SourceTarget,
-) =>
-  !!first(
-    db,
-    sql`SELECT 1 FROM invalidation AS k WHERE k.p=${partition} AND k.target=${target}
-      AND k.watermark>COALESCE((SELECT t.watermark FROM invalidation AS t
-        WHERE t.p=k.p AND t.target=k.target AND ${trustedDelta("t")}='trusted'
-        ORDER BY t.watermark DESC LIMIT 1),0)
-      AND json_extract(k.delta,'$.kind') IS NOT 'mergeability' LIMIT 1`,
+  partition: string,
+  targets: readonly string[],
+): ReadonlySet<string> =>
+  new Set(
+    db
+      .all<{ target: string }>(
+        sql`SELECT DISTINCT k.target FROM invalidation AS k
+          WHERE k.p=${partition} AND k.target IN ${targets}
+            AND k.watermark>COALESCE((SELECT t.watermark FROM invalidation AS t
+              WHERE t.p=k.p AND t.target=k.target AND ${trustedDelta("t")}='trusted'
+              ORDER BY t.watermark DESC LIMIT 1),0)
+            AND json_extract(k.delta,'$.kind') IS NOT 'mergeability'`,
+      )
+      .map(({ target }) => target),
   );

@@ -70,6 +70,8 @@ function open({ ordered = true, repositories = [BUSY, QUIET] } = {}) {
   const reserved: string[] = [];
   /** The pull requests that the forge cannot judge yet. */
   const vague = new Set<string>();
+  /** The open pull requests that a listing names. */
+  const listed = [1, 2, 3];
   let looks = 0;
   let gate: Promise<void> | undefined;
   const served = new Set(repositories.map(({ partition }) => partition));
@@ -119,7 +121,7 @@ function open({ ordered = true, repositories = [BUSY, QUIET] } = {}) {
           nameWithOwner: `example-owner/${known.name}`,
           file: null,
           ...(operation === "JigPulls" || operation === "JigOpenPulls"
-            ? { pullRequests: list([1, 2, 3].map((number) => ({ number }))) }
+            ? { pullRequests: list(listed.map((number) => ({ number }))) }
             : {}),
           ...(aliases.length
             ? Object.fromEntries(
@@ -216,6 +218,7 @@ function open({ ordered = true, repositories = [BUSY, QUIET] } = {}) {
     asked,
     reserved,
     vague,
+    listed,
     served,
     waiting,
     scanner,
@@ -264,12 +267,19 @@ function open({ ordered = true, repositories = [BUSY, QUIET] } = {}) {
         "INSERT INTO partition_head VALUES ('work','work',1,NULL,NULL) ON CONFLICT(p) DO UPDATE SET applied_seq=applied_seq+1",
       );
     },
-    /** Another loop's read of this one, which ends with `until`. */
-    async readElsewhere(at: Repository, number: number, until: Promise<void>) {
-      await refresher.refreshBatch([pull(at, number)], async (idle) => {
-        await until;
-        return whole.readPulls(at.repositoryId, idle, signal);
-      });
+    /** Another loop's read of these, which ends with `until`. */
+    async readElsewhere(
+      at: Repository,
+      numbers: readonly number[],
+      until: Promise<void>,
+    ) {
+      await refresher.refreshBatch(
+        numbers.map((number) => pull(at, number)),
+        async (idle) => {
+          await until;
+          return whole.readPulls(at.repositoryId, idle, signal);
+        },
+      );
     },
     /** Read it in full, and let its next poll become due. */
     async read(at: Repository, ...numbers: number[]) {
@@ -343,6 +353,7 @@ test("the hourly scan reads them first too, and none twice", async () => {
   const world = open();
   await busyAndQuiet(world);
   world.known(BUSY, 4);
+  world.listed.push(4);
   expect(
     await world.scanner.scan({
       partition: BUSY.partition,
@@ -352,6 +363,19 @@ test("the hourly scan reads them first too, and none twice", async () => {
   ).toMatchObject({ kind: "completed" });
   expect(world.asked.slice(0, 2).sort()).toEqual(["busy#4", "quiet#7"]);
   expect(world.asked.slice(2)).toEqual(["busy#1", "busy#2", "busy#3"]);
+});
+
+test("a scan reads them first before it confirms what is gone", async () => {
+  const world = open();
+  await busyAndQuiet(world);
+  // The listing no longer names this one.
+  world.known(BUSY, 9);
+  await world.read(BUSY, 9);
+  await world.scanner.scan({
+    partition: BUSY.partition,
+    scope: { kind: "pulls" },
+  });
+  expect(world.asked).toEqual(["quiet#7", "busy#9"]);
 });
 
 test("the longest wait goes first, whichever repository it is in", async () => {
@@ -611,14 +635,24 @@ test("a turn goes on after one that cannot be read, and ends when nothing answer
   const down = open();
   await busyAndQuiet(down);
   for (const number of [8, 9, 10, 11, 12]) {
+    await down.clock.advance(1_000);
     down.known(QUIET, number);
     deliver(down.storage, pull(QUIET, number));
   }
   down.refuseWith((name) =>
-    name.startsWith("quiet") ? unread("deadline-passed") : undefined,
+    name.startsWith("quiet")
+      ? unread("deadline-passed", down.nowMs() + HOUR_MS)
+      : undefined,
   );
   await down.pending(BUSY);
   expect(down.asked.filter((name) => name.startsWith("quiet"))).toHaveLength(3);
+  // One pull request's own long pause is not the pause of all the others.
+  down.asked.length = 0;
+  down.refuseWith(() => undefined);
+  await down.clock.advance(91_000);
+  deliver(down.storage, pull(BUSY, 1));
+  await down.pending(BUSY);
+  expect(down.asked.slice(0, 3)).toEqual(["quiet#10", "quiet#11", "quiet#12"]);
 });
 
 test("a spent share leaves the turn to the next repository", async () => {
@@ -668,11 +702,14 @@ test("a pull request that the Hub just opened goes first at once", async () => {
   expect(world.asked).toEqual(["quiet#9", "busy#1"]);
 });
 
-test("a first read that another loop does already is not asked for twice", async () => {
+test("first reads that another loop does already are not asked for twice", async () => {
   const world = open();
   await busyAndQuiet(world);
+  // More than one turn reads, so a turn that counted them would never end.
+  const others = [7, ...Array.from({ length: 29 }, (_, at) => at + 10)];
+  for (const number of others.slice(1)) world.known(QUIET, number);
   const answer = Promise.withResolvers<void>();
-  const other = world.readElsewhere(QUIET, 7, answer.promise);
+  const other = world.readElsewhere(QUIET, others, answer.promise);
   await world.poll(BUSY);
   expect(world.asked).toEqual(["busy#1", "busy#2", "busy#3"]);
   answer.resolve();

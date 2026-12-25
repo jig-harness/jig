@@ -295,6 +295,8 @@ export function createInventoryScanner(options: InventoryScanOptions) {
   ): Promise<boolean | Stopped> {
     const { partition, signal } = request;
     if (request.refreshOpen?.has(target)) return false;
+    // Whether this reads the candidate too says nothing about its being gone.
+    await readFirst(request, request.refreshOpen ?? new Set());
     const captured = await storage.captureSourceTarget({ partition, target });
     const answer = await reader.read({ partition, target }, signal);
     if (!answer.ok || answer.value.kind === "found")
