@@ -858,8 +858,8 @@ export function hostAttempts(
     const kept = keepLease(hub, clock, grant, stop);
 
     async function run() {
-      let reason: ReleaseReason | "lease-lapsed" | undefined =
-        "refused-before-launch";
+      let reason: ReleaseReason | undefined = "refused-before-launch";
+      let finishLapse: (() => Promise<void>) | undefined;
       let retryAtMs: number | undefined;
       {
         await using lease = kept;
@@ -867,12 +867,11 @@ export function hostAttempts(
           reason = await work(claimed, ledger, { signal, stop }, lease);
         } catch (error) {
           if (!(error instanceof ProgramFailed)) throw error;
-          const free =
-            error instanceof HubReadCancelled
-              ? error.releaseReason
-              : freeEnd(error);
-          if (free)
-            reason = signal.reason === "work-stopped" ? "stopped" : free;
+          const free = unspentEnd(error, signal);
+          // Giving up the lease may wait for a renewal, so save this first.
+          if (free === "lease-lapsed")
+            finishLapse = leaveToLapse(slot, offer, grant);
+          else if (free) reason = free;
           if (error instanceof RequestLimited)
             retryAtMs = retryAtOf(error, grant, clock.now());
           log("not-started", { workId: grant.workId, reason: error.message });
@@ -881,7 +880,7 @@ export function hostAttempts(
           shutdown.removeEventListener("abort", onShutdown);
         }
       }
-      if (reason === "lease-lapsed") await leaveToLapse(slot, offer, grant);
+      if (finishLapse) await finishLapse();
       else if (reason)
         await release(slot, offer, grant, reason, true, retryAtMs);
       else {
@@ -944,6 +943,13 @@ export function hostAttempts(
     release,
     sweepCleanup,
   };
+}
+
+/** How an attempt ends that `error` kept from launching, if it spends no try. */
+function unspentEnd(error: ProgramFailed, { reason }: AbortSignal) {
+  const free =
+    error instanceof HubReadCancelled ? error.releaseReason : freeEnd(error);
+  return free && reason === "work-stopped" ? "stopped" : free;
 }
 
 type SignIn = Readonly<Record<string, string>>;
