@@ -212,7 +212,6 @@ export function measure(
 
 import {
   cleanEnv,
-  allMeasured,
   copyHeadConfiguration,
   grepCountsWithCache,
   interpretCommandResult,
@@ -221,6 +220,7 @@ import {
   runAsync,
   type TextCache,
 } from "./ratchet-fast.ts";
+import { countedOnce } from "./ratchet-base-once.ts";
 import { parseRatchetOptions, runChangedOnly } from "./ratchet-changed.ts";
 import { fileLineCounts } from "./ratchet-file-lines.ts";
 import { record, trailers } from "./ratchet-common.ts";
@@ -492,8 +492,9 @@ async function measureOwn(
 
 /**
  * Check out `commit` beside the repository and measure it with its own
- * configuration, then, unless they are the same, with the head's configuration
- * and support files. Both use the head's dependencies. Repository hooks and large-file filters do not run.
+ * configuration, then, unless that would repeat the count, with the head's
+ * configuration and support files. Both use the head's dependencies.
+ * Repository hooks and large-file filters do not run.
  */
 async function measureBase(
   root: string,
@@ -539,14 +540,13 @@ async function measureBase(
     const orderingMap = new Map(
       config.configs.map((c) => [c.path, ordering(c.kind, tree, c.path)]),
     );
+    const reusable = countedOnce(root, tree, config, git);
     const own = await measureOwn(tree, config.counters);
-    // A change that leaves the configuration alone gives both measurements
-    // the same inputs, so one serves for both. A counter that failed is
-    // measured again, so its failure is raised.
-    const copied = copyHeadConfiguration(root, tree, config);
-    const counts =
-      (copied ? undefined : allMeasured(own)) ??
-      (await measureAllAsync(tree, config.counters, true));
+    let counts = reusable(own);
+    if (counts === undefined) {
+      copyHeadConfiguration(root, tree, config);
+      counts = await measureAllAsync(tree, config.counters, true);
+    }
     return {
       counts,
       own,

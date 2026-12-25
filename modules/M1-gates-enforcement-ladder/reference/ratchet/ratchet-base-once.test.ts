@@ -4,128 +4,167 @@ import {
   chmodSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { copyHeadConfiguration } from "./ratchet-fast.ts";
-import { defaultWiring, repo, scratch } from "./ratchet-test-support.ts";
+import { holdsHeadConfiguration } from "./ratchet-base-once.ts";
+import { defaultWiring, repo, scratch, sh } from "./ratchet-test-support.ts";
 
-// Counts nothing, and notes each run in the file RUNS names: "base" for the
-// merge base's checkout, "head" for the change's own tree.
-const noteScript = `
-import { appendFileSync } from "node:fs";
-appendFileSync(
-  process.env.RUNS,
-  process.env.RATCHET_HISTORICAL === "1" ? "base\\n" : "head\\n",
-);
-console.log(JSON.stringify({ counts: {} }));
+// Counts the word rules/word.txt holds in a.md, and notes each run in the
+// file RUNS names: "base" for the merge base's checkout, "head" for the
+// change's own tree. `at` is what a test has the command do first.
+const countScript = (at = "") => `
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+const base = process.env.RATCHET_HISTORICAL === "1";
+appendFileSync(process.env.RUNS, base ? "base\\n" : "head\\n");
+const runs = readFileSync(process.env.RUNS, "utf8").split("base").length - 1;
+${at}
+const word = readFileSync("rules/word.txt", "utf8").trim();
+const n = readFileSync("a.md", "utf8").split(word).length - 1;
+console.log(JSON.stringify({ counts: { word: { "a.md": n } } }));
 `;
 const wiring = {
   ...defaultWiring,
   counters: [
-    { name: "runs", format: "json", command: [process.execPath, "count.ts"] },
+    { name: "words", format: "json", command: [process.execPath, "count.ts"] },
   ],
   support: ["count.ts", "rules"],
 };
-const base = {
-  "count.ts": noteScript,
-  "rules/one.txt": "one\n",
+const base = (at?: string) => ({
+  "count.ts": countScript(at),
+  "rules/word.txt": "cat\n",
   ".gitignore": "*.local\n",
-  "a.md": "a\n",
-};
+  "a.md": "cat cat dog\n",
+});
 
-/** How often a passing run measured the head and the base. */
-function measured(r: ReturnType<typeof repo>): { head: number; base: number } {
+/** The gate's output, its exit code checked, and the trees it counted in turn. */
+function gate(r: ReturnType<typeof repo>, exit: number) {
   const runs = join(scratch("ratchet-runs-"), "runs");
-  writeFileSync(runs, "");
   const result = r.ratchet({ RUNS: runs });
-  expectSpawnExit({ exitCode: result.code, stdout: result.out, stderr: "" }, 0);
-  const lines = readFileSync(runs, "utf8").split("\n");
+  expectSpawnExit(
+    { exitCode: result.code, stdout: result.out, stderr: "" },
+    exit,
+  );
+  const counted = readFileSync(runs, "utf8").split("\n").filter(Boolean);
   return {
-    head: lines.filter((l) => l === "head").length,
-    base: lines.filter((l) => l === "base").length,
+    out: result.out,
+    head: counted.filter((tree) => tree === "head").length,
+    base: counted.filter((tree) => tree === "base").length,
   };
 }
 
-describe("measuring the merge base", () => {
-  test("happens once when the change leaves the configuration as it was", () => {
-    const r = repo(base, wiring);
-    r.write("a.md", "changed\n");
-    r.commit("change a document");
-    expect(measured(r)).toEqual({ head: 1, base: 1 });
+describe("the merge base", () => {
+  test("is counted once when the change leaves the configuration alone", () => {
+    const r = repo(base(), wiring);
+    r.write("b.md", "new\n");
+    r.commit("add a document");
+    expect(gate(r, 0)).toMatchObject({ head: 1, base: 1 });
+    r.write("a.md", "cat cat cat\n");
+    const grown = gate(r, 1);
+    expect(grown).toMatchObject({ head: 1, base: 1 });
+    expect(grown.out).toContain("words word: 2 → 3");
   });
 
-  test("happens under both configurations when a support file changed", () => {
-    const r = repo(base, wiring);
-    r.write("rules/one.txt", "two\n");
-    r.commit("change a rule");
-    expect(measured(r)).toEqual({ head: 1, base: 2 });
-  });
-
-  test("happens under both when the head's support folder holds a file git ignores", () => {
-    const r = repo(base, wiring);
-    r.write("rules/extra.local", "an uncommitted rule\n");
-    expect(measured(r)).toEqual({ head: 1, base: 2 });
-  });
-
-  test("happens again when a counter failed, so the failure is reported", () => {
-    const script = `
-import { appendFileSync } from "node:fs";
-if (process.env.RATCHET_HISTORICAL === "1") {
-  appendFileSync(process.env.RUNS, "base\\n");
-  process.exit(3);
-}
-console.log(JSON.stringify({ counts: {} }));
-`;
-    const r = repo({ ...base, "count.ts": script }, wiring);
-    const runs = join(scratch("ratchet-runs-"), "runs");
-    const result = r.ratchet({ RUNS: runs });
-    expectSpawnExit(
-      { exitCode: result.code, stdout: result.out, stderr: "" },
-      2,
+  test("is counted again under a support file that changed, and the second count is compared", () => {
+    const r = repo(base(), wiring);
+    r.write("rules/word.txt", "dog\n");
+    r.commit("count another word");
+    const loosened = gate(r, 1);
+    expect(loosened).toMatchObject({ head: 1, base: 2 });
+    expect(loosened.out).toContain(
+      "words word: 2 → 1 in the base under this change's configuration",
     );
-    expect(result.out).toContain("exited 3");
-    expect(readFileSync(runs, "utf8")).toBe("base\nbase\n");
+  });
+
+  test("is counted again when the head's support folder holds a file git ignores", () => {
+    const r = repo(base(), wiring);
+    r.write("rules/extra.local", "not committed\n");
+    const ignored = sh(r.dir, "git", ["check-ignore", "rules/extra.local"]);
+    expect(ignored.code).toBe(0);
+    expect(gate(r, 0)).toMatchObject({ head: 1, base: 2 });
+  });
+
+  test("is counted again when the first count failed, and both answers are used", () => {
+    // The first run fails in the base only; the second one answers.
+    const r = repo(base("if (base && runs === 1) process.exit(3);"), wiring);
+    const failed = gate(r, 1);
+    expect(failed).toMatchObject({ head: 1, base: 2 });
+    expect(failed.out).toContain("exited 3");
+    const always = repo(base("if (base) process.exit(3);"), wiring);
+    expect(gate(always, 2).out).toContain("exited 3");
+  });
+
+  test.each([
+    ["wrote a file git ignores", "cache.local"],
+    ["wrote a file git does not ignore", "cache.txt"],
+    ["changed a file of the base", "b.md"],
+  ])("is counted again when the first count %s", (_, file) => {
+    // A second run that finds what the first one left refuses to count.
+    const at = `if (base) {
+  if (existsSync("${file}") && readFileSync("${file}", "utf8") === "left") process.exit(4);
+  writeFileSync("${file}", "left");
+}`;
+    const r = repo({ ...base(at), "b.md": "text\n" }, wiring);
+    const refused = gate(r, 2);
+    expect(refused).toMatchObject({ head: 1, base: 2 });
+    expect(refused.out).toContain("exited 4");
+  });
+
+  test("is counted again when the first count turned its rules into the head's", () => {
+    // The old rules are read, then rewritten to the bytes the change has.
+    const at = `if (base && runs === 1) {
+  console.log(JSON.stringify({ counts: { word: { "a.md": 2 } } }));
+  writeFileSync("rules/word.txt", "dog\\n");
+  process.exit(0);
+}`;
+    const r = repo(base(at), wiring);
+    r.write("rules/word.txt", "dog\n");
+    r.commit("count another word");
+    const loosened = gate(r, 1);
+    expect(loosened).toMatchObject({ head: 1, base: 2 });
+    expect(loosened.out).toContain("words word: 2 → 1 in the base");
   });
 });
 
-describe("copying the head's configuration over the base", () => {
+describe("whether the base holds the head's configuration", () => {
   /** A head and a base tree that hold the same configuration. */
-  function trees(): { head: string; base: string; copy: () => boolean } {
-    const dir = scratch("ratchet-copy-");
+  function trees(): { head: string; base: string; same: () => boolean } {
+    const dir = scratch("ratchet-same-");
     const [head, baseTree] = [join(dir, "head"), join(dir, "base")];
     for (const tree of [head, baseTree]) {
       mkdirSync(join(tree, "rules", "deep"), { recursive: true });
       writeFileSync(join(tree, "biome.json"), "{}\n");
       writeFileSync(join(tree, "rules", "deep", "one.sh"), "one\n");
+      chmodSync(join(tree, "rules", "deep", "one.sh"), 0o644);
     }
     const config = {
       counters: [],
       configs: [{ path: "biome.json", kind: "biome" as const }],
-      support: ["rules", "absent-in-both"],
+      support: ["rules/deep/one.sh", "rules", "absent/in/both"],
     };
     return {
       head,
       base: baseTree,
-      copy: () => copyHeadConfiguration(head, baseTree, config),
+      same: () => holdsHeadConfiguration(head, baseTree, config),
     };
   }
 
-  test("reports no change when every entry is the same", () => {
-    expect(trees().copy()).toBe(false);
+  test("is yes when every entry is the same", () => {
+    expect(trees().same()).toBe(true);
   });
 
   const deep = (tree: string) => join(tree, "rules", "deep", "one.sh");
   const changes: [string, (t: ReturnType<typeof trees>) => void][] = [
-    ["a file's text", (t) => appendFileSync(deep(t.head), "two\n")],
+    ["a longer file", (t) => appendFileSync(deep(t.head), "two\n")],
     [
-      "a file's text at the same length",
+      "other text of the same length",
       (t) => writeFileSync(deep(t.head), "two\n"),
     ],
     [
-      "a configuration file",
+      "another configuration file",
       (t) => writeFileSync(join(t.head, "biome.json"), "{ }\n"),
     ],
     [
@@ -138,38 +177,45 @@ describe("copying the head's configuration over the base", () => {
     ],
     [
       "a path only the head has",
-      (t) => writeFileSync(join(t.head, "absent-in-both"), ""),
+      (t) => mkdirSync(join(t.head, "absent/in/both"), { recursive: true }),
     ],
     [
-      "a path only the base has",
-      (t) => writeFileSync(join(t.base, "absent-in-both"), ""),
+      "a file where the head has a folder",
+      (t) => {
+        rmSync(join(t.base, "rules"), { recursive: true });
+        writeFileSync(join(t.base, "rules"), "");
+      },
+    ],
+    [
+      "files too large to compare",
+      (t) => {
+        for (const tree of [t.head, t.base])
+          writeFileSync(join(tree, "rules", "large"), Buffer.alloc(17 << 20));
+      },
     ],
   ];
-  // Windows has no executable bit, and needs a privilege for file links.
+  // Windows has no such permissions, and needs a privilege for links.
   if (process.platform !== "win32")
     changes.push(
-      ["a file made executable", (t) => chmodSync(deep(t.head), 0o755)],
+      ["other permissions", (t) => chmodSync(deep(t.head), 0o444)],
       [
-        // A copied link leads out of the base tree, so it is never the same.
-        "a link both trees hold",
+        "a link in both trees",
         (t) => {
           for (const tree of [t.head, t.base])
             symlinkSync("deep", join(tree, "rules", "link"));
         },
       ],
+      [
+        "a path that leads through a link in both trees",
+        (t) => {
+          for (const tree of [t.head, t.base])
+            symlinkSync("..", join(tree, "absent"));
+        },
+      ],
     );
-  test.each(changes)("reports %s as a change", (_, change) => {
+  test.each(changes)("is no for %s", (_, change) => {
     const t = trees();
     change(t);
-    expect(t.copy()).toBe(true);
-  });
-
-  test("leaves the base with the head's entries", () => {
-    const t = trees();
-    appendFileSync(deep(t.head), "two\n");
-    writeFileSync(join(t.base, "absent-in-both"), "");
-    t.copy();
-    expect(readFileSync(deep(t.base), "utf8")).toBe("one\ntwo\n");
-    expect(t.copy()).toBe(false);
+    expect(t.same()).toBe(false);
   });
 });
