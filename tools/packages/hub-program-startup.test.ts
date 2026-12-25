@@ -67,13 +67,16 @@ function lockWhole(path: string): Disposable {
 }
 
 test("a start waits for a slow close of its database, and names the lock of one that never ends", async () => {
-  await withProgram(async ({ config, cwd, run, runBeside, serve }) => {
+  await withProgram(async ({ config, cwd, runBeside, serve }) => {
     const recovery = {
       recoveryLogPath: join(cwd, "recovery.sqlite"),
       recoveryUrlFile: undefined,
       recoveryOperatorUrlFile: undefined,
     };
-    run("provision", recovery);
+    // Only the wait for the lock is timed here. A slow disk may take its time
+    // with everything around it.
+    const provisioned = await runBeside("provision", { overrides: recovery });
+    expectSpawnExit(provisioned, 0, "provision");
     {
       using _held = lockWhole(config.databasePath);
       const { stdout, stderr, exitCode } = await runBeside("start", {
@@ -112,6 +115,8 @@ test("a start waits for a slow close of its database, and names the lock of one 
       const logs = await serve(async () => undefined, {
         overrides: recovery,
         preload,
+        startMs: 45_000,
+        crash: true,
       });
       const verified = logs.find(
         ({ fields }) => fields.name === "startup.verify",
@@ -122,7 +127,7 @@ test("a start waits for a slow close of its database, and names the lock of one 
       clearTimeout(release);
     }
   });
-}, 90_000);
+}, 180_000);
 
 test("a slow shutdown commit is logged before the Hub reports its stop", async () => {
   await withProgram(async ({ cwd, run, serve }) => {
