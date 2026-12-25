@@ -2158,10 +2158,10 @@ the standalone harness's resource collection README.
 
 ## `dispatch`
 
-The standalone dispatcher (`jig dispatch`) belonged to the released plugin
-(`v0.442.5`) and left the tree when the hosted Hub merged; its behaviour,
-commands, installation and state are documented in
-[the `v0.442.5` copy of this page](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#dispatch).
+The standalone dispatcher (`jig dispatch`) belonged to the released plugin,
+last in release `v0.442.6`, and left `main` when the hosted Hub merged; its
+behaviour, commands, installation and state are documented in
+[the `v0.442.6` copy of this page](https://github.com/jig-harness/jig/blob/v0.442.6/plugin/CONFIGURATION.md#dispatch).
 The keys below stay in `.config/jig.yaml`: the hosted Hub and the host
 dispatcher read the ones they act on from the repository's default branch,
 and the audit's configuration check and the local skills (`do-item`,
@@ -2249,7 +2249,7 @@ skill or command reads the value for anything else.
 | Key | Type | Default | Read by | What it is |
 |-----|------|---------|---------|------------|
 | `repositories[]` | list of mappings | empty | validated only | A repository's `path`, the `stages` the host runs for it, `followup_since`, `owner` and `owner_release_proof` |
-| `runtime` | `orca`, `process` | `process` on Linux and macOS, `orca` elsewhere | the credential command's `PATH` (with `process.path`) | Where the host runs sessions: omit to inherit the platform default, or set `runtime: process` (also supported on x64 Windows) or `runtime: orca` explicitly |
+| `runtime` | `orca`, `process` | `process` on Linux and macOS, `orca` elsewhere | the credential command's `PATH` (with `process.path`) | Where the retired dispatcher ran sessions (release `v0.442.6`); on `main` it only decides whether `process.path` reaches the credential command: omit to inherit the platform default, or set `runtime: process` (also supported on x64 Windows) or `runtime: orca` explicitly |
 | `process.path` | absolute directories, joined as a `PATH` value | the caller's `PATH` | the credential command, under `runtime: process` | The `PATH` that sessions on the process runtime start with. The section's other keys are the dispatcher's, except that a name may not be in both `process.env_keep` and `credential_env` |
 | `credential_command` | list of words, the first a program name or an absolute path | none; required with a provider account | the Linear application's credentials (`issue_tracker.linear.app`) | The command that prints the credential for a reference, which is appended as its last word. It runs without a shell |
 | `credential_timeout` | duration | `10s` | same | How long that command may take |

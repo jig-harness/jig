@@ -71,7 +71,10 @@ launch on `main` writes to that record; a procedure replay still does: each
 attempt reserves its charge in `provider_pass` under the account's daily cap
 and settles it there (`tools/procedures/spend.ts`). `jig budget` reports
 those rows, the rows the retired dispatcher wrote, and the usage-window
-readings that dispatcher kept; nothing on `main` keeps new readings.
+readings that dispatcher kept; nothing on `main` adds readings to that
+store. The host dispatcher keeps its own usage-window readings for 31 days
+in its state directory (`packages/dispatcher/src/host/account-budgets.ts`),
+and `jig budget` does not read them.
 The rest is not built yet: the allow list's reach over the measurement's replays
 and a minimum length beyond 8 characters are not enforced; the
 per-run ceiling is not handed to the harness as its own limit, and a pass
