@@ -69,6 +69,7 @@ import { connectSources } from "./sources.ts";
 import {
   familyOf,
   faultFields,
+  logDeliveryRepair,
   SOURCE_LOG_EVENTS,
   sourceCredential,
   sourceDefect,
@@ -227,16 +228,6 @@ function termination(
       for (const signal of signals) process.off(signal, notify);
     },
   };
-}
-
-/** Say whether GitHub is asked to send the deliveries this Hub missed again. */
-function logDeliveryRepair(logger: BoundedLogger, { sources }: Config) {
-  if (sources?.github)
-    logger.log({
-      level: "info",
-      event: "hub.delivery-repair",
-      fields: { state: sources.github.app ? "on" : "off" },
-    });
 }
 
 function recoveryPushTransitions(
