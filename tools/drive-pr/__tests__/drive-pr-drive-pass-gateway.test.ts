@@ -14,6 +14,7 @@ import {
   CLAUDE_PASS,
   COMPATIBLE_CLAUDE,
   launchedModels,
+  loggedReviewModels,
   OPUS_REARM,
   ROUND_READY,
   runRedCiDrive,
@@ -38,7 +39,7 @@ describe("Claude model choices at launch", () => {
         JIG__routing__subagents__ci_repair: '{"claude-code":"sonnet"}',
       });
       expect(launchedModels(argv)).toEqual(["opus", "opus"]);
-      expect(log).toMatch(/(?<!CI repair )pass model: opus \(/);
+      expect(loggedReviewModels(log)).toEqual(["opus"]);
     },
   );
 
@@ -55,7 +56,7 @@ describe("Claude model choices at launch", () => {
     );
     expect(launchedModels(argv)).toEqual(["opus", "opus"]);
     expect(JSON.stringify(argv)).not.toContain(marker);
-    expect(log).toMatch(/(?<!CI repair )pass model: opus \(/);
+    expect(loggedReviewModels(log)).toEqual(["opus"]);
     expect(log).not.toContain(marker);
   });
 

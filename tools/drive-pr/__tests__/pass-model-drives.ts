@@ -135,6 +135,13 @@ function ranArgv(log: string): string[][] {
     .map((line) => JSON.parse(line) as string[]);
 }
 
+/** The models a drive's log names for its review passes. A CI-repair pass has
+ * a line of its own, which says so. */
+export function loggedReviewModels(log: string): string[] {
+  const lines = log.matchAll(/(?<!CI repair )pass model: (\S+) \(/g);
+  return Array.from(lines, ([, model]) => String(model));
+}
+
 /** Run a red-CI fixture through its review and repair passes. */
 export async function runRedCiDrive(
   pass: string[],

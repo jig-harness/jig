@@ -10,6 +10,7 @@ import { useDrivePrSuite } from "./drive-pr-harness.ts";
 import {
   launchedModels,
   OPUS_REARM,
+  loggedReviewModels,
   runRedCiDrive,
 } from "./pass-model-drives.ts";
 
@@ -25,7 +26,7 @@ describe("Claude model choices at launch", () => {
       EXPECTED_CONTEXT_WINDOW: "200000",
     });
     expect(launchedModels(argv)).toEqual(["opus", "opus"]);
-    expect(log).toMatch(/(?<!CI repair )pass model: opus \(/);
+    expect(loggedReviewModels(log)).toEqual(["opus"]);
     expect(log).toContain("CI repair pass model: opus (");
   });
 
@@ -42,7 +43,7 @@ describe("Claude model choices at launch", () => {
         }),
       });
       expect(launchedModels(argv)).toEqual([model, model]);
-      expect(log).toContain(`pass model: ${model} (`);
+      expect(loggedReviewModels(log)).toEqual([model]);
     },
   );
 
@@ -60,7 +61,7 @@ describe("Claude model choices at launch", () => {
         }),
       });
       expect(launchedModels(argv)).toEqual([model, model]);
-      expect(log).toContain(`pass model: ${model} (`);
+      expect(loggedReviewModels(log)).toEqual([model]);
     },
   );
 
@@ -77,7 +78,7 @@ describe("Claude model choices at launch", () => {
       "claude-opus-5-5",
       "claude-opus-5-5",
     ]);
-    expect(log).toContain("pass model: claude-opus-5-5 (");
+    expect(loggedReviewModels(log)).toEqual(["claude-opus-5-5"]);
   });
 
   it("keeps the alias on an unversioned claude that reports an older release", async () => {
@@ -102,6 +103,6 @@ describe("Claude model choices at launch", () => {
     });
     expect(argv).toHaveLength(2);
     for (const pass of argv) expect(pass).toContain(`--model=${snapshot}`);
-    expect(log).toContain(`pass model: ${snapshot} (`);
+    expect(loggedReviewModels(log)).toEqual([snapshot]);
   });
 });

@@ -34,7 +34,7 @@ export const DISPATCHED_DRIVE = {
 // heaviest stage's. #3545's 5 s developer target: JIG_STAGE_BUDGET_MS=5000
 // (whole ms, 1 to 120000). A stage test's limit, 150 s, adds 30 s for git work.
 const STAGE_BUDGET = process.env.JIG_STAGE_BUDGET_MS ?? "120000";
-const STAGE_BUDGET_MS = Number(STAGE_BUDGET);
+export const STAGE_BUDGET_MS = Number(STAGE_BUDGET);
 const STAGE_CPU_BUDGET_MS = 60_000;
 
 /** This process's environment as outside a gate run, which holds the lock. */

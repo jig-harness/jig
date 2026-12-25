@@ -47,6 +47,7 @@ import {
   repoRoot,
   resetToMain,
   runStageCaptured,
+  STAGE_BUDGET_MS,
 } from "./test-helpers/dispatch-gates-fixture.ts";
 import {
   boundOutputHolders,
@@ -499,6 +500,7 @@ test("targeted run respects the host heavy lock and runs files in parallel when 
     env: lockedStage.env ?? {},
     stdout: "pipe",
     stderr: "pipe",
+    timeout: STAGE_BUDGET_MS,
   });
   expectSpawnExit(result, 3, "contended targeted run must respect heavy lock");
   expect(result.stderr.toString()).toContain("could not acquire lock 'heavy'");
@@ -531,6 +533,7 @@ test("targeted run respects the host heavy lock and runs files in parallel when 
       env: freeStage.env ?? {},
       stdout: "pipe",
       stderr: "pipe",
+      timeout: STAGE_BUDGET_MS,
     },
   );
   expectSpawnExit(ran, 0, "targeted parallel run under free lock");
