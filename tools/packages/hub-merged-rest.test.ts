@@ -10,6 +10,7 @@ import type {
   ViewerSnapshotReply,
 } from "../../packages/protocol/src/contract/entry.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
+import { AUTHORS, BOT, openAdoption } from "./hub-adoption-fixture.ts";
 import { INSTANCE_ID } from "./hub-server-data.ts";
 import {
   opened,
@@ -58,8 +59,10 @@ type Lease = Exclude<Awaited<ReturnType<On["claim"]>>, string>;
 const refusal = (code: string) => expect.objectContaining({ code });
 
 /** A Hub that has read the issue, and a viewer who may work on it. */
-async function world() {
-  const on = await openTakeover();
+async function world<T extends On>(opened: Promise<T>): Promise<T>;
+async function world(): Promise<On>;
+async function world(opened: Promise<On> = openTakeover()) {
+  const on = await opened;
   await on.seedIssue();
   await on.hub.admin.allowViewer({
     ...terms,
@@ -447,6 +450,71 @@ test("only a person tries the rest again after a pull request that was handed ov
   const { reason } = await rowOf(on);
   expect(reason).toContain(GRANTED);
   expect(reason).not.toContain("The retry asked for");
+  await on.dispatch();
+  expect(await claimed(on)).toMatchObject({ attempt: 2 });
+});
+
+/** A host gives the attempt back unused, and then a pull request for the issue
+ * that this Hub never worked on is merged. */
+async function mergedByAuthor(authors: readonly string[]) {
+  const on = await world(openAdoption(authors));
+  await on.look();
+  await on.dispatch();
+  expect(await on.end(await claimed(on), "host-shutdown")).toMatchObject({
+    ok: true,
+  });
+  await on.sees({
+    more: {
+      ...BOT,
+      ...CLOSES,
+      ...merged,
+      mergedAt: on.at(1),
+      mergeCommit: {
+        ...merged.mergeCommit,
+        parents: list([{ oid: "d".repeat(40) }]),
+      },
+    },
+  });
+  return on;
+}
+
+test("a person resumes the rest after a listed author's merge when the earlier attempt was given back unused", async () => {
+  await using on = await mergedByAuthor(AUTHORS);
+  expect(on.isTaken()).toBe(true);
+  await followedUp(on);
+  expect((await rowOf(on)).reason).toContain(RESUME);
+  expect(await serviceRetry(on)).toMatchObject({
+    code: "retry-slot-available",
+  });
+  const headers = await browser(on.hub);
+  expect((await retry(on, headers, "resume")).status).toBe(200);
+  // It grants one attempt, and no second one beside it.
+  expect(await retry(on, headers, "twice")).toEqual(
+    refused(409, "budget-exhausted"),
+  );
+  expect((await rowOf(on)).reason).toContain(GRANTED);
+  await on.dispatch();
+  expect(await claimed(on)).toMatchObject({ attempt: 2 });
+  expect(await on.claim(ISSUE_WORK)).toBe("not offered");
+});
+
+test("the follow-up of a listed author's merge comes before the rest", async () => {
+  await using on = await mergedByAuthor(AUTHORS);
+  const headers = await browser(on.hub);
+  expect((await rowOf(on)).reason).not.toContain(RESUME);
+  expect(await retry(on, headers, "before-followup")).toEqual(
+    refused(409, "budget-exhausted"),
+  );
+});
+
+test("without a list of authors, a merge leaves the unused attempt as it was", async () => {
+  await using on = await mergedByAuthor([]);
+  expect(on.isTaken()).toBe(false);
+  expect(on.followups()).toEqual([]);
+  expect((await rowOf(on)).reason).not.toContain(RESUME);
+  expect(await retry(on, await browser(on.hub), "unused")).toEqual(
+    refused(409, "budget-exhausted"),
+  );
   await on.dispatch();
   expect(await claimed(on)).toMatchObject({ attempt: 2 });
 });

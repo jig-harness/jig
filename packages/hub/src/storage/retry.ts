@@ -3,7 +3,11 @@
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { holdsWork } from "./lapse.ts";
 import { linkedPullOpen } from "./linked-pulls.ts";
-import { restMayStart, takeoverInTheWay } from "./merged-rest.ts";
+import {
+  adoptedRestMayStart,
+  restMayStart,
+  takeoverInTheWay,
+} from "./merged-rest.ts";
 import { madeEffect, managedPulls } from "./publication.ts";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
@@ -181,12 +185,32 @@ function unshownAttempt(
     : refuse("stale-revision");
 }
 
+/** Who asks for a retry, and when. */
+interface Asking {
+  readonly isPerson: boolean;
+  readonly nowMs: number;
+}
+
+/** Whether an attempt that is still available leaves nothing to grant. A host
+ * can give one back unspent. After a pull request, that starts nothing until a
+ * person asks again, once. */
+function availableSuffices(
+  tx: Queries,
+  workId: string,
+  published: boolean,
+  { isPerson, nowMs }: Asking,
+): boolean {
+  if (hasRetrySlot(tx, workId)) return true;
+  return !(published || (isPerson && adoptedRestMayStart(tx, workId, nowMs)));
+}
+
 export function grantRetrySlot(
   tx: Queries,
   workId: string,
   named: NamedAttempt,
-  { isPerson, nowMs }: { readonly isPerson: boolean; readonly nowMs: number },
+  asking: Asking,
 ) {
+  const { isPerson, nowMs } = asking;
   const attempt = first<{
     attempt_no: bigint;
     terminal: string | null;
@@ -223,9 +247,10 @@ export function grantRetrySlot(
   if (obstacle) return refuse(obstacle.code);
   if (mergedPart && !isPerson) return refuse("person-required");
   if (linkedPullOpen(tx, workId)) return refuse("pull-open");
-  // A host can give a retried attempt back unspent. After a pull request, that
-  // starts nothing until a person asks again.
-  if (attempt.remaining !== 0n && !(published && !hasRetrySlot(tx, workId)))
+  if (
+    attempt.remaining !== 0n &&
+    availableSuffices(tx, workId, published, asking)
+  )
     return refuse("retry-slot-available");
   tx.run(
     sql`UPDATE work_order SET remaining=1 WHERE p='work' AND work_id=${workId}`,

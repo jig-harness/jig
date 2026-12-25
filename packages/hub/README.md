@@ -2496,7 +2496,9 @@ down, and records once how it ended:
   person may then grant one more attempt with **Resume the rest** in Work or
   `jig hub work retry`. It starts by a dispatch, or by itself if the issue has
   the pickup label. A service token cannot grant it. After the merge of a pull
-  request that was handed over, a person dispatches the issue.
+  request that was handed over, a person dispatches the issue. A person may also
+  resume the rest after a [listed author's](#take-over-what-listed-authors-open)
+  merge, even if an earlier attempt was given back unused.
 - **Closed without a merge.** Nothing more happens by itself. A person may grant
   another attempt with `jig hub work retry`, and then dispatch the issue again.
   A retry pressed while the Hub still records the close waits for that, for up
