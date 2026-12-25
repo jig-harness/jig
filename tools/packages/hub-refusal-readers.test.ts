@@ -3,7 +3,11 @@
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { drainSourceInvalidations } from "../../packages/hub/src/intake/drain.ts";
-import type { SourceTarget } from "../../packages/hub/src/storage/index.ts";
+import { askedRetryText } from "../../packages/hub/src/adapters/viewer/retry-text.ts";
+import type {
+  SourceTarget,
+  WorkItem,
+} from "../../packages/hub/src/storage/index.ts";
 import {
   repoPartition,
   trackerPartition,
@@ -40,6 +44,8 @@ const NAMED = `${OTHER_REPO}#${NUMBER}`;
 const LINEAR_ITEM = "b00757f0-2480-4491-93dc-902ada43d811";
 const LINEAR_TARGET = JSON.stringify([TEAM, LINEAR_ITEM]);
 const LINEAR_WORK = `issue:${WORKSPACE}:${TEAM}:${LINEAR_ITEM}`;
+const HOME_LABEL = "repo:sample";
+const OTHER_LABEL = "repo:elsewhere";
 const GITHUB = { partition: trackerPartition(FORGE), item: TARGET };
 const LINEAR = { partition: trackerPartition(WORKSPACE), item: LINEAR_TARGET };
 
@@ -52,6 +58,7 @@ const pullTarget = (repositoryId: string, number: number): SourceTarget => ({
   target: JSON.stringify(["pull", number]),
 });
 const ELSEWHERE = pullTarget(OTHER.repositoryId, NUMBER);
+const AT_HOME = pullTarget(REPOSITORY.repositoryId, HOME_NUMBER);
 
 /** The Hub reads this pull request, which says it closes the issue. */
 async function readsPull(
@@ -118,14 +125,19 @@ async function changed({ hub, scratch }: Env, target = ELSEWHERE) {
   expect(delivery.ok).toBe(true);
 }
 
-/** What the next read of the pull request elsewhere does. */
-function nextRead(env: Env, read: () => Promise<"refreshed" | "unread">) {
+/** What the next read of a pull request does: of the one elsewhere, or of
+ * those in these partitions. */
+function nextRead(
+  env: Env,
+  read: () => Promise<"refreshed" | "unread">,
+  partitions: readonly string[] = [ELSEWHERE.partition],
+) {
   const { refresher } = env.source;
   Object.assign(env.source, {
     refresher: {
       ...refresher,
       async refresh(...asked: Parameters<typeof refresher.refresh>) {
-        if (asked[0].partition !== ELSEWHERE.partition)
+        if (!partitions.includes(asked[0].partition))
           return refresher.refresh(...asked);
         return (await read()) === "refreshed"
           ? { kind: "refreshed" }
@@ -137,7 +149,12 @@ function nextRead(env: Env, read: () => Promise<"refreshed" | "unread">) {
 
 /** One Hub with two repositories, and people who may see one or both. */
 async function openReaders() {
-  const env = await openDirectDispatch();
+  const env = await openDirectDispatch({
+    repositories: [
+      { repositoryId: String(REPO_ID), repoId: REPO },
+      { repositoryId: OTHER.repositoryId, repoId: OTHER_REPO },
+    ],
+  });
   const { hub } = env;
   Object.assign(env.source, { repositories: [REPOSITORY, OTHER] });
   for (const { repositoryId } of [REPOSITORY, OTHER])
@@ -190,9 +207,22 @@ async function openReaders() {
       );
       return await reply.text();
     };
+    /** Why the issue is where it is, as Work shows it. */
+    const reason = async () => {
+      const reply = await env.post(
+        "/feed/work/show",
+        frame("work.show", { workId: WORK_ID }),
+        as(viewer),
+      );
+      const { payload } = (await reply.json()) as {
+        payload: { row: { reason: string } };
+      };
+      return payload.row.reason;
+    };
     return {
       dispatch,
       retry,
+      reason,
       revoke: () =>
         hub.admin.revokeViewer({ viewer: grant.viewer, actor: "operator" }),
     };
@@ -247,12 +277,48 @@ function saysNothingOfElsewhere(reply: string) {
   expect(told).not.toMatch(/is open|changed/);
 }
 
-/** Linear as the Hub's source, with a team whose labels may choose. */
+/** The Hub reads the Linear issue, with these labels. */
+async function readsLinear({ hub, scratch }: Env, labels: readonly string[]) {
+  const atMs = scratch.clock.now();
+  const read = await hub.hub.recordTrustedRead({
+    captured: hub.hub.captureSourceTarget({
+      partition: LINEAR.partition,
+      target: LINEAR_TARGET,
+    }),
+    coverage: "complete",
+    sourceUpdatedAtMs: atMs,
+    reads: [
+      {
+        kind: "tracker",
+        verifiedRepositoryId: String(REPO_ID),
+        observation: {
+          sourceInstanceId: WORKSPACE,
+          namespace: TEAM,
+          itemId: LINEAR_ITEM,
+          issueKey: "ENG-42",
+          state: "open",
+          title: "Sample issue",
+          observedAtMs: atMs,
+          issueLabels: [...labels],
+        },
+      },
+    ],
+  });
+  expect(read).toMatchObject({ ok: true });
+}
+
+/** Linear as the Hub's source, with a team whose labels may choose. An issue
+ * that they place nowhere is shown in the first repository, the one elsewhere. */
 async function withLinear({ env }: Readers, isRouted: boolean) {
   const { scope } = env.source;
   const labelled = {
-    mapping: { byLabel: { "repo:sample": String(REPO_ID) } },
-    repositories: [REPOSITORY],
+    mapping: {
+      byLabel: {
+        [OTHER_LABEL]: OTHER.repositoryId,
+        [HOME_LABEL]: String(REPO_ID),
+      },
+    },
+    repositories: [REPOSITORY, OTHER],
   };
   Object.assign(env.source, {
     linear: {
@@ -286,34 +352,8 @@ async function withLinear({ env }: Readers, isRouted: boolean) {
           : scope.check(...asked),
     },
   });
-  const { hub } = env.hub;
-  expect((await hub.addPartition(LINEAR.partition)).ok).toBe(true);
-  const atMs = env.scratch.clock.now();
-  const read = await hub.recordTrustedRead({
-    captured: hub.captureSourceTarget({
-      partition: LINEAR.partition,
-      target: LINEAR_TARGET,
-    }),
-    coverage: "complete",
-    sourceUpdatedAtMs: atMs,
-    reads: [
-      {
-        kind: "tracker",
-        verifiedRepositoryId: String(REPO_ID),
-        observation: {
-          sourceInstanceId: WORKSPACE,
-          namespace: TEAM,
-          itemId: LINEAR_ITEM,
-          issueKey: "ENG-42",
-          state: "open",
-          title: "Sample issue",
-          observedAtMs: atMs,
-          issueLabels: ["repo:sample"],
-        },
-      },
-    ],
-  });
-  expect(read).toMatchObject({ ok: true });
+  expect((await env.hub.hub.addPartition(LINEAR.partition)).ok).toBe(true);
+  await readsLinear(env, [HOME_LABEL]);
 }
 
 test("a refused dispatch says no more than its reader may see", async () => {
@@ -447,6 +487,127 @@ test.each(["dispatch", "retry"] as const)(
     expect(reply).not.toContain(String(NUMBER));
   },
 );
+
+test("what is said of a pull request does not depend on those the reader may not see", async () => {
+  await using on = await openReaders();
+  const { repositoryId } = REPOSITORY;
+  await readsPull(on.env, { repositoryId, repo: REPO, number: HOME_NUMBER });
+  for (let index = 0; index < 8; index += 1) {
+    await readsPull(on.env, { number: NUMBER + index });
+    await changed(on.env, pullTarget(OTHER.repositoryId, NUMBER + index));
+  }
+  await changed(on.env, AT_HOME);
+  nextRead(on.env, async () => "unread", [
+    AT_HOME.partition,
+    ELSEWHERE.partition,
+  ]);
+  const home = `${REPO}#${HOME_NUMBER} changed and could not be read again`;
+  for (let round = 0; round < 12; round += 1)
+    expect(await on.one.dispatch()).toContain(`${home}; and ${GENERAL}.`);
+});
+
+test.each([
+  { labels: [], says: "none of its labels names a repository" },
+  {
+    labels: [HOME_LABEL, OTHER_LABEL],
+    says: "its labels name more than one repository",
+  },
+])(
+  "an issue that leaves the reader's repositories during the request is not found: $says",
+  async ({ labels, says }) => {
+    await using on = await openReaders();
+    await withLinear(on, true);
+    nextRead(on.env, async () => {
+      await readsLinear(on.env, labels);
+      return "refreshed";
+    }, [LINEAR.partition]);
+    const leaves = async (person: Readers["one"]) => {
+      await readsLinear(on.env, [HOME_LABEL]);
+      await changed(on.env, {
+        partition: LINEAR.partition,
+        target: LINEAR_TARGET,
+      });
+      return await person.dispatch({ workId: LINEAR_WORK });
+    };
+    const reply = await leaves(on.one);
+    expect(reply).toContain('"code":"not-found"');
+    expect(reply).not.toContain("labels");
+    expect(await leaves(on.both)).toContain(says);
+  },
+);
+
+test("the row of an asked retry says no more than its reader may see", async () => {
+  await using on = await openReaders();
+  await on.failOnce();
+  expect(await on.one.retry()).toContain("request.recorded");
+  const queued = await on.one.reason();
+  expect(queued).toContain("is queued.");
+  expect(await on.both.reason()).toBe(queued);
+
+  await readsPull(on.env);
+  const waits = await on.one.reason();
+  expect(waits).toContain("waits: something else may finish the issue first.");
+  expect(await on.both.reason()).toContain(
+    "was overtaken: an open pull request already closes the issue.",
+  );
+  // Whether it is open or changed is only for who may see it.
+  await changed(on.env);
+  expect(await on.one.reason()).toBe(waits);
+  expect(await on.both.reason()).toBe(queued);
+
+  // Beside one that the reader may see, that one is what the row tells of.
+  const { repositoryId } = REPOSITORY;
+  await readsPull(on.env, { repositoryId, repo: REPO, number: HOME_NUMBER });
+  expect(await on.one.reason()).toContain("an open pull request already");
+  await readsPull(on.env, {
+    repositoryId,
+    repo: REPO,
+    number: HOME_NUMBER,
+    state: "closed",
+  });
+  expect(await on.one.reason()).toBe(waits);
+
+  await readsPull(on.env, { state: "closed" });
+  expect(await on.one.reason()).toBe(queued);
+});
+
+test("the row of a retry that a taken-over pull request overtook says no more than its reader may see", () => {
+  const place = (repositoryId: string) => ({ partition: "repo", repositoryId });
+  const said = (
+    covering: readonly string[],
+    more: Partial<NonNullable<WorkItem["askedRetry"]>> = {},
+  ) =>
+    askedRetryText(
+      {
+        item: { kind: "issue" },
+        controls: [],
+        askedRetry: {
+          askedAtMs: 0,
+          overtaken: "published",
+          linked: [],
+          covering: covering.map(place),
+          ...more,
+        },
+      } as unknown as WorkItem,
+      ({ repositoryId }) => repositoryId === REPOSITORY.repositoryId,
+    ).join(" ");
+  const elsewhere = [OTHER.repositoryId];
+  const waits = said(elsewhere);
+  expect(waits).toEndWith("something else may finish the issue first.");
+  const linked = { ...place(OTHER.repositoryId), current: true };
+  expect(said(elsewhere, { linked: [linked], overtaken: "pull-open" })).toBe(
+    waits,
+  );
+  expect(said(elsewhere, { linked: [{ ...linked, current: false }] })).toBe(
+    waits,
+  );
+  const came = "a pull request for the issue came first.";
+  expect(said([])).toEndWith(came);
+  expect(said([...elsewhere, REPOSITORY.repositoryId])).toEndWith(came);
+  expect(said(elsewhere, { linked: [linked], overtaken: "closed" })).toEndWith(
+    "the issue was closed first.",
+  );
+});
 
 const PULLS = [
   {
