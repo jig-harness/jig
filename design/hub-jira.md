@@ -237,16 +237,19 @@ one yet, so the live proof of step 7 files one with the scopes above alone.
    whoever is signed in already.
 2. Atlassian sends the browser to the callback,
    `<dashboardOrigin>/sources/jira/callback` on the Hub's
-   [front](../GLOSSARY.md#private-network-front). Today's front drops every query, so it
-   learns to pass this one path with exactly `code`, `state` and `error`, each
-   once and bounded in length, and logs none of them. The browser must be on
+   [front](../GLOSSARY.md#private-network-front). The front, which otherwise drops
+   the page's queries, passes this one path with exactly `code`, `state` and
+   `error`, each once and bounded in length, and logs none of them. The browser must be on
    the private network, where the front names its person; the Hub asks for no
    session, which a private window does not have. The Hub's `feed` listener
    takes the call from the front only.
+   That person must be one whom the Hub admits; anybody else pastes the
+   address, as below, and so does everybody where the Hub trusts no front.
    A command registers its `state` first: on the Hub's machine over the
    administration socket, on a dispatcher's over that dispatcher's own
-   connection. The Hub takes a `state` once, hands the code only to the
-   command that registered it, and shows "Go back to your terminal". Both are
+   connection. The Hub answers with a secret name for it, takes a `state` once,
+   hands the code only to the command that has that name (the `state` itself is
+   in the browser's address), and shows "Go back to your terminal". Both are
    in memory; if that Hub process has gone, the operator pastes the address,
    as below.
 3. The waiting command collects the code and exchanges it. The exchange needs
@@ -476,14 +479,15 @@ and Linear issues as before.
 5. **Sign-in with a 3LO app, and setup:** the consent command, the callback
    through the front, the renewal and its files on the Hub's and on a
    dispatcher's machine, the read-only setup check, source health with the
-   ended sign-in, and the install step. In three parts:
+   ended sign-in, and the install step. In four parts:
    - Built: [the command, the setup check and the
      renewal](../packages/hub/README.md#signing-in-to-jira) on either machine.
-     The operator pastes the address, and names the account to a dispatcher's
-     command.
-   - The callback: the front and the Hub pass the code to the command that
-     registered its `state`, and a dispatcher's command gets the account ID from
-     the Hub.
+     The operator names the account to a dispatcher's command.
+   - Built: the callback on the Hub's machine. The front and the Hub pass the
+     code to the command that registered its `state`. On a dispatcher's machine
+     the operator still pastes the address.
+   - A dispatcher's command registers its `state` over that dispatcher's
+     connection, and gets the account ID from the Hub.
    - The page's row and the need when the consent ends, a dispatcher's report of
      its sign-in, the command that changes the account, and the install step.
      The row needs step 4.

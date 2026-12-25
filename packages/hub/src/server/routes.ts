@@ -152,6 +152,16 @@ const SIGN_IN_ROUTES = new Map([
   ["/auth/callback", "auth.login.callback"],
 ]);
 
+/** Where Atlassian sends the browser after a consent, on this Hub's own
+ * origin. Only the front brings it here. */
+export const JIRA_CALLBACK_PATH = "/sources/jira/callback";
+export const JIRA_CALLBACK_ROUTE = "jira.consent.callback";
+
+/** The routes whose query the Hub reads, beside those of the hosts. */
+export const readsQuery = (listener: HubListener, path: string): boolean =>
+  isSignInRoute(listener, path) ||
+  (listener === "feed" && path === JIRA_CALLBACK_PATH);
+
 export const isSignInRoute = (listener: HubListener, path: string): boolean =>
   listener === "auth" && SIGN_IN_ROUTES.has(path);
 
@@ -233,6 +243,10 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
   addRoute(tables.auth, "/auth/logout-all", "POST", session);
   for (const [path, name] of SIGN_IN_ROUTES)
     addRoute(tables.auth, path, "GET", { audience: "native", name });
+  addRoute(tables.feed, JIRA_CALLBACK_PATH, "GET", {
+    audience: "native",
+    name: JIRA_CALLBACK_ROUTE,
+  });
   return tables;
 }
 

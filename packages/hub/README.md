@@ -3934,7 +3934,16 @@ Set it up as root on the machine that keeps the sign-in: the Hub's for the
    prints Atlassian's address. Open it in a private window, sign in as the
    account made for the Hub and accept. Copy the address the browser is then
    sent to and paste it into the command within ten minutes; its page need not
-   load, since the front does not take that address yet.
+   load.
+
+   On the machine of a running Hub, add `--hub <the Hub's configuration>`. The
+   command then goes on by itself when the browser comes back through the
+   [front](../front/README.md): the Hub hands the code to the command that made
+   the `state` in that address, once and within ten minutes. It keeps the code
+   in memory only, and could not use it without the app's secret. The browser
+   must be on the private network, as a person whom this Hub
+   [lets in](#let-a-viewer-in), and the Hub must trust a front (`authMode`
+   `front` or `both`). Wherever that does not work, pasting the address does.
 
    Before it keeps anything, the command checks that the token reaches exactly
    this site with exactly these scopes, that the account does not administer the

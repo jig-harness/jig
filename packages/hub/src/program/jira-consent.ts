@@ -1,12 +1,14 @@
-// Scope: `consent-jira <configuration> [--account <account ID>]`, which an
-// operator runs on the machine that keeps the sign-in. It prints Atlassian's
-// address, takes the address the browser was sent back to, checks what the new
-// token reaches, and only then replaces the sign-in.
+// Scope: `consent-jira <configuration> [--account <account ID>] [--hub <the
+// Hub's configuration>]`, which an operator runs on the machine that keeps the
+// sign-in. It prints Atlassian's address, takes the address the browser was sent
+// back to, from the Hub or pasted, checks what the new token reaches, and only
+// then replaces the sign-in.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { reasonOf, RenewalProblem, takeTurn } from "./credential-files.ts";
+import { readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { exact } from "./fields.ts";
 import {
@@ -15,6 +17,8 @@ import {
   ConsentEnded,
   requestTokens,
 } from "./jira-atlassian.ts";
+import { STATE_MS } from "./jira-callback.ts";
+import { waitAtHub } from "./jira-callback-wait.ts";
 import { JIRA_TURN_MS } from "./jira-renewal.ts";
 import {
   jiraConfig,
@@ -29,8 +33,6 @@ import {
 } from "./jira-sign-in.ts";
 
 const AUTHORIZE = "https://auth.atlassian.com/authorize";
-/** How long a `state` is good for. */
-const STATE_MS = 10 * 60_000;
 /** The sign-in is locked while the operator is asked. */
 const CONFIRM_MS = 5 * 60_000;
 const MOST_ADDRESS = 8_192;
@@ -91,19 +93,26 @@ function codeOf(text: string, callback: string, state: string): string {
 function typedLines() {
   const input = createInterface({ input: process.stdin, terminal: false });
   const lines = input[Symbol.asyncIterator]();
+  let asked: ReturnType<typeof lines.next> | undefined;
   return {
-    async next(ms: number, late: string): Promise<string> {
+    /** The next line, or what comes some `other` way before it. The line that
+     * was then not typed is the next one's. */
+    async next(
+      ms: number,
+      late: string,
+      other: Promise<string> = Promise.race([]),
+    ): Promise<string> {
       const timeout = Promise.withResolvers<never>();
       const timer = setTimeout(
         () => timeout.reject(new RenewalProblem(late)),
         ms,
       );
       try {
-        const { value, done } = await Promise.race([
-          lines.next(),
-          timeout.promise,
-        ]);
-        return done ? "" : value;
+        asked ??= lines.next();
+        const got = await Promise.race([asked, timeout.promise, other]);
+        if (typeof got === "string") return got;
+        asked = undefined;
+        return got.done ? "" : got.value;
       } finally {
         clearTimeout(timer);
       }
@@ -136,22 +145,29 @@ function expectedAccount(
 /** Send the operator to Atlassian, and take the code they come back with. */
 async function askForCode(
   config: JiraSignInConfig,
+  hub: string | undefined,
   lines: ReturnType<typeof typedLines>,
 ): Promise<string> {
   const state = randomBytes(32).toString("base64url");
   const beganMs = Temporal.Now.instant().epochMilliseconds;
   const late = "The address came later than ten minutes: run the command again";
+  await using callback =
+    hub === undefined
+      ? undefined
+      : await waitAtHub(hub, state, config.callback);
   console.log(
     [
       "Open this address in a private window, and sign in as the account made for the Hub:",
       "",
       authorizeAddress(config, state),
       "",
-      "Then paste the whole address that the browser was sent to. Its page need not load.",
+      callback
+        ? "This command goes on by itself once the browser is back. If its page does not say so, paste its whole address here."
+        : "Then paste the whole address that the browser was sent to. Its page need not load.",
     ].join("\n"),
   );
-  const pasted = await lines.next(STATE_MS, late);
-  const code = codeOf(pasted, config.callback, state);
+  const address = await lines.next(STATE_MS, late, callback?.address());
+  const code = codeOf(address, config.callback, state);
   if (Temporal.Now.instant().epochMilliseconds - beganMs >= STATE_MS)
     throw new RenewalProblem(late);
   return code;
@@ -183,11 +199,12 @@ async function confirm(
 async function consent(
   config: JiraSignInConfig,
   named: string | undefined,
+  hub: string | undefined,
 ): Promise<void> {
   const secret = readClientSecret(config);
   expectedAccount(config, named);
   using lines = typedLines();
-  const code = await askForCode(config, lines);
+  const code = await askForCode(config, hub, lines);
   using _turn = takeTurn(signInFile(config), JIRA_TURN_MS);
   const tokens = await requestTokens(config, secret, {
     grant_type: "authorization_code",
@@ -205,7 +222,7 @@ async function consent(
 function readArguments(args: readonly string[]) {
   const { values, positionals } = parseArgs({
     args: [...args],
-    options: { account: { type: "string" } },
+    options: { account: { type: "string" }, hub: { type: "string" } },
     allowPositionals: true,
   });
   const [file, ...more] = positionals;
@@ -213,11 +230,13 @@ function readArguments(args: readonly string[]) {
     throw new Refusal(
       "invalid-configuration",
       undefined,
-      "expected consent-jira <configuration> [--account <account ID>]",
+      "expected consent-jira <configuration> [--account <account ID>] [--hub <the Hub's configuration>]",
     );
   const value: unknown = JSON.parse(readFileSync(file, "utf8"));
   exact(value, ["jira"]);
-  return { config: jiraConfig(value.jira), account: values.account };
+  // What the Hub's configuration lacks is said before anything begins.
+  if (values.hub !== undefined) readConfig(values.hub, "provision");
+  return { ...values, config: jiraConfig(value.jira) };
 }
 
 export async function consentJira(args: readonly string[]): Promise<void> {
@@ -230,7 +249,7 @@ export async function consentJira(args: readonly string[]): Promise<void> {
     return;
   }
   try {
-    await consent(given.config, given.account);
+    await consent(given.config, given.account, given.hub);
   } catch (error) {
     const reason =
       error instanceof ConsentEnded

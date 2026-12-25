@@ -307,7 +307,8 @@ export function jiraSignIn(
       return finish(start(["renew-tokens", config], added));
     },
     /** The operator starts the command, opens the address it prints, pastes
-     * what `paste` makes of its `state` and answers the question. */
+     * what `paste` makes of its `state` and answers the question. Without an
+     * address to paste, the answer waits until the question is asked. */
     async consent({
       args = [],
       env: added,
@@ -316,20 +317,25 @@ export function jiraSignIn(
     }: {
       args?: readonly string[];
       env?: Record<string, string>;
-      paste?: (state: string) => string | Promise<string>;
+      paste?: (
+        state: string,
+      ) => string | undefined | Promise<string | undefined>;
       confirm?: string;
     } = {}) {
       const child = start(["consent-jira", config, ...args], added);
       const output = child.stdout.getReader();
       const decoder = new TextDecoder();
       let said = "";
-      let address: string | undefined;
-      while (address === undefined) {
-        const { done, value } = await output.read();
-        if (done) break;
-        said += decoder.decode(value, { stream: true });
-        address = /https:\/\/auth\S+(?=\n)/.exec(said)?.[0];
-      }
+      const until = async (words: RegExp) => {
+        for (;;) {
+          const found = words.exec(said)?.[0];
+          if (found !== undefined) return found;
+          const { done, value } = await output.read();
+          if (done) return undefined;
+          said += decoder.decode(value, { stream: true });
+        }
+      };
+      const address = await until(/https:\/\/auth\S+(?=\n)/);
       const rest = async () => {
         let text = "";
         for (;;) {
@@ -341,7 +347,8 @@ export function jiraSignIn(
       const asked = address === undefined ? undefined : new URL(address);
       if (asked) {
         const pasted = await paste(asked.searchParams.get("state") ?? "");
-        child.stdin.write(`${pasted}\n${confirm}\n`);
+        if (pasted !== undefined) child.stdin.write(`${pasted}\n${confirm}\n`);
+        else if (await until(/Type yes/)) child.stdin.write(`${confirm}\n`);
       }
       await child.stdin.end();
       return { ...(await finish(child, said, rest)), asked };

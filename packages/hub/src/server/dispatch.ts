@@ -70,6 +70,7 @@ import {
   isSignInRoute,
   type ListenerRoute,
   parseToolCall,
+  readsQuery,
   routesAt,
   selectRoute,
 } from "./routes.ts";
@@ -451,9 +452,9 @@ function routeRequest(
   const { method, path, query } = target;
   const candidates = routesAt(listener, path, method);
   const challenge = listener === "host" && isChallengeRoute(path);
-  const readsQuery =
-    (listener === "host" && !challenge) || isSignInRoute(listener, path);
-  if (query && (!readsQuery || query === "?")) {
+  const takesQuery =
+    (listener === "host" && !challenge) || readsQuery(listener, path);
+  if (query && (!takesQuery || query === "?")) {
     throw new RequestRefusal("invalid-request");
   }
   const proof = readProof(listener, challenge, headers);

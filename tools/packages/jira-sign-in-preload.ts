@@ -81,7 +81,9 @@ function stoodIn(input: string | URL | Request): URL {
 }
 
 globalThis.fetch = Object.assign(
-  async (input: string | URL | Request, init?: RequestInit) => {
+  async (input: string | URL | Request, init?: BunFetchRequestInit) => {
+    // The Hub's administration socket on this machine.
+    if (init?.unix) return await send(input, init);
     const address = stoodIn(input);
     step("send");
     if (unreachable) throw new HubFixtureError("unreachable");

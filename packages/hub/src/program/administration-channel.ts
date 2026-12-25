@@ -19,6 +19,7 @@ import {
 } from "./administration-input.ts";
 import type { Dispatch, IssueName } from "./dispatch.ts";
 import { effectCommands } from "./effect-commands.ts";
+import type { JiraConsents } from "./jira-callback.ts";
 import type { PrioritiesCommand } from "./priorities-command.ts";
 import type { RolloutCommands } from "./rollout-commands.ts";
 import type { SourceBindingCommands } from "./source-binding-commands.ts";
@@ -57,6 +58,7 @@ export type Operations = Administration & {
   readonly rollout?: RolloutCommands;
   readonly modelPerformance?: () => unknown;
   readonly reviewerHealth?: () => unknown;
+  readonly jiraConsents?: JiraConsents;
   readonly releases?: ((repo: string) => Promise<unknown>) | undefined;
 };
 
@@ -99,6 +101,11 @@ function bindingsOf({ bindings }: Operations): SourceBindingCommands {
   if (!bindings)
     throw new RefusedCommand("not-found", "the configuration has no sources");
   return bindings;
+}
+
+function consentsOf({ jiraConsents }: Operations): JiraConsents {
+  if (!jiraConsents) throw new InvalidCommand("unknown command");
+  return jiraConsents;
 }
 
 const commands: Readonly<
@@ -145,6 +152,11 @@ const commands: Readonly<
     return operations.priorities(input);
   },
   ...effectCommands,
+  "jira-consent-register": (operations, input) =>
+    consentsOf(operations).register(input),
+  "jira-consent-collect": (operations, input) =>
+    consentsOf(operations).collect(input),
+  "jira-consent-end": (operations, input) => consentsOf(operations).end(input),
   "bind-source-bind": (operations, input) =>
     bindingsOf(operations).bind(
       text(input, "target"),

@@ -18,6 +18,7 @@ import {
   tokenStatusFile,
   tokenText,
 } from "@jig/protocol/token-file";
+import { JIRA_CALLBACK_PATH } from "../server/routes.ts";
 import {
   destination,
   RenewalProblem,
@@ -38,7 +39,6 @@ export const SCOPES: Readonly<Record<JiraApp, readonly string[]>> = {
 };
 export const OFFLINE = "offline_access";
 
-const CALLBACK_PATH = "/sources/jira/callback";
 const CLOUD_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 export const PROJECT_KEY = /^[A-Z][A-Z0-9_]{1,63}$/;
 const MOST_PROJECTS = 50;
@@ -83,8 +83,7 @@ function callback(value: unknown): string {
   const url = typeof value === "string" ? URL.parse(value) : null;
   return url?.protocol === "https:" &&
     url.href === value &&
-    url.pathname === CALLBACK_PATH &&
-    url.href === `${url.origin}${CALLBACK_PATH}`
+    url.href === `${url.origin}${JIRA_CALLBACK_PATH}`
     ? value
     : fail("Invalid callback");
 }
