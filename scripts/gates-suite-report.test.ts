@@ -6,12 +6,15 @@ import { readYaml, workflowFiles } from "../lib/workflows.ts";
 
 const root = resolve(import.meta.dir, "..");
 
-/** A step allowed to run `bun test` directly, named by workflow file, job and
- * step name, with the reason it cannot go through the reporting runner. */
+/** A step allowed to run `bun test` directly: the one step of that name in
+ * that job of that workflow file, running exactly the pinned command, with the
+ * reason it cannot go through the reporting runner. A renamed, duplicated or
+ * changed step leaves the exemption stale and its command reported. */
 type Exemption = {
   workflow: string;
   job: string;
   step: string;
+  run: string;
   reason: string;
 };
 
@@ -20,6 +23,7 @@ const rawBunTestExemptions: readonly Exemption[] = [
     workflow: "external-preconditions.yml",
     job: "observe",
     step: "Test the observer before it maintains an issue",
+    run: "bun test modules/M10-environments-deploy/reference/external-preconditions/ scripts/check-external-preconditions.test.ts",
     reason:
       "a scheduled observer that installs nothing and runs no `bun run generate`, " +
       "so the reporting runner cannot start there; it tests itself before it " +
@@ -28,29 +32,87 @@ const rawBunTestExemptions: readonly Exemption[] = [
   },
 ];
 
-type Step = { name?: string; run?: string; shell?: string };
-type Workflow = { jobs?: Record<string, { steps?: Step[] } | null> } | null;
-type RawStep = {
+type StepRecord = {
   workflow: string;
   job: string;
   step: string | undefined;
   at: number;
+  run: string;
+  shell: string | undefined;
 };
 
-/** The steps of one workflow file that run `bun test` directly. */
-function rawBunTestSteps(workflow: string, doc: Workflow): RawStep[] {
-  return Object.entries(doc?.jobs ?? {}).flatMap(([job, body]) =>
-    (body?.steps ?? []).flatMap((step, index) =>
-      usesRawBunTest(step.run ?? "", step.shell)
-        ? [{ workflow, job, step: step.name, at: index + 1 }]
-        : [],
-    ),
-  );
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const isText = (value: unknown) =>
+  value === undefined || typeof value === "string";
+
+/** Every step of one parsed workflow file; a document, job or step of another
+ * shape is a problem rather than a step with no command. */
+function workflowSteps(
+  workflow: string,
+  doc: unknown,
+): { steps: StepRecord[]; problems: string[] } {
+  if (!isRecord(doc) || !isRecord(doc.jobs))
+    return { steps: [], problems: [`${workflow}: no jobs mapping`] };
+  const steps: StepRecord[] = [];
+  const problems: string[] = [];
+  for (const [job, body] of Object.entries(doc.jobs)) {
+    const list = isRecord(body) ? (body.steps ?? []) : undefined;
+    if (!Array.isArray(list)) {
+      problems.push(`${workflow} job ${job}: not a mapping with a steps list`);
+      continue;
+    }
+    list.forEach((step: unknown, index) => {
+      if (
+        isRecord(step) &&
+        isText(step.name) &&
+        isText(step.run) &&
+        isText(step.shell)
+      )
+        steps.push({
+          workflow,
+          job,
+          step: step.name as string | undefined,
+          at: index + 1,
+          run: (step.run as string | undefined) ?? "",
+          shell: step.shell as string | undefined,
+        });
+      else
+        problems.push(
+          `${workflow} job ${job} step ${index + 1}: name, run and shell must be text`,
+        );
+    });
+  }
+  return { steps, problems };
 }
 
-/** Every step in `dir`'s workflow files that runs `bun test` directly and no
- * exemption names, then every exemption whose step runs no such command any
- * more, so an exemption cannot outlive its step. */
+/** The steps the exemptions hold, and a problem for every exemption that does
+ * not name exactly one step running its pinned command; an exemption whose
+ * file could not be read is left to that file's own problem. */
+function heldSteps(
+  steps: readonly StepRecord[],
+  unread: ReadonlySet<string>,
+  exemptions: readonly Exemption[],
+): { held: Set<StepRecord>; stale: string[] } {
+  const held = new Set<StepRecord>();
+  const stale: string[] = [];
+  for (const e of exemptions) {
+    if (unread.has(e.workflow)) continue;
+    const named = steps.filter(
+      (s) => s.workflow === e.workflow && s.job === e.job && s.step === e.step,
+    );
+    const [only] = named;
+    if (named.length === 1 && only?.run === e.run) held.add(only);
+    else
+      stale.push(
+        `stale exemption: ${e.workflow} job ${e.job} step "${e.step}" is not one step running its pinned command`,
+      );
+  }
+  return { held, stale };
+}
+
+/** Every stale exemption, then every step in `dir`'s workflow files that runs
+ * `bun test` directly and no exemption holds. */
 function rawBunTestProblems(
   dir: string,
   exemptions: readonly Exemption[],
@@ -59,23 +121,25 @@ function rawBunTestProblems(
   if (!("files" in listing))
     return ["error" in listing ? listing.error : `no workflow folder: ${dir}`];
   const problems: string[] = [];
-  const raw: RawStep[] = [];
+  const steps: StepRecord[] = [];
+  const unread = new Set<string>();
   for (const path of listing.files) {
     const file = readYaml(path);
-    if ("error" in file) problems.push(file.error);
-    else raw.push(...rawBunTestSteps(basename(path), file.doc as Workflow));
+    if ("error" in file) {
+      problems.push(file.error);
+      unread.add(basename(path));
+      continue;
+    }
+    const read = workflowSteps(basename(path), file.doc);
+    problems.push(...read.problems);
+    steps.push(...read.steps);
   }
-  const names = (s: RawStep | Exemption) => (e: RawStep | Exemption) =>
-    e.workflow === s.workflow && e.job === s.job && e.step === s.step;
-  for (const s of raw)
-    if (!exemptions.some(names(s)))
+  const { held, stale } = heldSteps(steps, unread, exemptions);
+  problems.push(...stale);
+  for (const s of steps)
+    if (!held.has(s) && usesRawBunTest(s.run, s.shell))
       problems.push(
         `${s.workflow} job ${s.job} step "${s.step ?? s.at}" runs bun test directly`,
-      );
-  for (const e of exemptions)
-    if (!raw.some(names(e)))
-      problems.push(
-        `stale exemption: ${e.workflow} job ${e.job} step "${e.step}" runs no bun test directly`,
       );
   return problems;
 }
@@ -207,58 +271,93 @@ test("every CI suite uses the reporting runner and its executed-test check", () 
 test("the raw-Bun scan reads every workflow file and fails a stale exemption", () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-suite-report-"));
   try {
-    const workflow = (job: string, step: string, run: string) =>
-      `jobs:\n  ${job}:\n    steps:\n      - name: ${step}\n        run: ${run}\n`;
+    // JSON strings are YAML double-quoted scalars, so any text fits.
+    const write = (file: string, job: string, ...steps: [string, string][]) =>
+      writeFileSync(
+        join(dir, file),
+        `jobs:\n  ${job}:\n    steps:\n${steps
+          .map(
+            ([name, run]) =>
+              `      - name: ${JSON.stringify(name)}\n        run: ${JSON.stringify(run)}\n`,
+          )
+          .join("")}`,
+      );
     const exemption: Exemption = {
       workflow: "observer.yaml",
       job: "observe",
       step: "Self-test",
+      run: "bun test ./observer/",
       reason: "fixture",
     };
-    writeFileSync(
-      join(dir, "website.yml"),
-      workflow("build", "Test", "bun test ./website/"),
-    );
-    writeFileSync(
-      join(dir, "observer.yaml"),
-      workflow("observe", "Self-test", "bun test ./observer/"),
-    );
+    const stale =
+      'stale exemption: observer.yaml job observe step "Self-test" is not one step running its pinned command';
+    const observerRaw =
+      'observer.yaml job observe step "Self-test" runs bun test directly';
+    write("website.yml", "build", ["Test", "bun test ./website/"]);
+    write("observer.yaml", "observe", ["Self-test", "bun test ./observer/"]);
     expect(rawBunTestProblems(dir, [exemption])).toEqual([
       'website.yml job build step "Test" runs bun test directly',
     ]);
-    // The exemption holds its own job only.
-    writeFileSync(
-      join(dir, "website.yml"),
-      workflow("build", "Self-test", "bun test ./website/"),
-    );
+    write("website.yml", "build", ["Self-test", "bun test ./observer/"]);
+    // The exemption holds its own workflow and job only.
     expect(
       rawBunTestProblems(dir, [{ ...exemption, workflow: "website.yml" }]),
     ).toEqual([
-      'observer.yaml job observe step "Self-test" runs bun test directly',
+      'stale exemption: website.yml job observe step "Self-test" is not one step running its pinned command',
+      observerRaw,
       'website.yml job build step "Self-test" runs bun test directly',
-      'stale exemption: website.yml job observe step "Self-test" runs no bun test directly',
     ]);
-    // A renamed step, or one that goes through the runner, leaves its
-    // exemption stale.
-    writeFileSync(
-      join(dir, "website.yml"),
-      workflow("build", "Test", "bun run test ./website/"),
-    );
-    writeFileSync(
-      join(dir, "observer.yaml"),
-      workflow("observe", "Self-test of the observer", "bun test ./observer/"),
+    write("website.yml", "build", ["Test", "bun run test ./website/"]);
+    // A second step of the same name, a command added to the step, a step
+    // that only prints the old command, and a renamed step each leave the
+    // exemption stale and report what runs.
+    write(
+      "observer.yaml",
+      "observe",
+      ["Self-test", "bun test ./observer/"],
+      ["Self-test", "bun test ./elsewhere/"],
     );
     expect(rawBunTestProblems(dir, [exemption])).toEqual([
+      stale,
+      observerRaw,
+      observerRaw,
+    ]);
+    write("observer.yaml", "observe", [
+      "Self-test",
+      "bun test ./observer/\nbun test ./elsewhere/",
+    ]);
+    expect(rawBunTestProblems(dir, [exemption])).toEqual([stale, observerRaw]);
+    write("observer.yaml", "observe", [
+      "Self-test",
+      "bun run test ./observer/\necho bun test ./observer/",
+    ]);
+    expect(rawBunTestProblems(dir, [exemption])[0]).toBe(stale);
+    write("observer.yaml", "observe", [
+      "Self-test of the observer",
+      "bun test ./observer/",
+    ]);
+    expect(rawBunTestProblems(dir, [exemption])).toEqual([
+      stale,
       'observer.yaml job observe step "Self-test of the observer" runs bun test directly',
-      'stale exemption: observer.yaml job observe step "Self-test" runs no bun test directly',
+    ]);
+    // A document, job or step of another shape is reported, not passed.
+    writeFileSync(join(dir, "observer.yaml"), "");
+    expect(rawBunTestProblems(dir, [])).toEqual([
+      "observer.yaml: no jobs mapping",
     ]);
     writeFileSync(
       join(dir, "observer.yaml"),
-      workflow("observe", "Self-test", "bun run test ./observer/"),
+      "jobs:\n  observe:\n    steps:\n      - run: 1\n  other: 2\n",
     );
-    expect(rawBunTestProblems(dir, [exemption])).toEqual([
-      'stale exemption: observer.yaml job observe step "Self-test" runs no bun test directly',
+    expect(rawBunTestProblems(dir, [])).toEqual([
+      "observer.yaml job observe step 1: name, run and shell must be text",
+      "observer.yaml job other: not a mapping with a steps list",
     ]);
+    // A file that cannot be read is reported once, not also as stale.
+    writeFileSync(join(dir, "observer.yaml"), "jobs: [\n");
+    const unreadable = rawBunTestProblems(dir, [exemption]);
+    expect(unreadable).toHaveLength(1);
+    expect(unreadable[0]).toStartWith("cannot parse");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
