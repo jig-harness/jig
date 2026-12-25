@@ -1,4 +1,3 @@
-import { passAncestors } from "./pass-ancestry.ts";
 /** Prepare quota attribution, charge the attempt at dispatch and join all post-pass acquisition work. */
 import type { DriveRoundContext } from "./round-context.ts";
 
@@ -21,13 +20,14 @@ import {
 
 import { resolveAccountIdentity } from "../identity.ts";
 
-import { passEnv } from "./repair.ts";
+import { guardPassTasks } from "./held-pass-tasks.ts";
+import { passEnv, passIdentityBeforeSpawn } from "./repair.ts";
 import {
-  currentCgroupNamespace,
   newPassToken,
   PASS_TOKEN_VARIABLE,
+  passStartLowerBound,
+  type PendingPass,
   pendingPassStart,
-  pendingPassCgroup,
 } from "./pass-processes.ts";
 
 import {
@@ -278,10 +278,10 @@ export async function dispatchReviewPass(
   | {
       passRes: RoundPassResult;
       passHandle: RunHandle | null;
-      passStartTicks: number | undefined;
-      ancestors: number[] | undefined;
-      passCgroup: string | undefined;
-      passCgroupNamespace: string | undefined;
+      /** Where the pass's descendants are looked for. */
+      pending: PendingPass;
+      /** Dispose it once they have been. */
+      guard: Disposable;
       passStartedAt: Temporal.Instant;
       preexistingSnapshot: QuotaSnapshot;
     }
@@ -291,7 +291,6 @@ export async function dispatchReviewPass(
   // finished — see the comment at that join point for why this ordering
   // is load-bearing.
   let passSpawnProgressStamp: Promise<unknown> | null = null;
-  let passStartTicks: number | undefined;
   // The pass is prepared — harness argv and the pass-guard shims, whose
   // installation probes git synchronously — BEFORE the checkpoint below:
   // while a probe blocks, the event loop can process no heartbeat, takeover
@@ -305,9 +304,7 @@ export async function dispatchReviewPass(
   let passRes: RoundPassResult;
   let preexistingSnapshot: QuotaSnapshot;
   let passHandle: RunHandle | null;
-  let ancestors: number[] | undefined;
-  let passCgroup: string | undefined;
-  let passCgroupNamespace: string | undefined;
+  let pending: PendingPass;
   let passStartedAt: Temporal.Instant;
   try {
     // Walked before the checkpoint for the same reason as the preparation
@@ -326,9 +323,8 @@ export async function dispatchReviewPass(
     const charged = await chargeReviewPass(context, apiHead, round);
     if (charged !== null) return charged;
     context.passIdentity = resolveAccountIdentity(context.agent);
-    ancestors = passAncestors();
-    passCgroup = pendingPassCgroup();
-    passCgroupNamespace = currentCgroupNamespace();
+    const spawned = passIdentityBeforeSpawn(baseEnv);
+    pending = spawned;
     const spawnDeadlineSec = passDeadlineUnderCap(
       context.circuit,
       passTimeoutSeconds(),
@@ -344,7 +340,8 @@ export async function dispatchReviewPass(
           // takes the absence of the field as "no deadline" rather than a zero.
           ...(spawnDeadlineSec > 0 ? { timeoutSec: spawnDeadlineSec } : {}),
           onSpawn: (handle) => {
-            passStartTicks = pendingPassStart(handle.pid);
+            spawned.pgid = handle.pid;
+            spawned.start = pendingPassStart(handle.pid);
             passSpawnProgressStamp = runDriveState(
               ["progress", context.pr, "--phase", "pass-spawned"],
               { stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
@@ -369,8 +366,11 @@ export async function dispatchReviewPass(
     // with `runRoundPass`'s own cleanup, which runs when the pass ends.
     cleanupPreparedPass(passPrepared);
   }
+  pending.start ??= passStartLowerBound();
+  // From here to the scan's answer a stop signal goes through these tasks. An
+  // early return ends the drive, and leaves the guard to its last signal.
+  const guard = guardPassTasks(context.held, pending);
   await requireDriverPassRegistrations(context.held);
-  driverRuntime.activePass = null;
   // Joined here, before the pass result is interpreted or anything below
   // writes state again — not to make the write itself fatal (a failed or
   // slow stamp is still swallowed by the `.then()` above), but to ORDER
@@ -408,7 +408,7 @@ export async function dispatchReviewPass(
     return SINGLE_INSTANCE_LOCK_EXIT;
   }
   // Refresh synchronously HERE too, not only on the heartbeat timer.
-  // `activePass` just went back to `null`, which is the exact window
+  // The pass has ended, which is the exact window
   // `refreshAccountIdentity`'s own gate exists for — but the heartbeat's
   // own next tick can be up to `heartbeatRefreshMs()` away, and this loop
   // may spawn the very next pass before it ever fires. A credential file
@@ -435,10 +435,8 @@ export async function dispatchReviewPass(
   return {
     passRes,
     passHandle,
-    passStartTicks,
-    ancestors,
-    passCgroup,
-    passCgroupNamespace,
+    pending,
+    guard,
     passStartedAt,
     preexistingSnapshot,
   };

@@ -24,7 +24,7 @@ Its message starts with "Switched on by Kit until 27 Dec." for the switch or
 | `unavailable: held` | On hold | A person must lift the hold before this can merge. · Held on GitHub: "Remove the hold label on GitHub first." | Lift hold, or the link |
 | `unavailable: failed-check` | Problems found | Nothing merged. An agent will fix these problems. Check the next commit. Then the findings. · Without an agent: "Fix these problems, then check the next commit." | None |
 | `unavailable: not-permitted` · | As the state above | You can follow this pull request. Merging needs permission. | None |
-| `unavailable: no-merge-identity` · | As the state above | This Hub is not set up to merge. Merge on GitHub. | Link |
+| `unavailable: no-merge-identity` · | Merge on GitHub | Merging through Jig is off for this repository. Merge this pull request on GitHub. | Link |
 | `unavailable: pull-closed` · | Closed | Closed on GitHub. | None |
 | **Stage of a wish** | | | |
 | `waiting`, switch | Auto-merge on | Waiting for, then the reasons below | Merge when ready · On |
@@ -37,7 +37,7 @@ Its message starts with "Switched on by Kit until 27 Dec." for the switch or
 | `merged` | Merged | GitHub confirmed 9f8e7d6. | None |
 | `ended` | Switch ended, Changed or Not merged | The end reason below | What is on offer now |
 | **Waiting for** (heading Waiting or Auto-merge on) | | | |
-| `evidence` | Checking again | The main branch changed. Waiting for fresh checks. · Otherwise: "Waiting for fresh facts from GitHub." Then what the Hub's last read could not see, where it says: "Jig could not read the checks and which branch rule on GitHub holds it back." | The switch |
+| `evidence` | Checking again | The main branch changed. Waiting for fresh checks. · Otherwise: "Waiting for fresh facts from GitHub." Then what the Hub's last read could not see, where it says: "Jig could not read the checks and which branch rule on GitHub holds it back." | The switch, or the link |
 | `checks` | | checks to finish; after a push, checks on the new commit | The switch |
 | `check-failed` | | a failed check to be fixed; then the failed checks by name, where the Hub names them: "Failed checks: gates, lint." | The switch |
 | `conflict` | | a conflict to be fixed | The switch |
@@ -59,6 +59,9 @@ Its message starts with "Switched on by Kit until 27 Dec." for the switch or
 | a wait only a person settles | | A person acts next: then each act once, in the order of the waits: mark it ready, lift the hold, lift the stop, approve it, make the decision, update the branch, answer the requested changes, answer the review threads, re-run the failed check or re-arm the drive, fix the conflict, and open the pull request on GitHub where Jig could not read which branch rule holds it back. While the agent works (`jig-working`), the requested changes, threads, failed check and conflict are its own. | The switch |
 | every wait settles by itself | | Nobody needs to act: this settles by itself. | The switch |
 | a wait on another pull request (`dependency`) and no person's act, an agent's check (`merge-check`) nobody asked for yet, or any code the page does not know | | No line. | The switch |
+| **Whose work and how long** (a line under the pull request; the list says "Outside Jig" beside it and "for 3h 5m" under Ready, and above the order "longest ready for 3h 5m") | | | |
+| `openedOutside` | | This work was done outside Jig. | What is on offer now |
+| ready, with `readySinceMs` | | Ready to merge for 3h 5m. | What is on offer now |
 | **Refused at the press** (nothing recorded) | | | |
 | `stale-revision` | Changed | Nothing merged. The commit changed from b3af109 to d71c06a. Review the new commit. Inside the confirmation: "This request changed. Close this window and review it again." | What is on offer now |
 | `effect-forbidden` · | The state read again | This cannot merge from here, then the reason read again | What is on offer now |

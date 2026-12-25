@@ -86,11 +86,8 @@ import {
   unobstructed,
   type Work,
 } from "./work.ts";
-import {
-  followupTrackerFor,
-  linearAllowed,
-  linearPickupTitle,
-} from "./linear-tracker.ts";
+import { followupTrackerFor, linearAllowed } from "./linear-tracker.ts";
+import { pickupText } from "./description-notice.ts";
 import { takeTurns } from "../turns.ts";
 
 export type WorkResult = WorkResultRequest["payload"];
@@ -139,6 +136,8 @@ export interface ResumeRequest extends Reported {
 export interface PublishRequest extends ResumeRequest {
   readonly executionMeta?: NonNullable<WorkResult["executionMeta"]>;
   readonly proposal: Proposal;
+  /** What the issue of a pickup said at the claim. */
+  readonly description?: string;
   /** Where the harness left the files the proposal names. */
   readonly files: string;
 }
@@ -235,7 +234,7 @@ export function createPublisher(options: PublisherOptions) {
     }
     const draft = readProposal(claim, proposal, files);
     const { patch, patchDigest } = draft;
-    const title = await linearPickupTitle(settings, workId, repo, draft.title);
+    const { title, body: text } = await pickupText(settings, request, draft);
     const branch = attemptBranch(workId, attempt);
     if (branch === baseBranch || branch === defaultBranch)
       throw person("branch-is-base");
@@ -243,7 +242,7 @@ export function createPublisher(options: PublisherOptions) {
       copy.publicationPolicy(),
     );
     const body = await guardedBody(request, {
-      body: draft.body,
+      body: text,
       branch,
       baseBranch,
       baseSha,

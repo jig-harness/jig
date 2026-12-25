@@ -420,10 +420,15 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
 
 The arm selects this session's harness and passes it to the level-1 loop.
 With `tab`, the arm requires an Orca tab. A background launch starts the
-loop in its own session. The arm reports `status` and the available
-observability handles. For an unconfirmed or failed launch, include `reason`
-and `tail`. For a detached launch, verify the console path in `launchOutput`.
-Stop a local loop at its next round boundary with `drives --stop <PR>`.
+loop in its own session. The arm reports `status`, `launchOutput` for a
+detached launch and `drive` when it observed the loop. A level-1 loop holds
+a session lease and no driver lock, so `drives.ts` lists drive locks and
+`drive.ts` processes, not the loop: observe it through the detach's
+`launchOutput` console file or its tab, and the pull request ledger. For an
+unconfirmed or failed launch, include `reason` and `tail`. For a detached
+launch, verify the console path in `launchOutput` and report it with the
+`drives --stop <PR>` handle. Stop a local loop at its next round boundary
+with `drives --stop <PR>`, which addresses its lease.
 
 The loop runs the same round tasks a dispatcher would and keeps the mailbox,
 ledger and lease ([drive-pr's level-1 loop](../../drive-pr/SKILL.md#the-level-1-loop)).

@@ -58,7 +58,14 @@ export async function resetTo(
     cwd: workspace,
     timeoutSec: GIT_TIMEOUT_SEC,
   });
-  return r.code === 0 ? null : `git reset: ${r.stderrTail.trim()}`;
+  if (r.code !== 0) return `git reset: ${r.stderrTail.trim()}`;
+  // `-ff`: a single `-f` leaves an untracked folder holding its own `.git`
+  // and still exits 0. `git clean` removes a symbolic link, never its target.
+  const cleaned = await git(["clean", "-ffdq"], {
+    cwd: workspace,
+    timeoutSec: GIT_TIMEOUT_SEC,
+  });
+  return cleaned.code === 0 ? null : `git clean: ${cleaned.stderrTail.trim()}`;
 }
 
 /** The workspace's HEAD commit, or `null` when it cannot be read. */

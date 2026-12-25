@@ -1,6 +1,6 @@
 // Scope: the trusted reads that complete refreshes prompted by webhooks.
 import { sql } from "drizzle-orm/sql";
-import type { Queries } from "./connection.ts";
+import { type Queries, readQuery, storedInteger } from "./connection.ts";
 import { canonicalJson } from "./records.ts";
 import type { CapturedTarget } from "./source-model.ts";
 
@@ -25,3 +25,26 @@ export function completeDeliveryRefresh(
           AND json_extract(delta,'$.entity')=receipt.entity)
     ON CONFLICT(p,family,entity,revision) DO NOTHING`);
 }
+
+export const deliveryReceiptOperations = (db: Queries) => ({
+  /** When the Hub received each delivery that the read of this capture made
+   * good, for a read observed since `sinceMs`. Both times are stored, so a
+   * delivery that waited over a restart counts its whole wait. */
+  coveredDeliveries: (
+    { partition, target, watermark }: CapturedTarget,
+    sinceMs: number,
+  ): readonly number[] =>
+    readQuery(() =>
+      db
+        .all<{ received_ms: number | bigint }>(
+          sql`SELECT receipt.occurred_ms AS received_ms
+            FROM event_record AS complete JOIN event_record AS receipt
+              ON receipt.p=complete.p AND receipt.family='delivery'
+                AND receipt.entity=complete.entity AND receipt.revision=1
+            WHERE complete.p=${partition} AND complete.family='delivery-refresh'
+              AND complete.binding=${target} AND complete.occurred_ms>=${sinceMs}
+              AND json_extract(complete.body,'$.capturedWatermark')=${watermark}`,
+        )
+        .map(({ received_ms }) => storedInteger(received_ms, "receipt time")),
+    ),
+});

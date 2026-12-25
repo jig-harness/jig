@@ -700,6 +700,29 @@ posixOnly("the PostgreSQL setup does not pull an image it already has", () => {
   ]);
 });
 
+// A standby that lost its connection asks for WAL from where it stopped; a
+// checkpoint must not remove that WAL first (#5112), and what a slot keeps
+// must stay bounded inside the primary's tmpfs.
+posixOnly(
+  "the PostgreSQL setup keeps the standby's WAL in a bounded replication slot",
+  () => {
+    const result = runPullScript(0, { STUB_CACHED: "1" });
+    expectSpawnExit(result, 0, "start-hub-postgres.sh");
+    const run = (container: string) =>
+      result.calls.find(
+        (c) => c.startsWith("docker run") && c.includes(`--name ${container} `),
+      ) ?? "";
+    // The bound is the reviewed one: 0 would keep nothing, more would not fit.
+    expect(run("jig-hub-postgres-primary")).toMatch(
+      / -c max_slot_wal_keep_size=1GB( |$)/,
+    );
+    // -R names the slot in the standby's own settings.
+    expect(run("jig-hub-postgres-standby")).toMatch(
+      /pg_basebackup --create-slot --slot=sb [^&]* -R /,
+    );
+  },
+);
+
 posixOnly(
   "the PostgreSQL setup refuses another registry or an unbounded pull before calling Docker",
   () => {

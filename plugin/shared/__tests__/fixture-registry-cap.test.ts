@@ -276,7 +276,7 @@ test("normal scratch callers queued on the index can reclaim at capacity", async
         expect(result.stdout.trim()).toBe("created");
         expect(result.stderr).not.toContain("the scope remains report-only");
       }
-      expect(readdirSync(store)).toHaveLength(2);
+      expect(readdirSync(store)).toEqual([]);
     } finally {
       await Promise.all(writers.map((writer) => writer.exited));
     }

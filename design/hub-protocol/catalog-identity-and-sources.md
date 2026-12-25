@@ -743,6 +743,16 @@ and disables the corresponding action. Never infer permission from a field.
   another head), carries no counts, and is never zero areas or zero
   high-risk lines. Clients
   request the field with `X-Jig-Work-Change-Areas: 1`.
+- **Outside work and ready wait.** `openedOutside: true` says that an open
+  pull row was neither opened by an attempt of the Hub nor handed over to it.
+  Only `true` is sent: a row without it makes no claim, for example while the
+  outcome of an opening on that branch is still unknown. `readySinceMs` is sent
+  with `mergeReadiness: ready` alone. It is the time of the first read of the
+  uninterrupted run of reads that found this head ready. A new head, a
+  blocker, a hold, a stop or a running attempt starts the run again; a read
+  that could not see every fact does not. The Hub keeps it in the record of
+  each read, so a wait begins at the first read by a Hub that records it.
+  Clients request both fields with `X-Jig-Pull-Standing: 1`.
 - **Inbox.** For an actionable `needs-decision` card, project `decision`
   with matching `occurrenceId` and `questionDigest`, the station address
   (`receiver`), decision `key`, typed `destination` (pull in the card's
@@ -1102,7 +1112,7 @@ contains no host ID.
 - **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
 - **Hub instance / Subject:** Listener-bound `instanceId` · one open GitHub issue as work
 - **Permission:** A human dashboard principal with scoped `work.operate` and `work.read` covering the issue's repository. A bearer credential cannot dispatch.
-- **Preconditions:** Exact `Origin` and `X-Jig-Csrf`. The issue's `expectedEvidenceRevision` matches the Hub's current revision, the Hub is not in recovery quarantine, no hold (`work.hold`, `work.stop`, or `jig:hold`), open blocker, active offer, open attempt, completion, published pull request, or exhausted attempt budget blocks the issue, and one eligible host is enrolled for its repository.
+- **Preconditions:** Exact `Origin` and `X-Jig-Csrf`. The issue's `expectedEvidenceRevision` matches the Hub's current revision. An optional `attempt` names the newest attempt that the page showed, or `null` for none; when another attempt is the newest, the request is refused with `stale-revision` in the transaction that would record the offer, and a request without `attempt` is decided by the other preconditions alone. The Hub is not in recovery quarantine, no hold (`work.hold`, `work.stop`, or `jig:hold`), open blocker, active offer, open attempt, completion, published pull request, or exhausted attempt budget blocks the issue, and one eligible host is enrolled for its repository.
 - **State transition / Durable decision point:** Checks replay for `(principalId, OP-VIEW-21, idempotencyKey)` first so retries return the original `request.recorded` receipt and never create a second offer. Serializes on the Hub's offer turn (`inTurn`) and atomically records one pickup offer, its `work.offered` host-feed event, and the keyed replay receipt in the work partition. Uses already-committed trusted issue evidence and the last known repository base when the Hub's GitHub read budget is exhausted so no GitHub read is spent waiting. Relay sends this command first and adds `jig:hub-pickup` on GitHub second (`ADR-0023` v1.2, `ADR-0019` v1.3).
 - **Allowed effects:** One pickup offer on the enrolled host's feed. No forge write is performed by the Hub and no new credential is stored in the browser.
 - **Transport / Route & Proof:** `POST /feed/work/dispatch` (`feed`/`auth`).
