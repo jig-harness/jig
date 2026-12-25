@@ -146,6 +146,13 @@ export const trackerOf = (
 export const isTrackerReadable = ({ isReadable }: TrackerIssueSource) =>
   isReadable?.() ?? true;
 
+/** The same for the tracker of one work ID. Whoever writes an offer asks right
+ * before it: a refusal can come in after the earlier checks. */
+export function isWorkReadable(source: Trackers, workId: string): boolean {
+  const tracker = trackerOf(source, workId.split(":")[1]);
+  return !tracker || isTrackerReadable(tracker);
+}
+
 /** The label a person puts on an issue that nothing may start. */
 export { HOLD_LABEL } from "../storage/retry.ts";
 /** An offer waits this long for the host, which asks at least every 30 s. */

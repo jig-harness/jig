@@ -38,6 +38,7 @@ import {
 import {
   type InTurn,
   type IssueSource,
+  isWorkReadable,
   pickupTerms,
   repoName,
   trackerSources,
@@ -369,8 +370,9 @@ export function createPickups(options: PickupOptions) {
         allowedProviders: base.allowedProviders,
         testPostgres: base.testPostgres,
       },
-      (host, lifetimeMs) =>
-        storage.offerWork({
+      async (host, lifetimeMs) => {
+        if (!isWorkReadable(source, issue.workId)) return { ok: false };
+        return await storage.offerWork({
           ...pickupTerms(own, host, {
             offerId: random(16).toString("hex"),
             watermark: issue.watermark,
@@ -387,7 +389,8 @@ export function createPickups(options: PickupOptions) {
             ...(pickupPosition === undefined ? {} : { pickupPosition }),
             ...(wait ? { wait } : {}),
           },
-        }),
+        });
+      },
       retries,
     );
   }

@@ -37,8 +37,8 @@ import { instantMs, type Json, stableId } from "./values.ts";
 export interface JiraReaderOptions
   extends TrackerLaneOptions<RestPage>,
     JiraContext {
-  /** Told before each read of `JIRA_SITE_READS`. What it returns is called once
-   * the reader could use the answer. */
+  /** Told before each read of `JIRA_SITE_READS`. What it returns is called only
+   * once the reader could use the answer. */
   readonly siteRead: (path: string) => () => void;
 }
 

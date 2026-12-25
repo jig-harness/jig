@@ -1,7 +1,7 @@
 // Scope: a Hub that reads one Jira Cloud project beside GitHub and Linear, over
 // real loopback servers: listing, direct reads, offers, late search results,
 // spent quotas and the token file.
-import { expect, setDefaultTimeout, test } from "bun:test";
+import { expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
@@ -408,6 +408,40 @@ for (const refused of ["/rest/api/3/myself", "/rest/api/3/search/jql"])
     );
     expect(await offeredBy(world)).toEqual([workId(1)]);
     expect(jira.faults).toEqual([]);
+  });
+
+for (const [name, offer] of Object.entries({
+  "the Hub's own pickup": offeredBy,
+  "a person's dispatch by key": async (world: World) => {
+    await expect(dispatchOf(world)({ key: "PROJ-1" })).rejects.toMatchObject({
+      failure: { code: "dependency-unavailable" },
+    });
+    return (await world.feed.poll(null)).events;
+  },
+}))
+  test(`${name} writes no offer when Jira refuses the token during the last read before it`, async () => {
+    await using world = await openJiraHub();
+    const { jira, clock, intake } = world;
+    jira.put(jiraIssue(1, clock.wallMs() - MINUTE));
+    await using _running = await started(world);
+    await world.pass(() => itemOf(world, 1) !== undefined);
+    const { reader, jira: tracker } = intake.issues ?? {};
+    if (!reader || !tracker) throw new HubFixtureError("no Jira source");
+
+    const base = reader.base.bind(reader);
+    using read = spyOn(reader, "base");
+    let reads = 0;
+    read.mockImplementation(async (...asked) => {
+      const answer = await base(...asked);
+      reads += 1;
+      jira.state.override = () => new Response("{}", { status: 401 });
+      await tracker.startOf?.(PROJECT_ID, "20001", AbortSignal.timeout(5_000));
+      jira.state.override = undefined;
+      return answer;
+    });
+    expect(tracker.isReadable?.()).toBe(true);
+    expect(await offer(world)).toEqual([]);
+    expect(reads).toBe(1);
   });
 
 test("after a start, the answer for one issue offers nothing before Jira answers a search", async () => {

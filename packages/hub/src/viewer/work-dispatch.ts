@@ -27,6 +27,7 @@ import {
   type InTurn,
   type IssueSource,
   isTrackerReadable,
+  isWorkReadable,
   issueWork,
   pickupTerms,
   repoName,
@@ -515,6 +516,8 @@ export function workDispatchActions(
             base.holdLabels,
             base.holdLabelsObservedAtMs ?? clock.wallMs(),
           );
+        if (!isWorkReadable(source, issue.work.workId))
+          throw new RequestRefusal("dependency-unavailable");
         const offerId = random(16).toString("hex");
         const decision = await hub.dispatchViewerWork(
           {

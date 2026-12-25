@@ -6,21 +6,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  createHarness,
-  uniqueRequestId,
-} from "../../packages/hub/src/core/__tests__/harness.ts";
-import { startDeadline } from "../../packages/hub/src/core/clock.ts";
-import type { LinearIssueSelection } from "../../packages/hub/src/intake/linear-reader.ts";
-import { buildJiraSource } from "../../packages/hub/src/program/jira-source.ts";
-import { breakerRegistry } from "../../packages/hub/src/program/source-breakers.ts";
-import { readSources } from "../../packages/hub/src/program/sources-config.ts";
-import { jiraConfig, PROJECT_ID, status } from "./hub-jira-fixture.ts";
-import { HubFixtureError } from "./hub-server-data.ts";
-import { sourcesConfig } from "./hub-sources-fixture.ts";
-
-const PROFILE = "/myself";
-const SEARCH = "/search/jql";
-const ISSUE = "/issue/20001";
+  GOOD,
+  ISSUE,
+  openJiraReader,
+  pathOf,
+  PROFILE,
+  SEARCH,
+} from "./hub-jira-access-fixture.ts";
 
 const directories: string[] = [];
 afterEach(() => {
@@ -28,83 +20,43 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
 });
 
-const project = { id: PROJECT_ID, key: "PROJ" };
-const GOOD: Readonly<Record<string, () => object>> = {
-  [PROFILE]: () => ({ accountId: "5b10:example", timeZone: "UTC" }),
-  [SEARCH]: () => ({ issues: [], isLast: true }),
-  [ISSUE]: () => ({
-    id: "20001",
-    fields: { project, status: status("new"), assignee: null },
-  }),
-};
 const refuse = (code: number) => () => Response.json({}, { status: code });
 
 function openSite() {
   const cwd = mkdtempSync(join(tmpdir(), "jig-jira-access-"));
   directories.push(cwd);
-  const config = readSources({
-    ...sourcesConfig(cwd),
-    jira: jiraConfig(join(cwd, "jira-token")),
-  });
-  const harness = createHarness();
-  const governed = { ...harness, registry: breakerRegistry(config) };
-  const { clock, budget, store } = harness;
-  const state = { token: "token-1" };
+  const state: { token: string | undefined } = { token: "token-1" };
   const answers = new Map<string, () => Response | Promise<Response>>();
   const asked: string[] = [];
-  const built = buildJiraSource({
-    http: {
-      clock: { ...clock, sleep: async () => "elapsed" as const },
-      budget,
-      store,
-      requestId: () => uniqueRequestId("repeat"),
-      async fetch(url) {
-        const path = new URL(url).pathname.replace(/^.*\/rest\/api\/3/, "");
-        asked.push(path);
-        return await (answers.get(path)?.() ?? Response.json(GOOD[path]?.()));
-      },
+  const site = openJiraReader(
+    cwd,
+    async (url) => {
+      const path = pathOf(url);
+      asked.push(path);
+      return await (answers.get(path)?.() ?? Response.json(GOOD[path]?.()));
     },
-    governed,
-    scope: { check: async () => ({ kind: "served", authorityGeneration: 1 }) },
-    config,
-    token: () => () => state.token,
-  });
-  const { issues } = built;
-  const [reader] = built.readers;
-  const [check] = built.checks;
-  if (!issues || !reader || !check) throw new HubFixtureError("no Jira site");
-  const list = async (selection?: LinearIssueSelection) =>
-    (await reader.openIssues(PROJECT_ID, null, undefined, selection)).ok;
+    () => state.token,
+  );
   return {
+    ...site,
     state,
     answers,
-    /** The search for changes, which asks for the profile first. */
-    changes: () => list({ sinceMs: 0, throughMs: 1 }),
-    /** The sweep of open issues, which only searches. */
-    sweep: () => list(),
-    isReadable: () => issues.isReadable?.(),
     /** The read of one issue, which Jira answers, and what may follow it. */
     async offersAfterOneIssue() {
-      const start = await issues.startOf?.(
-        PROJECT_ID,
-        "20001",
-        AbortSignal.timeout(5_000),
-      );
-      expect(start).toBe("ready");
-      return issues.isReadable?.();
+      expect(await site.issue()).toBe("ready");
+      return site.isReadable();
     },
-    probe: () =>
-      check[1]({
-        destination: governed.registry.get(check[0])?.destination ?? "",
-        deadline: startDeadline(clock, { allowancesMs: [5_000] }),
-      } as Parameters<(typeof check)[1]>[0]),
     /** Hold the next answer of `path` until `release`. */
-    async hold(path: string, read: () => Promise<unknown>) {
+    async hold(
+      path: string,
+      read: () => Promise<unknown>,
+      answer = () => Response.json(GOOD[path]?.()),
+    ) {
       const gate = Promise.withResolvers<void>();
       const before = asked.filter((one) => one === path).length;
       answers.set(path, async () => {
         await gate.promise;
-        return Response.json(GOOD[path]?.());
+        return answer();
       });
       const done = read();
       while (asked.filter((one) => one === path).length === before)
@@ -153,7 +105,7 @@ test("an answer to a replaced token does not take a refusal back", async () => {
   site.state.token = "token-2";
   await release();
   expect(await site.offersAfterOneIssue()).toBe(false);
-  expect(await site.sweep()).toBe(true);
+  expect(await site.changes()).toBe(true);
   expect(await site.offersAfterOneIssue()).toBe(true);
 });
 
@@ -161,10 +113,23 @@ test("a late answer to a replaced token does not undo that Jira took the new one
   const site = await openReadable();
   const release = await site.hold(SEARCH, site.sweep);
   site.state.token = "token-2";
-  expect(await site.offersAfterOneIssue()).toBe(true);
+  expect(await site.offersAfterOneIssue()).toBe(false);
+  expect(await site.changes()).toBe(true);
   await release();
   expect(site.isReadable()).toBe(true);
 });
+
+for (const between of ["token-2", undefined])
+  test(`a refusal counts though the file holds ${between ?? "no token"} by then, and the old token again later`, async () => {
+    const site = await openReadable();
+    const release = await site.hold(ISSUE, site.issue, refuse(401));
+    site.state.token = between;
+    await release();
+    site.state.token = "token-1";
+    expect(site.isReadable()).toBe(false);
+    expect(await site.changes()).toBe(true);
+    expect(site.isReadable()).toBe(true);
+  });
 
 for (const [path, name, body] of [
   [PROFILE, "without a time zone", {}],
@@ -195,11 +160,20 @@ test("an answer from before a refusal of the token does not take it back", async
   const site = await openReadable();
   const release = await site.hold(SEARCH, site.sweep);
   site.answers.set(ISSUE, refuse(401));
-  await expect(site.offersAfterOneIssue()).rejects.toThrow();
+  expect(await site.issue()).toBeUndefined();
   site.answers.delete(ISSUE);
   await release();
   expect(site.isReadable()).toBe(false);
-  expect(await site.offersAfterOneIssue()).toBe(true);
+  // Only a good answer to both reads of the site ends it: not an empty one,
+  // and not one for the issue that the refusal was for.
+  site.answers.set(SEARCH, () => Response.json({}));
+  expect(await site.sweep()).toBe(false);
+  site.answers.delete(SEARCH);
+  expect(await site.offersAfterOneIssue()).toBe(false);
+  expect(await site.sweep()).toBe(true);
+  expect(site.isReadable()).toBe(false);
+  expect(await site.changes()).toBe(true);
+  expect(site.isReadable()).toBe(true);
 });
 
 test("a recovery check that Jira refuses counts as a refusal", async () => {
@@ -213,4 +187,18 @@ test("a recovery check that Jira refuses counts as a refusal", async () => {
   expect(await site.offersAfterOneIssue()).toBe(false);
   expect(await site.changes()).toBe(true);
   expect(await site.offersAfterOneIssue()).toBe(true);
+});
+
+test("the list of every issue pays the search only when each issue has an ID", async () => {
+  const site = await openReadable();
+  await refusedOnce(site, SEARCH);
+  site.answers.set(SEARCH, refuse(400));
+  // The profile is answered, so only the search is owed.
+  expect(await site.changes()).toBe(false);
+  site.answers.set(SEARCH, () => Response.json({ issues: [{}], isLast: true }));
+  expect(await site.inventory()).toBe(false);
+  expect(site.isReadable()).toBe(false);
+  site.answers.delete(SEARCH);
+  expect(await site.inventory()).toBe(true);
+  expect(site.isReadable()).toBe(true);
 });

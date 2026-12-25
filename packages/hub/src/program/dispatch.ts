@@ -33,6 +33,7 @@ import {
   type InTurn,
   type IssueSource,
   isTrackerReadable,
+  isWorkReadable,
   issueWork,
   pickupTerms,
   repoName,
@@ -470,6 +471,8 @@ export function createDispatch(options: DispatchOptions) {
       checkTrackerQueue: true as const,
       ...(label ? { addedLabel: label } : {}),
     };
+    if (!isWorkReadable(source, issue.work.workId))
+      throw mapDispatchRefusal("dependency-unavailable");
     const offered = await storage.offerWork(terms, signal);
     if (!offered.ok) {
       const { code, reason } = obstacleOf(
@@ -544,6 +547,7 @@ export async function reofferDispatches(
       options,
       { repo, workId, allowedProviders, testPostgres },
       async (host, lifetimeMs) => {
+        if (!isWorkReadable(source, workId)) return { ok: false };
         const result = await storage.reofferDispatch({
           ...host,
           previous,
@@ -646,8 +650,9 @@ async function renewDispatch(
     const result = await offerToHost(
       options,
       { repo, workId, allowedProviders, testPostgres },
-      (host, lifetimeMs) =>
-        storage.offerWork({
+      async (host, lifetimeMs) => {
+        if (!isWorkReadable(source, workId)) return { ok: false };
+        return await storage.offerWork({
           ...pickupTerms(issue, host, {
             offerId: random(16).toString("hex"),
             watermark,
@@ -660,7 +665,8 @@ async function renewDispatch(
           }),
           lifetimeMs,
           ...(linear ? { checkTrackerQueue: true } : {}),
-        }),
+        });
+      },
     );
     if (result === "test-postgres-unavailable" && testPostgres)
       await keepWorkProviderRefusal(

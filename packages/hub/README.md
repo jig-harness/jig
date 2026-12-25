@@ -3348,9 +3348,12 @@ reads Jira: it writes no label, comment or status there.
 - **Without a working token** (its file is missing, also when the Hub starts, it
   has ended, or Jira refuses it) the page's Health names `jira:<owner>/<repository>` among the
   sources that are behind, and the Hub offers none of the site's issues, not
-  even when a person dispatches one, until Jira answers again. An answer for a
-  single issue is not enough: Jira has to take the Hub's searches and the read
-  of the token's profile. The other sources go on. When Jira refuses the token
+  even when a person dispatches one, until Jira has answered both a search and
+  the read of the token's profile. Only answers that the Hub can use count, to
+  reads that began after the last refusal, with the token that the file holds
+  now. An answer for a single issue is not enough. The Hub's next search for
+  changes asks both, at most five minutes later. A new token waits for that too,
+  also when the one before it worked. The other sources go on. When Jira refuses the token
   itself (401), the Hub also logs `hub.source-credential` (`source: jira`), once
   when that begins and once when it ends. A 403 to the searches or to the profile
   writes no such line: Health shows it, with Jira's reads as `failing`.
