@@ -453,10 +453,16 @@ holds for a 3LO app's account too.
 deadline of 15 seconds and a limit on the answer's size, and none is repeated in
 the same run. A renewal is one request. A setup is at most 70: one exchange, one
 introspection, four single reads, up to ten pages of 50 projects and one read
-for each of at most 50 served projects; it ends after three minutes in all. The
-journal, or the command's output, says how many were sent and how long they
-took. They do not draw on the Hub's request budget, which another process keeps:
-the renewal of GitHub's tokens does not either, and a 429 ends the run.
+for each of at most 50 served projects; it ends after three minutes in all.
+
+The module uses the shared library's budget and cost ledger
+(`plugin/shared/outbound/`), with their database in the sign-in directory and
+the client ID as the credential's key. So each call is admitted before it is
+sent and recorded by name with its time and result, and a 429 ends the run and
+holds every later one until the time that Atlassian names, or for one minute if
+it names none. The page says `waiting` meanwhile. The Hub's and the dispatcher's
+own reads of Jira are counted where they are today, because neither may open
+root's files; both sides obey a 429.
 
 **Renewal.** `renew-tokens` keeps its lock, its deadline of 15 seconds, its
 start at half of the token's life and its way of writing. It sends
