@@ -4,10 +4,12 @@
 import type {
   HostCapacityEntry,
   ViewerHealthSummary,
+  ViewerRowUpdate,
 } from "@jig/protocol/contract";
 import { h, words } from "./dom.ts";
 import { utcText } from "./wall-time.ts";
 import { sourceBudgetFacts } from "./health-source-budgets.ts";
+import { unreadPullFacts } from "./health-unread-pulls.ts";
 import { tokenRenewalFacts } from "./health-token-renewals.ts";
 import { webhookRefusalFacts } from "./health-webhook-refusals.ts";
 import {
@@ -221,12 +223,18 @@ export function healthFacts(
     live,
     known,
     now,
+    rows,
     ...scope
-  }: HealthScope & { readonly live: boolean; readonly known: boolean },
+  }: HealthScope & {
+    readonly live: boolean;
+    readonly known: boolean;
+    readonly rows: Iterable<ViewerRowUpdate>;
+  },
 ): HTMLElement[] {
   return [
     holdsFact(health, now, live),
     sourcesFact(health, live),
+    ...unreadPullFacts(rows, live),
     ...reviewersFact(health, live),
     ...tokenRenewalFacts(health, live),
     ...sourceBudgetFacts(health, now),
