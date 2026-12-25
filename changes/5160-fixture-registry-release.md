@@ -11,5 +11,5 @@ release: patch
   longer fails test files. The run prints one line with the count, the limit and
   the command to run, and its scratch stays report-only.
 - One `jig gc` run now covers a full test fixture registry instead of at most
-  10,000 registrations, and `jig doctor gc` and the scheduled run already
-  report a registry that has reached its limit, not only one above it.
+  10,000 registrations. `jig doctor gc` and the scheduled run now also report a
+  registry that is at its limit, not only one above it.

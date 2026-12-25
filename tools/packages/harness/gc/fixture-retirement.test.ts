@@ -21,7 +21,7 @@ import {
   ownIdentity,
 } from "../../../../plugin/shared/liveness.ts";
 import { writeScratchOwner } from "../../../../packages/harness/src/shared/scratch-owner.ts";
-import { withoutRetired } from "../../../../packages/harness/src/shared/fixture-enclosure.ts";
+import { withoutRetired } from "../../../../packages/harness/src/shared/fixture-registry-index.ts";
 import {
   cachedFixtureEnclosure,
   nextFixtureRegistryPage,

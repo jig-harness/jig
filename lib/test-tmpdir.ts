@@ -97,12 +97,17 @@ function scratchAdmission(root: string): () => void {
   }
 }
 
-/** Whether a directory above `root` carries a scope's owner record. */
+/** Whether a directory above `root` carries a scope's owner record; one that cannot be read counts as one that does. */
 function insideScope(root: string): boolean {
-  for (let at = dirname(resolve(root)); ; at = dirname(at)) {
-    if (lstatSync(join(at, SCRATCH_OWNER_FILE), { throwIfNoEntry: false }))
-      return true;
-    if (dirname(at) === at) return false;
+  try {
+    for (let at = dirname(resolve(root)); ; at = dirname(at)) {
+      if (lstatSync(join(at, SCRATCH_OWNER_FILE), { throwIfNoEntry: false }))
+        return true;
+      if (dirname(at) === at) return false;
+    }
+  } catch (error) {
+    swallow(error, "an unreadable directory may belong to a scope");
+    return true;
   }
 }
 

@@ -9,7 +9,7 @@ import {
   type CachedFixtureEnclosure,
   type FixtureEnclosureIndex,
   withoutRetired,
-} from "../../shared/fixture-enclosure.ts";
+} from "../../shared/fixture-registry-index.ts";
 import {
   cachedFixtureEnclosure,
   fixtureRetirementProof,

@@ -53,16 +53,13 @@ import {
   scopeName,
   testFixtureRegistryRoot,
   withFixtureNameIndex,
-} from "./fixture-registry-index.ts";
-
-import {
   type CachedFixtureEnclosure,
   type FixtureEnclosureIndex,
   RACY_NS,
   readFixtureEnclosure,
   storeWitness,
   unreadFixtureEnclosure,
-} from "./fixture-enclosure.ts";
+} from "./fixture-registry-index.ts";
 
 export {
   type FixtureScope,
