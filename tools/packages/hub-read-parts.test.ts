@@ -494,6 +494,23 @@ describe("what an earlier part got does not stand for what is there now", () => 
     expect(last.asked).toContain("Readiness first 4");
   });
 
+  test.each([
+    ["the source refuses its first page", { failing: refused("quota-wait") }],
+    ["it takes the threads over", { pageMs: 6_000 }],
+  ])("nor does a read that is cut short while %s", async (_, cut) => {
+    const on = await movedAtTheEnd(({ state }) => {
+      state.ended[1] = "FAILURE";
+    });
+    await on.clock.advance(2_400_000);
+    Object.assign(on.state, cut);
+    expect((await on.read()).end).not.toBe("found");
+    Object.assign(on.state, { failing: undefined, pageMs: 1 });
+    await on.clock.advance(2_400_000);
+    const last = await on.read();
+    expect(last.end).toBe("found");
+    expect(last.asked).toContain("Readiness first 4");
+  });
+
   test("when a thread was resolved while the checks changed: it starts over", async () => {
     const on = await movedAtTheEnd(({ state, resolved }) => {
       state.ended[1] = "FAILURE";
