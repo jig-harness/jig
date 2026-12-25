@@ -32,6 +32,7 @@ import {
   readHostMetrics,
 } from "./host-metrics.ts";
 import { withdrawUnlinked } from "./lineage.ts";
+import { readCycleTimes } from "./cycle-times.ts";
 import { cycleUpkeep } from "./cycle-upkeep.ts";
 import { wrote } from "./model.ts";
 import { horizons } from "./periods.ts";
@@ -197,6 +198,11 @@ function reading(read: Queries, clock: () => number) {
       readQuery(() => readRows(read, reader, query, clock())),
     measurementTotals: (reader: MeasurementReader, query: PeriodQuery) =>
       readQuery(() => readTotals(read, reader, query, clock())),
+    /** How long the merges of the last days took, by day and in the middle. */
+    cycleTimes: (
+      reader: MeasurementReader,
+      asked: { readonly days: 7 | 14; readonly median: boolean },
+    ) => readQuery(() => readCycleTimes(read, reader, asked, clock())),
     firstMergeSeen: (reader: MeasurementReader) =>
       readQuery(() => readFirstMerge(read, reader, clock())),
     hostMetrics24h: (reader: MeasurementReader, hostId: string) =>

@@ -38,6 +38,13 @@ function buildSeries(
   };
 }
 
+const date = (offset: number) =>
+  new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(TODAY - offset * DAY);
+
 function trendsOf(root: HTMLElement): string[] {
   return [...root.querySelectorAll(".health-trend")].map((card) =>
     ["h3", "p", "strong"]
@@ -92,7 +99,7 @@ test("Health renders 7d and 14d totals, names gaps, and updates readout on day c
       view.fleet.root.querySelector(".health-merged h2")?.textContent,
     ).toBe("4 merged PRs");
     expect(view.text()).toContain(
-      "5 of 7 days without merge evidence (shown as gaps, never zero).",
+      `5 of 7 days without merge evidence (shown as gaps, never zero): ${date(6)}–${date(3)}, ${date(1)}.`,
     );
     expect(trendsOf(view.fleet.root)).toEqual([
       "Average cycle | First launch to merge · 1 unmeasured | 2h",
@@ -147,7 +154,10 @@ test("Health names withheld and withdrawn totals instead of making them smaller 
       view.fleet.root.querySelector(".health-merged h2")?.textContent,
     ).toBe("Withheld merged PRs");
     expect(view.text()).toContain(
-      "Some totals rest on work outside your grant and are withheld.",
+      `Some totals rest on work outside your grant and are withheld: ${date(1)}–${date(0)}.`,
+    );
+    expect(view.text()).toContain(
+      `Some days were withdrawn after evidence was purged: ${date(0)}.`,
     );
     expect(trendsOf(view.fleet.root)).toEqual([
       "Average cycle | First launch to merge | Withheld",
@@ -330,3 +340,69 @@ test("a trend's line breaks at a day without evidence and names each day", async
     view.fleet.dispose();
   }
 });
+
+test("the cycle card gives the Hub's median, and says that its line shows averages", async () => {
+  const merged = { kind: "measured", total: 3, count: 3, missing: 0 } as const;
+  const view = setup({
+    healthTotals: async (days) => ({
+      ...buildSeries(days, {
+        0: {
+          merges: merged,
+          cycleTimeMs: {
+            kind: "measured",
+            total: 33 * HOUR,
+            count: 3,
+            missing: 0,
+          },
+        },
+        1: { merges: merged, cycleTimeMs: { kind: "absent", missing: 3 } },
+        2: { merges: merged, cycleTimeMs: { kind: "absent", missing: 3 } },
+        // A day known to be without merges lacks no cycle time.
+        3: { merges: { ...merged, total: 0 } },
+      }),
+      cycleMedian: {
+        kind: "measured",
+        medianMs: 2 * HOUR,
+        count: 3,
+        missing: 6,
+      },
+    }),
+  });
+  try {
+    await view.settled();
+    expect(trendsOf(view.fleet.root)[0]).toBe(
+      "Median cycle | First launch to merge · line: daily average · 6 unmeasured | 2h",
+    );
+    expect(
+      view.fleet.root
+        .querySelector(".trend-cycle .trend-line")
+        ?.getAttribute("aria-label"),
+    ).toStartWith("Average cycle by day. ");
+    expect(view.text()).toContain(
+      `Merged, but cycle time unknown: ${date(2)}–${date(1)}.`,
+    );
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test.each([
+  [{ kind: "withheld" }, "Withheld"],
+  [{ kind: "withdrawn", atMs: NOW }, "Withdrawn"],
+  [{ kind: "absent", missing: 0 }, "No evidence"],
+] as const)(
+  "a median the Hub does not give is named: %j",
+  async (cycleMedian, said) => {
+    const view = setup({
+      healthTotals: async (days) => ({ ...buildSeries(days), cycleMedian }),
+    });
+    try {
+      await view.settled();
+      expect(trendsOf(view.fleet.root)[0]).toBe(
+        `Median cycle | First launch to merge · line: daily average | ${said}`,
+      );
+    } finally {
+      view.fleet.dispose();
+    }
+  },
+);

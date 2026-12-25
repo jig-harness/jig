@@ -5,6 +5,7 @@
 import type {
   HealthDayTotals,
   HealthMeasuredValue,
+  HealthMedianValue,
   HealthTotalsRequest,
 } from "@jig/protocol/health-totals";
 import { totalsReader } from "../adapters/viewer/measurement-reader.ts";
@@ -17,6 +18,7 @@ import type { HubHandler } from "../server/types.ts";
 import type {
   MeasuredGroup,
   MeasuredValue,
+  MedianValue,
   RecoveredHubStorage,
 } from "../storage/index.ts";
 import { DAY_MS, dayOf } from "../storage/measurement/periods.ts";
@@ -25,22 +27,33 @@ import { checkAuthority } from "./recovery-authority.ts";
 export interface HealthTotalsOptions {
   readonly hub: Pick<
     RecoveredHubStorage,
-    "ready" | "measurementTotals" | "firstMergeSeen"
+    "ready" | "measurementTotals" | "cycleTimes" | "firstMergeSeen"
   >;
   readonly viewers: Pick<ViewerSessions, "verifyAccess">;
   readonly repositories: readonly BoundRepository[];
   readonly now: () => number;
 }
 
+type Untold = Exclude<MeasuredValue, { readonly kind: "measured" }>;
+
 function wireValue(value: MeasuredValue): HealthMeasuredValue {
-  switch (value.kind) {
-    case "measured":
-      return {
+  return value.kind === "measured"
+    ? {
         kind: "measured",
         total: value.total,
         count: value.count,
         missing: value.missing,
-      };
+      }
+    : wireUntold(value);
+}
+
+const wireMedian = (value: MedianValue): HealthMedianValue =>
+  value.kind === "measured" ? value : wireUntold(value);
+
+function wireUntold(
+  value: Untold,
+): Exclude<HealthMeasuredValue, { readonly kind: "measured" }> {
+  switch (value.kind) {
     case "absent":
       return { kind: "absent", missing: value.missing };
     case "withheld":
@@ -96,7 +109,7 @@ export function healthTotalsHandler({
       const today = dayOf(nowMs);
       const readMeasure = (
         startMs: number,
-        measure: "merges" | "cycle-time-ms" | "attempt-duration-ms",
+        measure: "merges" | "attempt-duration-ms",
       ) => {
         const answer = hub.measurementTotals(reader, {
           resolution: "day",
@@ -107,20 +120,25 @@ export function healthTotalsHandler({
         return answer;
       };
 
+      const cycles = hub.cycleTimes(reader, {
+        days,
+        median: request.cycleMedian === true,
+      });
+      if (!cycles.ok) throw new RequestRefusal(cycles.code);
+
       const series: HealthDayTotals[] = [];
       let covers: readonly string[] = [];
       let keptFromMs = 0;
       for (let offset = days - 1; offset >= 0; offset -= 1) {
         const dayStartMs = today - offset * DAY_MS;
         const merges = readMeasure(dayStartMs, "merges");
-        const cycle = readMeasure(dayStartMs, "cycle-time-ms");
         const duration = readMeasure(dayStartMs, "attempt-duration-ms");
         covers = merges.covers;
         keptFromMs = merges.keptFromMs;
         series.push({
           dayStartMs,
           merges: combined(merges.groups),
-          cycleTimeMs: combined(cycle.groups),
+          cycleTimeMs: combined(cycles.series[days - 1 - offset] ?? []),
           agentDurationMs: combined(duration.groups),
         });
       }
@@ -145,6 +163,9 @@ export function healthTotalsHandler({
             keptFromMs,
             firstMergeSeenAtMs: firstMerge.atMs,
             series,
+            ...(cycles.median
+              ? { cycleMedian: wireMedian(cycles.median) }
+              : {}),
           },
         },
       };

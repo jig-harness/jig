@@ -12,13 +12,14 @@ import {
 import { readCharges } from "./charge-row.ts";
 import { isPurged, purgeOf } from "./erased.ts";
 import {
+  countedAt,
   countedSql,
   type Evidence,
   type MeasuredKind,
   newestSql,
   readEvidence,
 } from "./model.ts";
-import { addMonths, DAY_MS } from "./periods.ts";
+import { addMonths, DAY_MS, dayOf } from "./periods.ts";
 import {
   chargeSample,
   type Openings,
@@ -136,10 +137,15 @@ function evidenceOf(
   ];
 }
 
-const mergesOf = (tx: Queries, partition: string, startMs: number) =>
+const mergesOf = (
+  tx: Queries,
+  partition: string,
+  startMs: number,
+  endMs = startMs + DAY_MS,
+) =>
   readEvidence(
     tx,
-    sql`o.p=${partition} AND o.source='forge-landed' AND ${within(countedSql, startMs, startMs + DAY_MS)} AND ${newestSql}`,
+    sql`o.p=${partition} AND o.source='forge-landed' AND ${within(countedSql, startMs, endMs)} AND ${newestSql}`,
   );
 
 /** The total that one sample makes. */
@@ -303,6 +309,23 @@ export function mergeTotals(
       fromEvidence(tx, boundaries, row, startMs, openings),
     ),
   );
+}
+
+/** The cycle time of each merge in a period, not added up. Each has the boundary
+ * and the purge that it brings to the total of its day. */
+export function mergeCycles(
+  tx: Queries,
+  partition: string,
+  startMs: number,
+  endMs: number,
+  openings: Openings,
+): Total[] {
+  const boundaries = boundaryReader(tx);
+  return mergesOf(tx, partition, startMs, endMs)
+    .flatMap((row) =>
+      fromEvidence(tx, boundaries, row, dayOf(countedAt(row)), openings),
+    )
+    .filter(({ measure }) => measure === "cycle-time-ms");
 }
 
 /** Published totals that match a condition on the table `period_summary`. */

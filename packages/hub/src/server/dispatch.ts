@@ -13,6 +13,7 @@ import {
   WORK_PARENT_REF_HEADER,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
+import { CYCLE_MEDIAN_HEADER } from "@jig/protocol/health-totals";
 import {
   OPEN_COMMENTS_HEADER,
   ROUND_READS_HEADER,
@@ -508,6 +509,7 @@ async function authenticateRequest(
     pausedLane: headers.get(PAUSED_LANE_HEADER) === "1",
     followupWrites: headers.get(FOLLOWUP_WRITES_HEADER) === "1",
     roundReads: headers.get(ROUND_READS_HEADER) === "1",
+    cycleMedian: headers.get(CYCLE_MEDIAN_HEADER) === "1",
     reviewOpenComments: headers.get(OPEN_COMMENTS_HEADER) === "1",
     partialHostMetrics: headers.get("x-jig-partial-machine-metrics") === "1",
     workRounds: headers.get("x-jig-work-rounds") === "1",
