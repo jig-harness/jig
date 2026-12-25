@@ -122,6 +122,43 @@ export class Refusal extends Error {
   }
 }
 
+/** The innermost code of a failure. A code is one closed word, while a message
+ * may name a path or hold data, so no message is read. */
+function problemOf(failure: unknown): string {
+  let problem = "an unknown problem";
+  let at = failure;
+  for (let depth = 0; depth < 8 && typeof at === "object" && at; depth++) {
+    if (
+      "code" in at &&
+      typeof at.code === "string" &&
+      /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(at.code)
+    )
+      problem = at.code;
+    at = "cause" in at ? at.cause : undefined;
+  }
+  return problem;
+}
+
+/** Say in which step of a start the storage failed, and with what. Every other
+ * failure stays as it is. */
+export function atStep(step: string, error: unknown): unknown {
+  const failure = primary(error);
+  if (
+    !(failure instanceof Refusal) ||
+    failure.message !== "storage-unavailable"
+  )
+    return error;
+  const problem = problemOf(failure.cause);
+  const locked = /^SQLITE_(BUSY|LOCKED)/.test(problem)
+    ? ". Another program kept the database locked. End it, then start the Hub again"
+    : "";
+  return new Refusal(
+    "storage-unavailable",
+    error,
+    `${step} failed with ${problem}${locked}`,
+  );
+}
+
 function refused(code: Code, cause: unknown): Refusal {
   if (cause instanceof Refusal) return cause;
   return new Refusal(

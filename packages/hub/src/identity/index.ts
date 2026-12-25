@@ -27,6 +27,7 @@ import { joinHandlers } from "./joins.ts";
 import { viewerAdministration } from "./viewer-administration.ts";
 import { viewerHandlers } from "./viewer-handlers.ts";
 import { signInHandlers } from "./sign-in.ts";
+import { groupTally, signInReport } from "./sign-in-report.ts";
 import { viewerSessions } from "./viewer-sessions.ts";
 import type { PullReader } from "../viewer/linked-pulls.ts";
 import { leaseHandlers, type OfferedTarget } from "../work/leases.ts";
@@ -56,11 +57,13 @@ export async function createHubIdentity({
   const context = identityContext(options);
   const viewers = await viewerSessions(context);
   const { feed, auth } = viewerHandlers(context, viewers);
-  const signIn = companySignIn(context, viewers);
+  const tally = groupTally();
+  const signIn = companySignIn(context, viewers, tally.count);
   const controls: Readonly<Record<string, HubHandler>> = controlHandlers(
     context,
     viewers,
     repositoryOf,
+    merge?.looked,
     pullReader,
   );
   const mergeOptions: MergeOptions = {
@@ -105,6 +108,7 @@ export async function createHubIdentity({
       ...administration(context),
       ...viewerAdministration(context, viewers),
       ...effectAdministration(context),
+      ...signInReport(context, tally),
     },
     viewers,
     /** What follows once a company's ID token is checked. */

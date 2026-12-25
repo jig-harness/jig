@@ -63,6 +63,7 @@ export async function keep(
     coverage?: "complete" | "partial";
     failed?: boolean;
     missingChecks?: boolean;
+    readiness?: Partial<PullReadinessFacts>;
     conflict?: boolean;
     headBranch?: string;
     reviewer?: "human" | "bot";
@@ -75,6 +76,8 @@ export async function keep(
     hold?: boolean;
     draft?: boolean;
     behind?: boolean;
+    title?: string;
+    closes?: readonly string[];
     mergeState?: string;
     repository?: typeof WIDGETS;
     wire?: Parameters<typeof readReadiness>;
@@ -99,6 +102,8 @@ export async function keep(
     behind,
     mergeState = behind ? "BEHIND" : "CLEAN",
     repository = WIDGETS,
+    title = "Add a widget",
+    closes = repository === WIDGETS ? [ISSUE] : [],
     wire,
   } = options;
   const readiness: PullReadinessFacts = {
@@ -141,6 +146,7 @@ export async function keep(
     threadsComplete: true,
     reviewedHead: true,
     ...(wire ? readReadiness(...wire) : {}),
+    ...options.readiness,
     ...(paths ? { changedFiles: { headSha: head, baseSha: base, paths } } : {}),
   };
   await keepPull(
@@ -148,11 +154,12 @@ export async function keep(
     at,
     { coverage: "complete", events: [] },
     {
-      closes: repository === WIDGETS ? [ISSUE] : [],
+      closes,
       repository,
       ...(coverage === undefined ? {} : { coverage }),
       readiness,
       facts: {
+        title,
         prNumber,
         state: closed ? "closed" : "open",
         headSha: head,
@@ -274,7 +281,7 @@ export async function configuredPublisher(
     ...(await browser(hub)),
     ...DESKTOP,
     "x-jig-merge-wait-reason": "1",
-    "x-jig-merge-blockers": "1",
+    "x-jig-merge-blockers": "2",
   };
   expect(await firstControl(hub, headers)).toMatchObject({ button: "none" });
   expect(await signed(publisherPoll)).toMatchObject({

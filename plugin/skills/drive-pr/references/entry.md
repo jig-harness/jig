@@ -294,7 +294,9 @@ background command, a remote test box above all; run every step the round
 depends on to completion **within the turn**, and do not stop until
 `finish-round.ts` returns.
 
-The driver sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` for spawned passes.
+The driver sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` for spawned passes,
+and `CLAUDE_CODE_PROMPT_CACHE_TTL=1h` unless the environment already chooses a
+prompt-cache lifetime or names another endpoint with `ANTHROPIC_BASE_URL`.
 Claude Code removes background tool parameters and auto-backgrounding under
 this setting; other runtimes follow the foreground rule below. A process a
 pass leaves running when it exits (a shell `&`, a background terminal) is
@@ -369,7 +371,10 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
 Wait — its own call, repeated until it prints a final status. It blocks up to
 540 s by default (`--max-sec N` to shorten), so set the Bash tool's `timeout`
 above that and below its 600000 ms max. Supply a positive integer for `N`.
-An invalid or missing value after `--max-sec` exits `2`.
+An invalid or missing value after `--max-sec` exits `2`. A Claude Code
+subagent passes `--max-sec 240`: its prompt cache lasts five minutes by
+default, where the pass's own lasts an hour, and a longer wait has it write its
+context again.
 
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 

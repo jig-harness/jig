@@ -71,6 +71,7 @@ function evidenceOf(pull: Pull, facts: PullReadinessFacts, complete: boolean) {
     facts.reviewPermissionPoints
       ?.map(({ id, revision }) => canonicalJson([id, revision]))
       .sort() ?? null,
+    ...(facts.reviewFindings === undefined ? [] : [facts.reviewFindings]),
   ]);
   return createHash("sha256").update(evidence).digest("hex");
 }

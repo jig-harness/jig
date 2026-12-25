@@ -393,7 +393,15 @@ export function createDispatch(options: DispatchOptions) {
     if (storage.quarantine().active)
       throw new RequestRefusal("quarantine-active");
     const reader = forOperator(pullReaderOf(source));
-    const target = await routedTarget(storage, source, known, reader, signal);
+    const target = await routedTarget(
+      storage,
+      source,
+      known,
+      reader,
+      signal,
+      // The operator may see every repository.
+      () => undefined,
+    );
     const { repository, number, issue, label } = target;
     const repo = repoName(repository);
     await boundTarget(source, target, signal);

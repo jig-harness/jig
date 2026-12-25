@@ -126,8 +126,15 @@ export interface Seen {
   readonly body: string;
 }
 
-/** A browser of its own, which starts with no cookies. */
-export function newBrowser(hub: TestHub) {
+export type Reach = (path: string, init: RequestInit) => Promise<Response>;
+
+/** A browser of its own, which starts with no cookies. It opens the Hub's
+ * `auth` listener itself, or whatever `reach` stands before it. */
+export function newBrowser(
+  hub: TestHub,
+  reach: Reach = (path, init) =>
+    fetch(`${hub.listeners.auth?.origin}${path}`, init),
+) {
   const jar = new Map<string, string>();
   const seen: Seen[] = [];
 
@@ -144,12 +151,14 @@ export function newBrowser(hub: TestHub) {
     else jar.set(name, value);
   }
 
-  async function get(
+  async function send(
     path: string,
-    headers: Record<string, string> = {},
+    headers: Record<string, string>,
+    more: RequestInit = {},
   ): Promise<Seen> {
     const cookie = [...jar].map(([name, value]) => `${name}=${value}`);
-    const response = await fetch(`${hub.listeners.auth?.origin}${path}`, {
+    const response = await reach(path, {
+      ...more,
       redirect: "manual",
       headers: {
         ...(cookie.length ? { Cookie: cookie.join("; ") } : {}),
@@ -169,6 +178,22 @@ export function newBrowser(hub: TestHub) {
     return answer;
   }
 
+  const get = (path: string, headers: Record<string, string> = {}) =>
+    send(path, headers);
+  const post = (
+    path: string,
+    message?: object,
+    headers: Record<string, string> = {},
+  ) =>
+    send(
+      path,
+      {
+        ...(message ? { "Content-Type": "application/json" } : {}),
+        ...headers,
+      },
+      { method: "POST", ...(message ? { body: JSON.stringify(message) } : {}) },
+    );
+
   /** Start at the Hub and return the provider's address it names. */
   async function login(returnTo?: string): Promise<string> {
     const query =
@@ -186,6 +211,7 @@ export function newBrowser(hub: TestHub) {
     /** Every answer so far. */
     seen,
     get,
+    post,
     login,
     session: () => jar.get("__Host-jig_session"),
     async signIn(provider: SignInProvider, returnTo?: string) {

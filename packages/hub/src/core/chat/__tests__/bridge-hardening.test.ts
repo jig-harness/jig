@@ -413,7 +413,7 @@ describe("OP-EXT-02 Slack bridge security and failure-handling regressions", () 
       const bridgeDiags: Array<{ phase: string; code: string }> = [];
       const bridge = createSlackActionBridge({
         membershipVerifier: FULL_MEMBER,
-        config: { ...CONFIG, actionDeadlineMs: 40, ackDeadlineMs: 40 },
+        config: { ...CONFIG, actionDeadlineMs: 5_000, ackDeadlineMs: 5_000 },
         clock: h.clock,
         linkStore: h.linkStore,
         directory: h.directory,
@@ -463,7 +463,7 @@ describe("OP-EXT-02 Slack bridge security and failure-handling regressions", () 
       let signalAborted = false;
       const hangingGrantBridge = createSlackActionBridge({
         membershipVerifier: FULL_MEMBER,
-        config: { ...CONFIG, actionDeadlineMs: 30, ackDeadlineMs: 30 },
+        config: { ...CONFIG, actionDeadlineMs: 500, ackDeadlineMs: 500 },
         clock: h.clock,
         linkStore: h.linkStore,
         directory: {

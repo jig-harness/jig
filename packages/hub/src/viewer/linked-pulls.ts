@@ -87,31 +87,47 @@ export interface Obstacle {
 const samePull = (one: LinkedPull, other: LinkedPull) =>
   one.partition === other.partition && one.target === other.target;
 
+/** These pull requests in their order, beginning at a random one. */
+function rotated(pulls: readonly LinkedPull[]): readonly LinkedPull[] {
+  const start = pulls.length > 1 ? randomInt(pulls.length) : 0;
+  return [...pulls.slice(start), ...pulls.slice(0, start)];
+}
+
 /** Read again each pull request in the way whose state may be out of date,
- * then tell which are still in the way. When more than `MAX_READS` are, the
- * reads start at a random one, so those that cannot be read do not keep the
- * others from ever being read. */
+ * then tell which are still in the way. When more than `MAX_READS` are, those
+ * the reader may see come first, so what is said of them does not depend on
+ * the others. Each group starts at a random one, so those that cannot be read
+ * do not keep the others from ever being read. All are read side by side, so
+ * the refusal takes as long as one read, however many there are. */
 export async function pullsAfterReading(
   hub: Hub,
-  { refresher }: PullReader,
+  { refresher, nameOf, mayRead }: RefusalReader,
   workId: string,
   signal: AbortSignal,
 ): Promise<PullsInTheWay> {
   const all = hub.linkedPullsInTheWay(workId).filter(({ current }) => !current);
-  const start = all.length > MAX_READS ? randomInt(all.length) : 0;
-  const stale = [...all.slice(start), ...all.slice(0, start)].slice(
+  const { seen = [], unseen = [] } = Object.groupBy(all, (pull) =>
+    mayRead(nameOf(pull.repositoryId)) ? "seen" : "unseen",
+  );
+  const stale = [...rotated(seen), ...rotated(unseen)].slice(
     0,
     refresher ? MAX_READS : 0,
   );
-  const unread: LinkedPull[] = [];
-  for (const pull of stale) {
-    const { partition, target } = pull;
-    const result = signal.aborted
-      ? undefined
-      : await refresher?.refresh({ partition, target }, signal, "pickup");
-    if (result?.kind !== "refreshed") unread.push(pull);
-  }
-  return { pulls: hub.linkedPullsInTheWay(workId), unread };
+  const isRead = await Promise.all(
+    stale.map(async ({ partition, target }) => {
+      if (signal.aborted) return false;
+      const result = await refresher?.refresh(
+        { partition, target },
+        signal,
+        "pickup",
+      );
+      return result?.kind === "refreshed";
+    }),
+  );
+  return {
+    pulls: hub.linkedPullsInTheWay(workId),
+    unread: stale.filter((_, index) => !isRead[index]),
+  };
 }
 
 /** Stands for every pull request that the reader may not see, without their

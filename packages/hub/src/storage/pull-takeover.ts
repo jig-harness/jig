@@ -14,6 +14,7 @@ import { sourceItemOf, workIdOf } from "./work-id.ts";
 
 export const TAKEOVER_FAMILY = "pull-takeover";
 const FAMILY = TAKEOVER_FAMILY;
+export const CONFIGURED_MERGE_ACTOR = "configured-author-merge";
 
 /** What was handed over, as it was then. */
 export interface Takeover {
@@ -79,6 +80,16 @@ export type TakenPull = Takeover & {
 export const allTaken = (db: Queries): readonly TakenPull[] =>
   allTakenRows(db).flatMap(takenPull);
 
+/** The newest pull request that was taken over for each work, also one with a
+ * damaged record, in one read. */
+export const newestTaken = (db: Queries): ReadonlyMap<string, string> =>
+  new Map(
+    allTakenRows(db).flatMap(({ p: partition, entity: item, binding }) => {
+      const pullId = workIdOf({ partition, item });
+      return pullId ? [[binding, pullId] as const] : [];
+    }),
+  );
+
 interface TakenRow {
   readonly p: string;
   readonly entity: string;
@@ -141,23 +152,25 @@ function takenThatClose(db: Queries, issue: string): readonly string[] {
   const ref = sourceItemOf(issue);
   if (!ref) return [];
   return itemLinks(db, ref.partition, ref.item)
-    .filter(
-      ({ relation, direction, peer }) =>
-        relation === "closes" &&
-        direction !== "outgoing" &&
-        takeoverOf(db, peer) !== undefined,
-    )
+    .filter(({ relation, direction, peer }) => {
+      if (relation !== "closes" || direction === "outgoing") return false;
+      const takeover = takeoverOf(db, peer);
+      return (
+        takeover !== undefined && takeover.actor !== CONFIGURED_MERGE_ACTOR
+      );
+    })
     .flatMap(({ peer }) => workIdOf(peer) ?? []);
 }
 
-/** Whether work must not start, because a pull request that was taken over for
- * it, or that closes it, is open or was merged. One that was closed is given
- * up. */
-export const coveredByTakeover = (db: Queries, issue: string): boolean =>
+/** The pull requests that were taken over for this work, or that close it, and
+ * are open or were merged. One that was closed is given up. */
+export const coveringPulls = (db: Queries, issue: string): readonly string[] =>
   [
-    ...takenFor(db, issue).map(({ pullId }) => pullId),
+    ...takenFor(db, issue)
+      .filter(({ actor }) => actor !== CONFIGURED_MERGE_ACTOR)
+      .map(({ pullId }) => pullId),
     ...takenThatClose(db, issue),
-  ].some((pullId) => {
+  ].filter((pullId) => {
     const ref = sourceItemOf(pullId);
     return !first(
       db,
@@ -165,6 +178,11 @@ export const coveredByTakeover = (db: Queries, issue: string): boolean =>
         AND source_state='closed'`,
     );
   });
+
+/** Whether the Hub must not start this work by itself, because such a pull
+ * request covers it. */
+export const coveredByTakeover = (db: Queries, issue: string): boolean =>
+  coveringPulls(db, issue).length > 0;
 
 /** The open pull requests of these authors in one repository. The item knows a
  * login without saying whether it is an app's, so this only says which ones to

@@ -305,12 +305,17 @@ async function browserMerge(standing: boolean) {
     await open();
     await heading.waitFor({ timeout: 8_000 });
     expect(await merge.count()).toBe(0);
-    step = "the heading after Alice may merge";
     await hub.admin.allowViewer({
       ...terms,
       forgeLogin: "alice-github",
       capabilities: ["work.read", "work.merge"],
     });
+    // The open page hears of its new rights and closes the pull request. A
+    // reload before or after that would start from different addresses.
+    step = "the open page to hear of Alice's new rights";
+    await page.waitForURL(`${ORIGIN}/#merge`, { timeout: 8_000 });
+    step = "the heading after Alice may merge";
+    await open();
     await page.reload();
     await heading.waitFor({ timeout: 8_000 });
     expect(await merge.count()).toBe(0);
