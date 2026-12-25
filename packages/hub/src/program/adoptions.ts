@@ -17,6 +17,7 @@ import type { SourceTarget } from "../storage/source-model.ts";
 import { repoPartition } from "../storage/records.ts";
 import { sourceItemOf } from "../storage/work-id.ts";
 import { RefusedCommand } from "./administration-input.ts";
+import { createAwaitedIssues } from "./awaited-issues.ts";
 import { type IssueSource, repoName } from "./issue-offers.ts";
 import type { TakeOver, TakeOverRequest } from "./take-over.ts";
 
@@ -184,6 +185,7 @@ export interface AdoptionOptions {
     | "configureMergeAuthors"
     | "mergeAuthors"
     | "mergedPullsToAdopt"
+    | "mergesAwaitingIssue"
     | "adoptMergedPull"
     | "listedMergeNeedsRead"
   >;
@@ -255,6 +257,7 @@ export function createAdoptions({
 }: Omit<AdoptionOptions, "onDefect">) {
   const refusals = new Map<string, { code: string; againAtMs: number }>();
   const scans = new Map<string, { cursor: string | null; dueAtMs: number }>();
+  const awaited = createAwaitedIssues(storage, clock.wallMs, onAnswer);
   let configured = false;
 
   async function configure() {
@@ -277,12 +280,13 @@ export function createAdoptions({
   }
 
   async function readListedMerges(
-    { forgeId, refresher }: IssueSource,
+    source: IssueSource,
     repositoryId: string,
     pulls: readonly { readonly number: number; readonly updatedAtMs: number }[],
     baseBranch: string,
     signal: AbortSignal,
   ): Promise<number | null | undefined> {
+    const { forgeId, refresher } = source;
     const partition = repoPartition(forgeId, repositoryId);
     for (const { number, updatedAtMs } of pulls) {
       if (signal.aborted) return null;
@@ -293,6 +297,7 @@ export function createAdoptions({
           number,
           updatedAtMs,
           baseBranch,
+          awaited.trackerKeys(source, repositoryId),
         )
       )
         continue;
@@ -372,10 +377,13 @@ export function createAdoptions({
     const baseBranch = await managedBase(source, repository, signal);
     if (baseBranch === undefined) return;
     await discoverMerges(source, repository, baseBranch, enabled, signal);
+    await awaited.settle(source, repositoryId, baseBranch, signal);
+    const trackerKeys = awaited.trackerKeys(source, repositoryId);
     const candidates = storage.mergedPullsToAdopt(
       forgeId,
       repositoryId,
       baseBranch,
+      trackerKeys,
     );
     if (!candidates.length || signal.aborted) return;
     const repo = repoName(repository);
@@ -390,6 +398,7 @@ export function createAdoptions({
         number,
         baseBranch,
         checkedIssue: issue,
+        trackerKeys,
       });
       if (result.ok && result.changed)
         onAnswer(`pull:${forgeId}:${repositoryId}:${number}`);

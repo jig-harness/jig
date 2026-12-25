@@ -82,6 +82,14 @@ export function settledText({ settled, attempt }: WorkItem): string[] {
   ];
 }
 
+/** Why nobody follows up the merge of a listed author yet. */
+export const awaitedIssueText = ({ followupAwaits }: WorkItem): string[] =>
+  followupAwaits === undefined
+    ? []
+    : [
+        `Its follow-up waits for ${followupAwaits}, which Jig has not read as an issue of this repository. Unless Jig reads it within seven days of the merge, a person follows up.`,
+      ];
+
 /** Whether a pull request that ended is the newest thing that happened to this
  * work. A later attempt that ended without one says more. */
 export const isSettled = ({ settled }: WorkItem): boolean =>

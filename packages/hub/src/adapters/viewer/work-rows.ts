@@ -20,6 +20,7 @@ import { trackerPartition } from "../../storage/records.ts";
 import {
   attemptDeclineOf,
   attemptText,
+  awaitedIssueText,
   awaitsApproval,
   controlText,
   followupWritesOf,
@@ -165,6 +166,7 @@ function reasonOf(
     ...(work.lastDecline ? [`Last offer declined (${work.lastDecline}).`] : []),
     ...sourceText(work, ended),
     ...settledText(work),
+    ...awaitedIssueText(work),
     ...restText(work),
     ...controlText(work, nowMs, hostVisible),
     ...askedRetry,
