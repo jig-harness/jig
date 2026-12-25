@@ -315,7 +315,10 @@ function rowReason(
     const read = failed.length || unread.length ? failed : [unanswered];
     // The Inbox tells by these whether the wait for the base is the only one,
     // so they stand first and are left out only together.
-    const person = isOpenPull(work.item) ? personSentences(work, nowMs) : [];
+    const person =
+      decision.waitingFor === "base-red" && isOpenPull(work.item)
+        ? personSentences(work, nowMs)
+        : [];
     const [wait, ...notes] = repair;
     const lead = [wait, ...person].join(" ");
     const rest = context.filter((sentence) => !person.includes(sentence));

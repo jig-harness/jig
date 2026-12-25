@@ -107,7 +107,11 @@ test("a holder keeps its place sentence when its other sentences fill the row", 
 
 const RED_BASE =
   "The failed check also fails on the base branch and did not pass there in time, so a person takes over.";
-const redBase = (reasons: readonly string[], more: object, judged: object) =>
+const expiredReason = (
+  reasons: readonly string[],
+  more: object,
+  judged: object,
+) =>
   rows.rowOf(
     holder({
       repair: {
@@ -143,7 +147,7 @@ test.each([
 ])(
   "a second wait for a person is never left out behind the red base: $also",
   ({ more, judged }) => {
-    const reason = redBase(
+    const reason = expiredReason(
       ["check-failed", "human-gate", "changes-requested"],
       more,
       judged,
@@ -154,8 +158,30 @@ test.each([
       expect(reason).toStartWith(
         `${RED_BASE} Waiting for a person’s decision. Waiting for requested changes.`,
       );
-    const one = redBase(["check-failed", "changes-requested"], more, judged);
+    const one = expiredReason(
+      ["check-failed", "changes-requested"],
+      more,
+      judged,
+    );
     expect(one).toStartWith(`${RED_BASE} Waiting for requested changes.`);
-    expect(redBase(["check-failed"], more, judged)).toStartWith(RED_BASE);
+    expect(expiredReason(["check-failed"], more, judged)).toStartWith(RED_BASE);
   },
 );
+
+test("another expired wait keeps its sentence when a second wait has no room", () => {
+  const reason = expiredReason(
+    ["checks", "changes-requested"],
+    {
+      decision: {
+        kind: "person",
+        reason: "wait-expired",
+        waitingFor: "checks",
+        deadlineAtMs: 0,
+      },
+      place: "checks",
+    },
+    { notRead: { sinceMs: 0, nextAtMs: 60_000 } },
+  );
+  expect(reason).toStartWith("The checks did not finish in time, ");
+  expect(reason.length).toBeLessThanOrEqual(256);
+});
