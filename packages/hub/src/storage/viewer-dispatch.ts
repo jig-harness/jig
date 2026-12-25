@@ -34,6 +34,7 @@ import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceIds } from "./source-bindings.ts";
 import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
 import { repoHoldLabels } from "./repo-hold-labels.ts";
+import { ownClaimStands } from "./returned-dispatch.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemView, SourceTarget } from "./source-model.ts";
 import {
@@ -168,6 +169,17 @@ function issueHoldRefusal(
   return matchedHoldLabel(labels, holdLabels) ? refuse("work-held") : undefined;
 }
 
+/** The Hub itself goes on with a claim of its own that still stands. A person
+ * who dispatches the issue is told of it. */
+const queueRefusal = (
+  tx: Queries,
+  { workId, evaluated }: Pick<OfferTerms, "workId" | "evaluated">,
+  item: SourceItemView,
+) =>
+  evaluated && ownClaimStands(tx, workId, item)
+    ? undefined
+    : checkTrackerQueue(item);
+
 export function checkIssueReady(
   tx: Queries,
   terms: OfferTerms,
@@ -199,7 +211,7 @@ export function checkIssueReady(
   if (!blockedBy || blockedBy.coverage === "unknown")
     return refuse("work-unavailable");
   if (pickupBlocked(tx, terms.inputs)) return refuse("effect-forbidden");
-  const queueProblem = tracked ? checkTrackerQueue(item) : undefined;
+  const queueProblem = tracked ? queueRefusal(tx, terms, item) : undefined;
   return (
     queueProblem ??
     (offerEvidenceMatches(tx, input, true)
