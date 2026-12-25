@@ -2129,19 +2129,21 @@ request alone.
 Three repair places that taken-over pull requests share across all repositories
 limit automatic takeover, not repair rounds. While three or more taken-over
 pull requests hold a [repair place](../../GLOSSARY.md#repair-place), the Hub
-pauses automatic takeover and adds none of these authors. While places remain,
-a look takes over due pull requests in repository configuration order, the
-lowest pull request number first in each repository, up to the free places; a
-refused one still uses a place in that look. The round scheduler evaluates due
+pauses automatic takeover. While places remain, a look takes over due pull
+requests in repository configuration order, the lowest pull request number
+first in each repository, up to the free places; a refused one still uses a
+place in that look. The round scheduler evaluates due
 rounds of pull requests the Hub already looks after and offers each to an
 eligible host according to the host's free slots for its stage and allowed
 runners, whether or not the repair places are full. More than three taken-over
 pull requests can therefore be under repair at once. You can still take over a
 pull request with the command while all three places are held.
 
-An open attempt on the pull request or the issue behind it holds a place until
-it ends. Pending checks on the head, including the reviewer's check, hold one
-until they end or the Hub hands the wait to a person.
+An open attempt on the pull request holds a place until it ends. So does one on
+the issue behind it, as long as the pull request still goes into the base branch
+it had at the takeover. A pending required check on the head or a pending check
+of the reviewer holds one until it ends or the Hub hands the wait to a person.
+Other pending checks hold none.
 
 A due round holds a place when a host with a current grant for the repository
 has asked for its feed in the last two minutes and supports taken-over pull
