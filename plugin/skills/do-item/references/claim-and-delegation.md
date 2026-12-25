@@ -378,16 +378,20 @@ is stale against an installed dependency that verifies, or that was just
 reinstalled, is refreshed with its regenerate command as usual.
 
 **Long checks (exact) — when the implementer is a Claude Code subagent.** A
-subagent's prompt cache lasts five minutes, so after one command that takes
-longer it writes its whole context to the cache again. End the delegation
-prompt with this directive, with `<skill-dir>` replaced by the absolute path:
+subagent's prompt cache lasts five minutes by default, so after one command
+that takes longer it writes its whole context to the cache again. End the
+delegation prompt with this directive, with `<skill-dir>` replaced by the
+absolute path:
 
 > **Run a check that can take more than four minutes in slices.** Start it
 > with `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr foreground-wait launch -- <command>`,
 > then run `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr foreground-wait wait --max-sec 240`,
 > and that same wait again for as long as it exits `20`. Exit `0` means the
-> check passed and `30` that it failed; after `21` nothing of it is left
-> running, so start it again. Do not end your turn while it runs.
+> check passed. `30` means that it failed, or that a process of it could not
+> be confirmed stopped; the output says which. `21` means that its runner was
+> lost, and a process that the check left behind can still be running: look
+> for one and wait for it to end, then start the check again. Do not end your
+> turn while it runs.
 
 Other harnesses run the check in their own command session, as
 [drive-pr's entry protocol](../../drive-pr/references/entry.md) has it for

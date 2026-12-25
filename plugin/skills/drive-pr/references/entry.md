@@ -372,8 +372,9 @@ Wait — its own call, repeated until it prints a final status. It blocks up to
 540 s by default (`--max-sec N` to shorten), so set the Bash tool's `timeout`
 above that and below its 600000 ms max. Supply a positive integer for `N`.
 An invalid or missing value after `--max-sec` exits `2`. A Claude Code
-subagent passes `--max-sec 240`: its prompt cache lasts five minutes, where
-the pass's own lasts an hour, and a longer wait has it write its context again.
+subagent passes `--max-sec 240`: its prompt cache lasts five minutes by
+default, where the pass's own lasts an hour, and a longer wait has it write its
+context again.
 
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 

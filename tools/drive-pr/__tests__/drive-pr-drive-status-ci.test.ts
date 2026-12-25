@@ -268,6 +268,27 @@ console.log(JSON.stringify([
       { ANTHROPIC_BASE_URL: "https://models.example" },
     ])
       expect(hourCache(chosen)).toEqual({});
-    expect(passEnv()).toMatchObject(hourCache(process.env));
+    // The environment of this test may itself choose a lifetime.
+    const repair = join(
+      import.meta.dir,
+      "../../../packages/harness/src/skills/drive-pr/lib/driver/repair.ts",
+    );
+    const { PATH, HOME } = process.env;
+    const lifetimeOf = (chosen: Record<string, string>) => {
+      const child = Bun.spawnSync(
+        [
+          process.execPath,
+          "-e",
+          `import { passEnv } from ${JSON.stringify(repair)};
+console.log(passEnv().CLAUDE_CODE_PROMPT_CACHE_TTL ?? "unset");`,
+        ],
+        { env: { PATH, HOME, ...chosen }, stdout: "pipe", stderr: "pipe" },
+      );
+      expectSpawnExit(child, 0);
+      return child.stdout.toString().trim();
+    };
+    expect(lifetimeOf({})).toBe("1h");
+    expect(lifetimeOf({ CLAUDE_CODE_PROMPT_CACHE_TTL: "5m" })).toBe("5m");
+    expect(lifetimeOf({ FORCE_PROMPT_CACHING_5M: "1" })).toBe("unset");
   });
 });
