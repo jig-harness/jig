@@ -601,21 +601,31 @@ test("pull requests behind one red base say so in Work, and name a second wait f
     for (const prNumber of pulls) await read(prNumber);
   }
   scratch.advance(1);
-  const { inbox, rows } = await snapshot(hub, { views: ["work", "inbox"] });
-  expect(inbox).toEqual([
-    expect.objectContaining({
-      workId: PULL,
-      summary: expect.stringContaining("3 pull requests wait"),
-    }),
-  ]);
-  const { decisions, behindBase } = unaskedWork({
-    inbox: new Map(inbox.map((item) => [item.inboxId, item])),
-    rows: new Map(rows.map((row) => [row.workId, row])),
-  } as unknown as Parameters<typeof unaskedWork>[0]);
+  const shown = async () => {
+    const { inbox, rows } = await snapshot(hub, { views: ["work", "inbox"] });
+    expect(inbox).toEqual([
+      expect.objectContaining({
+        workId: PULL,
+        summary: expect.stringContaining("3 pull requests wait"),
+      }),
+    ]);
+    return unaskedWork({
+      inbox: new Map(inbox.map((item) => [item.inboxId, item])),
+      rows: new Map(rows.map((row) => [row.workId, row])),
+    } as unknown as Parameters<typeof unaskedWork>[0]);
+  };
+  const { decisions, behindBase } = await shown();
   expect(behindBase.map(({ prNumber }) => prNumber)).toEqual([8]);
   expect(decisions.map(({ prNumber }) => prNumber)).toEqual([9]);
   // The second wait comes before any sentence that may have to be left out.
   expect(decisions[0]?.reason).toStartWith(
     "The failed check also fails on the base branch and did not pass there in time, so a person takes over. Waiting for requested changes.",
   );
+
+  // Once a read is too old, nobody knows whether a person is asked for more.
+  scratch.advance(3 * MINUTE);
+  await read(8);
+  const stale = await shown();
+  expect(stale.behindBase.map(({ prNumber }) => prNumber)).toEqual([8]);
+  expect(stale.decisions.map(({ prNumber }) => prNumber)).toEqual([7, 9]);
 });

@@ -107,9 +107,10 @@ export const isSharedWait = ({ category, inboxId }: ViewerInboxItem): boolean =>
 
 const WAITS_FOR_BASE =
   /^The failed check also fails on the base branch and did not pass there in time, so a person takes over\./;
-/** The Hub says these right after the sentence above, or leaves out both. */
+/** The Hub says these right after the sentence above, or leaves out both.
+ * Without fresh facts it does not know whether a person has to do more. */
 const WAITS_FOR_PERSON =
-  /\bWaiting for (?:a person’s decision|requested changes)\./;
+  /\bWaiting for (?:a person’s decision|requested changes|fresh facts from GitHub)\./;
 
 /** Whether the Hub's reason in Work says that the pull request waits for a
  * check of its base branch, and names nothing else that a person has to do. */

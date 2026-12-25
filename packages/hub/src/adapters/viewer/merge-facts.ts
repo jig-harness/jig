@@ -141,15 +141,18 @@ const WAIT_WORDS: Record<MergeReason, string> = {
 const waitingFor = (reason: MergeReason) =>
   `Waiting for ${WAIT_WORDS[reason]}.`;
 
-/** What a person has to do before the merge, whatever the checks say. The Inbox
- * tells by these sentences whether a pull request waits only for its base. */
+/** What a person has to do before the merge, whatever the checks say, or that
+ * the Hub lacks the facts to know. The Inbox tells by these sentences whether a
+ * pull request waits only for its base. */
 export const personSentences = (
   work: WorkItem,
   nowMs: number,
-): readonly string[] =>
-  (["human-gate", "changes-requested"] as const)
-    .filter((reason) => workReasons(work, nowMs)?.includes(reason))
+): readonly string[] => {
+  const reasons = workReasons(work, nowMs) ?? ["evidence"];
+  return (["human-gate", "changes-requested", "evidence"] as const)
+    .filter((reason) => reasons.includes(reason))
     .map(waitingFor);
+};
 
 export function mergeSentences(
   work: WorkItem,

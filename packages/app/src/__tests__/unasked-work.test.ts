@@ -101,7 +101,12 @@ test("a single one behind the card has its way to Work", async () => {
   );
 });
 
-test.each(["a person’s decision", "requested changes"])(
+test.each([
+  "a person’s decision",
+  "requested changes",
+  // Without them the Hub does not know of any other wait.
+  "fresh facts from GitHub",
+])(
   "a second wait, for %s, stays under what needs an answer",
   async (second) => {
     const reason = `${RED} Waiting for ${second}. Waiting for a failed check to be repaired.`;
