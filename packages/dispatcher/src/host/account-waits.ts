@@ -97,6 +97,15 @@ function combineWait(
   };
 }
 
+function underKey(
+  { source: old, ...wait }: AccountRefusal,
+  key: string,
+  sourceOf: (source: string | undefined) => string | undefined,
+): AccountRefusal {
+  const source = sourceOf(old);
+  return { ...wait, key, ...(source && { source }) };
+}
+
 function waitLength(reset: number | undefined, now: number) {
   if (reset === undefined) return DEFAULT_LIMIT_MS;
   return reset > now ? Math.min(LONGEST_MS, Math.ceil(reset - now)) : 0;
@@ -279,5 +288,52 @@ export function accountWaits(storage?: Storage, elapsed = elapsedMs) {
     }
   }
 
-  return { get, migrate, refusal, learn, clear, blockedFor, take, finish };
+  /** Take over what was learned under another key of the same sign-in, and
+   * return the revision that refusals of this account carry from now on. */
+  function carry(
+    key: string,
+    prior: AccountState,
+    sourceOf: (source: string | undefined) => string | undefined,
+  ): number {
+    const current = get(key);
+    if (prior.revision === 0) return current.revision;
+    const at = now();
+    const revision = current.revision || prior.revision;
+    const wait = prior.wait
+      ? combineWait(underKey(prior.wait, key, sourceOf), current.wait, at)
+      : current.wait;
+    const pace =
+      remaining(prior.pace, at) > remaining(current.pace, at)
+        ? prior.pace
+        : current.pace;
+    const trial = prior.trial ?? current.trial;
+    write(key, {
+      revision,
+      strikes: Math.max(prior.strikes, current.strikes),
+      ...(wait && { wait }),
+      ...(pace && { pace }),
+      ...(trial && { trial }),
+    });
+    return revision;
+  }
+
+  /** Forget an account that no configured sign-in leads to any more. */
+  function reset(key: string) {
+    write(key, { revision: get(key).revision + 1, strikes: 0 });
+  }
+
+  return {
+    get,
+    migrate,
+    refusal,
+    learn,
+    clear,
+    carry,
+    reset,
+    blockedFor,
+    take,
+    finish,
+  };
 }
+
+export type AccountWaits = ReturnType<typeof accountWaits>;
