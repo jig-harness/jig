@@ -486,6 +486,27 @@ const TEXTS: readonly (readonly [string, string, object])[] = [
     signed("Fine.", encoded([HIGH])),
     { reasons: ["findings"] },
   ],
+  // What the review reports itself blocks as a finding, which can be answered.
+  [
+    "a P1 line, a high one held",
+    signed("P1: the lock is never released", encoded([HIGH])),
+    { reasons: ["findings"] },
+  ],
+  [
+    "a P1 line, a high bullet",
+    signed(`P1: the lock is never released\n\n${bullet(HIGH)}`, E),
+    { reasons: ["findings"] },
+  ],
+  [
+    "a P1 line, a low one held",
+    signed("P1: the lock is never released", encoded([mildE])),
+    UNREADABLE,
+  ],
+  [
+    "an incomplete review, a high one held",
+    signed("Review incomplete", encoded([HIGH])),
+    UNREADABLE,
+  ],
   ["the end of another commit", signed("Fine.", E, OLD_HEAD), UNREADABLE],
   [
     "the end below an open fence",
@@ -659,6 +680,8 @@ test.each([
   "Critical: 0.5 s is too short for the lock",
   "Critical:\n\n- the token is written to the log",
   "Critical: none. High: the lock is never released",
+  "<!-- cut here\nP1: data loss on restart",
+  "> ```\n> an example\nP1: data loss on restart",
 ])(
   "a submitted review that says %j above its record is unreadable",
   async (words) => {
@@ -682,6 +705,9 @@ test.each([
   "Highlights: P1: and P2: are read alike.",
   "`P1: data loss` is the form it reads.",
   "```\nP1: data loss on restart\n```",
+  "> ```\n> P1: data loss on restart\n> ```",
+  "- Such as:\n\n  ```\n  P1: data loss on restart\n  ```",
+  "Such as:\n\n    P1: data loss on restart",
   "Review incomplete drafts by hand.",
   "The earlier review was marked as incomplete.",
 ])(

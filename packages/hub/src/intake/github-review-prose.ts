@@ -1,8 +1,7 @@
-// Scope: whether the words of a submitted review say something that its record
-// does not hold: a severe finding, or that the review is incomplete. Only a line
-// that opens with such a label counts. The same words inside a sentence, or in
-// code, are a mention.
-import { unfencedLines } from "../../../../plugin/shared/review-summary/markdown-examples.ts";
+// Scope: whether the words of a submitted review name a severe finding, or say
+// that the review is incomplete. Only a line that opens that way counts. The
+// same words inside a sentence, or in code, are a mention.
+import { withoutFencedExamples } from "../../../../plugin/shared/review-summary/markdown-examples.ts";
 
 /** What may stand before the first word: list and quote marks, emphasis, icons.
  * A quotation mark or a backtick stays, since what it opens is a mention. */
@@ -33,11 +32,20 @@ function isSevere(line: string, next = ""): boolean {
   );
 }
 
-/** Whether a line opens by naming a severe finding, or by saying that the
- * review is incomplete. */
-export function saysMoreThanRecord(body: string): boolean {
-  const lines = [...unfencedLines(body)].map(withoutLead).filter(Boolean);
-  return lines.some(
-    (line, index) => INCOMPLETE.test(line) || isSevere(line, lines[index + 1]),
+/** The lines that stand in no code block. A comment that never closes hides
+ * nothing here, so its marks are taken out first. */
+const proseLines = (body: string) =>
+  withoutFencedExamples(body.replaceAll("<!--", ""))
+    .split("\n")
+    .map(withoutLead)
+    .filter(Boolean);
+
+/** Whether a line opens by saying that the review is incomplete. */
+export const saysIncomplete = (body: string): boolean =>
+  proseLines(body).some((line) => INCOMPLETE.test(line));
+
+/** Whether a line opens by naming a severe finding. */
+export const namesSevere = (body: string): boolean =>
+  proseLines(body).some((line, index, lines) =>
+    isSevere(line, lines[index + 1]),
   );
-}
