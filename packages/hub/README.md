@@ -107,7 +107,9 @@ the whole start's milliseconds once the listeners are reported; a step is
 logged whether or not it crossed the loop-stall threshold. Each start verifies
 every entry and payload of the log, and keeps only those after the local
 checkpoint in memory. The rehearsal and the recovery after fencing each
-verify the retained chain. A lost or changed entry or payload on either side
+verify the retained chain. For a log in a file, each of the two reads every
+payload once, in the order in which the file stores them, and then the entries
+of each partition. A lost or changed entry or payload on either side
 of the checkpoint refuses the start. A pause or a stopped recovery logs
 `hub.recovery-failure` once, with a closed code, the kind of partition and
 the entry it concerns. The event excludes messages and connection strings. For
