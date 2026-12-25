@@ -21,6 +21,7 @@ import type { HarnessRelease } from "./harness.ts";
 import type { MemorySettings } from "./memory.ts";
 import type { AgentLimits } from "./process.ts";
 import { isPausedBy } from "./pause.ts";
+import { DEFAULT_MIB_PER_SECOND } from "./write-pace.ts";
 
 const EFFORTS = ["low", "medium", "high", "max"] as const;
 type Effort = (typeof EFFORTS)[number];
@@ -48,6 +49,8 @@ type Kind = keyof typeof KINDS;
 const isKind = (value: unknown): value is Kind =>
   typeof value === "string" && Object.hasOwn(KINDS, value);
 const MOST_SLOTS = 200;
+/** More than any disk takes, so that a host can have no pace in effect. */
+const MOST_MIB_PER_SECOND = 100_000;
 const STAGES = ["pickup", "repair", "followup", "review"] as const;
 const TIERS = ["simple", "standard", "complex"] as const;
 export type RunnerStage = (typeof STAGES)[number];
@@ -117,6 +120,9 @@ export interface HostConfig {
    * commit out and installs its dependencies, which writes much in a short
    * time. The next attempt waits for its turn. One when the file says none. */
   readonly preparations?: number;
+  /** How fast all preparations of this host together may write, in MiB each
+   * second (write-pace.ts). */
+  readonly preparationMiBPerSecond?: number;
   /** Without it the host's memory limits nothing. */
   readonly memory?: MemorySettings;
   /** Without it nothing limits one agent but the unit. */
@@ -669,6 +675,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     "runners",
     "limit",
     "preparations",
+    "preparationMiBPerSecond",
     "memory",
     "agentLimits",
     "git",
@@ -712,6 +719,10 @@ export function parseHostConfig(value: unknown): HostConfig {
       config.preparations === undefined
         ? 1
         : count(config, "preparations", MOST_SLOTS),
+    preparationMiBPerSecond:
+      config.preparationMiBPerSecond === undefined
+        ? DEFAULT_MIB_PER_SECOND
+        : count(config, "preparationMiBPerSecond", MOST_MIB_PER_SECOND),
     ...(config.memory === undefined
       ? {}
       : { memory: readMemorySettings(config.memory) }),
