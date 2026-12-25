@@ -1,0 +1,127 @@
+import { expect, test } from "bun:test";
+import { createScriptedClock } from "../../core/__tests__/scripted-clock.ts";
+import { type LogInput, projectLogRecord } from "../../core/log-record.ts";
+import type { DiskSpace, RunOutWarning } from "../../storage/run-out.ts";
+import {
+  databaseDisk,
+  readRunOutLeads,
+  RUN_OUT_LOG_EVENTS,
+  runOutLogged,
+  startRunOutWatch,
+} from "../run-out-watch.ts";
+
+const HOUR = 3_600_000;
+const warning: RunOutWarning = {
+  subject: {
+    kind: "account",
+    provider: "other",
+    name: "example one",
+    hostId: null,
+    nth: 0,
+    window: "weekly",
+    group: null,
+  },
+  state: "open",
+  atMs: 5,
+  forecast: { earliestMs: 10, latestMs: 20, readings: 7, sinceMs: 1 },
+  resetsAtMs: 30,
+};
+
+test("the watch reads every ten minutes, tells of warnings and goes on after a fault", async () => {
+  const clock = createScriptedClock();
+  const spaces: (DiskSpace | undefined)[] = [];
+  const logged: LogInput[] = [];
+  let reads = 0;
+  const watch = startRunOutWatch(
+    {
+      runOutLeads: readRunOutLeads(),
+      storage: { databasePath: "/hub.sqlite" },
+    },
+    {
+      async recordRunOut(space) {
+        spaces.push(space);
+        return spaces.length === 1
+          ? { ok: true, changed: true, warnings: [warning] }
+          : { ok: true, changed: false, warnings: [] };
+      },
+    },
+    clock,
+    (input) => logged.push(input),
+    async (databasePath) => {
+      expect(databasePath).toBe("/hub.sqlite");
+      reads += 1;
+      if (reads === 2) throw new Error("unreadable");
+      return { freeBytes: 1, totalBytes: 2 };
+    },
+  );
+  await clock.advance(60_000);
+  await clock.advance(600_000);
+  await clock.advance(600_000);
+  const space = { freeBytes: 1, totalBytes: 2 };
+  // The accounts are still recorded when the disk cannot be read.
+  expect(spaces).toEqual([space, undefined, space]);
+  expect(logged).toEqual([
+    runOutLogged(warning),
+    expect.objectContaining({
+      level: "error",
+      fields: { state: "failed", fault: expect.any(String) },
+    }),
+  ]);
+  // A clock that was just set stores nothing.
+  clock.stepWall(HOUR);
+  await clock.advance(600_000);
+  expect(spaces).toHaveLength(3);
+  await watch[Symbol.asyncDispose]();
+  expect(clock.pendingSleeps()).toBe(0);
+});
+
+test("the leads have a default and refuse what is no number of hours", () => {
+  expect(readRunOutLeads()).toEqual({ diskMs: 24 * HOUR, accountMs: 6 * HOUR });
+  expect(readRunOutLeads({ diskHours: 48 })).toEqual({
+    diskMs: 48 * HOUR,
+    accountMs: 6 * HOUR,
+  });
+  for (const wrong of [
+    null,
+    [],
+    { diskHours: 0 },
+    { diskHours: 169 },
+    { accountHours: 1.5 },
+    { accountHours: "6" },
+    { hours: 6 },
+  ])
+    expect(() => readRunOutLeads(wrong)).toThrow();
+});
+
+test("the disk is that of the database", async () => {
+  const { freeBytes, totalBytes } = await databaseDisk(import.meta.path);
+  expect(freeBytes).toBeGreaterThanOrEqual(0);
+  expect(totalBytes).toBeGreaterThan(freeBytes);
+});
+
+test("the log says what runs out, when, on what that rests and what helps", () => {
+  const logged = (given: RunOutWarning) =>
+    projectLogRecord(runOutLogged(given), 1, RUN_OUT_LOG_EVENTS);
+  expect(logged(warning)).toMatchObject({
+    droppedFields: 0,
+    entry: {
+      level: "warn",
+      fields: {
+        state: "open",
+        kind: "account",
+        account: "example-one",
+        window: "weekly",
+        earliestMs: 10,
+        latestMs: 20,
+        readings: 7,
+        sinceMs: 1,
+        act: "use-another-account",
+      },
+    },
+  });
+  const disk = { kind: "disk", machine: "hub" } as const;
+  expect(logged({ ...warning, subject: disk, state: "ended" })).toMatchObject({
+    droppedFields: 0,
+    entry: { level: "info", fields: { state: "ended", kind: "disk" } },
+  });
+});

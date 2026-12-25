@@ -34,6 +34,7 @@ export const STARTUP_STEPS = [
   "startup.followups",
   "startup.lapses",
   "startup.inbox-upkeep",
+  "startup.run-out-watch",
   "startup.measurement-upkeep",
   "startup.push",
 ] as const;
