@@ -172,7 +172,7 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       ).toMatchObject({ file: "README.md", text: "The app.\n" });
       expect(existsSync(world.path("clone.hooked"))).toBe(false);
       expect(readFileSync(world.path("gh.log"), "utf8")).toContain(
-        "api --method GET repos/acme/app/issues/12",
+        "api --include --method GET repos/acme/app/issues/12",
       );
       expect(launchesOf(world)).toEqual([[1, "settled"]]);
       expect(terminalOf(world)).toEqual(["released:completed"]);

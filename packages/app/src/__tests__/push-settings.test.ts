@@ -149,7 +149,7 @@ describe("PushSettings", () => {
       "Ready to merge",
       "A follow-up failed",
       "A result waits for approval",
-      "A GitHub token renewal fails or recovers",
+      "A source token fails or recovers",
       "A reviewer stops reporting",
     ]);
 

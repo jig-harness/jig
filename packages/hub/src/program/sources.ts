@@ -90,13 +90,15 @@ import {
   type SourceBindingCommands,
 } from "./source-binding-commands.ts";
 import { breakerRegistry, KEYS, PROBE_LEASE_MS } from "./source-breakers.ts";
+import { createDeliveryTimes } from "./delivery-times.ts";
 import { sourceHealth } from "./source-health.ts";
+import { createSourceReads } from "./source-reads.ts";
 import { buildJiraSource } from "./jira-source.ts";
 import { trackerBudget, trackerShares } from "./tracker-shares.ts";
 import {
   type CredentialChange,
   createCredentialRefusals,
-  type GithubRefusals,
+  type SourceRefusals,
 } from "./credential-refusals.ts";
 import {
   createGithubReadersByOwner,
@@ -164,7 +166,7 @@ export interface SourceIntake {
   /** The held calls and the gaps of the sources of these repositories. */
   readonly sourceHealth: ReturnType<typeof sourceHealth>;
   /** The credentials a source refuses now. */
-  readonly credentialRefusals: GithubRefusals;
+  readonly credentialRefusals: SourceRefusals;
   /** Cached visual icons of configured GitHub repositories, for browser feeds. */
   readonly repoIcons?: RepoIconStore | undefined;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
@@ -674,7 +676,15 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     ...jira.readers,
   ];
   const notice = { storage, nowMs, onDefect };
-  const refresher = createSourceRefresher({ ...notice, readers });
+  const deliveryTimes = createDeliveryTimes({
+    nowMs,
+    receivedAt: storage.coveredDeliveries,
+  });
+  const refresher = createSourceRefresher({
+    ...notice,
+    readers,
+    onCovered: deliveryTimes.covered,
+  });
   const scanner = createInventoryScanner({
     ...notice,
     readers,
@@ -838,6 +848,16 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       short: () => schedule?.short() ?? [],
       nowMs,
       refusedSince: refusals.githubSince,
+      reads: createSourceReads({
+        config,
+        sources,
+        storage,
+        refusals,
+        short: () => schedule?.short() ?? [],
+        readAt: (source) => schedule?.readAt(source),
+        deliveries: deliveryTimes,
+        nowMs,
+      }),
     }),
     credentialRefusals: refusals,
     repoIcons,

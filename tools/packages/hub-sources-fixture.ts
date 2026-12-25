@@ -518,6 +518,8 @@ export async function openSources(
   });
   return {
     registry,
+    /** What each source query is answered with, by operation name. */
+    answers,
     /** The owner moves the repository to another Hub, and leaves the team. */
     async moveRepository() {
       const moved = await ownerOf(registry).transfer(REPOSITORY, {

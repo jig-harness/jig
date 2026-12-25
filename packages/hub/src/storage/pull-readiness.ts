@@ -38,6 +38,7 @@ import { pullItem } from "./source-facts.ts";
 import {
   noteReadinessAttempt,
   unansweredReadiness,
+  unreadSince,
 } from "./readiness-attempt.ts";
 import type {
   CapturedTarget,
@@ -122,6 +123,9 @@ export function recordPullReadiness(
     Boolean(headSha && baseSha) &&
     hasTrustedComparison(readRow(db, partition, target));
   const verdict = judgePull(pull, pullReadiness, complete);
+  const ref = { partition, item: target };
+  // This read ends a run of failed ones, which the wait has to see first.
+  const roundWait = roundWaitOfRead(db, ref, pull, pullReadiness, complete);
   noteReadinessAttempt(db, input.captured, {
     atMs: observedAtMs,
     askedAtMs:
@@ -138,8 +142,6 @@ export function recordPullReadiness(
   });
   const quiet = isQuiet(verdict);
   const expiresAtMs = observedAtMs + lifetimeMs(quiet);
-  const ref = { partition, item: target };
-  const roundWait = roundWaitOfRead(db, ref, pull, pullReadiness, complete);
   const { nowMs } = decidedNow({ nowMs: observedAtMs }, now);
   // The feed wakes at this deadline for both a ready and a waiting verdict.
   const current =
@@ -401,6 +403,19 @@ export function wasSeenStoppedSince(
   );
 }
 
+/** Since when the Hub has not read a pull whose full reads fail, unless they
+ * are answered and only lack evidence. */
+function notReadFacts(
+  db: Queries,
+  item: SourceItemView,
+  { since, next = null }: NonNullable<ReturnType<typeof unansweredReadiness>>,
+) {
+  const readAtMs = lastReadAtMs(db, item);
+  return unreadSince(db, item, readAtMs) === undefined
+    ? {}
+    : { notRead: { sinceMs: readAtMs || since, nextAtMs: next } };
+}
+
 export function pullJudgment(
   db: Queries,
   item: SourceItemView,
@@ -410,6 +425,12 @@ export function pullJudgment(
       readonly checkedAtMs?: number;
       readonly unansweredAtMs?: number;
       readonly unansweredSinceMs?: number;
+      /** Since when the Hub has not read the pull at all, and when the next
+       * try is due, or null when nothing holds it. */
+      readonly notRead?: {
+        readonly sinceMs: number;
+        readonly nextAtMs: number | null;
+      };
     })
   | undefined {
   if (
@@ -431,6 +452,7 @@ export function pullJudgment(
       ...(unanswered.asked === null
         ? {}
         : { unansweredAtMs: unanswered.asked }),
+      ...notReadFacts(db, item, unanswered),
     };
   if (publisherBasePending(db, item.partition, item.approval?.baseRef))
     return { reasons: ["evidence"], checks: null };
