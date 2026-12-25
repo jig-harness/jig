@@ -79,15 +79,27 @@ function googleLogin(text: string): string | undefined {
   );
 }
 
-/** The part of a sign-in file that stays when its tokens are renewed, told by
- * the file's own form. A key file for a provider holds its key first. */
-function lastingPart(text: string): string | undefined {
-  if (text.startsWith("{")) return codexLogin(text) ?? googleLogin(text);
-  const token = /^CLAUDE_CODE_OAUTH_TOKEN=(.+)$/m.exec(text)?.[1];
-  return (token ?? text.split("\n", 1)[0])?.trim();
-}
+const firstLine = (text: string) => text.split("\n", 1)[0]?.trim();
 
-function signInDigest(kind: Runner["kind"], file: string): string | undefined {
+/** The part of a sign-in file that stays when its tokens are renewed. */
+const LASTING: Readonly<
+  Record<Runner["kind"], (text: string) => string | undefined>
+> = {
+  codex: codexLogin,
+  antigravity: googleLogin,
+  opencode: firstLine,
+  claude: (text) => /^CLAUDE_CODE_OAUTH_TOKEN=(.+)$/m.exec(text)?.[1]?.trim(),
+};
+
+/** A key file for a provider holds its key first. */
+const lastingPart = ({ kind, baseUrl }: Runner, text: string) =>
+  (baseUrl ? firstLine : LASTING[kind])(text);
+
+/** Runners that share a path can each read another part of its file. */
+function signInDigest(
+  members: readonly AccountUse[],
+  file: string,
+): string | undefined {
   let text: string;
   try {
     text = readFileSync(file, "utf8").trim();
@@ -95,9 +107,11 @@ function signInDigest(kind: Runner["kind"], file: string): string | undefined {
     if (error instanceof Error && "code" in error) return undefined;
     throw error;
   }
-  return text
-    ? sha256(JSON.stringify([kind, lastingPart(text) ?? text]))
-    : undefined;
+  if (!text) return undefined;
+  const parts = members.map(({ runner }) => lastingPart(runner, text) ?? text);
+  return sha256(
+    JSON.stringify([...new Set(parts)].sort((a, b) => a.localeCompare(b))),
+  );
 }
 
 function targetOf(path: string): string {
@@ -141,7 +155,6 @@ const renamed = (move: Pick<Move, "sources">, source: string | undefined) =>
 
 interface Link {
   readonly file: string;
-  readonly kind: Runner["kind"];
   readonly target: string;
   readonly key: string;
   readonly members: readonly AccountUse[];
@@ -156,7 +169,7 @@ function openLinks(storage: Storage, uses: readonly AccountUse[]): Link[] {
   return [...byPath].flatMap(([path, members]) => {
     const [first] = members;
     if (!path || !first?.credential) return [];
-    const { key, credential, runner } = first;
+    const { key, credential } = first;
     const file = join(
       storage.state,
       `${storage.instance}.account-path-${sha256(path)}`,
@@ -167,12 +180,11 @@ function openLinks(storage: Storage, uses: readonly AccountUse[]): Link[] {
     return [
       {
         file,
-        kind: runner.kind,
         target,
         key,
         members,
         prior,
-        signIn: signInDigest(runner.kind, target),
+        signIn: signInDigest(members, target),
       },
     ];
   });
@@ -259,7 +271,6 @@ export function followSignIns(
         waits.reset(from);
   }
 
-  for (const { prior } of links) leave(prior?.moves ?? []);
   const moves = new Map<Link, readonly Move[]>();
   for (const link of links) {
     // A file that cannot be read says nothing yet: keep what was known.
@@ -268,6 +279,8 @@ export function followSignIns(
     moves.set(link, found);
     bind(link, link.signIn, found);
   }
+  // Only now: another path may have taken its wait from the same old file.
+  for (const { prior } of links) leave(prior?.moves ?? []);
   for (const found of moves.values()) leave(found);
 
   return {
@@ -299,7 +312,7 @@ export function followSignIns(
     remember(key: string) {
       for (const link of links) {
         if (link.key !== key) continue;
-        const signIn = signInDigest(link.kind, link.target);
+        const signIn = signInDigest(link.members, link.target);
         if (!signIn) continue;
         const kept = signIn === link.signIn ? moves.get(link) : undefined;
         bind(link, signIn, kept ?? []);

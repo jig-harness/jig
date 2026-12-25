@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { accountWaits } from "../../packages/dispatcher/src/host/account-waits.ts";
 import type { Runner } from "../../packages/dispatcher/src/host/config.ts";
 import { openRunners } from "../../packages/dispatcher/src/host/runners.ts";
 
@@ -294,6 +295,39 @@ describe("a sign-in path pointed at another file", () => {
     expect(start([keyed]).canLaunch(keyed)).toBe(true);
   });
 
+  test("two provider keys beside the same Claude token are two sign-ins", () => {
+    const { root, runner, point, start } = world("claude");
+    const keyed = { ...runner, baseUrl: "https://provider.example" };
+    for (const [name, key] of [
+      ["first", "key-alder"],
+      ["second", "key-birch"],
+    ] as const) {
+      mkdirSync(join(root, name), { recursive: true });
+      const text = `${key}\nCLAUDE_CODE_OAUTH_TOKEN=token-shared\n`;
+      writeFileSync(join(root, name, FILES.claude), text, { mode: 0o600 });
+    }
+    start([keyed]).learn(keyed, refusal);
+    point("second");
+    expect(start([keyed]).canLaunch(keyed)).toBe(true);
+  });
+
+  test("a wait that moves onto a newer one keeps the newer refusal's time", () => {
+    const { state } = world("codex");
+    let time = START;
+    const waits = accountWaits({ state, instance: "hub" }, () => time);
+    const windows = [{ name: "short" }] as const;
+    const spend = (key: string) =>
+      waits.learn(waits.refusal(key, time, refusal.retryAtMs, windows, "s"));
+    spend("old");
+    time += HOUR;
+    spend("new");
+    waits.carry("new", waits.get("old"), (source) => source);
+    expect(waits.get("new").wait).toMatchObject({
+      atMs: START + HOUR,
+      source: "s",
+    });
+  });
+
   test("a runner that stays on the old file keeps its wait too", () => {
     const { root, runner, save, point, start } = world("codex");
     const direct = { ...runner, name: "direct", signIn: join(root, "first") };
@@ -301,6 +335,22 @@ describe("a sign-in path pointed at another file", () => {
     start(both).learn(runner, refusal);
     save("second", "alder", 1);
     point("second");
+    const restarted = start(both);
+    expect(both.map(restarted.canLaunch)).toEqual([false, false]);
+  });
+
+  test("runners that leave a shared file one after the other both keep its wait", () => {
+    const { root, runner, save, point, start } = world("codex");
+    const other = { ...runner, name: "other", signIn: join(root, "other") };
+    const both = [runner, other];
+    symlinkSync(join(root, "first"), other.signIn);
+    start(both).learn(runner, refusal);
+    save("second", "alder", 1);
+    point("second");
+    start(both);
+    save("third", "alder", 1);
+    rmSync(other.signIn);
+    symlinkSync(join(root, "third"), other.signIn);
     const restarted = start(both);
     expect(both.map(restarted.canLaunch)).toEqual([false, false]);
   });

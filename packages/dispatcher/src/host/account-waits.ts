@@ -299,9 +299,12 @@ export function accountWaits(storage?: Storage, elapsed = elapsedMs) {
     if (prior.revision === 0) return current.revision;
     const at = now();
     const revision = current.revision || prior.revision;
-    const wait = prior.wait
-      ? combineWait(underKey(prior.wait, key, sourceOf), current.wait, at)
-      : current.wait;
+    const moved = prior.wait && underKey(prior.wait, key, sourceOf);
+    // A reading ends the wait only when it is newer than the last refusal.
+    const [last, before] = [moved, current.wait]
+      .filter((each) => each !== undefined)
+      .sort((left, right) => right.atMs - left.atMs);
+    const wait = last && combineWait(last, before, at);
     const pace =
       remaining(prior.pace, at) > remaining(current.pace, at)
         ? prior.pace
