@@ -2179,6 +2179,16 @@ once. Jig keeps reading the pull request while it waits. A new head or a
 change in what the forge reports clears the notice. If something still needs
 to finish, its wait starts again.
 
+The hour counts only while Jig reads the pull request. When Jig's request
+budget is spent, GitHub limits it, a read fails or the Hub stands still, the
+round stays with Jig, also across a restart or a restore. Its next full read
+decides. Checks or a reviewer that the read finds unchanged since an hour or
+more before are then reported at once. GitHub works out some facts only when
+asked, such as whether the pull request can be merged, so for these the time
+without a read does not count. After ten minutes without an answer, Work says
+since when the pull request has not been read and when the next try is due.
+Health lists these pull requests, the longest wait first.
+
 Only a member of the organization, a collaborator of the repository or an app
 it installed can ask. What anybody else writes starts no round. The agent may
 see it in a thread that one of them continued.
@@ -2227,22 +2237,27 @@ person takes over. A round counts once it was claimed, also when its host
 stopped. A commit that someone else pushes lifts the second limit.
 
 The Inbox then shows a card that says why the rounds stopped and links to the
-pull request. So it does when a wait expired, which says that Jig could not read
-the pull request and since when, or when machines keep finding the
-pull request held or closed. A person whose grant allows `work.operate` on the
+pull request. So it does when a wait expired, or when machines keep finding the
+pull request held or closed. Where GitHub answered for an hour without the
+evidence a round needs, the card says that Jig could not read enough of the pull
+request and since when. A person whose grant allows `work.operate` on the
 repository has two answers there, and a service has none:
 
 - **One more round** makes exactly one more round due at the head the card
   shows. The Hub first reads the pull request again, and offers the round only
   after a read that began after the press shows that the head still needs one.
-  When an hour passes without such a read, the card comes back. The Hub refuses
-  the press once the head, the newest attempt or the state has changed, while an
-  attempt runs, and while nobody knows how an effect ended. The start of that
-  round, another head, the end of the pull request or a stop ends the request
-  for good, also when the earlier head comes back. A request that started no
-  round ends after 28 days. Until then an offer that no machine claims in time
-  is made again. The card has no such button while no round could start, for
-  instance while checks of the head still run.
+  After the round limits or refusals by machines, the request waits for that
+  read, however long reads fail, and Work says since when the pull request has
+  not been read. After an expired wait, the card is back an hour after the press
+  unless a read has shown something else. In both cases a card also comes when
+  the answers lack evidence for an hour. The Hub refuses the press once the
+  head, the newest attempt or the state has changed, while an attempt runs, and
+  while nobody knows how an effect ended. The start of that round, another head,
+  the end of the pull request or a stop ends the request for good, also when the
+  earlier head comes back. A request that started no round ends after 28 days.
+  Until then an offer that no machine claims in time is made again. The card has
+  no such button while no round could start, for instance while checks of the
+  head still run.
 - **Stop here** stops the pull request. The Hub starts no more work on it and
   does not merge it. Work shows the stop, and a person releases it there. The
   release alone starts no round beyond the limits, also when somebody had asked
@@ -4680,7 +4695,9 @@ grant/repository/host re-verification immediately before encryption.
 On a clean shutdown the Hub stops new sends and lets dispatched requests
 settle within their existing deadlines, but for no longer than half of the
 listeners' share of `shutdownMs`. A request still running then is aborted and
-handled as a timeout after dispatch. The Hub records confirmed acceptances
+handled as a timeout after dispatch, and the Hub stops waiting for the
+delivery worker; work it had not finished then cannot touch the delivery store
+or the Hub's storage once they close. The Hub records confirmed acceptances
 before closing the delivery store. Retryable failures keep their backoff.
 If the Hub observes a timeout after dispatch, it treats the send as possibly
 accepted and records it to suppress a retry.

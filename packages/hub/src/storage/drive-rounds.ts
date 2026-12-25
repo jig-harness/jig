@@ -394,8 +394,9 @@ type Standing = ReturnType<typeof roundWaitHandoff> & {
 
 /** The decision, and what a request for one more round names where a person can
  * ask for one: the rounds stopped, and one more could start. Such a request
- * waits for a read of the pull request that began after it, for as long as any
- * read may take. Without one the card comes back. */
+ * waits for a read of the pull request that began after it. While reads fail no
+ * card comes back for it, since a person cannot make up for them. A wait that
+ * expired starts again with the request, and its card is back an hour later. */
 function decideWithRequest(
   db: Queries,
   ref: SourceItemRef,

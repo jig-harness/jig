@@ -254,16 +254,20 @@ test("a pass without a device still finds a wait that ends by time alone", async
   await using _hub = hub;
   const { flush } = pushOf(hub);
   const { facts, readiness } = readyPullFacts({ unresolvedThreadCount: 1 });
-  await keepPull(hub, scratch.clock.now(), undefined, {
-    facts,
-    readiness: {
-      ...readiness,
-      earlierLine: {},
-      policy: { ...OPEN_POLICY, requiredChecks: ["gates"] },
-      points: [{ id: "thread-1", revision: 1 }],
-    },
-  });
+  const read = () =>
+    keepPull(hub, scratch.clock.now(), undefined, {
+      facts,
+      readiness: {
+        ...readiness,
+        earlierLine: {},
+        policy: { ...OPEN_POLICY, requiredChecks: ["gates"] },
+        points: [{ id: "thread-1", revision: 1 }],
+      },
+    });
+  await read();
   await takeOver(hub, 7);
+  scratch.advance(59 * MINUTE);
+  await read();
   await flush();
   const waits = () =>
     [...firstSerials(hub).keys()].filter((key) =>
@@ -271,7 +275,7 @@ test("a pass without a device still finds a wait that ends by time alone", async
     );
   expect(waits()).toEqual([]);
 
-  scratch.advance(60 * MINUTE);
+  scratch.advance(MINUTE);
   await flush();
   expect(waits()).toHaveLength(1);
 });

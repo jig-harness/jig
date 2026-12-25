@@ -8,6 +8,7 @@ import type {
   ViewerBatchReply,
   ViewerSnapshotReply,
 } from "../../packages/protocol/src/contract/entry.ts";
+import type { PullReadinessFacts } from "../../packages/hub/src/core/pull-readiness.ts";
 import { sourceItemOf } from "../../packages/hub/src/storage/index.ts";
 import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
@@ -93,10 +94,15 @@ async function redPull() {
   });
   const enrolled = await enrollHost(hub, scratch);
   await hub.admin.allowViewer({ ...terms, ...mine });
-  const checks = failing(scratch.clock.now() - 1000);
+  const red = failing(scratch.clock.now() - 1000);
 
-  /** Let the Hub read the pull request again. */
-  async function read(state: State = "open", headSha = HEAD_A) {
+  /** Let the Hub read the pull request again. An answer may lack evidence. */
+  async function read(
+    state: State = "open",
+    headSha = HEAD_A,
+    lacking: Partial<PullReadinessFacts> = {},
+  ) {
+    const checks = { ...red, ...lacking };
     scratch.advance(1000);
     const atMs = scratch.clock.now();
     if (headSha === HEAD_A)
@@ -560,16 +566,27 @@ async function failedRead({ hub, scratch }: Pick<On, "hub" | "scratch">) {
   ).toMatchObject({ ok: true });
 }
 
-/** A pull request the Hub could not read for an hour, one failure at a time. */
+/** An hour in which GitHub answers each read, but not whether the pull request
+ * can be merged. Returns when the first of these answers came. */
+async function lackEvidence(
+  { read, scratch }: Pick<On, "read" | "scratch">,
+  headSha = HEAD_A,
+) {
+  const lacking = { mergeable: "UNKNOWN" } as const;
+  await read("open", headSha, lacking);
+  const since = scratch.clock.now();
+  while (scratch.clock.now() < since + HOUR) {
+    scratch.advance(MINUTE - 1000);
+    await read("open", headSha, lacking);
+  }
+  return since;
+}
+
+/** A pull request the Hub could not read enough of for an hour. */
 async function unread(rounds = 0, said?: string) {
   const on = rounds ? await handedOff(said) : await redPull();
-  const { scratch } = on;
-  const fail = () => failedRead(on);
-  scratch.advance(MINUTE);
-  const since = scratch.clock.now();
-  await fail();
-  scratch.advance(HOUR);
-  return { ...on, fail, since };
+  const since = await lackEvidence(on);
+  return { ...on, fail: () => failedRead(on), since };
 }
 
 test("a pull request that Jig could not read says so, and one more round reads it first", async () => {
@@ -648,12 +665,10 @@ test("the card comes back an hour after the press when the read still fails", as
 test("a card of an earlier head asks for nothing at a later one that Jig could not read either", async () => {
   const on = await unread();
   await using _hub = on;
-  const { hub, scratch } = on;
+  const { hub } = on;
   const alice = await browser(hub);
   const earlier = await snapshot(hub);
-  await on.read("open", HEAD_B);
-  await on.fail();
-  scratch.advance(HOUR);
+  await lackEvidence(on, HEAD_B);
   const later = await snapshot(hub);
   expect(later.card?.occurrenceId).toStartWith("one-more-round:");
   expect(
@@ -707,13 +722,30 @@ test("one more round waits for a read that began after the press", async () => {
   expect(await on.offer()).toMatchObject({ ok: false });
   expect((await snapshot(hub)).card).toBeUndefined();
 
-  // Without an answer for an hour the card is back, and can be pressed again.
+  // While no read succeeds nobody can help, so no card comes and the request
+  // stands. Work says since when, and the next read starts the round.
   await failedRead(on);
-  scratch.advance(HOUR);
-  const back = await snapshot(hub);
-  expect(back.card?.occurrenceId).toBe(shown.card?.occurrenceId);
-  expect((await oneMore(on, back, "once-more", alice)).status).toBe(200);
+  scratch.advance(3 * HOUR);
+  const waiting = await snapshot(hub);
+  expect(waiting.card).toBeUndefined();
+  expect(waiting.row?.reason).toContain("Jig has not read the pull request");
   expect(on.due()).toEqual([]);
+  await on.read();
+  expect(on.due()).toEqual([PULL]);
+});
+
+test("the card comes back when an hour of answers after the press lacked evidence", async () => {
+  await using on = await handedOff();
+  const shown = await snapshot(on.hub);
+  const alice = await browser(on.hub);
+  expect((await oneMore(on, shown, "ask", alice)).status).toBe(200);
+  await lackEvidence(on);
+  const back = await snapshot(on.hub);
+  expect(back.card?.summary).toContain("could not read enough of it");
+  expect(back.card?.occurrenceId).toBe(shown.card?.occurrenceId);
+  expect(on.due()).toEqual([]);
+  // The request still stands, and so does a second press.
+  expect((await oneMore(on, back, "once-more", alice)).status).toBe(200);
   await on.read();
   expect(on.due()).toEqual([PULL]);
 });
