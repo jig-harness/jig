@@ -59,7 +59,9 @@ export async function resetTo(
     timeoutSec: GIT_TIMEOUT_SEC,
   });
   if (r.code !== 0) return `git reset: ${r.stderrTail.trim()}`;
-  const cleaned = await git(["clean", "-fdq"], {
+  // `-ff`: a single `-f` leaves an untracked folder holding its own `.git`
+  // and still exits 0. `git clean` removes a symbolic link, never its target.
+  const cleaned = await git(["clean", "-ffdq"], {
     cwd: workspace,
     timeoutSec: GIT_TIMEOUT_SEC,
   });
