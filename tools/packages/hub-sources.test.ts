@@ -812,6 +812,71 @@ test("a registry token GitHub refuses at the start shows on Health though no rea
   ]);
 });
 
+const readsOf = (hub: OpenHub) =>
+  hub.intake.sourceHealth([String(REPO_ID)]).sourceReads ?? [];
+const readOf = (hub: OpenHub, kind: string) =>
+  readsOf(hub).find(({ source }) => source === kind);
+
+test("a key Linear refuses shows on Health with what to do until Linear answers it again", async () => {
+  await using hub = await open();
+  const { tokenFile } = hub.sources.linear;
+  const { JigLinearOpenIssues: openIssues } = hub.answers;
+  if (!openIssues) throw new Error("the fixture lists a team's issues");
+  hub.answers.JigLinearChangedIssues = openIssues;
+  writeFileSync(tokenFile, "revoked-key\n");
+  expect(readOf(hub, "linear")).toMatchObject({ state: "waiting" });
+  await using _running = hub.intake.start();
+  await hub.pass(() => readOf(hub, "linear")?.state === "refused", 120_000);
+  expect(readOf(hub, "linear")?.reason).toMatch(
+    /Linear refuses.*Replace the Linear token file/,
+  );
+  // GitHub's reads go on, and Health says so.
+  await hub.pass(() => readOf(hub, "github")?.state === "ok", 120_000);
+  expect(JSON.stringify(readsOf(hub))).not.toContain("revoked-key");
+  expect(JSON.stringify(readsOf(hub))).not.toContain(tokenFile);
+
+  writeFileSync(tokenFile, `${TOKENS.linear}\n`);
+  await hub.pass(() => readOf(hub, "linear")?.state === "ok", 1_200_000);
+  expect(readOf(hub, "linear")?.readAtMs).toBeGreaterThan(0);
+});
+
+test("the time to an effect counts from the delivery's receipt, not from the start that read it", async () => {
+  await using hub = await open((sources) => ({
+    ...sources,
+    linear: undefined,
+  }));
+  // Received while nothing reads: the Hub was stopping.
+  await hub.deliver();
+  await hub.clock.advance(180_000);
+  await using _running = hub.intake.start();
+  await hub.pass(
+    () => readOf(hub, "github")?.deliveries !== undefined,
+    180_000,
+  );
+  const took = readOf(hub, "github")?.deliveries;
+  expect(took?.count).toBe(1);
+  expect(took?.slowestMs).toBeGreaterThanOrEqual(180_000);
+  expect(took?.averageMs).toBe(took?.slowestMs);
+});
+
+test("a stop waits for no delivery that has had no effect yet", async () => {
+  await using hub = await open(
+    (sources) => ({ ...sources, linear: undefined }),
+    { silent: true },
+  );
+  const receipt = '{"kind":"delivery","entity":"waiting","version":1}';
+  hub.db
+    .query("INSERT OR IGNORE INTO partition_head VALUES (?,'repo',0,NULL,NULL)")
+    .run(REPO_PARTITION);
+  hub.db
+    .query("INSERT INTO event_record VALUES (?,'delivery','waiting',1,?,1,?)")
+    .run(REPO_PARTITION, PULL, receipt);
+  const running = hub.intake.start();
+  // The scripted clock stands still, so only the stop itself can end this.
+  await running[Symbol.asyncDispose]();
+  expect(readOf(hub, "github")?.deliveries).toBeUndefined();
+});
+
 const shortOf = (hub: OpenHub, repositoryId = REPO_ID) =>
   hub.intake.sourceHealth([String(repositoryId)]).degradedSources;
 
