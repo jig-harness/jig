@@ -17,10 +17,15 @@ function runner(opts: {
   view?: RunResult;
   list?: RunResult;
   top?: RunResult;
+  api?: RunResult;
 }): Runner & { calls: string[] } {
   const calls: string[] = [];
   const fn = ((command: string, args: string[]) => {
     calls.push(`${command} ${args.slice(0, 2).join(" ")}`);
+    if (args[0] === "api") {
+      calls.push(args.join(" "));
+      return opts.api ?? err("unexpected gh api call");
+    }
     if (command === "git" && args[0] === "rev-parse")
       return opts.top ?? ok(`${process.cwd()}\n`);
     if (command === "git") return opts.branch ?? ok("feature/x\n");
@@ -33,6 +38,7 @@ function runner(opts: {
 
 const pr = (number: number, paths: string[], changedFiles = paths.length) => ({
   number,
+  url: `https://github.com/octo/repo/pull/${number}`,
   changedFiles,
   files: paths.map((path) => ({ path })),
 });
@@ -88,16 +94,53 @@ describe("open-pr-docs", () => {
     ).toThrow(/could not list open pull requests/);
   });
 
-  it("aborts when another pull request's file list is truncated", () => {
-    const list = ok(JSON.stringify([pr(3, ["docs/a.md"], 150)]));
-    expect(() => openPrDocs("docs", runner({ list }))).toThrow(/#3/);
+  const source = Array.from({ length: 100 }, (_, i) => `src/${i}.ts`);
+  const cut = (changedFiles: number) =>
+    ok(JSON.stringify([pr(3, source, changedFiles)]));
+  const pages = (paths: string[]) => ok(paths.map((p) => `${p}\n`).join(""));
+
+  it("reads a large pull request's full file list, paged", () => {
+    const api = pages([...source, "docs/past-the-first-page.md"]);
+    const r = runner({ list: cut(101), api });
+    expect(openPrDocs("docs", r)).toEqual(["docs/past-the-first-page.md"]);
+    expect(r.calls).toContain(
+      "api --hostname github.com --paginate repos/octo/repo/pulls/3/files?per_page=100 --jq .[].filename",
+    );
+  });
+
+  it("goes on when a large pull request touches no document", () => {
+    const list = ok(
+      JSON.stringify([pr(3, source, 101), pr(4, ["docs/a.md"])]),
+    );
+    const api = pages([...source, "src/last.ts"]);
+    expect(openPrDocs("docs", runner({ list, api }))).toEqual(["docs/a.md"]);
+  });
+
+  it("aborts, saying what to do, when the full list stays incomplete", () => {
+    const r = runner({ list: cut(3001), api: pages(source) });
+    expect(() => openPrDocs("docs", r)).toThrow(
+      /#3.*100 of 3001.*incomplete census.*3000.*close.*split/,
+    );
+  });
+
+  it("aborts when the full file list cannot be read", () => {
+    const r = runner({ list: cut(101), api: err("HTTP 502") });
+    expect(() => openPrDocs("docs", r)).toThrow(/#3.*HTTP 502/);
+  });
+
+  it("aborts when a large pull request carries no usable address", () => {
+    const { url: _, ...entry } = pr(3, source, 101);
+    const r = runner({ list: ok(JSON.stringify([entry])) });
+    expect(() => openPrDocs("docs", r)).toThrow(/#3.*address/);
   });
 
   it("does not abort when only the current pull request is truncated", () => {
     const list = ok(
       JSON.stringify([pr(7, ["docs/a.md"], 150), pr(3, ["docs/b.md"])]),
     );
-    expect(openPrDocs("docs", runner({ list }))).toEqual(["docs/b.md"]);
+    const r = runner({ list });
+    expect(openPrDocs("docs", r)).toEqual(["docs/b.md"]);
+    expect(r.calls.some((call) => call.startsWith("api "))).toBe(false);
   });
 
   it("aborts when the open pull request list reaches the limit", () => {

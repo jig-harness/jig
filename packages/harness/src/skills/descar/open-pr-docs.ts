@@ -26,11 +26,13 @@
  *   current pull request". Any other failure (authentication, network)
  *   aborts, because treating it as "no current pull request" would exclude
  *   the current pull request's own documents.
- * - `gh` returns at most 100 files per pull request whatever `--limit` says.
- *   Another pull request that changes more files than were returned aborts
- *   the census rather than scoping against a truncated list. The current
- *   pull request is removed before that check, so a large current pull
- *   request never blocks the pass.
+ * - `gh pr list` returns at most 100 files per pull request whatever
+ *   `--limit` says. For another pull request that changes more, the full list
+ *   is read page by page from `repos/{owner}/{repo}/pulls/{number}/files`, in
+ *   the repository the pull request's own address names. GitHub lists at most
+ *   3,000 files there: a list that stays shorter than the file count aborts
+ *   the census rather than scoping against it. The current pull request is
+ *   removed first, so its size never matters.
  * - `gh pr list` returns at most `--limit` pull requests. A list that reaches
  *   the limit may have left some out, so it aborts the census instead of
  *   reporting documents as safe that an omitted pull request changes.
@@ -53,15 +55,21 @@ export interface RunResult {
   stderr: string;
 }
 
-export type Runner = (command: string, args: string[]) => RunResult;
+export type Runner = (
+  command: string,
+  args: string[],
+  timeoutMs?: number,
+) => RunResult;
 
 const CALL_TIMEOUT_MS = 30_000;
+/** A full file list is up to 30 requests in one `gh` call. */
+const PAGED_TIMEOUT_MS = 180_000;
 export const PR_LIST_LIMIT = 500;
 
-const run: Runner = (command, args) => {
+const run: Runner = (command, args, timeoutMs = CALL_TIMEOUT_MS) => {
   const result = spawnSync(command, args, {
     encoding: "utf8",
-    timeout: CALL_TIMEOUT_MS,
+    timeout: timeoutMs,
     maxBuffer: 64 * 1024 * 1024,
   });
   return {
@@ -77,6 +85,7 @@ interface OpenPr {
   number: number;
   changedFiles: number;
   files: { path: string }[];
+  url?: unknown;
 }
 
 function real(path: string): string {
@@ -150,6 +159,42 @@ function currentPrNumber(runner: Runner): string {
   );
 }
 
+/** The paths of a pull request `gh pr list` cut short, or a CensusError. */
+function allFiles(pr: OpenPr, runner: Runner): string[] {
+  const address =
+    typeof pr.url === "string"
+      ? /^https:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\/\d+$/.exec(pr.url)
+      : null;
+  if (!address)
+    throw new CensusError(
+      `pull request #${pr.number} carries no usable address to read its full file list from; aborting rather than scoping against an incomplete census`,
+    );
+  const [, host = "", repository = ""] = address;
+  const result = runner(
+    "gh",
+    [
+      "api",
+      "--hostname",
+      host,
+      "--paginate",
+      `repos/${repository}/pulls/${pr.number}/files?per_page=100`,
+      "--jq",
+      ".[].filename",
+    ],
+    PAGED_TIMEOUT_MS,
+  );
+  if (result.status !== 0)
+    throw new CensusError(
+      `could not read the full file list of pull request #${pr.number} (${result.stderr.trim() || "timed out"}); aborting rather than scoping against an incomplete census`,
+    );
+  const paths = result.stdout.split("\n").filter((path) => path !== "");
+  if (new Set(paths).size < pr.changedFiles)
+    throw new CensusError(
+      `pull request #${pr.number}: GitHub listed ${paths.length} of ${pr.changedFiles} changed files; aborting rather than scoping against an incomplete census. GitHub lists at most 3000 files per pull request: merge, close or split a larger one, otherwise run again (it may have changed while it was read)`,
+    );
+  return paths;
+}
+
 export function openPrDocs(
   docsDir: string,
   runner: Runner = run,
@@ -165,7 +210,7 @@ export function openPrDocs(
     "--limit",
     String(PR_LIST_LIMIT),
     "--json",
-    "number,changedFiles,files",
+    "number,changedFiles,files,url",
   ]);
   if (list.status !== 0)
     throw new CensusError(
@@ -196,17 +241,13 @@ export function openPrDocs(
   const others = prs.filter(
     (pr) => current === "" || String(pr.number) !== current,
   );
-  const truncated = others.filter((pr) => pr.changedFiles > pr.files.length);
-  if (truncated.length > 0)
-    throw new CensusError(
-      `pull request(s) ${truncated.map((pr) => `#${pr.number}`).join(", ")} change more files than gh returns (100 per pull request); aborting rather than scoping against an incomplete census`,
-    );
   return [
     ...new Set(
       others.flatMap((pr) =>
-        pr.files
-          .map((file) => file.path)
-          .filter((path) => path.startsWith(prefix)),
+        (pr.changedFiles > pr.files.length
+          ? allFiles(pr, runner)
+          : pr.files.map((file) => file.path)
+        ).filter((path) => path.startsWith(prefix)),
       ),
     ),
   ].sort();
