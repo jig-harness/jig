@@ -16,6 +16,7 @@ import {
   type FollowupProposedReply,
   isConflictProposedReply,
   isErrorEnvelope,
+  isFollowupAskedReply,
   isFollowupProposedReply,
   isHarnessHandshakeReply,
   isPickupAskedReply,
@@ -49,6 +50,10 @@ const HANDSHAKE_MS = 10_000;
 const FRAME_LIMIT = 1 << 20;
 /** The exit code of a harness that was killed, as a shell gives it. */
 const KILLED = 137;
+
+/** What a person does about a harness that is not the one this host names. */
+const UPGRADE =
+  "Install the release this host should run with `jig upgrade --release <folder>`, or with `jig install --release <folder> --trust-key <file> --git <absolute path>` and the options of the tested set if the installed one does not verify (plugin/RECORDS.md), and put its digests into the host's configuration";
 
 export interface HarnessRelease {
   readonly program: string;
@@ -147,15 +152,21 @@ function refusesOrder(
   );
 }
 
+const askedReplyIn = (frame: unknown, kind: Order["kind"]) =>
+  kind === "followup.execute"
+    ? isFollowupAskedReply(frame) && frame
+    : isPickupAskedReply(frame) && frame;
+
 /** Only an order that lets its agent ask is answered with a question. */
-const asksOn = (frame: unknown, { payload }: Order) =>
-  "mayAsk" in payload &&
-  payload.mayAsk === true &&
-  isPickupAskedReply(frame) &&
-  frame.payload.workId === payload.workId &&
-  frame.payload.attempt === payload.attempt
-    ? frame.payload.question
+function asksOn(frame: unknown, { kind, payload }: Order) {
+  if (!("mayAsk" in payload) || payload.mayAsk !== true) return undefined;
+  const reply = askedReplyIn(frame, kind);
+  return reply &&
+    reply.payload.workId === payload.workId &&
+    reply.payload.attempt === payload.attempt
+    ? reply.payload.question
     : undefined;
+}
 
 /** The frames of a program's output, one at a time. */
 function frameReader(output: NodeJS.ReadableStream) {
@@ -338,7 +349,7 @@ export async function startHarness(
     }
   }
 
-  type OptionalFeature = "questions" | "testPostgres";
+  type OptionalFeature = "questions" | "followupQuestions" | "testPostgres";
   async function greet(
     more: { readonly managedMode: boolean } & Partial<
       Record<OptionalFeature, true>
@@ -364,18 +375,20 @@ export async function startHarness(
     async handshake(
       workflow: Workflow,
     ): Promise<Extract<Answer, { kind: "refused" }> | undefined> {
-      const reply = await greet();
-      if (isErrorEnvelope(reply)) {
-        const refusal = refusalOf(reply);
-        return refusal.toolUnavailable
-          ? refusal
-          : { ...refusal, reason: `${refusal.code}: ${refusal.reason}` };
-      }
       const incompatible = (reason: string) => ({
         kind: "refused" as const,
         code: "version-incompatible",
-        reason,
+        reason: `${reason}. ${UPGRADE}`,
       });
+      const reply = await greet();
+      if (isErrorEnvelope(reply)) {
+        const refusal = refusalOf(reply);
+        if (refusal.toolUnavailable) return refusal;
+        const reason = `${refusal.code}: ${refusal.reason}`;
+        return refusal.code === "version-incompatible"
+          ? { ...refusal, ...incompatible(reason) }
+          : { ...refusal, reason };
+      }
       if (!isHarnessHandshakeReply(reply))
         return incompatible("The harness did not answer the handshake");
       const { harnessDigest, supportedWorkflows, ready } = reply.payload;
@@ -535,4 +548,20 @@ export async function answerOrHalt(
     clearTimeout(late);
     signal.removeEventListener("abort", cancel);
   }
+}
+
+/** Whose questions the installed harness lets an agent end with: those of
+ * pickups, and then those of follow-ups, which an older one does not know.
+ * `isKnown` is false when it could not say it now. */
+export async function questionsTaken(
+  release: HarnessRelease,
+  ending?: AbortSignal,
+) {
+  const words: ("questions" | "followupQuestions")[] = [];
+  for (const word of ["questions", "followupQuestions"] as const) {
+    const takes = await harnessTakes(release, word, ending);
+    if (!takes) return { words, isKnown: takes === false };
+    words.push(word);
+  }
+  return { words, isKnown: true };
 }

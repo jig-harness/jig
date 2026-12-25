@@ -176,6 +176,10 @@
               "type": "boolean",
               "const": true
             },
+            "followupQuestions": {
+              "type": "boolean",
+              "const": true
+            },
             "testPostgres": {
               "type": "boolean",
               "const": true
@@ -242,6 +246,10 @@
               "type": "boolean"
             },
             "questions": {
+              "type": "boolean",
+              "const": true
+            },
+            "followupQuestions": {
               "type": "boolean",
               "const": true
             },
@@ -1215,6 +1223,18 @@
                 "$ref": "#/$defs/approvedConnector"
               },
               "maxItems": 32
+            },
+            "mayAsk": {
+              "type": "boolean",
+              "const": true
+            },
+            "answers": {
+              "type": "array",
+              "items": {
+                "$ref": "common.schema.json#/$defs/answeredQuestion"
+              },
+              "minItems": 1,
+              "maxItems": 2
             }
           },
           "additionalProperties": false
@@ -1297,6 +1317,46 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 1024
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "followupAskedReply": {
+      "type": "object",
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "followup.asked"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
+        "payload": {
+          "type": "object",
+          "required": ["workId", "attempt", "question"],
+          "properties": {
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "question": {
+              "$ref": "common.schema.json#/$defs/parkedDecision"
             }
           },
           "additionalProperties": false

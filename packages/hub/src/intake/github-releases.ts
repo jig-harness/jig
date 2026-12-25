@@ -215,6 +215,7 @@ const BLOCKERS: Readonly<Partial<Record<MergeReason, string>>> = {
   conflict: "Resolve the merge conflict.",
   draft: "Mark the release pull request ready.",
   evidence: EVIDENCE,
+  findings: "Answer the reviewer's severe findings.",
   hold: "A hold label is blocking the release pull request.",
   review: "Review the current head of the release pull request.",
 };

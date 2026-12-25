@@ -1,4 +1,4 @@
-import type { BacklogEntry } from "./backlog.ts";
+import type { BacklogEntry } from "../../../../../../plugin/shared/review-summary/backlog.ts";
 
 export type BacklogEvidence = "re-detected" | "carried-forward-unverified";
 

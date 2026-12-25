@@ -17,6 +17,8 @@ import {
   BASE,
   Dispatcher,
   handshake,
+  HEAD,
+  MERGE,
   newAttempt,
   planAgent,
   USAGE_LINE,
@@ -31,6 +33,8 @@ const HARNESS_MAIN = join(
 );
 const SCHEMA = "jig-worker-result/v1";
 const ASKS = /question for a person|--may-ask|parked-decision/;
+/** The orders whose agent may ask. */
+const ASKING = ["pickup.execute", "followup.execute"];
 const ANSWERED = "Earlier attempts at this work asked a person";
 
 const answerOf = (change: Fields = {}) => ({
@@ -81,7 +85,27 @@ describe("what an agent is told of questions", () => {
     expect(prompt).not.toContain('"mayAsk"');
   });
 
-  test.each(Object.keys(ORDER_KINDS).filter((k) => k !== "pickup.execute"))(
+  test("a follow-up is told how to ask and what was answered, as a pickup is", () => {
+    const answers = [answerOf({ note: "Close it." })];
+    const kind = "followup.execute";
+    const prompt = promptOf({ mayAsk: true, answers }, kind);
+    expect(prompt).toContain("one question for a person");
+    expect(prompt).toContain(
+      `check-handin ${kind} '/out' ${BASE} tracker --may-ask`,
+    );
+    expect(prompt).toContain(ANSWERED);
+    expect(prompt).toContain(JSON.stringify(answers[0]));
+    expect(prompt).not.toContain('"mayAsk"');
+    expect(promptOf({}, kind)).not.toMatch(ASKS);
+  });
+
+  test("the agent is told what each option may lead to", () => {
+    const prompt = promptOf({ mayAsk: true });
+    for (const next of ["hold", "person"])
+      expect(prompt).toContain(`next: "${next}"`);
+  });
+
+  test.each(Object.keys(ORDER_KINDS).filter((k) => !ASKING.includes(k)))(
     "%s cannot ask, whatever its order holds",
     (kind) => {
       const more = { mayAsk: true, answers: [answerOf()] };
@@ -183,11 +207,26 @@ describe.skipIf(skipsIsolation("an agent's question"))(
     }, 60_000);
     afterAll(() => suite?.stop());
 
-    async function run(name: string, plan: Fields, own: Fields) {
+    async function run(
+      name: string,
+      plan: Fields,
+      own: Fields,
+      kind = "pickup.execute",
+    ) {
       planAgent(suite, { stdout: USAGE_LINE, ...plan });
       const attempt = newAttempt(suite, name);
       const snapshot = attempt.deliver("evidence.json", {
-        pr: undefined,
+        pr:
+          kind === "followup.execute"
+            ? {
+                prNumber: 7,
+                branch: "jig/feat-7",
+                headSha: HEAD,
+                baseSha: BASE,
+                mergeSha: MERGE,
+                mergeableState: "clean",
+              }
+            : undefined,
         tracker: {
           sourceInstanceId: "forge",
           itemId: "12",
@@ -199,8 +238,12 @@ describe.skipIf(skipsIsolation("an agent's question"))(
       const session = new Dispatcher(suite, home, attempt.root);
       await session.send(handshake(home, true));
       await session.next();
-      const order = { itemId: "12", baseSha: BASE, snapshot, ...own };
-      await session.send(attempt.orderOf("pickup.execute", order));
+      const about =
+        kind === "followup.execute"
+          ? { prNumber: 7, mergeSha: MERGE, owedArms: ["tracker"] }
+          : { itemId: "12", baseSha: BASE };
+      const order = { ...about, snapshot, ...own };
+      await session.send(attempt.orderOf(kind, order));
       const answer = await session.next();
       const ran = await session.ended();
       const starts = agentLog(suite).filter(({ event }) => event === "started");
@@ -218,6 +261,27 @@ describe.skipIf(skipsIsolation("an agent's question"))(
         workId: "w7",
         attempt: 3,
         question: questionOf() as ParkedDecision,
+      });
+    });
+
+    test("a follow-up answers with its question under a name of its own", async () => {
+      const kind = "followup.execute";
+      const may = { mayAsk: true };
+      const { answer, ran } = await run("merged", asking(), may, kind);
+      expectSpawnExit(ran, 0, "a follow-up's question");
+      expect(answer).toMatchObject({
+        kind: "followup.asked",
+        replyTo: "ord-1",
+      });
+      expect(answer?.payload).toEqual({
+        workId: "w7",
+        attempt: 3,
+        question: questionOf() as ParkedDecision,
+      });
+      const forbidden = await run("mergednot", asking(), {}, kind);
+      expect(forbidden.answer).toMatchObject({
+        kind: "worker.refused",
+        payload: { code: "proposal-mismatch" },
       });
     });
 
@@ -283,7 +347,8 @@ describe.skipIf(skipsIsolation("an agent's question"))(
 
     test("the handshake speaks of questions only to a dispatcher that asks", async () => {
       const replies = [];
-      for (const edit of [{}, { questions: true }]) {
+      const both = { questions: true, followupQuestions: true };
+      for (const edit of [{}, { questions: true }, both]) {
         const { root } = newAttempt(suite, `greets-${replies.length}`);
         const session = new Dispatcher(suite, home, root);
         await session.send(handshake(home, false, edit));
@@ -292,7 +357,10 @@ describe.skipIf(skipsIsolation("an agent's question"))(
         await session.ended();
       }
       expect(replies[0]).not.toHaveProperty("questions");
+      expect(replies[0]).not.toHaveProperty("followupQuestions");
       expect(replies[1]).toMatchObject({ ready: true, questions: true });
+      expect(replies[1]).not.toHaveProperty("followupQuestions");
+      expect(replies[2]).toMatchObject({ ready: true, ...both });
     });
   },
 );

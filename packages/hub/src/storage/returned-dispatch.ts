@@ -4,7 +4,7 @@
 import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { LAPSED } from "./lapse.ts";
-import { ASKED } from "./questions.ts";
+import { ASKED } from "./question-record.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { closedSinceDispatch } from "./source.ts";
 import { appliedClaimFields, decodeOffer } from "./work.ts";

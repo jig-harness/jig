@@ -37,6 +37,7 @@ import {
 } from "./enrollment-records.ts";
 import { canonicalJson, parseStoredJson, quarantined } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import { viewerRowReads } from "./viewer-rows.ts";
 
 /** A viewer's record, as its latest `viewer` event holds it: the person's own
  * terms with their end date, and whether the person is revoked. The record of a
@@ -788,6 +789,7 @@ function viewerReads(read: Queries, clock: () => number) {
 
     findSession: (sessionHash: string) =>
       readQuery(() => openSession(read, sessionHash, clock())),
+    ...viewerRowReads(read),
   };
 }
 

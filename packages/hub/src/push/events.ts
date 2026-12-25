@@ -107,16 +107,18 @@ function followupEvent(ctx: InspectContext): PushCandidateEvent | undefined {
   };
 }
 
-/** What a person is told of the repair rounds, once for each key. All pull
- * requests that wait for one check of a base branch have the same one. */
+/** What a person is told of the repair rounds, once for each key. An expired
+ * wait names its deadline, so a card that comes back is told again. All pull
+ * requests that wait for one check of a base branch have the same key. */
 function repairKeys(work: WorkItem, repoId: string): readonly string[] {
   const decision = work.repair?.decision;
   if (decision?.kind !== "person") return [];
   const key = `repair:${work.workId}:${work.attempt?.number ?? 0}:${decision.reason}`;
-  if (!("checks" in decision)) return [key];
-  const { waitingFor, checks, baseBranch, deadlineAtMs } = decision;
-  if (waitingFor !== "base-red" || !checks.length)
+  if (decision.reason !== "wait-expired") return [key];
+  const { waitingFor, deadlineAtMs } = decision;
+  if (waitingFor !== "base-red" || !decision.checks.length)
     return [`${key}:${waitingFor}:${deadlineAtMs}`];
+  const { checks, baseBranch } = decision;
   return checks.map(
     (check) => `base-red:${sharedCheckKey(repoId, baseBranch, check)}`,
   );

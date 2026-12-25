@@ -71,6 +71,24 @@ test("an older, pre-release or unknown Codex keeps the -c override it accepts", 
   }
 });
 
+test("a Codex that prints a version and fails has no version, so the launch keeps the -c override", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-codex-effort-"));
+  try {
+    const program = writeFakeProgram(
+      join(dir, "codex"),
+      `#!/bin/sh\necho "codex-cli 0.180.0"\nexit 1\n`,
+    );
+    const env = { PATH: process.env.PATH };
+    const clientVersion = codexProgramVersion(program, env, dir, "linux");
+    expect(clientVersion).toBeUndefined();
+    const argv = TOOLS.codex.order({ ...launch, effort: "low", clientVersion });
+    expect(argv).not.toContain("--effort");
+    expect(legacy(argv)).toEqual(['model_reasoning_effort="low"']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a version probe on Windows asks the program nothing and keeps the -c override", () => {
   // Windows has no unreadable stand-in for CODEX_HOME, and a probe without one
   // would let Codex read the account directory under the user's home.
