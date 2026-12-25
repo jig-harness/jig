@@ -15,7 +15,7 @@ import { ISSUE_FIELD_VALUES, PRIORITY_POLICY } from "./github-priority.ts";
 /** What the Hub reads of a comment beyond the shared query. `ownFields` in
  * github-readiness.ts keeps each of these out of the shared fingerprint. */
 const THREAD_COMMENT =
-  " id createdAt reviewActor: author { __typename login ... on User { databaseId } } pullRequestReview { state commit { oid } }";
+  " id createdAt reviewActor: author { __typename login ... on User { databaseId } } pullRequestReview { state commit { oid } } path line originalLine";
 
 const ASSIGNEES =
   "assignees(first: 64) { nodes { login } pageInfo { hasNextPage } }";
@@ -40,9 +40,16 @@ export const PULL_QUERY = pullQuery(
 const BASE_CHECKS = `baseChecksRef: baseRef { target { ... on Commit {
   ${checkRollup("$baseChecks", "baseRef")}
 } } } `;
+
+/** What the shared query leaves out of the reviewer's summaries: the ID of each
+ * comment, its author's number, and the texts of the reviews. */
+const SUMMARIES = `summaryComments: comments(first: 100) {
+  nodes { id createdAt author { __typename login ... on User { databaseId } } }
+}
+reviewBodies: reviews(last: 50) { nodes { id body } } `;
 export const PULL_READINESS_QUERY = pullReadinessQuery(
   THREAD_COMMENT,
-  `${BASE_CHECKS}${MERGE_COMPARISON_FIELDS.replace("baseRefOid ", "")} ${ASSIGNEES} `,
+  `${BASE_CHECKS}${SUMMARIES}${MERGE_COMPARISON_FIELDS.replace("baseRefOid ", "")} ${ASSIGNEES} `,
   ", $checks: String, $baseChecks: String",
 ).replace(
   "databaseId nameWithOwner",

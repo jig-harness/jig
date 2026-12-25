@@ -188,6 +188,10 @@ export class PullRead<F extends PullPageFound> {
     this.#managed = managed;
   }
 
+  get timeline(): readonly unknown[] {
+    return this.#timeline.nodes;
+  }
+
   get first() {
     return this.#first;
   }

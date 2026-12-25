@@ -455,7 +455,12 @@ const AUTO_OR_HELD_REASONS = new Set([
   "review",
   "jig-working",
 ]);
-const AUTO_REPAIR_REASONS = new Set(["check-failed", "conflict", "threads"]);
+const AUTO_REPAIR_REASONS = new Set([
+  "check-failed",
+  "conflict",
+  "threads",
+  "findings",
+]);
 const AUTO_CI_STATUS = new Set(["failed", "running", "queued"]);
 
 function mergeReadyEntry(
