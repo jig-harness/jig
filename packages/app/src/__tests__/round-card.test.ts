@@ -65,11 +65,11 @@ test.each([
   ],
   [
     "The failed check is outside the pull request's change and did not run again in time (“gates”) — needs a person",
-    "the failed check is outside this pull request",
+    "cause outside this pull request",
   ],
   [
     "A machine refused this head and base as moved, and neither changed in time — needs a person",
-    "a machine found that this commit or its base had moved",
+    "machine found that this commit or its base had moved",
   ],
   ["Something newer", "Jig recorded no reason"],
 ])("%s has a sentence of its own", (lead, said) => {

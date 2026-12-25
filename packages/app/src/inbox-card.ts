@@ -47,7 +47,7 @@ export function inboxRank({ category, inboxId }: ViewerInboxItem): number {
     case "review-ready":
       return inboxId.startsWith("pull-review:") ? 4 : 1;
     case "budget-exhausted":
-      return /^(round|refused|away):|^followup/.test(inboxId) ? 2 : 5;
+      return /^(round|base-red|refused|away):|^followup/.test(inboxId) ? 2 : 5;
     case "merge-ready":
       return 3;
     case "needs-decision":
