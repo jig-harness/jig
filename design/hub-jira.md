@@ -9,7 +9,8 @@ and its issues in Jira Cloud, and the Hub serves those issues as it serves
 Linear's.
 
 This is the design of [plan.md](plan.md) item 65. Steps 1 to 3 of its
-[build order](#build-order) are built, and the first part of step 5.
+[build order](#build-order) are built, and of step 5 the consent, the callback
+on the Hub's machine, the setup check and the renewal.
 
 ## What it starts from
 
@@ -479,7 +480,7 @@ and Linear issues as before.
 5. **Sign-in with a 3LO app, and setup:** the consent command, the callback
    through the front, the renewal and its files on the Hub's and on a
    dispatcher's machine, the read-only setup check, source health with the
-   ended sign-in, and the install step. In four parts:
+   ended sign-in, and the install step. Its parts:
    - Built: [the command, the setup check and the
      renewal](../packages/hub/README.md#signing-in-to-jira) on either machine.
      The operator names the account to a dispatcher's command.
