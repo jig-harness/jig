@@ -1,7 +1,8 @@
 // Scope: direct dashboard dispatch (`OP-VIEW-21`): replay lookup, known base
 // lookup, and the single atomic decision that checks viewer authority,
-// obstacles, revision, labels, blockers and quarantine, records one offer and
-// its host-feed event, and saves the keyed replay receipt.
+// obstacles, revision, the newest attempt shown, labels, blockers and
+// quarantine, records one offer and its host-feed event, and saves the keyed
+// replay receipt.
 import { operatesOn } from "../core/viewer/access.ts";
 import type {
   RequestRecordedReply,
@@ -28,6 +29,7 @@ import {
   quarantined,
   trackerPartition,
 } from "./records.ts";
+import { type LinkedPull, linkedPullsInTheWay } from "./linked-pulls.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceIds } from "./source-bindings.ts";
 import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
@@ -206,6 +208,25 @@ export function checkIssueReady(
   );
 }
 
+/** Whether the page showed another attempt than the newest one: `null` says it
+ * showed none. A request that names nothing is decided as before. */
+function attemptUnseen(
+  tx: Queries,
+  workId: string,
+  shown: number | null | undefined,
+): boolean {
+  if (shown === undefined) return false;
+  const row = first<{ newest: bigint | null }>(
+    tx,
+    sql`SELECT max(attempt_no) AS newest FROM attempt WHERE p='work' AND work_id=${workId}`,
+  );
+  const newest =
+    row && row.newest !== null
+      ? storedInteger(row.newest, "attempt.attempt_no", 1)
+      : null;
+  return newest !== shown;
+}
+
 function knownBaseFromOffers(
   db: Queries,
   forgeId: string,
@@ -268,6 +289,11 @@ export function viewerDispatchOperations(
       return readQuery(() => readUpToDate(read, item));
     },
 
+    /** The pull requests that keep new work on this issue from starting. */
+    linkedPullsInTheWay(workId: string): readonly LinkedPull[] {
+      return readQuery(() => linkedPullsInTheWay(read, workId));
+    },
+
     /** The configured base branch at the commit of the last stored offer.
      * With no configured branch, an earlier offer does not show which branch
      * is the default one now. */
@@ -280,6 +306,12 @@ export function viewerDispatchOperations(
       return readQuery(() =>
         knownBaseFromOffers(read, forgeId, repositoryId, baseBranch),
       );
+    },
+
+    /** Whether the page that sent a dispatch showed another attempt than the
+     * newest one. */
+    attemptUnseen(workId: string, shown: number | null | undefined): boolean {
+      return readQuery(() => attemptUnseen(read, workId, shown));
     },
 
     /** Check whether a viewer dispatch idempotency key already committed. */
@@ -330,6 +362,10 @@ export function viewerDispatchOperations(
           const targets = helpers.heldTargets(tx, terms);
           if (helpers.held(tx, sourceIds(targets)))
             return refuse("recovery-paused");
+          // An attempt the page did not show is refused as such, also while
+          // it is open.
+          if (attemptUnseen(tx, terms.workId, message.payload.attempt))
+            return refuse("stale-revision");
           const free = helpers.obstacle(tx, { ...terms, targets }, nowMs);
           if (!free.ok) return free;
           const issueProblem = checkIssueReady(

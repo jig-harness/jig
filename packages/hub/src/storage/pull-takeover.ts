@@ -5,6 +5,7 @@ import { once } from "./item-facts.ts";
 import { type SQL, sql } from "drizzle-orm/sql";
 import type { PullReadinessFacts } from "../core/pull-readiness.ts";
 import { isDriven } from "@jig/protocol/earlier-line";
+import { carriedLabel } from "../../../../plugin/shared/pr-labels/projection.ts";
 import { first, HubStorageError, type Queries } from "./connection.ts";
 import { appendEvent, eventBody, latestEvent } from "./source-events.ts";
 import { itemLinks } from "./source-links.ts";
@@ -214,7 +215,9 @@ export function earlierLineHold(
 ): EarlierLineHold | undefined {
   if (!facts?.earlierLine) return "unread";
   if (isDriven(facts.earlierLine, nowMs)) return "driven";
-  return facts.policy?.driveLabels?.some((label) => labels.includes(label))
+  return facts.policy?.driveLabels?.some(
+    (label) => carriedLabel(labels, label) !== undefined,
+  )
     ? "asked"
     : undefined;
 }
