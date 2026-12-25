@@ -30,8 +30,8 @@ async function browserSuiteUnder(step: string): Promise<unknown> {
 it.each([
   "- uses: actions/cache/restore@v6",
   "- uses: actions/cache/save@v6",
-  '- run: bun scripts/test-timings.ts pin "$RUNNER_TEMP/test-timings"',
-  '- run: bun scripts/test-timings.ts refresh "$RUNNER_TEMP/test-timings" linux "$RUNNER_TEMP/test-reports"',
+  '- run: bun scripts/test-timings.ts check "$RUNNER_TEMP/test-timings.json"',
+  '- run: bun scripts/test-timings.ts refresh "$RUNNER_TEMP/test-timings.json" "$RUNNER_TEMP/test-times"',
 ])("takes `%s` for a step that runs no test", async (step) => {
   expect(await browserSuiteUnder(step)).toEqual({
     suite: "browser",

@@ -598,16 +598,15 @@ status. A new area,
 or a new directory of tests, declares its profile and own tests in the same change, or
 its code runs the whole gate set.
 
-Shards take files by measured time, not by count
+On Linux, shards take files by measured time, not by count
 ([`scripts/test-timings.ts`](scripts/test-timings.ts)): each full run on `main`
-whose test legs pass blends the times it took into Linux's timing map, and the
-nightly run does the same for macOS and Windows. The maps live in GitHub's
-cache, never in the repository, and a pull request's run only reads them.
-Which files a shard takes depends on the map, so one job picks it for the whole
-run (`areas`, in the nightly `test timings`). When that job finds no map, every
-shard splits by file count; when it found one and a shard cannot read it, that
-shard fails, and only a re-run of all jobs picks a new map. To see a split
-locally, set `JIG_TEST_TIMINGS` to a map and run
+whose test legs all pass blends the times it took into one map. The map lives
+in GitHub's cache, never in the repository, and a pull request's run only reads
+it. Which files a shard takes depends on the map, so the `areas` job picks it
+once for the whole run. When it finds none, every shard splits by file count;
+when it found one and a shard cannot read it, that shard fails, and only a
+re-run of all jobs picks again. The nightly run on macOS and Windows splits by
+file count. To see a split locally, set `JIG_TEST_TIMINGS` to a map and run
 `bun run test --shard=<k>/<n>`.
 
 A slow hosted runner can turn a whole test shard red. When a red `gates` run

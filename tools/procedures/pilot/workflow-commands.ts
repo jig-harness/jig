@@ -149,7 +149,7 @@ const PACKAGE_FORMS = [
   // The slow runner note: it reads the failure records of the jobs before it.
   /^bun scripts\/slow-runner\/run\.ts(?: [\w"$./-]+)*$/,
   // The recorded test times: read before the tests and refreshed after them.
-  /^bun scripts\/test-timings\.ts (?:pin|refresh)(?: [\w"$./-]+)+$/,
+  /^bun scripts\/test-timings\.ts (?:check|refresh)(?: [\w"$./-]+)+$/,
   // The proof-routing step: it only lists the changed catalog's name.
   /^git diff --name-only [\w./^-]+(?: [\w./^-]+)*$/,
 ];

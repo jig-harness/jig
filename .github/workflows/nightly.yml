@@ -53,49 +53,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Pick the test timings every sharded test leg of this run cuts its files by,
-  # as the areas job of gates.yml does and for its reasons. The legs wait for
-  # this job, so when it fails none of them runs and a re-run starts them all.
-  test-timings:
-    name: test timings
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      artifact: ${{ steps.pin-timings.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
-      - name: Restore the newest test timings
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        continue-on-error: true
-        timeout-minutes: 1
-        with:
-          path: ${{ runner.temp }}/test-timings
-          key: test-timings-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            test-timings-
-      - name: Make every platform's timings readable
-        id: check-timings
-        continue-on-error: true
-        run: bun scripts/test-timings.ts pin "$RUNNER_TEMP/test-timings"
-      - name: Hand every test leg of this run the same timings
-        id: pin-timings
-        if: steps.check-timings.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        continue-on-error: true
-        timeout-minutes: 1
-        with:
-          name: test-timings
-          path: ${{ runner.temp }}/test-timings
-          if-no-files-found: error
-          # A run can be re-run for 30 days.
-          retention-days: 30
-
   platform-gates:
     name: gates (${{ matrix.os }}${{ matrix.part && format(', {0}', matrix.part) || '' }}${{ matrix.shard && format(', {0}', matrix.shard) || '' }})
-    needs: test-timings
     strategy:
       fail-fast: false
       matrix:
@@ -164,16 +123,8 @@ jobs:
         env:
           JIG_TEST_PWSH: "1"
         run: bun run test --timeout 60000 tools/plugin/powershell-smoke.test.ts --test-name-pattern PowerShell
-      - name: Fetch this run's test timings (if they are gone, re-run all jobs)
-        if: ${{ matrix.shard && needs.test-timings.outputs.artifact }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.test-timings.outputs.artifact }}
-          path: ${{ runner.temp }}/test-timings
       - name: Run gate set
         env:
-          JIG_TEST_TIMINGS: ${{ matrix.shard && needs.test-timings.outputs.artifact && format('{0}/test-timings/{1}.json', runner.temp, matrix.os) || '' }}
-          JIG_TEST_JUNIT_COPY: ${{ matrix.shard && format('{0}/nightly-results/timings/{1}/gates-{2}.xml', runner.temp, matrix.os, strategy.job-index) || '' }}
           JIG_NIGHTLY_BASELINE: .config/nightly-baseline.yaml
           JIG_NIGHTLY_RESULTS: ${{ runner.temp }}/nightly-results
           JIG_SELECTION_AUDIT_RESULTS: ${{ runner.temp }}/nightly-results/selection-audit
@@ -189,7 +140,6 @@ jobs:
 
   drive-pr-suite:
     name: drive-pr suite (macos, ${{ matrix.shard }}/4)
-    needs: test-timings
     strategy:
       fail-fast: false
       matrix:
@@ -215,16 +165,8 @@ jobs:
             bun-${{ runner.os }}-
       - name: Install locked dependencies, scripts off
         run: bun install --frozen-lockfile --ignore-scripts
-      - name: Fetch this run's test timings (if they are gone, re-run all jobs)
-        if: ${{ needs.test-timings.outputs.artifact }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.test-timings.outputs.artifact }}
-          path: ${{ runner.temp }}/test-timings
       - name: Run this shard of the drive-pr suite
         env:
-          JIG_TEST_TIMINGS: ${{ needs.test-timings.outputs.artifact && format('{0}/test-timings/macos.json', runner.temp) || '' }}
-          JIG_TEST_JUNIT_COPY: ${{ runner.temp }}/nightly-results/timings/macos/drive-pr-${{ matrix.shard }}.xml
           JIG_NIGHTLY_BASELINE: .config/nightly-baseline.yaml
           JIG_NIGHTLY_RESULTS: ${{ runner.temp }}/nightly-results
         run: bun run test --shard=${{ matrix.shard }}/4 ./tools/drive-pr/
@@ -239,7 +181,6 @@ jobs:
 
   drive-pr-suite-windows:
     name: drive-pr suite (windows, ${{ matrix.shard }}/4)
-    needs: test-timings
     strategy:
       fail-fast: false
       matrix:
@@ -276,16 +217,8 @@ jobs:
         run: |
           "JIG_TRACE=1" >> $env:GITHUB_ENV
           "JIG_TRACE_FILE=$env:RUNNER_TEMP/drive-pr-trace.jsonl" >> $env:GITHUB_ENV
-      - name: Fetch this run's test timings (if they are gone, re-run all jobs)
-        if: ${{ needs.test-timings.outputs.artifact }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.test-timings.outputs.artifact }}
-          path: ${{ runner.temp }}/test-timings
       - name: Run this shard of the drive-pr suite
         env:
-          JIG_TEST_TIMINGS: ${{ needs.test-timings.outputs.artifact && format('{0}/test-timings/windows.json', runner.temp) || '' }}
-          JIG_TEST_JUNIT_COPY: ${{ runner.temp }}/nightly-results/timings/windows/drive-pr-${{ matrix.shard }}.xml
           JIG_NIGHTLY_BASELINE: .config/nightly-baseline.yaml
           JIG_NIGHTLY_RESULTS: ${{ runner.temp }}/nightly-results
         run: bun run test --shard=${{ matrix.shard }}/4 ./tools/drive-pr/
@@ -383,49 +316,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # Blend the times this run's test legs took into the timings of their
-  # platform, also from a leg that failed: a nightly run rarely passes whole.
-  # Only main's runs do, as in gates.yml, and a leg that ran out of time wrote
-  # no report, so its files keep the times they had.
-  refresh-test-timings:
-    name: refresh test timings
-    needs: [platform-gates, drive-pr-suite, drive-pr-suite-windows]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
-      - name: Download the test legs' reports
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: nightly-results-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/nightly-results
-      - name: Restore the newest test timings
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        continue-on-error: true
-        timeout-minutes: 1
-        with:
-          path: ${{ runner.temp }}/test-timings
-          key: test-timings-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            test-timings-
-      - name: Blend in this run's times
-        run: |
-          bun scripts/test-timings.ts refresh "$RUNNER_TEMP/test-timings" macos "$RUNNER_TEMP/nightly-results/timings/macos"
-          bun scripts/test-timings.ts refresh "$RUNNER_TEMP/test-timings" windows "$RUNNER_TEMP/nightly-results/timings/windows"
-      - name: Keep the refreshed timings
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/test-timings
-          key: test-timings-${{ github.run_id }}-${{ github.run_attempt }}
-
   report:
     name: report
-    needs: [test-timings, platform-gates, drive-pr-suite, drive-pr-suite-windows, procedures-suite, website, refresh-test-timings]
+    needs: [platform-gates, drive-pr-suite, drive-pr-suite-windows, procedures-suite, website]
     # Runs whether the jobs passed or failed, but not for a run a newer one
     # cancelled, and only on main: a dispatch against a branch leaves the
     # tracking issue alone. The concurrency group keeps two reports from

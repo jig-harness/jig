@@ -1,11 +1,19 @@
-// Scope: how gates.yml and nightly.yml hand the test timings around. Which
-// files a shard runs depends on the map it reads (scripts/test-timings.ts), so
-// one job picks the maps before any leg starts, every sharded leg reads that
-// job's, and only main's runs write the maps later runs start from.
-import { expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+// Scope: how gates.yml hands the test timings around. Which files a shard runs
+// depends on the map it reads (scripts/test-timings.ts), so one job picks the
+// map before any leg starts, every sharded leg reads that one or none does,
+// and only main's runs write the map later runs start from. The steps are
+// compared whole: a condition or a dependency added to one is a change to it.
+import { afterAll, expect, test } from "bun:test";
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isRecord } from "../lib/record.ts";
 import { load } from "../lib/vendor/js-yaml.mjs";
 
 const WORKFLOWS = join(import.meta.dir, "../.github/workflows");
@@ -14,19 +22,24 @@ interface Step {
   id?: string;
   name?: string;
   if?: string;
+  "continue-on-error"?: boolean;
+  "timeout-minutes"?: number;
   uses?: string;
   run?: string;
   with?: Record<string, unknown>;
   env?: Record<string, string>;
-  "continue-on-error"?: boolean;
 }
 interface Job {
+  name?: string;
   if?: string;
+  "runs-on"?: string;
+  "timeout-minutes"?: number;
+  "continue-on-error"?: boolean;
+  permissions?: Record<string, string>;
   needs?: string | string[];
   outputs?: Record<string, string>;
   env?: Record<string, string>;
-  steps: Step[];
-  "continue-on-error"?: boolean;
+  steps?: Step[];
 }
 
 const jobsOf = (file: string) =>
@@ -35,11 +48,26 @@ const jobsOf = (file: string) =>
       jobs: Record<string, Job>;
     }
   ).jobs;
+const jobs = jobsOf("gates.yml");
 const expression = (text: string) => `\${{ ${text} }}`;
-const FOLDER = `${expression("runner.temp")}/test-timings`;
+/** A step with its action's name for its pinned commit. */
+const unpinned = (step: Step | undefined) =>
+  step?.uses === undefined
+    ? step
+    : { ...step, uses: step.uses.split("@")[0] ?? "" };
+
+const TEMP = expression("runner.temp");
+const MAP = `${TEMP}/test-timings.json`;
+const ON_MAIN =
+  "github.event_name == 'push' && github.ref == 'refs/heads/main'";
 const KEY = `test-timings-${expression("github.run_id")}-${expression("github.run_attempt")}`;
-const usesAction = (step: Step, action: string) =>
-  step.uses?.startsWith(`${action}@`) === true;
+const RESTORE = {
+  name: "Restore the newest test timings",
+  uses: "actions/cache/restore",
+  "timeout-minutes": 1,
+  with: { path: MAP, key: KEY, "restore-keys": "test-timings-\n" },
+};
+const PICKED = "needs.areas.outputs.test_timings";
 
 /** Whether a step runs one shard of the tests. */
 const runsShard = (job: Job, step: Step) =>
@@ -47,179 +75,172 @@ const runsShard = (job: Job, step: Step) =>
   (step.run === "bun run gates" &&
     { ...job.env, ...step.env }.JIG_GATES_TEST_SHARD !== undefined);
 
-/** For each workflow: the job that picks the maps, its output, and every job with a sharded leg with its platform and what tells its sharded legs from others. */
-const RUNS = [
-  {
-    file: "gates.yml",
-    picker: "areas",
-    output: "test_timings",
-    legs: { "gate-set": "'linux'", "drive-pr-suite": "'linux'" },
-  },
-  {
-    file: "nightly.yml",
-    picker: "test-timings",
-    output: "artifact",
-    legs: {
-      "platform-gates": "matrix.os",
-      "drive-pr-suite": "'macos'",
-      "drive-pr-suite-windows": "'windows'",
+test("one job picks the map, hands it over only when it can be used, and never fails for want of it", () => {
+  const { outputs, steps = [] } = jobs.areas ?? {};
+  expect(outputs?.test_timings).toBe(
+    expression("steps.pin-timings.outputs.artifact-id"),
+  );
+  expect(steps.slice(-3).map(unpinned)).toEqual([
+    { ...RESTORE, "continue-on-error": true },
+    {
+      name: "See whether they can be used",
+      id: "check-timings",
+      "continue-on-error": true,
+      "timeout-minutes": 1,
+      run: 'bun scripts/test-timings.ts check "$RUNNER_TEMP/test-timings.json"',
     },
+    {
+      name: "Hand every test leg of this run the same timings",
+      id: "pin-timings",
+      if: "steps.check-timings.outcome == 'success'",
+      uses: "actions/upload-artifact",
+      "continue-on-error": true,
+      "timeout-minutes": 1,
+      with: {
+        name: "test-timings",
+        path: MAP,
+        "if-no-files-found": "error",
+        "retention-days": 30,
+      },
+    },
+  ]);
+});
+
+/** Each job with sharded legs: what tells them from its other legs, and the name its times go by. */
+const LEGS = {
+  "gate-set": {
+    only: "matrix.shard && ",
+    times: `gate-set-${expression("strategy.job-index")}`,
   },
-] as const;
-const MIXED_JOBS = ["gate-set", "platform-gates"];
+  "drive-pr-suite": {
+    only: "",
+    times: `drive-pr-${expression("matrix.shard")}`,
+  },
+};
 
-/** The map a leg names: written out, or by the matrix's platform. */
-const mapFile = (platform: string) =>
-  platform.startsWith("'")
-    ? `format('{0}/test-timings/${platform.slice(1, -1)}.json', runner.temp)`
-    : `format('{0}/test-timings/{1}.json', runner.temp, ${platform})`;
-
-for (const { file, picker, output, legs } of RUNS) {
-  const jobs = jobsOf(file);
-  const picked = `needs.${picker}.outputs.${output}`;
-
-  test(`${file}: every sharded leg reads the timings one job picked, and fails without them`, () => {
-    const sharded = Object.entries(jobs).filter(([, job]) =>
-      job.steps.some((step) => runsShard(job, step)),
-    );
-    expect(sharded.map(([id]) => id).sort()).toEqual(Object.keys(legs).sort());
-    for (const [id, job] of sharded) {
-      // A job that also has legs without a shard gives those no map.
-      const only = MIXED_JOBS.includes(id) ? "matrix.shard && " : "";
-      const platform = legs[id as keyof typeof legs] as string;
-      expect({ id, needs: job.needs }).toEqual({ id, needs: picker });
-      const at = job.steps.findIndex((step) => runsShard(job, step));
-      const { uses, name, ...fetch } = job.steps[at - 1] ?? {};
-      expect(uses).toStartWith("actions/download-artifact@");
-      expect(name).toContain("re-run all jobs");
-      // Nothing else: a step that may fail would let the leg run without.
-      expect(fetch).toEqual({
-        if: expression(`${only}${picked}`),
-        with: { "artifact-ids": expression(picked), path: FOLDER },
-      });
-      expect(job.steps[at]?.env?.JIG_TEST_TIMINGS).toBe(
-        expression(`${only}${picked} && ${mapFile(platform)} || ''`),
-      );
-    }
-  });
-
-  test(`${file}: the job that picks them names the artifact it uploaded, and never fails for want of timings`, () => {
-    const job = jobs[picker];
-    const [restore, check, upload] = (job?.steps ?? []).slice(-3);
-    expect(job?.outputs?.[output]).toBe(
-      expression(`steps.${upload?.id}.outputs.artifact-id`),
-    );
-    expect(restore).toMatchObject({
-      "continue-on-error": true,
-      with: { path: FOLDER, key: KEY, "restore-keys": "test-timings-\n" },
+test("every sharded leg reads the map that job picked or fails, and keeps its own times on main", () => {
+  const sharded = Object.entries(jobs).filter(([, job]) =>
+    job.steps?.some((step) => runsShard(job, step)),
+  );
+  expect(sharded.map(([id]) => id).sort()).toEqual(Object.keys(LEGS).sort());
+  for (const [id, job] of sharded) {
+    const { only, times } = LEGS[id as keyof typeof LEGS];
+    const steps = job.steps ?? [];
+    expect(job.needs).toBe("areas");
+    const shards = steps.filter((step) => runsShard(job, step));
+    expect(shards).toHaveLength(1);
+    expect(unpinned(steps[steps.indexOf(shards[0] as Step) - 1])).toEqual({
+      name: "Fetch this run's test timings (if they are gone, re-run all jobs)",
+      if: expression(`${only}${PICKED}`),
+      uses: "actions/download-artifact",
+      with: { "artifact-ids": expression(PICKED), path: TEMP },
     });
-    expect(check).toMatchObject({
-      "continue-on-error": true,
-      run: 'bun scripts/test-timings.ts pin "$RUNNER_TEMP/test-timings"',
-    });
-    expect(upload).toMatchObject({
-      if: `steps.${check?.id}.outcome == 'success'`,
-      "continue-on-error": true,
-      with: { path: FOLDER, "retention-days": 30 },
-    });
-    expect(usesAction(restore ?? {}, "actions/cache/restore")).toBe(true);
-    expect(usesAction(upload ?? {}, "actions/upload-artifact")).toBe(true);
-  });
-}
-
-test("only a finished run on main writes the timings", () => {
-  const handled = readdirSync(WORKFLOWS).flatMap((file) =>
-    Object.entries(jobsOf(file)).flatMap(([id, job]) =>
-      // A job that calls another workflow has no steps.
-      (job.steps ?? []).flatMap((step) =>
-        isRecord(step.with) &&
-        String(step.with.path).includes("test-timings") &&
-        step.uses?.startsWith("actions/cache")
-          ? [`${file} ${id} ${step.uses.split("@")[0]}`]
-          : [],
+    expect(shards[0]?.env).toMatchObject({
+      JIG_TEST_TIMINGS: expression(
+        `${only}${PICKED} && format('{0}/test-timings.json', runner.temp) || ''`,
       ),
+      JIG_TEST_MEASURED_TIMINGS: only
+        ? expression(`${only}format('{0}/test-times.json', runner.temp) || ''`)
+        : `${TEMP}/test-times.json`,
+    });
+    expect(unpinned(steps.at(-1))).toEqual({
+      name: "Keep the times of this shard's files",
+      if: expression(`${only}${ON_MAIN}`),
+      "continue-on-error": true,
+      "timeout-minutes": 1,
+      uses: "actions/upload-artifact",
+      with: {
+        name: `test-times-${times}`,
+        path: `${TEMP}/test-times.json`,
+        "retention-days": 7,
+      },
+    });
+  }
+});
+
+const GUARD =
+  'test -f "$RUNNER_TEMP/test-timings.json" || test "$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=test-timings-" --jq .total_count)" = 0';
+
+test("only a run on main whose test legs all passed refreshes the map, and it holds back no merge", () => {
+  const { steps = [], ...refresh } = jobs["refresh-test-timings"] ?? {};
+  expect(refresh).toEqual({
+    name: "refresh test timings",
+    needs: ["gate-set", "drive-pr-suite"],
+    if: expression(ON_MAIN),
+    "runs-on": "ubuntu-latest",
+    "timeout-minutes": 5,
+    "continue-on-error": true,
+    permissions: { contents: "read", actions: "read" },
+  });
+  // None of them may continue on error: a step that fails, the restore above
+  // all, ends the job before it saves.
+  expect(steps.map(unpinned)).toEqual([
+    { uses: "actions/checkout", with: { "persist-credentials": false } },
+    { uses: "jdx/mise-action" },
+    {
+      name: "Download the times of every test leg",
+      uses: "actions/download-artifact",
+      with: { pattern: "test-times-*", path: `${TEMP}/test-times` },
+    },
+    RESTORE,
+    {
+      name: "Stop if the cache holds timings that were not restored",
+      env: { GH_TOKEN: expression("github.token") },
+      run: GUARD,
+    },
+    {
+      name: "Blend in this run's times",
+      run: 'bun scripts/test-timings.ts refresh "$RUNNER_TEMP/test-timings.json" "$RUNNER_TEMP/test-times"',
+    },
+    {
+      name: "Keep the refreshed timings",
+      uses: "actions/cache/save",
+      with: { path: MAP, key: KEY },
+    },
+  ]);
+  expect(jobs.gates?.needs).not.toContain("refresh-test-timings");
+});
+
+test("no other job of any workflow touches the cached map", () => {
+  const handled = readdirSync(WORKFLOWS).flatMap((file) =>
+    Object.entries(jobsOf(file)).flatMap(([id, { steps = [] }]) =>
+      steps
+        .filter(
+          ({ uses, with: input }) =>
+            uses?.startsWith("actions/cache") &&
+            JSON.stringify(input).includes("test-timings"),
+        )
+        .map((step) => `${file} ${id} ${unpinned(step)?.uses}`),
     ),
   );
-  expect(handled.sort()).toEqual([
+  expect(handled).toEqual([
     "gates.yml areas actions/cache/restore",
     "gates.yml refresh-test-timings actions/cache/restore",
     "gates.yml refresh-test-timings actions/cache/save",
-    "nightly.yml refresh-test-timings actions/cache/restore",
-    "nightly.yml refresh-test-timings actions/cache/save",
-    "nightly.yml test-timings actions/cache/restore",
   ]);
-  const gates = jobsOf("gates.yml");
-  const refresh = gates["refresh-test-timings"];
-  expect(refresh?.if).toBe(
-    expression(
-      "github.event_name == 'push' && github.ref == 'refs/heads/main'",
-    ),
-  );
-  expect(jobsOf("nightly.yml")["refresh-test-timings"]?.if).toBe(
-    expression("!cancelled() && github.ref == 'refs/heads/main'"),
-  );
-  // It holds back no merge and turns no run red.
-  expect(refresh?.["continue-on-error"]).toBe(true);
-  expect(gates.gates?.needs).not.toContain("refresh-test-timings");
-  for (const { file } of RUNS)
-    expect(jobsOf(file)["refresh-test-timings"]?.steps.at(-1)?.with).toEqual({
-      path: FOLDER,
-      key: KEY,
-    });
 });
 
-test("a refresh reads the report of every sharded leg, under its own platform", () => {
-  const gates = jobsOf("gates.yml");
-  const TEMP = expression("runner.temp");
-  for (const id of ["gate-set", "drive-pr-suite"]) {
-    const steps = gates[id]?.steps ?? [];
-    const upload = steps.at(-1);
-    expect(upload?.with?.path).toBe(`${TEMP}/test-report.xml`);
-    expect(upload?.with?.name).toStartWith("test-report-");
-    expect(upload?.if).toContain(
-      "github.event_name == 'push' && github.ref == 'refs/heads/main'",
-    );
-  }
-  const copies = (file: string) =>
-    Object.values(jobsOf(file)).flatMap(({ steps }) =>
-      steps.flatMap((step) => step.env?.JIG_TEST_JUNIT_COPY ?? []),
-    );
-  expect(copies("gates.yml")).toEqual([
-    expression(
-      "matrix.shard && format('{0}/test-report.xml', runner.temp) || ''",
-    ),
-    `${TEMP}/test-report.xml`,
-  ]);
-  expect(copies("nightly.yml")).toEqual([
-    expression(
-      "matrix.shard && format('{0}/nightly-results/timings/{1}/gates-{2}.xml', runner.temp, matrix.os, strategy.job-index) || ''",
-    ),
-    `${TEMP}/nightly-results/timings/macos/drive-pr-${expression("matrix.shard")}.xml`,
-    `${TEMP}/nightly-results/timings/windows/drive-pr-${expression("matrix.shard")}.xml`,
-  ]);
-  const read = (file: string) => {
-    const steps = jobsOf(file)["refresh-test-timings"]?.steps ?? [];
-    return {
-      reports: steps.find((step) =>
-        usesAction(step, "actions/download-artifact"),
-      )?.with,
-      run: steps.flatMap((step) => step.run?.trim().split("\n") ?? []),
-    };
+const root = mkdtempSync(join(tmpdir(), "jig-timings-guard-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+test("a refresh goes on with the restored map or from a cold start, not after a restore that failed", () => {
+  const guard = (gh: string, restored: boolean) => {
+    const dir = mkdtempSync(join(root, "run-"));
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\n${gh}\n`);
+    chmodSync(join(dir, "gh"), 0o755);
+    if (restored) writeFileSync(join(dir, "test-timings.json"), "{}");
+    return Bun.spawnSync(["bash", "-e", "-c", GUARD], {
+      env: {
+        PATH: `${dir}:${process.env.PATH}`,
+        RUNNER_TEMP: dir,
+        GITHUB_REPOSITORY: "example/repo",
+      },
+      stderr: "ignore",
+    }).exitCode;
   };
-  const refresh =
-    'bun scripts/test-timings.ts refresh "$RUNNER_TEMP/test-timings"';
-  expect(read("gates.yml")).toEqual({
-    reports: { pattern: "test-report-*", path: `${TEMP}/test-reports` },
-    run: [`${refresh} linux "$RUNNER_TEMP/test-reports"`],
-  });
-  expect(read("nightly.yml")).toEqual({
-    reports: {
-      pattern: "nightly-results-*",
-      "merge-multiple": true,
-      path: `${TEMP}/nightly-results`,
-    },
-    run: ["macos", "windows"].map(
-      (os) => `${refresh} ${os} "$RUNNER_TEMP/nightly-results/timings/${os}"`,
-    ),
-  });
+  expect(guard("exit 1", true)).toBe(0);
+  expect(guard("echo 0", false)).toBe(0);
+  expect(guard("echo 3", false)).toBe(1);
+  // GitHub did not answer, so whether this is a cold start is unknown.
+  expect(guard("exit 1", false)).toBe(1);
 });
