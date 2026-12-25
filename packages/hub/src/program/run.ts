@@ -43,6 +43,9 @@ import {
 } from "./adoptions.ts";
 import { startFollowups } from "./followups.ts";
 import { startLapses } from "./lapses.ts";
+import { logUnknownWrites, startUnknownWrites } from "./unknown-writes.ts";
+import { unknownWrites } from "../effects/unknown-writes.ts";
+import { writeActions } from "../viewer/write-actions.ts";
 import { startInboxUpkeep } from "./inbox-upkeep.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { RUN_OUT_LOG_EVENTS, startRunOutWatch } from "./run-out-watch.ts";
@@ -390,6 +393,7 @@ async function serve(
     repoIcons,
     workDiff,
     releases,
+    forge,
   } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
   let pushDelivery: PushDeliveryHandle | undefined;
@@ -416,7 +420,7 @@ async function serve(
     now: clock.wallMs,
     oidc: provider?.access,
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
-    ...(intake?.forge ? { forge: intake.forge } : {}),
+    ...(forge ? { forge } : {}),
     followupThreads,
     githubParking: githubParkingFor(issueSource),
     githubCloseLabels: githubCloseLabelsFor(issueSource),
@@ -503,6 +507,7 @@ async function serve(
           verifiedHosts: identityOptions.dashboardApprovalHosts,
           generation: identityOptions.instance.generation,
         }),
+        ...writeActions({ ...views, repositoryOf, forge }),
         ...answerActions({
           ...views,
           repositoryOf,
@@ -718,6 +723,18 @@ async function serve(
       }),
     ),
   );
+  await using _unknownWrites = stopStep(
+    track,
+    "shutdown.stop-unknown-writes",
+    await startup.step("startup.unknown-writes", () =>
+      startUnknownWrites({
+        storage: authority,
+        writes: unknownWrites({ hub: authority, forge, now: clock.wallMs }),
+        clock,
+        ...logUnknownWrites(logger),
+      }),
+    ),
+  );
   await using _inboxUpkeep = stopStep(
     track,
     "shutdown.stop-inbox-upkeep",
@@ -893,12 +910,14 @@ export async function run(command: "start" | "provision", args: string[]) {
               "followups",
               "adoptions",
               "lapses",
+              "unknown-writes",
               "push",
             ],
           },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
         ...ADOPTION_LOG_EVENTS,
+        "hub.unknown-write-found": { reservationId: "identifier" },
         "hub.attempt-lapsed": {
           hostId: "identifier",
           attempt: "finite",

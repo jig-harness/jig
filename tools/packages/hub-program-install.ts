@@ -209,6 +209,8 @@ interface ServeOptions {
     child: Pick<Bun.Subprocess, "exited" | "signalCode">,
     stderr: Promise<string>,
   ) => Promise<void>;
+  /** How long the start may take, for a case whose start itself has to wait. */
+  readonly startMs?: number;
 }
 
 interface LogRow {
@@ -402,7 +404,7 @@ async function install(
         readProgramLine(child.stdout),
         errors,
         "Hub start before listeners",
-        10_000,
+        options.startMs ?? 10_000,
       );
       const { listeners, keyFingerprint } = JSON.parse(stdout);
       expect(keyFingerprint).toBe(hubKeyFingerprint);
