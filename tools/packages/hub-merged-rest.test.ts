@@ -324,6 +324,11 @@ test("the pickup label starts the rest once a person resumed it", async () => {
   await on.read({ more: merged });
   await followedUp(on);
   expect((await retry(on, await browser(on.hub), "resume")).status).toBe(200);
+  // It goes before automatic work, as any retry that a person asked for.
+  expect(on.store().askedRetries()).toMatchObject([
+    { workId: ISSUE_WORK, attempt: 1 },
+  ]);
+  expect((await rowOf(on)).reason).toContain("is queued.");
   await pickUp(on);
   expect(await claimed(on)).toMatchObject({ attempt: 2 });
 });
@@ -437,6 +442,11 @@ test("only a person tries the rest again after a pull request that was handed ov
   await followedUp(on);
   expect(await serviceRetry(on)).toMatchObject({ code: "person-required" });
   expect((await retry(on, headers, "resume")).status).toBe(200);
+  // Only a dispatch starts it, so it neither waits its turn nor came too late.
+  expect(on.store().askedRetries()).toEqual([]);
+  const { reason } = await rowOf(on);
+  expect(reason).toContain(GRANTED);
+  expect(reason).not.toContain("The retry asked for");
   await on.dispatch();
   expect(await claimed(on)).toMatchObject({ attempt: 2 });
 });

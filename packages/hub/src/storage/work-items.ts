@@ -569,13 +569,7 @@ export function workItemOperations(
       ...(repair ? { repair } : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
-      ...askedRetryField(
-        db,
-        workId,
-        sourceOpen,
-        ordered?.order.remaining,
-        newest?.attempt,
-      ),
+      ...askedRetryField(db, workId, sourceOpen, nowMs, ordered, newest),
       ...(has("offered") || ordered
         ? placement(workId, nowMs, ordered !== undefined, running)
         : {}),
