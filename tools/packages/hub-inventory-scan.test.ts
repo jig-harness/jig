@@ -680,6 +680,64 @@ describe("a scan that is interrupted goes on where it stopped", () => {
     expect(listed(reads).slice(3)).toEqual([null, "1", "2", "3", "4"]);
   });
 
+  test("while it asks about many rows, also when the Hub dies", async () => {
+    using reads = await openReads({ capacity: 5_000 });
+    const all = Array.from({ length: 103 }, (_, index) => index + 1);
+    await withPulls(reads, all);
+    const known = direct(reads).length;
+    reads.answer("JigPulls", () => pullsAnswer([]));
+    const asked = () => direct(reads).slice(known);
+    // A row that cannot be read stays missed, so only its place tells it.
+    reads.answer("JigPull", () =>
+      asked().length > 101
+        ? Promise.withResolvers<never>().promise
+        : forbiddenPull,
+    );
+    const dying = reads.scanner.scan(SCAN);
+    while (asked().length < 102) await Bun.sleep(1);
+    expect(Bun.peek.status(dying)).toBe("pending");
+    reads.answer("JigPull", ({ variables }) =>
+      pullAnswer({ number: variables.number }),
+    );
+    expect(await reads.scanner.scan(SCAN)).toMatchObject({
+      kind: "completed",
+    });
+    // The first hundred rows had their turn, and three were left.
+    expect(asked()).toHaveLength(102 + 3);
+    expect(new Set(asked()).size).toBe(103);
+  });
+
+  test("and says so when its place cannot be kept", async () => {
+    using reads = await openReads();
+    pages(reads, 2);
+    const scanner = createInventoryScanner({
+      storage: {
+        ...reads.storage,
+        recordInventoryRest: async () => ({ ok: false, code: "not-found" }),
+      },
+      readers: [reads.github],
+      scope: reads.scope,
+      refresher: reads.refresher,
+      nowMs: () => CLOCK_MS,
+      onDefect: (defect) => reads.defects.push(defect),
+    });
+    expect(await scanner.scan(SCAN)).toEqual({
+      kind: "interrupted",
+      reason: "quota-wait",
+    });
+    expect(gap(reads, PULLS, REPO_PARTITION)).toMatchObject({
+      reason: "quota-wait",
+    });
+    expect(reads.defects).toEqual([
+      {
+        stage: "read",
+        partition: REPO_PARTITION,
+        target: { kind: "pulls" },
+        cause: "not-found",
+      },
+    ]);
+  });
+
   test("but starts over once the source came back under a new authority", async () => {
     using reads = await openReads();
     pages(reads, 2);

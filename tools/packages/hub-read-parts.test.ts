@@ -10,6 +10,7 @@ import { createGithubReader } from "../../packages/hub/src/intake/index.ts";
 import { FORGE, HEAD } from "./hub-intake-fixture.ts";
 import {
   deliver,
+  forbidden,
   list,
   openReads,
   PULL,
@@ -39,6 +40,12 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
     isDraft: false,
     generation: 1,
     failing: undefined as ReturnType<typeof refused> | undefined,
+    pages,
+    reviewDecision: "REVIEW_REQUIRED",
+    /** The errors next to a page that is not asked for again. */
+    hidden: undefined as ReturnType<typeof forbidden> | undefined,
+    /** What changes just before the pages are asked for again. */
+    beforeReplay: undefined as (() => void) | undefined,
   };
   const part = <T>(
     cursor: unknown,
@@ -53,8 +60,8 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
     );
   };
   const threads = (cursor: unknown) => ({
-    totalCount: pages * PER_PAGE,
-    ...part(cursor, pages, PER_PAGE, (index) => ({
+    totalCount: state.pages * PER_PAGE,
+    ...part(cursor, state.pages, PER_PAGE, (index) => ({
       id: `thread-${index}`,
       isResolved: resolved.has(index),
       comments: { totalCount: 1, nodes: [] },
@@ -81,21 +88,25 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
       number,
       title: state.title,
       isDraft: state.isDraft,
+      reviewDecision: state.reviewDecision,
       updatedAt: state.updatedAt,
       mergeable: "MERGEABLE",
       headRef: checks(variables.checks),
       baseRef: { target: { oid: pullData().baseRefOid, file: null } },
       reviewThreads: threads(variables.threads),
     });
-  const enclosing = (fields: object) =>
-    success({
-      repository: {
-        databaseId: Number(REPOSITORY.repositoryId),
-        nameWithOwner: "Example-Owner/Sample",
-        owner: { databaseId: Number(REPOSITORY.ownerId) },
-        ...fields,
+  const enclosing = (fields: object, errors?: unknown) =>
+    success(
+      {
+        repository: {
+          databaseId: Number(REPOSITORY.repositoryId),
+          nameWithOwner: "Example-Owner/Sample",
+          owner: { databaseId: Number(REPOSITORY.ownerId) },
+          ...fields,
+        },
       },
-    });
+      errors,
+    );
   const reader = createGithubReader({
     forgeId: FORGE,
     repositories: [REPOSITORY],
@@ -120,6 +131,7 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
       asked.push(`${operation.replace("JigPull", "")} ${cursors}`.trim());
       await harness.clock.advance(state.pageMs);
       if (state.failing) return state.failing;
+      if (operation === "JigPullThreadReplay") state.beforeReplay?.();
       if (operation === "JigPullThreadReplay")
         return enclosing({
           pullRequest: {
@@ -156,6 +168,7 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
               ]),
             )
           : { pullRequest: pull(variables, Number(variables.number)) },
+        state.hidden,
       );
     },
   });
@@ -184,6 +197,7 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
           ({ status }) => status === "failed",
         ),
         title: read?.kind === "forge" ? read.observation.title : undefined,
+        coverage: facts?.coverage,
         isDraft: read?.kind === "forge" ? read.observation.isDraft : undefined,
         observedAtMs: read?.observation.observedAtMs,
       };
@@ -321,6 +335,40 @@ describe("what an earlier part got does not stand for what is there now", () => 
     });
   });
 
+  test("when its last page of threads got another one behind it", async () => {
+    const on = forge({ pages: 2, pageMs: 6_000 });
+    await on.read();
+    await on.read();
+    on.state.pageMs = 1;
+    on.state.pages = 3;
+    expect((await on.read()).end).toBe("source-moved");
+    expect(await on.read()).toMatchObject({ end: "found", open: 3 * PER_PAGE });
+  });
+
+  test.each([
+    ["a draft", { isDraft: true }],
+    ["one with another review decision", { reviewDecision: "APPROVED" }],
+  ])("when it became %s at the end of the read", async (_, change) => {
+    const on = forge();
+    await on.read();
+    on.state.pageMs = 1;
+    on.state.beforeReplay = () => Object.assign(on.state, change);
+    expect((await on.read()).end).toBe("source-moved");
+    expect((await on.read()).end).toBe("found");
+  });
+
+  test("and what the source hides on a later page makes the read partial", async () => {
+    const on = forge({ pages: 2, pageMs: 6_000 });
+    await on.read();
+    await on.read();
+    on.state.pageMs = 1;
+    on.state.hidden = forbidden("repository", "pullRequest", "author");
+    expect(await on.read()).toMatchObject({
+      end: "found",
+      coverage: "partial",
+    });
+  });
+
   test("when a check ended: the checks are read again, the threads are not", async () => {
     const on = forge();
     await on.read();
@@ -408,7 +456,7 @@ test("the Hub keeps the facts of a pull that it read in parts", async () => {
     });
   });
   reads.answer("JigPullThreadReplay", () =>
-    pullAnswer({ threadPage0: threads(null) }),
+    pullAnswer({ threadPage0: threads(null), reviewDecision }),
   );
   deliver(reads.storage);
   const pass = { limit: 10 };

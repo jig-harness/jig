@@ -3868,13 +3868,13 @@ error and the leading codes of a refusal.
   in at most 20 page reads, including a recheck when checks span multiple
   pages. One read has ten seconds. When a time limit, an outage or a spent
   allowance ends it, the Hub keeps the pages it got in memory, for up to an
-  hour, and the next read of that pull request goes on from there. That read first
-  asks again whether those pages still hold, which takes one request for the
-  threads and one for the checks, beyond the 20. If only the checks changed, it reads the
-  checks anew. If the pull request changed, it starts over. A restart starts
-  over too. Transport retries also count against the source request budget. If
-  the check results disagree across reads or a required page cannot be read,
-  readiness stays unknown.
+  hour, and the next read of that pull request goes on from there. Before that
+  read ends, it asks again whether the kept pages still hold. The request for
+  the checks counts toward the 20, and the one for the threads comes on top. If
+  only the checks changed, it reads the checks anew. If the pull request
+  changed, it starts over. A restart starts over too. Transport retries also
+  count against the source request budget. If the check results disagree across
+  reads or a required page cannot be read, readiness stays unknown.
   Standalone commit reads still take the first 100 checks. If there are more,
   or a check has an unknown state, the Hub leaves the commit's CI state
   unknown and reads it again every hour.

@@ -122,9 +122,10 @@ class CheckPages {
 }
 
 /** What a page of review threads says that can change without a trace in the
- * pull's own time of change. */
+ * pull's own time of change, and whether another page follows it. */
 export function threadEvidence(connection: unknown): string {
-  return JSON.stringify(
+  return JSON.stringify([
+    object(object(connection)?.pageInfo)?.hasNextPage,
     nodesOf(connection)?.map((node) => {
       const thread = object(node);
       return [
@@ -133,6 +134,31 @@ export function threadEvidence(connection: unknown): string {
         object(thread?.comments)?.totalCount,
       ];
     }),
+  ]);
+}
+
+/** What the last request of a read in parts compares, next to its pages. */
+export const PULL_REPLAY_FIELDS =
+  "number updatedAt state isDraft reviewDecision headRefOid headRefName baseRefOid baseRefName baseRef { target { oid } }";
+
+/** Whether `now` still shows the pull that was read. The tip of the base
+ * stands in for `baseRefOid` where the read asked for it. */
+export function isSamePull(now: Json, pull: Json): boolean {
+  const base =
+    "baseRef" in pull && pull.state === "OPEN"
+      ? targetOf(now.baseRef)?.oid
+      : now.baseRefOid;
+  return (
+    base === pull.baseRefOid &&
+    [
+      "updatedAt",
+      "state",
+      "isDraft",
+      "reviewDecision",
+      "headRefOid",
+      "headRefName",
+      "baseRefName",
+    ].every((field) => now[field] === pull[field])
   );
 }
 
@@ -184,10 +210,10 @@ export class PullRead<F extends PullPageFound> {
   stillShows(found: F, cursors: PageCursors): boolean {
     const pull = this.#shown(found);
     if (pullComparison(pull) !== this.#compared) return false;
+    this.#partial ||= found.partial;
     if (this.#managed)
       return this.#sameManagedPage(pull, found.policy, cursors);
     this.#first = { ...found, item: pull };
-    this.#partial ||= found.partial;
     return true;
   }
 

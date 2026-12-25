@@ -11,7 +11,9 @@ import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import type { CoverageGapReason } from "../storage/source-model.ts";
 import {
+  isSamePull,
   type PageCursors,
+  PULL_REPLAY_FIELDS,
   type PullPageFound,
   PullRead,
   threadEvidence,
@@ -100,7 +102,7 @@ function threadReplay(pages: readonly ThreadPage[]): PageRequest {
   const declared = pages.map((_, index) => `$threads${index}: String`);
   const fields = pages.map(
     (_, index) =>
-      `threadPage${index}: reviewThreads(first: 100, after: $threads${index}) { nodes { id isResolved comments { totalCount } } }`,
+      `threadPage${index}: reviewThreads(first: 100, after: $threads${index}) { nodes { id isResolved comments { totalCount } } pageInfo { hasNextPage } }`,
   );
   return {
     operation: REPLAY,
@@ -109,7 +111,7 @@ function threadReplay(pages: readonly ThreadPage[]): PageRequest {
         databaseId nameWithOwner
         owner { ... on User { databaseId } ... on Organization { databaseId } }
         pullRequest(number: $number) {
-          number updatedAt headRefOid
+          ${PULL_REPLAY_FIELDS}
           ${fields.join("\n")}
         }
       }
@@ -131,8 +133,7 @@ async function verifyThreads<F extends FoundPage>(
   const now = object(answer.value);
   if (!now) return unread("incomplete-read");
   const isSame =
-    now.updatedAt === pull.updatedAt &&
-    now.headRefOid === pull.headRefOid &&
+    isSamePull(now, pull) &&
     pages.every(
       ({ evidence }, index) =>
         threadEvidence(now[`threadPage${index}`]) === evidence,
@@ -295,6 +296,7 @@ export async function gatherPull<F extends FoundPage>(
   const answer = await complete(ask, part);
   // A pull of one page would only be read again.
   if (
+    !answer.ok &&
     ask.isCutShort(answer) &&
     (part.requests > 1 || part.read.nextRequest() !== undefined)
   )
