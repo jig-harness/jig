@@ -49,14 +49,14 @@ export function storedAnswer(
   rows: readonly Readonly<Record<string, unknown>>[],
   columns: readonly { readonly name: string; readonly type: number }[],
 ): Record<string, unknown>[] {
-  const reals = new Set(
-    columns.filter(({ type }) => type === REAL_TYPE).map(({ name }) => name),
-  );
+  const reals = columns
+    .filter(({ type }) => type === REAL_TYPE)
+    .map(({ name }) => name);
   return rows.map((row) =>
     Object.fromEntries(
       Object.entries(row).map(([name, value]) => [
         name,
-        reals.has(name) ? value : storedValue(value),
+        reals.includes(name) ? value : storedValue(value),
       ]),
     ),
   );
