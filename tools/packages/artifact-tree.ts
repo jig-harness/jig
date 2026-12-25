@@ -10,24 +10,20 @@ export function isNode(value: unknown): value is AstNode {
   );
 }
 
-function childNodes(node: AstNode): AstNode[] {
-  const out: AstNode[] = [];
-  for (const [key, value] of Object.entries(node)) {
-    if (key === "type" || key === "start" || key === "end") continue;
-    if (Array.isArray(value)) {
-      for (const item of value) if (isNode(item)) out.push(item);
-    } else if (isNode(value)) out.push(value);
-  }
-  return out;
-}
-
+/** Visits a node and all below it. A bundle has millions, so the walk makes no
+ * list of a node's children on its way. */
 export function walkAst(
   node: AstNode,
   visit: (node: AstNode, parent: AstNode | undefined) => void,
   parent?: AstNode,
 ): void {
   visit(node, parent);
-  for (const child of childNodes(node)) walkAst(child, visit, node);
+  for (const key in node) {
+    const value = node[key];
+    if (Array.isArray(value)) {
+      for (const item of value) if (isNode(item)) walkAst(item, visit, node);
+    } else if (isNode(value)) walkAst(value, visit, node);
+  }
 }
 
 /** The name a member expression reads: `x.name` or `x["name"]`. */

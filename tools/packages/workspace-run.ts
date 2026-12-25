@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Finding } from "../../lib/findings.ts";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { artifactFiles } from "./build-package.ts";
 import { readSnapshot } from "./boundaries.ts";
 import {
@@ -28,6 +29,37 @@ export async function runFresh(
   clearEvidence(root);
   return runTasks(root, packages, { quiet: true });
 }
+
+/** `runFresh`, which fails with turbo's output unless every task passed. */
+export async function runPassing(
+  root: string,
+  packages?: string[],
+): Promise<RunResult> {
+  const ran = await runFresh(root, packages);
+  expectSpawnExit(
+    { exitCode: ran.status, stdout: ran.output, stderr: null },
+    0,
+    `turbo in ${root}`,
+  );
+  return ran;
+}
+
+/** The tasks of this name that a run restored from the cache. */
+export const restored = (ran: RunResult, task: string): string[] =>
+  Object.entries(ran.cache)
+    .filter(([id, status]) => id.endsWith(`#${task}`) && status === "HIT")
+    .map(([id]) => id)
+    .sort();
+
+/** The packages that build an artifact. The protocol reaches each of them. */
+export const CONSUMERS = [
+  "harness",
+  "hub",
+  "app",
+  "dispatcher",
+  "front",
+  "integration",
+].map((name) => `@jig/${name}`);
 
 /** Every evidence task the packages define. */
 export function allRequired(root: string): EvidenceKey[] {

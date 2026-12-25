@@ -63,7 +63,7 @@ export function workerProgramProblems(file: string, text: string): string[] {
     )
   )
     problems.push(`${file} imports nothing, so it may not run as a module`);
-  const globals = globalStarts(program);
+  const globals = globalStarts(scopesOf(program));
   const beyond = new Set<string>();
   walkAst(program, (node, parent) => {
     const found = globals.has(node.start)
@@ -178,9 +178,12 @@ const scopesOf = (program: AstNode) =>
   }).scopes;
 
 /** Where a program uses a name that it does not declare. */
-const globalStarts = (program: AstNode, name?: string): Set<unknown> =>
+const globalStarts = (
+  scopes: ReturnType<typeof scopesOf>,
+  name?: string,
+): Set<unknown> =>
   new Set(
-    scopesOf(program)
+    scopes
       .flatMap((scope) => scope.references)
       .filter(
         ({ identifier, resolved }) =>
@@ -191,7 +194,8 @@ const globalStarts = (program: AstNode, name?: string): Set<unknown> =>
 
 /** Where a file uses the constructor that it imports, or the runtime's own. */
 function workerNames(program: AstNode): Set<unknown> {
-  const imported = scopesOf(program)
+  const scopes = scopesOf(program);
+  const imported = scopes
     .flatMap((scope) => scope.variables)
     .filter((variable) =>
       variable.defs.some(
@@ -203,7 +207,7 @@ function workerNames(program: AstNode): Set<unknown> {
     )
     .flatMap((variable) => variable.references)
     .map(({ identifier }) => identifier.range?.[0]);
-  return new Set([...imported, ...globalStarts(program, "Worker")]);
+  return new Set([...imported, ...globalStarts(scopes, "Worker")]);
 }
 
 function programOf(given: unknown): string | undefined {

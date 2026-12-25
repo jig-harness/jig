@@ -6,7 +6,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   utimesSync,
@@ -23,14 +22,35 @@ import {
   comparisonStatus,
   writeSummary,
 } from "./check.ts";
-import { commitAll, copyWorkspace } from "./scratch-workspace.ts";
+import {
+  commitAll,
+  type ScratchCopy,
+  scratchWorkspace,
+} from "./scratch-workspace.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 const SLOW = 240_000;
 const HANDLER = "packages/dispatcher/src/handlers/route-work-order.ts";
 
-let scratch: string;
-let ws: string;
+let whole: ScratchCopy;
+let light: ScratchCopy;
+
+/**
+ * Most of a run goes into reading the built programs for what they load, which
+ * `artifact-check.test.ts` covers. A case about the base or about a task that
+ * fails needs every task to run and leave evidence, but not that reading.
+ */
+function lightWorkspace(): ScratchCopy {
+  const copy = scratchWorkspace(root, "jig-check-light-");
+  const check = join(copy.ws, "tools", "packages", "artifact-check.ts");
+  renameSync(check, check.replace(".ts", "-whole.ts"));
+  writeFileSync(
+    check,
+    `export * from "./artifact-check-whole.ts";\nexport const artifactProblems = (): string[] => [];\n`,
+  );
+  commitAll(copy.ws, "read no built program");
+  return copy;
+}
 
 /** Run the command with `CI` set as given ("" leaves it unset). */
 function check(dir: string, ...args: string[]) {
@@ -65,12 +85,6 @@ function checkWith(
     },
   );
   return { ...run, text: `${run.stdout.toString()}${run.stderr.toString()}` };
-}
-
-/** Put the scratch workspace on a fresh branch off `main`. */
-function branch(name: string): void {
-  git(ws, ["checkout", "-q", "main"]);
-  git(ws, ["checkout", "-q", "-B", name]);
 }
 
 test("a step summary that cannot be written only warns", () => {
@@ -113,16 +127,18 @@ describe.skipIf(
   ),
 )("the package check command", () => {
   beforeAll(() => {
-    scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-check-")));
-    ws = join(scratch, "ws");
-    mkdirSync(ws);
-    copyWorkspace(root, ws);
+    whole = scratchWorkspace(root, "jig-check-");
+    light = lightWorkspace();
   });
-  afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+  afterAll(() => {
+    for (const copy of [whole, light])
+      if (copy) rmSync(copy.scratch, { recursive: true, force: true });
+  });
 
   test(
     "an app-only change selects the app and passes",
     () => {
+      const { ws, branch } = whole;
       branch("app-edit");
       const display = join(ws, "packages", "app", "src", "display.ts");
       writeFileSync(
@@ -141,6 +157,7 @@ describe.skipIf(
   test(
     "no change selects nothing and passes",
     () => {
+      const { ws, branch } = whole;
       branch("nothing");
       const run = check(ws, "--base", "main");
       expectSpawnExit(run, 0, "check");
@@ -152,6 +169,7 @@ describe.skipIf(
   test(
     "--all runs everything and passes",
     () => {
+      const { ws, branch } = whole;
       branch("everything");
       const run = check(ws, "--base", "main", "--all");
       expectSpawnExit(run, 0, "check");
@@ -164,6 +182,7 @@ describe.skipIf(
   test(
     "a handler moved with its mapping dropped exits 1",
     () => {
+      const { ws, branch } = light;
       branch("moved");
       renameSync(
         join(ws, HANDLER),
@@ -187,6 +206,7 @@ describe.skipIf(
   test(
     "a package script with no declared task exits 1 before anything runs",
     () => {
+      const { ws, branch } = whole;
       branch("undeclared");
       const file = join(ws, "packages", "app", "package.json");
       const doc = JSON.parse(readFileSync(file, "utf8")) as {
@@ -203,6 +223,7 @@ describe.skipIf(
   );
 
   test("a missing pinned Turborepo could not be checked: exit 2", () => {
+    const { ws, branch } = whole;
     branch("no-turbo");
     renameSync(
       join(ws, "node_modules", "turbo"),
@@ -218,12 +239,13 @@ describe.skipIf(
   });
 
   test("a directory with no Turborepo configuration could not be checked: exit 2, in process", async () => {
-    expect(await checkPackages(join(scratch, "nowhere"))).toBe(2);
+    expect(await checkPackages(join(whole.scratch, "nowhere"))).toBe(2);
   });
 
   test(
     "no merge base: a note locally, exit 2 under CI",
     () => {
+      const { ws, branch } = light;
       branch("no-base");
       const local = check(ws, "--base", "no-such-ref");
       expectSpawnExit(local, 0, "local");
@@ -238,6 +260,7 @@ describe.skipIf(
   test(
     "the base is the pull request's, unless --base names another",
     () => {
+      const { ws, branch } = light;
       branch("pr-base");
       const display = join(ws, "packages", "app", "src", "display.ts");
       writeFileSync(
@@ -278,6 +301,7 @@ describe.skipIf(
   test(
     "a base from before the boundary map passes under CI",
     () => {
+      const { ws } = light;
       git(ws, ["checkout", "-q", "main"]);
       git(ws, ["checkout", "-q", "-B", "old"]);
       git(ws, ["rm", "-q", "packages/boundaries.json"]);
@@ -296,6 +320,7 @@ describe.skipIf(
   test(
     "HEAD at the merge base runs everything under CI and nothing locally",
     () => {
+      const { ws } = light;
       git(ws, ["checkout", "-q", "main"]);
       const ci = checkIn(ws, "true", "--base", "main");
       expectSpawnExit(ci, 0, "CI");
@@ -313,6 +338,7 @@ describe.skipIf(
   test(
     "a base whose map cannot be read is not compared: exit 2 under CI, never taken for absent",
     () => {
+      const { ws } = light;
       git(ws, ["checkout", "-q", "main"]);
       git(ws, ["checkout", "-q", "-B", "unreadable"]);
       const map = join(ws, "packages", "boundaries.json");
@@ -336,6 +362,7 @@ describe.skipIf(
   test(
     "a failing task exits 1 and does not report unrelated packages as missing",
     () => {
+      const { ws, branch } = light;
       branch("failing");
       const display = join(ws, "packages", "app", "src", "display.ts");
       writeFileSync(
@@ -362,6 +389,6 @@ describe.skipIf(
   });
 
   test("a bad option is a usage error: exit 2", () => {
-    expectSpawnExit(check(ws, "--nope"), 2, "check");
+    expectSpawnExit(check(whole.ws, "--nope"), 2, "check");
   });
 });
