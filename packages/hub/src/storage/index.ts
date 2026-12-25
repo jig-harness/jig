@@ -115,7 +115,10 @@ export type {
   WorkResult,
   WorkResultReceipt,
 } from "./result.ts";
-export type { RequestReason } from "./request-reason.ts";
+export type {
+  RequestReason,
+  RequestReasonRemovalAudit,
+} from "./request-reason.ts";
 export type {
   StoredViewerRequest,
   ViewerReplayRecord,

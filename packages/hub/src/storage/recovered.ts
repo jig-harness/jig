@@ -591,11 +591,13 @@ export async function recoverHubStorage(
       writer.serving,
     ),
     requestReasonOperations(
+      writer.mutate,
       read,
       options.log,
       fence,
       writer.purge,
       writer.serving,
+      now,
       (db, requestId) => storedViewerRequest(db, requestId, now()),
     ),
   );
