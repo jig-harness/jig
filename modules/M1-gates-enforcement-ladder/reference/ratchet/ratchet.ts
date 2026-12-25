@@ -212,6 +212,7 @@ export function measure(
 
 import {
   cleanEnv,
+  allMeasured,
   copyHeadConfiguration,
   grepCountsWithCache,
   interpretCommandResult,
@@ -491,8 +492,8 @@ async function measureOwn(
 
 /**
  * Check out `commit` beside the repository and measure it with its own
- * configuration, then with the head's configuration, support files and
- * dependencies. Repository hooks and large-file filters do not run.
+ * configuration, then, unless they are the same, with the head's configuration
+ * and support files. Both use the head's dependencies. Repository hooks and large-file filters do not run.
  */
 async function measureBase(
   root: string,
@@ -539,8 +540,13 @@ async function measureBase(
       config.configs.map((c) => [c.path, ordering(c.kind, tree, c.path)]),
     );
     const own = await measureOwn(tree, config.counters);
-    copyHeadConfiguration(root, tree, config);
-    const counts = await measureAllAsync(tree, config.counters, true);
+    // A change that leaves the configuration alone gives both measurements
+    // the same inputs, so one serves for both. A counter that failed is
+    // measured again, so its failure is raised.
+    const copied = copyHeadConfiguration(root, tree, config);
+    const counts =
+      (copied ? undefined : allMeasured(own)) ??
+      (await measureAllAsync(tree, config.counters, true));
     return {
       counts,
       own,

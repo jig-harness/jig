@@ -53,7 +53,9 @@ above the chosen limit from growing, including in test files.
     warnings, so promoting a rule to an error is not a loosening. When the
     base's own configuration cannot be measured for a counter the base's
     wiring already had, that is itself a loosening, since this check cannot
-    run; for a counter new in this change it is skipped;
+    run; for a counter new in this change it is skipped. When the base already
+    holds the head's configuration and support files, byte for byte, the two
+    counts have the same inputs, so the base is counted once;
   - *declared*: a rule, plugin, preset or compiler flag that a configuration
     file sets less strictly than the base did, and a rule named only to switch
     it off. This covers rules that have no findings to measure. An override
@@ -144,6 +146,7 @@ run by `bun run quality`.
 | `ratchet.ts` | The gate and comparison flow |
 | `ratchet-changed.ts`, `ratchet-changed.test.ts` | Changed-file measurement for local per-file counters (`--changed-only`) and its self-tests |
 | `ratchet-config.ts` | Configuration parsing and strictness comparisons |
+| `ratchet-base-once.test.ts` | Self-tests for counting the base once when the change leaves its configuration alone |
 | `ratchet-common.ts`, `ratchet-types.ts` | Shared file readers and data contracts |
 | `ratchet-json.ts`, `ratchet-json.test.ts` | A counting command's JSON and what a changed command loses, and their self-tests: per-file growth fails where totals pass, a counter new in the change is measured with the head's command, unreadable output stops the gate, and dropping per-file comparison, a command that finds less, or one that moves findings to another file needs a trailer |
 | `ratchet-file-lines.ts` | Excess-line measurement |

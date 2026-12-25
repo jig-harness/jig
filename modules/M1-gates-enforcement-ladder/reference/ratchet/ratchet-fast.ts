@@ -3,7 +3,16 @@
 // - run subprocess counters concurrently with bounded concurrency and a
 //   per-command deadline, stopping the pool at the first fatal failure so
 //   every active worker settles before the caller cleans up.
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  type Stats,
+} from "node:fs";
 import { availableParallelism } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
@@ -102,22 +111,72 @@ export async function runAsync(
   return { code, stdout: stdout.text, stderr: stderr.text };
 }
 
-/** Give `tree` the head's configuration and support files. */
+function sameFile(a: string, b: string, left: Stats, right: Stats): boolean {
+  return (
+    left.size === right.size &&
+    (left.mode & 0o111) === (right.mode & 0o111) &&
+    readFileSync(a).equals(readFileSync(b))
+  );
+}
+
+function sameFolder(a: string, b: string): boolean {
+  const names = readdirSync(a).sort();
+  const others = readdirSync(b).sort();
+  return (
+    names.length === others.length &&
+    names.every(
+      (name, i) =>
+        name === others[i] && sameEntry(join(a, name), join(b, name)),
+    )
+  );
+}
+
+/**
+ * Whether two paths hold the same entries and bytes, files git ignores
+ * included. A link never counts as the same: a copied one leads out of the
+ * tree it is copied into.
+ */
+function sameEntry(a: string, b: string): boolean {
+  const left = lstatSync(a, { throwIfNoEntry: false });
+  const right = lstatSync(b, { throwIfNoEntry: false });
+  if (!left || !right) return left === right;
+  if (left.isFile() && right.isFile()) return sameFile(a, b, left, right);
+  return left.isDirectory() && right.isDirectory() && sameFolder(a, b);
+}
+
+/**
+ * Give `tree` the head's configuration and support files. Returns whether
+ * that changed anything: when it did not, counting `tree` again would repeat
+ * the count under its own configuration.
+ */
 export function copyHeadConfiguration(
   root: string,
   tree: string,
   config: RatchetConfig,
-): void {
+): boolean {
   const paths = [
     ...config.configs.map((c) => c.path),
     ...(config.support ?? []),
-  ];
+  ].filter((p) => !sameEntry(join(root, p), join(tree, p)));
   for (const p of paths) {
     rmSync(join(tree, p), { recursive: true, force: true });
     if (!existsSync(join(root, p))) continue;
     mkdirSync(dirname(join(tree, p)), { recursive: true });
     cpSync(join(root, p), join(tree, p), { recursive: true });
   }
+  return paths.length > 0;
+}
+
+/** `results` when every counter was measured, else undefined. */
+export function allMeasured(
+  results: Map<string, Measured | Error>,
+): Map<string, Measured> | undefined {
+  const measured = new Map<string, Measured>();
+  for (const [name, result] of results) {
+    if (result instanceof Error) return undefined;
+    measured.set(name, result);
+  }
+  return measured;
 }
 
 export function interpretCommandResult(
