@@ -1,7 +1,7 @@
 // Scope: whether the work on a pull request was done outside this Hub: no
 // attempt of the Hub opened it, and nobody handed it over.
 import { sql } from "drizzle-orm/sql";
-import type { Queries } from "./connection.ts";
+import { type Queries, storedInteger } from "./connection.ts";
 import { once } from "./item-facts.ts";
 import {
   type ManagedPull,
@@ -17,12 +17,21 @@ const undecidedOpenings = (
 ): ReadonlyMap<string, ReadonlySet<string>> =>
   once(db, ["undecided-openings"], () => {
     const found = new Map<string, Set<string>>();
+    // The index on the status finds the few there are, and mostly none. Only
+    // those are matched to a repository.
+    const effects = db
+      .all<{ effect: bigint }>(
+        sql`SELECT rowid AS effect FROM effect
+          WHERE p='work' AND status IN ('possibly-sent','escalated')
+            AND effect_kind='forge.write'
+            AND json_extract(target_body,'$.action')='pr-open'`,
+      )
+      .map(({ effect }) => storedInteger(effect, "effect row"));
+    if (!effects.length) return found;
     const rows = db.all<{ p: string; branch: string }>(
       sql`SELECT s.p,json_extract(e.target_body,'$.headBranch') AS branch
         FROM effect AS e CROSS JOIN (${repoScopes}) AS s
-        WHERE e.p='work' AND e.status IN ('possibly-sent','escalated')
-          AND e.effect_kind='forge.write'
-          AND json_extract(e.target_body,'$.action')='pr-open'
+        WHERE e.rowid IN (SELECT value FROM json_each(${JSON.stringify(effects)}))
           AND ${opensPullInRepo(sql`s.forge`, sql`s.repo`)}`,
     );
     for (const { p, branch } of rows)
