@@ -70,8 +70,13 @@ export async function openHealth(
   hub: Pick<TestHub, "listeners">,
   part: Part = (_name, run) => run(),
 ) {
-  const browser = await part("launch Chromium", () =>
-    chromium.launch(launchOptions()),
+  const launching = chromium.launch(launchOptions());
+  const browser = await part("launch Chromium", () => launching).catch(
+    (cause: unknown) => {
+      // A launch that ends after its caller gave up is closed when it ends.
+      launching.then((late) => late.close()).catch(() => undefined);
+      throw cause;
+    },
   );
   const page = await part("load Health", async () => {
     const opened = await browser.newPage({
@@ -84,6 +89,9 @@ export async function openHealth(
       timeout: BROWSER_WAIT_MS,
     });
     return opened;
+  }).catch(async (cause: unknown) => {
+    await browser.close().catch(() => undefined);
+    throw cause;
   });
   return {
     page,

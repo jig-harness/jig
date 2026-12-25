@@ -37,6 +37,11 @@ type Step = <T>(name: string, run: () => Promise<T>) => Promise<T>;
 
 /** Every step's measured time, printed once after the last case. */
 const times: string[] = [];
+/**
+ * The first stall. A stalled step keeps running on the shared page, so no
+ * later case uses that page.
+ */
+let stalledIn: string | undefined;
 
 /**
  * Runs one case's steps and measures each. A failed step names itself; one
@@ -60,6 +65,7 @@ async function timed(
       // Printed at once too: closing the browser after the stall may itself
       // run into the limit and hide the thrown message.
       console.error(stall.message);
+      stalledIn ??= stall.message;
       reject(stall);
     }, limitMs - NAMING_MS);
   });
@@ -166,11 +172,21 @@ function budgets(nowMs: number, spentUntilMs: number): AccountBudget[] {
 }
 
 const opened = new AsyncDisposableStack();
+
+/** Keeps what a step opened for `afterAll`, also when it opens after a stall. */
+async function own<T extends AsyncDisposable>(opening: Promise<T>): Promise<T> {
+  const value = await opening;
+  if (opened.disposed) await value[Symbol.asyncDispose]();
+  else opened.use(value);
+  return value;
+}
 let health:
   | { page: Page; clearWait(): Promise<{ status: number }> }
   | undefined;
 
 function openPage() {
+  if (stalledIn)
+    throw new Error(`the shared page is not used after a stall: ${stalledIn}`);
   if (!health) throw new Error("Health did not open: see the setup's error");
   const { page, clearWait } = health;
   const list = page.locator(".budget-list");
@@ -194,8 +210,8 @@ beforeAll(
       const { digest } = await step("build the app", () =>
         buildPackage(ROOT, "packages/app", dir),
       );
-      const hub = opened.use(
-        await step("open the Hub", () =>
+      const hub = await step("open the Hub", () =>
+        own(
           openWork(scratch, {
             relay: loadRelay(dir, digest),
             dashboardOrigin: ORIGIN,
@@ -245,10 +261,10 @@ beforeAll(
             quotaWaits: waiting ? [{ workId: ISSUE, untilMs }] : [],
           }),
         )();
-      expect((await step("report budgets", () => tell(1, true))).status).toBe(
-        200,
-      );
-      const { page } = opened.use(await openHealth(hub, step));
+      await step("report budgets", async () => {
+        expect((await tell(1, true)).status).toBe(200);
+      });
+      const { page } = await own(openHealth(hub, step));
       health = { page, clearWait: () => tell(2, false) };
     }),
   SETUP_MS,
@@ -393,7 +409,9 @@ for (const width of WIDTHS)
                 path: join(output, `accounts-${width}-${colorScheme}.png`),
               });
             });
-          await page.keyboard.press("Space");
+          await step(`${at}: close Gemini by keyboard`, () =>
+            page.keyboard.press("Space"),
+          );
         }),
       CASE_MS,
     );
@@ -403,7 +421,9 @@ test(
   () =>
     timed(REPORT_CASE_MS, async (step) => {
       const { rows, sign, clearWait } = openPage();
-      expect((await step("clear the wait", clearWait)).status).toBe(200);
+      await step("clear the wait", async () => {
+        expect((await clearWait()).status).toBe(200);
+      });
       await step("hide the sign", async () => {
         await sign.waitFor({ state: "hidden", timeout: SHOWN_MS });
         expect(await rows.first().textContent()).toContain("Limit reached");
