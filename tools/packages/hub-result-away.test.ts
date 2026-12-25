@@ -357,7 +357,5 @@ test("the card leaves when the host publishes the result", async () => {
   const { lease } = await heldBy(on);
   const card = stayAway(on);
   expect(await on.complete(lease)).toMatchObject({ ok: true });
-  expect(cardsOf(on).map(({ inboxId }) => inboxId)).not.toContain(
-    card.inboxId,
-  );
+  expect(cardsOf(on).map(({ inboxId }) => inboxId)).not.toContain(card.inboxId);
 });
