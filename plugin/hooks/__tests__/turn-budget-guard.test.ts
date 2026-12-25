@@ -902,7 +902,7 @@ test("hooks.json registers the guard before every tool call through the plugin r
   );
   if (match === null) throw new Error(`unexpected command: ${entry.command}`);
   const relative = String(match[1]);
-  expect(relative).toBe("hooks/turn-budget-guard.ts");
+  expect(relative).toBe("hooks/turn-budget-start.ts");
   expect(existsSync(join(import.meta.dir, "..", "..", relative))).toBe(true);
 });
 

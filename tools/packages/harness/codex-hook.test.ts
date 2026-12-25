@@ -294,7 +294,7 @@ test("the Codex plugin ships no hooks of its own; Claude Code's registration kee
   ).toEqual({ hooks: {} });
   expect(
     readFileSync(join(pluginRoot, "hooks", "hooks.json"), "utf8"),
-  ).toContain("turn-budget-guard.ts");
+  ).toContain("turn-budget-start.ts");
 });
 
 test("the constants the harness repeats equal the shim's, which it does not import", () => {
