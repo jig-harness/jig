@@ -21,10 +21,11 @@ const declarations = (item: string) =>
 
 /** Whether the list item that moves the database to the schema states its way
  * back. A heading, or a sentence that only mentions the words, is not a
- * declaration. */
+ * declaration. An item ends at the next item or heading, or at a blank line
+ * before an unindented paragraph. */
 const states = (notes: readonly string[], schema: number) =>
   notes
-    .flatMap((note) => note.split(/^(?=[#-] )/m))
+    .flatMap((note) => note.split(/^(?=- |#)|\n[ \t]*\r?\n(?=\S)/m))
     .filter((item) => item.startsWith("- "))
     .map((item) => item.replaceAll(/\s+/g, " ").trim())
     .some(
@@ -44,8 +45,12 @@ test("the notes of every migrating release state the way back", () => {
   const silent = Array.from(
     { length: HUB_SCHEMA_VERSION - FIRST_STATED + 1 },
     (_, at) => FIRST_STATED + at,
-  ).filter((schema) => !states(notes, schema));
-  // Add the statement to the change note: changes/README.md, "Writing one".
+  )
+    .filter((schema) => !states(notes, schema))
+    .map(
+      (schema) =>
+        `The list item that says "to schema ${schema}" needs the sentence "Way back after serving: yes." or "Way back after serving: no." (changes/README.md, "Writing one").`,
+    );
   expect(silent).toEqual([]);
 });
 
@@ -88,4 +93,15 @@ test("only a sentence of its own in the list item declares the way back", () => 
   expect(
     states(item("Way back after serving: yes. Moves to schema 14."), 14),
   ).toBe(true);
+});
+
+test("a heading or paragraph after a list item is not part of it", () => {
+  const after = (text: string) => [
+    `### Changed\n\n- Moves to schema 14.\n\n${text}\n`,
+  ];
+  expect(states(after("### Way back after serving: yes."), 14)).toBe(false);
+  expect(states(after("## Way back after serving: no."), 14)).toBe(false);
+  expect(states(after("Way back after serving: yes."), 14)).toBe(false);
+  const indented = after("  Way back after serving: yes.");
+  expect(states(indented, 14)).toBe(true);
 });
