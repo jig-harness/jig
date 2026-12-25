@@ -894,6 +894,7 @@ export async function run(command: "start" | "provision", args: string[]) {
           rows: "finite",
           bytes: "finite",
         },
+        "hub.storage-wait": { name: "identifier", milliseconds: "finite" },
         ...WEBHOOK_LOG_EVENTS,
         ...SIGN_IN_LOG_EVENTS,
         ...RUN_OUT_LOG_EVENTS,
@@ -971,6 +972,12 @@ export async function run(command: "start" | "provision", args: string[]) {
           logger.log({
             level: "warn",
             event: "hub.loop-stall",
+            fields: { ...fields },
+          }),
+        emitWait: (fields) =>
+          logger.log({
+            level: "warn",
+            event: "hub.storage-wait",
             fields: { ...fields },
           }),
       });

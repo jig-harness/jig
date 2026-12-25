@@ -54,15 +54,70 @@ export function laneFor(
   return path.startsWith("/v1/effect/") ? "effect" : "normal";
 }
 
-function lanePool(capacity: Record<Lane, number>, retryMs: number) {
+/** Lanes whose places are held for up to 30 seconds. A line there would keep a
+ * request past its deadline, so they refuse at once. */
+const LONG: ReadonlySet<Lane> = new Set(["feed", "viewer", "signIn"]);
+/** The memory that the requests in one lane's line may hold: their bodies and
+ * a round sum for everything else of a request. */
+const MAX_LINE_BYTES = 32 * 1024 * 1024;
+const REQUEST_BYTES = 8 * 1024;
+
+/** The places of each lane. A request that finds none is refused, unless the
+ * Hub is waiting for its own disk: a slow flush would otherwise turn a burst
+ * of short requests into refusals, and a forge sends a refused delivery only
+ * once. Such a request stands in line for as long as its deadline lets it. */
+function lanePool(
+  capacity: Record<Lane, number>,
+  retryMs: number,
+  isWriting: () => boolean,
+) {
   const active = new Map<Lane, number>();
-  return function enter(lane: Lane): () => void {
+  const lines = new Map<Lane, { bytes: number; waiting: Set<() => void> }>();
+
+  const leaving = (lane: Lane) => () => {
+    const waiting = lines.get(lane)?.waiting;
+    const next = waiting?.values().next().value;
+    if (waiting && next) {
+      // The place passes on to whoever has waited longest.
+      waiting.delete(next);
+      next();
+    } else active.set(lane, (active.get(lane) ?? 1) - 1);
+  };
+
+  return async function enter(
+    lane: Lane,
+    signal: AbortSignal,
+    bodyBytes = 0,
+  ): Promise<() => void> {
     const count = active.get(lane) ?? 0;
-    if (count >= capacity[lane]) {
-      throw new RequestRefusal("hub-busy", retryMs);
+    if (count < capacity[lane]) {
+      active.set(lane, count + 1);
+      return leaving(lane);
     }
-    active.set(lane, count + 1);
-    return () => active.set(lane, (active.get(lane) ?? 1) - 1);
+    const line = lines.get(lane) ?? { bytes: 0, waiting: new Set() };
+    lines.set(lane, line);
+    const bytes = bodyBytes + REQUEST_BYTES;
+    if (
+      LONG.has(lane) ||
+      line.bytes + bytes > MAX_LINE_BYTES ||
+      !(line.waiting.size > 0 || isWriting())
+    )
+      throw new RequestRefusal("hub-busy", retryMs);
+    signal.throwIfAborted();
+    const place = Promise.withResolvers<void>();
+    const giveUp = () => {
+      if (line.waiting.delete(place.resolve)) place.reject(signal.reason);
+    };
+    line.waiting.add(place.resolve);
+    line.bytes += bytes;
+    signal.addEventListener("abort", giveUp, { once: true });
+    try {
+      await place.promise;
+    } finally {
+      line.bytes -= bytes;
+      signal.removeEventListener("abort", giveUp);
+    }
+    return leaving(lane);
   };
 }
 
@@ -83,7 +138,11 @@ function uploadPool() {
   };
 }
 
-export function createLanes(config: HubLanes = {}) {
+/** `isWriting` tells whether the Hub has a decision to put on its disk. */
+export function createLanes(
+  config: HubLanes = {},
+  isWriting: () => boolean = () => false,
+) {
   const capacity = { ...DEFAULT_CAPACITY, ...config };
   const retryMs = config.retryMs ?? 2_000;
   for (const limit of [...Object.values(capacity), retryMs]) {
@@ -96,8 +155,8 @@ export function createLanes(config: HubLanes = {}) {
   }
   return {
     upload: uploadPool(),
-    authentication: lanePool(DEFAULT_CAPACITY, retryMs),
-    execution: lanePool(capacity, retryMs),
+    authentication: lanePool(DEFAULT_CAPACITY, retryMs, isWriting),
+    execution: lanePool(capacity, retryMs, isWriting),
   };
 }
 
