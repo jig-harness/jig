@@ -5,7 +5,6 @@
 // then replaces the sign-in.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { reasonOf, RenewalProblem, takeTurn } from "./credential-files.ts";
 import { readConfig } from "./config.ts";
@@ -89,10 +88,21 @@ function codeOf(text: string, callback: string, state: string): string {
   return code;
 }
 
+/** The lines of standard input. An installed program may not import
+ * `node:readline`. */
+async function* linesTyped(): AsyncGenerator<string> {
+  let begun = "";
+  for await (const text of process.stdin.setEncoding("utf8")) {
+    const lines = `${begun}${text}`.split("\n");
+    begun = lines.pop() ?? "";
+    yield* lines;
+  }
+  if (begun) yield begun;
+}
+
 /** The lines that the operator types, each within its time. */
 function typedLines() {
-  const input = createInterface({ input: process.stdin, terminal: false });
-  const lines = input[Symbol.asyncIterator]();
+  const lines = linesTyped();
   let asked: ReturnType<typeof lines.next> | undefined;
   return {
     /** The next line, or what comes some `other` way before it. The line that
@@ -118,7 +128,6 @@ function typedLines() {
       }
     },
     [Symbol.dispose]() {
-      input.close();
       process.stdin.destroy();
     },
   };
