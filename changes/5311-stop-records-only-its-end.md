@@ -6,6 +6,6 @@
   four, and the next start moves the write-ahead logs into their files. The end
   is written before the Hub waits for the disk, so a stop that meets its limit
   there still counts as clean, and a prepared Hub handover goes on without its
-  six minutes of quarantine. **Consumer action:** if you copy `hub.sqlite` or
-  `recovery-log.sqlite` of a stopped Hub by hand, copy the `-wal` file beside it
-  too. `backup` needs no change.
+  six minutes of quarantine. **Consumer action:** required at instructions. If
+  you copy `hub.sqlite` or `recovery-log.sqlite` of a stopped Hub by hand, copy
+  the `-wal` file beside it too. `backup` needs no change.
