@@ -4,6 +4,7 @@
 import type {
   HealthDayTotals,
   HealthMeasuredValue,
+  HealthMedianValue,
   HealthTotalsPayload,
 } from "@jig/protocol/health-totals";
 import { button, h, paint } from "./dom.ts";
@@ -63,13 +64,8 @@ type WindowSummary =
       readonly total: number;
       readonly count: number;
       readonly missing: number;
-      readonly gapDays: number;
     }
-  | {
-      readonly kind: "absent";
-      readonly gapDays: number;
-      readonly missing: number;
-    }
+  | { readonly kind: "absent"; readonly missing: number }
   | { readonly kind: "withheld" }
   | { readonly kind: "withdrawn"; readonly atMs: number };
 
@@ -77,7 +73,6 @@ function summarize(values: readonly HealthMeasuredValue[]): WindowSummary {
   let total = 0;
   let count = 0;
   let missing = 0;
-  let gapDays = 0;
   let withdrawnAtMs: number | undefined;
   for (const value of values) {
     if (value.kind === "withheld") return { kind: "withheld" };
@@ -85,10 +80,8 @@ function summarize(values: readonly HealthMeasuredValue[]): WindowSummary {
       withdrawnAtMs = Math.max(withdrawnAtMs ?? 0, value.atMs);
       continue;
     }
-    if (value.kind === "absent") {
-      gapDays += 1;
-      missing += value.missing;
-    } else {
+    if (value.kind === "absent") missing += value.missing;
+    else {
       total += value.total;
       count += value.count;
       missing += value.missing;
@@ -96,8 +89,8 @@ function summarize(values: readonly HealthMeasuredValue[]): WindowSummary {
   }
   if (withdrawnAtMs !== undefined)
     return { kind: "withdrawn", atMs: withdrawnAtMs };
-  if (count === 0) return { kind: "absent", gapDays, missing };
-  return { kind: "measured", total, count, missing, gapDays };
+  if (count === 0) return { kind: "absent", missing };
+  return { kind: "measured", total, count, missing };
 }
 
 function formatHours(ms: number): string {
@@ -107,8 +100,8 @@ function formatHours(ms: number): string {
   return `${hours.toFixed(1).replace(/\.0$/, "")}h`;
 }
 
-function stateLabel(value: Pick<HealthMeasuredValue, "kind">): string {
-  switch (value.kind) {
+function stateLabel({ kind }: Pick<HealthMeasuredValue, "kind">): string {
+  switch (kind) {
     case "absent":
       return "No evidence";
     case "withheld":
@@ -130,8 +123,13 @@ const cycleFigure: Figure = (value) =>
 const hoursFigure: Figure = (value) =>
   value.kind === "measured" ? formatHours(value.total) : stateLabel(value);
 
-function unmeasured(value: HealthMeasuredValue | WindowSummary): string {
-  return value.kind === "measured" && value.missing > 0
+const medianFigure = (value: HealthMedianValue) =>
+  value.kind === "measured" ? duration(value.medianMs) : stateLabel(value);
+
+function unmeasured(
+  value: HealthMeasuredValue | HealthMedianValue | WindowSummary,
+): string {
+  return "missing" in value && value.missing > 0
     ? `${reported(value.missing)} unmeasured`
     : "";
 }
@@ -153,29 +151,62 @@ function formatRange(series: readonly HealthDayTotals[]): string {
   return `${utcDate.format(first.dayStartMs)}–${utcDate.format(last.dayStartMs)} UTC`;
 }
 
-function windowNote(
+/** The days that are so, by their dates, with those in a row as one range. */
+function daysNamed(
   series: readonly HealthDayTotals[],
-  merges: WindowSummary,
-  cycle: WindowSummary,
-  hours: WindowSummary,
-): string | undefined {
-  if (
-    merges.kind === "withheld" ||
-    cycle.kind === "withheld" ||
-    hours.kind === "withheld"
-  )
-    return "Some totals rest on work outside your grant and are withheld.";
-  if (
-    merges.kind === "withdrawn" ||
-    cycle.kind === "withdrawn" ||
-    hours.kind === "withdrawn"
-  )
-    return "Some days were withdrawn after evidence was purged.";
-  if (merges.kind === "absent")
-    return `No merge facts recorded in the last ${series.length} days. Days without evidence stay gaps, never zero.`;
-  if (merges.gapDays > 0)
-    return `${reported(merges.gapDays)} of ${series.length} days without merge evidence (shown as gaps, never zero).`;
-  return undefined;
+  isSo: (day: HealthDayTotals) => boolean,
+): string {
+  const ranges: { from: number; to: number }[] = [];
+  for (const [index, day] of series.entries()) {
+    if (!isSo(day)) continue;
+    const last = ranges.at(-1);
+    if (last?.to === index - 1) last.to = index;
+    else ranges.push({ from: index, to: index });
+  }
+  const dateOf = (index: number) =>
+    utcDate.format(series[index]?.dayStartMs ?? 0);
+  return ranges
+    .map(({ from, to }) =>
+      from === to ? dateOf(from) : `${dateOf(from)}–${dateOf(to)}`,
+    )
+    .join(", ");
+}
+
+const anyIs =
+  (kind: HealthMeasuredValue["kind"]) =>
+  ({ merges, cycleTimeMs, agentDurationMs }: HealthDayTotals) =>
+    [merges, cycleTimeMs, agentDurationMs].some((value) => value.kind === kind);
+
+/** What the figures leave out, each with the days it is about. */
+function windowNotes(series: readonly HealthDayTotals[]): string[] {
+  const withheld = daysNamed(series, anyIs("withheld"));
+  const withdrawn = daysNamed(series, anyIs("withdrawn"));
+  const isGap = ({ merges }: HealthDayTotals) => merges.kind === "absent";
+  const gaps = series.filter(isGap).length;
+  // A day without merges has no cycle time to miss.
+  const untimed = daysNamed(
+    series,
+    ({ merges, cycleTimeMs }) =>
+      merges.kind === "measured" &&
+      merges.total > 0 &&
+      cycleTimeMs.kind === "absent",
+  );
+  const gapNote =
+    gaps === series.length
+      ? `No merge facts recorded in the last ${series.length} days. Days without evidence stay gaps, never zero.`
+      : `${reported(gaps)} of ${series.length} days without merge evidence (shown as gaps, never zero): ${daysNamed(series, isGap)}.`;
+  return [
+    ...(withheld
+      ? [
+          `Some totals rest on work outside your grant and are withheld: ${withheld}.`,
+        ]
+      : []),
+    ...(withdrawn
+      ? [`Some days were withdrawn after evidence was purged: ${withdrawn}.`]
+      : []),
+    ...(gaps > 0 ? [gapNote] : []),
+    ...(untimed ? [`Merged, but cycle time unknown: ${untimed}.`] : []),
+  ];
 }
 
 function unknownFigures(): HTMLElement {
@@ -273,6 +304,37 @@ function detailNodes(
   ];
 }
 
+/** The words and the figure of the cycle card: the median of the window's merges
+ * where the Hub gives one, and their average where it does not yet. */
+function cycleWords(
+  median: HealthMedianValue | undefined,
+  average: WindowSummary,
+) {
+  const words = (
+    title: string,
+    note: string,
+    figure: string,
+    value: HealthMedianValue | WindowSummary,
+  ) => ({
+    title,
+    note: [note, unmeasured(value)].filter(Boolean).join(" · "),
+    figure,
+  });
+  return median
+    ? words(
+        "Median cycle",
+        "First launch to merge · chart: daily average",
+        medianFigure(median),
+        median,
+      )
+    : words(
+        "Average cycle",
+        "First launch to merge",
+        cycleFigure(average),
+        average,
+      );
+}
+
 function trends(
   totals: HealthTotalsPayload,
   cycle: WindowSummary,
@@ -293,14 +355,11 @@ function trends(
         partial: !!partial,
       };
     });
-  const note = (text: string, summary: WindowSummary) =>
-    [text, unmeasured(summary)].filter(Boolean).join(" · ");
   return [
     trendCard({
       tone: "cycle",
-      title: "Average cycle",
-      note: note("First launch to merge", cycle),
-      figure: cycleFigure(cycle),
+      ...cycleWords(totals.cycleMedian, cycle),
+      lineTitle: "Average cycle",
       points: points(
         (day) => day.cycleTimeMs,
         cycleFigure,
@@ -310,7 +369,7 @@ function trends(
     trendCard({
       tone: "hours",
       title: "Agent hours",
-      note: note("Time agents ran", hours),
+      note: ["Time agents ran", unmeasured(hours)].filter(Boolean).join(" · "),
       figure: hoursFigure(hours),
       points: points(
         (day) => day.agentDurationMs,
@@ -508,7 +567,6 @@ export class HealthTotalsSection {
       `Daily merged pull requests (${totals.days} days)`,
     );
 
-    const note = windowNote(series, merges, cycle, hours);
     const problem =
       phase === "live" ? this.#problem : "Not live. Showing last report.";
     if (selected)
@@ -525,7 +583,7 @@ export class HealthTotalsSection {
         h("span", "eyebrow", formatRange(series)),
       ),
       ...(problem ? [h("p", "checking-text", problem)] : []),
-      ...(note ? [h("p", "muted", note)] : []),
+      ...windowNotes(series).map((note) => h("p", "muted", note)),
       ...(since === null || since < (series[0]?.dayStartMs ?? 0)
         ? []
         : [

@@ -338,6 +338,9 @@ export async function claimed(
 /** Stands in for `work.result`, which records the attempt's proposal. */
 export function recordProposal(hub: TestHub, { workId }: AttemptLease) {
   using db = new Database(hub.config.databasePath, { readwrite: true });
+  // A checkpoint from here would change the main file under the running Hub,
+  // which then pauses as if its database had been replaced.
+  db.run("PRAGMA wal_autocheckpoint=0");
   db.query(
     "UPDATE attempt SET patch_digest=?,proposal='{}' WHERE work_id=?",
   ).run(PATCH, workId);
