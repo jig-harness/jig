@@ -1,5 +1,11 @@
 // Scope: waiting for the disk without holding up the thread that serves pages.
-import { closeSync, constants, fsync as fsyncFile, openSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fsync as fsyncFile,
+  openSync,
+  realpathSync,
+} from "node:fs";
 import { open } from "node:fs/promises";
 import { promisify } from "node:util";
 import { observeWait } from "../adapters/loop-stalls.ts";
@@ -23,13 +29,17 @@ export class UnflushedCommit extends Error {
   }
 }
 
+/** SQLite keeps the log beside the file itself, not beside a link to it. */
+export const walPath = (databasePath: string) =>
+  `${realpathSync(databasePath)}-wal`;
+
 /** Flushes the write-ahead log of an open database. With `synchronous=NORMAL`
  * SQLite writes what it writes with FULL, in the same order, and leaves out
  * only the flush of this file after each commit. A commit followed by `flush`
  * is therefore as durable as one with FULL. The database must stay open, so
  * that SQLite goes on using this very file. */
 export function walFlusher(databasePath: string) {
-  const path = `${databasePath}-wal`;
+  const path = walPath(databasePath);
   let file: number | undefined;
   return {
     async flush(wait: string) {

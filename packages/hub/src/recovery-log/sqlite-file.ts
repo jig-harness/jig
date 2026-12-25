@@ -149,6 +149,8 @@ function settledChanges(path: string): number | undefined {
 const countChange = (db: Database) =>
   db.run("UPDATE log_home SET changes=changes+1");
 
+const LOCK_WAIT = "PRAGMA busy_timeout=2000";
+
 function verifyFormat(db: Database, path: string) {
   const read = (name: string) => db.query(`PRAGMA ${name}`).values()[0]?.[0];
   if (
@@ -160,7 +162,7 @@ function verifyFormat(db: Database, path: string) {
 }
 
 function configure(db: Database, path: string) {
-  db.run("PRAGMA busy_timeout=2000");
+  db.run(LOCK_WAIT);
   db.run("PRAGMA foreign_keys=ON");
   db.run("PRAGMA synchronous=FULL");
   // Purged evidence is overwritten, not only unlinked.
@@ -240,6 +242,8 @@ function connect(path: string) {
   const keeper = new Database(path, { readonly: true });
   let db: Database | undefined;
   try {
+    // Another program that closes the log locks it for a moment.
+    keeper.run(LOCK_WAIT);
     verifyFormat(keeper, path);
     const opened = new Database(path, { readwrite: true, create: false });
     db = opened;
@@ -247,6 +251,8 @@ function connect(path: string) {
     opened.transaction(() => verifyHome(opened, path)).immediate();
     return {
       db: opened,
+      /** Reads what was committed, also while `db` is in a transaction. */
+      keeper,
       close() {
         opened.close(true);
         keeper.close(true);
@@ -301,7 +307,7 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     connection?.close();
     throw faultOf(error, path);
   }
-  const { close } = connection;
+  const { close, keeper } = connection;
   const opened = identity(path);
   const copyPath = copy?.path;
   const copyDb = copy?.connection.db;
@@ -371,9 +377,12 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     );
   }
 
-  function requireCurrent(expected: RecoveryFence): RecoveryResult<void> {
+  function requireCurrent(
+    expected: RecoveryFence,
+    reader: Database = db,
+  ): RecoveryResult<void> {
     if (!validFence(expected)) return failure("invalid-input");
-    const active = readFence(db, expected.instanceId);
+    const active = readFence(reader, expected.instanceId);
     if (!active.ok) return active;
     return matchesFence(active.value, expected)
       ? success(undefined)
@@ -652,6 +661,24 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     }
   }
 
+  /** Whether the fence is current, for a caller that sends nothing under it.
+   * While a write waits for the disk it does not wait along: another start that
+   * moved the fence committed that, and the keeper sees every commit. */
+  function check<T>(
+    expected: RecoveryFence,
+    run: () => RecoveryResult<T>,
+  ): RecoveryResult<T> {
+    if (!writing) return hold(expected, run);
+    if (stopped) return failure("unavailable");
+    try {
+      requireInPlace();
+      const current = requireCurrent(expected, keeper);
+      return current.ok ? run() : current;
+    } catch (error) {
+      return refuse(error);
+    }
+  }
+
   function read<T>(
     run: () => RecoveryResult<T>,
     expected?: RecoveryFence,
@@ -686,6 +713,7 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     db,
     commit,
     write,
+    check,
     /** Run `emit` while no other process can move the fence. */
     hold: <T>(expected: RecoveryFence, emit: () => RecoveryResult<T>) =>
       whenIdle(() => hold(expected, emit)),

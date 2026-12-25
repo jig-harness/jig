@@ -30,6 +30,7 @@ import {
   issueDelivery,
   ISSUE_PARTITION,
   LINEAR_PARTITION,
+  longIssueDeliveries,
   openSources,
   pullDelivery,
   readHub,
@@ -55,7 +56,6 @@ interface Work {
 }
 
 const SKEW_MS = 300_000;
-const FIRST_MS = 1_800_000_000_000;
 const PULL = '["pull",7]';
 
 test("the installed Hub refuses an unsafe source configuration without quoting it", async () => {
@@ -734,12 +734,7 @@ test.skipIf(!postgres)(
             gitHub.pages.length > 0 && (through() ?? 0) > clock.now() - 40_000,
         );
         originalThrough = through() ?? 0;
-        const deliveries = [
-          replay,
-          ...Array.from({ length: BURST - 1 }, (_, n) =>
-            issueDelivery(new Date(FIRST_MS + n * 1000).toISOString()),
-          ),
-        ];
+        const deliveries = [replay, ...longIssueDeliveries(BURST - 1)];
         const replies = await sendBurst(anchor.owner, deliveries, (delivery) =>
           send(webhooks, delivery),
         );

@@ -20,7 +20,13 @@ import {
   viewerRepositories,
 } from "./connectors-config.ts";
 import { createDispatch } from "./dispatch.ts";
-import { checked, checkedAsync, diagnostic, Refusal } from "./failure.ts";
+import {
+  atStep,
+  checked,
+  checkedAsync,
+  diagnostic,
+  Refusal,
+} from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
 import {
   githubCloseLabelsFor,
@@ -56,6 +62,7 @@ import {
   armShutdownDeadline,
   listenerDrainMs,
   reportShutdownDeadline,
+  stopStep,
 } from "./shutdown.ts";
 import { connectPriorities } from "./priorities-command.ts";
 import { createTakeOver } from "./take-over.ts";
@@ -108,6 +115,12 @@ function viewerPickupLabels(source: IssueSource | undefined): string[] {
   );
 }
 
+/** How long each opening of the database waits for a program that is closing
+ * it. A slow disk can keep it at that for seconds, and nothing is served yet.
+ * A lock that stays ends the start at the first wait. No signal handler is
+ * installed before the listeners, so a stop ends a start that waits at once. */
+const START_WAIT_MS = 10_000;
+
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
 async function requireProvisioned(storage: Config["storage"]) {
@@ -118,41 +131,6 @@ async function requireProvisioned(storage: Config["storage"]) {
     throw new Refusal("unprovisioned-database");
   // Refuse a foreign or damaged database before the anchor's fence moves.
   await checkedAsync("storage-unavailable", database.verify);
-}
-
-type DisposableResource = {
-  [Symbol.dispose]?: () => void;
-  [Symbol.asyncDispose]?: () => unknown;
-};
-
-// Mark the disposal that is running, so a shutdown deadline can name it.
-function stopStep(
-  track: (step: string) => void,
-  step: string,
-  resource: DisposableResource,
-): AsyncDisposable;
-function stopStep(
-  track: (step: string) => void,
-  step: string,
-  resource: DisposableResource | undefined,
-): AsyncDisposable | undefined;
-function stopStep(
-  track: (step: string) => void,
-  step: string,
-  resource: DisposableResource | undefined,
-): AsyncDisposable | undefined {
-  if (resource === undefined) return undefined;
-  return {
-    async [Symbol.asyncDispose]() {
-      track(step);
-      const asyncDispose = resource[Symbol.asyncDispose];
-      if (asyncDispose !== undefined) {
-        await asyncDispose.call(resource);
-        return;
-      }
-      resource[Symbol.dispose]?.call(resource);
-    },
-  };
 }
 
 // One deadline over the whole stop (listeners, storage, and logger flush),
@@ -255,8 +233,8 @@ async function serve(
   startup: StartupLog,
 ) {
   const track = (step: string) => shutdown.step(step);
-  const { storage, server, expectedManifestDigest, expectedPackageDigest } =
-    config;
+  const { server, expectedManifestDigest, expectedPackageDigest } = config;
+  const storage = { ...config.storage, openWaitMs: START_WAIT_MS };
   await startup.step("startup.verify", () =>
     observeLoopPass("startup.verify", () => requireProvisioned(storage)),
   );
@@ -954,6 +932,7 @@ export async function run(command: "start" | "provision", args: string[]) {
       clock,
       log: (input) => logger.log(input),
       sinceMs: startedAtMs,
+      refused: atStep,
     });
     startup.record("startup.config", startedAtMs);
     if (!loaded.ok) {

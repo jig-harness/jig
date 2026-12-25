@@ -3,6 +3,7 @@
 import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { strict as assert } from "node:assert";
+import { symlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
   enableLoopStalls,
@@ -63,12 +64,19 @@ function heldDisk() {
 }
 
 const settled = async (promise: Promise<unknown>) => {
+  let done = false;
+  void promise.then(() => (done = true));
   await Bun.sleep(5);
-  return (
-    (await Promise.race([promise.then(() => "settled"), "waiting"])) !==
-    "waiting"
-  );
+  return done;
 };
+
+test("the helper tells a settled promise from a waiting one", async () => {
+  expect(await settled(Promise.resolve())).toBe(true);
+  expect(await settled(Promise.withResolvers<void>().promise)).toBe(false);
+});
+
+const levelOf = (db: Database) =>
+  Number(db.query("PRAGMA synchronous").values()[0]?.[0]);
 
 function commitsIn(path: string) {
   using db = databaseAt(path, { readonly: true });
@@ -78,15 +86,13 @@ function commitsIn(path: string) {
 }
 
 test.skipIf(onPostgres)(
-  "a decision waits for the log, the database and the run file in turn, and the loop goes on",
+  "a decision waits for the log, the database and the run file in turn",
   async () => {
     using f = recoveryFixture();
     using hub = await open(f);
     const path = f.config.databasePath;
     const before = commitsIn(path);
     using held = heldDisk();
-    let turns = 0;
-    const ticking = setInterval(() => turns++, 1);
     const decided = hub.recordDirectoryGrant(grant);
 
     const log = await held.next(LOG);
@@ -102,8 +108,60 @@ test.skipIf(onPostgres)(
     expect(await settled(decided)).toBe(false);
     run();
     expect(await decided).toEqual(accepted);
-    clearInterval(ticking);
-    expect(turns).toBeGreaterThan(5);
+  },
+);
+
+test.skipIf(onPostgres)(
+  "no COMMIT of a serving Hub waits for the disk itself, and the log is on FULL again",
+  async () => {
+    using f = recoveryFixture();
+    using hub = await open(f);
+    const commits: [string, unknown][] = [];
+    const run = Database.prototype.run;
+    using spy = spyOn(Database.prototype, "run");
+    spy.mockImplementation(function (this: Database, sql, ...rest) {
+      if (sql === "COMMIT")
+        commits.push([basename(this.filename), levelOf(this)]);
+      return run.call(this, sql, ...rest);
+    });
+    expect(await hub.recordDirectoryGrant(grant)).toEqual(accepted);
+    const levels = (file: string) =>
+      commits.filter(([name]) => name === file).map(([, level]) => level);
+    // NORMAL is 1 and FULL is 2. The first write of a run folds the log, and
+    // everything but the append itself is on FULL.
+    expect(levels("anchor.sqlite")).toEqual([1, 2, 2]);
+    expect(levels("hub.sqlite")).toEqual([1]);
+  },
+);
+
+test.skipIf(onPostgres)(
+  "a Hub whose database is named by a link serves",
+  async () => {
+    using f = recoveryFixture();
+    const link = join(f.dir, "link.sqlite");
+    symlinkSync(f.config.databasePath, link);
+    using hub = await open({
+      ...f,
+      config: { ...f.config, databasePath: link },
+    });
+    expect(await hub.recordDirectoryGrant(grant)).toEqual(accepted);
+    expect(hub.serving()).toBe(true);
+  },
+);
+
+test.skipIf(onPostgres)(
+  "whether the Hub still decides is answered while a write waits for the disk",
+  async () => {
+    using f = recoveryFixture();
+    using hub = await open(f);
+    using held = heldDisk();
+    const decided = hub.recordDirectoryGrant(grant);
+    for (const file of [LOG, DATABASE, RUN]) {
+      const flush = await held.next(file);
+      expect(await hub.ready()).toBe(true);
+      flush();
+    }
+    expect(await decided).toEqual(accepted);
   },
 );
 
@@ -287,11 +345,18 @@ test("a Hub that takes over during a flush finds the entry, and the old one writ
   using held = heldDisk();
   const appended = old.append(entry("one", EMPTY_RECOVERY_CHECKPOINT));
   const flush = await held.next("log.sqlite-wal");
+  expect(await old.withCurrentFence(initialFence, () => true, "check")).toEqual(
+    { ok: true, value: true },
+  );
   // The fence moves behind the entry, never before it.
   const moved = await coordinator.advanceFence(initialFence, "reconcile");
   assert(moved.ok);
   const head = await readHead(taker, moved.value);
   expect(head.seq).toBe(1);
+  // The old Hub finds out at once, although its write still waits.
+  expect(await old.withCurrentFence(initialFence, () => true, "check")).toEqual(
+    { ok: false, code: "stale-fence" },
+  );
   flush();
   expect(await appended).toMatchObject({ ok: true, value: { seq: 1 } });
   expect(await old.append(entry("two", head))).toEqual({

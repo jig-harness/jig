@@ -1,6 +1,7 @@
 import { askedRetryOperations } from "./asked-retries.ts";
 import { reviewerHealthOperations } from "./reviewer-health.ts";
 import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
+import { inNoHurry, writeFirst, writerTurns } from "../adapters/writer-turn.ts";
 import { baseMergeabilityOperations } from "./base-mergeability.ts";
 import { mergePublisherOperations } from "./merge-publisher.ts";
 import { mergeWishOperations } from "./merge-wishes.ts";
@@ -28,7 +29,7 @@ import {
   type ListenerStorageConfig,
   type Mutate,
   type Queries,
-  orderedPartitions,
+  lockedHead,
   readHead,
   refuse,
   readQuery,
@@ -70,6 +71,7 @@ import {
 } from "./hosts.ts";
 import { joinOperations } from "./joins.ts";
 import { cycleUpkeep } from "./measurement/cycle-upkeep.ts";
+import { forgetDays } from "./measurement/day-pages.ts";
 import { measurementOperations } from "./measurement/index.ts";
 import { modelPerformanceOperations } from "./measurement/model-performance.ts";
 import { purgedThrough } from "./purged.ts";
@@ -188,7 +190,7 @@ function coordinatorWriter(
   const { run: file, writes } = store;
   const listeners = new Set<() => void>();
   let keysOf = options.pushTransitionKeys;
-  let turn = Promise.resolve();
+  const take = writerTurns();
   let pending = 0;
   let paused = false;
   let disposed = false;
@@ -207,19 +209,16 @@ function coordinatorWriter(
     }
   }
 
-  /** Decisions and signatures take the one writer in arrival order. A caller
-   * that waited sees the outcome of everything ahead of it, including a pause. */
+  /** Decisions and signatures take the one writer by turns. A caller that
+   * waited sees the outcome of everything ahead of it, including a pause. */
   async function exclusively<T>(run: () => Promise<T>): Promise<T> {
-    const previous = turn;
-    const next = Promise.withResolvers<void>();
-    turn = next.promise;
     pending += 1;
-    await previous;
+    const end = await take();
     try {
       return await measureLoopWork(run);
     } finally {
       finish();
-      next.resolve();
+      end();
     }
   }
 
@@ -315,13 +314,6 @@ function coordinatorWriter(
     }
   }
 
-  function lockedHead(partition: string, alsoLock: readonly string[]) {
-    for (const key of orderedPartitions([partition, ...alsoLock])) {
-      if (!readHead(db, key)) return undefined;
-    }
-    return readHead(db, partition);
-  }
-
   /** `discarded` counts the row changes that `decide` made and undid. */
   const decision = <Result extends Decision>(
     partition: string,
@@ -331,7 +323,7 @@ function coordinatorWriter(
     discarded: () => bigint,
   ) =>
     write(async (position, beginDurableWrite) => {
-      const local = lockedHead(partition, alsoLock);
+      const local = lockedHead(db, partition, alsoLock);
       if (!local) return refuse("missing-partition");
       const previous = checkpoint(local);
       const opId = randomUUID();
@@ -397,7 +389,7 @@ function coordinatorWriter(
           recorded = entry;
         });
       });
-      for (const decided of listeners) decided();
+      for (const decided of listeners) inNoHurry(decided);
       return outcome;
     });
 
@@ -467,7 +459,8 @@ function coordinatorWriter(
     emit: () => T,
     host?: Omit<CheckedHost, "nowMs">,
   ): Promise<RecoveryResult<T> | typeof grantStale> {
-    return exclusively<RecoveryResult<T> | typeof grantStale>(async () => {
+    // An answer has a reader who waits, and signing it costs no flush.
+    const signed = async () => {
       if (paused || disposed) return failure("unavailable");
       try {
         store.begin();
@@ -491,7 +484,10 @@ function coordinatorWriter(
         diagnose(options.onFailure, error, recorded);
         return failure("unavailable");
       }
-    });
+    };
+    return writeFirst(() =>
+      exclusively<RecoveryResult<T> | typeof grantStale>(signed),
+    );
   }
 
   /** Whether this writer can still decide: it was not paused or disposed, its
@@ -511,7 +507,7 @@ function coordinatorWriter(
       if (blocked && isPaused(blocked)) pause(error);
       return false;
     }
-    const held = await options.log.withCurrentFence(fence, () => true);
+    const held = await options.log.withCurrentFence(fence, () => true, "check");
     if (!held.ok) pauseForGood(held.code);
     return held.ok && !paused && !disposed;
   }
@@ -529,8 +525,9 @@ function coordinatorWriter(
       if (!erased.ok) return pause(erased.code, entry);
       if (disposed) return pause();
       applyPurgeMarkers(db, [marker]);
+      forgetDays(db);
       await file.commitServing(cycles.reset);
-      for (const decided of listeners) decided();
+      for (const decided of listeners) inNoHurry(decided);
       return changed;
     });
 

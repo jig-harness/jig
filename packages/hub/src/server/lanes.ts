@@ -37,6 +37,10 @@ export const REQUEST_DEADLINE_MS: Record<Lane, number> = {
   signIn: 40_000,
 };
 
+/** Whether a request of this lane has only seconds to be answered. */
+export const isUrgent = (lane: Lane): boolean =>
+  REQUEST_DEADLINE_MS[lane] <= 5_000;
+
 export function laneFor(
   listener: HubListener,
   path: string,
@@ -54,8 +58,13 @@ export function laneFor(
   return path.startsWith("/v1/effect/") ? "effect" : "normal";
 }
 
-/** How many requests may stand in line for one lane. */
-const MAX_LINE = 256;
+/** Lanes whose places are held for up to 30 seconds. A line there would keep a
+ * request past its deadline, so they refuse at once. */
+const LONG: ReadonlySet<Lane> = new Set(["feed", "viewer", "signIn"]);
+/** The memory that the requests in one lane's line may hold: their bodies and
+ * a round sum for everything else of a request. */
+const MAX_LINE_BYTES = 32 * 1024 * 1024;
+const REQUEST_BYTES = 8 * 1024;
 
 /** The places of each lane. A request that finds none is refused, unless the
  * Hub is waiting for its own disk: a slow flush would otherwise turn a burst
@@ -67,14 +76,14 @@ function lanePool(
   isWriting: () => boolean,
 ) {
   const active = new Map<Lane, number>();
-  const lines = new Map<Lane, Set<() => void>>();
+  const lines = new Map<Lane, { bytes: number; waiting: Set<() => void> }>();
 
   const leaving = (lane: Lane) => () => {
-    const line = lines.get(lane);
-    const next = line?.values().next().value;
-    if (line && next) {
+    const waiting = lines.get(lane)?.waiting;
+    const next = waiting?.values().next().value;
+    if (waiting && next) {
       // The place passes on to whoever has waited longest.
-      line.delete(next);
+      waiting.delete(next);
       next();
     } else active.set(lane, (active.get(lane) ?? 1) - 1);
   };
@@ -82,26 +91,34 @@ function lanePool(
   return async function enter(
     lane: Lane,
     signal: AbortSignal,
+    bodyBytes = 0,
   ): Promise<() => void> {
     const count = active.get(lane) ?? 0;
     if (count < capacity[lane]) {
       active.set(lane, count + 1);
       return leaving(lane);
     }
-    const line = lines.get(lane) ?? new Set<() => void>();
+    const line = lines.get(lane) ?? { bytes: 0, waiting: new Set() };
     lines.set(lane, line);
-    if (line.size >= MAX_LINE || !(line.size > 0 || isWriting()))
+    const bytes = bodyBytes + REQUEST_BYTES;
+    if (
+      LONG.has(lane) ||
+      line.bytes + bytes > MAX_LINE_BYTES ||
+      !(line.waiting.size > 0 || isWriting())
+    )
       throw new RequestRefusal("hub-busy", retryMs);
     signal.throwIfAborted();
     const place = Promise.withResolvers<void>();
     const giveUp = () => {
-      if (line.delete(place.resolve)) place.reject(signal.reason);
+      if (line.waiting.delete(place.resolve)) place.reject(signal.reason);
     };
-    line.add(place.resolve);
+    line.waiting.add(place.resolve);
+    line.bytes += bytes;
     signal.addEventListener("abort", giveUp, { once: true });
     try {
       await place.promise;
     } finally {
+      line.bytes -= bytes;
       signal.removeEventListener("abort", giveUp);
     }
     return leaving(lane);

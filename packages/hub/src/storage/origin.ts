@@ -12,8 +12,8 @@ import {
 import { observeLoopPass } from "../adapters/loop-stalls.ts";
 import type { RecordedRun } from "../recovery-log/port.ts";
 import { readAlone, unreadable } from "./alone.ts";
-import { overwriteFlushed, walFlusher } from "./disk-flush.ts";
-import { HubStorageError } from "./connection.ts";
+import { overwriteFlushed, walFlusher, walPath } from "./disk-flush.ts";
+import { HubStorageError, LOCK_WAIT_MS } from "./connection.ts";
 import { migrateHub } from "./schema.ts";
 import { BACKUP_APPLICATION_ID, HUB_APPLICATION_ID } from "./version.ts";
 
@@ -79,14 +79,28 @@ export interface DatabaseFiles {
   readonly foreignLog: boolean;
 }
 
+/** Open the database to read it, and wait for a lock: the last program to close
+ * it locks it whole while it moves the log into the main file, which takes as
+ * long as the disk does. */
+export function openToRead(
+  databasePath: string,
+  waitMs = LOCK_WAIT_MS,
+): Database {
+  const db = new Database(databasePath, { readonly: true });
+  db.run(`PRAGMA busy_timeout=${waitMs}`);
+  return db;
+}
+
 /** Look at the files without changing them or taking a lock a writer sees. A
  * log continues the main file only if that file already holds everything that
  * was checkpointed before the log began. */
-export function inspectDatabase(databasePath: string): DatabaseFiles {
+export function inspectDatabase(
+  databasePath: string,
+  waitMs?: number,
+): DatabaseFiles {
   // The main file only moves forward, so read it after the whole.
   const whole = attempt(() => {
-    using db = new Database(databasePath, { readonly: true });
-    db.run("PRAGMA busy_timeout=1000");
+    using db = openToRead(databasePath, waitMs);
     return readOrigin(db);
   });
   const alone = attempt(() =>
@@ -161,9 +175,13 @@ export function isLastRun(
 export const sameDatabase = (
   databasePath: string,
   recorded: RecordedRun | undefined,
+  waitMs?: number,
 ) =>
   isLastRun(databasePath, recorded, () => {
-    const { progress, main, foreignLog } = inspectDatabase(databasePath);
+    const { progress, main, foreignLog } = inspectDatabase(
+      databasePath,
+      waitMs,
+    );
     return main && !foreignLog ? progress : undefined;
   });
 
@@ -233,6 +251,7 @@ export function runCommits(
   let known = stamp(databasePath);
   let folded = readOrigin(sqlite).folded;
   const wal = walFlusher(databasePath);
+  const logPath = walPath(databasePath);
   if (main && behind(folded, main)) folded = main;
   sqlite.run("PRAGMA wal_autocheckpoint=0");
 
@@ -251,8 +270,7 @@ export function runCommits(
   /** Whether no other program has changed the main file. */
   const unchanged = () => known !== undefined && stamp(databasePath) === known;
   const isLogFull = () =>
-    (statSync(`${databasePath}-wal`, { throwIfNoEntry: false })?.size ?? 0) >
-    logLimitBytes;
+    (statSync(logPath, { throwIfNoEntry: false })?.size ?? 0) > logLimitBytes;
 
   /** Fold a full log. One that cannot be folded now stays for the next commit
    * or reader, and one beside a replaced file stays for good. */

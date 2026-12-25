@@ -63,6 +63,7 @@ export async function createHubIdentity({
     context,
     viewers,
     repositoryOf,
+    merge?.looked,
     pullReader,
   );
   const mergeOptions: MergeOptions = {

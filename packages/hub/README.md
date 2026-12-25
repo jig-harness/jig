@@ -2306,6 +2306,37 @@ head as it was, the Hub offers no more and [Work](#follow-the-work) says that a
 person takes over. A round counts once it was claimed, also when its host
 stopped. A commit that someone else pushes lifts the second limit.
 
+The Inbox then shows a card that says why the rounds stopped and links to the
+pull request. So it does when a wait expired, or when machines keep finding the
+pull request held or closed. Where GitHub answered for an hour without the
+evidence a round needs, the card says that Jig could not read enough of the pull
+request and since when. A person whose grant allows `work.operate` on the
+repository has two answers there, and a service has none:
+
+- **One more round** makes exactly one more round due at the head the card
+  shows. The Hub first reads the pull request again, and offers the round only
+  after a read that began after the press shows that the head still needs one.
+  After the round limits or refusals by machines, the request waits for that
+  read, however long reads fail, and Work says since when the pull request has
+  not been read. After an expired wait, the card is back an hour after the press
+  unless a read has shown something else. In both cases a card also comes when
+  the answers lack evidence for an hour. The Hub refuses the press once the
+  head, the newest attempt or the state has changed, while an attempt runs, and
+  while nobody knows how an effect ended. The start of that round, another head,
+  the end of the pull request or a stop ends the request for good, also when the
+  earlier head comes back. A request that started no round ends after 28 days.
+  Until then an offer that no machine claims in time is made again. The card has
+  no such button while no round could start, for instance while checks of the
+  head still run.
+- **Stop here** stops the pull request. The Hub starts no more work on it and
+  does not merge it. Work shows the stop, and a person releases it there. The
+  release alone starts no round beyond the limits, also when somebody had asked
+  for one more before the stop.
+
+The Hub keeps both as requests in the name of the person, so they outlast a
+restart and a restore. The card leaves the Inbox once the Hub reads that the
+pull request was merged or closed, wherever that happened.
+
 In repositories named by `resolveThreads` in `publisher.json`, the publisher
 resolves a thread when the round reports it as fixed, the fix is on the branch,
 and the round has replied. A thread that was only answered, declined, or left
@@ -3971,6 +4002,14 @@ hidden, moved or failed read keeps the row and marks it unverified. A scan
 that stops before its last page changes no row. One that stops later reports
 why, with the rows it had removed.
 
+A scan that a time limit, a spent allowance, an outage or a restart interrupts
+keeps its place in the database, and the next one goes on from there: with the
+next page, the next missing item or the next open pull request. So a large
+repository is covered in parts, and no page is asked for twice, except the one
+the scan stopped at. It starts over when the source refuses the place, when the
+repository's binding changed, or when it got no further for a day. The scan
+that a delivery repair starts keeps no such place.
+
 ### What the Hub schedules
 
 `startSourceSchedule` runs in the started Hub until it stops. Every partition
@@ -4004,8 +4043,8 @@ and every scan has its own turn, so a busy source holds up no other.
   missing, the Hub stops asking. Correct the cause and restart the Hub: it asks
   again within 30 seconds.
 - **Scans.** It starts a scan of each repository and team every hour. One that
-  did not finish starts again after five minutes, or when the hold that stopped
-  it ends.
+  did not finish goes on after five minutes, or when the hold that stopped it
+  ends.
 - **Listings.** Every five minutes it lists the open issues of each GitHub
   repository (up to ten pages of 100, newest change first) and each Linear team
   (up to twenty pages of 50, excluding `completed`, `canceled`, `duplicate` and
@@ -4129,9 +4168,15 @@ yet, and the Hub does not read the disks of other hosts.
   direct read confirms the closure.
 - Managed pull readiness reads checks and review threads past their first 100
   in at most 20 page reads, including a recheck when checks span multiple
-  pages. Transport retries also count against the source request budget. If
-  the check results disagree across reads or a required page cannot be read,
-  readiness stays unknown.
+  pages. One read has ten seconds. When a time limit, an outage or a spent
+  allowance ends it, the Hub keeps the pages it got in memory, for up to an
+  hour, and the next read of that pull request goes on from there. Before that
+  read ends, it asks again whether the kept pages still hold. The request for
+  the checks counts toward the 20, and the one for the threads comes on top. If
+  only the checks changed, it reads the checks anew. If the pull request
+  changed, it starts over. A restart starts over too. Transport retries also
+  count against the source request budget. If the check results disagree across
+  reads or a required page cannot be read, readiness stays unknown.
   Standalone commit reads still take the first 100 checks. If there are more,
   or a check has an unknown state, the Hub leaves the commit's CI state
   unknown and reads it again every hour.
@@ -4586,6 +4631,15 @@ pass in a row on, each one is the log's `hub.measurement` event with the fault
 `time-untrusted`. A step that fails is the same event, with the kind of
 partition and the code of the refusal or the kind of the error.
 
+A finished day is counted in pages of at most 200 stored facts, or 25 in the
+work partition, where a fact costs more reads. Each page is a decision of its
+own, so listeners run between two of them. The pages stay in memory, and the
+last decision stores all totals of the day at once. A Hub that stops in between
+has stored nothing of that day and counts it again. Evidence that arrives
+meanwhile has its page counted again. The report of a run has the whole day
+counted again, because it can change which claim of a charge counts. Confirmed
+charges are read together in the last decision.
+
 ### Reading measurements
 
 `measurementRows` answers the single facts of one partition,
@@ -4668,7 +4722,8 @@ The [matrix suite](../../tools/design/hub-storage-measurement.test.ts) records
 and reads back every stored fact. The
 [charge](../../tools/design/hub-storage-measurement-charges.test.ts),
 [retention](../../tools/design/hub-storage-measurement-retention.test.ts),
-[scope](../../tools/design/hub-storage-measurement-scope.test.ts) and
+[scope](../../tools/design/hub-storage-measurement-scope.test.ts),
+[paging](../../tools/design/hub-storage-measurement-day-pages.test.ts) and
 [upkeep](../../tools/design/hub-storage-measurement-upkeep.test.ts) suites
 cover the rest on a Hub with its recovery log.
 

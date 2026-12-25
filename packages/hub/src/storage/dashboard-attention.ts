@@ -3,7 +3,9 @@ import {
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
+import { REPAIR_READ_BOUND_MS } from "../drives/round.ts";
 import { followupWaitDeadlinesAfter } from "./followup-waits.ts";
+import { askedRoundDeadlinesAfter } from "./one-more-round.ts";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { controlInForce } from "./controls-in-force.ts";
 import { resultAwayDeadlinesAfter } from "./lapse.ts";
@@ -187,6 +189,7 @@ export function dashboardDeadline(db: Queries, nowMs: number): number {
       UNION ALL SELECT min(at) FROM (${readinessDeadlinesAfter(nowMs)})
       UNION ALL SELECT min(at) FROM (${repairWaitDeadlinesAfter(nowMs)})
       UNION ALL SELECT min(at) FROM (${standingWaitDeadlinesAfter(nowMs)})
+      UNION ALL SELECT min(at) FROM (${askedRoundDeadlinesAfter(nowMs, REPAIR_READ_BOUND_MS)})
       UNION ALL SELECT min(${wishUntil}) FROM merge_wish WHERE p='work'
         AND json_extract(body,'$.wish.stage') IN ('waiting','checking','sending') AND ${wishUntil}>${nowMs}
     )

@@ -59,7 +59,7 @@ transfer. Use UTF-8 byte order for identifiers and encoded sort keys.
 
 | Adapter | Physical choices | Transaction boundary |
 | --- | --- | --- |
-| SQLite | Local file, integer affinity for `BIGINT`, `BINARY` comparison, foreign keys on for each connection, write-ahead logging and full synchronization | One gated writer, `BEGIN IMMEDIATE` before deciding. Keep read transactions short and checkpoint outside decisions. |
+| SQLite | Local file, integer affinity for `BIGINT`, `BINARY` comparison, foreign keys on for each connection, write-ahead logging, and each commit on the disk before it is acknowledged | One gated writer, `BEGIN IMMEDIATE` before deciding. Keep read transactions short and checkpoint outside decisions. |
 | PostgreSQL | Dedicated UTF-8 database with C collation, `BIGINT`, synchronous commit, logged tables, partial and composite B-tree indexes as shown | Read committed, with a transaction-level advisory lock before reading decision inputs, so one decision at a time in the whole database. Use fresh statements after locking. Use repeatable read for snapshot construction. |
 
 Define the storage interface around complete operations. Both engines run the
@@ -198,8 +198,8 @@ table leaves out.
 | `coverage-gap` | Source target, or the whole scope of a scan, in its source partition | The target | The `status` (`open` or `closed`), the closed-list `reason` nobody could read it, `holdUntilAtMs` for the earliest retry when known, and the `watermark` the target had when the gap was written | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-08` | `OP-SRC-03`, `OP-SRC-04`, through the refresh queue |
 | `link` | Item, producer, source scope and fact family, in the item's partition | The item | One change to a producer's set of links: `producer`, `scope`, `factFamily`, `sourceRevision`, the whole set now `asserted` and the links `retracted` | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-05`, `OP-SRC-08` | The hub, for the history behind `item_edge` |
 | `linear-listing` | Team, in the tracker workspace partition | The team | The `backfill` position and the `changes` window. The Hub keeps the latest revision so a restart can resume both listings | `OP-SRC-04` | `OP-SRC-04` |
-| `inventory-scan` | Scan boundary ID, in the source partition | The canonical scope | The `scope`, `grantRevision`, `issuedTo` (the host of the connector that asked, or null for the Hub's own scan), `baselineEvidenceRevision`, `issuedAtMs`, `expiresAtMs` and, in the revision that closes the enumeration, `completedAtMs`. `settling` is `mark` or `remove` while rows that the scan missed are left, else null | `OP-SRC-08` | `OP-SRC-08` |
-| `inventory-page` | Scan boundary ID, in the source partition, with the page sequence as revision | The canonical scope | The `presentIds` one page named, the `totalPages` it declared and whether it makes the enumeration `complete` | `OP-SRC-08` | `OP-SRC-08` |
+| `inventory-scan` | Scan boundary ID, in the source partition | The canonical scope | The `scope`, `grantRevision`, `issuedTo` (the host of the connector that asked, or null for the Hub's own scan), `baselineEvidenceRevision`, `issuedAtMs`, `expiresAtMs` and, in the revision that closes the enumeration, `completedAtMs`. `settling` is `mark` or `remove` while rows that the scan missed are left, else null. `rest` is where an interrupted scan of the Hub's own goes on (`step`, `cursor` and `after`), else null | `OP-SRC-08` | `OP-SRC-08` |
+| `inventory-page` | Scan boundary ID, in the source partition, with the page sequence as revision | The canonical scope | The `presentIds` one page named, the `totalPages` it declared, whether it makes the enumeration `complete` and `next`, the source's cursor of the page after it, or null | `OP-SRC-08` | `OP-SRC-08` |
 | `inventory-deletion` | Item, in its source partition | The scan boundary ID | The `scanBoundaryId`, `grantRevision`, the last `sourceRevision` and `evidenceRevision` of the deleted row, `verifiedAtMs` and `hubVerificationDigest` | `OP-SRC-08` | `OP-SRC-08`, and `OP-SRC-05` and `OP-SRC-06`, whose older reports cannot bring the item back |
 | `source-binding` | Repository or tracker namespace, in the directory partition | The owner's account or workspace, by its stable ID | One version of a [source binding](../../GLOSSARY.md#source-binding) that the hub keeps itself: `subject`, `record` (a `ModeRecord`, linked to the version before it) and the operating-system `actor`. No version is removed, because each one proves the next | `OP-ID-11`, through the operator's `bind-source` command | `OP-ID-11`, and the hub's decisions that offer work or admit a merge |
 | `source-owner` | Forge account or tracker workspace, in the directory partition | The owner's account or workspace, by its stable ID | The `owner`, the `recoveryEpoch` the operator last confirmed it in, the operating-system `actor`, `inRegistry` once the bindings went into a registry, which then alone answers for them, and `otherHubs`: by source, the instance ID of another hub that was seen there since the last confirmation | `OP-ID-11`, through the operator's `bind-source` command | `OP-ID-11`, and the hub's decisions that offer work or admit a merge |
@@ -632,6 +632,16 @@ the scan's `settling` names what to do with them, and later writes go on, also
 after the boundary ended or the Hub started again. A scan changes no row once another scan of its
 scope that began later is complete.
 
+The Hub's own hourly scan can be interrupted: by a time limit, a spent
+allowance, an outage or a restart. Its place is in its events, so the next part
+goes on from there: with the next page, with the next missed row or with the
+next open pull request. If the boundary has ended meanwhile, the next part gets a new one.
+That takes over the pages and the baseline of the first, so a row decided since
+the scan began is still no row it missed. The first boundary then ends. A scan
+starts over instead when the source refuses the place, when its authority
+changed, or when it got no further for a day. The scan of a delivery repair and
+one of a connector always start over.
+
 The deletion removes the row, its facets and the links
 it asserts, leaves a marker and tells work. Links that other items assert to
 it stay theirs to retract.
@@ -935,8 +945,12 @@ enforces its rules then, so the
 - Each write checks the fence inside its transaction. A signature holds the
   write lock. The handle of the running Hub has no operation that moves the
   fence.
-- Payload, evidence, entry and head commit together, with write-ahead logging
-  and full synchronization. Both settings are read back when the log is opened.
+- Payload, evidence, entry and head commit together, with write-ahead logging.
+  An append of the serving Hub commits with `synchronous=NORMAL`. The Hub then
+  flushes the write-ahead log itself, beside its loop, and answers only after
+  that. A flush that fails stops the Hub, and is never repeated. Everything
+  else commits with full synchronization. Both settings are read back when the
+  log is opened. The serving database commits in the same way.
 - Only provisioning creates a log. A start without one is refused. So is
   provisioning beside the files that a lost log left.
 - The log records its path, inode and creation time. A note beside it records
@@ -964,7 +978,9 @@ states:
   identity of each. Nothing detects that, so never start a Hub from one.
 - The Hub's account can rewrite the log. Agents must run where they cannot open
   it.
-- A disk that hangs also hangs the Hub.
+- While a disk hangs, no decision ends, and neither does what asks for one or
+  copies a long page. Other reads go on. A long wait is logged as
+  `hub.storage-wait`.
 
 ## Other engines
 

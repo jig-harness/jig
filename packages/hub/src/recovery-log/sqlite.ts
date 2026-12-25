@@ -272,8 +272,11 @@ export function openSqliteRecoveryLog(
         return success(undefined);
       });
     },
-    async withCurrentFence(expected, emit) {
-      return file.hold(expected, () => synchronousValue(emit));
+    async withCurrentFence(expected, emit, purpose) {
+      const run = () => synchronousValue(emit);
+      return purpose === "check"
+        ? file.check(expected, run)
+        : file.hold(expected, run);
     },
     async readEvidence(expected, key) {
       if (!validEvidenceKey(key)) return failure("invalid-input");

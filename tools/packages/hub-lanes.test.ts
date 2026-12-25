@@ -53,11 +53,35 @@ test("a request leaves the line at its deadline and takes no place with it", asy
   (await execution("ack", open()))();
 });
 
-test("a line has an end", async () => {
-  const { execution } = createLanes({ ack: 1 }, () => true);
-  const leave = await execution("ack", open());
-  const line = Array.from({ length: 256 }, () => execution("ack", open()));
-  await expect(execution("ack", open())).rejects.toThrow("lane is full");
+test("a line has an end, by what its bodies hold", async () => {
+  const { execution } = createLanes({ webhooks: 1 }, () => true);
+  const MIB = 1024 * 1024;
+  const leave = await execution("webhooks", open());
+  const line = [
+    execution("webhooks", open(), 20 * MIB),
+    execution("webhooks", open(), 11 * MIB),
+  ];
+  await expect(execution("webhooks", open(), MIB)).rejects.toThrow(
+    "lane is full",
+  );
+  // Small deliveries of a long hang still fit.
+  line.push(
+    ...Array.from({ length: 100 }, () => execution("webhooks", open())),
+  );
   leave();
   for (const place of line) (await place)();
+  // The bytes came back with the places.
+  const again = await execution("webhooks", open());
+  const large = execution("webhooks", open(), 30 * MIB);
+  again();
+  (await large)();
+});
+
+test("a lane of long polls refuses at once, also while the Hub writes", async () => {
+  const { execution } = createLanes({ feed: 1, viewer: 1 }, () => true);
+  for (const lane of ["feed", "viewer"] as const) {
+    const leave = await execution(lane, open());
+    await expect(execution(lane, open())).rejects.toThrow("lane is full");
+    leave();
+  }
 });

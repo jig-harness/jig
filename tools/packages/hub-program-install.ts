@@ -85,9 +85,10 @@ export async function refuseAppends(ownerUrl: string) {
   }
 }
 
-/** What the webhook lane and its line take, and what a burst sends beyond. */
-const LANE_AND_LINE = 4 + 256;
-export const BURST = LANE_AND_LINE + 20;
+/** A burst of deliveries with a long text each. The webhook lane has four
+ * places, and its line holds fewer than 32 such bodies. */
+export const BURST = 50;
+const SURELY_REFUSED = BURST - 4 - 32;
 
 /** Send a burst while no append of the running Hub gets through, until the Hub
  * has refused what is too much. Gives the answers in the order sent. */
@@ -107,7 +108,7 @@ export async function sendBurst<Message>(
         messages.map(async (message) => {
           const status = await send(message);
           answered += 1;
-          if (answered >= messages.length - LANE_AND_LINE) refused.resolve();
+          if (answered >= SURELY_REFUSED) refused.resolve();
           return status;
         }),
       );

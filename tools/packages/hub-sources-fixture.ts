@@ -97,14 +97,25 @@ export const pullDelivery = (
 export const issueDelivery = (
   updatedAt = "2026-12-16T10:00:00Z",
   number = 12,
+  body = "",
 ) =>
   githubDelivery(
     {
       action: "edited",
-      issue: { number, updated_at: updatedAt },
+      issue: { number, updated_at: updatedAt, body },
       repository: repository(REPO_ID),
     },
     { secret: SECRETS.github[0], deliveryId: `delivery-issue-${updatedAt}` },
+  );
+
+/** Events of one issue, a second apart, each with a text of one MiB. */
+export const longIssueDeliveries = (count: number) =>
+  Array.from({ length: count }, (_, n) =>
+    issueDelivery(
+      new Date(1_800_000_000_000 + n * 1000).toISOString(),
+      12,
+      "x".repeat(1024 * 1024),
+    ),
   );
 
 /** The same event of a repository this Hub does not read. */
