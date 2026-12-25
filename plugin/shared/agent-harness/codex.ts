@@ -4,10 +4,10 @@
  * A headless pass is `codex exec <prompt>`: the bypass only on a host that
  * opted in to it (`drive.codex_bypass`), then the host's
  * `drive.codex_pass_args`, kept on the launch record at admission, then the
- * model (`-m`) and effort: `--effort` when the caller says the pass runs
- * Codex 0.180.0 or later, else the `model_reasoning_effort` override older
- * releases take (`codex-effort.ts`); an interactive session takes only the
- * override. Codex runs
+ * model (`-m`) and effort: `--effort` when the launch runs Codex 0.180.0 or
+ * later, else the `model_reasoning_effort` override older releases take
+ * (`codex-effort.ts`); the caller's version, else the executable's own
+ * `--version`, decides. Codex runs
  * a skill the prompt names, so its prompt names the skill before the
  * invocation. It mints its own session id and prints it at its start. A
  * launch sets the account's directory in `CODEX_HOME`; Codex marks its
@@ -22,7 +22,11 @@ import { failed } from "../outcome.ts";
 import { isoFromMs, parseMs } from "../time.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
 import { CodexLineage, codexRolloutSessionId } from "./codex-lineage.ts";
-import { codexEffortOverride, codexExecEffort } from "./codex-effort.ts";
+import {
+  codexEffort,
+  codexEffortOverride,
+  codexProgramVersion,
+} from "./codex-effort.ts";
 import { namedSkillPrompt, routeWords } from "./route-words.ts";
 import { codexUsage, codexUsageBySource } from "./transcript-usage.ts";
 import { codexSessionFiles } from "./session-files.ts";
@@ -450,6 +454,20 @@ function effort(value: string): string[] {
   return codexEffortOverride(value);
 }
 
+/** The effort words of a launch on `program`: the caller's version, else the program's own `--version` (`null` keeps the override). */
+function effortWords(
+  program: string,
+  programVersion?: string | null,
+): (value: string) => string[] {
+  return (value) =>
+    codexEffort(
+      value,
+      programVersion === undefined
+        ? codexProgramVersion(program)
+        : programVersion,
+    );
+}
+
 function route(
   request: { model?: string | null; effort?: string | null },
   effortWords: (value: string) => string[] = effort,
@@ -550,14 +568,12 @@ export const codex: AgentHarness = {
     "exec",
     ...(request.bypass === true ? [CODEX_BYPASS] : []),
     ...(request.hostArgs ?? []),
-    ...route(request, (value) =>
-      codexExecEffort(value, request.programVersion),
-    ),
+    ...route(request, effortWords("codex", request.programVersion)),
     request.prompt,
   ],
   interactiveCommand: (request: InteractiveRequest) => [
     "codex",
-    ...route(request),
+    ...route(request, effortWords("codex", request.programVersion)),
     request.prompt,
   ],
   resumeCommand: (session) => ["codex", "resume", session],

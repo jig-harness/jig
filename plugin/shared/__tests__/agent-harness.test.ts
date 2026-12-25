@@ -14,7 +14,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import {
   CLAUDE_MODEL_ID_MIN_VERSION,
@@ -84,6 +85,7 @@ describe("every harness keeps the interface's contract", () => {
           effort: "high",
           hostArgs: ["--extra"],
           sessionId: "00000000-0000-4000-8000-000000000000",
+          programVersion: null,
         });
         expect(routed.at(-1)).toBe("do the round");
         expect(routed.join(" ")).toContain(harness.model("m-1").join(" "));
@@ -257,6 +259,7 @@ describe("Claude Code's and Codex's commands", () => {
         effort: "high",
         bypass: true,
         hostArgs: ["--dangerously-bypass-hook-trust"],
+        programVersion: null,
       }),
     ).toEqual([
       "codex",
@@ -277,20 +280,19 @@ describe("Claude Code's and Codex's commands", () => {
   });
 
   it("give Codex its effort as its version takes it (#4915)", () => {
-    const pass = (programVersion: string | null) =>
-      codex.passCommand({
-        prompt: "p",
-        model: "gpt-x",
-        effort: "high",
-        programVersion,
-      });
+    const request = (programVersion: string | null) => ({
+      prompt: "p",
+      model: "gpt-x",
+      effort: "high",
+      programVersion,
+    });
     for (const version of [
       "0.180.0",
       "0.180.0+build.1",
       "codex-cli 0.180.0",
       "0.181.0",
-    ])
-      expect(pass(version)).toEqual([
+    ]) {
+      expect(codex.passCommand(request(version))).toEqual([
         "codex",
         "exec",
         "-m",
@@ -299,8 +301,17 @@ describe("Claude Code's and Codex's commands", () => {
         "high",
         "p",
       ]);
-    for (const version of ["0.159.0", "0.179.0", "0.180.0-alpha.1", null])
-      expect(pass(version)).toEqual([
+      expect(codex.interactiveCommand(request(version))).toEqual([
+        "codex",
+        "-m",
+        "gpt-x",
+        "--effort",
+        "high",
+        "p",
+      ]);
+    }
+    for (const version of ["0.159.0", "0.179.0", "0.180.0-alpha.1", null]) {
+      expect(codex.passCommand(request(version))).toEqual([
         "codex",
         "exec",
         "-m",
@@ -309,16 +320,93 @@ describe("Claude Code's and Codex's commands", () => {
         'model_reasoning_effort="high"',
         "p",
       ]);
+      expect(codex.interactiveCommand(request(version))).toEqual([
+        "codex",
+        "-m",
+        "gpt-x",
+        "-c",
+        'model_reasoning_effort="high"',
+        "p",
+      ]);
+    }
     expect(
       codex.passCommand({ prompt: "p", programVersion: "0.180.0" }),
     ).toEqual(["codex", "exec", "p"]);
-    // The interactive client takes no `--effort` on 0.180.0.
-    expect(codex.interactiveCommand({ prompt: "p", effort: "high" })).toEqual([
-      "codex",
-      "-c",
-      'model_reasoning_effort="high"',
-      "p",
-    ]);
+    expect(
+      codex.interactiveCommand({ prompt: "p", programVersion: "0.180.0" }),
+    ).toEqual(["codex", "p"]);
+    expect(
+      codex.interactiveCommand({
+        prompt: "p",
+        effort: "high",
+        programVersion: "0.180.0",
+      }),
+    ).toEqual(["codex", "--effort", "high", "p"]);
+  });
+
+  it("reads Codex's effort spelling from the program when the caller gives no version (#4915)", () => {
+    const bin = mkdtempSync(join(tmpdir(), "jig-codex-bin-"));
+    const codexUrl = new URL("../agent-harness/codex.ts", import.meta.url).href;
+    const child = `
+      const { codex } = await import(${JSON.stringify(codexUrl)});
+      const request = { prompt: "p", model: "gpt-x", effort: "high" };
+      process.stdout.write(JSON.stringify({
+        pass: codex.passCommand(request),
+        interactive: codex.interactiveCommand(request),
+      }));
+    `;
+    const commands = () => {
+      const done = Bun.spawnSync([process.execPath, "-e", child], {
+        env: {
+          ...process.env,
+          PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(done, 0, "codex command child");
+      return JSON.parse(done.stdout.toString()) as {
+        pass: string[];
+        interactive: string[];
+      };
+    };
+    try {
+      writeFakeProgram(
+        join(bin, "codex"),
+        '#!/bin/sh\nif [ "$1" = --version ]; then echo "codex-cli 0.180.0"; exit 0; fi\nexit 1\n',
+      );
+      expect(commands()).toEqual({
+        pass: ["codex", "exec", "-m", "gpt-x", "--effort", "high", "p"],
+        interactive: ["codex", "-m", "gpt-x", "--effort", "high", "p"],
+      });
+      writeFakeProgram(
+        join(bin, "codex"),
+        '#!/bin/sh\nif [ "$1" = --version ]; then echo "codex-cli 0.179.0"; exit 0; fi\nexit 1\n',
+      );
+      expect(commands()).toEqual({
+        pass: [
+          "codex",
+          "exec",
+          "-m",
+          "gpt-x",
+          "-c",
+          'model_reasoning_effort="high"',
+          "p",
+        ],
+        interactive: [
+          "codex",
+          "-m",
+          "gpt-x",
+          "-c",
+          'model_reasoning_effort="high"',
+          "p",
+        ],
+      });
+      writeFakeProgram(join(bin, "codex"), "#!/bin/sh\nexit 2\n");
+      expect(commands().pass).toContain("-c");
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
   });
 
   it("run a skill as each takes it, and resume a session", () => {

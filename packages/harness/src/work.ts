@@ -175,6 +175,7 @@ function launch(
       settingsFile: isolation?.settingsFile,
       timeoutSeconds: remainingSec,
       clientVersion: resolveToolClientVersion(tool),
+      program: tool.program,
     },
     process.env,
   );
