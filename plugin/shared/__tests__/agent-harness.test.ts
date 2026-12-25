@@ -366,8 +366,19 @@ describe("Claude Code's and Codex's commands", () => {
         ...override,
         "p",
       ]);
-      writeFakeProgram(join(bin, "codex"), "#!/bin/sh\nexit 2\n");
-      expect(command("passCommand")).toContain("-c");
+      // A Codex that fails says nothing about its version, also when it
+      // printed one first.
+      for (const script of ["exit 2", 'echo "codex-cli 0.180.0"; exit 2']) {
+        writeFakeProgram(join(bin, "codex"), `#!/bin/sh\n${script}\n`);
+        expect(command("passCommand")).toEqual([
+          "codex",
+          "exec",
+          "-m",
+          "gpt-x",
+          ...override,
+          "p",
+        ]);
+      }
       // The interactive `codex` of 0.180.0 refuses `--effort` ("unexpected
       // argument"): only `codex exec` takes it, so a session keeps the
       // override on every version and asks the program nothing.
