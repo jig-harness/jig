@@ -1,7 +1,7 @@
 /**
  * The key a summary-only finding is answered by, shared by the sticky's
- * bullets (`summary-findings.ts`) and a review object's body
- * (`review-body.ts`), so one marker grammar answers both.
+ * bullets (`backlog.ts`) and a review object's body
+ * (`coderabbit-body.ts`), so one marker grammar answers both.
  */
 import { createHash } from "node:crypto";
 
@@ -39,3 +39,6 @@ export function fingerprintOf(
     .digest("hex")
     .slice(0, 16);
 }
+
+/** What a fingerprint may hold, so that an answer marker carries it whole. */
+export const MARKER_SAFE_FINGERPRINT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;

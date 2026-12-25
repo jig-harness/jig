@@ -261,6 +261,15 @@ test("a repeated report keeps only its newest revision and is not counted twice"
   expect(pickup?.streams?.[0]).toMatchObject({ inputTokens: 100 });
 });
 
+test("a run that the Hub ended as published counts as no failure", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  launch(db, ISSUE, 1, "pickup", { terminal: "published" });
+  const [run] = readOf(db)().runs;
+  expect(run).toBeDefined();
+  expect(run?.failure).toBeNull();
+});
+
 test("legacy runs, an account refusal and a mixed-model run keep their gaps visible", () => {
   using db = new Database(":memory:");
   migrateHub(db);

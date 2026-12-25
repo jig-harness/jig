@@ -1,6 +1,6 @@
 // Scope: the Inbox item of a question that an agent asks through the Hub, and
 // what an older dashboard gets instead. The agent's text is passed on as data.
-import type { ViewerInboxItem } from "@jig/protocol/contract";
+import type { ViewerDecision, ViewerInboxItem } from "@jig/protocol/contract";
 import { QUESTION_PREFIX } from "../../storage/questions.ts";
 import { framingDigest } from "../../storage/question-record.ts";
 import type { WorkItem } from "../../storage/work-items.ts";
@@ -9,15 +9,49 @@ import type { WorkItem } from "../../storage/work-items.ts";
  * others show once some of these are answered. */
 const MAX_FULL_QUESTIONS = 40;
 
+/** Who asks and about what: the pickup of an issue, or the follow-up of a pull
+ * request's merge. */
+function askerOf(
+  { workId, item }: WorkItem,
+  repoId: string,
+): Pick<ViewerDecision, "receiver" | "destination"> | undefined {
+  const [kind, source, namespace, id] = workId.split(":");
+  if (!source || !id) return undefined;
+  if (kind === "pull")
+    return {
+      receiver: `followup@${repoId}#${id}`,
+      destination: {
+        kind: "pull",
+        forgeId: source,
+        repoId,
+        pullId: id,
+        prNumber: Number(id),
+      },
+    };
+  const issueKey = item.issueKey ?? id;
+  return {
+    receiver: `pickup@${repoId}#${issueKey.replace(/^#/, "")}`,
+    destination: {
+      kind: "issue",
+      issueRef: {
+        trackerInstanceId: source,
+        namespace: namespace || source,
+        issueId: id,
+        issueKey,
+      },
+    },
+  };
+}
+
 export function questionItem(
-  { workId, attempt, item }: WorkItem,
+  work: WorkItem,
   repoId: string,
 ): Omit<ViewerInboxItem, "summary"> | undefined {
+  const { workId, attempt } = work;
   const waiting = attempt?.question;
-  const [, tracker, namespace, issueId] = workId.split(":");
-  if (!waiting || !tracker || !issueId) return undefined;
+  const asker = askerOf(work, repoId);
+  if (!waiting || !asker) return undefined;
   const { occurrenceId, question } = waiting;
-  const issueKey = item.issueKey ?? issueId;
   return {
     inboxId: occurrenceId,
     workId,
@@ -29,16 +63,7 @@ export function questionItem(
     decision: {
       occurrenceId,
       questionDigest: question.digest,
-      receiver: `pickup@${repoId}#${issueKey.replace(/^#/, "")}`,
-      destination: {
-        kind: "issue",
-        issueRef: {
-          trackerInstanceId: tracker,
-          namespace: namespace || tracker,
-          issueId,
-          issueKey,
-        },
-      },
+      ...asker,
       key: `question-${attempt.number}`,
       framingDigest: framingDigest(question.record),
       framing: question.record,

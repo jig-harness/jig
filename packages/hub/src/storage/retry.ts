@@ -72,6 +72,18 @@ function pullLocationFor(
   });
 }
 
+/** The pull requests that earlier attempts opened, each undefined while the
+ * Hub cannot tell which one it is. */
+export function publishedPulls(tx: Queries, workId: string) {
+  const publications = tx.all<{ number: string | null }>(
+    sql`SELECT coalesce(json_extract(evidence,'$.appliedProof.forgeRecordId'),
+          json_extract(evidence,'$.operatorDecision.appliedEvidence.targetRef')) AS number
+      FROM effect WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
+      AND json_extract(target_body,'$.action')='pr-open' AND ${madeEffect}`,
+  );
+  return pullLocationFor(tx, workId, publications);
+}
+
 /** What the pull requests of earlier attempts leave for a retry. */
 interface PublicationStanding {
   /** There is one, so only a retry that was asked for starts the work. */
@@ -98,16 +110,11 @@ function publicationStanding(
     )
   )
     return { published: true, obstacle: { code: "publication-unsettled" } };
-  const publications = tx.all<{ number: string | null }>(
-    sql`SELECT coalesce(json_extract(evidence,'$.appliedProof.forgeRecordId'),
-          json_extract(evidence,'$.operatorDecision.appliedEvidence.targetRef')) AS number
-      FROM effect WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
-      AND json_extract(target_body,'$.action')='pr-open' AND ${madeEffect}`,
-  );
-  const published = publications.length > 0;
+  const pulls = publishedPulls(tx, workId);
+  const published = pulls.length > 0;
   let blocked = false;
   let mergedPart = false;
-  for (const location of pullLocationFor(tx, workId, publications)) {
+  for (const location of pulls) {
     if (!location) {
       blocked = true;
       continue;

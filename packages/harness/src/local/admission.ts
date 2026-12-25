@@ -2,8 +2,10 @@
 // done to it with a person's own credentials (`OP-ID-11`, for `OP-WORK-09`).
 // The registry is found by discovery.ts and then verified exactly as the hub
 // verifies it: its branch protection, its whole record history and its signed
-// checkpoints. Every error and every doubt refuses, and so does a namespace
-// default, which this harness does not accept as a proof.
+// checkpoints. What that shows counts only for an owner of whom the operator
+// says where the registry is, or that there is none. Every error and every
+// doubt refuses, and so does a namespace default, which this harness does not
+// accept as a proof.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import {
@@ -28,6 +30,7 @@ import {
 import { GITHUB, type GitHub } from "./github.ts";
 import { GIT_OID, type LaunchProof, type PullHead } from "./launch-proof.ts";
 import { pullHeadConfigTargets } from "./pull-config.ts";
+import { type OperatorStatement, silenceProblem } from "./registries.ts";
 import type { Remote } from "./remotes.ts";
 
 /** How long the reads of one repository may take, before its registry's own five seconds. */
@@ -47,7 +50,7 @@ const managed = (where: string, problem: string): Refusal => ({
 /** What a proof reads with. */
 export interface Admission {
   readonly github: GitHub;
-  readonly registries: readonly ConfiguredRegistry[];
+  readonly stated: OperatorStatement;
   readonly env?: Environment;
   readonly nowMs?: () => number;
 }
@@ -215,7 +218,7 @@ export const writtenProof = (proof: readonly Proof[]): string => {
 async function proven(
   { owner, name }: Remote,
   where: string,
-  { github, registries, nowMs = now }: Admission,
+  { github, stated, nowMs = now }: Admission,
   verifiers: Verifiers,
 ): Promise<Outcome<Proof>> {
   const deadlineAt = nowMs() + DISCOVERY_MS;
@@ -233,7 +236,7 @@ async function proven(
   const registry = await discoverRegistry(
     github,
     found,
-    registries,
+    stated.registries,
     deadlineAt,
   );
   if (!registry.ok) return unverified(where, registry.reason);
@@ -241,17 +244,18 @@ async function proven(
     registry.value === undefined
       ? await hubProblem(found, where, github, deadlineAt)
       : await verifiers.recordProblem(registry.value, found, where);
+  if (problem !== undefined) return problem;
   const at = registry.value;
-  return (
-    problem ??
-    ok({
-      ...found,
-      registry:
-        at === undefined
-          ? "none"
-          : `${at.repositoryId}@${at.location.ownerId}/${at.location.branch}`,
-    })
-  );
+  const silence = silenceProblem(stated, found, at);
+  return silence === undefined
+    ? ok({
+        ...found,
+        registry:
+          at === undefined
+            ? "none"
+            : `${at.repositoryId}@${at.location.ownerId}/${at.location.branch}`,
+      })
+    : unverified(where, silence);
 }
 
 /** A repository to prove, optionally carrying a pull request, issue or head commit whose configuration must also be proven. */

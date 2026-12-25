@@ -1,10 +1,56 @@
 import { expect, test } from "bun:test";
 import type { AccountBudget } from "@jig/protocol/contract";
+import {
+  budgetLegend,
+  budgetRunway,
+  calendarTicks,
+} from "../account-budget-charts.ts";
 import { useDocument } from "./dom.ts";
 import { NOW } from "./fixtures.ts";
 import { setup } from "./health-case.ts";
 
 useDocument();
+
+test("the Accounts runway legend names every band the runway can draw", () => {
+  const legend = budgetLegend();
+  const entries = [
+    ...legend.querySelectorAll<HTMLElement>(":scope > span"),
+  ].map((entry) => ({
+    swatch: entry.querySelector("i")?.className ?? "",
+    text: entry.textContent,
+  }));
+  expect(entries).toEqual([
+    { swatch: "budget-band", text: "Budget lasts" },
+    { swatch: "budget-gap", text: "Budget gap" },
+    { swatch: "budget-after-reset", text: "After reset" },
+    { swatch: "budget-provisional", text: "Too early to forecast" },
+    { swatch: "budget-reset-mark", text: "Reset" },
+  ]);
+
+  const ticks = calendarTicks(NOW);
+  const hour = 3_600_000;
+  const drawn = new Set<string>();
+  for (const reset of [null, NOW + 2 * hour, NOW + 2 * 24 * hour])
+    for (const gaps of [
+      [],
+      [{ starts: NOW + hour, ends: NOW + 3 * hour, observedUntil: null }],
+      [{ starts: NOW, ends: NOW + hour, observedUntil: NOW + hour }],
+    ])
+      for (const forecast of [false, true])
+        for (const newWindow of [false, true]) {
+          const runway = budgetRunway(ticks, NOW, {
+            reset,
+            gaps,
+            forecast,
+            newWindow,
+          });
+          for (const edge of runway.querySelectorAll("i"))
+            if (edge.className !== "budget-tick") drawn.add(edge.className);
+        }
+  expect([...drawn].toSorted()).toEqual(
+    entries.map((entry) => entry.swatch).toSorted(),
+  );
+});
 
 const gateway: AccountBudget = {
   name: "Gateway",

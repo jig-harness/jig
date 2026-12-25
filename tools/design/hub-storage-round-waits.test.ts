@@ -2,6 +2,7 @@
 // keeps of a read that never came. SQLite and PostgreSQL decide the same.
 import { expect, test } from "bun:test";
 import type { PullReadinessFacts } from "../../packages/hub/src/core/pull-readiness.ts";
+import { inspectChangedWork } from "../../packages/hub/src/push/events.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { accepted } from "./hub-storage-fixture.ts";
 import {
@@ -78,6 +79,17 @@ async function waitingPull(f: ReturnType<typeof recoveryFixture>) {
         holdUntilAtMs,
       }),
     work: () => hub.workItem(WORK, ["repository"]),
+    pushKeys() {
+      const work = hub.workItem(WORK, ["repository"]);
+      if (!work) throw new Error("no work");
+      return inspectChangedWork({
+        work,
+        repoId: "owner/repository",
+        serial: 1,
+        nowMs,
+        escalatedReservations: [],
+      }).events.map(({ dedupKey }) => dedupKey);
+    },
     pass(minutes: number) {
       nowMs += minutes * MINUTE;
       return nowMs;
@@ -131,4 +143,24 @@ test("a wait that the Hub kept reading reaches a person after its hour", async (
     kind: "person",
     reason: "wait-expired",
   });
+});
+
+test("an expired wait has one notice key however often it is read, also after a restart", async () => {
+  using f = recoveryFixture();
+  using on = await waitingPull(f);
+  on.pass(59);
+  await on.read();
+  expect(on.pushKeys()).toEqual([]);
+  on.pass(1);
+  const told = on.pushKeys();
+  expect(told).toEqual([
+    `need-parked:repair:${WORK}:0:wait-expired:checks:${61 * MINUTE}`,
+  ]);
+  on.pass(1);
+  expect(on.pushKeys()).toEqual(told);
+  await on.read();
+  expect(on.pushKeys()).toEqual(told);
+  await on.reopen("reconcile");
+  await on.read();
+  expect(on.pushKeys()).toEqual(told);
 });

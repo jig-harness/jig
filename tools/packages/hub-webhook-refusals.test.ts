@@ -132,6 +132,45 @@ test("a sender that leaves before the answer is reported as gone, not as a bad r
   }
 });
 
+test("complete deliveries that wait for a slow disk are kept although their senders left", async () => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const recorded: unknown[] = [];
+  await using hub = await openIntake({
+    isWriting: true,
+    storage: (storage) => ({
+      ...storage,
+      async recordWebhookDelivery(delivery) {
+        entered.resolve();
+        await release.promise;
+        const outcome = await storage.recordWebhookDelivery(delivery);
+        recorded.push(outcome.ok);
+        return outcome;
+      },
+    }),
+  });
+  // Four have a place in the lane, the others stand in line for one.
+  const sockets = await Promise.all(
+    Array.from({ length: 10 }, async (_, index) => {
+      const socket = await opened(hub.webhooks);
+      socket.write(
+        deliveryBytes(
+          hub.webhooks,
+          githubDelivery(pullEvent(), { deliveryId: `left-${index}` }),
+        ),
+      );
+      return socket;
+    }),
+  );
+  await entered.promise;
+  await Bun.sleep(200);
+  for (const socket of sockets) socket.destroy();
+  await eventually("ten reports", () => hub.refusals.length === 10);
+  release.resolve();
+  await eventually("ten recorded deliveries", () => recorded.length === 10);
+  expect(recorded).toEqual(Array(10).fill(true));
+});
+
 test("a stored delivery whose answer was lost is applied once on retry", async () => {
   const stored = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();

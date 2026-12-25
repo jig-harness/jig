@@ -16,6 +16,8 @@ import {
 } from "../core/pull-readiness.ts";
 import { object } from "../server/wire.ts";
 import { checkRun, commitStatus } from "./github-facts.ts";
+import { dropped } from "../../../../plugin/shared/dropped.ts";
+import { parseSeverityFormats } from "../../../../plugin/shared/review-summary/severity.ts";
 import type { ReviewPermission } from "./github-review-permission.ts";
 import { reviewedHead, type ReviewWitness } from "./github-review-witness.ts";
 import { members, wholeList } from "./graphql.ts";
@@ -132,6 +134,20 @@ function dashboardMerge(root: Json): Pick<MergePolicy, "dashboardMerge"> {
   };
 }
 
+/** How the repository says its reviewers write a severity, or undefined when
+ * that cannot be read. */
+function severityFormats(
+  review: Json | undefined,
+): Pick<MergePolicy, "severityFormats"> | undefined {
+  if (review?.severity_formats === undefined) return {};
+  try {
+    return { severityFormats: parseSeverityFormats(review.severity_formats) };
+  } catch (error) {
+    dropped(error, "merge settings that cannot be read are no settings");
+    return undefined;
+  }
+}
+
 function reviewerHealthSettings(
   root: Json,
   review: Json | undefined,
@@ -170,7 +186,8 @@ function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
   if (!requiredChecks || !holds || app === undefined || app?.trim() === "")
     return undefined;
   const health = reviewerHealthSettings(root, review);
-  if (!health) return undefined;
+  const formats = severityFormats(review);
+  if (!health || !formats) return undefined;
   const pattern = reviewPattern(app, review?.reviewer_check_pattern);
   if (pattern === undefined) return undefined;
   const witness = pattern === null ? null : reviewWitness(review, app);
@@ -181,6 +198,7 @@ function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
     reviewerApp: app,
     reviewerPattern: pattern,
     ...health,
+    ...formats,
     reviewWitness: witness,
     holdLabels: holds,
     ...driveLabels(root),
@@ -417,6 +435,9 @@ const ownFields = new Set([
   "createdAt",
   "reviewActor",
   "pullRequestReview",
+  "path",
+  "line",
+  "originalLine",
 ]);
 
 /** Keep the same fingerprint as publishers that do not request them. */

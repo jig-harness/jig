@@ -14,7 +14,7 @@ import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
 import { currentIso } from "../../../../../../../plugin/shared/time.ts";
 import { decisionDigest } from "../../../../shared/decisions/digest.ts";
 import { reviewerPosition } from "../reviewer-position.ts";
-import { MARKER_SAFE_FINGERPRINT } from "../summary-answer.ts";
+import { MARKER_SAFE_FINGERPRINT } from "../../../../../../../plugin/shared/review-summary/finding-fingerprint.ts";
 import {
   parkAdmissionContext,
   parkAdmissionProblem,

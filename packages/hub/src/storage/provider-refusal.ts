@@ -2,7 +2,7 @@ import { canonicalJson } from "./records.ts";
 import type { RecoveredHubStorage } from "./recovered.ts";
 import { sourceItemOf } from "./work-id.ts";
 
-/** Keep why the provider policy stopped work. */
+/** Keep why no host may take work now, until it is offered to one. */
 export async function keepWorkProviderRefusal(
   storage: RecoveredHubStorage,
   workId: string,
