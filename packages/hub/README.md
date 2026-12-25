@@ -889,10 +889,20 @@ keeps back no other round, follow-up or retry: an isolated agent reaches no
 forge, and the ended attempt can reserve no push, pull request or tracker
 write. A host that returns finds the attempt closed. An attempt whose result
 waits for its owner is not ended this way, because only its own host holds
-the change: a pull request is therefore published once, by that host. If that
-host never returns, stop the work. The Hub then ends the attempt as
-`released:stopped` within the same time, and the issue can be tried again once
-you release the stop.
+the change: a pull request is therefore published once, by that host. The Hub
+starts no other attempt meanwhile, however long the host stays away.
+
+Once the lease of such a result has been over for an hour, for an issue, a
+repair round or a follow-up, one Inbox card says that its machine is away. It
+names the work, and the machine to viewers who may see it. It goes away when the
+host renews the lease or publishes the result, and when a person stops the work.
+If a write of the attempt has an unknown outcome, a viewer who sees the card for
+that write gets only that one until it is settled. After the Hub itself was down
+for longer than an hour, such a card can show until the host renews its lease.
+Only the dispatcher process that still holds the result can renew a lease that
+has ended. If that process or its host never returns, stop the work. The Hub
+then ends the attempt as `released:stopped` with its next look, and the work can
+be tried again once you release the stop.
 
 Relay can approve results only while `dashboardApprovalHosts` names every
 active dispatcher host. Until a new host's ID is added there, the results of
@@ -2513,16 +2523,18 @@ on any head (`round-limit`).
 While a person's stop is in force, nothing starts and nobody is told, until a
 person releases the stop.
 
-Two cases reach nobody yet:
+An attempt that handed in its result has not ended: it keeps its work until its
+machine publishes the result. When that machine stays away, the Inbox tells a
+person an hour after the lease ended. Nothing else starts until a person stops
+the work and releases the stop.
+
+One case reaches nobody yet:
 
 - An issue that a person dispatched and that has no pickup label goes on by
   itself after `released:host-shutdown` only. After every other ending for which
   the column "An issue" says "goes on" or "N tries", it gets no other try: it
   stays in Work until a person dispatches it again. Where that column says
   "a person", the Inbox tells one.
-- An attempt that handed in its result keeps its work until its machine
-  publishes the result. When that machine stays away, Work says that the lease
-  ended. Nothing else happens until a person stops the work.
 
 ### What a repair round can wait for
 
