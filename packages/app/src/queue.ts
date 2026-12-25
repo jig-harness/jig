@@ -3,7 +3,6 @@
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { LiveState } from "./live-viewer.ts";
 import { issueIdentity } from "./epic-graph.ts";
-import { carriedLabel } from "./github.ts";
 import { hostedIssue } from "./personal-write.ts";
 
 export const queueOrders = [
@@ -35,12 +34,13 @@ const pullOpen = (row: ViewerRowUpdate) =>
 
 /** GitHub has no state for this. Its queue is what the Hub has offered, with or
  * without the label, and what carries the pickup label and has not begun; an
- * attempt that ended or opened a pull request has. */
+ * attempt that ended or opened a pull request has. The Hub offers only the
+ * exact pickup label, so one in another case queues nothing. */
 function queuedOnGitHub(row: ViewerRowUpdate, label: string | undefined) {
   return (
     (row.state === "queued" ||
       (label !== undefined &&
-        carriedLabel(row.issueLabels, label) !== undefined &&
+        !!row.issueLabels?.includes(label) &&
         ["waiting", "blocked", "stopped"].includes(row.state))) &&
     !row.blockerKinds?.includes("human-decision")
   );

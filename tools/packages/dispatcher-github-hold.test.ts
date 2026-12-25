@@ -312,10 +312,10 @@ describe("GitHub pre-launch issue read", () => {
       "ops:hold",
     ],
     [
-      "configured CI hold",
-      { labels: [{ name: "ready-for-hub" }, { name: "checks:held" }] },
+      "configured CI hold in another case",
+      { labels: [{ name: "ready-for-hub" }, { name: "Checks:Held" }] },
       ["jig:hold", "ops:hold", "checks:held"],
-      "checks:held",
+      "Checks:Held",
     ],
   ])(
     "refuses an issue carrying %s with IssueIneligible",

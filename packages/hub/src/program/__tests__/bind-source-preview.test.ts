@@ -1,5 +1,5 @@
-// Scope: the read-only `bind-source check` preview keeps Linear issues whose
-// pickup label differs only in case.
+// Scope: the read-only `bind-source check` preview compares the pickup label
+// exactly, as the Linear reader and the Hub's pickup do.
 import { expect, test } from "bun:test";
 import type { LinearCheckIssue } from "../bind-source-client.ts";
 import { liveCandidateIssueIds } from "../bind-source-preview.ts";
@@ -20,13 +20,13 @@ const issue = (labels: readonly string[]): LinearCheckIssue => ({
   blockersTruncated: false,
 });
 
-test("a Linear pickup label matches without regard to case", () => {
+test("a Linear pickup label in another case is no candidate, as the Hub never offers it", () => {
   const rules = {
     checkedTeamIds: new Set([TEAM]),
     pickupLabel: "ready-for-hub",
   };
-  expect(liveCandidateIssueIds([issue(["Ready-For-Hub"])], rules)).toEqual([
+  expect(liveCandidateIssueIds([issue(["ready-for-hub"])], rules)).toEqual([
     "issue-1",
   ]);
-  expect(liveCandidateIssueIds([issue(["bug"])], rules)).toEqual([]);
+  expect(liveCandidateIssueIds([issue(["Ready-For-Hub"])], rules)).toEqual([]);
 });

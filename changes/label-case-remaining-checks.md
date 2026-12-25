@@ -1,7 +1,9 @@
 ### Fixed
 
-- The Hub's merge hold check, its dispatch, pickup and Work hold checks, the
-  machine's pre-launch hold check, the browser's queue, the Linear source check
-  preview, the declared priorities' unallocated label rule and the Work label
-  filter now ignore case, as GitHub and the tracker label rules do. A hold,
-  pickup or unallocated-work label whose casing differs is now recognised.
+- Hold labels now count in any case, as GitHub compares label names: in the
+  Hub's merge judgment and the publisher's last look before a merge, in
+  dispatch, pickup and the machine's pre-launch check, and in Work and the
+  dashboard. The declared priorities' unallocated label rule and the Work label
+  filter ignore case too. The pickup label is still compared exactly, also in
+  the browser's queue and the Linear source check preview, as the Hub offers
+  only issues that carry it exactly.
