@@ -4043,10 +4043,10 @@ that of the PostgreSQL server, which needs a watch of its own.
 
 A warning starts when the earliest time is near and, for an account, comes
 before its reset. It stays one warning while the forecast shifts, and also
-across a restart. Only a Hub that dies right after it logged a warning logs it
-once more. It ends when the account's window begins anew, or when the
-forecast leaves half as much time again as starts a warning. A missing or old
-reading does not end it.
+across a restart. A warning that the log could not take, or whose Hub died
+before or right after it, is logged again by a later pass. It ends when the
+account's window begins anew, or when the forecast leaves half as much time
+again as starts a warning. A missing or old reading does not end it.
 
 Set how many hours ahead the Hub warns, from 1 to 168, in the Hub's
 configuration. These are the defaults:

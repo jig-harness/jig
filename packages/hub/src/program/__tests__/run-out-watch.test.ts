@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createScriptedClock } from "../../core/__tests__/scripted-clock.ts";
 import { type LogInput, projectLogRecord } from "../../core/log-record.ts";
+import { type BoundedLogger, createBoundedLogger } from "../../core/logger.ts";
 import type { DiskSpace, RunOutWarning } from "../../storage/run-out.ts";
 import {
   databaseDisk,
@@ -9,6 +10,23 @@ import {
   runOutLogged,
   startRunOutWatch,
 } from "../run-out-watch.ts";
+
+/** A logger whose lines are written as soon as they come. */
+const loggerTo = (logged: LogInput[]): BoundedLogger => ({
+  log: (input) => logged.push(input),
+  idle: async () => undefined,
+  stats: () => ({
+    queued: 0,
+    queuedBytes: 0,
+    written: 0,
+    dropped: 0,
+    rejected: 0,
+    droppedFields: 0,
+    writeFailures: 0,
+    writeTimeouts: 0,
+    lostRecords: 0,
+  }),
+});
 
 const HOUR = 3_600_000;
 const warning: RunOutWarning = {
@@ -53,7 +71,7 @@ test("the watch reads every ten minutes, tells of warnings and goes on after a f
       },
     },
     clock,
-    (input) => logged.push(input),
+    loggerTo(logged),
     async (databasePath) => {
       expect(databasePath).toBe("/hub.sqlite");
       reads += 1;
@@ -169,7 +187,7 @@ test("a disk that never answers holds up neither the accounts nor a stop", async
       toldOfRunOut: async () => ({ ok: true, changed: false }),
     },
     clock,
-    (input) => logged.push(input),
+    loggerTo(logged),
     () => {
       reads += 1;
       return new Promise(() => undefined);
@@ -184,6 +202,50 @@ test("a disk that never answers holds up neither the accounts nor a stop", async
   await clock.advance(600_000);
   // The second pass waits for the same read.
   expect(reads).toBe(1);
+  await watch[Symbol.asyncDispose]();
+  expect(clock.pendingSleeps()).toBe(0);
+});
+
+test("a warning counts as told only when the log's writer took it", async () => {
+  const clock = createScriptedClock();
+  const told: number[] = [];
+  let writes = 0;
+  const logger = createBoundedLogger({
+    clock,
+    events: RUN_OUT_LOG_EVENTS,
+    writer: {
+      async write() {
+        writes += 1;
+        if (writes === 1) throw new Error("no room");
+        // The second never ends.
+        if (writes === 2) await new Promise(() => undefined);
+      },
+    },
+  });
+  const stored = { ...warning, revision: 1, told: false };
+  const watch = startRunOutWatch(
+    {
+      runOutLeads: readRunOutLeads(),
+      storage: { databasePath: "/hub.sqlite" },
+    },
+    {
+      recordRunOut: async () => ({
+        ok: true,
+        changed: false,
+        untold: told.length ? [] : [stored],
+      }),
+      async toldOfRunOut() {
+        told.push(writes);
+        return { ok: true, changed: true };
+      },
+    },
+    clock,
+    logger,
+    async () => ({ freeBytes: 1, totalBytes: 2 }),
+  );
+  await clock.advance(60_000);
+  for (let step = 0; step < 90; step += 1) await clock.advance(20_000);
+  expect(told).toEqual([3]);
   await watch[Symbol.asyncDispose]();
   expect(clock.pendingSleeps()).toBe(0);
 });

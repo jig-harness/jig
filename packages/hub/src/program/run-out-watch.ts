@@ -8,6 +8,7 @@ import { dirname } from "node:path";
 import { observeLoopPass } from "../adapters/loop-stalls.ts";
 import { createTimeTrust, type HubClock } from "../core/clock.ts";
 import type { LogEventRegistry, LogInput } from "../core/log-record.ts";
+import type { BoundedLogger } from "../core/logger.ts";
 import { faultKind } from "../intake/defect.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { canonicalJson } from "../storage/records.ts";
@@ -47,8 +48,8 @@ export function readRunOutLeads(value: unknown = {}): RunOutLeads {
   return { diskMs: lead(diskHours), accountMs: lead(accountHours) };
 }
 
-/** A disk that does not answer in this time has no reading. */
-const DISK_WAIT_MS = 10_000;
+/** How long a pass waits for the disk's answer, and for the log. */
+const WAIT_MS = 10_000;
 
 /** What the file system with the Hub's own files has left for this user. With
  * a database in PostgreSQL those are the files beside it. */
@@ -129,7 +130,7 @@ export function startRunOutWatch(
   },
   storage: Pick<RecoveredHubStorage, "recordRunOut" | "toldOfRunOut">,
   clock: HubClock,
-  log: (input: LogInput) => void,
+  logger: BoundedLogger,
   readDisk = databaseDisk,
 ): AsyncDisposable {
   const stopping = new AbortController();
@@ -137,11 +138,28 @@ export function startRunOutWatch(
   const trust = createTimeTrust(clock, TIME_TRUST);
 
   const failed = (fault: string) =>
-    log({
+    logger.log({
       level: "error",
       event: "hub.run-out",
       fields: { state: "failed", fault },
     });
+
+  /** What the work gives, or "late", or "stopped" when the Hub stops. */
+  async function inTime<T>(work: Promise<T>): Promise<T | "late" | "stopped"> {
+    const settled = new AbortController();
+    const wait = clock.sleep(
+      WAIT_MS,
+      AbortSignal.any([signal, settled.signal]),
+    );
+    try {
+      return await Promise.race([
+        work,
+        wait.then((end) => (end === "elapsed" ? "late" : "stopped")),
+      ]);
+    } finally {
+      settled.abort();
+    }
+  }
 
   let reading: Promise<DiskSpace | undefined> | undefined;
   /** A disk that cannot be read, or does not answer, has no reading. The
@@ -155,18 +173,21 @@ export function startRunOutWatch(
       .finally(() => {
         reading = undefined;
       });
-    const waiting = new AbortController();
-    const late = clock
-      .sleep(DISK_WAIT_MS, AbortSignal.any([signal, waiting.signal]))
-      .then((end) => {
-        if (end === "elapsed") failed("disk-unanswered");
-        return undefined;
-      });
-    try {
-      return await Promise.race([reading, late]);
-    } finally {
-      waiting.abort();
-    }
+    const space = await inTime(reading);
+    if (space === "late") failed("disk-unanswered");
+    return typeof space === "string" ? undefined : space;
+  }
+
+  /** Whether the log's writer took every line. The logger drops lines rather
+   * than wait, so its counts tell. */
+  async function tell(warnings: readonly RunOutWarning[]): Promise<boolean> {
+    const missed = () => {
+      const { dropped, rejected, lostRecords } = logger.stats();
+      return dropped + rejected + lostRecords;
+    };
+    const before = missed();
+    for (const warning of warnings) logger.log(runOutLogged(warning));
+    return (await inTime(logger.idle())) === undefined && missed() === before;
   }
 
   async function pass(): Promise<void> {
@@ -176,9 +197,8 @@ export function startRunOutWatch(
       if (signal.aborted) return;
       const outcome = await storage.recordRunOut(space, runOutLeads);
       if (!outcome.ok) return failed(outcome.code);
-      if (!outcome.untold.length) return;
-      // Told first: a stop in between repeats a line and loses none.
-      for (const warning of outcome.untold) log(runOutLogged(warning));
+      // Those not told of now are given again by the next pass.
+      if (!outcome.untold.length || !(await tell(outcome.untold))) return;
       const told = await storage.toldOfRunOut(outcome.untold);
       if (!told.ok) failed(told.code);
     } catch (error) {

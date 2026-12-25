@@ -81,10 +81,10 @@ test("one event gives one warning, also after a restart, and a new event a new o
   expect(w.states()).toEqual(warned ? [warned] : []);
   expect(await w.pass(2, (hour) => 170 - 10 * hour)).toEqual([]);
   // Somebody makes room, and the same warning ends once.
-  expect(await w.pass(60, () => 900)).toEqual(["disk ended"]);
+  expect(await w.pass(8, () => 900)).toEqual(["disk ended"]);
   expect(w.states()[0]?.warnedAtMs).toBeNull();
   await w.restart();
-  expect(await w.pass(5, () => 900)).toEqual([]);
+  expect(await w.pass(2, () => 900)).toEqual([]);
   // Hours later it fills again.
   expect(await w.pass(8, (hour) => 900 - 100 * hour)).toEqual(["disk open"]);
 });
@@ -283,4 +283,15 @@ test("each host's reading of a shared account counts", async () => {
       )
       .get(),
   ).toEqual({ n: 2 });
+});
+
+test("each change that nobody was told of is given, the oldest first", async () => {
+  using f = recoveryFixture();
+  using w = await watched(f);
+  await w.pass(6.5, (hour) => 170 - 10 * hour, false);
+  // The room comes back before anybody was told that the disk fills.
+  const seen = await w.pass(0.5, () => 900, false);
+  expect(seen).toEqual(["disk open", "disk ended"]);
+  expect(await w.pass(0.5, () => 900)).toEqual(["disk open", "disk ended"]);
+  expect(await w.pass(0.5, () => 900)).toEqual([]);
 });

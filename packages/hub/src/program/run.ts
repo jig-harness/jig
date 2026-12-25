@@ -760,7 +760,7 @@ async function serve(
     track,
     "shutdown.stop-run-out-watch",
     await startup.step("startup.run-out-watch", () =>
-      startRunOutWatch(config, authority, clock, (input) => logger.log(input)),
+      startRunOutWatch(config, authority, clock, logger),
     ),
   );
   await using _upkeep = stopStep(

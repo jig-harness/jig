@@ -275,28 +275,34 @@ function seriesOf(
   return { readings, full: "full" in newest ? newest.full : 100 };
 }
 
-function latestWarning(db: Queries, key: string): StoredWarning | undefined {
-  const row = first<{ revision: bigint; occurred_ms: bigint; details: string }>(
-    db,
+/** The subject's warnings, the newest first. They go with its readings, so
+ * they stay few. */
+function warningsOf(db: Queries, key: string): StoredWarning[] {
+  const rows = db.all<{
+    revision: bigint;
+    occurred_ms: bigint;
+    details: string;
+  }>(
     sql`SELECT revision,occurred_ms,details FROM observation WHERE p=${PARTITION}
-      AND source=${WARNING} AND event_id=${key} ORDER BY revision DESC LIMIT 1`,
+      AND source=${WARNING} AND event_id=${key} ORDER BY revision DESC`,
   );
-  if (!row) return undefined;
-  const { state, forecast, told } = parseStoredJson(
-    row.details,
-  ) as StoredWarning;
-  return {
-    subject: subjectOf(key),
-    state,
-    atMs: storedInteger(row.occurred_ms, "warning time"),
-    forecast,
-    revision: storedInteger(row.revision, "warning revision", 1),
-    told,
-  };
+  return rows.map((row) => {
+    const { state, forecast, told } = parseStoredJson(
+      row.details,
+    ) as StoredWarning;
+    return {
+      subject: subjectOf(key),
+      state,
+      atMs: storedInteger(row.occurred_ms, "warning time"),
+      forecast,
+      revision: storedInteger(row.revision, "warning revision", 1),
+      told,
+    };
+  });
 }
 
 const openWarning = (db: Queries, key: string) => {
-  const latest = latestWarning(db, key);
+  const [latest] = warningsOf(db, key);
   return latest?.state === "open" ? latest : undefined;
 };
 
@@ -399,8 +405,11 @@ export function runOutOperations(
             keepWarning(tx, key, warning);
             wrote = true;
           }
-          const latest = latestWarning(tx, key);
-          if (latest && !latest.told) untold.push(latest);
+          untold.push(
+            ...warningsOf(tx, key)
+              .filter(({ told }) => !told)
+              .toReversed(),
+          );
         }
         return { ...(wrote ? changed : unchanged), untold };
       });
