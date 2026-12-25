@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { Subprocess } from "bun";
 import { dlopen, ptr } from "bun:ffi";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import {
@@ -420,10 +421,13 @@ process.stderr.write = function(chunk, ...rest) {
 // A child that fills its standard error, then writes the deadline's records
 // and kills itself the way the Hub's deadline does. "blocking" leaves the
 // inherited descriptor as it came (a shell's pipe), "non-blocking" sets it so,
-// as the runtime does to a socket (the journal's).
+// as the runtime does to a socket (the journal's). Between two fills it waits
+// for a line on its standard input: the parent sends it once nothing more can
+// move toward the reader without a read, so the second fill leaves no room
+// for the records.
 const LAST_WORDS_CHILD = `
 import { dlopen } from "bun:ffi";
-import { constants, openSync, writeSync } from "node:fs";
+import { constants, openSync, readSync, writeSync } from "node:fs";
 import { reportShutdownDeadline } from ${JSON.stringify(
   join(import.meta.dir, "../../packages/hub/src/program/shutdown.ts"),
 )};
@@ -439,9 +443,15 @@ if (process.argv[2] === "non-blocking") {
 }
 // Only line ends, so a partly written chunk cannot run into the records.
 const filler = Buffer.alloc(4096, 10);
-for (;;) {
-  try { writeSync(fill, filler); } catch { break; }
-}
+const fillUntilRefused = () => {
+  for (;;) {
+    try { writeSync(fill, filler); } catch { return; }
+  }
+};
+fillUntilRefused();
+writeSync(1, "refused\\n");
+readSync(0, Buffer.alloc(1));
+fillUntilRefused();
 writeSync(1, "full\\n");
 const written = reportShutdownDeadline("shutdown.close-administration", 2_000);
 writeSync(1, \`written \${written}\\n\`);
@@ -485,6 +495,31 @@ function openTerminal(): { read: number; write: number } {
   }
 }
 
+/** A terminal's writes wait in the kernel's buffer until a kernel worker moves
+ * them into the reader's queue, which holds 4096 bytes less one. Until that
+ * queue is full, the worker can make room for the writer after it was refused,
+ * without anyone reading. */
+const TERMINAL_READER_QUEUE = 4_095;
+
+/** Wait until the terminal's reader queue is full: from then on only a read
+ * makes room for its writer. */
+async function untilReaderQueueFull(read: number) {
+  const { symbols, close } = dlopen("libc.so.6", {
+    ioctl: { args: ["int", "u64", "ptr"], returns: "int" },
+  });
+  try {
+    const FIONREAD = 0x541b;
+    const queued = new Int32Array(1);
+    await eventually("the terminal's reader queue is full", () => {
+      if (symbols.ioctl(read, FIONREAD, ptr(queued)) !== 0)
+        throw new Error("the terminal's reader queue could not be read");
+      return (queued[0] ?? 0) >= TERMINAL_READER_QUEUE;
+    });
+  } finally {
+    close();
+  }
+}
+
 /** Read once. A terminal whose writer is gone answers EIO, not an end. */
 function readSome(fd: number, buffer: Buffer): number {
   try {
@@ -495,10 +530,30 @@ function readSome(fd: number, buffer: Buffer): number {
   }
 }
 
+/** Nothing moves toward the reader of a pipe or a socket without a read. */
+function settledAlready(_read: number): Promise<void> {
+  return Promise.resolve();
+}
+
 const STDERR_KINDS = [
-  { kind: "blocking pipe", mode: "blocking", open: openPipe },
-  { kind: "non-blocking socket", mode: "non-blocking", open: openSocketPair },
-  { kind: "terminal", mode: "blocking", open: openTerminal },
+  {
+    kind: "blocking pipe",
+    mode: "blocking",
+    open: openPipe,
+    settled: settledAlready,
+  },
+  {
+    kind: "non-blocking socket",
+    mode: "non-blocking",
+    open: openSocketPair,
+    settled: settledAlready,
+  },
+  {
+    kind: "terminal",
+    mode: "blocking",
+    open: openTerminal,
+    settled: untilReaderQueueFull,
+  },
 ] as const;
 
 async function withFullStderr(
@@ -512,23 +567,34 @@ async function withFullStderr(
 ) {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-last-words-"));
   const pipe = stderr.open();
+  // The child waits on its standard input between its fills: a failed wait
+  // here must not leave it blocked there.
+  let running: Subprocess | undefined;
   try {
     const script = join(dir, "child.ts");
     writeFileSync(script, LAST_WORDS_CHILD);
     const child = Bun.spawn([process.execPath, script, stderr.mode], {
-      stdin: "ignore",
+      stdin: "pipe",
       stdout: "pipe",
       stderr: pipe.write,
     });
+    running = child;
     closeSync(pipe.write);
     const stdout = child.stdout.getReader();
     let out = "";
-    while (!out.includes("full\n")) {
-      const { done, value } = await stdout.read();
-      if (done) break;
-      out += new TextDecoder().decode(value);
-    }
-    expect(out).toContain("full\n");
+    const readUntil = async (line: string) => {
+      while (!out.includes(line)) {
+        const { done, value } = await stdout.read();
+        if (done) break;
+        out += new TextDecoder().decode(value);
+      }
+      expect(out).toContain(line);
+    };
+    await readUntil("refused\n");
+    await stderr.settled(pipe.read);
+    child.stdin.write("\n");
+    await child.stdin.end();
+    await readUntil("full\n");
     await Bun.sleep(readAfterMs);
     const diedBeforeRead = child.signalCode !== null || child.exitCode !== null;
     let text = "";
@@ -547,6 +613,10 @@ async function withFullStderr(
     expect(child.signalCode).toBe("SIGKILL");
     check({ lines: text.split("\n"), diedBeforeRead, out });
   } finally {
+    if (running?.exitCode === null && running.signalCode === null) {
+      running.kill("SIGKILL");
+      await running.exited;
+    }
     closeSync(pipe.read);
     rmSync(dir, { recursive: true, force: true });
   }
