@@ -4,7 +4,7 @@ import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
 import { HubActions } from "./hub-actions.ts";
 import { kindOf } from "./inbox-words.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
-import { MergeActions } from "./merge-actions.ts";
+import { MergeActions, type Withheld } from "./merge-actions.ts";
 import { PublicationReview } from "./publication-review.ts";
 import { oneMoreRoundOf } from "./round-card.ts";
 import { relayHref } from "./routes.ts";
@@ -79,10 +79,12 @@ export class InboxSettlement {
   #rowRead: RowRead | undefined;
 
   /** `recorded` hears of each press the Hub has recorded, and what its button
-   * said where the card has several. */
+   * said where the card has several; `answered` of each change of what the Hub
+   * says about merging. */
   constructor(
     viewer: LiveViewer,
     recorded: (workId: string, press: Press, said?: string) => void,
+    answered: () => void,
   ) {
     this.#viewer = viewer;
     this.#publication = new PublicationReview(viewer, (workId) =>
@@ -93,8 +95,10 @@ export class InboxSettlement {
         ? recorded(workId, "Round", round)
         : recorded(workId, verb === "release" ? "Release" : "Retry"),
     );
-    this.#merge = new MergeActions(viewer, (workId) =>
-      recorded(workId, "Merge"),
+    this.#merge = new MergeActions(
+      viewer,
+      (workId) => recorded(workId, "Merge"),
+      answered,
     );
   }
 
@@ -109,6 +113,11 @@ export class InboxSettlement {
       case "Merge":
         return [this.#merge.root, this.#merge.dialog];
     }
+  }
+
+  /** Why no control comes for `press`, once the Hub has answered. */
+  withheld(press: Press | undefined): Withheld | undefined {
+    return press === "Merge" ? this.#merge.withheld : undefined;
   }
 
   /** A press on the open card waits for the Hub's reply. */

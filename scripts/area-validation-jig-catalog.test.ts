@@ -2,6 +2,11 @@ import { expect, test } from "bun:test";
 import { readSnapshot } from "../tools/packages/boundaries.ts";
 import { selectEvidence } from "../tools/packages/select.ts";
 import {
+  MAX_NARROW_SEPARATE_TESTS,
+  narrowSuites,
+  separateSuites,
+} from "./area-validation.ts";
+import {
   cachedReader,
   jig,
   leadsTo,
@@ -13,6 +18,7 @@ import {
   tracked,
 } from "./area-validation-jig-fixture.ts";
 import { planChange } from "./change-areas.ts";
+import { effectiveSkipped } from "./gates-narrow.ts";
 import { testReach } from "./test-reach.ts";
 
 test("on Jig's catalog a documentation-only change runs no test leg", () => {
@@ -40,6 +46,81 @@ test("on Jig's catalog a change to a file only its own skill uses runs that skil
   expect(paths).toContain("./plugin/shared/__tests__/");
   expect(paths.length).toBeLessThan(40);
   expect(paths).not.toContain("./website/");
+});
+
+test("on Jig's catalog a change runs the tests that depend on it outside its areas", () => {
+  // Built in parts: a test that spelled the file's name would depend on it.
+  const changed = `tools/plugin/${"artifact"}.ts`;
+  const { areas, seedAreas, matrix } = planOf(changed);
+  // CI hands each shard its own leg's paths, so every shard must carry them.
+  const legs = testsOf(matrix);
+  expect(legs.length).toBeGreaterThan(0);
+  expect(new Set(legs.map((leg) => leg.paths)).size).toBe(1);
+  const paths = legs[0]?.paths?.split(" ") ?? [];
+  expect(paths).toContain("./tools/plugin/");
+  // A test outside the change's own directories still runs.
+  expect(paths).toContain("./scripts/check-plugin.test.ts");
+  // Nothing already under a listed directory is listed again.
+  expect(paths.filter((p) => p.startsWith("./tools/plugin/"))).toEqual([
+    "./tools/plugin/",
+  ]);
+  // Every listed file is one the root suite runs and, by a walk apart from
+  // the one that selected it, leads to the change.
+  expect(legPathProblems(changed, paths)).toEqual([]);
+  // A few reached drive-pr tests run directly in the gate-set leg instead of
+  // starting every shard of the drive-pr-suite job: exactly the reached
+  // files, never the suite's directory.
+  const drivePaths = paths.filter((p) => p.startsWith("./tools/drive-pr/"));
+  const reachedDrive = testReach([changed], tracked, cachedReader)
+    .tests.filter((t) => t.startsWith("tools/drive-pr/"))
+    .map((t) => `./${t}`);
+  expect(reachedDrive.length).toBeLessThanOrEqual(MAX_NARROW_SEPARATE_TESTS);
+  expect(drivePaths).toEqual(reachedDrive);
+  // The gate runner lifts the drive-pr ignore for those files only when no
+  // listed directory overlaps the suite; kept, neither job would run them.
+  const suites = separateSuites(jig);
+  expect(suites).toContain("tools/drive-pr/**");
+  expect(effectiveSkipped(suites, narrowSuites(jig), paths)).not.toContain(
+    "tools/drive-pr/**",
+  );
+  // Known dependents, named apart from the walk, so a walker that drops one
+  // cannot shrink both sides together. The walk never follows a name out of a
+  // test file, so spelling them here leaves their reach as it is.
+  expect(drivePaths).toEqual(
+    expect.arrayContaining([
+      "./tools/drive-pr/__tests__/base-drift.test.ts",
+      "./tools/drive-pr/__tests__/drive-pr-drive-targeted-checks.test.ts",
+      "./tools/drive-pr/__tests__/drive-pr-findings-session-tokens.test.ts",
+      "./tools/drive-pr/__tests__/drive-pr-model-provenance.test.ts",
+    ]),
+  );
+  expect(areas).not.toContain("drive-pr");
+  expect(seedAreas).not.toContain("drive-pr");
+}, 30_000);
+
+test("on Jig's catalog a change directly under the drive-pr area runs that suite in its own job, even when its reached tests would fit the gate-set leg", () => {
+  // Built in parts, as above. Its reached drive-pr tests fit the narrowing
+  // cap, so only the area's own selection keeps them out of the leg.
+  const changed = `packages/harness/src/skills/drive-pr/${"arm-drive"}.ts`;
+  const reached = testReach([changed], tracked, cachedReader).tests.filter(
+    (t) => t.startsWith("tools/drive-pr/"),
+  );
+  expect(reached.length).toBeGreaterThan(0);
+  expect(reached.length).toBeLessThanOrEqual(MAX_NARROW_SEPARATE_TESTS);
+  const plan = planOf(changed);
+  expect(plan.seedAreas).toContain("drive-pr");
+  expect(plan.areas).toContain("drive-pr");
+  // No fallback to every shard either: each test leg names its paths. The
+  // change also selects areas with test directories of their own, so a plan
+  // with no test leg at all has dropped their tests.
+  const legs = testsOf(plan.matrix);
+  expect(legs.length).toBeGreaterThan(0);
+  expect(legs.every((leg) => leg.paths !== undefined)).toBe(true);
+  expect(
+    legs
+      .flatMap((leg) => leg.paths?.split(" ") ?? [])
+      .some((p) => p.startsWith("./tools/drive-pr/")),
+  ).toBe(false);
 });
 
 /** The site serves the app on sample data, so it is built and checked too. */

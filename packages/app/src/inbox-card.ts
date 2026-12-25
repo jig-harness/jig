@@ -95,10 +95,18 @@ const place = (
 export function entryRow(
   { item, stage }: Entry,
   origin: Origin,
-  { opened, now }: { readonly opened: boolean; readonly now: number },
+  {
+    opened,
+    now,
+    title: line = titleOf(item),
+  }: {
+    readonly opened: boolean;
+    readonly now: number;
+    readonly title?: string;
+  },
 ): HTMLElement {
   const title = link("", relayHref("inbox", item.inboxId), "record-title");
-  title.append(revealProse(titleOf(item)));
+  title.append(revealProse(line));
   title.dataset.focus = item.inboxId;
   if (opened) title.setAttribute("aria-current", "true");
   const ageSuffix =

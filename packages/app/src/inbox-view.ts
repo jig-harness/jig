@@ -7,7 +7,7 @@ import type {
   ViewerInboxItem,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
-import { h, link, notice, paint, replaceWithFocus } from "./dom.ts";
+import { h, link, notice, paint, replaceWithFocus, timestamp } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
 import { asksHub, endedText, mayAnswer, stillHeld } from "./hub-question.ts";
 import {
@@ -27,7 +27,13 @@ import {
 } from "./inbox-card.ts";
 import { InboxSettlement, mayPress, pressOf } from "./inbox-settle.ts";
 import { InboxMessages } from "./inbox-messages.ts";
-import { nextOf, titleOf, whyOf } from "./inbox-words.ts";
+import {
+  mergeWithheld,
+  nextOf,
+  titleOf,
+  whyOf,
+  withheldTitleOf,
+} from "./inbox-words.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { answerRepo, type PersonalWrites } from "./personal-write.ts";
 import { prose, revealProse } from "./prose.ts";
@@ -246,6 +252,8 @@ export class InboxView {
   readonly #stage = h("span", "");
   readonly #origin = h("div", "inbox-origin");
   readonly #receipt = h("div", "inbox-receipt");
+  readonly #ask = h("div", "inbox-ask");
+  readonly #guidance = h("p", "muted inbox-guidance");
   #optionId: string | undefined;
   #note = h("input");
   #noteLabel = h("span");
@@ -271,22 +279,26 @@ export class InboxView {
     });
     this.#settlement =
       viewer &&
-      new InboxSettlement(viewer, (workId, press, said = press) => {
-        const item = this.#item;
-        if (item?.workId !== workId || pressOf(item) !== press) return;
-        this.#pressed.set(item.inboxId, {
-          item,
-          press: said,
-          atMs: deviceNow(),
-        });
-        // The feed may have dropped the item before this reply, and may have
-        // nothing more to say. The control finishes its own step first.
-        queueMicrotask(() => {
-          const { selected, opensFirst } = this.#route;
-          if (this.#item === item)
-            this.update(this.#state, selected, opensFirst);
-        });
-      });
+      new InboxSettlement(
+        viewer,
+        (workId, press, said = press) => {
+          const item = this.#item;
+          if (item?.workId !== workId || pressOf(item) !== press) return;
+          this.#pressed.set(item.inboxId, {
+            item,
+            press: said,
+            atMs: deviceNow(),
+          });
+          // The feed may have dropped the item before this reply, and may have
+          // nothing more to say. The control finishes its own step first.
+          queueMicrotask(() => {
+            const { selected, opensFirst } = this.#route;
+            if (this.#item === item)
+              this.update(this.#state, selected, opensFirst);
+          });
+        },
+        () => this.#guide(),
+      );
     this.root.tabIndex = -1;
     this.detail.tabIndex = -1;
     this.detail.setAttribute("aria-label", "Inbox item");
@@ -504,6 +516,7 @@ export class InboxView {
                     entryRow(entry, this.#originOf(entry.item), {
                       opened: entry.item.inboxId === shown,
                       now,
+                      title: this.#titleOf(entry.item),
                     }),
                   ),
                 )
@@ -543,19 +556,19 @@ export class InboxView {
     // An item held for its reply may have lost its row with its place.
     if (!item || item !== this.#sending())
       this.#settlement?.update(this.#state, waits);
+    this.#guide();
     this.#offer();
   }
 
   /** What the open card ends with, for the person who looks at it. */
   #standing(entry: Entry | undefined, kept: boolean): Standing {
     const item = entry?.item;
-    const press = pressOf(item);
     const forHub = item !== undefined && asksHub(item);
     return {
       kept,
       may: forHub
         ? mayAnswer(this.#state)
-        : press !== undefined && mayPress(this.#state, press),
+        : item !== undefined && this.#mayPress(item),
       over:
         entry?.stage === "Recorded" ||
         entry?.stage === "Ended" ||
@@ -584,13 +597,65 @@ export class InboxView {
     );
   }
 
+  /** The card's question and next step, in the words of the Hub's answer once
+   * it is here. */
+  #guide(): void {
+    const item = this.#item;
+    if (!item || item.category === "needs-decision") return;
+    const may = this.#mayPress(item);
+    const press = this.#settlement && pressOf(item);
+    const withheld = may
+      ? this.#settlement?.withheld(press)
+      : this.#mayNotMerge(item)
+        ? "stated"
+        : undefined;
+    const title = withheld ? withheldTitleOf(item, withheld) : titleOf(item);
+    paint(this.#ask, [
+      h("h2", "", revealProse(title)),
+      ...(withheld ? [] : [h("p", "muted inbox-why", whyOf(item))]),
+      ...(withheld === "facts"
+        ? [
+            h(
+              "p",
+              "muted inbox-why",
+              "Jig last read it in full ",
+              timestamp(item.createdAtMs),
+            ),
+          ]
+        : []),
+    ]);
+    const allowed = withheld ? mergeWithheld[withheld] : nextOf(item);
+    const said = press && !may ? NO_ACCESS : allowed;
+    if (this.#guidance.textContent !== said) this.#guidance.textContent = said;
+  }
+
+  #mayPress(item: ViewerInboxItem): boolean {
+    const press = pressOf(item);
+    return press !== undefined && mayPress(this.#state, press);
+  }
+
+  /** A ready pull request whose Merge button can't come for this person. */
+  #mayNotMerge(item: ViewerInboxItem): boolean {
+    return (
+      pressOf(item) === "Merge" &&
+      this.#state.authority !== undefined &&
+      !mayPress(this.#state, "Merge")
+    );
+  }
+
+  /** An item's line in the list, asking nothing a person may not do. */
+  #titleOf(item: ViewerInboxItem): string {
+    return this.#mayNotMerge(item)
+      ? withheldTitleOf(item, "stated")
+      : titleOf(item);
+  }
+
   /** What settles an action: the press on this card, or where to go. */
   #actionBody(item: ViewerInboxItem, may: boolean): HTMLElement[] {
     const press = this.#settlement && pressOf(item);
-    const said = press && !may ? NO_ACCESS : nextOf(item);
     return [
       h("h3", "inbox-next", press ? "What happens next" : "What to do"),
-      h("p", "muted inbox-guidance", said),
+      this.#guidance,
       ...(press && may ? (this.#settlement?.controls(press) ?? []) : []),
     ];
   }
@@ -647,7 +712,7 @@ export class InboxView {
                 : [],
             ),
           )
-        : h("div", "inbox-ask", heading, h("p", "muted inbox-why", why)),
+        : this.#ask,
       ...(reframed && isDecision && !asksHub(item) && !kept
         ? [notice("The question changed. Choose again.")]
         : []),

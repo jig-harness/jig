@@ -4,7 +4,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { Window } from "happy-dom";
-import { issuePlace } from "../direct-dispatch.ts";
+import {
+  issuePlace,
+  readDispatchRecovery,
+  restoredDispatchFields,
+  runHubDispatch,
+} from "../direct-dispatch.ts";
 import { hubDispatchIssue, PersonalWrites } from "../personal-write.ts";
 import { ViewerRefusal } from "../protocol.ts";
 import { WorkActions } from "../work-actions.ts";
@@ -216,6 +221,28 @@ test("an issue that has the pickup label and never started is dispatched once, a
   }
 });
 
+test("a pickup label that differs only in case is the same label to GitHub", async () => {
+  // A fresh Hub row showing the label in another case needs no label write.
+  const row = { ...hostedRow, issueLabels: ["JIG:HUB-PICKUP"] };
+  const { fixture } = await openHosted();
+  fixture.hub.row = row;
+  const prepared = await fixture.writes.prepareDispatch(hostedRow, signal);
+  expect(prepared.write).toBe("Dispatch through Jig");
+
+  // GitHub's own label list is read without regard to case too: nothing is written twice.
+  const again = await openHosted();
+  again.fixture.github.labels.push("JIG:HUB-PICKUP");
+  await again.confirm();
+  await until(
+    () =>
+      again.fixture.writes.outcome(
+        again.fixture.writes.dispatchSubject(hostedRow),
+      )?.state === "sent",
+  );
+  expect(again.calls).toHaveLength(1);
+  expect(again.fixture.github.writes).toEqual([]);
+});
+
 test("the Hub's fresh row decides whether the pickup label is still to be added", async () => {
   const labelled = { ...hostedRow, issueLabels: ["jig:hub-pickup"] };
   // The label went after the page listed the issue, under the same revision.
@@ -341,6 +368,24 @@ test("an uncertain label write hides Add label, offers Check GitHub only, and su
   expect(calls).toHaveLength(1);
 });
 
+test("Check GitHub finds a pickup label that differs only in case", async () => {
+  const { fixture, actions, confirm, reload } = await openHosted();
+  fixture.github.onWrite = () => Promise.reject(new TypeError("network drop"));
+
+  await confirm();
+  await until(() => !!find(actions.root, "Check GitHub"));
+  const next = reload();
+  fixture.github.labels.length = 0;
+  fixture.github.labels.push("JIG:HUB-PICKUP");
+  press(next.panel.root, "Check GitHub");
+  await until(
+    () =>
+      next.writes.outcome(next.writes.dispatchSubject(hostedRow))?.state ===
+      "sent",
+  );
+  expect(fixture.github.writes).toHaveLength(1);
+});
+
 test("a lost Hub reply survives reload with its idempotency key, blocks new keys, and replays the same key", async () => {
   let dropReply = true;
   const { fixture, actions, calls, confirm, reload } = await openHosted({
@@ -393,7 +438,9 @@ test("a lost Hub reply survives reload with its idempotency key, blocks new keys
     workId: hostedRow.workId,
     expectedEvidenceRevision: 12,
     idempotencyKey: firstKey,
+    attempt: null,
   });
+  expect(calls[2]?.payload).toEqual(calls[0]?.payload ?? {});
 });
 
 test("confirming after the pickup label or sender changed refuses without dispatching", async () => {
@@ -717,4 +764,127 @@ test("a Linear issue without a UUID, and one of an unknown source, is not dispat
   expect(
     hubDispatchIssue({ ...thirdRow, workId: "issue:fake.site:10000:7" }),
   ).toBe(false);
+});
+
+test("a dispatch names the newest attempt the row showed, or that it showed none", async () => {
+  for (const [row, attempt] of [
+    [hostedRow, null],
+    [{ ...hostedRow, attempt: 3 }, 3],
+  ] as const) {
+    const { actions, calls, confirm } = await openHosted({ row });
+    await confirm();
+    await until(
+      () => !!actions.root.textContent?.includes("Dispatched by Jig"),
+    );
+    expect(calls.map(({ payload }) => payload.attempt)).toEqual([attempt]);
+  }
+});
+
+test("a fresh read that shows another attempt refuses before anything is sent", async () => {
+  const { fixture, calls } = await openHosted();
+  const prepared = await fixture.writes.prepareDispatch(hostedRow, signal);
+  fixture.hub.row = { ...hostedRow, attempt: 1 };
+  await expect(fixture.writes.send(prepared, signal)).rejects.toThrow(
+    "Review it",
+  );
+  expect(calls).toHaveLength(0);
+});
+
+test("a Hub that refuses a dispatch on an attempt it did not show asks the person to look again", async () => {
+  const { fixture, actions, confirm } = await openHosted({
+    onChange: async () => {
+      throw new ViewerRefusal("stale-revision");
+    },
+  });
+  await confirm();
+  await until(() =>
+    (actions.root.textContent ?? "").includes("an attempt started or ended"),
+  );
+  expect(actions.root.textContent).toContain("Review it again.");
+  expect(fixture.github.writes).toEqual([]);
+});
+
+test("an older Hub that takes no attempt gets the same dispatch without it", async () => {
+  const { actions, calls, confirm } = await openHosted({
+    onChange: async (_kind, payload) => {
+      if ("attempt" in (payload as object))
+        throw new ViewerRefusal("invalid-request");
+      return appliedReply();
+    },
+  });
+  await confirm();
+  await until(() => !!actions.root.textContent?.includes("Dispatched by Jig"));
+  const [named, plain] = calls.map(({ payload }) => payload);
+  expect(named).toMatchObject({ attempt: null });
+  const { attempt: _attempt, ...rest } = named ?? {};
+  expect(plain).toEqual(rest);
+});
+
+test("a dispatch kept by an older page is repeated as it was sent, without an attempt", async () => {
+  const sent: Record<string, unknown>[] = [];
+  const viewer = {
+    change: async (_kind: string, payload: Record<string, unknown>) => {
+      sent.push(payload);
+      return appliedReply();
+    },
+  } as unknown as Parameters<typeof runHubDispatch>[0];
+  const kept = (hosted: Record<string, unknown>) =>
+    readDispatchRecovery({
+      subject: "s",
+      sender: { login: "", dispatchTo: "", revision: "" },
+      target: "t",
+      place: { repo: "o/r", number: 5, id: "5", pull: false },
+      hosted: {
+        phase: "pending",
+        workId: hostedRow.workId,
+        evidenceRevision: 12,
+        idempotencyKey: "k",
+        ...hosted,
+      },
+    });
+  for (const [hosted, attempt] of [
+    [{}, undefined],
+    [{ attempt: null }, null],
+    [{ attempt: 2 }, 2],
+  ] as const) {
+    const recovery = kept(hosted);
+    if (!recovery) throw new Error("the kept dispatch was not read");
+    const { row } = restoredDispatchFields(recovery);
+    expect(await runHubDispatch(viewer, row, "k", signal)).toEqual({
+      ok: true,
+    });
+    expect(sent.at(-1)?.attempt).toBe(attempt);
+    expect("attempt" in (sent.at(-1) ?? {})).toBe(attempt !== undefined);
+  }
+  expect(kept({ attempt: 0 })).toBeUndefined();
+});
+
+test("a hub that kept the key without an attempt answers the repeat, and no other refusal is sent again", async () => {
+  for (const [code, sends] of [
+    ["key-reused", 2],
+    ["stale-revision", 1],
+    ["exclusivity-held", 1],
+  ] as const) {
+    const sent: Record<string, unknown>[] = [];
+    const viewer = {
+      change: async (_kind: string, payload: Record<string, unknown>) => {
+        sent.push(payload);
+        if ("attempt" in payload) throw new ViewerRefusal(code);
+        return appliedReply();
+      },
+    } as unknown as Parameters<typeof runHubDispatch>[0];
+    const step = await runHubDispatch(viewer, hostedRow, "kept", signal);
+    expect(step.ok).toBe(sends === 2);
+    expect(sent).toHaveLength(sends);
+    expect(sent[0]).toEqual({
+      workId: hostedRow.workId,
+      expectedEvidenceRevision: 12,
+      idempotencyKey: "kept",
+      attempt: null,
+    });
+    if (sends === 2) {
+      const { attempt: _attempt, ...plain } = sent[0] ?? {};
+      expect(sent[1]).toEqual(plain);
+    }
+  }
 });

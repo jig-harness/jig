@@ -154,6 +154,27 @@ const texts: Readonly<
   },
 };
 
+/** The next step on a ready pull request's card once the Hub's answer brings
+ * no button. */
+export const mergeWithheld = {
+  stated:
+    "There is no Merge button for this commit now. What stands below says why.",
+  facts:
+    "Jig has no fresh facts from GitHub about this pull request, so there is no Merge button now. Until they are read, look on GitHub.",
+};
+
+/** What such a card is called in place of its question. */
+export function withheldTitleOf(
+  item: ViewerInboxItem,
+  why: keyof typeof mergeWithheld,
+): string {
+  const { ref, title } = parts(item.summary) ?? { ref: item.summary };
+  const name = title ? `“${title}”` : ref;
+  return why === "facts"
+    ? `${name} waits for fresh facts from GitHub`
+    : `${name} can’t be merged here now`;
+}
+
 const ROUND_NEXT =
   "After you press Publish, the machine that prepared it pushes this commit to the pull request and posts its replies, if it has any.";
 
