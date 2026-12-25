@@ -3,9 +3,10 @@
  * the size-budget recheck's park (`growth.ts`'s `sizeBudgetStatus`).
  *
  * Builds the canonical `sizeBudgetDecision` (`budget-decision.ts`) itself,
- * validates the crossing data against `pull_requests.size_budget` (and local
- * git diff when the commits are present), re-reads the pull request on the
- * forge to confirm it is still `OPEN` on `head`, resolves the park class
+ * validates the crossing data against `pull_requests.size_budget`, re-reads
+ * the pull request on the forge to confirm it is still `OPEN` on `head`,
+ * measures the diff in the local repository and refuses a count it cannot
+ * measure there or that differs, resolves the park class
  * (`scope`, or `human-decision` when a custom `autonomy.park_classes` omits
  * `scope`), and records the park atomically against round `R`.
  */
@@ -19,11 +20,7 @@ import {
   fail,
   isGitSha,
 } from "../../../../../../../plugin/shared/drive/cli.ts";
-import {
-  git,
-  gitCallTimeoutSeconds,
-  gitIdentityEnv,
-} from "../../../../../../../plugin/shared/drive/proc.ts";
+import { gitCallTimeoutSeconds } from "../../../../../../../plugin/shared/drive/proc.ts";
 import { cachedRepoView } from "../gh-conditional.ts";
 import { totalLines } from "../status/growth.ts";
 import { sizeBudgetSetting } from "../status/growth-config.ts";
@@ -106,31 +103,20 @@ async function verifyOpenOnHead(
   return { baseHead: snap.snapshot.baseRefOid };
 }
 
-/** Whether every one of `shas` is a commit in the local repository at `root`. */
-async function commitsPresent(
-  root: string,
-  shas: readonly string[],
-): Promise<boolean> {
-  for (const sha of shas) {
-    const res = await git(["cat-file", "-e", `${sha}^{commit}`], {
-      cwd: root,
-      env: gitIdentityEnv(),
-      timeoutSec: gitCallTimeoutSeconds(),
-    });
-    if (res.code !== 0) return false;
-  }
-  return true;
-}
-
-async function verifyLocalDiffIfPresent(
+/** Refuse `changedLines` unless the local diff measures exactly that, over `budget`. */
+async function verifyLocalDiff(
   baseHead: string,
   head: string,
   changedLines: number,
   budget: number,
 ): Promise<void> {
-  if (baseHead === "") return;
+  if (baseHead === "") {
+    fail(
+      1,
+      `park-budget: the forge named no base commit to measure ${head.slice(0, 12)} against; refusing to park an unverified --changed-lines ${changedLines}`,
+    );
+  }
   const root = (process.env.DRIVE_PR_WORKTREE ?? "").trim() || process.cwd();
-  if (!(await commitsPresent(root, [baseHead, head]))) return;
   const from = await readMeasuredBase(
     root,
     baseHead,
@@ -141,7 +127,7 @@ async function verifyLocalDiffIfPresent(
   if (tree === null) {
     fail(
       1,
-      `park-budget: the diff ${baseHead.slice(0, 12)}...${head.slice(0, 12)} is present but cannot be measured by the base's size exclusions; refusing to park an unverified --changed-lines ${changedLines}`,
+      `park-budget: the diff ${baseHead.slice(0, 12)}...${head.slice(0, 12)} cannot be measured in ${root} by the base's size exclusions; refusing to park an unverified --changed-lines ${changedLines}. If either commit is missing there, fetch it and run drive-status again`,
     );
   }
   const measured = totalLines(tree);
@@ -195,7 +181,7 @@ export async function parkBudget(
     );
   }
   const { baseHead } = await verifyOpenOnHead(pr, head);
-  await verifyLocalDiffIfPresent(baseHead, head, changedLines, budget);
+  await verifyLocalDiff(baseHead, head, changedLines, budget);
   const policy = readPolicySnapshot();
   const classes = parkClasses(layeredConfig(), process.env, policy);
   const parkClass = resolveSizeBudgetClass(classes);

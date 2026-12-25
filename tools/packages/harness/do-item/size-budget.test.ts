@@ -359,6 +359,11 @@ describe("readCommitUncountedRules on malformed section shapes", () => {
       "drive:\n  change_areas_catalog: areas.yaml\n",
       catalog("      - outputs: gen/out.ts"),
     ],
+    [
+      "a catalog generated entry without outputs",
+      "drive:\n  change_areas_catalog: areas.yaml\n",
+      catalog('      - source: ["src/**"]'),
+    ],
   ];
   for (const [what, overlay, areas] of cases) {
     it(`warns on ${what}`, async () => {

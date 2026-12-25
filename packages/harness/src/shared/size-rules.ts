@@ -126,8 +126,7 @@ function catalogOutputRules(
   entry: unknown,
   warnings: string[],
 ): UncountedRule[] {
-  if (!isRecord(entry) || entry.outputs === undefined) return [];
-  const outputs = entry.outputs;
+  const outputs = isRecord(entry) ? entry.outputs : undefined;
   if (
     !Array.isArray(outputs) ||
     outputs.length === 0 ||
@@ -137,7 +136,7 @@ function catalogOutputRules(
     )
   ) {
     warnings.push(
-      `catalog area ${areaKey}.generated outputs must be literal repository-relative paths; ignored for size exclusions`,
+      `catalog area ${areaKey}.generated outputs must be a nonempty list of literal repository-relative paths; ignored for size exclusions`,
     );
     return [];
   }

@@ -20,11 +20,11 @@ release: minor
   lines. A drive's size recheck, its `park-budget` check and its growth figures
   count the same way, by the paths the base commit declares. When those
   exclusions cannot be read in full, including a malformed section, a
-  configured size budget withholds convergence and `park-budget` refuses a
-  count it cannot verify. An accepted oversize must name a reason class from
-  the closed list (mechanical rewrite, generated output outside the declared
-  paths, indivisible change) beside its free-text reason, readable from the
-  pull request.
+  configured size budget withholds convergence. `park-budget` refuses a count
+  it cannot verify, also when a commit is missing from the checkout. An
+  accepted oversize must name a reason class from the closed list (mechanical
+  rewrite, generated output outside the declared paths, indivisible change)
+  beside its free-text reason, readable from the pull request.
   **Consumer action:** required at instructions. Update callers and
   runbooks that pass `--accept-oversize <reason>` to supply a closed-list
   reason class via `--accept-oversize "<class>: <reason>"` or
