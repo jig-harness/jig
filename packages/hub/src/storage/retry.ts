@@ -13,7 +13,8 @@ import { retryInboxId, sourceItemOf } from "./work-id.ts";
 
 export const HOLD_LABEL = "jig:hold";
 
-function sourceIssue(tx: Queries, workId: string) {
+/** An issue as the tracker shows it: closed, or held by a label. */
+export function sourceIssue(tx: Queries, workId: string) {
   const ref = sourceItemOf(workId);
   if (!ref) return undefined;
   const row = first<{ repo: string | null; closed: bigint }>(

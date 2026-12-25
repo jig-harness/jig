@@ -86,6 +86,7 @@ const PASSED = [
   "x-jig-merge-ask-again",
   "x-jig-shown-occurrence",
   "x-jig-round-reads",
+  "x-jig-cycle-median",
   "x-jig-relay-shell",
   "x-jig-work-attempt-contact",
   "x-jig-attempt-decline",
