@@ -108,8 +108,8 @@ async function offerPullWork(
   source: IssueSource,
   pull: PullWork,
 ): Promise<void> {
-  const { storage, clock, retries } = options;
-  const sinceMs = clock.wallMs();
+  const { storage, retries } = options;
+  retries?.begins(pull.pass);
   const policies = new Map<
     GithubRepository,
     Awaited<ReturnType<typeof readProviderPolicy>> | undefined
@@ -142,7 +142,7 @@ async function offerPullWork(
         policy.providers,
       );
   }
-  if (pull.pass === "followups") await retries?.passed("followups", sinceMs);
+  if (pull.pass === "followups") await retries?.passed("followups");
 }
 
 /** Offer due work of a pull request until the program stops. */
@@ -164,7 +164,7 @@ export function startPullOffers(
           const changes = storage.decisions() + storage.hostsAnnounced();
           if (changes !== seen || dueAtMs <= clock.wallMs()) {
             // Not counted as a look, so this asks again in a second.
-            if (work.pass === "rounds" && options.retries?.unseen()) return;
+            if (options.retries?.letsFirst(work.pass)) return;
             // Read before the offers, so one made meanwhile counts as new.
             seen = changes;
             dueAtMs = clock.wallMs() + AGAIN_MS;

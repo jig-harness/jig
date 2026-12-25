@@ -1,5 +1,5 @@
-// The unused retries that a person asked for: which ones the Hub lists, in
-// which order, and that each long wait is reported once.
+// The unused retries that a person asked for: which ones the Hub lists, and
+// since when each waits for a machine.
 import { expect, test } from "bun:test";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
 import {
@@ -42,8 +42,8 @@ async function retry(
 }
 
 /** A Hub whose work ended its only attempt. */
-async function ended(f: ReturnType<typeof recoveryFixture>) {
-  const hub = await open(f, { now: () => 220 });
+async function ended(f: ReturnType<typeof recoveryFixture>, now = () => 220) {
+  const hub = await open(f, { now });
   const claim = await offerToRunner(hub, runner);
   expect(await hub.claimWork(claim)).toMatchObject({ ok: true });
   expect(
@@ -62,28 +62,47 @@ async function ended(f: ReturnType<typeof recoveryFixture>) {
   return hub;
 }
 
-test("a retry of a person is listed until it is used, and its long wait is reported once", async () => {
+test("a retry of a person is listed until it is held or used, and its wait keeps its start", async () => {
   using f = recoveryFixture();
+  let nowMs = 220;
+  const now = () => nowMs;
   let fence: RecoveredHubStorage["fence"];
+  const wait = { workId: WORK, attempt: 1, sinceMs: 220, reported: false };
   {
-    using hub = await ended(f);
+    using hub = await ended(f, now);
     ({ fence } = hub);
     await retry(hub, "human");
     expect(hub.askedRetries()).toEqual([ASKED]);
-    const report = () => hub.reportRetryWaits([ASKED]);
-    expect(await report()).toMatchObject({ ok: true, value: [ASKED] });
-    expect(await report()).toMatchObject({ ok: true, value: [] });
+    const keep = () => hub.keepRetryWaits("pickups", [ASKED]);
+    expect(await keep()).toMatchObject({ changed: true, value: [wait] });
+    nowMs = 225;
+    expect(await keep()).toMatchObject({ changed: false, value: [wait] });
+    // The other loop's list says nothing about it.
+    expect(await hub.keepRetryWaits("followups", [])).toMatchObject({
+      changed: false,
+    });
+    expect(await hub.retryWaitReported(wait)).toMatchObject({ ok: true });
   }
-  using hub = await open(f, {
-    now: () => 230,
-    expectedFence: fence,
+  using hub = await open(f, { now, expectedFence: fence });
+  const keep = (...waiting: { workId: string; attempt: number }[]) =>
+    hub.keepRetryWaits("pickups", waiting);
+  expect(await keep(ASKED)).toMatchObject({
+    value: [{ ...wait, reported: true }],
   });
-  expect(await hub.reportRetryWaits([ASKED])).toMatchObject({ value: [] });
-  // The next attempt may wait long too.
-  const next = { ...ASKED, attempt: 2 };
-  expect(await hub.reportRetryWaits([ASKED, next])).toMatchObject({
-    value: [next],
+  expect(await keep()).toMatchObject({ changed: true, value: [] });
+  expect(await keep({ workId: WORK, attempt: 2 })).toMatchObject({
+    value: [{ ...wait, attempt: 2, sinceMs: 225 }],
   });
+
+  expect(hub.askedRetries()).toEqual([ASKED]);
+  const control = { target: WORK, actor: "owner", revision: 1 };
+  await hub.recordWorkControl({
+    ...control,
+    requestId: "hold",
+    action: "hold",
+  });
+  expect(hub.askedRetries()).toEqual([]);
+  f.db.query("DELETE FROM control_request WHERE action='hold'").run();
   expect(hub.askedRetries()).toEqual([ASKED]);
   f.db.query("UPDATE work_order SET remaining=0").run();
   expect(hub.askedRetries()).toEqual([]);

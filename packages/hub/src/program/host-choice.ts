@@ -194,7 +194,10 @@ export function hostChoice(storage: Storage, nowMs: number) {
     const open = capability.hosts.filter(
       (host) =>
         !declined?.has(host.hostId) &&
-        ((!several && !loadOf(host.hostId).capacity) || free(host, stage) > 0),
+        ((!several &&
+          !loadOf(host.hostId).capacity &&
+          !keptSlots.has(host.hostId)) ||
+          free(host, stage) > 0),
     );
     const expired =
       workId !== undefined && open.length > 1
@@ -317,6 +320,7 @@ export const offerToHost = (
   retries?: RetryTurns,
 ): Promise<boolean | NoHost | DeclineReason> =>
   inTurn(async () => {
+    if (retries?.defers(needs)) return "hosts-busy";
     const choices = hostChoice(storage, clock.wallMs());
     retries?.ahead(needs.workId).forEach(choices.keepSlot);
     const chosen = choices.pick(
@@ -329,8 +333,9 @@ export const offerToHost = (
       needs.testPostgres,
       needs.avoid,
     );
-    retries?.tried(needs, chosen.host === undefined);
-    return chosen.host
+    const result = chosen.host
       ? (await offer(chosen.host, choices.lifetime(needs.repo))).ok
       : chosen.why;
+    retries?.tried(needs, result);
+    return result;
   });

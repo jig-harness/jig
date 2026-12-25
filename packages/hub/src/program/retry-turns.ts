@@ -1,9 +1,14 @@
 // Scope: the turn of a retry that a person asked for. It is offered before
-// automatic work, and while no machine has room for it, it keeps the next slot
-// that it could use. A wait of hours is reported once.
+// automatic work, and while no machine can take it, it keeps the next slot that
+// it could use. A wait of hours is reported once.
 import type { AllowedProviders, TestPostgres } from "@jig/protocol/contract";
 import type { HubClock } from "../core/clock.ts";
-import type { AskedRetry } from "../storage/asked-retries.ts";
+import {
+  type AskedRetry,
+  passOfRetry,
+  type RetryPass,
+  type RetryWait,
+} from "../storage/asked-retries.ts";
 import type { HostStage } from "../storage/host-stages.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 
@@ -19,15 +24,15 @@ export interface HostNeeds {
   readonly testPostgres?: TestPostgres | undefined;
 }
 
-/** The loops that offer what a person can ask to retry. */
-type RetryPass = "pickups" | "followups";
+/** The loops that offer work. */
+export type OfferPass = RetryPass | "rounds";
 
 /** After this long a retry that still waits for a machine is reported. */
 export const LONG_RETRY_WAIT_MS = 4 * 60 * 60_000;
 /** A loop looks again within a minute at what it could not offer. A retry that
  * its loop has not looked at for this long keeps no slot from other work. */
 const KEPT_MS = 180_000;
-/** How long the repair rounds wait for the first look at a retry. */
+/** How long automatic work waits for the first look at a retry. */
 const FIRST_LOOK_MS = 60_000;
 
 interface Waiting {
@@ -39,44 +44,99 @@ interface Waiting {
 export interface RetryTurnOptions {
   readonly storage: Pick<
     RecoveredHubStorage,
-    "askedRetries" | "reportRetryWaits"
+    "askedRetries" | "keepRetryWaits" | "quarantine" | "retryWaitReported"
   >;
   readonly clock: Pick<HubClock, "wallMs">;
-  /** Told once of each retry that has waited for hours. */
-  readonly onLongWait: (retry: AskedRetry) => void;
+  /** Told of each retry that no machine could take for hours. */
+  readonly onLongWait: (retry: RetryWait) => void;
 }
 
-const passOf = ({ workId }: AskedRetry): RetryPass =>
-  workId.startsWith("pull:") ? "followups" : "pickups";
-const nameOf = ({ workId, attempt }: AskedRetry) => `${workId} ${attempt}`;
+const nameOf = ({ workId, attempt }: Pick<AskedRetry, "workId" | "attempt">) =>
+  `${workId} ${attempt}`;
+
+const passOfOffer = ({ workId, stage }: HostNeeds): OfferPass =>
+  workId.startsWith("pull:") && stage !== "followup"
+    ? "rounds"
+    : passOfRetry({ workId });
 
 export function createRetryTurns({
   storage,
   clock,
   onLongWait,
 }: RetryTurnOptions) {
-  const startedAtMs = clock.wallMs();
+  /** From when on the loops can look at the retries. */
+  let openedAtMs = clock.wallMs();
   const waiting = new Map<string, Waiting>();
+  const began = new Map<OfferPass, number>();
   const looked = new Map<RetryPass, number>();
-  const reported = new Set<string>();
+  /** The stored waits of each loop, as its last pass kept them. */
+  const stored = new Map<RetryPass, readonly RetryWait[]>();
 
-  async function reportLongWaits(pass: RetryPass) {
-    const long = [...waiting.values()]
-      .map(({ retry }) => retry)
+  /** The retries that their own loop has not looked at yet, also since this
+   * Hub started. Other work lets them go first, for a short time. */
+  function unseen(): readonly AskedRetry[] {
+    const nowMs = clock.wallMs();
+    return storage
+      .askedRetries()
       .filter(
         (retry) =>
-          passOf(retry) === pass &&
-          clock.wallMs() - retry.askedAtMs >= LONG_RETRY_WAIT_MS &&
-          !reported.has(nameOf(retry)),
+          (looked.get(passOfRetry(retry)) ?? -1) < retry.askedAtMs &&
+          nowMs - Math.max(retry.askedAtMs, openedAtMs) < FIRST_LOOK_MS,
       );
-    if (!long.length) return;
-    const answer = await storage.reportRetryWaits(long);
-    if (!answer.ok) return;
-    for (const retry of long) reported.add(nameOf(retry));
-    answer.value.forEach(onLongWait);
+  }
+
+  /** Store which retries of the loop wait. A pass without a change writes
+   * nothing. */
+  async function keepWaits(pass: RetryPass): Promise<readonly RetryWait[]> {
+    const now = [...waiting.values()]
+      .map(({ retry }) => retry)
+      .filter((retry) => passOfRetry(retry) === pass);
+    const known = stored.get(pass);
+    const names = new Set(known?.map(nameOf));
+    if (
+      known?.length === now.length &&
+      now.every((retry) => names.has(nameOf(retry)))
+    )
+      return known;
+    const kept = await storage.keepRetryWaits(pass, now);
+    if (!kept.ok) return [];
+    stored.set(pass, kept.value);
+    return kept.value;
+  }
+
+  async function reportLongWaits(pass: RetryPass): Promise<void> {
+    const reported = new Set<string>();
+    const waits = await keepWaits(pass);
+    for (const wait of waits) {
+      if (wait.reported || clock.wallMs() - wait.sinceMs < LONG_RETRY_WAIT_MS)
+        continue;
+      // Told first: a Hub that stops in between tells it twice, not never.
+      onLongWait(wait);
+      if ((await storage.retryWaitReported(wait)).ok)
+        reported.add(nameOf(wait));
+    }
+    if (reported.size)
+      stored.set(
+        pass,
+        waits.map((wait) =>
+          reported.has(nameOf(wait)) ? { ...wait, reported: true } : wait,
+        ),
+      );
   }
 
   return {
+    /** Whether this loop lets another one look first: the oldest retry that
+     * nobody looked at yet is the other's. */
+    letsFirst(pass: OfferPass): boolean {
+      const [oldest] = unseen();
+      return oldest !== undefined && passOfRetry(oldest) !== pass;
+    },
+
+    /** A loop begins to look at all its work. */
+    begins(pass: OfferPass): void {
+      began.set(pass, clock.wallMs());
+    },
+
     /** These items with the asked retries first, the oldest ahead. */
     askedFirst<Item>(
       items: readonly Item[],
@@ -91,56 +151,65 @@ export function createRetryTurns({
       return items.toSorted((a, b) => placeOf(a) - placeOf(b));
     },
 
+    /** Whether this automatic work waits for a retry that no loop has looked
+     * at, such as one that was asked for since this pass began. */
+    defers(needs: HostNeeds): boolean {
+      const owed = unseen();
+      if (!owed.length) return false;
+      if (storage.askedRetries().some(({ workId }) => workId === needs.workId))
+        return false;
+      const pass = passOfOffer(needs);
+      return owed.some(
+        (retry) =>
+          passOfRetry(retry) !== pass ||
+          retry.askedAtMs > (began.get(pass) ?? -1),
+      );
+    },
+
     /** What the retries need that go before this work: all that wait for a
      * machine, or for a retry those that were asked for earlier. */
     ahead(workId: string): readonly HostNeeds[] {
       if (!waiting.size) return [];
-      const unused = storage.askedRetries();
-      const own = unused.findIndex((retry) => retry.workId === workId);
+      const asked = storage.askedRetries();
+      const own = asked.findIndex((retry) => retry.workId === workId);
       const seenSinceMs = clock.wallMs() - KEPT_MS;
-      return unused
+      return asked
         .slice(0, own < 0 ? undefined : own)
         .flatMap((retry) => waiting.get(nameOf(retry)) ?? [])
         .filter(({ seenAtMs }) => seenAtMs > seenSinceMs)
         .map(({ needs }) => needs);
     },
 
-    /** An offer of this work was tried. `waits` says that no host took it. */
-    tried(needs: HostNeeds, waits: boolean): void {
+    /** An offer of this work was tried. A string says why no host took it. */
+    tried(needs: HostNeeds, result: boolean | string): void {
       const { workId } = needs;
       const retry = storage
         .askedRetries()
         .find((asked) => asked.workId === workId);
       if (!retry) return;
-      if (waits)
+      if (typeof result === "string")
         waiting.set(nameOf(retry), {
           needs,
           retry,
           seenAtMs: clock.wallMs(),
         });
-      else waiting.delete(nameOf(retry));
+      else if (result) waiting.delete(nameOf(retry));
     },
 
-    /** A loop has looked at all its work. What it did not try to offer waits
-     * for something else than a machine, or is over. */
-    async passed(pass: RetryPass, sinceMs: number): Promise<void> {
+    /** The loop has looked at all its work. A retry that it did not try to
+     * offer waits for something else than a machine, or is over. The Hub
+     * offers nothing in its quarantine, so that counts as no look. */
+    async passed(pass: RetryPass): Promise<void> {
+      if (storage.quarantine().active) {
+        openedAtMs = clock.wallMs();
+        return;
+      }
+      const sinceMs = began.get(pass) ?? clock.wallMs();
       for (const [name, { retry, seenAtMs }] of waiting)
-        if (passOf(retry) === pass && seenAtMs < sinceMs) waiting.delete(name);
+        if (passOfRetry(retry) === pass && seenAtMs < sinceMs)
+          waiting.delete(name);
       looked.set(pass, sinceMs);
       await reportLongWaits(pass);
-    },
-
-    /** Whether a retry was asked for that its loop has not looked at yet, also
-     * since this Hub started. The rounds let it go first, for a short time. */
-    unseen(): boolean {
-      const nowMs = clock.wallMs();
-      return storage
-        .askedRetries()
-        .some(
-          (retry) =>
-            (looked.get(passOf(retry)) ?? -1) < retry.askedAtMs &&
-            nowMs - Math.max(retry.askedAtMs, startedAtMs) < FIRST_LOOK_MS,
-        );
     },
   };
 }

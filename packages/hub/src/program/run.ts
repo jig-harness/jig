@@ -655,11 +655,11 @@ async function serve(
   const retries = createRetryTurns({
     storage: authority,
     clock,
-    onLongWait: ({ workId, attempt, askedAtMs }) =>
+    onLongWait: ({ workId, attempt, sinceMs }) =>
       logger.log({
         level: "warn",
         event: "hub.retry-waiting",
-        fields: { work: workId, attempt, askedAtMs },
+        fields: { workId, attempt, sinceMs },
       }),
   });
   const offering = (phase: "pickups" | "rounds" | "followups") => ({
@@ -917,9 +917,9 @@ export async function run(command: "start" | "provision", args: string[]) {
           try: { codes: ["given-back", "spent"] },
         },
         "hub.retry-waiting": {
-          work: "identifier",
+          workId: "work-id",
           attempt: "finite",
-          askedAtMs: "finite",
+          sinceMs: "finite",
         },
         ...SOURCE_LOG_EVENTS,
         "hub.source-budget-exhausted": {

@@ -13,14 +13,18 @@ const OVERTAKEN: Record<Overtaken, string> = {
 export function askedRetryText(work: WorkItem): string[] {
   const { askedRetry, order, settled, controls, offeredUntilMs } = work;
   if (!askedRetry) return [];
-  const asked = `The retry asked for at ${time(askedRetry.askedAtMs)}`;
+  const { askedAtMs, waitingSinceMs, overtaken } = askedRetry;
+  const asked = `The retry asked for at ${time(askedAtMs)}`;
+  const isPull = work.item.kind === "pull";
   // Only the earlier line can have followed the merge up without an attempt.
-  if (settled?.followup === "done" && work.item.kind === "pull")
+  if (isPull && settled?.followup === "done")
     return [`${asked} was overtaken: the follow-up is done.`];
-  if (askedRetry.overtaken)
-    return [`${asked} was overtaken: ${OVERTAKEN[askedRetry.overtaken]}.`];
-  const isNext = order?.waitingStage || settled?.followup === "due";
-  return isNext && offeredUntilMs === undefined && controls.length === 0
-    ? [`${asked} waits for a free machine, ahead of automatic work.`]
-    : [];
+  if (overtaken) return [`${asked} was overtaken: ${OVERTAKEN[overtaken]}.`];
+  if (offeredUntilMs !== undefined || controls.length) return [];
+  if (isPull && settled?.followup !== "due") return [];
+  return waitingSinceMs !== undefined && (isPull || order?.waitingStage)
+    ? [
+        `${asked} waits for a machine that can take it, ahead of automatic work.`,
+      ]
+    : [`${asked} is queued.`];
 }

@@ -259,7 +259,7 @@ test("a retry waits in the queue without a free slot, and gets the next one befo
   expect(await on.offered()).toEqual([]);
   expect(on.item()?.order?.remaining).toBe(1);
   expect(await on.says()).toContain(
-    "waits for a free machine, ahead of automatic work.",
+    "waits for a machine that can take it, ahead of automatic work.",
   );
 
   await on.slots(1);
@@ -267,7 +267,7 @@ test("a retry waits in the queue without a free slot, and gets the next one befo
   expect(await on.offered()).toEqual([]);
   await on.evaluate();
   expect(await on.offered()).toEqual([ISSUE_WORK]);
-  expect(await on.says()).not.toContain("waits for a free machine");
+  expect(await on.says()).not.toContain("waits for a machine");
 });
 
 test("a second free slot goes to the repair round while the retry still waits for its own", async () => {
@@ -331,8 +331,7 @@ test("a retry that is held, or that nobody looked at for minutes, keeps no slot"
       actor: "operator",
     }),
   ).toMatchObject({ ok: true });
-  on.scratch.advance(1);
-  await on.evaluate();
+  // Also before the pickups look again.
   expect(retries.ahead(PULL_WORK)).toEqual([]);
   await on.read({ check: "FAILURE" });
   await on.offered();
@@ -357,6 +356,35 @@ test("after a restart the repair rounds wait for the first look at the retries, 
   await on.read({ check: "FAILURE" });
   await on.slots(1);
   await on.loop(startRounds);
+  expect(await on.offered()).toEqual([PULL_WORK]);
+});
+
+test("the repair rounds go on in a second once the pickups have looked", async () => {
+  await using on = await openEnded();
+  await dueRound(on);
+  await on.slots(1);
+  await on.retry();
+  const { retries, ...options } = on.options();
+  let sleeps = 0;
+  const loop = startRounds({
+    ...options,
+    retries,
+    clock: {
+      ...options.clock,
+      sleep: () => {
+        sleeps += 1;
+        return options.clock.sleep();
+      },
+    },
+  });
+  await eventually("the looks", () => sleeps > 3 || undefined);
+  expect(await on.offered()).toEqual([]);
+  // This look finds no work, records nothing and takes no time.
+  retries.begins("pickups");
+  await retries.passed("pickups");
+  const until = sleeps + 3;
+  await eventually("more looks", () => sleeps > until || undefined);
+  await loop?.[Symbol.asyncDispose]();
   expect(await on.offered()).toEqual([PULL_WORK]);
 });
 
@@ -385,16 +413,24 @@ async function openFollowup() {
     if (typeof lease === "string") throw new Error(lease);
     expect(await on.end(lease, "failed")).toMatchObject({ ok: true });
   }
-  await on.slots(0);
   await on.retry(PULL_WORK);
   expect(on.followups()).toEqual([PULL_WORK]);
+  return on;
+}
+
+async function openWaitingFollowup() {
+  const on = await openFollowup();
+  await on.slots(0);
+  expect(await on.says(PULL_WORK)).toMatch(
+    /The retry asked for at \S+ is queued\./,
+  );
   await on.loop(startFollowups);
-  expect(await on.says(PULL_WORK)).toContain("waits for a free machine");
+  expect(await on.says(PULL_WORK)).toContain("waits for a machine");
   return on;
 }
 
 test("the retry of a follow-up goes before an issue", async () => {
-  await using on = await openFollowup();
+  await using on = await openWaitingFollowup();
   await on.change(URGENT);
   await on.slots(1);
   await on.evaluate();
@@ -404,7 +440,7 @@ test("the retry of a follow-up goes before an issue", async () => {
 });
 
 test("the retry of a follow-up that was done elsewhere says that it was overtaken", async () => {
-  await using on = await openFollowup();
+  await using on = await openWaitingFollowup();
   await on.read({
     more: merged,
     comments: ["<!-- jig-dispatch-followup -->\nIt is followed up."],
@@ -416,12 +452,72 @@ test("the retry of a follow-up that was done elsewhere says that it was overtake
   expect(on.options().retries.ahead(workIdOf(URGENT))).toEqual([]);
 });
 
-test("a wait of hours is reported once, also across a restart", async () => {
-  await using on = await openEnded();
-  await on.slots(0);
-  await on.retry();
+test("an issue waits for the first look at the retry of a follow-up", async () => {
+  await using on = await openFollowup();
+  await on.change(URGENT);
+  await on.slots(1);
   await on.evaluate();
-  const askedAtMs = on.scratch.clock.now();
+  expect(await on.offered()).toEqual([]);
+  expect(on.options().retries.letsFirst("pickups")).toBe(true);
+  await on.loop(startFollowups);
+  expect(await on.offered()).toEqual([PULL_WORK]);
+  expect(on.options().retries.letsFirst("pickups")).toBe(false);
+});
+
+test("a follow-up waits for the first look at the retry of an issue", async () => {
+  await using on = await openEnded();
+  await on.takeOver();
+  await on.read({ more: merged });
+  expect(on.followups()).toEqual([PULL_WORK]);
+  await on.retry();
+  await on.slots(1);
+  await on.loop(startFollowups);
+  expect(await on.offered()).toEqual([]);
+  await on.evaluate();
+  expect(await on.offered()).toEqual([ISSUE_WORK]);
+});
+
+test("a retry that is asked for while the pickups look goes before the rest of that look", async () => {
+  await using on = await openEnded();
+  const { retries } = on.options();
+  const automatic = { repo: REPO, workId: workIdOf(URGENT) };
+  retries.begins("pickups");
+  on.scratch.advance(1);
+  await on.retry();
+  expect(retries.defers(automatic)).toBe(true);
+  expect(retries.defers({ repo: REPO, workId: ISSUE_WORK })).toBe(false);
+  // The next look has it in its list, ahead of the rest.
+  on.scratch.advance(1);
+  retries.begins("pickups");
+  expect(retries.defers(automatic)).toBe(false);
+  expect(retries.defers({ ...automatic, workId: PULL_WORK })).toBe(true);
+});
+
+test("a single machine that does not report its room leaves the kept slots free too", async () => {
+  await using on = await openEnded();
+  await on.offered();
+  const choices = hostChoice(on.hub.hub, on.scratch.clock.now());
+  const hostFor = () => choices.pick(REPO, undefined, workIdOf(URGENT)).host;
+  const total = hostFor()?.totalSlots ?? 0;
+  expect(total).toBeGreaterThan(0);
+  for (let kept = 0; kept < total; kept += 1) {
+    expect(hostFor()).toBeDefined();
+    choices.keepSlot({ repo: REPO, workId: ISSUE_WORK });
+  }
+  expect(hostFor()).toBeUndefined();
+});
+
+test("a wait for a machine of hours is reported once, also across a restart", async () => {
+  await using on = await openEnded();
+  await on.retry();
+  expect(await on.says()).toMatch(/The retry asked for at \S+ is queued\./);
+  // Only the wait for a machine counts, and it goes on over a restart.
+  on.scratch.advance(2 * LONG_RETRY_WAIT_MS);
+  await on.offered();
+  await on.slots(0);
+  await on.evaluate();
+  const sinceMs = on.scratch.clock.now();
+  await on.restart();
   on.scratch.advance(LONG_RETRY_WAIT_MS - 1);
   await on.slots(0);
   await on.evaluate();
@@ -429,7 +525,11 @@ test("a wait of hours is reported once, also across a restart", async () => {
   on.scratch.advance(1);
   await on.evaluate();
   await on.evaluate();
-  const report = { workId: ISSUE_WORK, attempt: 1, askedAtMs };
+  const report = expect.objectContaining({
+    workId: ISSUE_WORK,
+    attempt: 1,
+    sinceMs,
+  });
   expect(on.told).toEqual([report]);
   await on.restart();
   await on.slots(0);
@@ -437,11 +537,37 @@ test("a wait of hours is reported once, also across a restart", async () => {
   expect(on.told).toEqual([report]);
 });
 
+test("the quarantine of the Hub ends no wait and counts as no look", async () => {
+  await using on = await openEnded();
+  await on.slots(0);
+  await on.retry();
+  await on.evaluate();
+  let active = true;
+  const retries = createRetryTurns({
+    storage: { ...on.hub.hub, quarantine: () => ({ active, endsAtMs: null }) },
+    clock: { wallMs: on.scratch.clock.now },
+    onLongWait: (retry) => on.told.push(retry),
+  });
+  const look = async () => {
+    retries.begins("pickups");
+    await retries.passed("pickups");
+  };
+  on.scratch.advance(MINUTE);
+  await look();
+  expect(retries.letsFirst("rounds")).toBe(true);
+  expect(await on.says()).toContain("waits for a machine");
+  active = false;
+  await look();
+  expect(retries.letsFirst("rounds")).toBe(false);
+  expect(await on.says()).toContain("is queued.");
+});
+
 test("a retry whose issue closed says that it was overtaken, and goes on once the issue is open again", async () => {
   await using on = await openEnded();
   await on.slots(0);
   await on.retry();
   await on.change(12, { state: "CLOSED" });
+  expect(on.hub.hub.askedRetries()).toEqual([]);
   await on.evaluate();
   expect(await on.says()).toContain(
     "was overtaken: the issue was closed first.",
@@ -451,7 +577,7 @@ test("a retry whose issue closed says that it was overtaken, and goes on once th
   await on.change(12);
   await on.evaluate();
   expect(await on.says()).not.toContain("overtaken");
-  expect(await on.says()).toContain("waits for a free machine");
+  expect(await on.says()).toContain("waits for a machine");
 });
 
 test("a retry says that an open pull request came first, and starts once that is closed", async () => {
@@ -459,13 +585,14 @@ test("a retry says that an open pull request came first, and starts once that is
   await on.slots(0);
   await on.retry();
   await on.pull(CLOSES);
+  expect(on.hub.hub.askedRetries()).toEqual([]);
   expect(await on.says()).toContain(
     "was overtaken: an open pull request already closes the issue.",
   );
   await on.slots(1);
   await on.evaluate();
   expect(await on.offered()).toEqual([]);
-  expect(await on.says()).not.toContain("waits for a free machine");
+  expect(await on.says()).not.toContain("waits for a machine");
 
   await on.pull({ ...CLOSES, state: "CLOSED" });
   expect(await on.says()).not.toContain("overtaken");

@@ -531,8 +531,8 @@ export function createPickups(options: PickupOptions) {
   /** Evaluate every marked issue once. Answers when to do it again if nothing
    * is decided until then. */
   async function evaluate(signal: AbortSignal): Promise<number | null> {
-    const sinceMs = clock.wallMs();
-    const choice = hostChoice(storage, sinceMs);
+    retries?.begins("pickups");
+    const choice = hostChoice(storage, clock.wallMs());
     await readBlockers(signal);
     const looked = look(choice);
     const { served, servedTeams, unsure, pending } = await bindings(
@@ -578,7 +578,7 @@ export function createPickups(options: PickupOptions) {
       bases,
       holdLabels: readHoldLabels(),
     });
-    await retries?.passed("pickups", sinceMs);
+    await retries?.passed("pickups");
     const again =
       unsure || pending || failed || choice.awaited
         ? clock.wallMs() + (pending ? bindingWaitMs : RETRY_MS)
@@ -627,7 +627,7 @@ export function startPickups(
     readonly onDefect: () => void;
   },
 ): AsyncDisposable | undefined {
-  const { storage, clock, source, onDefect } = options;
+  const { storage, clock, source, retries, onDefect } = options;
   const githubLabel = source?.pickupLabel;
   if (!source) return undefined;
   const { evaluate } = createPickups({
@@ -656,6 +656,8 @@ export function startPickups(
             decisions !== seen ||
             (dueAtMs !== null && dueAtMs <= clock.wallMs())
           ) {
+            // Not counted as a look, so this asks again in a second.
+            if (retries?.letsFirst("pickups")) return;
             // Read before the evaluation, so one made during it counts as new.
             seen = decisions;
             dueAtMs = await evaluateWaiting(from);
