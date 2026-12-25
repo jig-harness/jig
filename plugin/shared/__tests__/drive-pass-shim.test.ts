@@ -13,7 +13,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants as osConstants, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -677,6 +677,26 @@ describe.skipIf(
     );
     expectSpawnExit(worktreeOverride, 2, "scratch common dir, driven worktree");
     expect(worktreeOverride.stderr).toContain("refusing direct git merge");
+    const pushWorktreeOverride = runSh(
+      `git --git-dir='${scratchRepo.tree}/.git' --work-tree='${driven.tree}' push '${scratchRepo.remote}' HEAD:main`,
+      scratchRepo.tree,
+    );
+    expectSpawnExit(
+      pushWorktreeOverride,
+      2,
+      "scratch common dir, driven worktree push",
+    );
+    expect(pushWorktreeOverride.stderr).toContain("refusing direct git push");
+    const pushFromDrivenCwd = runSh(
+      `git --git-dir='${scratchRepo.tree}/.git' push '${scratchRepo.remote}' HEAD:main`,
+      driven.tree,
+    );
+    expectSpawnExit(
+      pushFromDrivenCwd,
+      2,
+      "scratch common dir, driven cwd push",
+    );
+    expect(pushFromDrivenCwd.stderr).toContain("refusing direct git push");
     expectSpawnExit(
       runSh(
         `git --git-dir='${scratchRepo.tree}/.git' merge --no-edit side`,
@@ -684,6 +704,25 @@ describe.skipIf(
       ),
       0,
       "scratch common dir and scratch worktree",
+    );
+    // A bare scratch repository has no working tree to check.
+    expectSpawnExit(
+      runSh(
+        `git -C '${scratchRepo.remote}' push '${scratchRepo.remote}' HEAD:refs/heads/from-bare`,
+        scratchRepo.tree,
+      ),
+      0,
+      "push from a bare scratch repository",
+    );
+    // An ordinary command whose message starts with `alias.` is forwarded even
+    // though the fast-path glob routes it into the shim module.
+    expectSpawnExit(
+      runSh(
+        "git commit --allow-empty -m 'alias.example is documented'",
+        scratchRepo.tree,
+      ),
+      0,
+      "commit message starting with alias.",
     );
 
     // `-C` is not in the prefix arguments the guard probes with: it moves
@@ -793,6 +832,11 @@ describe.skipIf(
       cleanEnv({
         PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
         [PASS_GUARD_ENV]: "1",
+        GIT_CONFIG_GLOBAL: undefined,
+        GIT_CONFIG_SYSTEM: undefined,
+        GIT_CONFIG: undefined,
+        GIT_CONFIG_COUNT: undefined,
+        GIT_CONFIG_PARAMETERS: undefined,
       }),
       tree,
     );
@@ -805,7 +849,11 @@ describe.skipIf(
       env: passEnv,
       encoding: "utf8",
     });
-    expectSpawnExit({ ...r, exitCode: r.status }, 143, "128+SIGTERM");
+    expectSpawnExit(
+      { ...r, exitCode: r.status },
+      128 + osConstants.signals.SIGTERM,
+      "128+SIGTERM",
+    );
   });
 
   it("refuses to arm a guarded pass when installation fails, instead of degrading to an unguarded environment", () => {
