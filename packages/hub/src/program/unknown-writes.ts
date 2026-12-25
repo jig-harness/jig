@@ -4,6 +4,7 @@
 // Each write is looked at less often the longer it waits.
 import { observeLoopPass } from "../adapters/loop-stalls.ts";
 import type { HubClock } from "../core/clock.ts";
+import type { BoundedLogger } from "../core/logger.ts";
 import type { UnknownWrites } from "../effects/unknown-writes.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 
@@ -21,6 +22,24 @@ export interface UnknownWritesLoopOptions {
   readonly onFound: (reservationId: string) => void;
   readonly onDefect: () => void;
 }
+
+/** Log each write that a later look found, and each pass that failed. */
+export const logUnknownWrites = (
+  logger: Pick<BoundedLogger, "log">,
+): Pick<UnknownWritesLoopOptions, "onFound" | "onDefect"> => ({
+  onFound: (reservationId) =>
+    logger.log({
+      level: "info",
+      event: "hub.unknown-write-found",
+      fields: { reservationId },
+    }),
+  onDefect: () =>
+    logger.log({
+      level: "error",
+      event: "hub.defect",
+      fields: { phase: "unknown-writes" },
+    }),
+});
 
 /** Look until the program stops. */
 export function startUnknownWrites({

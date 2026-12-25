@@ -19,6 +19,14 @@ import type { RecoveryMutation } from "./recovered.ts";
 /** How long after its lease ran out an attempt is still its host's. A host
  * renews well before the end, so this is time for one that was slow. */
 export const LAPSE_GRACE_MS = 60_000;
+/** How long after its lease ran out an unpublished result waits for its host
+ * before a person is told. A shorter absence is a restart or a lost network. */
+export const RESULT_AWAY_MS = 60 * 60_000;
+/** When the hosts of unpublished results will have been away that long. */
+export const resultAwayDeadlinesAfter = (fromMs: number) =>
+  sql`SELECT expires_ms+${RESULT_AWAY_MS} AS at FROM attempt
+    WHERE p='work' AND terminal IS NULL AND proposal IS NOT NULL
+      AND expires_ms>${fromMs - RESULT_AWAY_MS}`;
 /** How an attempt ended that its host never gave back. */
 export const LAPSED = "released:lease-lapsed";
 export const SHUTDOWN_TRY_RETURNED = "shutdown-try-returned";

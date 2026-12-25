@@ -119,9 +119,13 @@ function seededRandom(seed: string) {
   };
 }
 
-/** Time stands still until a test advances it, unless it is the real time. */
-export function enrollmentScratch({ realTime = false } = {}) {
-  const directory = mkdtempSync(join(tmpdir(), "jig-enrollment-"));
+/** Time stands still until a test advances it, unless it is the real time.
+ * `parent` is where its directory goes, by default the temporary directory. */
+export function enrollmentScratch({
+  realTime = false,
+  parent = tmpdir(),
+} = {}) {
+  const directory = mkdtempSync(join(parent, "jig-enrollment-"));
   let nowMs = 1_800_000_000_000;
   let advancedMs = 0;
   const clock: HostClock = {

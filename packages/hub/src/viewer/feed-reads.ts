@@ -108,7 +108,7 @@ export function feedReads({
       },
       ended.signal,
     ).then(
-      (read) => read !== undefined,
+      () => true,
       () => false,
     );
     return warming;
@@ -300,7 +300,8 @@ export function feedReads({
           const { payload } = message;
           let reader = await current(access, request.signal);
           const found =
-            payload.pageCursor === undefined
+            payload.pageCursor === undefined ||
+            feed.startsPart(payload.pageCursor)
               ? await feed.snapshotInSlices(
                   payload,
                   reader,

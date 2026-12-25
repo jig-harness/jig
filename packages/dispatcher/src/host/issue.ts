@@ -9,7 +9,7 @@ import { ghCall, type GhArgs } from "../gh-calls.ts";
 import { ProgramFailed, runGh, ToolFailed } from "./process.ts";
 
 /** How one issue read runs its `gh` call: plain, or with the answer's headers
- * (`--include`) for a follow-up that reads rate-limit headers. */
+ * (`--include`) for a reader of rate-limit headers. */
 export interface IssueReader {
   readonly includeHeaders?: boolean;
   readonly run: (args: GhArgs) => Promise<string>;
@@ -29,6 +29,9 @@ export const clip = (text: string, limit: number, mark = "") =>
   text.length <= limit
     ? text.toWellFormed()
     : text.slice(0, limit - mark.length).toWellFormed() + mark;
+
+/** An issue's description as a worker's snapshot holds it. */
+export const snapshotBody = (text: string) => clip(text, BODY_LIMIT, CUT);
 
 /** Why a GitHub pickup may not launch on the issue as GitHub shows it now. An
  * assignee is no reason: the Hub offers assigned issues too, and the host does
@@ -61,8 +64,9 @@ export async function readOpenIssueWithLabels(
   itemId: string,
   limits: Parameters<typeof readIssue>[3],
   holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
+  reader?: IssueReader,
 ) {
-  const snapshot = await readIssue(gh, repo, itemId, limits);
+  const snapshot = await readIssue(gh, repo, itemId, limits, false, reader);
   const refusal = issueClaimRefusal(
     { state: snapshot.issue.state, labels: snapshot.labels },
     holdLabels,
@@ -159,7 +163,7 @@ export async function readIssue(
       .sort((one, other) => (one < other ? -1 : 1))
       .slice(0, 64),
     title: clip(shown.title, TITLE_LIMIT) || "(no title)",
-    body: clip(shown.body ?? "", BODY_LIMIT, CUT),
+    body: snapshotBody(shown.body ?? ""),
   };
   const nativeType =
     typeof shown.type?.name === "string" ? shown.type.name : null;

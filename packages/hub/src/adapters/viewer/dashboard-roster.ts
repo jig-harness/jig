@@ -110,7 +110,8 @@ export function dashboardRosters() {
       saved.delete(stamp);
       saved.set(stamp, new Set(keys));
       size += keys.length;
-      while (saved.size > maxRosters || size > maxIds) {
+      // The newest one stays whatever its size: a snapshot in parts needs it.
+      while (saved.size > 1 && (saved.size > maxRosters || size > maxIds)) {
         const oldest = saved.entries().next();
         if (oldest.done) break;
         const [key, entries] = oldest.value;

@@ -3,7 +3,7 @@
 //   bun tools/formal/check-hub-models.ts            index checks, then every model
 //   bun tools/formal/check-hub-models.ts --index    index checks only (no Java)
 //   bun tools/formal/check-hub-models.ts --rule access --rule decisions
-//   bun tools/formal/check-hub-models.ts --base origin/hub-1.0   only affected rules
+//   bun tools/formal/check-hub-models.ts --base origin/main   only affected rules
 //   bun tools/formal/check-hub-models.ts --write [--unchanged OP-ID-04="why"]
 //
 // Exit 0: the index is complete and every check gave its expected answer.

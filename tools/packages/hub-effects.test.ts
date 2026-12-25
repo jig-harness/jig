@@ -260,6 +260,69 @@ test("a launch whose dispatcher was killed is found running, and its exit settle
   expect(await ledger.recover()).toEqual([]);
 });
 
+test("a killed dispatcher's launch is seen ended on the machine alone, and the Hub hears of it later", async () => {
+  await using on = await attemptOnHub();
+  {
+    using ledger = on.open();
+    await ledger.perform(on.lease, launch, async () => ({ applied: launched }));
+  }
+  let ended = false;
+  const asked: unknown[] = [];
+  const { workId, attempt } = on.lease;
+  {
+    const away = (request: unknown) => {
+      asked.push(request);
+      return Promise.reject(new EnrollmentFailure("hub-unreachable", "away"));
+    };
+    using ledger = on.open({
+      observe: () => (ended ? { applied: exited } : undefined),
+      wrap: () => ({
+        reserve: away,
+        consume: away,
+        status: away,
+        abandon: away,
+        reconcile: away,
+        escalate: away,
+      }),
+    });
+    expect(await ledger.lookForLaunchEnd(workId, attempt)).toBe(false);
+    ended = true;
+    expect(await ledger.lookForLaunchEnd(workId, attempt)).toBe(true);
+    expect(await ledger.lookForLaunchEnd(workId, attempt)).toBe(true);
+    expect(ledger.launchEnded(workId, attempt)).toBe(true);
+    expect(asked).toEqual([]);
+  }
+  using ledger = on.open();
+  expect(await ledger.recover()).toMatchObject([
+    { outcome: { state: "applied", proof: exited, reported: true } },
+  ]);
+});
+
+test("a launch is seen ended while the ledger waits for a Hub that does not answer", async () => {
+  await using on = await attemptOnHub();
+  {
+    using ledger = on.open();
+    await ledger.perform(on.lease, launch, async () => ({ applied: launched }));
+  }
+  let ended = false;
+  const { promise: waits, resolve } = Promise.withResolvers<void>();
+  using ledger = on.open({
+    observe: () => (ended ? { applied: exited } : undefined),
+    wrap: (hub) => ({
+      ...hub,
+      reconcile() {
+        resolve();
+        return new Promise(() => undefined);
+      },
+    }),
+  });
+  void ledger.recover();
+  await waits;
+  ended = true;
+  const { workId, attempt } = on.lease;
+  expect(await ledger.lookForLaunchEnd(workId, attempt)).toBe(true);
+});
+
 for (const own of [true, false])
   test(`a launch that may have started is ${own ? "settled by a later incarnation's fence around its processes" : "uncertain when the fence stands around another's"}`, async () => {
     await using on = await attemptOnHub();
@@ -359,6 +422,23 @@ test("a Hub that cannot be reached uses up no try", async () => {
       await ledger.perform(on.lease, push, () => assert.fail()),
     ).toMatchObject({ state: "not-started", code: "never-reserved" });
   down = false;
+  expect(
+    await ledger.perform(on.lease, push, async () => ({ applied: pushed })),
+  ).toEqual(applied(pushed));
+});
+
+test("a Hub that names no journal entry in its status still gets the write", async () => {
+  await using on = await attemptOnHub();
+  using ledger = on.open({
+    wrap: (hub) => ({
+      ...hub,
+      async status(payload) {
+        const { lastAnchoredJournalSeq: _seq, ...status } =
+          await hub.status(payload);
+        return status;
+      },
+    }),
+  });
   expect(
     await ledger.perform(on.lease, push, async () => ({ applied: pushed })),
   ).toEqual(applied(pushed));
