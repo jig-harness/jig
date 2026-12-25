@@ -6,7 +6,7 @@
 //
 //   bun tools/formal/fetch-apalache.ts [root]
 //
-// Exit 0: Apalache runs. 1: it is not there after the install, or does not run.
+// Exit 0: Apalache runs. 1: the install failed or left none, or it does not run.
 // Exit 2: the index is invalid.
 import { join, resolve } from "node:path";
 import { cli } from "../../lib/cli.ts";
@@ -24,7 +24,7 @@ if (import.meta.main)
     const { apalache } = loaded.index.tools;
     const problem = await installApalache(loaded.index, process.env);
     if (problem !== undefined) {
-      console.error(`apalache: ${apalache} was not installed: ${problem}`);
+      console.error(`apalache: installing ${apalache} failed; ${problem}`);
       return 1;
     }
     const broken = await apalacheProblem(loaded.index, process.env);

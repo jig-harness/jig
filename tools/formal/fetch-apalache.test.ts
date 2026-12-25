@@ -26,9 +26,12 @@ const RUNS = (version = "") =>
 
 /**
  * An empty home, and a `bunx` that notes each call and, given `apalache`,
- * leaves that program where Quint would.
+ * leaves that program where Quint would. It ends with `exit`.
  */
-function home(apalache?: (version?: string) => string) {
+function home(
+  apalache?: (version?: string) => string,
+  exit = apalache ? 0 : 1,
+) {
   const dir = mkdtempSync(join(tmpdir(), "jig-apalache-"));
   dirs.push(dir);
   const version = loadIndex(root).index?.tools.apalache;
@@ -42,9 +45,9 @@ function home(apalache?: (version?: string) => string) {
     join(dir, "path", "bunx"),
     `#!/bin/sh\necho "$*" >> '${calls}'\necho 'quint said so'\n${
       apalache
-        ? `/bin/mkdir -p '${bin}' && /bin/cp '${made}' '${bin}/apalache-mc'\n`
-        : "exit 1\n"
-    }`,
+        ? `/bin/mkdir -p '${bin}' && /bin/cp '${made}' '${bin}/apalache-mc' || exit\n`
+        : ""
+    }exit ${exit}\n`,
   );
   chmodSync(join(dir, "path", "bunx"), 0o755);
   return {
@@ -89,6 +92,31 @@ test.skipIf(process.platform === "win32")(
     const result = at.run();
     expectSpawnExit(result, 1);
     expect(result.stderr.toString()).toContain("quint said so");
+  },
+);
+
+// The version command below starts no solver, so it cannot tell on its own
+// that the first check failed.
+test.skipIf(process.platform === "win32")(
+  "fails when the check that installs Apalache fails, though Apalache is there",
+  () => {
+    const at = home(RUNS, 1);
+    const result = at.run();
+    expectSpawnExit(result, 1);
+    expect(at.installed()).toBe(true);
+    expect(result.stderr.toString()).toContain(
+      "the check that installs it ended with exit 1: quint said so",
+    );
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "fails when the check that installs Apalache passes and leaves none",
+  () => {
+    const at = home(undefined, 0);
+    const result = at.run();
+    expectSpawnExit(result, 1);
+    expect(result.stderr.toString()).toContain("left no Apalache behind");
   },
 );
 

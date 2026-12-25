@@ -19,8 +19,8 @@ type WorkflowStep = {
   with?: Record<string, unknown>;
 };
 
-// The formal proof job's legs, one per runner, and the condition each step
-// of theirs carries. A step without one runs in every leg.
+// The formal proof job's legs, one per runner, and the condition a step
+// carries for them. A step without one runs in every leg.
 const LEGS = ["lean", "models", "faults"];
 const LEAN_LEG = `\${{ matrix.part == 'lean' }}`;
 const MODELS_LEG = `\${{ matrix.part == 'models' }}`;
@@ -62,143 +62,183 @@ test("the formal proof job runs only for the formal-proofs area, under the CI ho
   );
 });
 
-// Every step in its order, with the legs it runs in: one that lost its
-// condition, moved behind the check it serves, or names a leg the matrix
-// does not have would skip a check while the job stays green.
-const EVERY_LEG = undefined;
-const FORMAL_STEPS: [label: string, condition: string | undefined][] = [
-  ["actions/checkout", EVERY_LEG],
-  ["jdx/mise-action", EVERY_LEG],
-  ["Install locked dependencies, scripts off", EVERY_LEG],
-  ["Restore the pinned Lean 4 toolchain", LEAN_LEG],
-  ["Fetch pinned Lean 4 toolchain", LEAN_LEG],
-  ["Verify Lean 4 proofs and vector freshness", LEAN_LEG],
-  ["Test the proof-dependency checks", LEAN_LEG],
-  ["Read pinned Quint and Apalache versions", QUINT_LEGS],
-  ["Restore the pinned Quint and Apalache tools", QUINT_LEGS],
-  ["Fetch the pinned Quint Rust evaluator", QUINT_LEGS],
-  ["Install the pinned Apalache", QUINT_LEGS],
-  ["Check the hosted Hub's bounded models", MODELS_LEG],
-  ["Test the bounded-model checker against real faults", FAULTS_LEG],
-  [
-    "Upload selection-audit failure records",
-    `\${{ failure() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}`,
-  ],
-  [
-    "Upload the model run record and traces",
-    `\${{ always() && matrix.part == 'models' }}`,
-  ],
-];
-
-/** The action of each step that has one, by the step's label. */
-const FORMAL_ACTIONS: Record<string, string> = {
-  "actions/checkout": "actions/checkout",
-  "jdx/mise-action": "jdx/mise-action",
-  "Restore the pinned Lean 4 toolchain": "actions/cache",
-  "Restore the pinned Quint and Apalache tools": "actions/cache",
-  "Upload selection-audit failure records": "actions/upload-artifact",
-  "Upload the model run record and traces": "actions/upload-artifact",
-};
-
 const WITH_JAVA = [
   'export JAVA_HOME="$JAVA_HOME_21_X64"',
   'export PATH="$JAVA_HOME/bin:$PATH"',
 ];
-/** What each step runs, line by line. */
-const FORMAL_COMMANDS: Record<string, string[]> = {
-  "Install locked dependencies, scripts off": [
-    "bun install --frozen-lockfile --ignore-scripts",
-  ],
-  // The digest is checked before the archive is unpacked.
-  "Fetch pinned Lean 4 toolchain": [
-    "set -euo pipefail",
-    "toolchain=$(tr -d '[:space:]' < formal/lean-toolchain)",
-    `tag=\${toolchain##*:}`,
-    `version=\${tag#v}`,
-    "expected=$(tr -d '[:space:]' < formal/lean-toolchain.sha256)",
-    'dir="$GITHUB_WORKSPACE/.context/lean4"',
-    `if [ ! -d "$dir/lean-\${version}-linux" ]; then`,
-    'mkdir -p "$dir"',
-    "curl -fsSL --proto '=https' --proto-redir '=https' \\",
-    `"https://releases.lean-lang.org/lean4/\${tag}/lean-\${version}-linux.tar.zst" \\`,
-    '-o "$dir/lean.tar.zst"',
-    `printf '%s  %s\\n' "$expected" "$dir/lean.tar.zst" | sha256sum -c -`,
-    'tar --zstd -xf "$dir/lean.tar.zst" -C "$dir"',
-    'rm "$dir/lean.tar.zst"',
-    "fi",
-    `echo "$dir/lean-\${version}-linux/bin" >> "$GITHUB_PATH"`,
-  ],
-  "Verify Lean 4 proofs and vector freshness": [
-    "bun tools/formal/check-formal.ts --check",
-  ],
-  "Test the proof-dependency checks": [
-    "bun run test tools/formal/check-formal.test.ts",
-  ],
-  "Read pinned Quint and Apalache versions": [
-    "bun tools/formal/fetch-quint-evaluator.ts --github-outputs",
-  ],
-  "Fetch the pinned Quint Rust evaluator": [
-    "bun tools/formal/fetch-quint-evaluator.ts",
-  ],
-  "Install the pinned Apalache": [
-    ...WITH_JAVA,
-    "bun tools/formal/fetch-apalache.ts",
-  ],
-  "Check the hosted Hub's bounded models": [
-    ...WITH_JAVA,
-    "bun tools/formal/check-hub-models.ts",
-    "bun tools/formal/generate-hub-storage-traces.ts --verify",
-    "bun tools/formal/generate-hub-replay.ts --verify",
-  ],
-  "Test the bounded-model checker against real faults": [
-    ...WITH_JAVA,
-    "bun run test --parallel=2 tools/formal/hub-models/run",
+/** The environment that makes a leg's tests write the failure records the
+    selection audit reads. */
+const RECORDS_ENV = {
+  JIG_SELECTION_AUDIT_RESULTS: `\${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && format('{0}/selection-audit-results', runner.temp) || '' }}`,
+  JIG_SELECTION_AUDIT_PRODUCER: `formal proofs (linux, \${{ matrix.part }})`,
+};
+
+// The whole job as the workflow holds it, but for what `readable` leaves out.
+// A leg stays green when a step loses its condition, moves behind the check it
+// serves, checks out another revision, or uploads under a name its sibling
+// legs share, so every value of every step is compared.
+const FORMAL_JOB = {
+  name: `formal proofs (linux, \${{ matrix.part }})`,
+  needs: "areas",
+  if: `\${{ needs.areas.outputs.formal_selected == 'true' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}`,
+  // Every leg reports, so one failure does not hide another.
+  strategy: { "fail-fast": false, matrix: { part: LEGS } },
+  "runs-on": "ubuntu-latest",
+  "timeout-minutes": 10,
+  steps: [
+    // No `ref`: every leg checks the revision the run is for.
+    { uses: "actions/checkout" },
+    { uses: "jdx/mise-action" },
+    {
+      name: "Install locked dependencies, scripts off",
+      run: ["bun install --frozen-lockfile --ignore-scripts"],
+    },
+    {
+      name: "Restore the pinned Lean 4 toolchain",
+      if: LEAN_LEG,
+      uses: "actions/cache",
+      with: {
+        path: `\${{ github.workspace }}/.context/lean4`,
+        key: `lean4-\${{ runner.os }}-\${{ hashFiles('formal/lean-toolchain', 'formal/lean-toolchain.sha256') }}`,
+      },
+    },
+    {
+      name: "Fetch pinned Lean 4 toolchain",
+      if: LEAN_LEG,
+      // The digest is checked before the archive is unpacked.
+      run: [
+        "set -euo pipefail",
+        "toolchain=$(tr -d '[:space:]' < formal/lean-toolchain)",
+        `tag=\${toolchain##*:}`,
+        `version=\${tag#v}`,
+        "expected=$(tr -d '[:space:]' < formal/lean-toolchain.sha256)",
+        'dir="$GITHUB_WORKSPACE/.context/lean4"',
+        `if [ ! -d "$dir/lean-\${version}-linux" ]; then`,
+        'mkdir -p "$dir"',
+        "curl -fsSL --proto '=https' --proto-redir '=https' \\",
+        `"https://releases.lean-lang.org/lean4/\${tag}/lean-\${version}-linux.tar.zst" \\`,
+        '-o "$dir/lean.tar.zst"',
+        `printf '%s  %s\\n' "$expected" "$dir/lean.tar.zst" | sha256sum -c -`,
+        'tar --zstd -xf "$dir/lean.tar.zst" -C "$dir"',
+        'rm "$dir/lean.tar.zst"',
+        "fi",
+        `echo "$dir/lean-\${version}-linux/bin" >> "$GITHUB_PATH"`,
+      ],
+    },
+    {
+      name: "Verify Lean 4 proofs and vector freshness",
+      if: LEAN_LEG,
+      env: { JIG_REQUIRE_LEAN: "1" },
+      run: ["bun tools/formal/check-formal.ts --check"],
+    },
+    {
+      name: "Test the proof-dependency checks",
+      if: LEAN_LEG,
+      env: { JIG_REQUIRE_LEAN: "1", ...RECORDS_ENV },
+      run: ["bun run test tools/formal/check-formal.test.ts"],
+    },
+    {
+      name: "Read pinned Quint and Apalache versions",
+      if: QUINT_LEGS,
+      id: "quint-tools",
+      run: ["bun tools/formal/fetch-quint-evaluator.ts --github-outputs"],
+    },
+    {
+      name: "Restore the pinned Quint and Apalache tools",
+      if: QUINT_LEGS,
+      id: "quint-cache",
+      uses: "actions/cache",
+      with: {
+        path: "~/.quint",
+        key: `quint-\${{ runner.os }}-\${{ runner.arch }}-\${{ steps.quint-tools.outputs.quint }}-\${{ steps.quint-tools.outputs.apalache }}`,
+        "restore-keys": `quint-\${{ runner.os }}-\${{ runner.arch }}-\n`,
+      },
+    },
+    {
+      name: "Fetch the pinned Quint Rust evaluator",
+      if: QUINT_LEGS,
+      env: {
+        QUINT_CACHE_HIT: `\${{ steps.quint-cache.outputs.cache-hit }}`,
+      },
+      run: ["bun tools/formal/fetch-quint-evaluator.ts"],
+    },
+    {
+      name: "Install the pinned Apalache",
+      if: QUINT_LEGS,
+      run: [...WITH_JAVA, "bun tools/formal/fetch-apalache.ts"],
+    },
+    {
+      name: "Check the hosted Hub's bounded models",
+      if: MODELS_LEG,
+      env: { JIG_REQUIRE_APALACHE: "1" },
+      run: [
+        ...WITH_JAVA,
+        "bun tools/formal/check-hub-models.ts",
+        "bun tools/formal/generate-hub-storage-traces.ts --verify",
+        "bun tools/formal/generate-hub-replay.ts --verify",
+      ],
+    },
+    {
+      name: "Test the bounded-model checker against real faults",
+      if: FAULTS_LEG,
+      env: { JIG_REQUIRE_APALACHE: "1", ...RECORDS_ENV },
+      run: [
+        ...WITH_JAVA,
+        "bun run test --parallel=2 tools/formal/hub-models/run",
+      ],
+    },
+    {
+      name: "Upload selection-audit failure records",
+      if: `\${{ failure() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}`,
+      uses: "actions/upload-artifact",
+      with: {
+        // One name per leg: a second upload under one name is refused. The
+        // audit downloads by the `selection-audit-results-` prefix.
+        name: `selection-audit-results-formal-proofs-\${{ matrix.part }}`,
+        path: `\${{ runner.temp }}/selection-audit-results`,
+        "if-no-files-found": "ignore",
+        "retention-days": 7,
+      },
+    },
+    {
+      name: "Upload the model run record and traces",
+      if: `\${{ always() && matrix.part == 'models' }}`,
+      uses: "actions/upload-artifact",
+      with: {
+        name: "hub-model-run-record",
+        path: ".context/hub-models",
+        "include-hidden-files": true,
+        "if-no-files-found": "ignore",
+        "retention-days": 7,
+      },
+    },
   ],
 };
 
-test("the formal proof job splits over one leg per check, and every step runs in its place and leg", async () => {
+/** A step without what may change on its own: an action's pinned commit, and
+    the comments and indentation of a script. */
+function readable(step: WorkflowStep) {
+  const { uses, run, ...rest } = step;
+  return {
+    ...rest,
+    ...(uses === undefined ? {} : { uses: uses.replace(/@[0-9a-f]{40}$/, "") }),
+    ...(run === undefined
+      ? {}
+      : {
+          run: run
+            .split("\n")
+            .map((line) => line.trim())
+            .filter((line) => line && !line.startsWith("#")),
+        }),
+  };
+}
+
+test("the formal proof job splits over one leg per check, and holds each step as written here", async () => {
   const formal = (await gatesJobs())["formal-proofs"];
-  expect(formal?.name).toBe(`formal proofs (linux, \${{ matrix.part }})`);
-  // Every leg reports, so one failure does not hide another.
-  expect(formal?.strategy).toEqual({
-    "fail-fast": false,
-    matrix: { part: LEGS },
-  });
-  // Neither the job nor a step may turn a failed check into a passing one.
-  expect(Object.keys(formal ?? {}).sort()).toEqual([
-    "if",
-    "name",
-    "needs",
-    "runs-on",
-    "steps",
-    "strategy",
-    "timeout-minutes",
-  ]);
-  const steps = formal?.steps ?? [];
-  const allowed = ["env", "id", "if", "name", "run", "uses", "with"];
-  for (const step of steps)
-    for (const key of Object.keys(step)) expect(allowed).toContain(key);
-  const actionOf = (step: WorkflowStep) => step.uses?.split("@")[0];
-  expect(steps.map((step) => [step.name ?? actionOf(step), step.if])).toEqual(
-    FORMAL_STEPS,
+  // An action named by a tag or a branch keeps its `@`, and so differs.
+  expect({ ...formal, steps: formal?.steps?.map(readable) }).toEqual(
+    FORMAL_JOB,
   );
-  expect(
-    Object.fromEntries(
-      steps
-        .filter((step) => step.uses)
-        .map((step) => [step.name ?? actionOf(step), actionOf(step)]),
-    ),
-  ).toEqual(FORMAL_ACTIONS);
-  const commands = steps
-    .filter((step) => step.run)
-    .map((step) => [
-      step.name,
-      (step.run ?? "")
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line && !line.startsWith("#")),
-    ]);
-  expect(Object.fromEntries(commands)).toEqual(FORMAL_COMMANDS);
 });
 
 test("a selected formal proof job must pass, and cannot skip its Lean requirement", async () => {

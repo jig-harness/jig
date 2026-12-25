@@ -89,12 +89,12 @@ async function accepts(port: number): Promise<boolean> {
   });
 }
 
-/** One trivial check, so Quint downloads the pinned Apalache distribution;
-    returns what it printed. */
+/** One trivial check, so Quint downloads the pinned Apalache distribution.
+    Returns how the check ended and what it printed, unless it passed. */
 async function fetchApalache(
   index: HubModelIndex,
   env: Record<string, string | undefined>,
-): Promise<string> {
+): Promise<string | undefined> {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-models-"));
   try {
     const model = join(dir, "probe.qnt");
@@ -117,22 +117,27 @@ async function fetchApalache(
       ],
       { cwd: dir, env, timeoutSec: 300 },
     );
-    return run.output;
+    return run.reported && run.code === 0
+      ? undefined
+      : `the check that installs it ${run.timedOut ? "timed out" : `ended with exit ${run.code}`}: ${run.output}`;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-/** Install the pinned Apalache unless it is there. When it still is not,
-    returns what the install printed. Nothing keeps two runs from installing
-    at once, so runs that start together need it installed before them. */
+/** Install the pinned Apalache unless it is there. Returns why it did not work:
+    Quint can leave the launcher in place and still fail its first check.
+    Nothing keeps two runs from installing at once, so runs that start together
+    need it installed before them. */
 export async function installApalache(
   index: HubModelIndex,
   env: Record<string, string | undefined>,
 ): Promise<string | undefined> {
   if (existsSync(apalacheBinary(index))) return undefined;
-  const output = await fetchApalache(index, env);
-  return existsSync(apalacheBinary(index)) ? undefined : output;
+  const problem = await fetchApalache(index, env);
+  if (problem !== undefined || existsSync(apalacheBinary(index)))
+    return problem;
+  return "the check that installs it passed, but left no Apalache behind";
 }
 
 /** Why the installed Apalache cannot be used: what it printed when it did not
