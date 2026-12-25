@@ -20,6 +20,8 @@ export interface SettledPull {
   readonly followup?: FollowupState["kind"];
   /** When a follow-up that waits for a request limit goes on. */
   readonly followupUntilMs?: number;
+  /** Machines keep finding the issue held or closed, and the Hub does not. */
+  readonly followupRefused?: true;
 }
 
 interface PullState {
@@ -66,6 +68,9 @@ function settledPull(
     ...(followup ? { followup: followup.kind } : {}),
     ...(followup?.kind === "waiting"
       ? { followupUntilMs: followup.untilMs }
+      : {}),
+    ...(followup?.kind === "person" && followup.refused
+      ? { followupRefused: true as const }
       : {}),
   };
 }

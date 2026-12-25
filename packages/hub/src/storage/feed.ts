@@ -31,6 +31,7 @@ import { managedPulls } from "./publication.ts";
 import { expiredReviewPermissions } from "./pull-readiness.ts";
 import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
 import { repairWaitDeadlinesAfter } from "./round-waits.ts";
+import { standingWaitDeadlinesAfter } from "./standing-waits.ts";
 import { parseStoredJson } from "./records.ts";
 import { readPosition } from "./recovery-position.ts";
 import { sourceIneligibleDeadlinesAfter } from "./repo-hold-labels.ts";
@@ -170,7 +171,8 @@ function lapsed(
         AND readiness_expires>${fromMs} AND readiness_expires<=${toMs}
       UNION ${expiredReviewPermissions(fromMs, toMs, repositoryIds)}
       UNION SELECT partition,item FROM (${readinessDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
-      UNION SELECT partition,item FROM (${repairWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}`,
+      UNION SELECT partition,item FROM (${repairWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
+      UNION SELECT partition,item FROM (${standingWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}`,
   );
   const targets = db.all<{ id: string }>(
     sql`SELECT DISTINCT target AS id FROM control_request WHERE p='work'
