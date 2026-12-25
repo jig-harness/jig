@@ -276,6 +276,7 @@ test("a Hub refusal (hold, open blocker, no grant, quarantine) shows its reason 
     ["outside-scope", "access"],
     ["quarantine-active", "recovering"],
     ["exclusivity-held", "already"],
+    ["hub-busy", "press again in a moment"],
   ];
   for (const [code, expectedText] of cases) {
     const { fixture, actions, confirm } = await openHosted({

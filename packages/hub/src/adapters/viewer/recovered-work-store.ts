@@ -290,7 +290,7 @@ export function createRecoveredViewerWorkStore(
         "retry",
         signal,
       );
-      if (carried === "late" && published !== undefined)
+      if (carried === "late")
         return refuse("hub-busy", asSentence(CARRY_OVER_LATE));
       if (carried === "carried") first = await attempt();
       const workId = pullOpen;

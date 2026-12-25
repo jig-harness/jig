@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
 import { isWorkGrantedReply } from "../../packages/protocol/src/contract/entry.ts";
 import { canonicalDigest } from "../../packages/protocol/src/effect-journal.ts";
@@ -39,7 +39,7 @@ import {
   TARGET,
   WORK_ID,
 } from "./hub-offers-fixture.ts";
-import { CARRY_OVER_MS } from "../../packages/hub/src/viewer/closed-pulls.ts";
+import { askWhileCarryHangs } from "./hub-slow-carry.ts";
 import { REPO_ID } from "./hub-intake-fixture.ts";
 import { issueAnswer, list } from "./hub-read-fixture.ts";
 import {
@@ -758,30 +758,17 @@ test("a wait for the close that takes too long asks the person to press again", 
   const { offers, headers } = await openPublished();
   await using _ = offers;
   await storePull(offers, "closed");
-  const { hub } = offers.hub;
-  const written = Promise.withResolvers<void>();
-  const apply = hub.applySourceInvalidation;
-  const timeout = AbortSignal.timeout.bind(AbortSignal);
-  {
-    using slow = spyOn(hub, "applySourceInvalidation");
-    slow.mockImplementation(async (position) => {
-      await written.promise;
-      return apply(position);
-    });
-    // The write never ends within the wait, so the wait may end at once.
-    using clock = spyOn(AbortSignal, "timeout");
-    clock.mockImplementation((ms) =>
-      ms === CARRY_OVER_MS ? AbortSignal.abort() : timeout(ms),
-    );
-    expect(await retry(offers, headers, "early")).toMatchObject({
-      status: 503,
-      payload: {
-        code: "hub-busy",
-        reason: expect.stringContaining("try again in a moment"),
-      },
-    });
-  }
+  expect(
+    await askWhileCarryHangs(offers.hub.hub, () =>
+      retry(offers, headers, "early"),
+    ),
+  ).toMatchObject({
+    status: 503,
+    payload: {
+      code: "hub-busy",
+      reason: expect.stringContaining("try again in a moment"),
+    },
+  });
   expect(remaining(offers)).toBe(0);
-  written.resolve();
   expect((await retry(offers, headers, "again")).status).toBe(200);
 });

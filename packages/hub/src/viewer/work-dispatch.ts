@@ -292,7 +292,13 @@ export function mapDispatchRefusal(
   code: string,
   reason?: string,
 ): RequestRefusal {
-  if (code === "busy") return new RequestRefusal("hub-busy", 1_000);
+  if (code === "busy")
+    return new RequestRefusal(
+      "hub-busy",
+      1_000,
+      undefined,
+      reason && asSentence(reason),
+    );
   return new RequestRefusal(
     DISPATCH_REFUSALS[code] ?? "dependency-unavailable",
     undefined,
