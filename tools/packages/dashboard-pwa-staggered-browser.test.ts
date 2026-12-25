@@ -77,6 +77,8 @@ afterAll(() => {
 });
 
 const CASE_TIMEOUT_MS = 90_000;
+// Below the page's 6-second deadline for a worker check.
+const FIRST_CHECK_HOLD_LIMIT_MS = 4_000;
 
 /** Resolves whether the page left its first registration to a release look. */
 async function waitForActiveWorker(page: Page): Promise<boolean> {
@@ -367,12 +369,15 @@ async function runHubAheadOfFront(
   let installed = false;
   const checkAsked = Promise.withResolvers<void>();
   const live = Promise.withResolvers<void>();
+  let checkAskedAt = Number.POSITIVE_INFINITY;
   const mayUpdate = () => !installed || checking > 0;
   const proxy = await openServeProxy(
     () => assetsSocket,
     () => feedSocket,
     mayUpdate,
     (path, headers) => {
+      if (path === "/sw.js" && headers["service-worker"] !== "script")
+        checkAskedAt = Math.min(checkAskedAt, performance.now());
       if (
         path === "/sw.js" &&
         headers["service-worker"] === "script" &&
@@ -423,9 +428,13 @@ async function runHubAheadOfFront(
 
     await idlePage.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
     await idlePage.getByText("Live", { exact: true }).waitFor();
+    // The page gives up on a worker check after 6 seconds, and then may
+    // register on its first release look without deferring.
+    const heldMs = performance.now() - checkAskedAt;
     live.resolve();
     const deferred = await waitForActiveWorker(idlePage);
-    if (!intermediate) expect(deferred).toBe(true);
+    if (!intermediate && heldMs < FIRST_CHECK_HOLD_LIMIT_MS)
+      expect(deferred).toBe(true);
     installed = true;
 
     await busyPage.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
