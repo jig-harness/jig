@@ -842,6 +842,18 @@ pull request's last attempt, or of the attempt that opened it, and otherwise
 the host with the most free room for that stage. It chooses in the same turn as it records
 the offer, so two offers never take one slot.
 
+A retry that a person asked for, of an issue or of the follow-up of a merged
+pull request, goes before all automatic work, and an earlier one before a later
+one. While no host has room for it, it stays queued, Work says that it waits,
+and other work leaves it the next slot that it could use. It keeps no slot
+while something else holds it back, such as `jig:hold`. After a restart of the
+Hub the repair rounds wait up to a minute for the first look at such retries.
+One that has waited four hours is logged once as `hub.retry-waiting`, with its
+work ID and the time it was asked for. When the issue is closed, a pull request
+for it comes first, or the follow-up is done elsewhere, Work says that the
+retry was overtaken. A retry that a service asked for, or that a Hub recorded
+before this order existed, keeps its turn among the automatic work.
+
 A host renews its five-minute lease every minute. If it cannot renew, it stops a
 running agent 30 seconds before the lease ends to allow time for cleanup. The
 host logs `hub-disconnected` when it loses contact and `hub-reconnected` when

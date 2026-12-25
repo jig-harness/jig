@@ -58,6 +58,7 @@ import {
   withoutBase,
   withoutHost,
 } from "./pickup-input.ts";
+import type { RetryTurns } from "./retry-turns.ts";
 
 export interface PickupOptions {
   readonly storage: RecoveredHubStorage;
@@ -67,6 +68,8 @@ export interface PickupOptions {
   /** The label a person puts on a GitHub issue that the Hub may start. */
   readonly label?: string | undefined;
   readonly inTurn: InTurn;
+  /** Lets the retries that a person asked for go before automatic work. */
+  readonly retries?: RetryTurns | undefined;
   /** The declared priorities. Without them the tracker's priority decides. */
   readonly priorities?: Priorities | undefined;
   /** How long one evaluation waits for binding checks; the rest stay with a later one. */
@@ -198,7 +201,7 @@ export function decidePickups(
 }
 
 export function createPickups(options: PickupOptions) {
-  const { storage, clock, random, source, priorities } = options;
+  const { storage, clock, random, source, priorities, retries } = options;
   const bindingWaitMs = options.bindingWaitMs ?? BINDING_WAIT_MS;
   const bindings = createPickupBindings({
     source,
@@ -380,6 +383,7 @@ export function createPickups(options: PickupOptions) {
             ...(wait ? { wait } : {}),
           },
         }),
+      retries,
     );
   }
 
@@ -399,6 +403,16 @@ export function createPickups(options: PickupOptions) {
         holds.set(repository, reviewerHoldMessage(health.reviewer));
     }
     return holds;
+  }
+
+  /** The offers and the place of each issue, with the retries that a person
+   * asked for first. */
+  function askedOrder({ offers, pickupOrder }: EligibilityResult) {
+    const placed = retries?.askedFirst(pickupOrder, (id) => id) ?? pickupOrder;
+    return {
+      offers: retries?.askedFirst(offers, ({ workId }) => workId) ?? offers,
+      positions: new Map(placed.map((id, position) => [id, position])),
+    };
   }
 
   /** Look again, evaluate, and record what came of it. Answers when stored
@@ -422,9 +436,7 @@ export function createPickups(options: PickupOptions) {
       },
     );
     const { result } = decision;
-    const positions = new Map(
-      result.pickupOrder.map((id, position) => [id, position]),
-    );
+    const { offers, positions } = askedOrder(result);
     const byWorkId = new Map(
       looked.candidates.map((candidate) => [candidate.issue.workId, candidate]),
     );
@@ -434,7 +446,7 @@ export function createPickups(options: PickupOptions) {
     const repositoryOf = ({ names, issue }: PickupCandidate) =>
       names.resolve(issue.item).repository;
     let failed = false;
-    for (const offer of result.offers) {
+    for (const offer of offers) {
       const { workId, target } = offer;
       const candidate = byWorkId.get(workId);
       if (!candidate || target.targetKind !== "pickup") continue;
@@ -519,7 +531,8 @@ export function createPickups(options: PickupOptions) {
   /** Evaluate every marked issue once. Answers when to do it again if nothing
    * is decided until then. */
   async function evaluate(signal: AbortSignal): Promise<number | null> {
-    const choice = hostChoice(storage, clock.wallMs());
+    const sinceMs = clock.wallMs();
+    const choice = hostChoice(storage, sinceMs);
     await readBlockers(signal);
     const looked = look(choice);
     const { served, servedTeams, unsure, pending } = await bindings(
@@ -565,6 +578,7 @@ export function createPickups(options: PickupOptions) {
       bases,
       holdLabels: readHoldLabels(),
     });
+    await retries?.passed("pickups", sinceMs);
     const again =
       unsure || pending || failed || choice.awaited
         ? clock.wallMs() + (pending ? bindingWaitMs : RETRY_MS)
