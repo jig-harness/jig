@@ -65,9 +65,10 @@ const DISPATCHED_DRIVE = {
 // A stage ends rather than waits on something, on any host. A loaded or
 // throttled host takes several times a quiet machine's wall-clock time, so the
 // 5 s developer target of #3545 is checked on request: JIG_STAGE_BUDGET_MS=5000
-// (at most 120000). A stage test's own limit, 150 s, leaves 30 s for its git
-// work, so a slow stage fails on its budget rather than on the runner's limit.
-const STAGE_BUDGET_MS = Number(process.env.JIG_STAGE_BUDGET_MS) || 120_000;
+// (whole ms, 1 to 120000). A stage test's own limit, 150 s, leaves 30 s for its
+// git work, so a slow stage fails on its budget rather than the runner's limit.
+const STAGE_BUDGET = process.env.JIG_STAGE_BUDGET_MS ?? "120000";
+const STAGE_BUDGET_MS = Number(STAGE_BUDGET);
 // The scratch build is a full package build, not the incremental work the
 // stage budgets measure: it outlives Bun's five-second hook deadline under
 // CPU contention. The warm-up gets what the workspace preparation leaves of
@@ -698,6 +699,8 @@ describe.skipIf(
     },
     stageEnv?: Record<string, string | undefined>,
   ) {
+    expect(STAGE_BUDGET).toMatch(/^[1-9][0-9]*$/);
+    expect(STAGE_BUDGET_MS).toBeLessThanOrEqual(120_000);
     const t0 = performance.now();
     const spawn = Bun.spawnSync([process.execPath, ...stage.command], {
       cwd: ws,
@@ -705,11 +708,11 @@ describe.skipIf(
       stdout: "pipe",
       stderr: "pipe",
     });
-    expect(performance.now() - t0).toBeLessThan(STAGE_BUDGET_MS);
-    return {
-      spawn,
-      text: `${spawn.stdout.toString()}${spawn.stderr.toString()}`,
-    };
+    const elapsedMs = performance.now() - t0;
+    const text = `${spawn.stdout.toString()}${spawn.stderr.toString()}`;
+    if (elapsedMs >= STAGE_BUDGET_MS) console.error(text);
+    expect(elapsedMs).toBeLessThan(STAGE_BUDGET_MS);
+    return { spawn, text };
   }
 
   function growDisplayPastSourceLimit(): void {
