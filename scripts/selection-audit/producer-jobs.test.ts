@@ -76,6 +76,10 @@ describe("failed producer jobs", () => {
         "    name: packages (linux)",
         "    steps:",
         `      - name: ${MAIN_PRODUCER_STEP}`,
+        "  formal-proofs:",
+        `    name: formal proofs (linux, ${open} matrix.part }})`,
+        "    steps:",
+        `      - name: ${MAIN_PRODUCER_STEP}`,
         "  gates:",
         "    name: gates",
         "    steps:",
@@ -88,6 +92,9 @@ describe("failed producer jobs", () => {
     expect(matches?.("gates (linux, tests 1)")).toBe(true);
     expect(matches?.("gates (linux, checks)")).toBe(true);
     expect(matches?.("packages (linux)")).toBe(true);
+    // Each leg of a matrix records under its own name.
+    for (const leg of ["lean", "models", "faults"])
+      expect(matches?.(`formal proofs (linux, ${leg})`)).toBe(true);
     expect(matches?.("gates")).toBe(false);
     expect(matches?.("selection audit")).toBe(false);
     expect(

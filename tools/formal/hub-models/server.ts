@@ -89,11 +89,12 @@ async function accepts(port: number): Promise<boolean> {
   });
 }
 
-/** One trivial check, so Quint downloads the pinned Apalache distribution. */
+/** One trivial check, so Quint downloads the pinned Apalache distribution;
+    returns what it printed. */
 async function fetchApalache(
   index: HubModelIndex,
   env: Record<string, string | undefined>,
-): Promise<void> {
+): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-models-"));
   try {
     const model = join(dir, "probe.qnt");
@@ -101,7 +102,7 @@ async function fetchApalache(
       model,
       "module probe {\n  var x: int\n  action init = x' = 0\n  action step = x' = x\n  val ok = true\n}\n",
     );
-    await runRooted(
+    const run = await runRooted(
       [
         "bunx",
         "--package",
@@ -116,9 +117,22 @@ async function fetchApalache(
       ],
       { cwd: dir, env, timeoutSec: 300 },
     );
+    return run.output;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/** Install the pinned Apalache unless it is there. When it still is not,
+    returns what the install printed. Nothing keeps two runs from installing
+    at once, so runs that start together need it installed before them. */
+export async function installApalache(
+  index: HubModelIndex,
+  env: Record<string, string | undefined>,
+): Promise<string | undefined> {
+  if (existsSync(apalacheBinary(index))) return undefined;
+  const output = await fetchApalache(index, env);
+  return existsSync(apalacheBinary(index)) ? undefined : output;
 }
 
 /** Start one Apalache server for every check, so each pays for the model and
@@ -128,8 +142,7 @@ export async function startSharedServer(
   env: Record<string, string | undefined>,
   scratch: string,
 ): Promise<SharedServer | undefined> {
-  if (!existsSync(apalacheBinary(index))) await fetchApalache(index, env);
-  if (!existsSync(apalacheBinary(index))) return undefined;
+  if ((await installApalache(index, env)) !== undefined) return undefined;
   // Without a way to tell whose process holds a listener, a server is never
   // shared: each check then falls back to its own.
   if (!listenerInspectionSupported()) return undefined;
