@@ -71,12 +71,12 @@ const inputOfLines = (lines: readonly LineRow[]) =>
  * model in several lines. */
 function runOf(lines: readonly LineRow[]) {
   const sum = (pick: (line: LineRow) => number) => totalOf(lines, pick);
-  const [most] = [
-    ...Map.groupBy(lines, ({ provider, model }) =>
-      JSON.stringify([provider, model]),
-    ).values(),
-  ].reduce((best, one) =>
-    inputOfLines(one) > inputOfLines(best) ? one : best,
+  const [first, ...others] = Map.groupBy(lines, ({ provider, model }) =>
+    JSON.stringify([provider, model]),
+  ).values();
+  const [most] = others.reduce(
+    (best, one) => (inputOfLines(one) > inputOfLines(best) ? one : best),
+    first as LineRow[],
   ) as [LineRow];
   return {
     provider: most.provider,
