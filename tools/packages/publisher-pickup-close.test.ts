@@ -146,19 +146,25 @@ test("an issue that GitHub does not show keeps no draft waiting", async () => {
   expect(host.forge.pulls[0]?.body).toStartWith("Done.\n");
 });
 
-test("a request limit on the issue's read delays the notice and does not lose it", async () => {
-  await using host = publisherScratch();
-  host.forge.throttled.push({
-    method: "GET",
-    path: /\/issues\/7$/,
-    status: 429,
-    headers: { "retry-after": "1" },
-  });
-  expect(await draftFor(host, "Do one thing.", "Do another.")).toStartWith(
-    CHANGED,
-  );
-  expect(host.forge.throttled).toEqual([]);
-});
+test.each([
+  ["a request limit", { status: 429, headers: { "retry-after": "1" } }],
+  ["a fault of GitHub", { status: 503, message: "Unavailable" }],
+  ["a token that expired", { status: 401, message: "Bad credentials" }],
+] as const)(
+  "%s on the issue's read delays the notice and does not lose it",
+  async (_, refusal) => {
+    await using host = publisherScratch();
+    host.forge.throttled.push({
+      method: "GET",
+      path: /\/issues\/7$/,
+      ...refusal,
+    });
+    expect(await draftFor(host, "Do one thing.", "Do another.")).toStartWith(
+      CHANGED,
+    );
+    expect(host.forge.throttled).toEqual([]);
+  },
+);
 
 test("a Linear issue's draft says that its description changed, beside its key", async () => {
   await using linear = startStandInLinearServer();

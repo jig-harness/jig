@@ -1,8 +1,12 @@
 // Scope: what Work says of a finished result that a change of its issue
 // stopped: the Hub names the change, for the host only learns that the facts
 // moved. What stops a result is in hub-edit-keeps-result.test.ts.
+import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
-import { publicationRefusals } from "../../packages/protocol/src/publication-preview.ts";
+import {
+  type PublicationRefusalCode,
+  publicationRefusals,
+} from "../../packages/protocol/src/publication-preview.ts";
 import { openClaimWorld } from "./hub-linear-claim-world.ts";
 import { REPO_ID } from "./hub-intake-fixture.ts";
 import {
@@ -13,7 +17,13 @@ import {
   TARGET,
   WORK_ID,
 } from "./hub-offers-fixture.ts";
-import { absentIssue, refused as denied } from "./hub-read-fixture.ts";
+import {
+  absentIssue,
+  PULL,
+  refused as denied,
+  REFRESHED,
+} from "./hub-read-fixture.ts";
+import { merged, openTakeover, PULL_WORK } from "./hub-takeover-fixture.ts";
 import {
   CLOSED,
   edit,
@@ -24,7 +34,10 @@ import {
 type Attempt = Awaited<ReturnType<typeof startedAttempt>>;
 
 /** The host gives up, as the publisher words it. */
-async function giveUp({ offers, evidenceRevision }: Attempt) {
+async function giveUp(
+  { offers, evidenceRevision }: Attempt,
+  code: PublicationRefusalCode = "issue-changed",
+) {
   const { hub, host, scratch } = offers;
   const nowMs = scratch.clock.now();
   expect(
@@ -41,7 +54,7 @@ async function giveUp({ offers, evidenceRevision }: Attempt) {
         resultKind: "terminal",
         outcome: "refused",
         evidenceRevision,
-        summary: publicationRefusals["issue-changed"],
+        summary: publicationRefusals[code],
         completedAtMs: nowMs,
       },
     }),
@@ -141,6 +154,46 @@ test("a change that no longer stops the result is not named", async () => {
   expect(shown(attempt)?.refusalHold?.reason).toBe(
     publicationRefusals["issue-changed"],
   );
+});
+
+test("a refusal for another reason keeps it, although the issue was closed too", async () => {
+  await using attempt = await startedAttempt();
+  await edit(attempt.offers, CLOSED);
+  await giveUp(attempt, "base-changed");
+  expect(shown(attempt)?.refusalHold?.reason).toBe(
+    publicationRefusals["base-changed"],
+  );
+});
+
+test("a follow-up whose pull request cannot be read names no issue", async () => {
+  await using on = await openTakeover();
+  await on.takeOver();
+  await on.read({ more: merged });
+  expect(await on.offer("offerFollowup")).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  on.reads.answer("JigPullReadiness", () => denied("access-missing"));
+  expect(await on.reads.refresher.refresh(PULL)).not.toEqual(REFRESHED);
+  const nowMs = on.scratch.clock.now();
+  expect(
+    await on.store().recordWorkResult({
+      hostId: on.host().hostId,
+      id: "end",
+      authorityGeneration: 1,
+      nowMs,
+      result: {
+        ...lease,
+        idempotencyKey: "end",
+        resultKind: "terminal",
+        outcome: "refused",
+        summary: publicationRefusals["issue-changed"],
+        completedAtMs: nowMs,
+      },
+    }),
+  ).toMatchObject({ ok: true });
+  expect(
+    on.store().workItem(PULL_WORK, [String(REPO_ID)])?.refusalHold?.reason,
+  ).toBe(publicationRefusals["issue-changed"]);
 });
 
 test.each(["hold", "stop"] as const)(
