@@ -1,12 +1,13 @@
 // Scope: the programs that a built file holds as text for its worker threads.
-import { analyze } from "eslint-scope";
-import { parseSync } from "oxc-parser";
 import { isRecord } from "../../lib/record.ts";
 import {
   type AstNode,
   isNode,
   literalValue,
   propertyName,
+  readProgram,
+  type Scopes,
+  scopesOf,
   walkAst,
 } from "./artifact-tree.ts";
 
@@ -17,16 +18,16 @@ const startMessage = (file: string): string =>
  * The programs that a file starts as workers, and what cannot be read of them.
  * A worker is known by where its constructor comes from, never by its name: a
  * file may only import it by name from worker_threads and call it with `new`.
+ * `scopes` are the program's own, read by `scopesOf`.
  */
 export function workerPrograms(
   file: string,
-  text: string,
+  program: AstNode,
+  scopes: Scopes,
 ): { programs: string[]; problems: string[] } {
-  const { program } = parseSync(file, text, { range: true });
   const programs: string[] = [];
   let unreadable = false;
-  if (!isNode(program)) return { programs, problems: [] };
-  const constructors = workerNames(program);
+  const constructors = workerNames(scopes);
   walkAst(program, (node, parent) => {
     if (reachesThreads(node) || propertyName(node) === "Worker")
       unreadable = true;
@@ -47,9 +48,9 @@ export function workerPrograms(
  * nothing in the list turns text into code or reads a member by its name.
  */
 export function workerProgramProblems(file: string, text: string): string[] {
-  const { program } = parseSync(file, text, { range: true });
-  if (!isNode(program)) return [];
-  const { programs, problems: unread } = workerPrograms(file, text);
+  const { program } = readProgram(file, text);
+  const scopes = scopesOf(program);
+  const { programs, problems: unread } = workerPrograms(file, program, scopes);
   const problems: string[] = [];
   if (programs.length || unread.length)
     problems.push(
@@ -63,7 +64,7 @@ export function workerProgramProblems(file: string, text: string): string[] {
     )
   )
     problems.push(`${file} imports nothing, so it may not run as a module`);
-  const globals = globalStarts(scopesOf(program));
+  const globals = globalStarts(scopes);
   const beyond = new Set<string>();
   walkAst(program, (node, parent) => {
     const found = globals.has(node.start)
@@ -171,17 +172,8 @@ function reachesThreads(node: AstNode): boolean {
   return isThreads(node.source);
 }
 
-const scopesOf = (program: AstNode) =>
-  analyze(program as unknown as Parameters<typeof analyze>[0], {
-    ecmaVersion: 2026,
-    sourceType: program.sourceType === "module" ? "module" : "script",
-  }).scopes;
-
 /** Where a program uses a name that it does not declare. */
-const globalStarts = (
-  scopes: ReturnType<typeof scopesOf>,
-  name?: string,
-): Set<unknown> =>
+const globalStarts = (scopes: Scopes, name?: string): Set<unknown> =>
   new Set(
     scopes
       .flatMap((scope) => scope.references)
@@ -193,8 +185,7 @@ const globalStarts = (
   );
 
 /** Where a file uses the constructor that it imports, or the runtime's own. */
-function workerNames(program: AstNode): Set<unknown> {
-  const scopes = scopesOf(program);
+function workerNames(scopes: Scopes): Set<unknown> {
   const imported = scopes
     .flatMap((scope) => scope.variables)
     .filter((variable) =>
