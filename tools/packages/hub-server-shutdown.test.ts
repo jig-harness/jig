@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { Subprocess } from "bun";
 import { dlopen, ptr } from "bun:ffi";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import {
@@ -566,6 +567,9 @@ async function withFullStderr(
 ) {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-last-words-"));
   const pipe = stderr.open();
+  // The child waits on its standard input between its fills: a failed wait
+  // here must not leave it blocked there.
+  let running: Subprocess | undefined;
   try {
     const script = join(dir, "child.ts");
     writeFileSync(script, LAST_WORDS_CHILD);
@@ -574,6 +578,7 @@ async function withFullStderr(
       stdout: "pipe",
       stderr: pipe.write,
     });
+    running = child;
     closeSync(pipe.write);
     const stdout = child.stdout.getReader();
     let out = "";
@@ -608,6 +613,10 @@ async function withFullStderr(
     expect(child.signalCode).toBe("SIGKILL");
     check({ lines: text.split("\n"), diedBeforeRead, out });
   } finally {
+    if (running?.exitCode === null && running.signalCode === null) {
+      running.kill("SIGKILL");
+      await running.exited;
+    }
     closeSync(pipe.read);
     rmSync(dir, { recursive: true, force: true });
   }
