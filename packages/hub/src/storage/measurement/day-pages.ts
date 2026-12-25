@@ -15,8 +15,9 @@ import {
   type Total,
 } from "./totals.ts";
 
-/** How many stored facts one decision reads the keys of, whatever they are. */
-const PAGE = 200;
+/** How many stored facts one decision reads the keys of, whatever they are. A
+ * run or a claim asks for its relatives one by one, so work has fewer. */
+const pageOf = (partition: string) => (partition === "work" ? 25 : 200);
 
 interface Position extends FactKey {
   readonly atMs: number;
@@ -64,7 +65,7 @@ function keysIn(
         WHERE o.p=${partition} AND ${countedSql}>=${after?.atMs ?? startMs}
           AND ${through ? sql`${countedSql}<=${through.atMs} AND ${PLACE}<=${place(through)}` : sql`${countedSql}<${startMs + DAY_MS}`}
           ${after ? sql`AND ${PLACE}>${place(after)}` : sql.empty()}
-        ORDER BY ${countedSql},o.source,o.event_id,o.revision LIMIT ${PAGE}`,
+        ORDER BY ${countedSql},o.source,o.event_id,o.revision LIMIT ${pageOf(partition)}`,
     )
     .map(({ source, event_id, revision, at }) => ({
       source,
@@ -81,7 +82,7 @@ function countPage(tx: Queries, partition: string, day: DayPages) {
   const { startMs, openings } = day;
   const keys = keysIn(tx, partition, startMs, span);
   const totals = factTotals(tx, partition, startMs, keys, openings);
-  const last = keys.length === PAGE ? keys.at(-1) : undefined;
+  const last = keys.length === pageOf(partition) ? keys.at(-1) : undefined;
   day.left.shift();
   if (last) day.left.unshift({ after: last, through: span.through });
   day.counted.push({
@@ -114,12 +115,19 @@ export function dayInPages(
   ]);
 }
 
-/** Something counted at this time changed: count its page again. */
-export function reopenDay(tx: Queries, partition: string, atMs: number) {
+/** Something counted at this time changed: count its page again, or every page
+ * of its day if the change can move what other facts add. */
+export function reopenDay(
+  tx: Queries,
+  partition: string,
+  atMs: number,
+  movesOthers: boolean,
+) {
   const day = counting.get(tx)?.get(partition);
   if (!day || atMs < day.startMs || atMs >= day.startMs + DAY_MS) return;
   const isTouched = ({ after, through }: Span) =>
-    (!after || after.atMs <= atMs) && (!through || atMs <= through.atMs);
+    movesOthers ||
+    ((!after || after.atMs <= atMs) && (!through || atMs <= through.atMs));
   const { true: touched = [], false: rest = [] } = Object.groupBy(
     day.counted,
     (page) => (isTouched(page) ? "true" : "false"),

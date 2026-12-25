@@ -284,7 +284,9 @@ export function evidenceChanged(
 ) {
   const { dayMs, monthMs } = progressOf(tx, partition);
   const { dailyMs } = horizons(nowMs);
-  for (const { atMs } of changes) reopenDay(tx, partition, atMs);
+  // Another claim of the same charge can stand from now on, and no change names it.
+  const movesOthers = kinds.includes("claim");
+  for (const { atMs } of changes) reopenDay(tx, partition, atMs, movesOthers);
   const days = Map.groupBy(changes, ({ atMs }) => dayOf(atMs));
   const months = new Map<number, Concern>();
   const concerned = new Set(kinds);
