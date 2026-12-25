@@ -20,6 +20,12 @@
  * missing, or names a guard that is gone, exits 1 and says why on standard
  * error, which Codex shows as a hook error: a guard that is silent when it
  * cannot run reads as checked and clear.
+ *
+ * Inside a drive pass exit 1 is not enough: it lets the tool call run, and the
+ * guard is what refuses the calls a pass may not make. There, every way the
+ * guard can fail to give a verdict (it is missing, does not load, crashes, or
+ * ends as a command with anything but clear or refused) exits 2, which refuses
+ * the call.
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -33,12 +39,32 @@ export const GUARD = "turn-budget-guard.ts";
 /** The startup configuration beside the shim, read in place of a checkout's. */
 export const BUNFIG = "bunfig.toml";
 
+/**
+ * The variable a drive pass sets to "1", as `turn-budget-guard.ts` names it.
+ * Repeated here because this file is installed alone, without the plugin.
+ */
+export const PASS_GUARD_ENV = "JIG_DRIVE_PASS_GUARD";
+
 /** Marker identifying a guard module that can be executed in-process. */
 const IN_PROCESS_MARKER = "export async function runGuard(";
 
 /** An error's own message, for the lines this script prints when it fails. */
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+const inDrivePass = () => process.env[PASS_GUARD_ENV] === "1";
+
+/**
+ * The exit status when the guard gave no verdict: 2 inside a drive pass, which
+ * refuses the tool call, and 1 elsewhere, which reports it and lets it run.
+ */
+function noVerdict(): number {
+  if (!inDrivePass()) return 1;
+  console.error(
+    "drive pass guard: refusing this tool call, because the guard could not check it",
+  );
+  return 2;
 }
 
 /**
@@ -63,13 +89,13 @@ async function inProcessExit(guard: string): Promise<number | null> {
     return await mod.runGuard();
   } catch (error) {
     // Once the guard has started it may have read standard input, so a second
-    // run as a command would judge an empty payload. Exit 1, as the command
-    // path does when the guard throws there. No `jig doctor` here: it checks
-    // that the hook is installed and current, not why a current guard failed.
+    // run as a command would judge an empty payload. No `jig doctor` here: it
+    // checks that the hook is installed and current, not why a current guard
+    // failed.
     console.error(
       `jig turn-budget guard: ${guard} failed while it ran (${messageOf(error)}); not run again as a command, its input is already read`,
     );
-    return 1;
+    return noVerdict();
   }
 }
 
@@ -82,7 +108,7 @@ async function main(): Promise<number> {
     console.error(
       `jig turn-budget guard: cannot read ${pointer} (${messageOf(error)}); run \`jig doctor\`, which names the fix`,
     );
-    return 1;
+    return noVerdict();
   }
   let source: string | null = null;
   try {
@@ -112,9 +138,22 @@ async function main(): Promise<number> {
     console.error(
       `jig turn-budget guard: ${guard} did not run (${result.signalCode ?? "no exit status"}); run \`jig doctor\`, which names the fix`,
     );
-    return 1;
+    return noVerdict();
   }
+  // A command that crashed or did not load exits 1, the status that lets the
+  // call run, so a drive pass takes only clear (0) and refused (2) from it.
+  if (inDrivePass() && result.exitCode !== 0 && result.exitCode !== 2)
+    return noVerdict();
   return result.exitCode;
 }
 
-if (import.meta.main) process.exitCode = await main();
+if (import.meta.main) {
+  try {
+    process.exitCode = await main();
+  } catch (error) {
+    console.error(
+      `jig turn-budget guard: the shim failed (${messageOf(error)})`,
+    );
+    process.exitCode = noVerdict();
+  }
+}
