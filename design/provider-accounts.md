@@ -28,32 +28,46 @@ page holds the account schema and everything else the build steps read.
 The harness interface is built, with Claude Code and Codex behind it and
 OpenCode as the opt-in [trial](#the-harness-trial) harness
 (`plugin/shared/agent-harness/`). The account kind, the credential command, the identity forms and the
-provider allow list are built, the list applying to dispatch launches, and
-so is the hardening of a provider account's launch: the routing table and
-its namespace, stream redaction of a stage's output, removal of the
-original transcripts, the withheld names read once per launch and one
-resolution of the credential per launch. Provider accounts are admitted
-for the built-in harness and provider pairs the routing table names
-(`plugin/shared/machine-file/provider-environment.ts`) and for the compatible
-provider profiles whose launch runs through Jig's per-launch
-redirect-refusing loopback forwarder (`anthropic-messages` on `claude-code`
-and `openai-responses` on `codex`); a profile whose harness has no
-redirect-guarded request path stays held, and any other pair is reported as
-configured and not admitted. The spend
-cap's admission, each pass's cost on the budget record and the ledger, and
-the 402, 429 and 401 policies are built (`plugin/dispatch/lib/provider-spend.ts`,
-`provider-pass-end.ts`, `provider-park.ts`, `plugin/shared/outbound/provider-*.ts`),
-and so is the read of an OpenCode Go account's [usage windows](#usage-windows)
-before each launch (`plugin/dispatch/lib/usage-windows.ts`,
-`plugin/shared/outbound/opencode-go-usage.ts`). Every dispatched pass, on a
-subscription account and a provider account alike, also gets one
-pass-usage row at its end (`plugin/dispatch/lib/pass-usage.ts`): its
-uncached, cache-written and cache-read input and its output, the share of
-them its subagents used, by role, where the harness files their
-transcripts apart, its stage, account, harness, model, duration and how it
-ended. A subscription pass's row carries no cost and takes no reservation,
-so a report can price its tokens from a rate card; usage that could not be
-read is kept as unavailable or partial, never as zero.
+provider allow list are built, the list applying to launches. Provider
+accounts are admitted for the built-in harness and provider pairs the
+routing table names
+(`packages/harness/src/shared/machine-file/provider-environment.ts`) and for
+the compatible provider profiles (`anthropic-messages` on `claude-code` and
+`openai-responses` on `codex`) whose harness request path has a redirect
+guard; a profile whose harness has no redirect-guarded request path stays
+held, and any other pair is reported as configured and not admitted.
+On `main`, the hosted Hub enforces the spend cap at launch admission
+(`packages/hub/src/storage/launch-spend.ts`, with caps from
+`packages/hub/src/program/spend-caps.ts`), and the host dispatcher refuses a
+metered launch the Hub cannot cap
+(`packages/dispatcher/src/host/attempt-route.ts`). The harness writes one
+usage file per attempt (`packages/harness/src/attempt-usage.ts`): its
+uncached, cache-written and cache-read input and its output, by model and
+stage; the dispatcher reports it in the work result
+(`packages/dispatcher/src/host/usage.ts`), the Hub keeps its token lines
+(`packages/hub/src/storage/measurement/report.ts`), and the Hub prices them
+for the cap (`packages/hub/src/storage/result.ts`). The 402, 429 and 401
+policies are built in `plugin/shared/outbound/provider-refusal.ts` and read
+by the drive and harness
+(`packages/harness/src/skills/drive-pr/lib/quota/provider.ts`,
+`packages/harness/src/skills/drive-pr/lib/driver/pass-provider-wall.ts`,
+`packages/harness/src/shared/outbound/provider-transport.ts`). The read of an
+OpenCode Go account's [usage windows](#usage-windows) before each launch is
+built in `packages/harness/src/shared/outbound/opencode-go-usage.ts`, called
+by `packages/harness/src/isolation.ts`, which refuses a launch when a window
+is rate-limited or the credential is refused.
+
+What left with the standalone dispatcher (`plugin/dispatch/` in `v0.442.5`):
+its launch wrapper's admission against the local budget record
+(`provider-spend.ts`), the pass's cost on that record and the cost ledger
+(`provider-pass-end.ts`), the parking of an account on a provider refusal
+(`provider-park.ts`), the gate that persisted OpenCode Go readings and parked
+the account (`provider-launch.ts`, `usage-windows.ts`), and the per-pass
+usage row with the subagents' share by role (`pass-usage.ts`).
+`packages/harness/src/shared/outbound/provider-budget.ts` and
+`provider-cost.ts` keep the budget-record and ledger functions, and `jig
+budget` still reports the `provider_pass` rows and kept usage-window readings
+the retired dispatcher wrote, but no launch on `main` writes new ones.
 The rest is not built yet: the allow list's reach over the measurement's replays
 and a minimum length beyond 8 characters are not enforced; the
 per-run ceiling is not handed to the harness as its own limit, and a pass
@@ -393,22 +407,23 @@ it streams, so a harness's terminal interface would lose its terminal. A
 provider account is therefore never admitted for an interactive session,
 and says so in its held reason; its stages run headless.
 
-**Redirects and compatible profiles.** *(Historical `main` release `v0.442.5`; superseded on `hub-1.0`.)*
-On `main`'s retired standalone dispatcher, the loader held a base URL's host
+**Redirects and compatible profiles.** *(Historical `main` release `v0.442.5`; superseded by the hosted Hub.)*
+On the retired standalone dispatcher (`v0.442.5`), the loader held a base URL's host
 to the provider's own or one `provider_hosts` (or a profile's `allowed_hosts`)
 named, and started an ephemeral in-process loopback forwarder
 (`plugin/dispatch/lib/provider-forwarder.ts`, bound to `127.0.0.1:0` with a
 per-launch 256-bit random path prefix and strict `Host` check) inside the
 launch supervisor just before a guarded stage started, closing it when the
-stage exited. On `hub-1.0`, that per-launch forwarder and its two direct-route
-carve-outs below are gone: isolated passes run inside a Linux network
-namespace with a fresh `$HOME` (`packages/harness/src/isolation.ts`), where
+stage exited. In the hosted Hub on `main`, that per-launch forwarder and its
+two direct-route carve-outs below are gone: isolated passes run inside a
+Linux network namespace with a fresh `$HOME`
+(`packages/harness/src/isolation.ts`), where
 `packages/harness/src/model-gateway.ts` enforces exact `CONNECT` host:port
 allowlisting for Claude Code, `packages/harness/src/codex-gateway.ts` rejects
 `CONNECT` and forwards only `POST /responses`, and governed outbound HTTP
 calls use `redirect: "manual"`.
 
-Under `main`'s retired forwarder:
+Under the retired forwarder in `v0.442.5`:
 
 - **Admitted compatible profiles.** `anthropic-messages` (`claude-code`, via
   `ANTHROPIC_BASE_URL`, with `settings.json` `env.ANTHROPIC_BASE_URL`
@@ -428,7 +443,7 @@ Under `main`'s retired forwarder:
   `opencode-go`, `openrouter`, via `OPENCODE_CONFIG_CONTENT` `baseURL`)
   ran through the per-launch forwarder. Built-in `codex` (`openai`)
   used WebSocket upgrades and ignored `OPENAI_BASE_URL`, so it stayed direct
-  on `main`'s release.
+  in `v0.442.5`.
 - **What every hop enforced.** Every upstream call sent `redirect: "manual"`.
   A `301`, `302`, `303`, `307`, or `308` response (and any other `3xx` with
   a `Location` header) was never returned to the harness with `Location`. The
@@ -569,8 +584,9 @@ The contract of the command:
   variables named in `JIG_SECRET_VARIABLES`) alongside `credentials.ts`'s
   pattern masking, which recognises only credential-shaped text and cannot
   catch an opaque value printed alone. *(Historical `main` release `v0.442.5`;
-  retired with the standalone dispatcher.)* On `main`'s retired standalone
-  dispatcher, the stage's stdout and stderr were also redacted as they streamed
+  retired with the standalone dispatcher.)* On the retired standalone
+  dispatcher (`v0.442.5`), the stage's stdout and stderr were also redacted as
+  they streamed
   (`plugin/dispatch/lib/stream-redact.ts`): the wrapper held back the end of
   what it had read for as long as it could still begin the credential, so a
   value cut across two reads was replaced whole before reaching the terminal or
@@ -578,8 +594,9 @@ The contract of the command:
   transcript copy masked the exact value wherever it was written (a field
   ending partway through the credential could still hold part of it).
 - **The original transcripts.** *(Historical `main` release `v0.442.5`; retired
-  with the standalone dispatcher.)* On `main`'s retired standalone dispatcher,
-  a provider account's `config_dir` belonged to Jig: the harness kept each
+  with the standalone dispatcher.)* On the retired standalone dispatcher
+  (`v0.442.5`), a provider account's `config_dir` belonged to Jig: the harness
+  kept each
   session there (its transcript, file snapshots, debug log; the harness's
   `sessionStores`), and the original could hold whatever the pass printed. Once
   the launch's exit was recorded, with its cost read and its redacted copy
