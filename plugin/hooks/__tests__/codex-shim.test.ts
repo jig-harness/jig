@@ -186,7 +186,7 @@ test("a guard that throws while it runs in-process is not reported as unimportab
     expect(stderr).not.toContain("cannot import");
     expect(stderr).toContain(`${guard} failed while it ran`);
     expect(stderr).toContain("guard broke");
-    expect(stderr).toContain("jig doctor");
+    expect(stderr).not.toContain("jig doctor");
     expectSpawnExit(result, 1);
   } finally {
     rmSync(directory, { recursive: true, force: true });

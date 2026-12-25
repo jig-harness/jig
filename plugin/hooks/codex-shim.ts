@@ -64,9 +64,10 @@ async function inProcessExit(guard: string): Promise<number | null> {
   } catch (error) {
     // Once the guard has started it may have read standard input, so a second
     // run as a command would judge an empty payload. Exit 1, as the command
-    // path does when the guard throws there.
+    // path does when the guard throws there. No `jig doctor` here: it checks
+    // that the hook is installed and current, not why a current guard failed.
     console.error(
-      `jig turn-budget guard: ${guard} failed while it ran (${messageOf(error)}); run \`jig doctor\`, which names the fix`,
+      `jig turn-budget guard: ${guard} failed while it ran (${messageOf(error)}); not run again as a command, its input is already read`,
     );
     return 1;
   }
