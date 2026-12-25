@@ -286,6 +286,11 @@ async function observeWorkerLooks(
     };
     globalThis.fetch = new Proxy(fetch, {
       async apply(request, receiver, args) {
+        // The page's own deadline for a worker check starts here.
+        if (args[0] === "/sw.js")
+          document.documentElement.dataset.firstCheckAt ??= String(
+            performance.now(),
+          );
         const response = await Reflect.apply(request, receiver, args);
         if (args[0] === "/sw.js") markFinished();
         return response;
@@ -369,15 +374,12 @@ async function runHubAheadOfFront(
   let installed = false;
   const checkAsked = Promise.withResolvers<void>();
   const live = Promise.withResolvers<void>();
-  let checkAskedAt = Number.POSITIVE_INFINITY;
   const mayUpdate = () => !installed || checking > 0;
   const proxy = await openServeProxy(
     () => assetsSocket,
     () => feedSocket,
     mayUpdate,
     (path, headers) => {
-      if (path === "/sw.js" && headers["service-worker"] !== "script")
-        checkAskedAt = Math.min(checkAskedAt, performance.now());
       if (
         path === "/sw.js" &&
         headers["service-worker"] === "script" &&
@@ -430,7 +432,11 @@ async function runHubAheadOfFront(
     await idlePage.getByText("Live", { exact: true }).waitFor();
     // The page gives up on a worker check after 6 seconds, and then may
     // register on its first release look without deferring.
-    const heldMs = performance.now() - checkAskedAt;
+    const heldMs = await idlePage.evaluate(
+      () =>
+        performance.now() -
+        Number(document.documentElement.dataset.firstCheckAt ?? Number.NaN),
+    );
     live.resolve();
     const deferred = await waitForActiveWorker(idlePage);
     if (!intermediate && heldMs < FIRST_CHECK_HOLD_LIMIT_MS)
