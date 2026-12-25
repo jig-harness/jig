@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { PASS_GUARD_ENV } from "../turn-budget-guard.ts";
-import { PASS_GUARD_ENV as START_PASS_GUARD_ENV } from "../turn-budget-start.ts";
+import { PASS_GUARD_ENV as START_PASS_GUARD_ENV } from "../../shared/drive-pass-start.ts";
 
 const source = join(import.meta.dir, "..", "..");
 const REFUSAL =
@@ -35,7 +35,7 @@ const FORBIDDEN = JSON.stringify({
 let scratch: string;
 let intact: string;
 beforeAll(() => {
-  scratch = mkdtempSync(join(tmpdir(), "turn-budget-start-"));
+  scratch = mkdtempSync(join(tmpdir(), "drive-pass-start-"));
   intact = pluginCopy();
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -44,12 +44,12 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const FILES = [
   "hooks/hooks.json",
   "hooks/turn-budget-guard.ts",
-  "hooks/turn-budget-start.ts",
   "shared/agent-harness/port.ts",
   "shared/drive-pass-graphql.ts",
   "shared/drive-pass-guard.ts",
   "shared/drive-pass-quoting.ts",
   "shared/drive-pass-shell.ts",
+  "shared/drive-pass-start.ts",
   "shared/dropped.ts",
   "shared/errors.ts",
   "shared/guards.ts",
@@ -61,26 +61,26 @@ const FILES = [
 
 /** A copy of the hook and the shared modules it loads. */
 function pluginCopy(): string {
-  const root = mkdtempSync(join(scratch, "plugin-"));
+  const root = mkdtempSync(join(scratch, "plugin 100% #"));
   mkdirSync(join(root, "hooks"));
   mkdirSync(join(root, "shared", "agent-harness"), { recursive: true });
   for (const file of FILES) copyFileSync(join(source, file), join(root, file));
   return root;
 }
 
-/** The script the copy's `hooks.json` registers. */
-function registered(root: string): string {
+/** The arguments the copy's `hooks.json` gives to Bun. */
+function registered(root: string): string[] {
   const { hooks } = JSON.parse(
     readFileSync(join(root, "hooks", "hooks.json"), "utf8"),
   ) as { hooks: { PreToolUse: { hooks: { command: string }[] }[] } };
   const command = hooks.PreToolUse[0]?.hooks[0]?.command ?? "";
-  const script = /^bun "\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)"$/.exec(command)?.[1];
-  if (script === undefined) throw new Error(`unexpected command: ${command}`);
-  return join(root, script);
+  const files = [...command.matchAll(/ "\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)"/g)];
+  expect(files.map(([text]) => text).join("")).toBe(command.slice(3));
+  return files.map((match) => join(root, match[1] ?? ""));
 }
 
-function run(script: string, input: string, pass: boolean, budget = "0") {
-  const result = Bun.spawnSync([process.execPath, script], {
+function run(script: string[], input: string, pass: boolean, budget = "0") {
+  const result = Bun.spawnSync([process.execPath, ...script], {
     cwd: scratch,
     stdin: new TextEncoder().encode(input),
     stdout: "pipe",
@@ -166,7 +166,7 @@ test.each<[string, (root: string) => void]>([
     damage(root);
     for (const input of [FORBIDDEN, "", '{"tool_name":', "not json"])
       for (const budget of ["0", "100"]) {
-        const direct = run(join(root, GUARD), input, false, budget);
+        const direct = run([join(root, GUARD)], input, false, budget);
         const started = run(registered(root), input, false, budget);
         expectSpawnExit(started, direct.exitCode ?? -1, `${input} ${budget}`);
         expect(started.stdout).toBe(direct.stdout);

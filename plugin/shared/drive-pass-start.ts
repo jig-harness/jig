@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 /**
- * Starts the turn-budget guard as `hooks.json` runs it, before every tool
- * call.
+ * Starts the turn-budget guard as `hooks/hooks.json` runs it, before every
+ * tool call. The guard's path is the argument, so that the registered command
+ * still names the hook it runs.
  *
  * The problem. Inside a drive pass the guard also refuses the calls a pass
  * may not make, and the runtime runs the call on every exit status but 2. A
@@ -9,18 +10,20 @@
  * unchecked. The guard cannot catch that itself: a static import that fails
  * ends the process before the first line of the importing file runs.
  *
- * So this file imports nothing before it has set the refusal up. Inside a
+ * So this file imports no other file before it has set the refusal up. Inside a
  * drive pass it exits 2 with one line when the guard is missing, does not
  * parse, throws, or leaves an error nobody handles. The guard's own 1 (a
  * budget it cannot check, after it allowed the call) stays a report. Outside
  * a drive pass nothing is caught: a guard that fails ends the process with 1.
  *
- * Codex starts the guard through `codex-shim.ts` instead.
+ * Codex starts the guard through `hooks/codex-shim.ts` instead.
  */
+import { pathToFileURL } from "node:url";
+
 /**
  * The variable a drive pass sets to "1", as `turn-budget-guard.ts` names it.
- * Repeated here because this file imports nothing before the guard; a test
- * pins the two equal.
+ * Repeated here because this file imports no other file; a test pins the two
+ * equal.
  */
 export const PASS_GUARD_ENV = "JIG_DRIVE_PASS_GUARD";
 
@@ -51,8 +54,9 @@ async function start(): Promise<void> {
     process.on("unhandledRejection", refuse);
   }
   try {
-    const { runGuard } = await import("./turn-budget-guard.ts");
-    const status = await runGuard();
+    const { href } = pathToFileURL(process.argv[2] ?? "");
+    const guard = (await import(href)) as { runGuard(): Promise<number> };
+    const status = await guard.runGuard();
     if (!refused) process.exitCode = status;
   } catch (error) {
     if (!inDrivePass) throw error;

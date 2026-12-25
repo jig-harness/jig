@@ -78,8 +78,8 @@
  *   JIG_TURN_BUDGET_STATE_DIR  where per-session state lives; default
  *                              <tmpdir>/jig-turn-budget
  *
- * Started by turn-budget-start.ts, which hooks.json beside this file registers;
- * tested in __tests__/.
+ * Registered in hooks.json beside this file, which starts it through
+ * ../shared/drive-pass-start.ts; tested in __tests__/.
  */
 import { renameWithRetry } from "../shared/rename-with-retry.ts";
 import {
@@ -707,7 +707,7 @@ async function checkBudget(payload: unknown, t: Thresholds): Promise<void> {
 
 /**
  * Run the guard and return its exit code (0 clear/warn, 1 could-not-check,
- * 2 drive-pass refusal). Exported so `turn-budget-start.ts` and
+ * 2 drive-pass refusal). Exported so `drive-pass-start.ts` and
  * `codex-shim.ts` can invoke the guard in-process without spawning a second
  * Bun runtime.
  */

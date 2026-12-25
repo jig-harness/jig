@@ -2796,7 +2796,7 @@ Unlike context usage, this one is observable: the session transcript records
 every round-trip, and distinct `requestId`s since the last real user message
 count them. The plugin ships the counter as an agent-runtime hook,
 `<plugin-dir>/hooks/turn-budget-guard.ts`. Under Claude Code
-`hooks/hooks.json` registers `hooks/turn-budget-start.ts`, which starts it;
+`hooks/hooks.json` registers it, started by `shared/drive-pass-start.ts`;
 under Codex an entry the harness's `jig install` writes into the Codex home
 starts it through `hooks/codex-shim.ts`. It is made to run
 before every tool call: it counts those ids off the transcript since its

@@ -49,14 +49,15 @@ beforeAll(() => {
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-function copiedPreToolHook(): string {
+/** The arguments the copy's registration gives to Bun. */
+function copiedPreToolHook(): string[] {
   const registration = JSON.parse(
     readFileSync(join(cache, "hooks", "hooks.json"), "utf8"),
   ) as { hooks: { PreToolUse: { hooks: { command: string }[] }[] } };
   const command = registration.hooks.PreToolUse[0]?.hooks[0]?.command ?? "";
-  const relative = /\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)"/.exec(command)?.[1];
-  expect(relative).toBeDefined();
-  return join(cache, relative ?? "missing");
+  const files = [...command.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)"/g)];
+  expect(files).not.toEqual([]);
+  return files.map((match) => join(cache, match[1] ?? "missing"));
 }
 
 test.each([false, true])(
@@ -92,7 +93,7 @@ test.each([false, true])(
       );
       expectSpawnExit({ ...directive, exitCode: directive.status }, 0);
     }
-    const result = spawnSync(process.execPath, [copiedPreToolHook()], {
+    const result = spawnSync(process.execPath, copiedPreToolHook(), {
       cwd: scratch,
       env: passEnv,
       encoding: "utf8",

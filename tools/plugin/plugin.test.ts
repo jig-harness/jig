@@ -804,10 +804,10 @@ test("the turn-budget hook runs from the plugin copy, where its registration poi
     readFileSync(join(cache, "hooks", "hooks.json"), "utf8"),
   ) as { hooks: { PreToolUse: { hooks: { command: string }[] }[] } };
   const command = registration.hooks.PreToolUse[0]?.hooks[0]?.command ?? "";
-  const relative =
-    /\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)"/.exec(command)?.[1] ?? "missing";
-  const hook = join(cache, relative);
-  expect(existsSync(hook)).toBe(true);
+  const files = [
+    ...command.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)"/g),
+  ].map((match) => join(cache, match[1] ?? "missing"));
+  expect(files.map((file) => existsSync(file))).toEqual([true, true]);
   const dir = mkdtempSync(join(scratch, "turn-budget-"));
   const transcript = join(dir, "transcript.jsonl");
   writeFileSync(
@@ -816,7 +816,7 @@ test("the turn-budget hook runs from the plugin copy, where its registration poi
       JSON.stringify({ type: "assistant", requestId: `req_${i}` }),
     ).join("\n")}\n`,
   );
-  const result = spawnSync(process.execPath, [hook], {
+  const result = spawnSync(process.execPath, files, {
     cwd: dir,
     env: {
       ...env,
