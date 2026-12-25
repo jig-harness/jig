@@ -938,8 +938,9 @@ holds; polling
 first; the Hub's lease as the lock and the claim proved from the issue's
 history; a served project served by that Hub alone; and no start from an
 assignment the issue's history cannot attribute to a person. Jira Cloud
-only; the code stays on GitHub. Steps 1 to 3 of its build order are built.
-Steps 4 and 5 can start now against a fake Jira, and step 8, the service
+only; the code stays on GitHub. Steps 1 to 3 of its build order are built, and
+the consent, setup check and renewal of step 5. Step 4 and the rest of step 5
+can start now against a fake Jira, and step 8, the service
 account, after 5; steps 6 and 7 start when a team on Jira has a start date.
 
 Done when a Jira Cloud project served by the Hub has an issue picked up by

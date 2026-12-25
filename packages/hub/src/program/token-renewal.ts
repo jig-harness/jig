@@ -4,22 +4,9 @@
 // installed the App is an installation of its own, with its own files. Only this
 // program ever has the key: systemd hands it to the unit as a credential, and
 // neither the key nor a token is in anything it prints.
-import { Database, SQLiteError } from "bun:sqlite";
 import { createPrivateKey, type KeyObject, sign } from "node:crypto";
-import {
-  closeSync,
-  existsSync,
-  fchownSync,
-  fstatSync,
-  fsyncSync,
-  openSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   parseToken,
   permissionsFile,
@@ -31,8 +18,17 @@ import {
   type TokenPermissions,
   tokenText,
 } from "@jig/protocol/token-file";
+import {
+  destination,
+  reasonOf,
+  RenewalProblem,
+  replace,
+  takeTurn,
+} from "./credential-files.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { contractId, exact, fail, forgeName, list, path } from "./fields.ts";
+import { renewJira } from "./jira-renewal.ts";
+import { jiraConfig, type JiraSignInConfig } from "./jira-sign-in.ts";
 
 /** The name of the credential in the unit. */
 const KEY = "app-key";
@@ -60,9 +56,6 @@ interface RenewalConfig {
   readonly appId: string;
   readonly installations: readonly Installation[];
 }
-
-/** Why a token was not renewed, in words that are safe to print. */
-class RenewalProblem extends Error {}
 
 const same = (value: string) => value;
 
@@ -106,19 +99,6 @@ function installation(value: unknown): Installation {
   };
 }
 
-/** Where a file's renewal ends up, whichever way its directory is named. The
- * file itself is replaced, so a link there leads nowhere else. A `..` after a
- * linked directory leads elsewhere than it reads, so it is refused. */
-function destination(file: string): string {
-  if (resolve(file) !== file) fail("Name a token file without . or ..");
-  const directory = dirname(file);
-  // A missing directory fails that file's own renewal.
-  return join(
-    existsSync(directory) ? realpathSync(directory) : directory,
-    basename(file),
-  );
-}
-
 /** Every file touched by renewing `dest`: the token, its lock, its permissions and status sidecars, and their staging paths. */
 function renewalPaths(dest: string): readonly string[] {
   const written = [dest, permissionsFile(dest), tokenStatusFile(dest)];
@@ -128,10 +108,8 @@ function renewalPaths(dest: string): readonly string[] {
 /** One installation, or `installations` with one per owner. A file belongs to
  * one installation only, and no token destination may collide with another's
  * sidecar, lock or staging path. */
-function readConfig(file: string): RenewalConfig {
-  const { appId, installations, ...one } = Object(
-    JSON.parse(readFileSync(file, "utf8")),
-  ) as Record<string, unknown>;
+function githubConfig(value: Record<string, unknown>): RenewalConfig {
+  const { appId, installations, ...one } = value;
   if (installations !== undefined) exact(one, []);
   const listed =
     installations === undefined
@@ -152,6 +130,14 @@ function readConfig(file: string): RenewalConfig {
         owned.add(path);
       }
   return { appId: contractId(appId, "appId"), installations: listed };
+}
+
+/** A file with `jira` names one Jira sign-in, any other one GitHub App. */
+function readConfig(file: string): RenewalConfig | JiraSignInConfig {
+  const value = Object(JSON.parse(readFileSync(file, "utf8")));
+  if (!Object.hasOwn(value, "jira")) return githubConfig(value);
+  exact(value, ["jira"]);
+  return jiraConfig(value.jira);
 }
 
 function readKey(): KeyObject {
@@ -242,45 +228,6 @@ async function ask(
   };
 }
 
-/** One renewal of a file at a time, so that no slower one puts an older token
- * back. The lock ends with the process that holds it. */
-function takeTurn(file: string): Disposable {
-  const lock = new Database(`${file}.lock`, { create: true });
-  try {
-    lock.run(`PRAGMA busy_timeout = ${TURN_MS}`);
-    lock.run("BEGIN EXCLUSIVE");
-  } catch (error) {
-    lock.close();
-    if (error instanceof SQLiteError && error.code === "SQLITE_BUSY")
-      throw new RenewalProblem("Another renewal of this file does not end");
-    throw error;
-  }
-  return { [Symbol.dispose]: () => lock.close() };
-}
-
-/** Put the text in place whole: a reader sees the old token or the new one,
- * and so does the next start after a crash. */
-function replace(file: string, text: string): void {
-  const next = `${file}.next`;
-  const directory = openSync(dirname(file), "r");
-  try {
-    const { uid, gid } = fstatSync(directory);
-    rmSync(next, { force: true });
-    const written = openSync(next, "wx", 0o600);
-    try {
-      writeFileSync(written, text);
-      fchownSync(written, uid, gid);
-      fsyncSync(written);
-    } finally {
-      closeSync(written);
-    }
-    renameSync(next, file);
-    fsyncSync(directory);
-  } finally {
-    closeSync(directory);
-  }
-}
-
 /** When the token in use ends, as far as its file says. */
 function parsedEndOf(file: string): Temporal.Instant | undefined {
   let endsAt: Temporal.Instant | undefined;
@@ -309,16 +256,8 @@ function recordStatus(file: string, status: TokenRenewalStatus): void {
   }
 }
 
-function reasonOf(error: unknown): string {
-  if (error instanceof RenewalProblem) return error.message;
-  const { code } = Object(error) as { code?: unknown };
-  return `The file cannot be replaced (${typeof code === "string" ? code : "defect"})`;
-}
-
-/** Renew every token of every installation. One that fails leaves its file as
- * it is, and the others go on, also those of the other installations. */
 export async function renewTokens(args: readonly string[]): Promise<void> {
-  let config: RenewalConfig;
+  let config: RenewalConfig | JiraSignInConfig;
   try {
     const [file] = args;
     if (file === undefined || args.length !== 1)
@@ -329,12 +268,19 @@ export async function renewTokens(args: readonly string[]): Promise<void> {
     process.exitCode = 1;
     return;
   }
+  if ("cloudId" in config) await renewJira(config);
+  else await renewGithub(config);
+}
+
+/** Renew every token of every installation. One that fails leaves its file as
+ * it is, and the others go on, also those of the other installations. */
+async function renewGithub(config: RenewalConfig): Promise<void> {
   for (const { installationId, tokens } of config.installations)
     for (const request of tokens) {
       const { file } = request;
       try {
         const key = readKey();
-        using _turn = takeTurn(file);
+        using _turn = takeTurn(file, TURN_MS);
         const token = await ask(config.appId, installationId, request, key);
         replace(file, tokenText(token));
         replace(

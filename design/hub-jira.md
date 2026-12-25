@@ -9,7 +9,7 @@ and its issues in Jira Cloud, and the Hub serves those issues as it serves
 Linear's.
 
 This is the design of [plan.md](plan.md) item 65. Steps 1 to 3 of its
-[build order](#build-order) are built.
+[build order](#build-order) are built, and the first part of step 5.
 
 ## What it starts from
 
@@ -255,7 +255,8 @@ one yet, so the live proof of step 7 files one with the scopes above alone.
 4. The command checks the result before it keeps anything: the token's sites
    (`accessible-resources`) must be exactly the configured one, with the
    scopes above and no other (that list need not show `offline_access`; a
-   refresh token in the answer proves it); `myself` names the account, and the operator confirms
+   refresh token in the answer proves it; an answer to a renewal that names no
+   scopes means that they are unchanged, as OAuth 2.0 has it); `myself` names the account, and the operator confirms
    that it is the one made for the Hub; its rights must not include
    administering the site, or reaching a project the Hub does not serve. The
    account ID that the read app's consent stores is the only one: a
@@ -335,6 +336,8 @@ One renewal:
 | The machine restarts | The files are on disk, and the timer also runs at start. A restart costs the sign-in only when it lost an answer and then took more than 10 minutes, or when consent ended meanwhile, as after 90 days off. |
 | The Hub's database is restored | Nothing: the sign-in is not in the database or its [backup](../packages/hub/README.md), so a restore cannot put a used token back. |
 | The machine is lost, or its disk goes back to an old image | The old refresh token was used, so Atlassian refuses it. One new consent by the same account for each app whose files were there; the cursor and the claims go on. |
+| The answer holds a new refresh token, but no access token that can be used, or other scopes | The new refresh token is kept, since the old one is used up. The reader keeps the access token it has, and the next runs try again. |
+| The sign-in file is damaged | Nothing is sent. The operator removes it and consents again, naming the same account, so that no other can take its place. |
 | Somebody copies the files to a second machine | Both would renew, and Atlassian would end the sign-in for both. Moving is allowed, copying is not, and a rehearsal of a restore leaves these files out. |
 | Atlassian refuses with `invalid_grant` | Under the lock, the sign-in has ended. The program stops trying and records it. Every other refusal keeps the token and is retried. |
 
@@ -473,7 +476,17 @@ and Linear issues as before.
 5. **Sign-in with a 3LO app, and setup:** the consent command, the callback
    through the front, the renewal and its files on the Hub's and on a
    dispatcher's machine, the read-only setup check, source health with the
-   ended sign-in, and the install step.
+   ended sign-in, and the install step. In three parts:
+   - Built: [the command, the setup check and the
+     renewal](../packages/hub/README.md#signing-in-to-jira) on either machine.
+     The operator pastes the address, and names the account to a dispatcher's
+     command.
+   - The callback: the front and the Hub pass the code to the command that
+     registered its `state`, and a dispatcher's command gets the account ID from
+     the Hub.
+   - The page's row and the need when the consent ends, a dispatcher's report of
+     its sign-in, the command that changes the account, and the install step.
+     The row needs step 4.
 6. **The dispatcher claims on Jira,** through the steps above, with race
    tests: a concurrent assignment, a lost answer, a transition Jira does
    not offer, and history that shows a write late.
