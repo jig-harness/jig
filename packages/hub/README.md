@@ -122,7 +122,8 @@ coordinator cannot be read. Once it has started, the Hub also checks its stored
 rows about viewers: grants, profiles, the group mapping, tokens, sessions and
 work requests. It logs `hub.viewer-rows-damaged` with a code, the kind and the
 number of rows for each kind that has damaged ones, and nothing that a row
-holds. Such a row still refuses only the request that needs it. A group mapping
+holds. The check only logs: a row that is not JSON refuses the request that reads
+it, but a wrong field may be read as it is. A group mapping
 that the start itself cannot read refuses the start, which logs the same event
 first. A new Hub's first start also records a six-minute
 [quarantine](#opening-recovered-storage) from the Hub's clock, and a later
