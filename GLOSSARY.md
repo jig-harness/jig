@@ -974,8 +974,9 @@ make, use the entry's term instead.
   choose), how branches are named, how titles and commit messages carry the
   issue key, whether they open as drafts and when they are marked Ready, how
   a pull request links its issue, and how large it may be.
-- **Merge class** — a repository rule that selects pull requests whose
-  exact reviewed head the dispatcher may merge. The default branch defines
+- **Merge class** — in release v0.442.6, a repository rule that selects pull
+  requests whose exact reviewed head the dispatcher may merge; nothing on the
+  hosted Hub reads one. The default branch defines
   the class, its checks and its exclusions. See [delegated merge](plugin/CONFIGURATION.md#delegated-merge).
 
 <a id="merge-wish"></a>

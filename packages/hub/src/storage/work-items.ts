@@ -10,6 +10,7 @@ import {
   type WeightedLane,
 } from "../core/eligibility/index.ts";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
+import { type AskedRetryView, askedRetryField } from "./asked-retries.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
 import { type RoundView, roundView } from "./drive-rounds.ts";
 import type { RepairServing } from "./host-load.ts";
@@ -99,6 +100,8 @@ export interface WorkItem {
     readonly nextDueAtMs?: number;
   };
   readonly attempt?: WorkAttempt;
+  /** A retry that a person asked for and no attempt has used yet. */
+  readonly askedRetry?: AskedRetryView;
   /** When the offer that a host may still claim ends. */
   readonly offeredUntilMs?: number;
   readonly lastDecline?: DeclineReason;
@@ -568,6 +571,13 @@ export function workItemOperations(
       ...(repair ? { repair } : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
+      ...askedRetryField(
+        db,
+        workId,
+        sourceOpen,
+        ordered?.order.remaining,
+        newest?.attempt,
+      ),
       ...(has("offered") || ordered
         ? placement(workId, nowMs, ordered !== undefined, running)
         : {}),
