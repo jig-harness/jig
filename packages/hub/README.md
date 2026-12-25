@@ -1951,6 +1951,18 @@ parent, label or assignee no longer keeps it from its draft pull request.
 Closing the issue, a hold label, taking the pickup label off and taking a Linear
 issue back from the assignee that the claim gave it still do.
 
+A result that stops for one of these reasons ends its attempt as `refused`, and
+Work names the reason: the issue was closed, got a hold label, lost its pickup
+label or was taken back, Jig can no longer see it, a read of it failed, or the
+repository's hold-label settings are invalid. A
+hold or a stop of the work itself shows as such.
+
+A changed description stops nothing. The host compares the description with the
+one it read at the claim when it prepares the draft, and the draft's text then
+begins with a line that says that it changed, and nothing of what changed. A
+change that comes later, as while the result waits for an approval, is not
+named. The host compares what an agent is shown, the first 32,768 characters.
+
 ## Start work by declared priorities
 
 The Hub offers the issues that carry the
