@@ -2925,11 +2925,11 @@ the Hub reads only the other.
   read get theirs, in whichever repository they are, the longest wait first. A
   read that lacks a part of the verdict is not a full one.
   Each is still charged to its own repository's share, or to the reserve when a
-  delivery made it due. Such a turn begins at most about 20 reads. While others
+  delivery made it due. Such a turn begins no other batch after 20 reads. While others
   still wait, the delivery pass goes on with what is not a pull request, and
   its pull requests follow in a later pass. One that gets no full read waits
-  1.5 minutes times two for each try, at most an hour, before it goes ahead
-  again, and holds up no other.
+  3 minutes before it goes ahead again, twice as long after each further try
+  and at most an hour, and holds up no other.
   An individual pull that still fails after one repeat waits before its next
   poll while its neighbors continue. An outage that any other read meets
   holds these reads too. A stand-in reading 40 unchanged open
