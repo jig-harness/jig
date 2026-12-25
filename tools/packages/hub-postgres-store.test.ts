@@ -18,6 +18,7 @@ import {
   openPostgresStorage,
   provisionPostgres,
 } from "../../packages/hub/src/storage/postgres/connection.ts";
+import { pullReadinessOperations } from "../../packages/hub/src/storage/pull-readiness.ts";
 import { newestAttempt } from "../../packages/hub/src/storage/work-attempt.ts";
 import { migratePostgresHub } from "../../packages/hub/src/storage/postgres/schema.ts";
 import { awaitCount } from "../../packages/hub/src/storage/postgres/standstill.ts";
@@ -583,6 +584,62 @@ test.skipIf(!address)(
       { what: "Filed", url: url(1) },
       { what: "Commented", url: url(2) },
       { what: "Closed", url: url(4) },
+    ]);
+    expect(read(pg.mutate, pg.db)).toEqual(want);
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "PostgreSQL finds the pull requests that wait for a first full read as SQLite does",
+  async () => {
+    using f = fixture();
+    const { sqlite } = connect(f.config);
+    using _closed = { [Symbol.dispose]: () => sqlite.close() };
+    await using store = await postgres();
+    using pg = await openPostgresStorage(store.config);
+    const p = 'repo:["github.com","1"]';
+    const pull = (number: number) => `["pull",${number}]`;
+    const read = (mutate: typeof pg.mutate, db: Queries) => {
+      mutate("work", [], (tx) => {
+        tx.run(
+          sql`INSERT INTO partition_head VALUES (${p},'repo',0,NULL,NULL)`,
+        );
+        for (const [number, state] of [
+          [1, "open"],
+          [2, "open"],
+          [3, "open"],
+          [4, "closed"],
+        ] as const)
+          tx.run(sql`INSERT INTO source_item(p,item,source_kind,source_state,repo,pr_number,family_revision,evidence_rev,presence,author)
+            VALUES (${p},${pull(number)},'pull',${state},'1',${number},'{}',1,'{}','robot')`);
+        // The Hub opened 9 itself and has no row of it. 2 was tried, 3 read.
+        order(tx, "opening");
+        tx.run(sql`INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,granted_ms)
+          VALUES ('work','opening',1,'runner','boot',1,'lease',1,1)`);
+        tx.run(sql`INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
+          VALUES ('work','r','opening',1,${"a".repeat(32)},'forge.write','{"action":"pr-open","repo":"A/b"}','d',1,
+            'confirmed-applied','{"appliedProof":{"forgeRecordId":"9"}}',500)`);
+        for (const [revision, family, number, atMs] of [
+          [1, "readiness-attempt", 2, 300],
+          [2, "readiness-attempt", 2, 400],
+          [3, "pull-readiness", 3, 200],
+        ] as const)
+          tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+            VALUES (${p},${family},${pull(number)},${revision},${pull(number)},${atMs},'{}')`);
+        return accepted;
+      });
+      return pullReadinessOperations(db)
+        .firstPullReads(p, "a/b", 1_000, ["robot"])
+        .map(({ target, sinceMs }) => [target, sinceMs])
+        .sort();
+    };
+    const lite = drizzle(sqlite);
+    const want = read(gatedWriter(lite), lite);
+    expect(want).toEqual([
+      [pull(1), 1_000],
+      [pull(2), 300],
+      [pull(9), 500],
     ]);
     expect(read(pg.mutate, pg.db)).toEqual(want);
   },

@@ -60,6 +60,11 @@ export {
   type ManagedBase,
 } from "./github-reader.ts";
 export {
+  createFirstReads,
+  type FirstReadOptions,
+  type ReadFirst,
+} from "./first-reads.ts";
+export {
   createIssueLister,
   createPullLister,
   type IssueLister,

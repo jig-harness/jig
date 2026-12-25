@@ -13,6 +13,7 @@ import type {
 import { inventoryTarget } from "../storage/index.ts";
 import { reportReadFailure } from "./defect.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
+import type { ReadFirst } from "./first-reads.ts";
 import { ENDS_PASS } from "./issue-listing.ts";
 import type { ReadOutcome, SourceReader, TargetAnswer } from "./read.ts";
 import type { RefreshStorage, SourceRefresher } from "./refresh.ts";
@@ -34,6 +35,7 @@ export interface InventoryScanOptions extends WorkNotice {
   readonly readers: readonly SourceReader[];
   readonly scope: SourceScope;
   readonly refresher: SourceRefresher;
+  readonly readFirst?: ReadFirst | undefined;
 }
 
 export interface ScanRequest {
@@ -157,6 +159,16 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       : await interrupted(request, reason);
   }
 
+  /** Let pulls that wait for their first full read go before the next one. */
+  async function readFirst(
+    { partition, scope, signal }: ScanRequest,
+    refreshed: Set<string>,
+  ): Promise<void> {
+    if (scope.kind !== "pulls" || !options.readFirst) return;
+    for (const read of await options.readFirst(partition, "background", signal))
+      refreshed.add(read);
+  }
+
   /** Read what is named now. An item that cannot be read leaves its own gap,
    * and only a reason that meets every other one too ends the scan. */
   async function refreshPresent(
@@ -171,6 +183,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
         scope.kind === "pulls"
           ? pullTarget(Number(id))
           : issueTarget(scope.namespace, id);
+      await readFirst(request, refreshOpen);
       if (refreshOpen.has(target)) continue;
       const result = await refresher.refresh({ partition, target }, signal);
       if (result.kind === "refused") return await ended(request, result.code);

@@ -12,6 +12,7 @@ import { PULL_POLL_LIMIT } from "../storage/pull-readiness.ts";
 import { type OnDefect, reportReadFailure } from "./defect.ts";
 import type { ListedIssues } from "./github-reader.ts";
 import type { ReadHold, ReadOutcome } from "./read.ts";
+import type { ReadFirst } from "./first-reads.ts";
 import type { SourceRefresher } from "./refresh.ts";
 import type { StoragePort } from "./storage-port.ts";
 import { PULL_BATCH_SIZE } from "./github-pull-batch.ts";
@@ -65,7 +66,8 @@ export const ENDS_PASS: readonly CoverageGapReason[] = [
   "cancelled",
 ];
 
-const RETRY_PAGE: readonly CoverageGapReason[] = [
+/** After one of these, another read is likely to fail in the same way. */
+export const RETRY_PAGE: readonly CoverageGapReason[] = [
   ...ENDS_PASS,
   "unreachable",
   "server-fault",
@@ -81,22 +83,40 @@ export function createPullLister(options: {
     "refreshBatch" | "recordSkippedReadiness"
   >;
   readonly reader: Pick<GithubReader, "readPulls">;
+  readonly readFirst?: ReadFirst | undefined;
   readonly onDefect: OnDefect;
 }): IssueLister {
   const { reader, refresher } = options;
+
+  /** Let what waits for its first full read go first. Answers the pulls of
+   * `next` that are still to be read. */
+  async function unread(
+    next: readonly CapturedTarget[],
+    partition: string,
+    done: Set<string>,
+    signal: AbortSignal,
+  ) {
+    const read = await options.readFirst?.(partition, "background", signal);
+    for (const target of read ?? []) done.add(target);
+    return next.filter(({ target }) => !done.has(target));
+  }
+
   return {
     async list(repositoryId, signal) {
       const due = options.targets(repositoryId);
       const targets = due.slice(0, PULL_POLL_LIMIT);
       let read = 0;
+      const done = new Set<string>();
       for (
         let index = 0;
         index < targets.length && !signal.aborted;
         index += PULL_BATCH_SIZE
       ) {
-        const batch = targets.slice(index, index + PULL_BATCH_SIZE);
-        const first = batch[0];
+        const next = targets.slice(index, index + PULL_BATCH_SIZE);
+        const first = next[0];
         if (!first) break;
+        const batch = await unread(next, first.partition, done, signal);
+        read += next.length - batch.length;
         const results = await refresher.refreshBatch(
           batch,
           (idle) => reader.readPulls(repositoryId, idle, signal),
@@ -111,7 +131,9 @@ export function createPullLister(options: {
             });
           if (result.kind === "unread" && ENDS_PASS.includes(result.reason)) {
             await refresher.recordSkippedReadiness(
-              due.slice(index + batch.length),
+              due
+                .slice(index + next.length)
+                .filter(({ target }) => !done.has(target)),
               result.reason,
               result.holdUntilAtMs,
             );

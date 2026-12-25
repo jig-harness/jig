@@ -13,6 +13,7 @@ import {
 } from "./base-mergeability.ts";
 import type { ConfiguredSource, ScanTarget } from "./bound-scope.ts";
 import { faultKind, type OnDefect } from "./defect.ts";
+import type { ReadFirst } from "./first-reads.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
 import type {
   EnumeratedScan,
@@ -39,6 +40,10 @@ export interface ScheduleOptions extends WorkNotice {
    * tracker. A tracker of a kind without one is only scanned. */
   readonly trackerListers?: ReadonlyMap<SourceKind, IssueLister | undefined>;
   readonly pulls?: IssueLister;
+  /** Reads what waits for its first full read, before any other pull. */
+  readonly readFirst?: ReadFirst | undefined;
+  /** A source was found bound to this Hub, so its partitions exist. */
+  readonly onServed?: (partition: string) => unknown;
   readonly mergeability?: MergeabilityOptions;
   /** Refreshes each GitHub repository's visual icon when unseen or moved. */
   readonly icons?: IssueLister | undefined;
@@ -144,8 +149,10 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
       const partition = subjectPartition(source.subject);
       await step(partition, async () => {
         const answer = await scope.check(source.subject, true, signal);
-        if (answer.kind === "served") unbound.delete(source);
-        else
+        if (answer.kind === "served") {
+          unbound.delete(source);
+          options.onServed?.(partition);
+        } else
           onDefect({
             stage: "scope",
             partition,
@@ -184,6 +191,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
       const pass = await refresher.refreshPending(partition, {
         limit: PASS_READS,
         signal,
+        readFirst: options.readFirst,
       });
       for (const { result } of pass)
         if (result.kind === "refused")

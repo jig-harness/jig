@@ -11,6 +11,7 @@ import type {
 } from "../storage/index.ts";
 import { faultKind, reportReadFailure } from "./defect.ts";
 import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
+import type { ReadFirst } from "./first-reads.ts";
 import {
   readSent,
   type ReadOutcome,
@@ -105,13 +106,17 @@ export interface SourceRefresher {
    * whose hold has not ended. A spent quota ends the pass for its owner's. */
   refreshPending(
     partition: string,
-    options: { readonly limit: number; readonly signal?: AbortSignal },
+    options: {
+      readonly limit: number;
+      readonly signal?: AbortSignal;
+      readonly readFirst?: ReadFirst | undefined;
+    },
   ): Promise<RefreshPass>;
 }
 
 const MAX_READS = 3;
 /** The storage's largest page of pending targets. */
-const PENDING_PAGE = 500;
+export const PENDING_PAGE = 500;
 /** The longest a target waits before it is read again, whatever was named. */
 const MAX_HOLD_MS = 3_600_000;
 
@@ -559,6 +564,21 @@ export function createSourceRefresher(
     };
   }
 
+  /** Let what waits for its first full read go before this pull. Answers
+   * whether the pull itself was among them. */
+  async function isReadFirst(
+    pending: SourceTarget,
+    priority: "repair" | undefined,
+    done: Set<string>,
+    { readFirst, signal }: Parameters<SourceRefresher["refreshPending"]>[1],
+  ): Promise<boolean> {
+    if (!readFirst || parseTarget(pending)?.kind !== "pull") return false;
+    const lane = priority ? "reserve" : "background";
+    for (const read of await readFirst(pending.partition, lane, signal))
+      done.add(read);
+    return done.has(pending.target);
+  }
+
   return {
     refresh,
     refreshBatch,
@@ -590,9 +610,11 @@ export function createSourceRefresher(
     refreshUnmoved: (captured, signal, priority) =>
       attempt(captured, () => readUnmoved(captured, signal, priority)),
     settle,
-    async refreshPending(partition, { limit, signal }) {
+    async refreshPending(partition, pass) {
+      const { limit, signal } = pass;
       const results: RefreshPass[number][] = [];
       const spent = new Set<string>();
+      const done = new Set<string>();
       // Collect the whole due set before reading any target, so a read that
       // records an attempt or a gap does not shift a later page under us.
       const now = nowMs();
@@ -619,6 +641,7 @@ export function createSourceRefresher(
         // It would only meet the same spent quota as the one before it.
         if (spent.has(quota)) continue;
         const pending = { partition, target };
+        if (await isReadFirst(pending, priority, done, pass)) continue;
         const result = await refresh(pending, signal, priority);
         results.push({ ...pending, result });
         if (isSpent(result)) spent.add(quota);
