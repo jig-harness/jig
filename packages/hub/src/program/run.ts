@@ -39,6 +39,7 @@ import { startFollowups } from "./followups.ts";
 import { startLapses } from "./lapses.ts";
 import { startInboxUpkeep } from "./inbox-upkeep.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
+import { RUN_OUT_LOG_EVENTS, startRunOutWatch } from "./run-out-watch.ts";
 import { startPickups } from "./pickups.ts";
 import { createRetryTurns } from "./retry-turns.ts";
 import { startRounds } from "./rounds.ts";
@@ -755,6 +756,13 @@ async function serve(
       }),
     ),
   );
+  await using _runOutWatch = stopStep(
+    track,
+    "shutdown.stop-run-out-watch",
+    await startup.step("startup.run-out-watch", () =>
+      startRunOutWatch(config, authority, clock, logger),
+    ),
+  );
   await using _upkeep = stopStep(
     track,
     "shutdown.stop-measurement-upkeep",
@@ -893,6 +901,7 @@ export async function run(command: "start" | "provision", args: string[]) {
         },
         ...WEBHOOK_LOG_EVENTS,
         ...SIGN_IN_LOG_EVENTS,
+        ...RUN_OUT_LOG_EVENTS,
         "hub.defect": {
           phase: {
             codes: [

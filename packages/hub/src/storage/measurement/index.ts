@@ -15,6 +15,7 @@ import {
   storedInteger,
   unchanged,
 } from "../connection.ts";
+import { runOutOperations } from "../run-out.ts";
 import type { RecoveryMutation, RecoveryPurge } from "../recovered.ts";
 import { repoPartition } from "../records.ts";
 import type { BoundRepository, MeasurementReader } from "./boundary.ts";
@@ -235,6 +236,6 @@ export function measurementOperations(
   return Object.assign(
     recording(mutate, clock),
     upkeep(mutate, read, purge, clock, cycles),
-    reading(read, clock),
+    Object.assign(reading(read, clock), runOutOperations(mutate, read, clock)),
   );
 }

@@ -1,7 +1,9 @@
 // Scope: what a person's dispatch or retry does about the pull requests that
 // keep an issue from starting. One whose state may be out of date is read
-// again first, and a refusal names each that is still in the way.
+// again first, and a refusal names each that is still in the way and that its
+// reader may see.
 import { randomInt } from "node:crypto";
+import { type HeldAccess, holdsOn } from "../core/viewer/access.ts";
 import type { SourceRefresher } from "../intake/index.ts";
 import { type IssueSource, repoName } from "../program/issue-offers.ts";
 import type {
@@ -11,6 +13,7 @@ import type {
 } from "../storage/index.ts";
 
 type Hub = Pick<RecoveredHubStorage, "linkedPullsInTheWay">;
+type Words = Pick<RefusalReader, "nameOf" | "mayRead">;
 
 /** How a request reads and names the pull requests in its way. */
 export interface PullReader {
@@ -19,6 +22,37 @@ export interface PullReader {
   /** `owner/name` of a configured repository, by the forge's id of it. */
   nameOf(repositoryId: string): string | undefined;
 }
+
+/** The same, for the person who reads the refusal. Made by `forOperator` or
+ * `forViewer`, so whatever words a refusal says who reads it. */
+export interface RefusalReader extends PullReader {
+  /** Whether the refusal may tell of a pull request in this repository. */
+  mayRead(repository: string | undefined): boolean;
+}
+
+/** The operator at the Hub's own command line, who may read everything. */
+export const forOperator = (reader: PullReader): RefusalReader => ({
+  refresher: reader.refresher,
+  nameOf: (repositoryId) => reader.nameOf(repositoryId),
+  mayRead: () => true,
+});
+
+/** A signed-in person. The access is checked when the refusal is worded, since
+ * a read may have come between. */
+export const forViewer = <
+  A extends Pick<HeldAccess, "repositories" | "capabilities" | "parts">,
+>(
+  reader: PullReader,
+  access: A,
+  verifyAccess: (access: A) => { readonly ok: boolean },
+): RefusalReader => ({
+  refresher: reader.refresher,
+  nameOf: (repositoryId) => reader.nameOf(repositoryId),
+  mayRead: (repository) =>
+    repository !== undefined &&
+    holdsOn(access, "work.read", repository) &&
+    verifyAccess(access).ok,
+});
 
 /** At most this many pull requests are read again for one request. */
 const MAX_READS = 4;
@@ -80,13 +114,20 @@ export async function pullsAfterReading(
   return { pulls: hub.linkedPullsInTheWay(workId), unread };
 }
 
-/** Why the issue cannot start: the pull requests in the way, by name, as
- * many as fit in a reason; the rest are counted. */
+/** Stands for every pull request that the reader may not see, without their
+ * number or anything else about them. */
+const UNSEEN = "one or more that you may not see";
+
+/** Why the issue cannot start: the pull requests in the way that the reader
+ * may see, by name, as many as fit in a reason; the rest are counted. */
 export function pullOpenReason(
   { pulls, unread }: PullsInTheWay,
-  { nameOf }: Pick<PullReader, "nameOf">,
+  { nameOf, mayRead }: Words,
 ): string {
-  const each = pulls.map((pull) => {
+  const seen = pulls.filter(({ repositoryId }) =>
+    mayRead(nameOf(repositoryId)),
+  );
+  const each = seen.map((pull) => {
     const repository = nameOf(pull.repositoryId);
     const name = repository
       ? `${repository}#${pull.number}`
@@ -97,13 +138,15 @@ export function pullOpenReason(
         ? `${name} changed and could not be read again`
         : `${name} changed since the Hub read it`;
   });
-  if (each.length === 0)
+  if (pulls.length === 0)
     return "a pull request that says it closes this issue may still land; try again";
   const lead = "a pull request that says it closes this issue may still land: ";
+  if (each.length === 0) return `${lead}${UNSEEN}`;
+  const unseen = seen.length < pulls.length ? `; and ${UNSEEN}` : "";
   const fitting = (shown: number) => {
     const rest = each.length - shown;
     const more = rest === 0 ? "" : `; and ${rest} more`;
-    return `${lead}${each.slice(0, shown).join("; ")}${more}`;
+    return `${lead}${each.slice(0, shown).join("; ")}${more}${unseen}`;
   };
   let shown = each.length;
   while (shown > 1 && fitting(shown).length > MAX_REASON) shown -= 1;
@@ -115,11 +158,7 @@ export const asSentence = (reason: string) =>
   `${reason.charAt(0).toUpperCase()}${reason.slice(1)}.`;
 
 /** The pull-open refusal as it stands now, without reading anything. */
-const pullOpenNow = (
-  hub: Hub,
-  reader: Pick<PullReader, "nameOf">,
-  workId: string,
-): Obstacle => ({
+const pullOpenNow = (hub: Hub, reader: Words, workId: string): Obstacle => ({
   code: "pull-open",
   reason: pullOpenReason(
     { pulls: hub.linkedPullsInTheWay(workId), unread: [] },
@@ -127,11 +166,12 @@ const pullOpenNow = (
   ),
 });
 
-/** A storage refusal as a person reads it: `pull-open` names its pull requests. */
+/** A storage refusal as a person reads it: `pull-open` names the pull requests
+ * that the reader may see. */
 export const obstacleOf = (
   code: string,
   hub: Hub,
-  reader: Pick<PullReader, "nameOf">,
+  reader: Words,
   workId: string,
 ): Obstacle =>
   code === "pull-open" ? pullOpenNow(hub, reader, workId) : { code };
@@ -141,7 +181,7 @@ export const obstacleOf = (
  * end an offer on the issue, so this may come before the issue's own read. */
 export async function offerObstacleAfterReading(
   hub: Hub & Pick<RecoveredHubStorage, "offerObstacle">,
-  reader: PullReader,
+  reader: RefusalReader,
   work: Pick<OfferTerms, "workId" | "target" | "targets">,
   signal: AbortSignal,
 ): Promise<Obstacle | undefined> {

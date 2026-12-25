@@ -73,18 +73,32 @@ export async function untilAnswered<T>(
     }
 }
 
+/** How a cancelled lease ends that has started nothing. */
+const endOfUnstarted = (reason: unknown) =>
+  reason === "host-shutdown"
+    ? "host-shutdown"
+    : reason === "work-stopped"
+      ? "stopped"
+      : "lease-lapsed";
+
 export class HubReadCancelled extends ProgramFailed {
-  readonly releaseReason: "stopped" | "host-shutdown" | "lease-lapsed";
+  readonly releaseReason: ReturnType<typeof endOfUnstarted>;
 
   constructor(reason: unknown) {
     super("The attempt ended before the Hub evidence arrived");
-    this.releaseReason =
-      reason === "host-shutdown"
-        ? "host-shutdown"
-        : reason === "work-stopped"
-          ? "stopped"
-          : "lease-lapsed";
+    this.releaseReason = endOfUnstarted(reason);
   }
+}
+
+/** Call `lapsed` as soon as `lease` lapses, until disposed. */
+export function onLapse(lease: AbortSignal, lapsed: () => void): Disposable {
+  const ended = () => {
+    if (endOfUnstarted(lease.reason) === "lease-lapsed") lapsed();
+  };
+  lease.addEventListener("abort", ended, { once: true });
+  return {
+    [Symbol.dispose]: () => lease.removeEventListener("abort", ended),
+  };
 }
 
 /** Read the evidence for launch again with a fresh request deadline, bounded
