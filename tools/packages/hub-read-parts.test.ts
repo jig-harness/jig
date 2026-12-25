@@ -37,6 +37,7 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
     updatedAt: "2026-12-16T10:00:00Z",
     title: "Add a sample",
     conclusion: "SUCCESS",
+    baseConclusion: "SUCCESS",
     isDraft: false,
     generation: 1,
     failing: undefined as ReturnType<typeof refused> | undefined,
@@ -67,9 +68,13 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
       comments: { totalCount: 1, nodes: [] },
     })),
   });
-  const checks = (cursor: unknown) => ({
+  const checks = (
+    cursor: unknown,
+    conclusion = state.conclusion,
+    oid = HEAD,
+  ) => ({
     target: {
-      oid: HEAD,
+      oid,
       statusCheckRollup: {
         contexts: part(cursor, checkPages, 1, (index) => ({
           __typename: "CheckRun",
@@ -77,7 +82,7 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
           name: `gate-${index}`,
           isRequired: true,
           status: "COMPLETED",
-          conclusion: state.conclusion,
+          conclusion,
           checkSuite: { app: { slug: "sample" } },
         })),
       },
@@ -92,6 +97,11 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
       updatedAt: state.updatedAt,
       mergeable: "MERGEABLE",
       headRef: checks(variables.checks),
+      baseChecksRef: checks(
+        variables.baseChecks,
+        state.baseConclusion,
+        pullData().baseRefOid,
+      ),
       baseRef: { target: { oid: pullData().baseRefOid, file: null } },
       reviewThreads: threads(variables.threads),
     });
@@ -196,6 +206,7 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
         failed: facts?.pullReadiness?.checks?.some(
           ({ status }) => status === "failed",
         ),
+        base: facts?.pullReadiness?.baseChecks?.map(({ status }) => status),
         title: read?.kind === "forge" ? read.observation.title : undefined,
         coverage: facts?.coverage,
         isDraft: read?.kind === "forge" ? read.observation.isDraft : undefined,
@@ -385,6 +396,22 @@ describe("what an earlier part got does not stand for what is there now", () => 
       ...["2", "first", "2", "3", "4"].map((page) => `Readiness first ${page}`),
       "ThreadReplay first 1",
     ]);
+  });
+
+  test("when a check of the base ended after the last page was read", async () => {
+    const on = forge({ pages: 2, pageMs: 6_000 });
+    on.state.conclusion = "FAILURE";
+    on.state.baseConclusion = "FAILURE";
+    await on.read();
+    await on.read();
+    on.state.pageMs = 1;
+    on.state.baseConclusion = "SUCCESS";
+    expect(await on.read()).toMatchObject({
+      end: "found",
+      failed: true,
+      base: ["passed"],
+      asked: ["Readiness first first", "ThreadReplay first 1"],
+    });
   });
 
   test("when the repository came back under another authority", async () => {

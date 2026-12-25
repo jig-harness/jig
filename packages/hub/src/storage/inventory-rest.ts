@@ -35,7 +35,7 @@ import type {
 import { closeGap } from "./source-reads.ts";
 import { checkSourcePartition } from "./source.ts";
 
-/** An interrupted scan older than this is not gone on with. */
+/** An interrupted scan that got no further for this long is not gone on with. */
 const RESUMABLE_MS = 24 * 3_600_000;
 
 /** The scan of a scope that waits for its next part. There is one at most. */
@@ -70,7 +70,8 @@ export function dropUnfinished(
 
 /** Give an interrupted scan a new boundary. It takes over the pages, so the
  * source is not asked for them again, and the baseline: no row that was decided
- * since the scan began is one that it missed. */
+ * since the scan began is one that it missed. It also takes over their times:
+ * a new boundary is no progress, so a scan that is stuck ends after a day. */
 function renewScan(
   tx: Queries,
   scan: InventoryScan,
@@ -83,9 +84,21 @@ function renewScan(
     issuedAtMs: nowMs,
     expiresAtMs: nowMs + BOUNDARY_LIFETIME_MS,
   };
-  appendScan(tx, renewed, nowMs);
-  for (const page of receivedPages(tx, scan))
-    appendPage(tx, renewed, page, nowMs);
+  const { partition } = scan;
+  const pages = receivedPages(tx, scan);
+  const kept = latestEvent(
+    tx,
+    partition,
+    "inventory-scan",
+    scan.scanBoundaryId,
+  );
+  const progressAtMs = Math.max(
+    kept?.occurredAtMs ?? 0,
+    pages.at(-1)?.receivedAtMs ?? 0,
+  );
+  appendScan(tx, renewed, progressAtMs);
+  for (const { receivedAtMs, ...page } of pages)
+    appendPage(tx, renewed, page, receivedAtMs);
   appendScan(tx, { ...scan, settling: null, rest: null }, nowMs);
 }
 

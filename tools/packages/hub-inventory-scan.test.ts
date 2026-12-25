@@ -680,6 +680,20 @@ describe("a scan that is interrupted goes on where it stopped", () => {
     expect(listed(reads).slice(3)).toEqual([null, "1", "2", "3", "4"]);
   });
 
+  test("but not for longer than a day at one place", async () => {
+    let nowMs = CLOCK_MS;
+    using reads = await openReads({ nowMs: () => nowMs });
+    // Each part gets a new boundary, and none gets the third page.
+    pages(reads, 2);
+    for (let part = 0; part < 4; part += 1) {
+      expect(await reads.scanner.scan(SCAN)).toMatchObject({
+        kind: "interrupted",
+      });
+      nowMs += 8 * HOUR_MS;
+    }
+    expect(listed(reads)).toEqual([null, "1", "2", "2", "2", null]);
+  });
+
   test("while it asks about many rows, also when the Hub dies", async () => {
     using reads = await openReads({ capacity: 5_000 });
     const all = Array.from({ length: 103 }, (_, index) => index + 1);

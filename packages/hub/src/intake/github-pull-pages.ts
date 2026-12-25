@@ -212,7 +212,11 @@ export class PullRead<F extends PullPageFound> {
     if (pullComparison(pull) !== this.#compared) return false;
     this.#partial ||= found.partial;
     if (this.#managed)
-      return this.#sameManagedPage(pull, found.policy, cursors);
+      return (
+        this.#sameManagedPage(pull, found.policy, cursors) &&
+        // No further page may follow that would find the base's checks moved.
+        !(this.#baseChanged && !this.#head.cursor && this.#headFailedCheck())
+      );
     this.#first = { ...found, item: pull };
     return true;
   }

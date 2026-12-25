@@ -269,15 +269,18 @@ export function appendPage(
   });
 }
 
-/** Every page of a scan, in order. */
+/** Every page of a scan, in order, and when it was received. */
 export function receivedPages(
   tx: Queries,
   { partition, scanBoundaryId }: InventoryScan,
-): readonly StoredPage[] {
+): readonly (StoredPage & { readonly receivedAtMs: number })[] {
   return tx
     .all<StoredEvent>(
       sql`SELECT revision,occurred_ms,body FROM event_record WHERE p=${partition}
         AND family='inventory-page' AND entity=${scanBoundaryId} ORDER BY revision`,
     )
-    .map((row) => storedPage(decodeEvent(row)));
+    .map((row) => {
+      const event = decodeEvent(row);
+      return { ...storedPage(event), receivedAtMs: event.occurredAtMs };
+    });
 }

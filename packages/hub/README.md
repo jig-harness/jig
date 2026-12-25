@@ -3753,8 +3753,8 @@ keeps its place in the database, and the next one goes on from there: with the
 next page, the next missing item or the next open pull request. So a large
 repository is covered in parts, and no page is asked for twice, except the one
 the scan stopped at. It starts over when the source refuses the place, when the
-repository's binding changed, or after a day. The scan that a
-delivery repair starts keeps no such place.
+repository's binding changed, or when it got no further for a day. The scan
+that a delivery repair starts keeps no such place.
 
 ### What the Hub schedules
 

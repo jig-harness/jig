@@ -638,8 +638,8 @@ next open pull request. If the boundary has ended meanwhile, the next part gets 
 That takes over the pages and the baseline of the first, so a row decided since
 the scan began is still no row it missed. The first boundary then ends. A scan
 starts over instead when the source refuses the place, when its authority
-changed, or after a day. The scan of a delivery repair and one of a connector
-always start over.
+changed, or when it got no further for a day. The scan of a delivery repair and
+one of a connector always start over.
 
 The deletion removes the row, its facets and the links
 it asserts, leaves a marker and tells work. Links that other items assert to
