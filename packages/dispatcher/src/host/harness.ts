@@ -50,6 +50,10 @@ const FRAME_LIMIT = 1 << 20;
 /** The exit code of a harness that was killed, as a shell gives it. */
 const KILLED = 137;
 
+/** What a person does about a harness that is not the one this host names. */
+const UPGRADE =
+  "Install the release this host should run with `jig upgrade --release <folder>`, or with `jig install` if the installed set does not verify, and put its digests into the host's configuration";
+
 export interface HarnessRelease {
   readonly program: string;
   readonly manifestDigest: string;
@@ -364,18 +368,20 @@ export async function startHarness(
     async handshake(
       workflow: Workflow,
     ): Promise<Extract<Answer, { kind: "refused" }> | undefined> {
-      const reply = await greet();
-      if (isErrorEnvelope(reply)) {
-        const refusal = refusalOf(reply);
-        return refusal.toolUnavailable
-          ? refusal
-          : { ...refusal, reason: `${refusal.code}: ${refusal.reason}` };
-      }
       const incompatible = (reason: string) => ({
         kind: "refused" as const,
         code: "version-incompatible",
-        reason,
+        reason: `${reason}. ${UPGRADE}`,
       });
+      const reply = await greet();
+      if (isErrorEnvelope(reply)) {
+        const refusal = refusalOf(reply);
+        if (refusal.toolUnavailable) return refusal;
+        const reason = `${refusal.code}: ${refusal.reason}`;
+        return refusal.code === "version-incompatible"
+          ? { ...refusal, ...incompatible(reason) }
+          : { ...refusal, reason };
+      }
       if (!isHarnessHandshakeReply(reply))
         return incompatible("The harness did not answer the handshake");
       const { harnessDigest, supportedWorkflows, ready } = reply.payload;
