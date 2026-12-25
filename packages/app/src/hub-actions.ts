@@ -19,16 +19,20 @@ import {
   ViewerRefusal,
 } from "./protocol.ts";
 import { isRunning } from "./record-presentation.ts";
+import { ROUND_PRESSES } from "./round-card.ts";
 import { relayHref } from "./routes.ts";
 
 type Verb = "retry" | "hold" | "release" | "stop";
 type StopScope = "drive" | "attempt" | "pickup" | "followup" | "steward";
-/** The one request that settles an Inbox item. */
+/** What settles an Inbox item: one request, or for a pull request whose rounds
+ * stopped, one more round or a stop. */
 interface Settles {
-  readonly verb: "retry" | "release";
+  readonly verb: "retry" | "release" | "round";
   readonly inboxId: string;
   /** The hold a refused item stands for: a release lifts this one alone. */
   readonly holdId?: string;
+  /** What a request for one more round names, while one could start. */
+  readonly oneMore?: string;
 }
 interface Intent {
   readonly key: string;
@@ -36,6 +40,8 @@ interface Intent {
   readonly verb: Verb;
   /** The one hold or stop that a release names. */
   readonly holdId?: string;
+  /** What the pressed button of a stopped pull request's card said. */
+  readonly round?: string;
   readonly send: (signal: AbortSignal) => Promise<{
     requestId: string;
     state: string;
@@ -165,14 +171,16 @@ function quickChoices(row: ViewerRowUpdate, human: boolean): readonly Choice[] {
 
 /** What settles the item: a release only while its own hold is in force. */
 const settling = (
-  { verb, holdId }: Settles,
+  { verb, holdId, oneMore }: Settles,
   row: ViewerRowUpdate | undefined,
-): readonly Choice[] =>
-  verb === "retry"
-    ? [{ verb }]
-    : row
-      ? releasesOf(row).filter(({ hold }) => hold?.holdId === holdId)
-      : [];
+): readonly Choice[] => {
+  if (verb === "retry") return [{ verb }];
+  if (verb === "round")
+    return [...(oneMore ? [{ verb: "retry" } as const] : []), { verb: "stop" }];
+  return row
+    ? releasesOf(row).filter(({ hold }) => hold?.holdId === holdId)
+    : [];
+};
 
 const same = (a: Choice | undefined, b: Choice | undefined): boolean =>
   a?.verb === b?.verb &&
@@ -238,6 +246,9 @@ function refusedText(error: unknown, verb: Verb | undefined): string {
   );
 }
 
+/** `round` is what the button of a stopped pull request's card said. */
+type Recorded = (workId: string, verb: Verb, round?: string) => void;
+
 export class HubActions {
   readonly root = h("div", "hub-actions");
   readonly #quick = h("div", "quick-actions");
@@ -276,13 +287,10 @@ export class HubActions {
   #epoch = 0;
   #painted = "";
 
-  readonly #recorded: ((workId: string, verb: Verb) => void) | undefined;
+  readonly #recorded: Recorded | undefined;
 
   /** `recorded` hears of each request the Hub has recorded. */
-  constructor(
-    viewer: LiveViewer,
-    recorded?: (workId: string, verb: Verb) => void,
-  ) {
+  constructor(viewer: LiveViewer, recorded?: Recorded) {
     this.#viewer = viewer;
     this.#recorded = recorded;
     for (const [verb, label] of Object.entries(labels))
@@ -502,7 +510,9 @@ export class HubActions {
     const note = reason ? { reason } : {};
     const named = hold ? { holdId: hold.holdId } : {};
     const onNamedAttempt = attempt === undefined ? {} : { attempt };
-    const expectedInboxId = this.#settles?.inboxId;
+    const settles = this.#settles;
+    const expectedInboxId =
+      settles?.verb === "round" ? settles.oneMore : settles?.inboxId;
     const viewer = this.#viewer;
     const send: Intent["send"] = {
       retry: (signal: AbortSignal) =>
@@ -537,11 +547,13 @@ export class HubActions {
           signal,
         ),
     }[verb];
-    const key = expectedInboxId ?? workId;
+    const key = settles?.inboxId ?? workId;
+    const round = this.#roundPress(verb)?.open;
     const intent: Intent = {
       key,
       workId,
       verb,
+      ...(round ? { round } : {}),
       ...named,
       send,
       state: "sending",
@@ -560,7 +572,7 @@ export class HubActions {
         intent.requestId = reply.requestId;
         intent.state = reply.state;
         if (signal.aborted) return;
-        this.#recorded?.(intent.workId, intent.verb);
+        this.#recorded?.(intent.workId, intent.verb, intent.round);
         this.#reason.value = "";
         this.#quickReason.value = "";
         if (this.#row && isShown(intent, this.#row))
@@ -637,6 +649,14 @@ export class HubActions {
     return early ? choices.filter(({ verb }) => verb === "retry") : choices;
   }
 
+  /** The words of a press on the card of a pull request whose rounds stopped. */
+  #roundPress(verb: Verb) {
+    return this.#settles?.verb === "round" &&
+      (verb === "retry" || verb === "stop")
+      ? ROUND_PRESSES[verb]
+      : undefined;
+  }
+
   /** The buttons, or the question one of them asks before it sends. */
   #paintQuick(ready: boolean, early = false): void {
     const settles = this.#settles;
@@ -646,11 +666,12 @@ export class HubActions {
       ? settles.inboxId.startsWith("exhausted:")
       : !!row && isSpent(row);
     const question = (choice: Choice): string =>
-      choice.verb === "retry" && issueRetry
+      this.#roundPress(choice.verb)?.ask ??
+      (choice.verb === "retry" && issueRetry
         ? "Ask Jig for another attempt?"
         : row
           ? askText(choice, row)
-          : "";
+          : "");
     // A question about a hold that is gone is not asked about another.
     this.#asking = choices.find((one) => same(one, this.#asking));
     const asking = this.#asking;
@@ -699,9 +720,10 @@ export class HubActions {
         this.#quick,
         ...choices.map((one) =>
           act(
-            one.verb === "retry" && issueRetry
-              ? "Retry"
-              : openText(one, choices.length > 1),
+            this.#roundPress(one.verb)?.open ??
+              (one.verb === "retry" && issueRetry
+                ? "Retry"
+                : openText(one, choices.length > 1)),
             "button",
             () => {
               if (moved()) return;
@@ -718,12 +740,16 @@ export class HubActions {
       this.#quick,
       h("p", "", question(asking)),
       h("label", "facet-field", "Reason", this.#quickReason),
-      act(quick[asking.verb].send, "button primary", () => {
-        if (moved() || !same(this.#asking, asking)) return;
-        const reason = this.#quickReason.value.trim() || NO_REASON;
-        this.#asking = undefined;
-        this.#ask(asking, reason, "attempt");
-      }),
+      act(
+        (this.#roundPress(asking.verb) ?? quick[asking.verb]).send,
+        "button primary",
+        () => {
+          if (moved() || !same(this.#asking, asking)) return;
+          const reason = this.#quickReason.value.trim() || NO_REASON;
+          this.#asking = undefined;
+          this.#ask(asking, reason, this.#settles ? "drive" : "attempt");
+        },
+      ),
       act("Cancel", "button subtle", () => {
         turn(undefined);
         this.#quick.querySelector("button")?.focus();
