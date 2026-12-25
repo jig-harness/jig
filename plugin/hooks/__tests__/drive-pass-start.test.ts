@@ -128,6 +128,13 @@ test.each<[string, (root: string) => void]>([
     ),
   ],
   [
+    "the guard leaves a timer that throws",
+    write(
+      GUARD,
+      'export async function runGuard() { setTimeout(() => { throw new Error("x"); }, 1); await Bun.sleep(100); return 0; }',
+    ),
+  ],
+  [
     "the guard throws an error whose message is not text",
     write(
       GUARD,

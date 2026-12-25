@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 /**
  * Starts the turn-budget guard as `hooks/hooks.json` runs it, before every
- * tool call. The guard's path is the argument, so that the registered command
- * still names the hook it runs.
+ * tool call. It loads that one guard by a fixed path. The registered command
+ * also passes the guard's path, which is not read here: it names the hook for
+ * whoever reads the registration, the Hub parity record included.
  *
  * The problem. Inside a drive pass the guard also refuses the calls a pass
  * may not make, and the runtime runs the call on every exit status but 2. A
@@ -18,8 +19,6 @@
  *
  * Codex starts the guard through `hooks/codex-shim.ts` instead.
  */
-import { pathToFileURL } from "node:url";
-
 /**
  * The variable a drive pass sets to "1", as `turn-budget-guard.ts` names it.
  * Repeated here because this file imports no other file; a test pins the two
@@ -54,9 +53,8 @@ async function start(): Promise<void> {
     process.on("unhandledRejection", refuse);
   }
   try {
-    const { href } = pathToFileURL(process.argv[2] ?? "");
-    const guard = (await import(href)) as { runGuard(): Promise<number> };
-    const status = await guard.runGuard();
+    const { runGuard } = await import("../hooks/turn-budget-guard.ts");
+    const status = await runGuard();
     if (!refused) process.exitCode = status;
   } catch (error) {
     if (!inDrivePass) throw error;
