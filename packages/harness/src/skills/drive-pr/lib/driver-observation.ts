@@ -23,6 +23,12 @@ import { partitionProcessTree } from "../../../../../../plugin/shared/process-un
 import { inspectLock, prLockName } from "./driver/locks.ts";
 import { reserveDeadDriver } from "./driver-recovery.ts";
 import {
+  forgetWindowsPass,
+  observeWindowsPass,
+  trackWindowsPass,
+} from "./driver/pass-windows-tasks.ts";
+import { currentMs } from "../../../../../../plugin/shared/time.ts";
+import {
   run,
   type RunOptions,
   type RunResult,
@@ -99,6 +105,21 @@ export async function startDriverObservation(
 const CAPTURE_POLL_MS = 250;
 const STEADY_POLL_MS = 2000;
 
+/** On Windows, follow the pass's process tree from its spawn on. */
+function followingWindowsPass(options: RunOptions): RunOptions {
+  forgetWindowsPass();
+  if (process.platform !== "win32") return options;
+  const spawnedMs = currentMs();
+  return {
+    ...options,
+    onSpawn: (handle) => {
+      if (handle.pid !== undefined && handle.leaderExitedMs !== undefined)
+        trackWindowsPass(handle.pid, spawnedMs, handle.leaderExitedMs);
+      options.onSpawn?.(handle);
+    },
+  };
+}
+
 /** Persist the unknown spawn interval before run() can start any child. */
 export async function runObservedPass(
   argv: string[],
@@ -106,7 +127,8 @@ export async function runObservedPass(
   table = processTable,
 ): Promise<RunResult> {
   const acquisition = active;
-  if (acquisition === null) return run(argv, options);
+  const followed = followingWindowsPass(options);
+  if (acquisition === null) return run(argv, followed);
   acquisition.value.pending = true;
   let lastPublished = JSON.stringify(acquisition.value);
   publish(acquisition.path, acquisition.value);
@@ -126,12 +148,19 @@ export async function runObservedPass(
     if (sampling !== null) return sampling;
     sampling = (async () => {
       if (childPid === undefined) return;
+      const askedMs = currentMs();
       const rows = await table();
       if (rows === null) {
         acquisition.value.uncertain = true;
       } else {
+        const left = observeWindowsPass(rows, askedMs);
         if (capturePassRoot(acquisition.value, rows, childPid, childGone))
           captured = true;
+        if (left !== null) {
+          retainPassIdentities(acquisition.value, left.tasks);
+          if (stopped && left.uncertain.length > 0)
+            acquisition.value.uncertain = true;
+        }
         acquisition.value.targets = liveTargets(acquisition.value, rows);
         acquisition.value.groups = acquisition.value.groups.filter((group) =>
           rows.some((row) => row.pgid === group && !row.stat.startsWith("Z")),
@@ -168,13 +197,13 @@ export async function runObservedPass(
   };
   try {
     return await run(argv, {
-      ...options,
+      ...followed,
       onSpawn: (handle) => {
         childPid = handle.pid;
         void handle.exited.then(() => {
           childGone = true;
         });
-        options.onSpawn?.(handle);
+        followed.onSpawn?.(handle);
         void sample()
           .catch((error) => {
             acquisition.value.uncertain = true;
@@ -188,6 +217,9 @@ export async function runObservedPass(
     stopped = true;
     if (timer !== null) clearTimeout(timer);
     if (sampling !== null) await sampling;
+    // Windows has no process group to recheck after a crash, so a last look
+    // records what the pass left behind when it ended.
+    if (process.platform === "win32") await sample();
     if (childPid !== undefined && !captured) {
       acquisition.value.uncertain = true;
       publishIfChanged();

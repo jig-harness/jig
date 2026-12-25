@@ -1951,6 +1951,18 @@ parent, label or assignee no longer keeps it from its draft pull request.
 Closing the issue, a hold label, taking the pickup label off and taking a Linear
 issue back from the assignee that the claim gave it still do.
 
+A result that stops for one of these reasons ends its attempt as `refused`, and
+Work names the reason: the issue was closed, got a hold label, lost its pickup
+label or was taken back, Jig can no longer see it, a read of it failed, or the
+repository's hold-label settings are invalid. A
+hold or a stop of the work itself shows as such.
+
+A changed description stops nothing. The host compares the description with the
+one it read at the claim when it prepares the draft, and the draft's text then
+begins with a line that says that it changed, and nothing of what changed. A
+change that comes later, as while the result waits for an approval, is not
+named. The host compares what an agent is shown, the first 32,768 characters.
+
 ## Start work by declared priorities
 
 The Hub offers the issues that carry the
@@ -2501,7 +2513,7 @@ These endings came before an agent started:
 | `released:host-shutdown` | Its machine shut down | 2 tries, then a person | 3 tries, then a person | 3 tries, then a person |
 | `released:lease-lapsed` | Its machine went away | 2 tries, then a person | 3 tries, then a person | 3 tries, then a person |
 | `released:tracker-rate-limited` | A request limit kept it from starting | goes on | 3 tries, then a person | goes on |
-| `released:source-ineligible` | Its machine found the item held or closed | 3 tries, then a person | 3 tries, then a person | goes on |
+| `released:source-ineligible` | Its machine found the item held or closed | 3 tries, then a person | 3 tries, then a person | 3 tries, then a person |
 | `released:runner-budget-exhausted` | The agent's account had no budget left | goes on | goes on | goes on |
 | `released:runner-tool-unavailable` | A tool that the agent needs was missing | a person | 3 tries, then a person | 3 tries, then a person |
 | `released:stopped` | Its machine was told to stop | a person | 3 tries, then a person | 3 tries, then a person |
@@ -2524,7 +2536,9 @@ These came after its launch was recorded:
 `completed` and `released:completed` end finished work. The tries of a repair
 round are those on one head, since a new commit starts the count again; for a
 conflict round a new base commit does too. Five rounds of a kind reach a person
-on any head (`round-limit`).
+on any head (`round-limit`). For `released:source-ineligible`, a repair round
+and a follow-up start the count again once one of Jig's own reads shows the hold
+or the close.
 
 While a person's stop is in force, nothing starts and nobody is told, until a
 person releases the stop.
@@ -2553,19 +2567,24 @@ One case reaches nobody yet:
 | `reviewer` | The reviewer of the head finishes | an hour, then a person |
 | `reviewer-silent` | The reviewer reports again. Health shows it, and a push can tell a person | goes on |
 | `earlier-line` | An earlier Jig release lets go of the pull request | goes on |
-| `base-red` | The check passes on the base branch, or the head changes | Work only |
-| `unrelated-check` | The check fails again in a new run, or the head changes | Work only |
-| `comparison-refused` | The head or the base changes | Work only |
+| `base-red` | The check passes on the base branch, or the head changes | an hour, then a person |
+| `unrelated-check` | The check runs again, or the head changes | an hour, then a person |
+| `comparison-refused` | The head or the base changes | an hour, then a person |
 | `round-limit` | A person takes over after five rounds of a kind | a person |
 | `no-progress` | A person takes over, or somebody pushes a commit | a person |
 | `refused-at-source` | A person takes over, or somebody pushes a commit | a person |
 | `wait-expired` | A person takes over, or a read shows that something changed | a person |
 
+For `base-red`, `unrelated-check` and `comparison-refused` the hour counts for
+one head, one base commit and one run of the check, and a change of any of them
+ends the wait and its card. A check that is red on a base branch gets one card,
+however many pull requests of the repository wait for it.
+
 A person is told only while Jig's last read still speaks for the pull request.
 While Jig cannot read it, the round stays with Jig and nobody is told. When its
 reads have failed for ten minutes, Work says so and Health lists the pull
-request. The next full read decides, and checks or a reviewer that it finds
-unchanged since an hour or more before reach a person at once.
+request. The next full read decides, and a wait other than `evidence` that it
+finds unchanged since an hour or more before reaches a person at once.
 
 ### What a marked issue can wait for
 

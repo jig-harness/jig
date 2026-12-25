@@ -275,9 +275,7 @@ function operationRows(registry: Registry, here: string): string[] {
       const reply =
         op.replySchemaRef === undefined ? "—" : link(op.replySchemaRef, here);
       const others = messages(op)
-        .filter(
-          (m) => m.ref !== op.requestSchemaRef && m.ref !== op.replySchemaRef,
-        )
+        .filter((m) => m.role !== "request" && m.role !== "reply")
         .map((m) => `${m.role}: ${link(m.ref, here)}`)
         .join("; ");
       return `| ${op.opId} | ${code(op.kind)} | ${cell(op.route)} | ${op.audience} | ${op.direction} | ${op.idempotencyClass} | ${request} | ${reply} | ${cell(others || "—")} |`;

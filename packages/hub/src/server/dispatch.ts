@@ -10,6 +10,7 @@ import {
   FOLLOWUP_WRITES_HEADER,
   PAUSED_LANE_HEADER,
   VIEWER_ICONS_ACCEPT,
+  PULL_STANDING_HEADER,
   WORK_PARENT_REF_HEADER,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
@@ -516,6 +517,7 @@ async function authenticateRequest(
     partialHostMetrics: headers.get("x-jig-partial-machine-metrics") === "1",
     workRounds: headers.get("x-jig-work-rounds") === "1",
     workChangeAreas: headers.get("x-jig-work-change-areas") === "1",
+    pullStanding: headers.get(PULL_STANDING_HEADER) === "1",
     workIdentity: headers.get("x-jig-work-identity") === "1",
     workParentRef: headers.get(WORK_PARENT_REF_HEADER) === "1",
     workOutside: headers.get("x-jig-work-outside") === "1",

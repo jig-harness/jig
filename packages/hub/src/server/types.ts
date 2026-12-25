@@ -225,6 +225,9 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly partialHostMetrics?: boolean;
   readonly workRounds?: boolean;
   readonly workChangeAreas?: boolean;
+  /** Asks whether a pull request was opened outside the Hub, and since when it
+   * is ready to merge. */
+  readonly pullStanding?: boolean;
   readonly workIdentity?: boolean;
   readonly workParentRef?: boolean;
   readonly workOutside?: boolean;

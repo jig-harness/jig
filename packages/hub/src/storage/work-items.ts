@@ -74,12 +74,16 @@ import {
   within,
   workRepositoryContains,
 } from "./work-repositories.ts";
-import { publicationFields, type SettledPull } from "./work-publication.ts";
+import {
+  publicationFields,
+  type PullState,
+  type SettledPull,
+} from "./work-publication.ts";
 
 export type { WorkAttempt } from "./work-attempt.ts";
 export type { SettledPull } from "./work-publication.ts";
 
-export interface WorkItem {
+export interface WorkItem extends PullState {
   readonly workId: string;
   readonly item: SourceItemView;
   /** Open at its source, or with an open attempt. */
@@ -112,7 +116,6 @@ export interface WorkItem {
     /** Why none of its runners takes the work. */
     readonly unplaced?: string;
   };
-  readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   /** Only for an open pull request whose last read failed. */
   readonly failedRead?: FailedRead;
@@ -131,18 +134,11 @@ export interface WorkItem {
   readonly holdLabel?: string;
   /** True when the repository's `.config/jig.yaml` hold policy was observed invalid. */
   readonly holdPolicyInvalid?: true;
-  readonly autoMergeUntilMs?: number;
   /** The newest pull request that an attempt opened, once it has ended: this
    * item itself, or the one this issue led to. */
   readonly settled?: SettledPull;
   /** Only for a pull request that the Hub's own work opened. */
   readonly repair?: RoundView;
-  /** Started repair rounds, measured only for a pull request opened here, and
-   * the repositories that the hosts named. */
-  readonly repairRounds?: {
-    readonly count: number;
-    readonly repoIds: readonly string[];
-  };
 }
 
 /** A link of an item, to a peer the read may see. */
@@ -564,6 +560,7 @@ export function workItemOperations(
         published,
         managed,
         sharedOpenings,
+        judgment,
         newest?.grantedAtMs,
       ),
       ...(repair ? { repair } : {}),

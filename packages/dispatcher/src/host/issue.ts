@@ -30,6 +30,9 @@ export const clip = (text: string, limit: number, mark = "") =>
     ? text.toWellFormed()
     : text.slice(0, limit - mark.length).toWellFormed() + mark;
 
+/** An issue's description as a worker's snapshot holds it. */
+export const snapshotBody = (text: string) => clip(text, BODY_LIMIT, CUT);
+
 /** Why a GitHub pickup may not launch on the issue as GitHub shows it now. An
  * assignee is no reason: the Hub offers assigned issues too, and the host does
  * not know which account the work is for. */
@@ -160,7 +163,7 @@ export async function readIssue(
       .sort((one, other) => (one < other ? -1 : 1))
       .slice(0, 64),
     title: clip(shown.title, TITLE_LIMIT) || "(no title)",
-    body: clip(shown.body ?? "", BODY_LIMIT, CUT),
+    body: snapshotBody(shown.body ?? ""),
   };
   const nativeType =
     typeof shown.type?.name === "string" ? shown.type.name : null;
