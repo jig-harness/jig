@@ -1,11 +1,8 @@
-// Acceptance coverage for dispatched gates (#3545, #3366):
-// - package gate on package/toolchain changes (catches dropped replay
-//   obligation and illegal cross-boundary import locally within its budget);
-// - changed-file ratchet (catches source-size growth within the budget);
-// - audit finding caught locally in a dispatched round (#3366);
-// - multi-hop test reach selection (2+ imports) under the cap;
-// - bounded parallel workers (> 1 when multiple files) holding a worker-sized
-//   share of the host's test lock.
+// Acceptance coverage for dispatched gates (#3545, #3366): the package gate
+// (dropped replay obligation, illegal cross-boundary import), the changed-file
+// ratchet (source-size growth) and the audit each fail locally within the stage
+// budget; multi-hop test reach selection (2+ imports) under the cap; bounded
+// parallel workers (> 1 for several files) with a worker-sized test-lock share.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   closeSync,
@@ -62,13 +59,13 @@ const DISPATCHED_DRIVE = {
   JIG_DISPATCHED_FROM: LAUNCH.JIG_LAUNCH,
   JIG_HOME: process.env.JIG_HOME,
 };
-// A stage ends rather than waits on something, on any host. A loaded or
-// throttled host takes several times a quiet machine's wall-clock time, so the
-// 5 s developer target of #3545 is checked on request: JIG_STAGE_BUDGET_MS=5000
-// (whole ms, 1 to 120000). A stage test's own limit, 150 s, leaves 30 s for its
-// git work, so a slow stage fails on its budget rather than the runner's limit.
+// A stage ends rather than waits: 120 s of wall clock. Its CPU time, which a
+// loaded or throttled host does not raise, stays under 60 s, several times the
+// heaviest stage's. #3545's 5 s developer target: JIG_STAGE_BUDGET_MS=5000
+// (whole ms, 1 to 120000). A stage test's limit, 150 s, adds 30 s for git work.
 const STAGE_BUDGET = process.env.JIG_STAGE_BUDGET_MS ?? "120000";
 const STAGE_BUDGET_MS = Number(STAGE_BUDGET);
+const STAGE_CPU_BUDGET_MS = 60_000;
 // The scratch build is a full package build, not the incremental work the
 // stage budgets measure: it outlives Bun's five-second hook deadline under
 // CPU contention. The warm-up gets what the workspace preparation leaves of
@@ -709,9 +706,12 @@ describe.skipIf(
       stderr: "pipe",
     });
     const elapsedMs = performance.now() - t0;
+    const cpuMs = Number(spawn.resourceUsage.cpuTime.total) / 1_000;
     const text = `${spawn.stdout.toString()}${spawn.stderr.toString()}`;
-    if (elapsedMs >= STAGE_BUDGET_MS) console.error(text);
+    if (elapsedMs >= STAGE_BUDGET_MS || cpuMs >= STAGE_CPU_BUDGET_MS)
+      console.error(stage.command, { elapsedMs, cpuMs }, text);
     expect(elapsedMs).toBeLessThan(STAGE_BUDGET_MS);
+    expect(cpuMs).toBeLessThan(STAGE_CPU_BUDGET_MS);
     return { spawn, text };
   }
 
