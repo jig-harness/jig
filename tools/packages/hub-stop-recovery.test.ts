@@ -535,11 +535,30 @@ test(
       await on.read({ check: null });
       expect(isTold(on, PULL_WORK)).toBe(false);
     }
-    on.scratch.advance(deadline - 1 - on.scratch.clock.now());
+    // The read just before the hour ends still speaks for the pull request.
+    on.scratch.advance(deadline - 1_001 - on.scratch.clock.now());
+    await on.read({ check: null });
+    expect(on.scratch.clock.now()).toBe(deadline - 1);
     expect(isTold(on, PULL_WORK)).toBe(false);
     on.scratch.advance(1);
     expect(isTold(on, PULL_WORK)).toBe(true);
     on.scratch.advance(1);
+    expect(isTold(on, PULL_WORK)).toBe(true);
+  },
+  SLOW,
+);
+
+test(
+  "the hour of a repair round does not end while nobody reads the pull request",
+  async () => {
+    await using on = await openTakeover();
+    await on.takeOver();
+    await on.read({ check: null });
+    for (let days = 0; days < 3; days += 1) {
+      on.scratch.advance(DAY);
+      expect(isTold(on, PULL_WORK)).toBe(false);
+    }
+    await on.read({ check: null });
     expect(isTold(on, PULL_WORK)).toBe(true);
   },
   SLOW,
