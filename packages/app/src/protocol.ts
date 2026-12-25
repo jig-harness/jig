@@ -31,6 +31,11 @@ import {
   type HealthTotalsRequest,
 } from "@jig/protocol/health-totals";
 import {
+  HEALTH_CACHING_ROUTE,
+  type HealthCachingReply,
+  type HealthCachingRequest,
+} from "@jig/protocol/cache-use";
+import {
   HEALTH_USE_ROUTE,
   type HealthUseReply,
   type HealthUseRequest,
@@ -103,6 +108,10 @@ export type ViewerCalls = BrowserCalls & {
     request: HealthUseRequest;
     reply: HealthUseReply | ErrorEnvelope;
   };
+  "health.caching": {
+    request: HealthCachingRequest;
+    reply: HealthCachingReply | ErrorEnvelope;
+  };
   "priorities.status": {
     request: PrioritiesStatusRequest;
     reply: PrioritiesStatusReply | ErrorEnvelope;
@@ -158,7 +167,7 @@ export type ViewerSessionRoute =
   | "viewer.snapshot"
   | "request.show"
   | ViewerStatusRoute
-  | `health.${"totals" | "deliveries" | "stall" | "use"}`
+  | `health.${"totals" | "deliveries" | "stall" | "use" | "caching"}`
   | "work.diff"
   | "work.rounds"
   | "viewer.token.list"
@@ -188,6 +197,7 @@ type Route =
   | "health.deliveries"
   | "health.stall"
   | "health.use"
+  | "health.caching"
   | "work.diff"
   | "work.rounds"
   | "priorities.status"
@@ -254,6 +264,7 @@ const limits: Record<
   "health.deliveries": [5_000, 1_048_576],
   "health.stall": [5_000, 4_096],
   "health.use": [5_000, 1_048_576],
+  "health.caching": [5_000, 65_536],
   "work.diff": [5_000, 1_048_576],
   "work.rounds": [5_000, 1_048_576],
   "priorities.status": [5_000, MAX_PRIORITIES_STATUS_BYTES],
@@ -426,6 +437,7 @@ function withExtensions({
       [HEALTH_DELIVERIES_ROUTE.name]: extend(HEALTH_DELIVERIES_ROUTE),
       [HEALTH_STALL_ROUTE.name]: extend(HEALTH_STALL_ROUTE),
       [HEALTH_USE_ROUTE.name]: extend(HEALTH_USE_ROUTE),
+      [HEALTH_CACHING_ROUTE.name]: extend(HEALTH_CACHING_ROUTE),
       [WORK_DIFF_ROUTE.name]: extend(WORK_DIFF_ROUTE),
       [WORK_ROUNDS_ROUTE.name]: extend(WORK_ROUNDS_ROUTE),
       [PRIORITIES_STATUS_ROUTE.name]: extend(PRIORITIES_STATUS_ROUTE),

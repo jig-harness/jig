@@ -81,6 +81,7 @@ const UNSERVED = "404 not-found";
 const TOLD: Readonly<Record<string, string>> = {
   "viewer.hello 0": "200",
   "health.use 0": "200",
+  "health.caching 0": "200",
   "health.stall 0": UNSERVED,
   "health.totals 0": "200 repository",
   "health.deliveries 0": "200 repository",

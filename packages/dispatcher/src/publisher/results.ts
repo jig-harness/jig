@@ -235,8 +235,8 @@ export function hubResults(client: HubClient, signer: () => HostSigner) {
 }
 
 /** The same report for Hubs before a part of it: without the failed checks
- * found outside the change, without the newer counts, and without where the
- * run took place. */
+ * found outside the change, without the lost caches, without the newer counts,
+ * and without where the run took place. */
 function olderForms(
   payload: WorkResultRequest["payload"],
 ): WorkResultRequest["payload"][] {
@@ -251,12 +251,17 @@ function countsAndPlace(
 ): WorkResultRequest["payload"][] {
   const { usage, ...rest } = payload;
   if (!usage) return withoutPlace(payload);
-  const { modelCalls, turns, longCacheWriteTokens, ...known } = usage;
+  const { cacheMisses, ...counted } = usage;
+  const { modelCalls, turns, longCacheWriteTokens, ...known } = counted;
   const plain = { ...rest, usage: known };
   const isNew = [modelCalls, turns, longCacheWriteTokens].some(
     (count) => count !== undefined,
   );
-  return [...(isNew ? [plain] : []), ...withoutPlace(plain)];
+  return [
+    ...(cacheMisses === undefined ? [] : [{ ...rest, usage: counted }]),
+    ...(isNew ? [plain] : []),
+    ...withoutPlace(plain),
+  ];
 }
 
 function withoutPlace({

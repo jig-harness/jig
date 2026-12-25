@@ -1983,6 +1983,22 @@
       "expectedInstancePath": "/payload/usage/modelCalls"
     },
     {
+      "path": "accepted/work-result-cache-misses.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "A finished attempt reports how often it lost its prompt cache"
+    },
+    {
+      "path": "rejected/work-result-cache-misses-negative.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Rejects a negative number of lost caches",
+      "expectedKeywords": [
+        "minimum"
+      ],
+      "expectedInstancePath": "/payload/usage/cacheMisses"
+    },
+    {
       "path": "accepted/work-show-ran-on.json",
       "schemaRef": "viewer.schema.json#/$defs/workShowReply",
       "expect": "accept",

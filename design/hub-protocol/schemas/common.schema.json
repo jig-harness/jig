@@ -1486,6 +1486,9 @@
         "modelCalls": {
           "$ref": "#/$defs/nonNegSeq"
         },
+        "cacheMisses": {
+          "$ref": "#/$defs/nonNegSeq"
+        },
         "turns": {
           "$ref": "#/$defs/nonNegSeq"
         },

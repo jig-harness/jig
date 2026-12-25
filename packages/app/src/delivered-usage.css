@@ -1,12 +1,14 @@
-.deliveries-scroll { min-width: 0; overflow-x: auto; }
-.deliveries-notes { display: contents; }
-.deliveries-window { flex: none; color: var(--muted); font: 11px/1.45 var(--mono); letter-spacing: 0.085em; text-transform: uppercase; }
-.deliveries-table { width: 100%; margin-block-start: 8px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.deliveries-caption { margin: 0; }
-.deliveries-table :is(th, td) { padding: 6px 8px; border-block-end: 1px solid var(--line); text-align: end; white-space: nowrap; }
-.deliveries-table :is(th:first-child) { text-align: start; }
-.deliveries-table thead th { color: var(--muted); font-weight: 500; }
+:is(.deliveries-scroll, .caching-scroll) { min-width: 0; overflow-x: auto; }
+:is(.deliveries-notes, .caching-notes) { display: contents; }
+:is(.deliveries-window, .caching-window) { flex: none; color: var(--muted); font: 11px/1.45 var(--mono); letter-spacing: 0.085em; text-transform: uppercase; }
+:is(.deliveries-table, .caching-table) { width: 100%; margin-block-start: 8px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+:is(.deliveries-caption, .caching-caption) { margin: 0; }
+:is(.deliveries-table, .caching-table) :is(th, td) { padding: 6px 8px; border-block-end: 1px solid var(--line); text-align: end; white-space: nowrap; }
+:is(.deliveries-table, .caching-table) :is(th:first-child) { text-align: start; }
+.caching-table tbody :is(th) { min-width: 9rem; font-weight: 500; white-space: normal; overflow-wrap: anywhere; }
+.caching-table small { display: block; color: var(--muted); font-weight: 400; }
+:is(.deliveries-table, .caching-table) thead th { color: var(--muted); font-weight: 500; }
 .deliveries-all :is(th, td) { color: var(--accent); font-weight: 600; }
 @media (max-width: 820px) {
-  .deliveries-table :is(th, td) { padding-inline: 4px; font-size: 12px; }
+  :is(.deliveries-table, .caching-table) :is(th, td) { padding-inline: 4px; font-size: 12px; }
 }

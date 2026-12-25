@@ -42,6 +42,7 @@ const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
   "viewer.hello": () => [{ clientKind: "browser", protocolVersions: [1] }],
   "health.check": () => [{}],
   "health.use": () => [{}],
+  "health.caching": () => [{}],
   "health.stall": () => [{}],
   "health.totals": () => [{ days: 7 }],
   "health.deliveries": () => [{ days: 7 }],

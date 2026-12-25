@@ -182,6 +182,17 @@ test("a Hub that does not know the newer parts of a report gets it without them"
     executionMeta: { place: "process", procedure: "do-item", model: "m" },
   } as Payload;
   const hasCounts = ({ usage }: Payload) => usage?.modelCalls !== undefined;
+  // A Hub that knows the calls keeps them when it does not know the misses.
+  const watched = {
+    ...report,
+    usage: { ...MEASURED.usage, cacheMisses: 1 },
+  } as Payload;
+  await refusing(({ usage }) => usage?.cacheMisses === undefined)(watched);
+  expect(known).toHaveLength(2);
+  expect(known[0]).toContain("cacheMisses");
+  expect(known[1]).not.toContain("cacheMisses");
+  expect(known[1]).toContain("modelCalls");
+  known.length = 0;
   // One release back, only the counts are new; two back, also the place.
   await refusing((payload) => !hasCounts(payload))(report);
   expect(known).toHaveLength(2);

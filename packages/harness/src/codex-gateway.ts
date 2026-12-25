@@ -260,13 +260,14 @@ const ENDS = /^response\.(?:completed|incomplete|failed)$/;
 /** Hears what one answer used from its last event, and once for each answer. */
 function hearUsage(
   answer: IncomingMessage,
+  conversation: string | undefined,
   onAnswer: (answer: PassedAnswer) => void,
 ): void {
   let isHeard = false;
   const tell = (said: PassedAnswer): void => {
     if (isHeard) return;
     isHeard = true;
-    onAnswer(said);
+    onAnswer({ ...said, conversation });
   };
   const read = lineReader(
     (line) => {
@@ -302,6 +303,7 @@ function pass(
   heard: (refusal: Refusal | undefined, isUsedUp?: boolean) => void,
   onAnswer?: (answer: PassedAnswer) => void,
 ): void {
+  const { "thread-id": thread } = client.headers;
   const headers: IncomingHttpHeaders = {
     ...only(client.headers, (name) => PASSED_ON.test(name)),
     authorization: `Bearer ${access.token}`,
@@ -310,7 +312,12 @@ function pass(
   sendUpstreamHttp(to, "POST", headers, body, reply, (answer) => {
     if (answer.statusCode === 200) {
       heard(usedUp(answer.headers), true);
-      if (onAnswer !== undefined) hearUsage(answer, onAnswer);
+      if (onAnswer !== undefined)
+        hearUsage(
+          answer,
+          typeof thread === "string" ? thread : undefined,
+          onAnswer,
+        );
     } else {
       let said = "";
       answer.setEncoding("utf8").on("data", (chunk: string) => {

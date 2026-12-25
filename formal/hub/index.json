@@ -2001,10 +2001,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "e3dd5da6408174548debcafa6d4c36b1c9f87184eeb3f37cb99b5824056d5906",
+      "specSha256": "82c7e95049bdb86856bd7490029c2cea55ebf85737278840def1ba98f086e289",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "Execution place, calls, turns and long cache writes are optional measurement data, and an older Hub gets the same result without them. A stopped attempt reports its usage after its lease is back, as any late result. Follow-up approval is host policy. Result ownership, replay and publication transitions stay the same. A question, also that of a follow-up, closes its attempt through the same terminal transition and then adds a hold; the hold and its answer are the deferred obligation of OP-VIEW-22."
+      "unchangedReason": "Execution place, calls, turns, long cache writes and lost caches are optional measurement data, and an older Hub gets the same result without them. A stopped attempt reports its usage after its lease is back, as any late result. Follow-up approval is host policy. Result ownership, replay and publication transitions stay the same. A question, also that of a follow-up, closes its attempt through the same terminal transition and then adds a hold; the hold and its answer are the deferred obligation of OP-VIEW-22."
     },
     {
       "id": "OP-HOST-08",

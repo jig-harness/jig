@@ -524,6 +524,7 @@ export const UsageMetrics = Type.Object(
     estimatedCostMicroUsd: Type.Optional(NonNegSeq),
     longCacheWriteTokens: Type.Optional(NonNegSeq),
     modelCalls: Type.Optional(NonNegSeq),
+    cacheMisses: Type.Optional(NonNegSeq),
     turns: Type.Optional(NonNegSeq),
     tokenBreakdown: Type.Array(TokenBreakdownEntry, { minItems: 1, maxItems: 128 }),
   },

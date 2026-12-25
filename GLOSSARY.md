@@ -5104,6 +5104,11 @@ make, use the entry's term instead.
   end, after the text every call shares, which is also what lets parallel
   calls share one prefix. *Avoid*: KV-cache prefix (that names the store an
   implementation keeps, not the part of the prompt).
+- <a id="lost-prompt-cache"></a>**Lost prompt cache** — a model call for which
+  the provider no longer held most of what the same conversation had sent
+  before, so that it is charged as new input again: the call came later than
+  the provider keeps a prompt, or the *prompt-cache prefix* had changed. The
+  protocol counts such calls as `cacheMisses`, and Health shows them by model.
 - **Coupling ratio** — a window's total of a downstream stage (the
   dispatcher's re-arm, follow-up and takeover launches, or an external
   reviewer's reviews) divided by its total of pickups. It is a ratio of

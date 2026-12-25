@@ -127,8 +127,10 @@ export function attemptUsage(
     const isWhole = read.every(
       ({ run, count }) => run.isDone === true && count?.isWhole === true,
     );
+    const misses = sum(counts.map((count) => count.cacheMisses));
     const known = JSON.stringify([
       isWhole,
+      misses,
       counts.map(({ models, calls, turns }) => [models, calls, turns]),
     ]);
     if (known === written) return;
@@ -142,6 +144,9 @@ export function attemptUsage(
           stage: kind,
           coverage: isWhole ? "complete" : "partial",
           includesChildren: counts.every((count) => count.includesChildren),
+          // Beside the usage: a dispatcher that does not know the count would
+          // refuse all of the usage for it.
+          ...stated({ cacheMisses: misses }),
           usage: usageOf(counts, provider, kind, startedAtMs, isNamed),
         }),
         0o600,

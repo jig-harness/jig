@@ -85,6 +85,7 @@ import { pullReaderOf } from "../viewer/linked-pulls.ts";
 import { viewPositions } from "../viewer/view-positions.ts";
 import { answerActions } from "../viewer/answer-actions.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
+import { cacheUseHandler } from "../viewer/cache-use.ts";
 import { deliveredUsageHandler } from "../viewer/delivered-usage.ts";
 import { healthStallHandler } from "../viewer/health-stall.ts";
 import { healthTotalsHandler } from "../viewer/health-totals.ts";
@@ -477,6 +478,11 @@ async function serve(
         ...healthStallHandler({ ...views, worst: loopStalls.worst }),
         ...deliveredUsageHandler(views),
         ...healthUseHandler({ ...views, repositories }),
+        ...cacheUseHandler({
+          ...views,
+          repositories,
+          boundRepositories: workRepositories,
+        }),
         ...workRoundsHandler(views),
         ...workDiffHandler({ ...views, workDiff }),
         ...prioritiesStatusHandler({

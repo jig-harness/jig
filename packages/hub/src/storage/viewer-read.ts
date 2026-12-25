@@ -10,6 +10,7 @@ import type { RecoveryMutation } from "./recovered.ts";
 import type { RecoveryStore, StoreReader } from "./recovery-store.ts";
 import { KEPT_CHANGES, keptChangeTimes } from "./source-change.ts";
 import type { MeasurementReader } from "./measurement/boundary.ts";
+import { readCacheUse } from "./measurement/caching.ts";
 import { readDeliveredUsage } from "./measurement/delivered.ts";
 import { readRowRounds, type RowRounds } from "./measurement/row-rounds.ts";
 import {
@@ -40,6 +41,8 @@ type ReadStorage = ReturnType<typeof workItemOperations> &
       reader: MeasurementReader,
       days: 7 | 14,
     ) => ReturnType<typeof readDeliveredUsage>;
+    /** What the last days' runs read from the prompt cache, line by line. */
+    readonly cacheUse: () => ReturnType<typeof readCacheUse>;
   };
 
 /** Leave time for listeners between groups of synchronous SQLite operations. */
@@ -154,6 +157,7 @@ export function viewerRead(
       ) => readQuery(() => readEndedWork(db, reader, hostId, outcome, nowMs));
       const deliveredUsage = (reader: MeasurementReader, days: 7 | 14) =>
         readDeliveredUsage(db, reader, days, nowMs);
+      const cacheUse = () => readCacheUse(db, readRows, nowMs);
       const { keepSnapshot: _keep, ...feed } = feedOperations(
         db,
         keep,
@@ -174,6 +178,7 @@ export function viewerRead(
           rowRounds,
           endedWork,
           deliveredUsage,
+          cacheUse,
         },
         turn,
       );

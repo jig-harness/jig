@@ -65,6 +65,8 @@ import {
   type FeedReadOptions,
   feedReads,
 } from "../../packages/hub/src/viewer/feed-reads.ts";
+import { nativeViewerRepositories } from "../../packages/hub/src/program/connectors-config.ts";
+import { cacheUseHandler } from "../../packages/hub/src/viewer/cache-use.ts";
 import { deliveredUsageHandler } from "../../packages/hub/src/viewer/delivered-usage.ts";
 import { healthTotalsHandler } from "../../packages/hub/src/viewer/health-totals.ts";
 import { healthUseHandler } from "../../packages/hub/src/viewer/health-use.ts";
@@ -449,6 +451,10 @@ export async function openHub(
       ...healthTotalsHandler(views),
       ...deliveredUsageHandler(views),
       ...healthUseHandler(views),
+      ...cacheUseHandler({
+        ...views,
+        boundRepositories: nativeViewerRepositories(repositories),
+      }),
       ...workRoundsHandler(views),
       ...inboxPostHandlers(views),
       ...workDiffHandler({ ...views, workDiff: options.workDiff }),

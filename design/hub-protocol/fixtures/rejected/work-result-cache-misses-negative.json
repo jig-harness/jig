@@ -1,0 +1,52 @@
+{
+  "kind": "work.result",
+  "v": 1,
+  "id": "res-misses-1",
+  "payload": {
+    "idempotencyKey": "end:w7:3",
+    "workId": "w7",
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "resultKind": "terminal",
+    "outcome": "completed",
+    "evidenceRevision": 81,
+    "runEvidence": {
+      "runId": "run:1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+      "stage": "conflict.resolve",
+      "coverage": "complete",
+      "billingClass": "unknown",
+      "includesChildren": true
+    },
+    "executionMeta": {
+      "procedure": "pickup",
+      "model": "example-model",
+      "exitCode": 0,
+      "durationMs": 123,
+      "place": "process"
+    },
+    "usage": {
+      "inputTokens": 12000,
+      "outputTokens": 1800,
+      "cachedInputTokens": 6000,
+      "longCacheWriteTokens": 900,
+      "modelCalls": 14,
+      "cacheMisses": -1,
+      "turns": 3,
+      "tokenBreakdown": [
+        {
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-6",
+          "stage": "conflict.resolve",
+          "inputTokens": 12000,
+          "outputTokens": 1800,
+          "cacheReadTokens": 6000,
+          "cacheWriteTokens": 1200,
+          "startedAtMs": 1765900008000,
+          "endedAtMs": 1765900040000,
+          "sourceEventId": "ev-tok-1"
+        }
+      ]
+    },
+    "completedAtMs": 1765900040000
+  }
+}
