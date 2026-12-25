@@ -101,6 +101,9 @@ export function readNotes(config: NotesConfig): {
   return { notes, errors };
 }
 
+/** Marks a commit in `landings`' listing: no path git lists begins with it. */
+const COMMIT_MARK = "/";
+
 /**
  * The commit on the first-parent line of `revision` (the merge, or the squashed
  * commit) that last added each path; null when none has. The last addition
@@ -108,27 +111,46 @@ export function readNotes(config: NotesConfig): {
  * from its new merge. First-parent history is the order merges landed in,
  * which commit timestamps are not: two merges can share a second, and a
  * commit's date can be anything its author set.
+ *
+ * One git process answers for every path, since a repository can hold
+ * hundreds of notes. It lists the additions under the paths' folders, newest
+ * first, with rename detection off: a note added in the commit that removed a
+ * similar one would otherwise read as a rename, and as never added.
  */
 export function landings(
   root: string,
   paths: string[],
   revision = "HEAD",
 ): Map<string, string | null> {
-  return new Map(
-    paths.map((path) => [
-      path,
-      tryGit(root, [
-        "log",
-        "--first-parent",
-        "--diff-filter=A",
-        "-1",
-        "--format=%H",
-        revision,
-        "--",
-        path,
-      ])?.trim() || null,
-    ]),
+  const landed = new Map<string, string | null>(
+    paths.map((path) => [path, null]),
   );
+  if (paths.length === 0) return landed;
+  const folders = [...new Set(paths.map((path) => posix.dirname(path)))];
+  const out = tryGit(root, [
+    "log",
+    "--first-parent",
+    "--diff-filter=A",
+    "--no-renames",
+    "--name-only",
+    // Paths as the caller names them, also when the root is a subfolder.
+    "--relative",
+    "-z",
+    `--format=${COMMIT_MARK}%H`,
+    // One path's newest addition ends the walk; several need the whole line.
+    ...(paths.length === 1 ? ["-1"] : []),
+    revision,
+    "--",
+    ...(paths.length === 1 ? paths : folders),
+  ]);
+  let commit: string | null = null;
+  for (const field of (out ?? "").split("\0")) {
+    // git puts a line break between a commit and the first path it lists.
+    const entry = field.replace(/^\n/, "");
+    if (entry.startsWith(COMMIT_MARK)) commit = entry.slice(COMMIT_MARK.length);
+    else if (landed.get(entry) === null) landed.set(entry, commit);
+  }
+  return landed;
 }
 
 /** Each commit on the branch's first-parent line, by its position from the root. */
