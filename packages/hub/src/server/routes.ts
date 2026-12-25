@@ -22,6 +22,7 @@ import {
 } from "@jig/protocol/health-stall";
 import { HEALTH_TOTALS_ROUTE } from "@jig/protocol/health-totals";
 import { HEALTH_USE_ROUTE } from "@jig/protocol/health-use";
+import { HEALTH_CACHING_ROUTE } from "@jig/protocol/cache-use";
 import {
   INBOX_POST_PATH,
   INBOX_ROUTES,
@@ -196,6 +197,10 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
     mountBinding(tables, audience, {
       name: "health-use",
       routes: { [HEALTH_USE_ROUTE.name]: HEALTH_USE_ROUTE },
+    });
+    mountBinding(tables, audience, {
+      name: "health-caching",
+      routes: { [HEALTH_CACHING_ROUTE.name]: HEALTH_CACHING_ROUTE },
     });
     mountBinding(tables, audience, {
       name: "work-rounds",

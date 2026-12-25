@@ -446,7 +446,11 @@ the proposal. It also refuses usage that names the value as a model.
 **What an attempt used.** A dispatcher names a file in `JIG_ATTEMPT_USAGE`, and
 the harness keeps in it what the agent's program says it used: input without
 cached tokens, cache reads and writes, output with its reasoning, calls, turns
-and the model that answered. For Claude Code, Codex and OpenCode it writes
+and the model that answered. It also counts the calls that had *lost the
+cache*: the provider had to take in again at least half of what the
+conversation had sent before, because the call came later than the provider
+keeps a prompt, or because the start of the prompt had changed. A prompt that
+the program made shorter is no such call. For Claude Code, Codex and OpenCode it writes
 after each answer, so the file is there when the attempt fails, is stopped or
 is killed. Antigravity prints its count once, at its end or when it is
 stopped; one that is killed leaves no count. The dispatcher reports it with
@@ -455,8 +459,9 @@ count that the program does not state is left out, never 0, and `coverage`
 says `partial` when something can be missing: the run was stopped, or OpenCode
 started a sub-agent, whose usage it does not print. Antigravity states no
 number of calls, and Claude Code's is left out when its total holds more than
-the answers it printed, as after a sub-agent. For OpenCode and Antigravity the model is the one that the
-order names.
+the answers it printed, as after a sub-agent; the lost caches are then left
+out too. For OpenCode and Antigravity the model is the one that the order
+names.
 
 What this does not close: the agent can read its own model sign-in, as any
 program can that uses one. It can send it only to the model's host, but could

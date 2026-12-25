@@ -6,6 +6,7 @@ import type {
   ViewerHealthSummary,
   ViewerHelloReply,
 } from "@jig/protocol/contract";
+import type { HealthCachingPayload } from "@jig/protocol/cache-use";
 import type { HealthDeliveriesPayload } from "@jig/protocol/delivered-usage";
 import type { HealthStallPayload } from "@jig/protocol/health-stall";
 import type { HealthTotalsPayload } from "@jig/protocol/health-totals";
@@ -109,6 +110,8 @@ export function setup(
     ) => Promise<HealthDeliveriesPayload>;
     /** Without it this Hub does not serve slot use yet. */
     healthUse?: (signal: AbortSignal) => Promise<HealthUsePayload>;
+    /** Without it this Hub does not count prompt caching. */
+    healthCaching?: (signal: AbortSignal) => Promise<HealthCachingPayload>;
     healthStall?: (signal: AbortSignal) => Promise<HealthStallPayload>;
   } = {},
 ) {
@@ -181,6 +184,9 @@ export function setup(
   spyOn(viewer, "healthUse").mockImplementation(
     options.healthUse ?? (() => Promise.reject(new ViewerError("not-found"))),
   );
+  const healthCaching = spyOn(viewer, "healthCaching").mockImplementation(
+    options.healthCaching ?? unserved,
+  );
   spyOn(viewer, "healthStall").mockImplementation(
     options.healthStall ?? unserved,
   );
@@ -199,6 +205,7 @@ export function setup(
     priorities,
     healthTotals,
     healthDeliveries,
+    healthCaching,
     text,
     tags,
     state: () => state,

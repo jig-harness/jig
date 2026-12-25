@@ -15,6 +15,7 @@ import {
   hostReports,
   howToRead,
 } from "./health-page.ts";
+import { CachingSection } from "./caching-section.ts";
 import { DeliveredUsageSection } from "./delivered-usage-section.ts";
 import { HealthStallSection } from "./health-stall-section.ts";
 import { HealthTotalsSection } from "./health-totals-section.ts";
@@ -84,6 +85,7 @@ export class FleetHealth {
   readonly #alerts = h("div", "health-alerts");
   readonly #totals: HealthTotalsSection;
   readonly #deliveries: DeliveredUsageSection;
+  readonly #caching: CachingSection;
   readonly #use: HealthUseSection;
   readonly #stall: HealthStallSection;
   readonly #facts = h("div", "health-facts-row");
@@ -131,6 +133,7 @@ export class FleetHealth {
     this.#viewer = viewer;
     this.#totals = new HealthTotalsSection(viewer);
     this.#deliveries = new DeliveredUsageSection(viewer);
+    this.#caching = new CachingSection(viewer);
     this.action = this.#totals.action;
     this.#priorities = new PrioritiesSection(viewer);
     this.#rollout = new RolloutSection(viewer);
@@ -195,6 +198,7 @@ export class FleetHealth {
         this.#totals.root,
         this.#totals.trends,
         this.#deliveries.root,
+        this.#caching.root,
         this.#facts,
         h(
           "section",
@@ -277,6 +281,7 @@ export class FleetHealth {
     this.#totals.dispose();
     this.#priorities.dispose();
     this.#deliveries.dispose();
+    this.#caching.dispose();
     this.#use.dispose();
     this.#stall.dispose();
     this.#rollout.dispose();
@@ -385,6 +390,7 @@ export class FleetHealth {
     this.#totals.update(this.#state, allowed);
     this.#priorities.update(this.#state, allowed);
     this.#deliveries.update(this.#state, allowed);
+    this.#caching.update(this.#state, allowed);
     this.#use.update(this.#state, allowed);
     this.#stall.update(this.#state);
     this.#rollout.update(this.#state, allowed);

@@ -505,6 +505,8 @@ export class LiveViewer {
     this.#call("health.stall", {}, signal);
   readonly healthUse = (signal: AbortSignal) =>
     this.#call("health.use", {}, signal);
+  readonly healthCaching = (signal: AbortSignal) =>
+    this.#call("health.caching", {}, signal);
 
   healthDeliveries = (days: 7 | 14, signal: AbortSignal) =>
     this.#call("health.deliveries", { days }, signal);

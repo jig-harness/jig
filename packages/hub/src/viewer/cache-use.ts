@@ -1,0 +1,82 @@
+// Scope: the viewer read for how much input came from the prompt cache
+// (`health.caching`). Only for a viewer who sees the whole fleet, and withheld
+// from one who misses a repository the Hub serves, since the figures cover all
+// work. They are read at most once a minute, whoever asks.
+import type { HealthCachingRequest } from "@jig/protocol/cache-use";
+import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
+import { wholeFleetAccess } from "../core/viewer/access.ts";
+import { viewerValue } from "../identity/refusals.ts";
+import { sessionOf } from "../identity/viewer-handlers.ts";
+import type { ViewerSessions } from "../identity/viewer-sessions.ts";
+import { RequestRefusal } from "../server/refusal.ts";
+import type { HubHandler } from "../server/types.ts";
+import type { RecoveredHubStorage } from "../storage/index.ts";
+import { checkAuthority } from "./recovery-authority.ts";
+import { coversAllRepositories } from "./repository-scope.ts";
+
+const FRESH_MS = 60_000;
+
+export interface CacheUseOptions {
+  readonly hub: Pick<RecoveredHubStorage, "ready" | "cacheUse">;
+  readonly viewers: Pick<ViewerSessions, "verifyAccess">;
+  readonly repositories: readonly BoundRepository[];
+  readonly now: () => number;
+}
+
+export function cacheUseHandler({
+  hub,
+  viewers,
+  repositories,
+  now,
+}: CacheUseOptions): Readonly<Record<"health.caching", HubHandler>> {
+  type Kept = {
+    readonly atMs: number;
+    readonly use: ReturnType<typeof hub.cacheUse>;
+  };
+  let kept: Kept | undefined;
+  const read = (nowMs: number): Kept => {
+    if (!kept || nowMs < kept.atMs || nowMs - kept.atMs >= FRESH_MS)
+      kept = { atMs: nowMs, use: hub.cacheUse() };
+    return kept;
+  };
+  return {
+    async "health.caching"(request) {
+      const { access: viewer } = sessionOf(request);
+      const message = request.message as HealthCachingRequest;
+      await checkAuthority(hub, request.signal);
+      viewerValue(viewers.verifyAccess(viewer));
+      const access = wholeFleetAccess(viewer);
+      if (!access) throw new RequestRefusal("outside-scope");
+      const withheld = !coversAllRepositories(
+        repositories,
+        access.repositories,
+      );
+      const nowMs = now();
+      const { atMs, use } = withheld
+        ? {
+            atMs: nowMs,
+            use: { sinceMs: nowMs, models: [], modelsLeftOut: 0 },
+          }
+        : read(nowMs);
+      return {
+        status: 200,
+        message: {
+          kind: "health.caching",
+          v: 1,
+          id: crypto.randomUUID(),
+          replyTo: message.id,
+          payload: {
+            grantRevision: access.grantRevision,
+            grantExpiresAtMs: access.grantExpiresAtMs,
+            scopeDigest: access.scopeDigest,
+            serverTimeMs: atMs,
+            withheld,
+            sinceMs: use.sinceMs,
+            models: use.models,
+            modelsLeftOut: use.modelsLeftOut,
+          },
+        },
+      };
+    },
+  };
+}

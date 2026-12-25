@@ -51,6 +51,7 @@ const BESIDE = new Map<string, string>([
   ["auth POST /feed/inbox", "inbox.post"],
   ["host POST /v1/rollout/switch", "rollout.switch"],
   ...Object.entries({
+    "/feed/health/caching": "health.caching",
     "/feed/health/deliveries": "health.deliveries",
     "/feed/health/stall": "health.stall",
     "/feed/health/totals": "health.totals",

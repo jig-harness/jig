@@ -25,6 +25,7 @@ import {
   type ConfirmedCharge,
   foldCharge,
 } from "./charges.ts";
+import { readCacheUse } from "./caching.ts";
 import { readDeliveredUsage } from "./delivered.ts";
 import { purgeObject } from "./erased.ts";
 import {
@@ -222,6 +223,7 @@ function reading(read: Queries, clock: () => number) {
     ) => readQuery(() => rowRoundsVisibility(read, reader, workIds, clock())),
     deliveredUsage: (reader: MeasurementReader, days: 7 | 14) =>
       readQuery(() => readDeliveredUsage(read, reader, days, clock())),
+    cacheUse: () => readQuery(() => readCacheUse(read, clock())),
   };
 }
 

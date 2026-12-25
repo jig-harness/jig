@@ -17,6 +17,7 @@ const ALLOWED: Readonly<Record<string, string>> = {
   "storage/merge-publisher.ts": "the grant of a publisher host",
   "storage/standing-merge.ts": "the person's own terms: no group may merge",
   "storage/viewers.ts": "stores the person's own terms",
+  "viewer/cache-use.ts": "narrowed by wholeFleetAccess first",
   "viewer/health-use.ts": "narrowed by wholeFleetAccess first",
   "viewer/operations.ts": "tells the viewer's own page what it may ask for",
   "viewer/rollout-status.ts": "states of hosts, and of no repository",

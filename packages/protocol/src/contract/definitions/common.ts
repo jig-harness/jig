@@ -610,6 +610,7 @@ export const common: ContractDocument = {
         estimatedCostMicroUsd: Type.Optional(Type.Ref("#/$defs/nonNegSeq")),
         longCacheWriteTokens: Type.Optional(Type.Ref("#/$defs/nonNegSeq")),
         modelCalls: Type.Optional(Type.Ref("#/$defs/nonNegSeq")),
+        cacheMisses: Type.Optional(Type.Ref("#/$defs/nonNegSeq")),
         turns: Type.Optional(Type.Ref("#/$defs/nonNegSeq")),
         tokenBreakdown: Type.Array(Type.Ref("#/$defs/tokenBreakdownEntry"), {
           minItems: 1,
