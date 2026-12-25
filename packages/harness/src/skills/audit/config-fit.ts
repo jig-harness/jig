@@ -94,7 +94,7 @@ import {
   behindIntegrationBranch,
   titlePatternFindings,
 } from "./lib/trunk-fit.ts";
-import { policyFindings, trustedFit } from "./lib/pr-policy-fit.ts";
+import { offlinePolicyFindings, policyFindings } from "./lib/pr-policy-fit.ts";
 import {
   testPostgresFindings,
   workBatchSizesFindings,
@@ -515,7 +515,7 @@ function crossFieldRules(config: Config): Finding[] {
   findings.push(
     ...workBatchSizesFindings(config),
     ...testPostgresFindings(config),
-    ...trustedFit(config),
+    ...offlinePolicyFindings(config),
   );
   return findings;
 }

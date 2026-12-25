@@ -32,7 +32,7 @@ function passTimeout(
     : invalid(parsed.failure.reason);
 }
 
-/** An account's `reserve_for_workers`: absent, or a non-negative whole number no greater than `max`. */
+/** An account's `reserve_for_workers`: absent, or a non-negative whole number no greater than `max` when `max` is above 0 (a zero `max_per_account` holds the account). */
 function reserveForWorkers(
   value: unknown,
   where: string,
@@ -43,7 +43,7 @@ function reserveForWorkers(
     return invalid(
       `${where}.reserve_for_workers must be a non-negative whole number`,
     );
-  return value > max
+  return max > 0 && value > max
     ? invalid(
         `${where}.reserve_for_workers must not exceed max_per_account (${max})`,
       )
