@@ -79,7 +79,7 @@ type Env = Readonly<Record<string, string>>;
 /** How long an idle account goes without asking its provider. The page calls a
  * reading old after five minutes. */
 const IDLE_READ_MS = 240_000;
-const isCodexRunner = (kind: Runner["kind"]) => kind === "codex";
+export const isCodexRunner = (kind: Runner["kind"]) => kind === "codex";
 
 /** Why a runner is passed over: its account's limit, or its sign-in. */
 export interface Skip {

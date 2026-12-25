@@ -267,7 +267,7 @@ async function install(
       feed: loopback,
       auth: loopback,
     },
-    shutdownMs: 2000,
+    shutdownMs: 10_000,
   };
   const signer = generateKeyPairSync("ed25519").privateKey;
   const hubKeyFingerprint = keyFingerprint(
