@@ -6,6 +6,9 @@ import {
   TRACKER,
   uniqueRequestId,
 } from "../../packages/hub/src/core/__tests__/harness.ts";
+import { createGraphqlTransport } from "../../packages/hub/src/adapters/sources/graphql-transport.ts";
+import { startDeadline } from "../../packages/hub/src/core/clock.ts";
+import { governedCall } from "../../packages/hub/src/core/governed-call.ts";
 import { createGithubReader } from "../../packages/hub/src/intake/index.ts";
 import { FORGE, HEAD } from "./hub-intake-fixture.ts";
 import {
@@ -398,6 +401,20 @@ describe("what an earlier part got does not stand for what is there now", () => 
     ]);
   });
 
+  test("and the threads stay when the read that takes them over is cut short", async () => {
+    const on = forge({ pages: 3, pageMs: 6_000 });
+    for (let page = 0; page < 3; page += 1) await on.read();
+    on.state.conclusion = "FAILURE";
+    expect((await on.read()).end).toBe("deadline-passed");
+    on.state.pageMs = 1;
+    expect(await on.read()).toMatchObject({
+      end: "found",
+      failed: true,
+      open: 3 * PER_PAGE,
+      asked: ["Readiness first first", "ThreadReplay first 1 2"],
+    });
+  });
+
   test("when a check of the base ended after the last page was read", async () => {
     const on = forge({ pages: 2, pageMs: 6_000 });
     on.state.conclusion = "FAILURE";
@@ -434,6 +451,47 @@ describe("what an earlier part got does not stand for what is there now", () => 
     expect(second.asked).toHaveLength(5);
   });
 });
+
+test.each(["JigPullReadiness", "JigPullCheckReplay", "JigPullThreadReplay"])(
+  "server faults on %s of one pull leave the other reads open",
+  async (operation) => {
+    const governed = createHarness({ capacity: 10 });
+    const { clock, budget, store } = governed;
+    const { send } = createGraphqlTransport({
+      source: "github",
+      key: TRACKER,
+      token: () => "sample-token",
+      requestId: () => uniqueRequestId("one-pull"),
+      clock,
+      budget,
+      store,
+      fetch: async (_url, init) =>
+        String(init?.body).includes("JigIssues")
+          ? Response.json({ data: { viewer: null } })
+          : new Response(null, { status: 502 }),
+    });
+    const ask = async (name: string) => {
+      const answer = governedCall(governed, {
+        key: TRACKER,
+        cost: 1,
+        deadline: startDeadline(clock, { allowancesMs: [10_000] }),
+        requestId: uniqueRequestId("one-pull"),
+        send: ({ deadline }) =>
+          send({
+            operation: name,
+            query: `query ${name} { viewer { login } }`,
+            variables: {},
+            destination: "https://api.github.com/graphql",
+            deadline,
+          }),
+      });
+      for (let step = 0; step < 4; step++) await clock.advance(500);
+      return await answer;
+    };
+    expect(await ask(operation)).toMatchObject({ ok: false });
+    expect(await ask("JigIssues")).toMatchObject({ ok: true });
+  },
+);
 
 test("only the last twenty reads that were cut off are kept", async () => {
   const on = forge({ pages: 2, pageMs: 6_000 });

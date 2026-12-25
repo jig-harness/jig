@@ -95,7 +95,7 @@ export function pullReadFailure(reason: CoverageGapReason, managed: boolean) {
     : answer;
 }
 
-const REPLAY = "JigPullThreadReplay";
+export const THREAD_REPLAY_OPERATION = "JigPullThreadReplay";
 
 /** Ask for pages of review threads again, only for what can change unseen. */
 function threadReplay(pages: readonly ThreadPage[]): PageRequest {
@@ -105,8 +105,8 @@ function threadReplay(pages: readonly ThreadPage[]): PageRequest {
       `threadPage${index}: reviewThreads(first: 100, after: $threads${index}) { nodes { id isResolved comments { totalCount } } pageInfo { hasNextPage } }`,
   );
   return {
-    operation: REPLAY,
-    query: `query ${REPLAY}($owner: String!, $name: String!, $number: Int!, ${declared.join(", ")}) {
+    operation: THREAD_REPLAY_OPERATION,
+    query: `query ${THREAD_REPLAY_OPERATION}($owner: String!, $name: String!, $number: Int!, ${declared.join(", ")}) {
       repository(owner: $owner, name: $name) {
         databaseId nameWithOwner
         owner { ... on User { databaseId } ... on Organization { databaseId } }
@@ -298,7 +298,9 @@ export async function gatherPull<F extends FoundPage>(
   if (
     !answer.ok &&
     ask.isCutShort(answer) &&
-    (part.requests > 1 || part.read.nextRequest() !== undefined)
+    (part.requests > 1 ||
+      part.earlierThreads > 1 ||
+      part.read.nextRequest() !== undefined)
   )
     parts.keep(key, part, ask.generation());
   return answer;
