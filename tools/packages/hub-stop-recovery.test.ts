@@ -12,10 +12,7 @@ import {
 import { createInboxItems } from "../../packages/hub/src/adapters/viewer/inbox-items.ts";
 import type { WaitReason } from "../../packages/hub/src/core/eligibility/index.ts";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
-import {
-  REPAIR_READ_BOUND_MS,
-  type RoundDecision,
-} from "../../packages/hub/src/drives/round.ts";
+import type { RoundDecision } from "../../packages/hub/src/drives/round.ts";
 import { reofferDispatches } from "../../packages/hub/src/program/dispatch.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
 import {
@@ -34,7 +31,8 @@ import { merged, openTakeover, PULL_WORK } from "./hub-takeover-fixture.ts";
 import { storeWork } from "./hub-work-fixture.ts";
 
 const MINUTE = 60_000;
-const DAY = 24 * 60 * MINUTE;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 const SLOW = 120_000;
 /** More tries than any limit of the Hub allows. */
 const MANY = 7;
@@ -531,7 +529,7 @@ test(
     await using on = await openTakeover();
     await on.takeOver();
     await on.read({ check: null });
-    const deadline = on.scratch.clock.now() + REPAIR_READ_BOUND_MS;
+    const deadline = on.scratch.clock.now() + HOUR;
     while (on.scratch.clock.now() < deadline - 5 * MINUTE) {
       on.scratch.advance(4 * MINUTE);
       await on.read({ check: null });
