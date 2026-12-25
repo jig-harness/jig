@@ -82,16 +82,21 @@ async function withPull(
   });
 }
 
-const opening = (hub: TestHub, status: string, evidence: object) =>
+const opening = (
+  hub: TestHub,
+  status: string,
+  evidence: object,
+  issue = ISSUE,
+) =>
   storeWork(hub, (db) => {
     db.run(
       `INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,'opening',1,NULL,NULL,'published',1)`,
-      [ISSUE, HOST],
+      [issue, HOST],
     );
     db.run(
       `INSERT INTO effect VALUES ('work','opening',?,1,?,'forge.write',?,'digest',1,?,?,1)`,
       [
-        ISSUE,
+        issue,
         "1".repeat(32),
         JSON.stringify({
           action: "pr-open",
@@ -144,6 +149,22 @@ test.each(["possibly-sent", "escalated"])(
   },
 );
 
+test("an opening in another repository says nothing of this one", async () => {
+  await withPull(async ({ hub, read, row }) => {
+    const [kind, forge, , number] = ISSUE.split(":");
+    opening(
+      hub,
+      "possibly-sent",
+      {},
+      [kind, forge, "R_other", number].join(":"),
+    );
+    await read({ paths: ["src/widget.ts"], headBranch: "feat/widget" });
+    expect((await row()).openedOutside).toBe(true);
+    await read();
+    expect((await row()).openedOutside).toBe(true);
+  });
+});
+
 test("a pull request that was handed over is no longer outside work", async () => {
   await using on = await openTakeover();
   await on.hub.admin.allowViewer({ ...terms, repositories: [REPO] });
@@ -185,6 +206,15 @@ test("a read that could not see every fact keeps the wait, unsaid", async () => 
   });
 });
 
+test("a partial read that sees GitHub hold it back starts the wait again", async () => {
+  await withPull(async ({ read, row }) => {
+    await read();
+    await read({ mergeState: "BLOCKED", coverage: "partial" });
+    const since = await read();
+    expect((await row()).readySinceMs).toBe(since);
+  });
+});
+
 test.each([
   ["a failed check", { failed: true }],
   ["a conflict", { conflict: true }],
@@ -205,6 +235,16 @@ test("a new head starts the wait again", async () => {
   await withPull(async ({ read, row }) => {
     await read();
     const since = await read({ head: "c".repeat(40) });
+    expect((await row()).readySinceMs).toBe(since);
+  });
+});
+
+test("another base starts the wait of outside work again", async () => {
+  await withPull(async ({ read, row }) => {
+    await read();
+    const since = await read({ ref: "other" });
+    expect((await row()).readySinceMs).toBe(since);
+    await read({ ref: "other" });
     expect((await row()).readySinceMs).toBe(since);
   });
 });

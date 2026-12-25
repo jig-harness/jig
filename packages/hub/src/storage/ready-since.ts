@@ -1,7 +1,7 @@
 // Scope: since when a pull request has been ready to merge without a break. The
 // record of each governed read carries it on, so a reader needs no history.
 import { sql } from "drizzle-orm/sql";
-import type { PullJudgment } from "../core/pull-readiness.ts";
+import { MERGES_NOW, type PullJudgment } from "../core/pull-readiness.ts";
 import { first, type Queries } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import type { SourceItemRef } from "./source-model.ts";
@@ -23,7 +23,7 @@ interface Read {
 }
 
 /** What a stored read says, where it has the expected form. */
-export function readySinceIn(
+function readySinceIn(
   body: Readonly<Record<string, unknown>> | undefined,
 ): ReadySince | undefined {
   const { headSha, sinceMs } = (body?.ready ?? {}) as Partial<ReadySince>;
@@ -31,6 +31,13 @@ export function readySinceIn(
     ? { headSha, sinceMs: Number(sinceMs) }
     : undefined;
 }
+
+/** The wait that a stored read leaves to one that saw this base. */
+export const waitOnBase = (
+  body: Readonly<Record<string, unknown>> | undefined,
+  baseRef: string | undefined,
+): ReadySince | undefined =>
+  body?.baseRef === baseRef ? readySinceIn(body) : undefined;
 
 /** The wait of the head that the item shows now. */
 export function waitFacts(
@@ -44,12 +51,12 @@ export function waitFacts(
 }
 
 /** Facts that a read could not see say nothing against the pull request. A
- * branch rule that holds it back at GitHub does. */
-const isUnknown = ({ verdict, mergeState }: Read) =>
+ * merge state in which GitHub holds it back does, in a partial read too. */
+const isUnblocked = ({ verdict, mergeState }: Read) =>
   verdict.reasons.every((reason) => reason === "evidence") &&
-  (!verdict.unread?.includes("branch-rules") ||
-    mergeState === null ||
-    mergeState === "UNKNOWN");
+  (mergeState === null ||
+    mergeState === "UNKNOWN" ||
+    MERGES_NOW.has(mergeState));
 
 /** Whether a hold, a stop or a running attempt of the Hub is in the way. */
 function isHeldHere(db: Queries, ref: SourceItemRef, nowMs: number): boolean {
@@ -68,7 +75,7 @@ function isHeldHere(db: Queries, ref: SourceItemRef, nowMs: number): boolean {
 }
 
 /** Since when it is ready, given what the read before this one recorded. A new
- * head, a blocker or a hold starts the wait again. */
+ * head, another base, a blocker or a hold starts the wait again. */
 export function readySince(
   db: Queries,
   ref: SourceItemRef,
@@ -76,9 +83,11 @@ export function readySince(
   read: Read,
 ): ReadySince | undefined {
   const { headSha, observedAtMs, isOpen, baseChanged, verdict } = read;
-  if (!isOpen || baseChanged || !isUnknown(read)) return undefined;
+  if (!isOpen || !isUnblocked(read)) return undefined;
   const kept =
-    before && (headSha === undefined || headSha === before.headSha)
+    before &&
+    !baseChanged &&
+    (headSha === undefined || headSha === before.headSha)
       ? before
       : undefined;
   const isReady = verdict.reasons.length === 0 && headSha !== undefined;

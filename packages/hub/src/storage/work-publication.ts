@@ -98,7 +98,7 @@ function pullState(
   return {
     ...(autoMergeUntilMs === undefined ? {} : { autoMergeUntilMs }),
     ...(baseChanged ? { baseChanged: true } : {}),
-    ...(!sharedOpenings && wasDoneOutside(db, own, branch)
+    ...(!sharedOpenings && wasDoneOutside(db, ref.partition, own, branch)
       ? { outside: true }
       : {}),
     ...(repoIds.length

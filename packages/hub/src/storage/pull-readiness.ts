@@ -48,7 +48,7 @@ import type {
   TrustedReadCommit,
 } from "./source-model.ts";
 
-import { readySince, readySinceIn, waitFacts } from "./ready-since.ts";
+import { readySince, waitFacts, waitOnBase } from "./ready-since.ts";
 import { standingObservation } from "./standing-merge.ts";
 import { PULL_READINESS as FAMILY, roundWaitOfRead } from "./round-waits.ts";
 
@@ -141,19 +141,16 @@ export function recordPullReadiness(
     complete,
     readiness: pullReadiness,
   });
-  const ready = readySince(
-    db,
-    ref,
-    readySinceIn(latestEvent(db, partition, FAMILY, target)?.body),
-    {
-      headSha,
-      observedAtMs,
-      isOpen: pull.state === "open",
-      baseChanged: !sameBase,
-      verdict,
-      mergeState: pullReadiness.mergeState,
-    },
-  );
+  const before = latestEvent(db, partition, FAMILY, target)?.body;
+  const baseRef = pull.approvalEvidence?.baseRef;
+  const ready = readySince(db, ref, waitOnBase(before, baseRef), {
+    headSha,
+    observedAtMs,
+    isOpen: pull.state === "open",
+    baseChanged: !sameBase,
+    verdict,
+    mergeState: pullReadiness.mergeState,
+  });
   const quiet = isQuiet(verdict);
   const expiresAtMs = observedAtMs + lifetimeMs(quiet);
   const { nowMs } = decidedNow({ nowMs: observedAtMs }, now);
@@ -173,7 +170,7 @@ export function recordPullReadiness(
       facts: pullReadiness,
       headSha,
       baseSha,
-      baseRef: pull.approvalEvidence?.baseRef,
+      baseRef,
       verdict,
       quiet,
       ...(roundWait ? { roundWait } : {}),
