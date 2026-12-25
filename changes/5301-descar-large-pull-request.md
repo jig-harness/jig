@@ -1,3 +1,7 @@
+---
+release: patch
+---
+
 ### Fixed
 
 - `/jig:descar` no longer stops because another open pull request changes more

@@ -109,9 +109,7 @@ describe("open-pr-docs", () => {
   });
 
   it("goes on when a large pull request touches no document", () => {
-    const list = ok(
-      JSON.stringify([pr(3, source, 101), pr(4, ["docs/a.md"])]),
-    );
+    const list = ok(JSON.stringify([pr(3, source, 101), pr(4, ["docs/a.md"])]));
     const api = pages([...source, "src/last.ts"]);
     expect(openPrDocs("docs", runner({ list, api }))).toEqual(["docs/a.md"]);
   });
