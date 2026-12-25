@@ -425,8 +425,8 @@ The directory stays out of backups and copies, and no secret or token is in a
 log, an error, the status file or an export.
 
 **Setup checks.** The command trades the credential for an access token and
-asks these in order. It writes nothing before the last one, so a refusal leaves
-the sign-in that was there. It takes the renewal's lock only after the
+asks these in order. Before the last one it writes nothing but the record of its
+calls, so a refusal leaves the sign-in that was there. It takes the renewal's lock only after the
 operator's `yes`, since nothing before that uses anything up: under the lock it
 reads again which account is kept, and writes. So a renewal never waits for a
 person.
@@ -451,18 +451,20 @@ holds for a 3LO app's account too.
 `jira-atlassian.ts`, the only one that sends to Atlassian for a sign-in
 ([ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md)). Each has a
 deadline of 15 seconds and a limit on the answer's size, and none is repeated in
-the same run. A renewal is one request. A setup is at most 70: one exchange, one
+the same run. A renewal is one request. A setup is at most 66: one exchange, one
 introspection, four single reads, up to ten pages of 50 projects and one read
-for each of at most 50 served projects; it ends after three minutes in all.
+for each of at most 50 served projects; they end after three
+minutes in all, before the operator is asked.
 
 The module uses the shared library's budget and cost ledger
 (`plugin/shared/outbound/`), with their database in the sign-in directory and
-the client ID as the credential's key. So each call is admitted before it is
+a hash of the client ID as the credential's key, as the library makes it. So each call is admitted before it is
 sent and recorded by name with its time and result, and a 429 ends the run and
 holds every later one until the time that Atlassian names, or for one minute if
 it names none. The page says `waiting` meanwhile. The Hub's and the dispatcher's
 own reads of Jira are counted where they are today, because neither may open
-root's files; both sides obey a 429.
+root's files. So a limit that one side meets is met once by the other too, which
+then holds its own calls.
 
 **Renewal.** `renew-tokens` keeps its lock, its deadline of 15 seconds, its
 start at half of the token's life and its way of writing. It sends
