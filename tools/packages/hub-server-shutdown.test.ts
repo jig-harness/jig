@@ -5,6 +5,7 @@ import {
   closeSync,
   existsSync,
   mkdtempSync,
+  readFileSync,
   readSync,
   rmSync,
   writeFileSync,
@@ -420,10 +421,11 @@ process.stderr.write = function(chunk, ...rest) {
 // A child that fills its standard error, then writes the deadline's records
 // and kills itself the way the Hub's deadline does. "blocking" leaves the
 // inherited descriptor as it came (a shell's pipe), "non-blocking" sets it so,
-// as the runtime does to a socket (the journal's).
+// as the runtime does to a socket (the journal's). Its own clock records when
+// it began writing the deadline's records and just before it killed itself.
 const LAST_WORDS_CHILD = `
 import { dlopen } from "bun:ffi";
-import { constants, openSync, writeSync } from "node:fs";
+import { constants, openSync, writeFileSync, writeSync } from "node:fs";
 import { reportShutdownDeadline } from ${JSON.stringify(
   join(import.meta.dir, "../../packages/hub/src/program/shutdown.ts"),
 )};
@@ -443,7 +445,13 @@ for (;;) {
   try { writeSync(fill, filler); } catch { break; }
 }
 writeSync(1, "full\\n");
+const recordsStartedAt = performance.now();
 const written = reportShutdownDeadline("shutdown.close-administration", 2_000);
+const dyingAt = performance.now();
+writeFileSync(
+  process.argv[3],
+  JSON.stringify({ recordsStartedAt, dyingAt, written }),
+);
 writeSync(1, \`written \${written}\\n\`);
 process.kill(process.pid, "SIGKILL");
 `;
@@ -501,25 +509,73 @@ const STDERR_KINDS = [
   { kind: "terminal", mode: "blocking", open: openTerminal },
 ] as const;
 
+/** What the child saw on its own clock: when it began writing the deadline's
+ * records, just before it killed itself, and whether all of them fit. */
+interface LastWordsMarks {
+  readonly recordsStartedAt: number;
+  readonly dyingAt: number;
+  readonly written: boolean;
+}
+
+type StderrReader =
+  | { readonly kind: "read-after"; readonly ms: number }
+  | { readonly kind: "stalled-until-exit"; readonly deadlineMs: number };
+
+interface FullStderrSeen {
+  readonly lines: string[];
+  readonly out: string;
+  readonly marks: LastWordsMarks | undefined;
+  readonly diedBeforeRead: boolean;
+  readonly exitedBeforeDeadline: boolean;
+  readonly waitedMs: number;
+}
+
+/** Scheduling slack around the child's own bound on waiting for a stalled
+ * reader, before the parent's exit deadline. */
+const KILL_SLACK_MS = 1_000;
+const EXIT_WAIT_MS = LAST_LINES_MS + 5_000;
+
+async function waitForExit(
+  child: Pick<Bun.Subprocess, "exited">,
+  deadlineMs: number,
+) {
+  const startedAt = performance.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const outcome = await Promise.race([
+      child.exited.then(() => "exited" as const),
+      new Promise<"late">((resolve) => {
+        timer = setTimeout(() => resolve("late"), deadlineMs);
+      }),
+    ]);
+    return {
+      exited: outcome === "exited",
+      waitedMs: performance.now() - startedAt,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function withFullStderr(
   stderr: (typeof STDERR_KINDS)[number],
-  readAfterMs: number,
-  check: (seen: {
-    lines: string[];
-    diedBeforeRead: boolean;
-    out: string;
-  }) => void,
+  reader: StderrReader,
+  check: (seen: FullStderrSeen) => void,
 ) {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-last-words-"));
   const pipe = stderr.open();
   try {
     const script = join(dir, "child.ts");
+    const marksPath = join(dir, "marks.json");
     writeFileSync(script, LAST_WORDS_CHILD);
-    const child = Bun.spawn([process.execPath, script, stderr.mode], {
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: pipe.write,
-    });
+    const child = Bun.spawn(
+      [process.execPath, script, stderr.mode, marksPath],
+      {
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: pipe.write,
+      },
+    );
     closeSync(pipe.write);
     const stdout = child.stdout.getReader();
     let out = "";
@@ -529,8 +585,21 @@ async function withFullStderr(
       out += new TextDecoder().decode(value);
     }
     expect(out).toContain("full\n");
-    await Bun.sleep(readAfterMs);
-    const diedBeforeRead = child.signalCode !== null || child.exitCode !== null;
+    let diedBeforeRead = true;
+    let exitedBeforeDeadline = true;
+    let waitedMs = 0;
+    if (reader.kind === "read-after") {
+      await Bun.sleep(reader.ms);
+      diedBeforeRead = child.signalCode !== null || child.exitCode !== null;
+    } else {
+      const exit = await waitForExit(child, reader.deadlineMs);
+      exitedBeforeDeadline = exit.exited;
+      waitedMs = exit.waitedMs;
+      if (!exitedBeforeDeadline) {
+        child.kill("SIGKILL");
+        await child.exited;
+      }
+    }
     let text = "";
     const buffer = Buffer.alloc(1 << 16);
     for (;;) {
@@ -544,8 +613,23 @@ async function withFullStderr(
       if (done) break;
       out += new TextDecoder().decode(value);
     }
+    let marks: LastWordsMarks | undefined;
+    if (existsSync(marksPath)) {
+      try {
+        marks = JSON.parse(readFileSync(marksPath, "utf8")) as LastWordsMarks;
+      } catch {
+        marks = undefined;
+      }
+    }
     expect(child.signalCode).toBe("SIGKILL");
-    check({ lines: text.split("\n"), diedBeforeRead, out });
+    check({
+      lines: text.split("\n"),
+      out,
+      marks,
+      diedBeforeRead,
+      exitedBeforeDeadline,
+      waitedMs,
+    });
   } finally {
     closeSync(pipe.read);
     rmSync(dir, { recursive: true, force: true });
@@ -556,19 +640,23 @@ for (const stderr of STDERR_KINDS) {
   test.skipIf(process.platform !== "linux")(
     `the deadline's records reach a lagging reader of a ${stderr.kind} before the kill`,
     async () => {
-      await withFullStderr(stderr, 100, ({ lines, diedBeforeRead, out }) => {
-        expect(diedBeforeRead).toBe(false);
-        expect(out).toContain("written true");
-        const deadlineAt = lines.findIndex(
-          (line) => recordOf(line)?.event === "hub.shutdown-deadline",
-        );
-        expect(deadlineAt).toBeGreaterThan(0);
-        expect(recordOf(lines[deadlineAt - 1])).toEqual({
-          event: "hub.shutdown-step",
-          step: "shutdown.close-administration",
-          milliseconds: 2_000,
-        });
-      });
+      await withFullStderr(
+        stderr,
+        { kind: "read-after", ms: 100 },
+        ({ lines, diedBeforeRead, out }) => {
+          expect(diedBeforeRead).toBe(false);
+          expect(out).toContain("written true");
+          const deadlineAt = lines.findIndex(
+            (line) => recordOf(line)?.event === "hub.shutdown-deadline",
+          );
+          expect(deadlineAt).toBeGreaterThan(0);
+          expect(recordOf(lines[deadlineAt - 1])).toEqual({
+            event: "hub.shutdown-step",
+            step: "shutdown.close-administration",
+            milliseconds: 2_000,
+          });
+        },
+      );
     },
     30_000,
   );
@@ -578,9 +666,21 @@ for (const stderr of STDERR_KINDS) {
     async () => {
       await withFullStderr(
         stderr,
-        LAST_LINES_MS + 2_000,
-        ({ diedBeforeRead }) => {
-          expect(diedBeforeRead).toBe(true);
+        { kind: "stalled-until-exit", deadlineMs: EXIT_WAIT_MS },
+        ({ exitedBeforeDeadline, waitedMs, marks }) => {
+          if (!exitedBeforeDeadline)
+            throw new Error(
+              `the child did not exit within ${EXIT_WAIT_MS} ms of filling standard error; ` +
+                `the parent waited ${Math.round(waitedMs)} ms; child marks: ${
+                  marks === undefined ? "none" : JSON.stringify(marks)
+                }`,
+            );
+          if (marks === undefined) throw new Error("the child left no marks");
+          // Measured on the child's own clock: time the parent's event loop
+          // may take to see the exit cannot stretch it.
+          const tookMs = marks.dyingAt - marks.recordsStartedAt;
+          expect(tookMs).toBeLessThanOrEqual(LAST_LINES_MS + KILL_SLACK_MS);
+          expect(marks.written).toBe(false);
         },
       );
     },
