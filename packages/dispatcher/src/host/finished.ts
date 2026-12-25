@@ -1,9 +1,9 @@
 // Scope: the outcome and remaining lease an execution hands to its publisher.
-import { mkdirSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { WorkResultRequest } from "@jig/protocol/contract";
 import type { HostPorts, LaunchLedger } from "./attempt.ts";
-import type { Runner } from "./config.ts";
+import type { HostConfig, Runner } from "./config.ts";
 import type { Answer, HarnessSession, Order } from "./harness.ts";
 import type { Grant, HostHub, ReleaseReason } from "./hub.ts";
 import type { KeptLease } from "./lease.ts";
@@ -47,6 +47,12 @@ export interface FinishPorts {
   readonly asked?: (
     held: Pick<Finished, "offer" | "grant">,
     answer: Extract<Answer, { kind: "asked" }>,
+  ) => void;
+  /** Keep the result that a repair round or a follow-up ended with, before its
+   * session ends, so that the next process of this host can publish it. */
+  readonly proposed?: (
+    held: Pick<Finished, "offer" | "grant">,
+    answer: Extract<Answer, { kind: "proposed" }>,
   ) => void;
   /** Tell the Hub of a refusal that an earlier process left in its slot. False
    * when the Hub does not take it. */
@@ -107,11 +113,11 @@ export type UndoClaim = (
   lease?: ClaimUndoLease,
 ) => Promise<"worker-exit-pending" | undefined>;
 
-/** Keep a question, a pickup's runner refusal, or a claimed issue's refusal on
- * disk before anything else is done. The slot still names the process, which
+/** Keep a question, the result of a round or a follow-up, a pickup's runner
+ * refusal, or a claimed issue's refusal on disk before anything else is done. The slot still names the process, which
  * may still run. */
 function keepAnswer(
-  ports: Pick<FinishPorts, "asked">,
+  ports: Pick<FinishPorts, "asked" | "proposed">,
   slot: Slot,
   { offer, grant }: Pick<Finished, "offer" | "grant">,
   answer: Answer,
@@ -119,6 +125,7 @@ function keepAnswer(
   refused: Refused | undefined,
 ) {
   if (answer.kind === "asked") ports.asked?.({ offer, grant }, answer);
+  if (answer.kind === "proposed") ports.proposed?.({ offer, grant }, answer);
   if (
     !refused ||
     (!claim && !refused.account && !pickupRefusalRelease(refused))
@@ -135,7 +142,7 @@ function keepAnswer(
 
 /** Give recovery the same refusal as admission before ending the session. */
 export function workerEnd(
-  ports: Pick<FinishPorts, "asked">,
+  ports: Pick<FinishPorts, "asked" | "proposed">,
   runners: AttemptRunners,
 ) {
   return async (
@@ -242,6 +249,31 @@ export async function interruptedLaunch(
   return "runner-budget-exhausted";
 }
 
+type Places = Pick<HostConfig, "attempts" | "unpublished">;
+
+/** Where what an agent left outlives its attempt. */
+export const unpublishedFiles = ({ unpublished }: Places, leaseId: string) =>
+  join(unpublished, leaseId);
+
+/** Move what the agent left out of the attempt's directory. */
+function moveOutput(places: Places, leaseId: string) {
+  mkdirSync(places.unpublished, { recursive: true, mode: 0o700 });
+  renameSync(
+    join(places.attempts, leaseId, OUTPUT),
+    unpublishedFiles(places, leaseId),
+  );
+}
+
+/** Do it for a process that ended before it could. Only once nothing of the
+ * attempt still runs. */
+export function moveLeftOutput(places: Places, leaseId: string) {
+  if (
+    !existsSync(unpublishedFiles(places, leaseId)) &&
+    existsSync(join(places.attempts, leaseId, OUTPUT))
+  )
+    moveOutput(places, leaseId);
+}
+
 /** Save the proposal before reporting the worker exit, then hand it to
  * publication. Return the pickup if the runner could not start. */
 export async function finishExecution(
@@ -257,12 +289,9 @@ export async function finishExecution(
   const { offer, grant, answer, signal } = result;
   const { config } = ports;
   const root = join(config.attempts, grant.leaseId);
-  const files = join(config.unpublished, grant.leaseId);
+  const files = unpublishedFiles(config, grant.leaseId);
   try {
-    if (answer.kind === "proposed") {
-      mkdirSync(config.unpublished, { recursive: true, mode: 0o700 });
-      renameSync(join(root, OUTPUT), files);
-    }
+    if (answer.kind === "proposed") moveOutput(config, grant.leaseId);
   } finally {
     await reportExit?.();
   }

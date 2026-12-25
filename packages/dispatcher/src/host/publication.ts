@@ -22,7 +22,11 @@ import {
 } from "../publisher/publish.ts";
 import { LinearRateLimited, Unanswered } from "../publisher/problem.ts";
 import type { PublicationClaim } from "../publisher/proposal.ts";
-import { publisherDirectory } from "../publisher/publications.ts";
+import {
+  openPublications,
+  publisherDirectory,
+} from "../publisher/publications.ts";
+import { keepResult } from "../publisher/recovery.ts";
 import { hubResults, measuredResult } from "../publisher/results.ts";
 import {
   checkTokens,
@@ -31,7 +35,7 @@ import {
   SettingsProblem,
 } from "../publisher/settings.ts";
 import type { HostPorts } from "./attempt.ts";
-import type { Finished } from "./finished.ts";
+import { type Finished, moveLeftOutput, unpublishedFiles } from "./finished.ts";
 import type { HostConfig } from "./config.ts";
 import {
   type HostHub,
@@ -52,6 +56,11 @@ import {
 import { ProgramFailed, ToolFailed } from "./process.ts";
 import { roundOf } from "./round.ts";
 import { measuredIn } from "./usage.ts";
+
+/** How long the next process looks for the end of an agent whose result is
+ * kept. The attempt's lease is not renewed meanwhile. */
+const EXIT_TRIES = 30;
+const EXIT_MS = 1_000;
 
 type Recovery = Omit<
   Finished,
@@ -74,6 +83,7 @@ type Effects = Pick<
   | "ledger"
   | "finish"
   | "asked"
+  | "proposed"
   | "refused"
   | "measure"
   | "refuses"
@@ -215,6 +225,22 @@ export function hostEffects(
         const reason = String(error);
         log("recovery-failed", { workId, attempt, effectKind, reason });
       }
+  }
+  /** Whether nothing of an attempt still runs. The process that kept its result
+   * may have ended before it saw the agent's session end. */
+  async function agentEnded(
+    { workId, attempt }: PublicationClaim,
+    signal: AbortSignal,
+  ) {
+    const ended = () =>
+      ledger.launchEnded(workId, attempt) ||
+      !ledger.history(workId, attempt).some(({ slot }) => slot === "launch");
+    for (let left = EXIT_TRIES; left > 0 && !ended(); left -= 1) {
+      await sleep(EXIT_MS, signal);
+      if (signal.aborted) return false;
+      await recover();
+    }
+    return ended();
   }
   const report = hubResults(hub.client, hub.self);
   const publisher = createPublisher({
@@ -369,6 +395,11 @@ export function hostEffects(
     const history = () => ledger.history(workId, attempt);
     if (!publisher.canResume({ claim }, history())) return undefined;
     return async (lease) => {
+      if (!(await agentEnded(claim, lease.signal))) {
+        log("unpublished", { workId, attempt, reason: "agent-may-run" });
+        return "host-shutdown";
+      }
+      moveLeftOutput(config, leaseId);
       const ended = await publisher
         .resume(
           {
@@ -394,7 +425,7 @@ export function hostEffects(
         });
       if (ended === "refused") return "host-shutdown";
       if (ended?.state === "published")
-        rmSync(join(config.unpublished, leaseId), {
+        rmSync(unpublishedFiles(config, leaseId), {
           recursive: true,
           force: true,
         });
@@ -472,6 +503,16 @@ export function hostEffects(
     asked(held, { question }) {
       const claim = claimOf(held);
       if (claim) publisher.questions.keep(claim, question);
+    },
+    proposed(held, { proposal }) {
+      const claim = claimOf(held);
+      if (!claim) return;
+      const files = unpublishedFiles(config, claim.leaseId);
+      const publications = openPublications(publisherDirectory(state));
+      keepResult(claim, publications.of(instanceId, claim), {
+        proposal,
+        files,
+      });
     },
     async refused(held, refused, signal) {
       const claim = claimOf(held);

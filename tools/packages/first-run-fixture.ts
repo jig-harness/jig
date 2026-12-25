@@ -51,7 +51,9 @@ const OWNER = "front:owner@example.com";
 const RENEW_MS = 60_000;
 
 /** A request of the dispatcher to the Hub whose body holds `has`. The
- * dispatcher dies before it is sent, or once its answer is there. */
+ * dispatcher dies before it is sent, or once its answer is there. The path
+ * `ANSWER` is the line in which the harness hands over the agent's result: the
+ * dispatcher dies as soon as it did all it does at once with that line. */
 export interface Cut {
   readonly path: string;
   readonly has?: string;
@@ -68,18 +70,22 @@ interface Proposal {
 
 type Event = Record<string, unknown> & { event: string };
 
+const ANSWER = "harness answer";
 const RESULT = "/v1/work/result";
 const RECONCILE = "/v1/effect/reconcile";
 
-/** Every request between the end of an agent and the end of its attempt that
+/** Every step between the end of an agent and the end of its attempt that
  * publishes `effects`, by a word of each and the proof of its end. The journal
  * gives an effect three tries, so one run cuts either how each is reserved or
- * how it is consumed. */
+ * how it is consumed. One run begins with the agent's answer, so that a later
+ * process sees the agent's end, and the other with the end that the first
+ * process saw. */
 export const cutsOf = (
   effects: readonly (readonly [effect: string, proof: string])[],
   admission: "reserve" | "consume",
 ): readonly Cut[] =>
   [
+    { path: RECONCILE, has: '"kind":"launch-exited"' },
     { path: RESULT, has: '"resultKind":"proposal"' },
     ...effects.flatMap(([effect, proof]) => [
       {
@@ -91,7 +97,9 @@ export const cutsOf = (
     ]),
     { path: RESULT, has: '"resultKind":"terminal"' },
     { path: "/v1/lease/release" },
-  ].flatMap((cut) => [cut, { ...cut, after: true as const }]);
+  ]
+    .flatMap((cut): Cut[] => [cut, { ...cut, after: true }])
+    .toSpliced(0, 0, ...(admission === "reserve" ? [{ path: ANSWER }] : []));
 
 const has =
   <Key extends string>(key: Key) =>
@@ -237,6 +245,21 @@ const { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeF
 const restartGate = ${JSON.stringify(restartGate)};
 const restartBy = performance.now() + 20_000;
 while (existsSync(restartGate) && performance.now() < restartBy) await Bun.sleep(20);
+const parse = JSON.parse;
+const cutsAt = ${JSON.stringify(cutsFile)};
+JSON.parse = (text, ...rest) => {
+  const value = parse(text, ...rest);
+  if (/^[a-z]+[.][a-z.]*proposed$/.test(value?.kind) && existsSync(cutsAt)) {
+    const [cut, ...later] = parse(readFileSync(cutsAt, "utf8"));
+    if (cut?.path === ${JSON.stringify(ANSWER)})
+      setImmediate(() => {
+        writeFileSync(cutsAt + ".tmp", JSON.stringify(later));
+        renameSync(cutsAt + ".tmp", cutsAt);
+        process.kill(process.pid, "SIGKILL");
+      });
+  }
+  return value;
+};
 const fetch = globalThis.fetch;
 globalThis.fetch = Object.assign((url, options) => {
   const heldReads = ${JSON.stringify(heldReads)};
