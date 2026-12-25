@@ -1,5 +1,5 @@
 /** A test process that ends normally takes its own fixture registration with it. */
-import { readdirSync, rmSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { errnoCode, failureFields } from "../../../../plugin/shared/errors.ts";
 import {
@@ -9,10 +9,11 @@ import {
   type ProcessIdentity,
 } from "../../../../plugin/shared/liveness.ts";
 import { log } from "../../../../plugin/shared/log.ts";
-import { attempt, ok } from "../../../../plugin/shared/outcome.ts";
+import { ok } from "../../../../plugin/shared/outcome.ts";
 import {
   recordFixtureNameChange,
   removeFixtureRegistration,
+  removeIsolatedRegistrations,
   scopeName,
   visitFixtureRegistryNames,
   withFixtureNameIndex,
@@ -127,11 +128,7 @@ export function releaseFixtureRegistration(
         ),
       RELEASE_WAIT_MS,
     );
-    // Out of the store already: what cannot be deleted is a collection's remainder.
-    for (const path of isolated)
-      attempt("fixture-retirement", "Cannot remove a registration", () =>
-        rmSync(path, { recursive: true, force: true }),
-      );
+    removeIsolatedRegistrations(isolated);
     if (released.ok) return released.value;
     log.debug("A finished test run left its fixture registration", {
       registry,

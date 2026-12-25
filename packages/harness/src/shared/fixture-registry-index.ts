@@ -364,6 +364,20 @@ export function fixtureRegistryUsage(
     : ok({ count: counted.value, limit: fixtureRegistryLimit() });
 }
 
+/** The size of a store other processes are writing, counted from its names without any lock. */
+export function describeFixtureRegistry(
+  store = testFixtureRegistryRoot(),
+): string {
+  let count = 0;
+  const counted = attempt("fixture-index", "Cannot count the registry", () =>
+    visitFixtureRegistryNames(store, () => {
+      count++;
+      return true;
+    }),
+  );
+  return `the registry holds ${counted.ok ? count : "an unreadable number of"} registrations against its bound of ${fixtureRegistryLimit()}`;
+}
+
 /**
  * Retired registrations move here before anything inside them is removed.
  * The rename is atomic, so a killed removal leaves either the whole
@@ -403,6 +417,18 @@ export function removeFixtureRegistration(
 
 function removeIsolatedRegistration(path: string): void {
   rmSync(path, { recursive: true, force: true });
+}
+
+/** Delete what left the store under a lock released since; a failure leaves a remainder for collection. */
+export function removeIsolatedRegistrations(paths: string[]): void {
+  for (const path of paths) {
+    const removed = attempt(
+      "fixture-retirement",
+      "Cannot remove a retired fixture registration",
+      () => removeIsolatedRegistration(path),
+    );
+    if (!removed.ok) swallow(removed.failure.cause, removed.failure.reason);
+  }
 }
 
 export function scopeName(root: string): string {

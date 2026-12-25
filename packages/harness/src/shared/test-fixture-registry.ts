@@ -52,6 +52,7 @@ import {
   type FixtureNameIndex,
   recordFixtureNameChange,
   removeFixtureRegistration,
+  removeIsolatedRegistrations,
   scopeName,
   testFixtureRegistryRoot,
   visitFixtureRegistryNames,
@@ -138,12 +139,14 @@ export function registerFixtureScope(
     registry: join(store, randomUUID()),
     node: randomUUID(),
   };
+  const isolated: string[] = [];
   const indexed = retryFixtureGcAdmission(() =>
     withFixtureNameIndex(
       store,
       (index): Outcome<FixtureMembership> => {
         const limit = fixtureRegistryLimit();
-        if (index.count() === limit) makeFixtureRoom(store, limit, index);
+        if (index.count() === limit)
+          makeFixtureRoom(store, limit, index, isolated);
         if (index.count() >= limit)
           return failed(
             "fixture-registry-full",
@@ -157,6 +160,7 @@ export function registerFixtureScope(
       (body) => exclusiveFixtureGcLock(fixtureLockRoot(store), body),
     ),
   );
+  removeIsolatedRegistrations(isolated);
   return indexed.ok ? indexed.value : indexed;
 }
 
@@ -194,6 +198,7 @@ function makeFixtureRoom(
   store: string,
   limit: number,
   index: FixtureNameIndex,
+  isolated: string[],
 ): void {
   const { names } = index.page("admission_cursor", ADMISSION_PAGE);
   const deadline = performance.now() + ADMISSION_MS;
@@ -219,7 +224,8 @@ function makeFixtureRoom(
         unproven.push(`${name}: ${proof.reason}`);
       continue;
     }
-    if (!deleteFixtureRegistration(registry, true).ok) continue;
+    const isolate = (path: string) => void isolated.push(path);
+    if (!deleteFixtureRegistration(registry, true, isolate).ok) continue;
     index.remove(name);
     if (index.count() <= Math.max(0, limit - ADMISSION_HEADROOM)) break;
   }
@@ -795,11 +801,12 @@ export function fixtureRetirementProof(
 function deleteFixtureRegistration(
   registry: string,
   reportFailure = false,
+  remove?: (path: string) => void,
 ): Outcome<void> {
   const result = attempt(
     "fixture-retirement",
     "Cannot retire fixture registration",
-    () => removeFixtureRegistration(registry),
+    () => removeFixtureRegistration(registry, remove),
   );
   if (!result.ok && reportFailure)
     log.warn(result.failure.reason, {

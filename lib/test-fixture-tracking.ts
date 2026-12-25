@@ -8,7 +8,7 @@ import {
   wrapShellTemplate,
 } from "../plugin/shared/fixture-observer.ts";
 import { JigError } from "../plugin/shared/errors.ts";
-import { fixtureRegistryUsage } from "../packages/harness/src/shared/fixture-registry-index.ts";
+import { describeFixtureRegistry } from "../packages/harness/src/shared/fixture-registry-index.ts";
 import { releaseFixtureRegistration } from "../packages/harness/src/shared/fixture-release.ts";
 import { gcAdmissionBusy } from "../packages/harness/src/shared/gc-lock.ts";
 import {
@@ -138,9 +138,8 @@ function staysReportOnly(
       code === "fixture-registry-full" ||
       code === "fixture-stale-collector")
   ) {
-    const usage = busy ? fixtureRegistryUsage() : undefined;
-    const size = usage?.ok
-      ? ` (the registry holds ${usage.value.count} registrations against its bound of ${usage.value.limit}; if this repeats, run jig gc --kind scratch --collect)`
+    const size = busy
+      ? ` (${describeFixtureRegistry()}; if this repeats, run jig gc --kind scratch --collect)`
       : "";
     console.warn(
       `[test-fixtures] ${reason}${size}; the scope remains report-only: ${root}`,
