@@ -85,12 +85,40 @@ test("a start waits for a slow close of its database, and names the lock of one 
       );
       expect(stdout + stderr).not.toContain(config.databasePath);
     }
-    // Longer than one statement of a serving Hub waits.
+    // The Hub says that it is about to wait. The lock stays longer than one
+    // statement of a serving Hub waits.
+    const waiting = join(cwd, "waiting");
+    const preload = join(cwd, "tell-wait.js");
+    writeFileSync(
+      preload,
+      `import { Database } from "bun:sqlite";
+      import { writeFileSync } from "node:fs";
+      const run = Database.prototype.run;
+      Database.prototype.run = function (statement, ...args) {
+        const result = run.call(this, statement, ...args);
+        if (statement.startsWith("PRAGMA busy_timeout"))
+          writeFileSync(${JSON.stringify(waiting)}, "");
+        return result;
+      };`,
+    );
     using held = lockWhole(config.databasePath);
-    const release = setTimeout(() => held[Symbol.dispose](), 2_000);
+    let release: Timer | undefined;
+    const poll = setInterval(() => {
+      if (!existsSync(waiting)) return;
+      clearInterval(poll);
+      release = setTimeout(() => held[Symbol.dispose](), 1_500);
+    }, 5);
     try {
-      await serve(async () => undefined, { overrides: recovery });
+      const logs = await serve(async () => undefined, {
+        overrides: recovery,
+        preload,
+      });
+      const verified = logs.find(
+        ({ fields }) => fields.name === "startup.verify",
+      );
+      expect(verified?.fields.milliseconds).toBeGreaterThan(1_400);
     } finally {
+      clearInterval(poll);
       clearTimeout(release);
     }
   });

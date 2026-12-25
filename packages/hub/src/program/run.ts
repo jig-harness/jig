@@ -20,7 +20,13 @@ import {
   viewerRepositories,
 } from "./connectors-config.ts";
 import { createDispatch } from "./dispatch.ts";
-import { checked, checkedAsync, diagnostic, Refusal } from "./failure.ts";
+import {
+  atStep,
+  checked,
+  checkedAsync,
+  diagnostic,
+  Refusal,
+} from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
 import {
   githubCloseLabelsFor,
@@ -106,8 +112,10 @@ function viewerPickupLabels(source: IssueSource | undefined): string[] {
   );
 }
 
-/** How long a start waits for a program that is closing the database. A slow
- * disk can keep it at that for seconds, and nothing is served yet. */
+/** How long each opening of the database waits for a program that is closing
+ * it. A slow disk can keep it at that for seconds, and nothing is served yet.
+ * A lock that stays ends the start at the first wait. No signal handler is
+ * installed before the listeners, so a stop ends a start that waits at once. */
 const START_WAIT_MS = 10_000;
 
 // Starting never creates a database, and it never adopts one that provisioning
@@ -931,6 +939,7 @@ export async function run(command: "start" | "provision", args: string[]) {
       clock,
       log: (input) => logger.log(input),
       sinceMs: startedAtMs,
+      refused: atStep,
     });
     startup.record("startup.config", startedAtMs);
     if (!loaded.ok) {

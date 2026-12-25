@@ -149,7 +149,7 @@ export function atStep(step: string, error: unknown): unknown {
   )
     return error;
   const problem = problemOf(failure.cause);
-  const locked = /^SQLITE_(BUSY|LOCKED)/.test(problem)
+  const locked = /^(busy$|SQLITE_(BUSY|LOCKED))/.test(problem)
     ? ". Another program kept the database locked. End it, then start the Hub again"
     : "";
   return new Refusal(
