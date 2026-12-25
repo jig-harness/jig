@@ -2589,11 +2589,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "d7d675cd23c6319aab7e4771037abe6feaf99f30a8a164573cca391ac024080d",
+      "specSha256": "7d23e50851161c6a3fa14c6e5466608462cbd20fbae737f7263748f353253e0b",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "Naming the failed checks and the unread facts of the last read, for a viewer that asks for them, adds no permission, decision or stored state change."
+      "unchangedReason": "Naming the failed checks, the open findings and the unread facts of the last read, for a viewer that asks for them, adds no permission, decision or stored state change."
     },
     {
       "id": "OP-VIEW-19",

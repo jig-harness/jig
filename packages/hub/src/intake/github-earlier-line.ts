@@ -2,10 +2,11 @@
 // opened, read whole. That line keeps its records in them, wherever they are.
 import {
   type EarlierComment,
-  type EarlierLine,
   earlierLineOf,
   isVouched,
 } from "@jig/protocol/earlier-line";
+import { digestBytes } from "../recovery-log/integrity.ts";
+import type { PullFollowupRecords } from "../core/pull-readiness.ts";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import { answerErrors, members, nextCursor, wholeList } from "./graphql.ts";
@@ -41,6 +42,31 @@ const commentsOf = (connection: unknown) =>
     ),
   );
 
+/** A Hub publisher writes this mark on the issue, which can be the pull
+ * request itself. A bare mention of a mark in a comment carries no authority. */
+const HUB_FOLLOWUP = /^<!-- jig:followup [0-9a-f]{32} -->$/;
+
+function recordsOf(comments: readonly EarlierComment[]): PullFollowupRecords {
+  const prior = earlierLineOf(comments);
+  const hub = comments.filter(({ body }) => {
+    const text = body.trimEnd();
+    return HUB_FOLLOWUP.test(text.slice(text.lastIndexOf("\n") + 1));
+  });
+  const publisherReports = hub.flatMap(({ body, vouched }) =>
+    vouched ? [digestBytes(new TextEncoder().encode(body))] : [],
+  );
+  return {
+    ...prior,
+    ...(publisherReports.length ? { publisherReports } : {}),
+    ...(hub.length > publisherReports.length
+      ? { publisherReportUnproven: true }
+      : {}),
+  };
+}
+
+const needsCommentPermissions = (records: PullFollowupRecords) =>
+  records.followupUnproven || records.publisherReportUnproven;
+
 /** What the earlier line recorded on this pull request, or null when it has too
  * many comments to know. `pull` holds the first page of them, without what the
  * authors may do. They are read again where that decides. */
@@ -49,12 +75,15 @@ export async function readEarlierLine(
   address: Readonly<Record<string, string>>,
   repositoryId: string,
   pull: Json,
-): Promise<ReadOutcome<EarlierLine | null>> {
+): Promise<ReadOutcome<PullFollowupRecords | null>> {
   const first = object(pull.witnessComments);
   const known = commentsOf(first);
   if (!known) return unread("incomplete-read");
-  const line = earlierLineOf(known);
-  if (object(first?.pageInfo)?.hasNextPage === false && !line.followupUnproven)
+  const line = recordsOf(known);
+  if (
+    object(first?.pageInfo)?.hasNextPage === false &&
+    !needsCommentPermissions(line)
+  )
     return ok(line);
   const number = Number(pull.number);
   const comments: EarlierComment[] = [];
@@ -80,7 +109,7 @@ export async function readEarlierLine(
     )
       return unread("incomplete-read");
     comments.push(...more);
-    if (next === null) return ok(earlierLineOf(comments));
+    if (next === null) return ok(recordsOf(comments));
     cursor = next;
   }
   return ok(null);

@@ -540,7 +540,10 @@ async function authenticateRequest(
     accountWindowDuration: headers.get("x-jig-account-window-duration") === "1",
     askMergeAgain: headers.get("x-jig-merge-ask-again") === "1",
     mergeWaitReason: headers.get("x-jig-merge-wait-reason") === "1",
-    mergeBlockers: headers.get("x-jig-merge-blockers") === "1",
+    mergeBlockers: ["1", "2"].includes(
+      headers.get("x-jig-merge-blockers") ?? "",
+    ),
+    mergeFindings: headers.get("x-jig-merge-blockers") === "2",
     shownOccurrence: headers.get("x-jig-shown-occurrence") === "1",
     ...deliveryHint(listener, headers, target.path),
     ...(isSignInRoute(listener, target.path)
