@@ -41,6 +41,7 @@ import {
   forViewer,
   obstacleOf,
   offerObstacleAfterReading,
+  type OfferHub,
   pullReaderOf,
   type RefusalReader,
 } from "./linked-pulls.ts";
@@ -149,10 +150,7 @@ const routeRefused = (refusal: RouteRefusal) =>
  * `requireVisible` refuses a repository that the reader may not see, before
  * anything is said of the labels that lead there. */
 export async function routedTarget(
-  hub: Pick<
-    RecoveredHubStorage,
-    "offerObstacle" | "readUpToDate" | "sourceItem" | "linkedPullsInTheWay"
-  >,
+  hub: OfferHub & Pick<RecoveredHubStorage, "readUpToDate" | "sourceItem">,
   source: IssueSource,
   target: DispatchTarget,
   reader: RefusalReader,

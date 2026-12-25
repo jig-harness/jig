@@ -24,6 +24,10 @@ import {
   type ViewerWorkRows,
 } from "../../storage/index.ts";
 import {
+  CARRY_OVER_LATE,
+  carryClosedPulls,
+} from "../../viewer/closed-pulls.ts";
+import {
   asSentence,
   forViewer,
   pullOpenReason,
@@ -169,6 +173,8 @@ export function createRecoveredViewerWorkStore(
     ): Promise<ViewerResult<T>> {
       /** The work whose retry a pull request in the way refused. */
       let pullOpen: string | undefined;
+      /** The same, where an earlier attempt of the Hub opened it. */
+      let published: string | undefined;
       const decision = (
         rows: ViewerWorkRows,
       ): ViewerWorkDecision<ViewerResult<T>> => {
@@ -256,6 +262,8 @@ export function createRecoveredViewerWorkStore(
             });
             if (refusal === undefined) return succeed(undefined);
             if (refusal.code === "pull-open") pullOpen = request.payload.workId;
+            if (refusal.code === "already-published")
+              published = request.payload.workId;
             return refusal.code === "person-required"
               ? refuse(
                   "outside-scope",
@@ -268,10 +276,23 @@ export function createRecoveredViewerWorkStore(
       };
       const attempt = async () => {
         pullOpen = undefined;
+        published = undefined;
         const outcome = await storage.decideViewerWork(identity.key, decision);
         return outcome.ok ? outcome.value : failure(outcome.code);
       };
-      const first = await attempt();
+      let first = await attempt();
+      const refusedWork = published ?? pullOpen;
+      if (refusedWork === undefined) return first;
+      // One that closed a moment ago may not be carried over yet.
+      const carried = await carryClosedPulls(
+        storage,
+        refusedWork,
+        "retry",
+        signal,
+      );
+      if (carried === "late" && published !== undefined)
+        return refuse("hub-busy", asSentence(CARRY_OVER_LATE));
+      if (carried === "carried") first = await attempt();
       const workId = pullOpen;
       if (workId === undefined) return first;
       const reader = forViewer(pullReader, access, verifyAccess);
