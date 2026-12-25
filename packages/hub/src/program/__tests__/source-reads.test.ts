@@ -2,6 +2,7 @@
 import { expect, test } from "bun:test";
 import { type ConfiguredSource, configuredSource } from "../../intake/index.ts";
 import { createCredentialRefusals } from "../credential-refusals.ts";
+import type { DeliveryTimes } from "../delivery-times.ts";
 import { createSourceReads } from "../source-reads.ts";
 
 const MINUTE = 60_000;
@@ -11,14 +12,14 @@ const target = (repoId: string) => ({
   ownerId: "10",
   repoId,
 });
-const tracker = (instance: string, namespace: string, repoId?: string) =>
+const tracker = (instance: string, namespace: string, ...repoIds: string[]) =>
   configuredSource(
     {
       kind: "tracker",
       trackerInstanceId: instance,
       trackerNamespace: namespace,
     },
-    repoId === undefined ? undefined : [target(repoId)],
+    repoIds.length === 0 ? undefined : repoIds.map(target),
   );
 const repository = (repoId: string) =>
   configuredSource({ kind: "repository", ...target(repoId) });
@@ -32,6 +33,7 @@ function open(sources: readonly ConfiguredSource[] = [WIDGETS, TEAM]) {
     read: new Map<ConfiguredSource, number>(),
     scanned: undefined as number | undefined,
     asked: 0,
+    took: undefined as DeliveryTimes | undefined,
   };
   const refusals = createCredentialRefusals({ nowMs: () => hub.now });
   const reads = createSourceReads({
@@ -55,7 +57,7 @@ function open(sources: readonly ConfiguredSource[] = [WIDGETS, TEAM]) {
     refusals,
     short: () => hub.short,
     readAt: (source) => hub.read.get(source),
-    deliveries: { lastHour: () => undefined },
+    deliveries: { lastHour: () => hub.took },
     nowMs: () => hub.now,
   });
   return { hub, refusals, of: (...ids: string[]) => reads(new Set(ids)) };
@@ -141,4 +143,31 @@ test("the ages change once a minute at most, a state at once", () => {
   expect(of("101")).toMatchObject([
     { state: "failing", readAtMs: NOW + 30_000 },
   ]);
+});
+
+test("deliveries are counted only for a viewer who sees every repository they go to", () => {
+  const SHARED = tracker("workspace-1", "team-1", "101", "102");
+  const LOOSE = tracker("jira.site-1", "private-team");
+  const { hub, of } = open([WIDGETS, SHARED, LOOSE]);
+  hub.took = { count: 3, averageMs: 5, slowestMs: 9 };
+  const counted = (...ids: string[]) =>
+    of(...ids).map(({ source, name, deliveries }) => [
+      source,
+      name,
+      deliveries?.count,
+    ]);
+  // The team's count would tell of the other repository's issues.
+  expect(counted("101")).toEqual([
+    ["jira", "no-repository", undefined],
+    ["github", "sample/widgets", 3],
+    ["linear", "sample/widgets", undefined],
+  ]);
+  expect(counted("101", "102")).toEqual([
+    ["jira", "no-repository", undefined],
+    ["linear", "sample/gadgets", 3],
+    ["github", "sample/widgets", 3],
+    ["linear", "sample/widgets", 3],
+  ]);
+  // A team that goes to no repository is not named to anybody.
+  expect(JSON.stringify(of("101", "102"))).not.toContain("private-team");
 });

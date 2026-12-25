@@ -3604,7 +3604,10 @@ the reads fail, so the age grows.
 with their average and slowest time. A time runs from the receipt stored with
 the delivery until the read that covered it was durable, so a wait over a
 restart counts whole. A delivery that still waits is not counted; the state and
-the age show why. The times are kept in memory and begin anew with a start.
+the age show why. A viewer gets them only with `health.read` for every
+repository that the source's items go to: for a tracker team that goes to
+several, all of them, and for one that goes to none, nobody. The times are kept
+in memory and begin anew with a start.
 Measuring starts no timer and is never waited for, so it cannot hold up a stop.
 The ages and the delivery times are renewed once a minute together, a changed
 state at once.

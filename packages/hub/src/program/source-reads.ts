@@ -40,7 +40,8 @@ export interface SourceReadsOptions {
 }
 
 /** The sources of one kind whose items go to one repository, or those of a
- * tracker that go to none, which every viewer may see. */
+ * tracker that go to none. Every viewer may see that those are read, but not
+ * how much happens in them. */
 interface Group {
   readonly kind: SourceKind;
   readonly repositoryId: string | null;
@@ -60,6 +61,12 @@ const repositoriesOf = ({
   subject.kind === "repository"
     ? [subject.repoId]
     : (targetRepositories?.map(({ repoId }) => repoId) ?? [null]);
+
+/** Whether everything these sources read goes to a repository in `seen`. Only
+ * then may their deliveries be counted: a team can go to several repositories,
+ * or to none, and its count would tell of work the viewer may not see. */
+const seesAll = ({ sources }: Group, seen: ReadonlySet<string>) =>
+  sources.flatMap(repositoriesOf).every((id) => id !== null && seen.has(id));
 
 function groupsOf(
   config: SourceReadsOptions["config"],
@@ -191,16 +198,20 @@ export function createSourceReads({
     return kept.entries;
   }
 
-  /** The sources whose items go to one of these repositories, worst first. */
+  /** The sources whose items go to one of these repositories, worst first, with
+   * their deliveries for a viewer who sees all that they read. */
   return (seen: ReadonlySet<string>): SourceRead[] => {
     if (seen.size === 0) return [];
     const entries = current();
     return groups
-      .flatMap(({ repositoryId }, index) => {
+      .flatMap((group, index) => {
         const entry = entries[index];
-        return entry && (repositoryId === null || seen.has(repositoryId))
-          ? [entry]
-          : [];
+        const { repositoryId } = group;
+        if (!entry || (repositoryId !== null && !seen.has(repositoryId)))
+          return [];
+        if (seesAll(group, seen)) return [entry];
+        const { deliveries: _hidden, ...rest } = entry;
+        return [rest];
       })
       .sort(
         (a, b) =>
