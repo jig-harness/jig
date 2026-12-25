@@ -9,6 +9,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { limitAgents } from "../../packages/dispatcher/src/host/process.ts";
 import {
@@ -129,8 +130,9 @@ async function workspace(scratch: string) {
 
 const PROBES = { shared, ended, workspace };
 const [, , name = ""] = process.argv;
-// The kernel counts no write to a file system in memory, as /tmp may be.
-const scratch = mkdtempSync("/var/tmp/jig-write-pace-");
+// The kernel counts no write to a file system in memory, as the folder for
+// temporary files may be. The home folder is on a disk, and private.
+const scratch = mkdtempSync(join(homedir(), ".jig-write-pace-test-"));
 const logged: string[] = [];
 const log = (event: string, details: object) =>
   logged.push(`${event} ${JSON.stringify(details)}`);
