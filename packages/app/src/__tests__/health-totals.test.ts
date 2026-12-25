@@ -341,7 +341,7 @@ test("a trend's line breaks at a day without evidence and names each day", async
   }
 });
 
-test("the cycle card gives the Hub's median, and says that its line shows averages", async () => {
+test("the cycle card gives the Hub's median, and says that its chart shows averages", async () => {
   const merged = { kind: "measured", total: 3, count: 3, missing: 0 } as const;
   const view = setup({
     healthTotals: async (days) => ({
@@ -371,7 +371,7 @@ test("the cycle card gives the Hub's median, and says that its line shows averag
   try {
     await view.settled();
     expect(trendsOf(view.fleet.root)[0]).toBe(
-      "Median cycle | First launch to merge · line: daily average · 6 unmeasured | 2h",
+      "Median cycle | First launch to merge · chart: daily average · 6 unmeasured | 2h",
     );
     expect(
       view.fleet.root
@@ -400,7 +400,7 @@ test.each([
     try {
       await view.settled();
       expect(trendsOf(view.fleet.root)[0]).toBe(
-        `Median cycle | First launch to merge · line: daily average${said}`,
+        `Median cycle | First launch to merge · chart: daily average${said}`,
       );
     } finally {
       view.fleet.dispose();

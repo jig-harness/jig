@@ -323,7 +323,7 @@ function cycleWords(
   return median
     ? words(
         "Median cycle",
-        "First launch to merge · line: daily average",
+        "First launch to merge · chart: daily average",
         medianFigure(median),
         median,
       )
