@@ -199,6 +199,37 @@ test("an option that keeps the work held says so before it is sent, and after", 
   on.view.dispose();
 });
 
+test("a follow-up's question names its merged pull request, and says why it ended", async () => {
+  const question = asked(undefined, {}, [{ next: "hold" }, {}]);
+  const item: ViewerInboxItem = {
+    ...question,
+    workId: "pull:github.com:1001:7",
+    decision: {
+      ...(question.decision as Decision),
+      receiver: `followup@${REPO}#7`,
+      destination: {
+        kind: "pull",
+        forgeId: "github.com",
+        repoId: REPO,
+        pullId: "7",
+        prNumber: 7,
+      },
+    },
+  };
+  const row = { ...waiting, workId: item.workId, state: "merged" as const };
+  const on = await card(item, row);
+  expect(on.detail.querySelector(".eyebrow")?.textContent).toBe(
+    "PR #7 / Product decision",
+  );
+  on.choose("A");
+  await on.press("Preview answer");
+  expect(on.text()).toContain("keeps PR #7 on hold");
+  on.show([], row);
+  expect(on.text()).toContain("someone released its hold");
+  expect(on.text()).not.toContain("issue");
+  on.view.dispose();
+});
+
 test("another hold on the work is named in the preview", async () => {
   const on = await card(asked(), {
     ...waiting,

@@ -6,7 +6,12 @@ import type { GithubRepository } from "../intake/index.ts";
 import type { HostStage } from "../storage/host-stages.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import type { PullOfferTerms } from "../storage/pull-offer.ts";
-import { hostChoice, NO_ALLOWED_RUNNER, offerToHost } from "./host-choice.ts";
+import {
+  hostChoice,
+  HOSTS_OUTDATED,
+  NO_ALLOWED_RUNNER,
+  offerToHost,
+} from "./host-choice.ts";
 import {
   type InTurn,
   type IssueSource,
@@ -53,7 +58,7 @@ interface PullWork {
 async function offerPull(
   options: PullOfferOptions,
   { stage, offer }: PullWork,
-  repo: string,
+  { repo, repositoryId }: { repo: string; repositoryId: string },
   workId: string,
   allowedProviders: AllowedProviders | null | undefined,
 ) {
@@ -82,6 +87,14 @@ async function offerPull(
   );
   if (result === "provider-not-allowed")
     await keepWorkProviderRefusal(storage, workId, NO_ALLOWED_RUNNER);
+  if (result === "hosts-outdated")
+    await keepWorkProviderRefusal(storage, workId, HOSTS_OUTDATED);
+  // It can wait for another reason once a machine has its update.
+  else if (
+    storage.workItem(workId, [repositoryId])?.order?.baseRefusal ===
+    HOSTS_OUTDATED
+  )
+    await keepWorkProviderRefusal(storage, workId, "");
 }
 
 /** The due work by repository. A retry that a person asked for goes first,
@@ -137,7 +150,10 @@ async function offerPullWork(
       await offerPull(
         options,
         pull,
-        repoName(repository),
+        {
+          repo: repoName(repository),
+          repositoryId: repository.repositoryId,
+        },
         workId,
         policy.providers,
       );
