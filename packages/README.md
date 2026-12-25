@@ -890,12 +890,26 @@ repository. Every place that can name it is asked at every start:
    machine's operator names the registries kept elsewhere, in
    [the form the hub reads](hub/src/core/source-bindings/README.md#the-github-registry).
    Nothing but the operator can know of those, so a missing file refuses every
-   run. Where there are none, the operator says so:
+   run, and so does a file that says nothing of the owner of a repository the
+   run is about. The refusal says what to add; the harness searches for no
+   other registry. An owner's conventional registry is named here too, because
+   a hub may use another name or branch all the same.
+
+   **A first setup, with no registry anywhere,** needs one explicit step: the
+   operator asks whoever runs a hub for that owner, and then says of the owner,
+   by the ID the refusal prints, that there is none:
 
    ```json
-   {"registries":[]}
+   {
+     "registries": [],
+     "ownersWithoutRegistry": [
+       {"forgeId": "github.com", "owner": "acme", "ownerId": "9001"}
+     ]
+   }
    ```
 
+   Such an entry is refused once a registry of that owner is found, and an
+   owner cannot be in both lists. The hub's own configuration has no such list.
    Like the installation record, the file must belong to the user and be
    writable by nobody else.
 2. The organization's `jig_authority_registry` repository property, which names
@@ -917,10 +931,10 @@ these holds:
 - the repository's record says `unmanaged`;
 - no record of the repository ever existed there, and the owner declared no
   default;
-- no registry was found, the owner is a person's own account, the token is
-  that account's own with the whole `repo` scope (a fine-grained or unreadable
-  scope does not do), and none of the 100 newest open pull requests carries a
-  hub's mark. An organization's missing registry proves nothing,
+- no registry was found, the operator's file says that the owner has none, the
+  owner is a person's own account, the token is that account's own with the
+  whole `repo` scope (a fine-grained or unreadable scope does not do), and none
+  of the 100 newest open pull requests carries a hub's mark. An organization's missing registry proves nothing,
   because an organization may restrict what a token sees; nor does an App
   installation's, which cannot show it. There the owner's registry needs an
   explicit `unmanaged` record.

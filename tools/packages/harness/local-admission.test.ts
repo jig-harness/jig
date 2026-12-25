@@ -8,10 +8,7 @@ import {
   provenTargets,
   unmanagedProblem,
 } from "../../../packages/harness/src/local/admission.ts";
-import {
-  type ConfiguredRegistry,
-  parseRegistryConfiguration,
-} from "../../../packages/hub/src/adapters/source-bindings/registry-configuration.ts";
+import type { OperatorStatement } from "../../../packages/harness/src/local/registries.ts";
 import {
   START_MS,
   unmanagedRecordText,
@@ -28,10 +25,12 @@ import {
   type Edit,
   Estate,
   INSTALLATION,
-  OWNER,
+  NAMED,
+  NO_REGISTRY,
   PERSON,
   REGISTRY,
   records,
+  said,
   UNMANAGED,
 } from "./github-estate.ts";
 
@@ -56,42 +55,19 @@ afterEach(() => expect(estate.fake.defects).toEqual([]));
 
 /** Why `estate` proves nothing about its repository, or undefined when it proves it unmanaged. */
 async function problem(
-  options: { token?: string; registries?: readonly ConfiguredRegistry[] } = {},
+  options: { token?: string; stated?: OperatorStatement } = {},
 ): Promise<string | undefined> {
   const refused = await unmanagedProblem([TARGET], () => ({
     ok: true,
     value: {
       github: estate.github(options.token),
-      registries: options.registries ?? [],
+      stated: options.stated ?? estate.stated(),
     } satisfies Admission,
   }));
   if (refused === undefined) return undefined;
   expect(refused.code).toBe("authority-unverified");
   expect(refused.reason).toStartWith("github.com/");
   return refused.reason;
-}
-
-/** The operator's own statement of one registry of the owner. */
-function configured(
-  repository: string,
-  repositoryId: number,
-): readonly ConfiguredRegistry[] {
-  const read = parseRegistryConfiguration({
-    registries: [
-      {
-        forgeId: "github.com",
-        owner: OWNER.login,
-        ownerId: String(OWNER.id),
-        repository,
-        repositoryId: String(repositoryId),
-        branch: "main",
-        trackerInstanceIds: [],
-        rulesetAttestations: [],
-      },
-    ],
-  });
-  if (!read.ok) throw new Error(read.problem);
-  return read.value;
 }
 
 /** The property an administrator sets to name the registry. */
@@ -121,7 +97,10 @@ describe("the registry's record decides", () => {
     estate.repository("other", 1002);
     const refused = await unmanagedProblem(
       [TARGET, { ...TARGET, name: "other" }, { ...TARGET, name: "APP" }],
-      () => ({ ok: true, value: { github: estate.github(), registries: [] } }),
+      () => ({
+        ok: true,
+        value: { github: estate.github(), stated: estate.stated() },
+      }),
     );
     expect(refused).toBeUndefined();
     const read = (route: string) =>
@@ -136,11 +115,9 @@ describe("the registry's record decides", () => {
 describe("an operator's statement that fits nobody refuses", () => {
   test("when it gives the owner another ID", async () => {
     estate.registry(await records({}), { name: "hub-records", id: 5005 });
-    const registries = configured("hub-records", 5005).map((registry) => ({
-      ...registry,
-      location: { ...registry.location, ownerId: "1" },
-    }));
-    expect(await problem({ registries })).toContain("another ownerId");
+    const [registry] = NAMED("hub-records", 5005).registries;
+    const stated = said({ registries: [{ ...registry, ownerId: "1" }] });
+    expect(await problem({ stated })).toContain("another ownerId");
   });
 });
 
@@ -153,14 +130,14 @@ describe("a registry kept elsewhere is found", () => {
     estate = new Estate({ ownerType: "User" });
     estate.registry(await records({}), ELSEWHERE);
     expect(
-      await problem({ registries: configured("hub-records", 5005) }),
+      await problem({ stated: said(NAMED("hub-records", 5005)) }),
     ).toContain(MANAGED);
   });
 
   test("and an organization's own conventional repository must still be shown", async () => {
     estate.registry(await records({}), ELSEWHERE);
     expect(
-      await problem({ registries: configured("hub-records", 5005) }),
+      await problem({ stated: said(NAMED("hub-records", 5005)) }),
     ).toContain(HIDDEN);
   });
 
@@ -185,16 +162,14 @@ describe("a registry kept elsewhere is found", () => {
     expect(await problem()).toContain("registry-ambiguous");
     estate.properties = [];
     expect(
-      await problem({ registries: configured("hub-records", 5005) }),
+      await problem({ stated: said(NAMED("hub-records", 5005)) }),
     ).toContain("registry-ambiguous");
   });
 
   test("and one place named in every way is one registry", async () => {
     estate.registry(await records(UNMANAGED));
     estate.properties = property(REGISTRY);
-    expect(
-      await problem({ registries: configured(REGISTRY, 4004) }),
-    ).toBeUndefined();
+    expect(await problem({ stated: said(NAMED()) })).toBeUndefined();
   });
 
   test.each(["other/hub-records", "acme/a/b", "..", "", 7])(
@@ -238,7 +213,7 @@ describe("a registry kept elsewhere is found", () => {
     });
     estate = new Estate({ ownerType: "Organization" });
     expect(
-      await problem({ registries: configured("hub-records", 5005) }),
+      await problem({ stated: said(NAMED("hub-records", 5005)) }),
     ).toContain("conventional registry acme/.jig-hub-authority is not shown");
   });
 
@@ -327,6 +302,71 @@ describe("no registry is a proof only to one who sees everything", () => {
   });
 });
 
+describe("an operator who does not say where the owner's registry is", () => {
+  const ELSEWHERE = "under another name or on another branch";
+  const OTHER = { ...NO_REGISTRY, owner: "other", ownerId: "7" };
+  const SILENT: [string, OperatorStatement][] = [
+    ["nothing", said({})],
+    [
+      "another owner's registry only",
+      said({ registries: [{ ...NAMED().registries[0], ...OTHER }] }),
+    ],
+    [
+      "of another owner only that it has none",
+      said({ ownersWithoutRegistry: [OTHER] }),
+    ],
+  ];
+
+  test.each(SILENT)(
+    "and says %s refuses where none is found",
+    async (_, stated) => {
+      estate = new Estate({ ownerType: "User" });
+      const reason = await problem({ stated });
+      expect(reason).toContain(ELSEWHERE);
+      // The step that makes a first setup possible, ready to copy.
+      expect(reason).toContain(
+        `add ${JSON.stringify(NO_REGISTRY)} to "ownersWithoutRegistry"`,
+      );
+    },
+  );
+
+  test.each(SILENT)(
+    "and says %s refuses an unmanaged record",
+    async (_, stated) => {
+      estate.registry(await records(UNMANAGED));
+      const reason = await problem({ stated });
+      expect(reason).toContain(ELSEWHERE);
+      expect(reason).toContain(
+        "acme/.jig-hub-authority (repositoryId 4004) on main",
+      );
+      // A registry was found, so saying there is none is no way out.
+      expect(reason).not.toContain("ownersWithoutRegistry");
+    },
+  );
+
+  test("is told that the repository is managed where that is found", async () => {
+    estate.registry(await records({}));
+    expect(await problem({ stated: said({}) })).toContain(MANAGED);
+  });
+
+  test("and who says there is none is not believed where one is found", async () => {
+    estate.registry(await records(UNMANAGED));
+    const stated = said({ ownersWithoutRegistry: [NO_REGISTRY] });
+    expect(await problem({ stated })).toContain(
+      "says that acme has no registry, but there is one at acme/.jig-hub-authority",
+    );
+  });
+
+  test("nothing else is asked of GitHub to find it", async () => {
+    estate = new Estate({ ownerType: "User" });
+    expect(await problem()).toBeUndefined();
+    const told = estate.fake.operations();
+    estate.fake.requests.length = 0;
+    expect(await problem({ stated: said({}) })).toBeDefined();
+    expect(estate.fake.operations()).toEqual(told);
+  });
+});
+
 describe("the proof names the registry that made it", () => {
   test("so a run can see that a second proof found another one", async () => {
     estate = new Estate({ ownerType: "User" });
@@ -335,14 +375,14 @@ describe("the proof names the registry that made it", () => {
       name: "hub-records",
       id: 5005,
     });
-    const prove = (registries: readonly ConfiguredRegistry[]) =>
+    const prove = (stated: OperatorStatement) =>
       provenTargets([TARGET], () => ({
         ok: true,
-        value: { github: estate.github(), registries },
+        value: { github: estate.github(), stated },
       }));
-    const first = await prove([]);
+    const first = await prove(said(NAMED()));
     estate.hide(`acme/${REGISTRY}`);
-    const second = await prove(configured("hub-records", 5005));
+    const second = await prove(said(NAMED("hub-records", 5005)));
     expect(first.ok && second.ok).toBe(true);
     if (first.ok && second.ok) {
       expect(first.value[0]?.registry).not.toBe(second.value[0]?.registry);
@@ -358,7 +398,7 @@ describe("a pull request named by its address", () => {
     const prove = () =>
       provenTargets([{ ...TARGET, pull: 3 }], () => ({
         ok: true,
-        value: { github: estate.github(), registries: [] },
+        value: { github: estate.github(), stated: estate.stated() },
       }));
     estate.heads.set(3, "acme/app");
     const first = await prove();
@@ -380,7 +420,7 @@ describe("a pull request named by its address", () => {
     const prove = () =>
       provenTargets([{ ...TARGET, pull: 3 }], () => ({
         ok: true,
-        value: { github: estate.github(), registries: [] },
+        value: { github: estate.github(), stated: estate.stated() },
       }));
     const first = await prove();
     expect(await prove()).toEqual(first);
@@ -394,7 +434,7 @@ describe("a pull request named by its address", () => {
   const prove = () =>
     unmanagedProblem([PULL], () => ({
       ok: true,
-      value: { github: estate.github(), registries: [] },
+      value: { github: estate.github(), stated: estate.stated() },
     }));
 
   test("is proven on both sides", async () => {
@@ -502,7 +542,7 @@ describe("what the targets are", () => {
         asked++;
         return {
           ok: true,
-          value: { github: estate.github(), registries: [] },
+          value: { github: estate.github(), stated: estate.stated() },
         };
       },
     );
@@ -562,7 +602,7 @@ test("a spent budget refuses the run before anything is sent", async () => {
   });
   const refused = await unmanagedProblem([TARGET], () => ({
     ok: true,
-    value: { github, registries: [] },
+    value: { github, stated: estate.stated() },
   }));
   expect(refused).toMatchObject({
     code: "authority-unverified",

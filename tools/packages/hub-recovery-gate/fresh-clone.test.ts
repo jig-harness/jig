@@ -44,6 +44,8 @@ const SLOW = 60_000;
 const ORIGIN = `https://github.com/${SLUG}.git`;
 const POLICY = join(".config", "jig.yaml");
 const MANAGED = "it is managed by a hub";
+/** What the harness answers when the person's file is silent about the owner. */
+const UNSAID = "which is not searched for; ask whoever runs a hub for";
 const IDENTITY = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
 
 type Env = Record<string, string>;
@@ -248,21 +250,43 @@ describe.skipIf(
       "by a commit older than the binding": files((dir) =>
         git(dir, ["checkout", "-q", "--detach", before]),
       ),
+      "by variables that select another policy": (dir) => {
+        const policy = join(dir, "..", "overlay.yaml");
+        writeFileSync(policy, git(dir, ["show", `${before}:.config/jig.yaml`]));
+        return { JIG_OVERLAY: policy, JIG_USER_LAYER: "off" };
+      },
+    };
+
+    /** The ways that take the owner's registry out of the operator's statement. */
+    const SILENCES: Readonly<Record<string, () => Env>> = {
       "by emptying the person's registries": registries({ registries: [] }),
       "by naming only another owner's registry": registries({
         registries: [
           { ...named, owner: "other", ownerId: "7", repositoryId: "8" },
         ],
       }),
-      "by variables that select another policy": (dir) => {
-        const policy = join(dir, "..", "overlay.yaml");
-        writeFileSync(policy, git(dir, ["show", `${before}:.config/jig.yaml`]));
-        return { JIG_OVERLAY: policy, JIG_USER_LAYER: "off" };
-      },
       "by another installation that names no registry": () => ({
         JIG_HOME: join(spare.home, ".jig"),
       }),
     };
+
+    for (const [name, silence] of Object.entries(SILENCES))
+      test(
+        `${name}, which already stops the work before the binding`,
+        async () => {
+          const repository = new BoundRepository();
+          stateRegistries(home, repository.statement);
+          const clone = cloned();
+          await expectDone(repository, clone, DRIVE);
+          const env = silence();
+          for (const args of [DRIVE, FOLLOWUP_CLAIM])
+            await expectRefused(repository, clone, args, UNSAID, env);
+          await repository.activate();
+          for (const args of [DRIVE, FOLLOWUP_CLAIM])
+            await expectRefused(repository, clone, args, MANAGED, env);
+        },
+        SLOW,
+      );
 
     for (const [name, revert] of Object.entries(REVERTS))
       test(
@@ -325,9 +349,9 @@ describe.skipIf(
 
     // The hub takes both places from its operator, and nothing but the
     // person's own file tells the harness of them. While that file names the
-    // registry the work is refused. A file that says there is none is believed,
-    // although it is wrong: the failing cases pass once the harness can find
-    // such a registry without it.
+    // registry the work is refused for what the registry says. A file that
+    // names none is not believed: the harness searches for no other registry,
+    // and refuses until the file says of this owner where the registry is.
     describe.each<[string, Kept, string]>([
       [
         "a person keeps under a name of its own",
@@ -352,12 +376,12 @@ describe.skipIf(
           repository,
           cloned(),
           args,
-          value === undefined ? named : "",
+          value === undefined ? named : UNSAID,
         );
       };
       test.each(WORK)("for %s", (_what, args) => tried([...args]), SLOW);
-      test.failing.each(WORK)(
-        "for %s, when the person says there is no such registry",
+      test.each(WORK)(
+        "for %s, when the person's file names no registry",
         (_what, args) => tried([...args], { registries: [] }),
         SLOW,
       );

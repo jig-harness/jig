@@ -110,7 +110,7 @@ function install(extra: Record<string, string> = {}): void {
         }),
         admission: () => ({
           ok: true,
-          value: { github: estate.github(), registries: [] },
+          value: { github: estate.github(), stated: estate.stated() },
         }),
       },
       (line) => said.push(line),
@@ -565,7 +565,10 @@ describe("a run that jig run started", () => {
           ...(pull === undefined ? {} : { pull }),
         },
       ],
-      () => ({ ok: true, value: { github: estate.github(), registries: [] } }),
+      () => ({
+        ok: true,
+        value: { github: estate.github(), stated: estate.stated() },
+      }),
     );
     if (!proof.ok) throw new Error(proof.reason);
     return writtenProof(proof.value);
