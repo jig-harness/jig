@@ -12,7 +12,14 @@ import {
   useDrivePrSuite,
   writeFixture,
 } from "./drive-pr-harness.ts";
-import { pollUntil, runDriveIn, spawnDriveIn } from "./drive-loop-harness.ts";
+import {
+  lockDirs,
+  lockHeld,
+  pollUntil,
+  runDriveIn,
+  spawnDriveIn,
+  worktreeLockNameFor,
+} from "./drive-loop-harness.ts";
 import { trackedTree } from "./drive-pr-pickup-fixtures.ts";
 
 useDrivePrSuite();
@@ -149,6 +156,7 @@ it.skipIf(process.platform !== "linux").each(["repair", "review"] as const)(
       tree,
     );
     const left = join(dir, "pass-left");
+    const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
     // The leftover ignores SIGTERM, so ending it takes the driver a while.
     const args = [
       "--no-head-sync",
@@ -180,8 +188,11 @@ it.skipIf(process.platform !== "linux").each(["repair", "review"] as const)(
     await endedByDriver(bgPid);
     expectSpawnExit({ exitCode, stdout: null, stderr }, 143);
     expect(stderr).toContain("stopping the active pass");
-    // The locks went only after the leftover did.
-    expect(alive).toBe(false);
+    // The locks go only after the leftover does. A host whose own processes
+    // the scan cannot read leaves it running, and keeps the locks.
+    const kept = lockHeld(locks.pr) && lockHeld(locks.worktree);
+    expect({ alive, kept }).not.toEqual({ alive: true, kept: false });
+    if (!stderr.includes("could not witness")) expect(alive).toBe(false);
   },
   120_000,
 );
