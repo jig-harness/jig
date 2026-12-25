@@ -19,8 +19,10 @@ import {
   allOpenedPulls,
   openedPullEffect,
   openedPullNumber,
+  openedPullsInParts,
 } from "../../packages/hub/src/storage/publication.ts";
 import { workRecords } from "../../packages/hub/src/storage/work-groups.ts";
+import { completeWorkRead } from "../../packages/hub/src/storage/work-read-rows.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import { openWork, storeWork } from "./hub-work-fixture.ts";
 
@@ -163,6 +165,8 @@ function seedHistory(hub: TestHub, seed: number) {
             1 + below(3),
           );
         if (!chance(8)) opened(issue, 1, number, repo);
+        // An attempt may open more than one.
+        if (number % 9 === 0) opened(issue, 1, number + 500, repo);
         if (!chance(3))
           db.run("INSERT INTO offer VALUES ('work',?,?,'boot',?,1,?,?,?,?)", [
             `next-${issue}`,
@@ -281,7 +285,14 @@ test("a pull request leaves the managed ones exactly when its follow-up is over"
       ).toEqual([]);
       expect(new Set(roster.inbox).isSupersetOf(new Set(inbox))).toBe(true);
     }
-    expect(allOpenedPulls(db).length).toBeGreaterThan(20);
+    const pulls = allOpenedPulls(db);
+    expect(pulls.length).toBeGreaterThan(20);
+    // Some attempts opened several, so a part also ends between two of them.
+    expect(
+      new Set(pulls.map(({ workId, attempt }) => `${workId} ${attempt}`)).size,
+    ).toBeLessThan(pulls.length);
+    for (const part of [1, 2, 7])
+      expect(completeWorkRead(openedPullsInParts(db, part))).toEqual(pulls);
   }
   // Each kind was met, or the comparison would prove nothing of it.
   expect(left).toBeGreaterThan(60);

@@ -13,7 +13,12 @@ import {
 } from "@jig/protocol/delivered-usage";
 import { sql } from "drizzle-orm/sql";
 import { type Queries, type refuse, storedInteger } from "../connection.ts";
-import { agentRunOf, allOpenedPulls, type OpenedPull } from "../publication.ts";
+import {
+  agentRunOf,
+  type OpenedPull,
+  openedPullsInParts,
+  READ_PART,
+} from "../publication.ts";
 import { canonicalJson } from "../records.ts";
 import { workIdOf } from "../work-id.ts";
 import {
@@ -249,19 +254,34 @@ const observedPartitions = sql`WITH RECURSIVE seen(p) AS (
 
 /** The first merge of each pull request in the window, as the forge said it.
  * Naming every partition lets the key lead to the merges alone; the rows come
- * in the order the table holds them, as a read of the whole table gave them. */
-export function mergesSince(tx: Queries, sinceMs: number): Evidence[] {
+ * in the order the table holds them, as a read of the whole table gave them.
+ * It pauses after each part of them. */
+export function* mergesSince(
+  tx: Queries,
+  sinceMs: number,
+  part = READ_PART,
+): Generator<void, Evidence[]> {
+  const rows = tx
+    .all<{ row: bigint }>(
+      sql`SELECT o.rowid AS row FROM observation AS o
+        WHERE o.p IN (${observedPartitions}) AND o.source='forge-landed'
+          AND o.occurred_ms>=${sinceMs} AND ${newestSql} ORDER BY o.rowid`,
+    )
+    .map(({ row }) => Number(row));
   const first = new Map<string, Evidence>();
-  for (const merge of readEvidence(
-    tx,
-    sql`o.p IN (${observedPartitions}) AND o.source='forge-landed'
-      AND o.occurred_ms>=${sinceMs} AND ${newestSql} ORDER BY o.rowid`,
-  )) {
-    if (isDisputed(merge) || merge.occurredAtMs === null) continue;
-    const key = `${merge.partition} ${merge.binding}`;
-    const seen = first.get(key);
-    if (!seen || (seen.occurredAtMs ?? 0) > merge.occurredAtMs)
-      first.set(key, merge);
+  for (let from = 0; from < rows.length; from += part) {
+    yield;
+    const some = JSON.stringify(rows.slice(from, from + part));
+    for (const merge of readEvidence(
+      tx,
+      sql`o.rowid IN (SELECT value FROM json_each(${some})) ORDER BY o.rowid`,
+    )) {
+      if (isDisputed(merge) || merge.occurredAtMs === null) continue;
+      const key = `${merge.partition} ${merge.binding}`;
+      const seen = first.get(key);
+      if (!seen || (seen.occurredAtMs ?? 0) > merge.occurredAtMs)
+        first.set(key, merge);
+    }
   }
   return [...first.values()].sort(
     (a, b) => (b.occurredAtMs ?? 0) - (a.occurredAtMs ?? 0),
@@ -309,7 +329,8 @@ function deliveryOf(
   };
 }
 
-/** Each merge costs some statements, so this pauses after every one of them.
+/** This pauses after each part of the openings and merges that it reads, and
+ * after every merge it follows up, which costs some statements.
  * Only a reader that is pinned to one position may let others in there. */
 export function* readDeliveredUsage(
   tx: Queries,
@@ -322,7 +343,7 @@ export function* readDeliveredUsage(
 > {
   const sight = sightOf(tx, reader, nowMs, TOTALS_CAPABILITIES);
   if (!("covers" in sight)) return sight;
-  const opened = allOpenedPulls(tx);
+  const opened = yield* openedPullsInParts(tx);
   yield;
   const openedBy = new Map<string, number[]>();
   for (const { workId, attempt } of opened)
@@ -336,7 +357,7 @@ export function* readDeliveredUsage(
   };
   const deliveries: Delivery[] = [];
   const left = { withheld: 0, "beyond-kept": 0, none: 0 };
-  for (const merge of mergesSince(tx, nowMs - days * DAY_MS)) {
+  for (const merge of yield* mergesSince(tx, nowMs - days * DAY_MS)) {
     yield;
     if (
       merge.partition.startsWith("repo:") &&

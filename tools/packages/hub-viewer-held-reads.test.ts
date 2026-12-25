@@ -29,6 +29,7 @@ import {
   keptChangeTimes,
   sourceChangedAt,
 } from "../../packages/hub/src/storage/source-change.ts";
+import { completeWorkRead } from "../../packages/hub/src/storage/work-read-rows.ts";
 import { HELD_READ_GAP_MS } from "../../packages/hub/src/viewer/feed-reads.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
@@ -489,7 +490,8 @@ test("Health finds a window's merges by key and as a read of every observation d
         `event-${random(200)}`,
         1 + random(2),
         `["pull",${random(12)}]`,
-        random(5) === 0 ? null : 1_000 + random(1_000) * 10,
+        // Few enough times that several merges share one.
+        random(5) === 0 ? null : 1_000 + random(20) * 500,
         5_000,
         "complete",
         random(6) === 0 ? '{"disputedBy":"other"}' : "{}",
@@ -497,13 +499,17 @@ test("Health finds a window's merges by key and as a read of every observation d
   });
   using db = readers(hub.config.databasePath);
   for (const sinceMs of [0, 1_000, 5_000, 9_000, 20_000]) {
-    const found = mergesSince(db.plain, sinceMs);
+    const found = completeWorkRead(mergesSince(db.plain, sinceMs));
     expect(found).toEqual(mergesFromEveryObservation(db.plain, sinceMs));
+    for (const part of [1, 2, 3])
+      expect(completeWorkRead(mergesSince(db.plain, sinceMs, part))).toEqual(
+        found,
+      );
     if (sinceMs === 1_000) expect(found.length).toBeGreaterThan(2);
   }
   // No statement reads the whole table of observations.
   using counted = countRuns();
-  mergesSince(db.plain, 1_000);
+  completeWorkRead(mergesSince(db.plain, 1_000));
   using plans = new Database(hub.config.databasePath, { readonly: true });
   const walks = [...counted.runs.keys()]
     .filter((text) => text.includes("forge-landed"))

@@ -245,7 +245,8 @@ const followedUp = sql`(typeof(i.number)='text'
       AND a.terminal='completed' AND json_extract(o.payload,'$.followup') IS NOT NULL))`;
 
 /** The managed pulls of every listed repository in one statement, without those
- * whose follow-up is over. Finding the openings reads every effect, so it is done once for all of them. */
+ * whose follow-up is over. Finding the openings reads every effect, so it is
+ * done once for all of them. */
 export function managedProofs(
   tx: Queries,
   repositoryIds: readonly WorkRepository[],

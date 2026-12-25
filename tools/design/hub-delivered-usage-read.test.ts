@@ -137,7 +137,9 @@ test("health.deliveries answers nobody whose access or whose records end while i
   await using hub = await openHub(scratch, "health-deliveries-races", {
     repositories: [REPO],
   });
+  const tracker = "tracker:github.com";
   await hub.hub.addPartition(repoPartition("github.com", REPO.repositoryId));
+  await hub.hub.addPartition(tracker);
   const grant = (capabilities: readonly ViewerCapability[]) =>
     hub.admin.allowViewer({
       viewer: ALICE,
@@ -173,6 +175,43 @@ test("health.deliveries answers nobody whose access or whose records end while i
   expect((await read()).status).toBe(200);
 
   meanwhile = () => hub.hub.purgeMeasurements(REPO);
+  expect(await read()).toMatchObject({
+    status: 503,
+    payload: { code: "hub-busy" },
+  });
+  meanwhile = () => Promise.resolve();
+  expect((await read()).status).toBe(200);
+
+  // A record in the viewer's repository, which then moves to another one.
+  const target = JSON.stringify(["1001", "12"]);
+  const keep = async (repositoryId: string, observedAtMs: number) =>
+    expect(
+      await hub.hub.recordTrustedRead({
+        captured: hub.hub.captureSourceTarget({ partition: tracker, target }),
+        sourceUpdatedAtMs: observedAtMs,
+        coverage: "complete",
+        reads: [
+          {
+            kind: "tracker",
+            verifiedRepositoryId: repositoryId,
+            observation: {
+              sourceInstanceId: "github.com",
+              namespace: "1001",
+              itemId: "12",
+              observedAtMs,
+              state: "open",
+              title: "Fix the widget",
+            },
+          },
+        ],
+      }),
+    ).toEqual({ ok: true, changed: true });
+  const nowMs = scratch.clock.now();
+  await keep(REPO.repositoryId, nowMs);
+  // Work that stays in the viewer's repository takes no answer away.
+  meanwhile = () => keep(REPO.repositoryId, nowMs + 1);
+  expect((await read()).status).toBe(200);
+  meanwhile = () => keep("67890", nowMs + 2);
   expect(await read()).toMatchObject({
     status: 503,
     payload: { code: "hub-busy" },
