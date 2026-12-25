@@ -11,7 +11,12 @@ import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
 import { pickupRefusalRelease } from "./finished.ts";
-import { type CancelReason, CLEANUP_MS, harnessTakes } from "./harness.ts";
+import {
+  type CancelReason,
+  CLEANUP_MS,
+  harnessTakes,
+  questionsTaken,
+} from "./harness.ts";
 import {
   hubUnreachable,
   isDisowned,
@@ -518,17 +523,15 @@ export async function runHost(
 
   let nextProbe = 0;
   let probing: Promise<void> | undefined;
-  /** Carry questions once the installed harness says that its agents may ask.
-   * It is the same one for as long as this process runs. */
+  /** Carry questions once the installed harness says that its agents may ask:
+   * those of pickups, and then those of follow-ups, which an older one does
+   * not know. It is the same one for as long as this process runs. */
   function learnQuestions() {
     if (probing || clock.now() < nextProbe) return;
-    probing = harnessTakes(config.harness, "questions", ending)
-      .then((takes) => {
-        nextProbe =
-          takes === undefined
-            ? clock.now() + PROBE_MS
-            : Number.POSITIVE_INFINITY;
-        if (takes) hub.enableQuestions();
+    probing = questionsTaken(config.harness, ending)
+      .then(({ words, isKnown }) => {
+        nextProbe = isKnown ? Number.POSITIVE_INFINITY : clock.now() + PROBE_MS;
+        for (const word of words) hub.enableQuestions(word);
       }, fail)
       .finally(() => {
         probing = undefined;

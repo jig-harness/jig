@@ -61,7 +61,7 @@ const FOLLOWUP_REFUSED =
   "Machines keep finding the issue of its follow-up held or closed, but Jig does not, so a person takes over or retries.";
 
 /** How the pull request of this work ended, and where its follow-up stands. */
-export function settledText({ settled }: WorkItem): string[] {
+export function settledText({ settled, attempt }: WorkItem): string[] {
   if (!settled) return [];
   const { prNumber, settlement, followup, followupUntilMs } = settled;
   const followupText =
@@ -71,7 +71,11 @@ export function settledText({ settled }: WorkItem): string[] {
     return [`Pull request #${prNumber} was closed without a merge.`];
   return [
     `Pull request #${prNumber} was merged as ${settlement.mergeSha.slice(0, 12)}.`,
-    ...(followupText ? [followupText] : []),
+    ...(followup === "held" && attempt?.question
+      ? ["Its follow-up waits for a person's answer."]
+      : followupText
+        ? [followupText]
+        : []),
     ...(followupUntilMs === undefined
       ? []
       : [`No machine starts it before ${time(followupUntilMs)}.`]),
@@ -413,8 +417,24 @@ function notStartedText(
   return `${capital(nameOf(work))} did not start${why ? `: ${why}` : ""}.`;
 }
 
-const askedText = (work: WorkItem) =>
-  `${capital(nameOf(work))}${agentOf(work)} asked a person${work.attempt?.question ? " and waits for the answer" : ""}.`;
+/** What came of a question, once a person answered it: the receipt that Work
+ * keeps. The option's own words are the agent's, so they stay on the card. */
+const ANSWERED = {
+  pass: ", whose answer goes to the next attempt",
+  hold: ", who chose to wait",
+  person: ", who takes the next step",
+} as const;
+
+function askedText(work: WorkItem, hostVisible: boolean): string {
+  const { question, answeredNext } = work.attempt ?? {};
+  const name = `${capital(nameOf(work))}${hostVisible ? agentOf(work) : ""}`;
+  const since = answeredNext
+    ? ANSWERED[answeredNext]
+    : question
+      ? " and waits for the answer"
+      : "";
+  return `${name} asked a person${since}.`;
+}
 
 /** How the newest attempt ended, when nothing more particular is known. A
  * failed repair round says whether it gave a reason, also to a client that
@@ -452,7 +472,8 @@ function endText(
   if (work.attempt?.releasedBeforeStart)
     return [notStartedText(work, terminal, hostVisible)];
   if (hostVisible && isPublished(work)) return resultText(work);
-  if (hostVisible && terminal === "asked") return [askedText(work)];
+  if (terminal === "asked" && (hostVisible || work.attempt?.answeredNext))
+    return [askedText(work, hostVisible)];
   return [endedText(work, terminal, hostVisible)];
 }
 
