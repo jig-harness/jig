@@ -2380,7 +2380,11 @@ repository has two answers there, and a service has none:
   head, the newest attempt or the state has changed, while an attempt runs, and
   while nobody knows how an effect ended. The start of that round, another head,
   the end of the pull request or a stop ends the request for good, also when the
-  earlier head comes back. A request that started no round ends after 28 days.
+  earlier head comes back. A round that a machine gives back before its agent
+  starts is offered again for the same request. The third such release in a row
+  ends the request, and the card is back. Releases because GitHub showed the pull
+  request held or closed are counted apart, and those for an account without
+  budget not at all. A request that started no round ends after 28 days.
   Until then an offer that no machine claims in time is made again. The card has
   no such button while no round could start, for instance while checks of the
   head still run.
