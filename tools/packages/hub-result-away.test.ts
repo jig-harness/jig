@@ -30,7 +30,13 @@ import {
   escalatePush,
 } from "./hub-viewer-inbox-fixture.ts";
 import { ask, browser, frame, terms } from "./hub-viewer-requests.ts";
-import { ISSUE, MINUTE, openWork, WIDGETS } from "./hub-work-fixture.ts";
+import {
+  ISSUE,
+  MINUTE,
+  openWork,
+  storeWork,
+  WIDGETS,
+} from "./hub-work-fixture.ts";
 
 const LEASE = "2".repeat(32);
 const SEES_HOSTS = {
@@ -363,4 +369,45 @@ test("the card leaves when the host publishes the result", async () => {
   const card = stayAway(on);
   expect(await on.complete(lease)).toMatchObject({ ok: true });
   expect(cardsOf(on).map(({ inboxId }) => inboxId)).not.toContain(card.inboxId);
+});
+
+test("the card leaves when the pull request is closed at its source", async () => {
+  await using on = await pullLine("offerRound");
+  await heldBy(on);
+  stayAway(on);
+  await on.read({ more: { state: "CLOSED" } });
+  expect(attemptOf(on)?.terminal).toBeNull();
+  expect(cardsOf(on)).toEqual([]);
+});
+
+test("an attempt whose pull request is open holds nothing back, so it has no card", async () => {
+  await using on = await issueLine();
+  await heldBy(on);
+  stayAway(on);
+  storeWork(on.hub, (db) =>
+    db.run(
+      `INSERT INTO effect VALUES ('work','opened',?,1,?,'forge.write',?,'digest',1,
+        'confirmed-applied',?,1)`,
+      [
+        on.workId,
+        "3".repeat(32),
+        JSON.stringify({ action: "pr-open", repo: REPO }),
+        JSON.stringify({ appliedProof: { forgeRecordId: "7" } }),
+      ],
+    ),
+  );
+  expect(attemptOf(on)?.publication?.state).toBe("opened");
+  expect(cardsOf(on)).toEqual([]);
+});
+
+test("an attempt without a result has no card, however late the Hub ends it", async () => {
+  await using on = await pullLine("offerRound");
+  assert(await on.next());
+  const running = attemptOf(on);
+  assert(running);
+  on.scratch.advance(
+    running.leaseExpiresAtMs + RESULT_AWAY_MS - on.scratch.clock.now(),
+  );
+  expect(attemptOf(on)?.terminal).toBeNull();
+  expect(cardsOf(on)).toEqual([]);
 });
