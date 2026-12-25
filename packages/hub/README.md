@@ -873,10 +873,20 @@ keeps back no other round, follow-up or retry: an isolated agent reaches no
 forge, and the ended attempt can reserve no push, pull request or tracker
 write. A host that returns finds the attempt closed. An attempt whose result
 waits for its owner is not ended this way, because only its own host holds
-the change: a pull request is therefore published once, by that host. If that
+the change: a pull request is therefore published once, by that host. The Hub
+starts no other attempt meanwhile, however long the host stays away.
+
+Once the lease of such a result has been over for an hour, for an issue, a
+repair round or a follow-up, one Inbox card says that its machine is away. It
+names the work, and the machine to viewers who may see it. It goes away when
+the host renews the lease or publishes the result, and when a person stops the
+work. If a write of the attempt has an unknown outcome, the card for that write
+comes first. After the Hub itself was down for longer than an hour, such a card
+can show until the host renews its lease. Only the dispatcher process that
+still holds the result can renew a lease that has ended. If that process or its
 host never returns, stop the work. The Hub then ends the attempt as
-`released:stopped` within the same time, and the issue can be tried again once
-you release the stop.
+`released:stopped` with its next look, and the work can be tried again once you
+release the stop.
 
 Relay can approve results only while `dashboardApprovalHosts` names every
 active dispatcher host. Until a new host's ID is added there, the results of

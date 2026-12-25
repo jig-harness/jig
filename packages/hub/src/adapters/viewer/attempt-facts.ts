@@ -434,7 +434,7 @@ function attemptStateText(
     return [
       hostVisible && publication
         ? `The lease of ${name} ended${lease} before its result was published.`
-        : `${capital(name)} has no result, and its lease ended${lease}.`,
+        : `${capital(name)} has ${hostVisible ? "no result" : "published no result"}, and its lease ended${lease}.`,
     ];
   const result = hostVisible ? resultText(work) : [];
   if (result.length) return result;

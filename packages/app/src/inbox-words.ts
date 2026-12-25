@@ -20,6 +20,7 @@ type Kind =
   | "round"
   | "followup"
   | "followup-manual"
+  | "away"
   | "exhausted";
 
 const reviewKind = (summary: string): Kind =>
@@ -47,6 +48,7 @@ export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
     case "budget-exhausted":
       if (inboxId.startsWith("refused:")) return "refused";
       if (inboxId.startsWith("round:")) return "round";
+      if (inboxId.startsWith("away:")) return "away";
       if (inboxId.startsWith("followup-manual:")) return "followup-manual";
       return inboxId.startsWith("followup") ? "followup" : "exhausted";
   }
@@ -129,6 +131,12 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
     ask: (name) => `Take over ${name}?`,
     why: "Automatic repair rounds stopped for this pull request.",
     next: "Open it in Work to inspect the latest rounds and take over.",
+  },
+  away: {
+    label: "Machine away",
+    ask: (name) => `Wait for the machine that holds ${name}?`,
+    why: "This machine finished work that it has not published, and Jig has not heard from it for over an hour. Only that machine holds the result, so Jig starts nothing in its place.",
+    next: "Bring the machine back. If this item stays, the result can only be given up: open the work, choose Stop under More requests, and release the stop once Work shows that the attempt ended. Jig can then try again while attempts remain.",
   },
   "followup-manual": {
     label: "Follow-up handed off",

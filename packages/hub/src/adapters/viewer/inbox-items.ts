@@ -1,7 +1,7 @@
 // Scope: Inbox items derived from recorded Hub state, ordered by urgency for a
 // person: escalated writes, publications waiting for approval, rounds and
-// follow-ups handed to a person, merge-ready pull requests, then remaining
-// exhausted work. Every item stays strictly within the viewer's repositories
+// follow-ups handed to a person beside results whose machine stays away,
+// merge-ready pull requests, then remaining exhausted work. Every item stays strictly within the viewer's repositories
 // and visible hosts.
 import { fleetScopeOn, hostsOn } from "../../core/viewer/access.ts";
 import { createHash } from "node:crypto";
@@ -9,6 +9,7 @@ import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { RoundDecision } from "../../drives/round.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
+import { RESULT_AWAY_MS } from "../../storage/lapse.ts";
 import { prepareFrom } from "../../storage/prepare-items.ts";
 import type { ReadTurn } from "../../storage/viewer-read.ts";
 import {
@@ -32,6 +33,7 @@ import {
   isLiveAttempt,
   isOpenPull,
   readinessOf,
+  sourceEnd,
 } from "./merge-facts.ts";
 import { boundedQuestions, questionItem } from "./question-card.ts";
 import type { WorkRepository } from "../../storage/work-repositories.ts";
@@ -276,6 +278,47 @@ function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
       category: "budget-exhausted",
       summary: clipSummary(`Follow-up needs a person: ${itemName(work)}`),
       createdAtMs: Math.max(0, work.changedAtMs),
+    },
+  };
+}
+
+/** A result that only its host can publish, once that host stayed away. The Hub
+ * starts nothing in its place, so a person waits for the host or stops the
+ * work. A merged pull request counts while its follow-up is still owed. */
+function awayEntry(
+  work: WorkItem,
+  repoId: string,
+  nowMs: number,
+  hasEscalatedCard: boolean,
+): RankedItem | undefined {
+  const { attempt, item } = work;
+  const publication = attempt?.publication;
+  if (
+    attempt?.terminal !== null ||
+    !publication ||
+    publication.state === "opened" ||
+    nowMs < attempt.leaseExpiresAtMs + RESULT_AWAY_MS ||
+    work.controls.includes("stop") ||
+    (sourceEnd(item) && !work.settled?.followup) ||
+    hasEscalatedCard
+  )
+    return undefined;
+  const inboxId = inboxSubjectId("away", `${work.workId}:${attempt.number}`);
+  return {
+    rank: 2,
+    item: {
+      inboxId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: inboxSubjectId(
+        "away",
+        `${work.workId}:${attempt.number}:${attempt.leaseExpiresAtMs}`,
+      ),
+      category: "budget-exhausted",
+      summary: clipSummary(
+        `Machine away with an unpublished result: ${itemName(work)}`,
+      ),
+      createdAtMs: attempt.leaseExpiresAtMs,
     },
   };
 }
@@ -562,6 +605,7 @@ export function createInboxItems({
     access: ViewerAccess,
     nowMs: number,
     escalatedMerges: ReadonlySet<string>,
+    escalatedWork: ReadonlySet<string>,
   ): RankedItem[] {
     const { attempt } = work;
     const hostVisible =
@@ -576,6 +620,7 @@ export function createInboxItems({
       questionEntry(work, repoId),
       roundEntry(work, repoId),
       followupEntry(work, repoId),
+      awayEntry(work, repoId, nowMs, escalatedWork.has(work.workId)),
       mergeReadyEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       humanMergeBlockerEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       exhaustedEntry(work, repoId, hostVisible),
@@ -596,6 +641,7 @@ export function createInboxItems({
     const entries: RankedItem[] = [
       ...(yield* escalatedEffectEntries(access, repositoryIds, works)),
     ];
+    const escalatedWork = new Set(entries.map(({ item }) => item.workId));
     const merges = yield* escalatedMergeEntries(repositoryIds, works);
     entries.push(...merges.entries);
     const stored = keepCandidates
@@ -618,7 +664,16 @@ export function createInboxItems({
       const work = loadWork(works, repositoryIds, workId);
       const repoId = work && repoOf(work);
       if (!work || !repoId) continue;
-      entries.push(...workEntries(work, repoId, access, nowMs, merges.pullIds));
+      entries.push(
+        ...workEntries(
+          work,
+          repoId,
+          access,
+          nowMs,
+          merges.pullIds,
+          escalatedWork,
+        ),
+      );
     }
     // The Inbox caps cards for a reply. All their subjects still need rows.
     if (keepCandidates)

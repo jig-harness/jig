@@ -20,6 +20,7 @@ import { FEED_DECISIONS, type FeedChange, ordersOn } from "./feed-changes.ts";
 import type { RepairHostsChanged } from "./host-load.ts";
 import { changedRepairPlaces } from "./repair-place-feed.ts";
 import type { managedPullRoster } from "./followup.ts";
+import { RESULT_AWAY_MS, resultAwayDeadlinesAfter } from "./lapse.ts";
 import { measurementPurgeStamp } from "./measurement/erased.ts";
 import { liveMergeWish } from "./merge-pulls.ts";
 import {
@@ -159,6 +160,7 @@ function lapsed(
       UNION SELECT work_id FROM offer WHERE p='work' AND status='pending' AND ${ended}
       UNION SELECT id FROM (${sourceIneligibleDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
       UNION SELECT id FROM (${followupWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
+      UNION SELECT id FROM (${resultAwayDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
       UNION SELECT pull_id FROM merge_wish WHERE p='work'
         AND json_extract(body,'$.wish.stage') IN ('waiting','checking','sending')
         AND json_extract(body,'$.wish.endsAtMs')>${fromMs}
@@ -808,7 +810,8 @@ export function feedOperations(
           db
             .all<{ work_id: string }>(
               sql`SELECT DISTINCT work_id FROM attempt
-                  WHERE p='work' AND terminal IS NULL AND proposal IS NOT NULL AND expires_ms>${nowMs}`,
+                  WHERE p='work' AND terminal IS NULL AND proposal IS NOT NULL
+                    AND (expires_ms>${nowMs} OR expires_ms<=${nowMs - RESULT_AWAY_MS})`,
             )
             .map(({ work_id }) => work_id),
         );
