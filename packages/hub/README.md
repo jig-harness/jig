@@ -3350,9 +3350,10 @@ reads Jira: it writes no label, comment or status there.
   sources that are behind, and the Hub offers none of the site's issues, not
   even when a person dispatches one, until Jira answers again. An answer for a
   single issue is not enough: Jira has to take the Hub's searches and the read
-  of the token's profile. The other sources go on. When Jira refuses the token, the
-  Hub also logs `hub.source-credential` (`source: jira`), once when that begins
-  and once when it ends.
+  of the token's profile. The other sources go on. When Jira refuses the token
+  itself (401), the Hub also logs `hub.source-credential` (`source: jira`), once
+  when that begins and once when it ends. A 403 to the searches or to the profile
+  writes no such line: Health shows it, with Jira's reads as `failing`.
 - **`projects`** names each project by its ID, which stays when its key is
   renamed. `GET /rest/api/3/project/<key>` shows the ID. After a rename, change
   `key` here: the Hub uses it to recognise blockers between served projects.
