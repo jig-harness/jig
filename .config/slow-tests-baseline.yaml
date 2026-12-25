@@ -13,12 +13,6 @@
 # split or runs under the cap.
 version: 1
 files:
-  - path: tools/packages/harness/gc/agent-worktrees.test.ts
-    issue: "#3607"
-    reason: "GC agent-worktrees suite takes ~88-95 s in CI."
-  - path: tools/packages/harness/audit/config-fit.test.ts
-    issue: "#3607"
-    reason: "Audit config-fit suite takes ~90-130 s in CI."
   - path: tools/drive-pr/__tests__/drive-pr-drive-cancelled-ci.test.ts
     issue: "#3605"
     reason: "drive-pr cancelled-ci suite takes ~62-101 s in CI."
