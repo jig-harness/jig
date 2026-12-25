@@ -93,7 +93,7 @@ const ALLOW_LIST: readonly AllowRule[] = [
   },
   {
     pattern:
-      /^(?:One (?:label|owner\/repo|name) per line|Use one line without control characters\.|Command line|Let the jig command line or a private tool read Jig as you\.|Changed lines ?|Lines changed | lines before |line|lines|Compare issue priority first, then total additions and deletions\. Unknown values sort last in each comparison\. Jig does not report waiting pickups, high-risk lines or the time a pull request has been ready yet, so they do not count\.)$/,
+      /^(?:One (?:label|owner\/repo|name) per line|Use one line without control characters\.|Command line|Let the jig command line or a private tool read Jig as you\.|Changed lines ?|Lines changed | lines before |line|lines|Compare issue priority first, then total additions and deletions\. Unknown values sort last in each comparison\. Jig does not report waiting pickups or high-risk lines yet, so they do not count\. Neither does how long a pull request has been ready\.)$/,
     reason:
       "Ordinary English line of text, diff lines, or command line (not factory line).",
   },

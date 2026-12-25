@@ -335,7 +335,12 @@ function mergeRow(work: WorkItem, repoId: string, nowMs: number): Partial<Row> {
     ? undefined
     : mergeTargetOf(item, repoId, item.evidenceRevision);
   const readiness = readinessOf(work, nowMs);
+  const readySinceMs = work.pullJudgment?.readySinceMs;
   return {
+    ...(work.outside && readiness ? { openedOutside: true } : {}),
+    ...(readiness === "ready" && readySinceMs !== undefined
+      ? { readySinceMs }
+      : {}),
     ...(target ? { mergeTarget: target } : {}),
     ...(work.autoMergeUntilMs === undefined
       ? {}

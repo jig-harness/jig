@@ -350,6 +350,34 @@ test("an attempt that never started after the answer does not use up the try tha
   expect(on.followups()).toEqual([]);
 }, 60_000);
 
+test("a follow-up that machines refuse at the source three times after its answer reaches a person", async () => {
+  await using on = await mergedPull();
+  await on.ask((await on.claimed()).lease);
+  await on.answer("B");
+  for (let ends = 0; ends < 3; ends += 1) {
+    expect(on.followups()).toEqual([PULL_WORK]);
+    const { lease } = await on.claimed();
+    on.scratch.advance(1_000);
+    expect(
+      await on.store().releaseLease({
+        workId: lease.workId,
+        attempt: lease.attempt,
+        leaseId: lease.leaseId,
+        hostId: on.host().hostId,
+        authorityGeneration: 1,
+        reason: "source-ineligible",
+        nowMs: on.scratch.clock.now(),
+        id: `release-refused-${ends}`,
+      }),
+    ).toMatchObject({ ok: true });
+    on.scratch.advance(6 * 60_000);
+  }
+  expect(on.followups()).toEqual([]);
+  expect((await on.row()).reason).toContain(
+    "Machines keep finding the issue of its follow-up held or closed",
+  );
+}, 60_000);
+
 test("a third question of a follow-up is a failed attempt that keeps its words", async () => {
   await using on = await mergedPull();
   for (const text of ["First one?", "Second one?"]) {

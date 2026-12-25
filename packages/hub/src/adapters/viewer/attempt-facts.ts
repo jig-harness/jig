@@ -10,6 +10,7 @@ import {
   type RepairPlace,
   type RepairReadWait,
   type RoundDecision,
+  type StandingWait,
 } from "../../drives/round.ts";
 import { isLiveAttempt, readinessOf, sourceEnd } from "./merge-facts.ts";
 
@@ -56,18 +57,24 @@ const FOLLOWUPS: Record<
   done: "Its follow-up is done.",
 };
 
+const FOLLOWUP_REFUSED =
+  "Machines keep finding the issue of its follow-up held or closed, but Jig does not, so a person takes over or retries.";
+
 /** How the pull request of this work ended, and where its follow-up stands. */
 export function settledText({ settled, attempt }: WorkItem): string[] {
   if (!settled) return [];
   const { prNumber, settlement, followup, followupUntilMs } = settled;
+  const followupText =
+    followup &&
+    (settled.followupRefused ? FOLLOWUP_REFUSED : FOLLOWUPS[followup]);
   if (settlement.outcome !== "merged")
     return [`Pull request #${prNumber} was closed without a merge.`];
   return [
     `Pull request #${prNumber} was merged as ${settlement.mergeSha.slice(0, 12)}.`,
     ...(followup === "held" && attempt?.question
       ? ["Its follow-up waits for a person's answer."]
-      : followup
-        ? [FOLLOWUPS[followup]]
+      : followupText
+        ? [followupText]
         : []),
     ...(followupUntilMs === undefined
       ? []
@@ -124,11 +131,18 @@ export function placeText({ repair }: WorkItem): string[] {
   return repair?.place ? [PLACE_TEXT[repair.place]] : [];
 }
 
-export const ROUND_WAIT_EXPIRED: Record<RepairReadWait, string> = {
-  checks: "The checks did not finish in time",
-  reviewer: "The reviewer did not report in time",
-  evidence: "Jig did not get enough evidence in time",
-};
+export const ROUND_WAIT_EXPIRED: Record<RepairReadWait | StandingWait, string> =
+  {
+    checks: "The checks did not finish in time",
+    reviewer: "The reviewer did not report in time",
+    evidence: "Jig did not get enough evidence in time",
+    "base-red":
+      "The failed check also fails on the base branch and did not pass there in time",
+    "unrelated-check":
+      "The failed check is outside the pull request's change and did not run again in time",
+    "comparison-refused":
+      "A machine refused this head and base as moved, and neither changed in time",
+  };
 
 /** Why a pull request gets no repair round now, although something asks for
  * one. */
