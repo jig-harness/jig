@@ -181,6 +181,11 @@ test("a write with an unknown outcome is asked about first, on its own card", as
   expect((await snapshot(hub)).inbox).toEqual([
     expect.objectContaining({ workId: ISSUE, category: "escalated-effect" }),
   ]);
+  // A viewer who may not see the host is not told of the write.
+  await hub.admin.allowViewer({ ...terms, fleetScope: "none" });
+  expect((await snapshot(hub)).inbox).toEqual([
+    expect.objectContaining({ inboxId: `away:${ISSUE}:1` }),
+  ]);
 });
 
 interface Lease {

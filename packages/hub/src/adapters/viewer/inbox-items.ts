@@ -498,7 +498,9 @@ function exhaustedEntry(
   };
 }
 
-/** Work that already has a card about a write with an unknown outcome. */
+/** Work for which this viewer already has a card about a write with an unknown
+ * outcome. One who may not see the write's host has none, and still learns that
+ * the machine is away. */
 interface Escalated {
   readonly escalatedMerges: ReadonlySet<string>;
   readonly escalatedWork: ReadonlySet<string>;
