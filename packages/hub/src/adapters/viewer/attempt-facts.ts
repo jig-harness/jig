@@ -419,8 +419,8 @@ function endText(
 const unattemptedText = ({ refusalHold }: WorkItem): string[] =>
   refusalHold ? [refusalHold.reason] : [];
 
-/** An open attempt whose lease is over. Whether it has a result is a detail of
- * its host, so other viewers read only that none was published. */
+/** An open attempt whose lease is over. Whether it has a result, or published
+ * one, is a detail of its host, so other viewers read neither. */
 function leaseOverText(
   work: WorkItem,
   { leaseExpiresAtMs, publication }: NonNullable<WorkItem["attempt"]>,
@@ -428,8 +428,10 @@ function leaseOverText(
 ): string {
   const name = nameOf(work);
   if (!hostVisible)
-    return `${capital(name)} has published no result, and its lease ended.`;
+    return `The lease of ${name} ended, and the attempt is still open.`;
   const at = time(leaseExpiresAtMs);
+  if (publication?.state === "opened")
+    return `The lease of ${name} ended at ${at} after it opened pull request #${publication.pullNumber}.`;
   return publication
     ? `The lease of ${name} ended at ${at} before its result was published.`
     : `${capital(name)} has no result, and its lease ended at ${at}.`;

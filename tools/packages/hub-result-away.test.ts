@@ -3,6 +3,7 @@
 // repair round and a follow-up, and the Hub starts nothing in its place.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
+import { attemptText } from "../../packages/hub/src/adapters/viewer/attempt-facts.ts";
 import { createInboxItems } from "../../packages/hub/src/adapters/viewer/inbox-items.ts";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
 import { RESULT_AWAY_MS } from "../../packages/hub/src/storage/lapse.ts";
@@ -141,7 +142,7 @@ test("a viewer gets the card once, across a restart, until a person stops the wo
   expect(unseen.inbox).toEqual([expect.objectContaining(card)]);
   expect(JSON.stringify(unseen)).not.toContain(enrolled.hostId);
   expect(rowOf(unseen)?.reason).toContain(
-    "Attempt 1 has published no result, and its lease ended.",
+    "The lease of attempt 1 ended, and the attempt is still open.",
   );
 
   await hub.restart();
@@ -398,6 +399,17 @@ test("an attempt whose pull request is open holds nothing back, so it has no car
   );
   expect(attemptOf(on)?.publication?.state).toBe("opened");
   expect(cardsOf(on)).toEqual([]);
+  // Its row does not say that the result is missing either.
+  const work = on.hub.hub.workItem(on.workId, [String(REPO_ID)]);
+  assert(work);
+  const said = (hostVisible: boolean) =>
+    attemptText(work, on.scratch.clock.now(), hostVisible).join(" ");
+  expect(said(true)).toMatch(
+    /^The lease of attempt 1 ended at .* after it opened pull request #7\./,
+  );
+  expect(said(false)).toStartWith(
+    "The lease of attempt 1 ended, and the attempt is still open.",
+  );
 });
 
 test("an attempt without a result has no card, however late the Hub ends it", async () => {

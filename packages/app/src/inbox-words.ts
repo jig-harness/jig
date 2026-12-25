@@ -137,7 +137,7 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
   away: {
     label: "Machine away",
     ask: (name) => `Wait for the machine that holds ${name}?`,
-    why: "This machine finished work that it has not published, and Jig has not heard from it for over an hour. Only that machine holds the result, so Jig starts nothing in its place.",
+    why: "This machine finished work that it has not published, and its lease on the work ended over an hour ago. Only that machine holds the result, so Jig starts nothing in its place.",
     next: "Bring the machine back. If this item stays, the result can only be given up: open the work, choose Stop under More requests, and release the stop once Work shows that the attempt ended. Jig can then try again while attempts remain.",
   },
   "followup-manual": {

@@ -73,6 +73,8 @@ test("the card says what a person can do, before work whose attempts are spent",
   const text = view.detail.textContent ?? "";
   expect(text).toContain("#22 / Machine away");
   expect(text).toContain("Bring the machine back.");
+  // A machine whose dispatcher only restarted is still heard from.
+  expect(text).toContain("its lease on the work ended over an hour ago");
   expect(text).toContain("choose Stop under More requests");
   expect(text).toContain(row.reason ?? "");
   expect(view.detail.querySelector(".open-work")?.getAttribute("href")).toBe(
