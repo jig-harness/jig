@@ -333,6 +333,36 @@ process.env.JIG_TEST_FIXTURE_NODE = ${JSON.stringify(randomUUID())};
   expect(left(m)).toEqual([]);
 }, 60_000);
 
+// The documented limit (gc README, fixture registry): a run inside another
+// scope keeps its refusal under a held lock, since a collection may be moving
+// the tree it would join.
+test("a run inside another scope beside a collector that keeps the lock refuses rather than going on report-only", async () => {
+  const m = machine();
+  const registry = join(m.store, randomUUID());
+  mkdirSync(join(registry, "nodes"), { recursive: true });
+  const run = await exclusiveGcLock(
+    "scratch",
+    () =>
+      ended(
+        start(
+          m,
+          `console.log("open"); scope.release();`,
+          `process.env.JIG_TEST_FIXTURE_REGISTRY = ${JSON.stringify(registry)};
+process.env.JIG_TEST_FIXTURE_NODE = ${JSON.stringify(randomUUID())};
+`,
+        ),
+      ),
+    join(m.state, "gc-locks"),
+  );
+  expectSpawnExit(run, 1);
+  expect(run.stdout).not.toContain("open");
+  expect(run.stderr).toContain("collection in progress");
+  expect(run.stderr).toContain("retry creation");
+  expect(run.stderr).not.toContain("report-only");
+  expect(readdirSync(registry)).toEqual(["nodes"]);
+  expect(readdirSync(m.scratch)).toEqual([]);
+}, 60_000);
+
 test.skipIf(process.platform === "win32")(
   "a run releases a registration it made before its own start time could be read",
   async () => {
