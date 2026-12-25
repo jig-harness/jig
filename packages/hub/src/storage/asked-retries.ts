@@ -20,6 +20,7 @@ import { coveredByTakeover } from "./pull-takeover.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { retryPublicationObstacle, sourceIssue } from "./retry.ts";
+import { type RetryPulls, retryPulls } from "./retry-pulls.ts";
 
 /** Since when a retry waits for a machine, one record while it does. */
 const MACHINE_WAIT = "retry-machine-wait";
@@ -51,7 +52,7 @@ export const passOfRetry = ({
 export type Overtaken = "closed" | "pull-open" | "published";
 
 /** What Work shows of an unused retry. */
-export interface AskedRetryView {
+export interface AskedRetryView extends RetryPulls {
   readonly askedAtMs: number;
   /** Set while no machine can take it. */
   readonly waitingSinceMs?: number;
@@ -167,6 +168,7 @@ export function askedRetryField(
       askedAtMs,
       ...(wait ? { waitingSinceMs: decodedWait(wait).sinceMs } : {}),
       ...(overtaken ? { overtaken } : {}),
+      ...retryPulls(db, workId),
     },
   };
 }

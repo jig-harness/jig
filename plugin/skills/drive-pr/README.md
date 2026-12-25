@@ -461,9 +461,10 @@ pass installs later into an already searched directory faces no shim where
 the hook does not cover the pass. Those shims
 enforce the same Git and forge refusal rules — direct pushes, direct
 merges (other than `--abort` and `--quit`), `git pull` (it fetches and
-merges), inline `alias.*` definitions in both their detached and attached
-spellings and in every casing git accepts for the section name, and
-`hub`'s git-forwarded push, merge and pull — for OpenCode
+merges), inline Git alias definitions, configuration renames involving an
+alias section on either side, and `hub`'s git-forwarded push, merge and pull.
+An argument that starts with `alias.` passes only as a message, branch, path or
+configuration value of a command the guard can read. These rules apply to OpenCode
 passes, custom pass commands, Codex passes whose hook is not loaded, and
 commands invoked from script files inside a pass, while still allowing
 test operations in positively identified scratch repositories, those
@@ -485,6 +486,11 @@ pass-guard shim directory is active even without the guard marker; the
 merge invokes the real binary by absolute path so the
 children it launches keep the shimmed `PATH`. Commands from a person's
 own session are outside both layers.
+
+In a guarded pass, base sync checks the forge again after converting the
+changelog. A failed read-only preflight preserves local edits when it stops
+base sync before any writes.
+
 Claude Code uses the plugin hook; Codex loads the registered hook according
 to its [hook trust settings](../../CONFIGURATION.md#a-hosts-opt-in-to-bypass).
 Same-user bypasses outside `PATH` (absolute executable paths, modifying

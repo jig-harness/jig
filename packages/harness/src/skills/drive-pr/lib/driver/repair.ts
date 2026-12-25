@@ -3,6 +3,7 @@ import { stopOnPermission } from "./permission-stop.ts";
 import {
   type RepairTask,
   type RepairDispatch,
+  passExitDisposition,
   passTimeoutSeconds,
   SINGLE_INSTANCE_LOCK_EXIT,
 } from "./settings.ts";
@@ -34,6 +35,7 @@ import { SESSION_VARIABLE } from "../../../../../../../plugin/shared/launched-se
 import { PASS_GUARD_ENV } from "../../../../../../../plugin/shared/drive-pass-guard.ts";
 import {
   cleanupPreparedPass,
+  type PreparedRoundPass,
   prepareRoundPass,
   repairRound,
   ROUND_VARIABLE,
@@ -219,6 +221,29 @@ function repairSpawnRefusal(
   return null;
 }
 
+/**
+ * The no-dispatch result for a repair stopped at the spawn boundary after the
+ * mailbox checkpoint, or null when it may spawn. A caller stop comes first
+ * and awaits its recording. A preparation refusal comes next: nothing could
+ * spawn, so it reports not dispatched, callers charge no repair budget and
+ * release any reservation. The refusal was already written to stderr during
+ * preparation. The admitted path returns null without yielding.
+ */
+function repairStopBeforeSpawn(
+  stopBeforeSpawn: (() => Promise<number> | null) | undefined,
+  passPrepared: PreparedRoundPass,
+): Promise<RepairDispatch> | null {
+  const stop = stopBeforeSpawn?.();
+  if (stop != null)
+    return stop.then((code) => ({ dispatched: false, resumed: false, code }));
+  if (passPrepared.ok) return null;
+  return Promise.resolve({
+    dispatched: false,
+    resumed: false,
+    code: passExitDisposition(passPrepared.result.code).exit,
+  });
+}
+
 export async function runRepairPass(
   // `string[]`, not `readonly string[]`: `run()`'s own argv parameter is
   // mutable, and widening here would only move the variance error to the call.
@@ -318,9 +343,8 @@ export async function runRepairPass(
     if (blocked !== null) return blocked;
     // Only a refusal awaits its recording. The admitted path spawns without
     // yielding after the mailbox checkpoint.
-    const stop = stopBeforeSpawn?.();
-    if (stop != null)
-      return { dispatched: false, resumed: false, code: await stop };
+    const refused = repairStopBeforeSpawn(stopBeforeSpawn, passPrepared);
+    if (refused !== null) return await refused;
     identity = resolveAccountIdentity(agent);
     const resolvedDeadlineSec =
       typeof deadlineSec === "function" ? deadlineSec() : deadlineSec;

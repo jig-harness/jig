@@ -46,6 +46,8 @@ export const helloFrame = frame("viewer.hello", {
 interface FixtureOptions {
   readonly capacity?: number;
   readonly quarantine?: boolean;
+  /** The repositories bound to the Hub, by ID and name. */
+  readonly repositories?: readonly { repositoryId: string; repoId: string }[];
   readonly joinHost?: boolean;
 }
 
@@ -55,7 +57,9 @@ export async function openDirectDispatch(options: FixtureOptions = {}) {
   const inTurn = takeTurns();
   let sourceRef: IssueSource | undefined;
   const hub = await openHub(scratch, INSTANCE_ID, {
-    repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],
+    repositories: options.repositories ?? [
+      { repositoryId: String(REPO_ID), repoId: REPO },
+    ],
     githubPickupLabel: PICKUP_LABEL,
     dispatchSource: () => sourceRef,
     inTurn,
