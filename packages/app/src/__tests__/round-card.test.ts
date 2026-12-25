@@ -98,27 +98,30 @@ test("a pull request that Jig could not read enough of says since when", async (
 });
 
 test.each([
-  "Jig did not get enough evidence in time",
-  "Jig could not read enough of it from GitHub since 2026-12-24T19:20:00Z",
+  ["Jig did not get enough evidence in time", "in time"],
+  [
+    "Jig could not read enough of it from GitHub since 2026-12-24T19:20:00Z",
+    "since 2026-12-24 19:20 UTC",
+  ],
 ])(
   "%s: the card claims nothing about earlier repairs, which may have failed",
-  async (lead) => {
+  async (lead, when) => {
     // Two rounds had already failed when the reads began to lack evidence.
-    const { view } = await inbox(
-      OPERATE,
-      {
-        ...stopped,
-        summary: `${lead} — needs a person: PR #7 · Export report`,
-        attemptDecline: "outside-scope: The fix is elsewhere.",
-      },
-      {
-        ...row,
-        reason:
-          "Jig did not get enough evidence in time, so a person takes over.",
-      },
-    );
+    const unread = {
+      ...stopped,
+      summary: `${lead} — needs a person: PR #7 · Export report`,
+      attemptDecline: "outside-scope: The fix is elsewhere.",
+    };
+    // The whole text, so that no claim in other words can join it.
+    const why = `Jig could not read enough of this pull request from GitHub ${when}, so it cannot tell whether a repair is needed until it reads the pull request again.`;
+    expect(whyOf(unread)).toBe(why);
+    const { view } = await inbox(OPERATE, unread, {
+      ...row,
+      reason:
+        "Jig did not get enough evidence in time, so a person takes over.",
+    });
     const text = view.detail.textContent ?? "";
-    expect(text).toContain("cannot tell whether a repair is needed until");
+    expect(text).toContain(why);
     expect(text).toContain("The last round said: outside-scope");
     expect(text).not.toMatch(/rounds stopped|repair failed|for that reason/i);
     view.dispose();
