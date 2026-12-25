@@ -4,10 +4,12 @@ import type {
   ViewerInboxItem,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
+import { viewerReplyLimit } from "@jig/protocol/bindings/cli";
 import {
   refuse,
   succeed,
   type ViewerAccess,
+  type ViewerFailure,
   type ViewerResult,
 } from "../../core/viewer/ports.ts";
 import { jsonBytes, MAX_FEED_REPLY_BYTES } from "./icon-budget.ts";
@@ -18,6 +20,37 @@ export type Delta =
   | { readonly gone: string };
 /** Updates and removals in one part of a batch, as the contract allows. */
 const MAX_DELTAS = 200;
+/** What one record may take in a part of its own. The rest of the reply that a
+ * client accepts is for the cursor, the grant and a row's review rounds. */
+export const MAX_RECORD_BYTES = viewerReplyLimit("viewer.changes") - 65_536;
+
+/** Cut the changes by count and by size, in their order. The first part keeps
+ * room for the `reserved` bytes it also carries. A record too large to share a
+ * part goes alone. Undefined when one is too large even for that. */
+function cutDeltas(
+  deltas: readonly Delta[],
+  reserved: number,
+): readonly (readonly Delta[])[] | undefined {
+  let part: Delta[] = [];
+  const parts = [part];
+  let used = reserved;
+  for (const delta of deltas) {
+    // The comma that separates it from the next one counts too.
+    const bytes = jsonBytes("row" in delta ? delta.row : delta.gone) + 1;
+    if (bytes > MAX_RECORD_BYTES) return undefined;
+    if (
+      part.length === MAX_DELTAS ||
+      (used > 0 && used + bytes > MAX_FEED_REPLY_BYTES)
+    ) {
+      part = [];
+      parts.push(part);
+      used = 0;
+    }
+    part.push(delta);
+    used += bytes;
+  }
+  return parts;
+}
 
 const updatesOf = (part: readonly Delta[]) =>
   part.flatMap((delta) => ("row" in delta ? [delta.row] : []));
@@ -67,11 +100,8 @@ export function splitBatch(
   inboxUpdates: readonly ViewerInboxItem[],
   inboxRemovals: readonly string[],
   inboxReplaced: boolean,
-): readonly Batch[] {
-  const rowParts = Math.max(1, Math.ceil(deltas.length / MAX_DELTAS));
-  const slices = Array.from({ length: rowParts }, (_, index) =>
-    deltas.slice(index * MAX_DELTAS, (index + 1) * MAX_DELTAS),
-  );
+): readonly [Batch, ...Batch[]] | ViewerFailure {
+  const slices = cutDeltas(deltas, healthDelta ? jsonBytes(healthDelta) : 0);
   const hasInbox =
     inboxReplaced || inboxUpdates.length > 0 || inboxRemovals.length > 0;
   const inboxFields = {
@@ -79,9 +109,14 @@ export function splitBatch(
     ...(inboxUpdates.length ? { inboxUpdates: [...inboxUpdates] } : {}),
     ...(inboxRemovals.length ? { inboxRemovals: [...inboxRemovals] } : {}),
   };
+  if (!slices || jsonBytes({ ...inboxFields, healthDelta }) > MAX_RECORD_BYTES)
+    return refuse(
+      "payload-too-large",
+      "One record of this update is larger than a reply can carry.",
+    );
   const { inboxPartIndex, total, separateIcons } = splitLayout(
     slices[0] ?? [],
-    rowParts,
+    slices.length,
     healthDelta,
     repoIconsDelta,
     inboxFields,
@@ -89,7 +124,7 @@ export function splitBatch(
   );
   const batchId = crypto.randomUUID().replaceAll("-", "");
   const iconsIndex = separateIcons ? total - 1 : 0;
-  return Array.from({ length: total }, (_, index) => {
+  const partAt = (index: number): Batch => {
     const part = slices[index] ?? [];
     const seq = streamSeq + index;
     const meta =
@@ -106,8 +141,15 @@ export function splitBatch(
       updates: updatesOf(part),
       removals: removalsOf(part),
     };
-  });
+  };
+  const later = Array.from({ length: total - 1 }, (_, index) =>
+    partAt(index + 1),
+  );
+  return [partAt(0), ...later];
 }
+
+export const resultOf = (batch: Batch | ViewerFailure): ViewerResult<Batch> =>
+  "ok" in batch ? batch : succeed(batch);
 
 interface HeldBatch {
   readonly cursor: string;
@@ -140,6 +182,16 @@ export function heldFeedBatches(
     held.set(batch.parts[0]?.batchId ?? "", batch);
   }
 
+  /** The first part to send, with all of them held when there are more. */
+  function first(
+    parts: ReturnType<typeof splitBatch>,
+    batch: Omit<HeldBatch, "parts">,
+  ): Batch | ViewerFailure {
+    if ("ok" in parts) return parts;
+    if (parts.length > 1) hold({ ...batch, parts }, now());
+    return parts[0];
+  }
+
   function heldPart(
     { cursor, batchId = "", partIndex = 0 }: ViewerChangesRequest["payload"],
     access: ViewerAccess,
@@ -156,5 +208,5 @@ export function heldFeedBatches(
         refuse("hub-busy", "This update is no longer available.");
   }
 
-  return { hold, part: heldPart, lifetimeMs: BATCH_LIFETIME_MS };
+  return { first, part: heldPart, lifetimeMs: BATCH_LIFETIME_MS };
 }

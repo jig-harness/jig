@@ -4,6 +4,7 @@
 // repository content.
 import type { HubClock } from "../core/clock.ts";
 import type { LogEventRegistry, LogInput } from "../core/log-record.ts";
+import { VIEWER_ROW_LOG_EVENTS } from "./viewer-row-check.ts";
 
 /** The steps a start reports, in the order the program mostly runs them. */
 export const STARTUP_STEPS = [
@@ -49,6 +50,8 @@ export const STARTUP_LOG_EVENTS = {
   "hub.started": {
     milliseconds: "finite",
   },
+  // What the start found once it was over.
+  ...VIEWER_ROW_LOG_EVENTS,
 } as const satisfies LogEventRegistry;
 
 export interface StartupLog {

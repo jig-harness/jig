@@ -116,7 +116,12 @@ an entry that this release can't apply it also says
 cause that concerns no single entry, such as a fence that another start
 moved, names the last decision this Hub recorded.
 The two are left out when recovery stops before it can tell, as when the
-coordinator cannot be read. A new Hub's first start also records a six-minute
+coordinator cannot be read. Once it has started, the Hub also checks its stored
+rows about viewers: grants, profiles, the group mapping, tokens, sessions and
+work requests. It logs `hub.viewer-rows-damaged` with a code, the kind and the
+number of rows for each kind that has damaged ones, and nothing that a row
+holds. Such a row still refuses only the request that needs it. A damaged group
+mapping refuses the start, which logs the same event first. A new Hub's first start also records a six-minute
 [quarantine](#opening-recovered-storage) from the Hub's clock, and a later
 start keeps that end time. `/ready` answers 503 once another start has fenced
 the log. A database that disagrees with the log is refused as

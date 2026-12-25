@@ -68,6 +68,7 @@ import {
   sourceDefect,
 } from "./source-log.ts";
 import { mergeRepositories } from "./sources-config.ts";
+import { namingDamagedRows, startViewerRowCheck } from "./viewer-row-check.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
 import { pullReaderOf } from "../viewer/linked-pulls.ts";
 import { viewPositions } from "../viewer/view-positions.ts";
@@ -339,9 +340,8 @@ async function serve(
       if (!settled.ok) throw new Refusal("recovery-unavailable", settled);
       // People whom a changed group mapping narrows get a new revision before
       // anything they asked for under the wider one is served.
-      const adopted = await authority.adoptGroupGrants(
-        config.oidc?.groupGrants ?? [],
-        config.oidc,
+      const adopted = await namingDamagedRows(authority, logger, () =>
+        authority.adoptGroupGrants(config.oidc?.groupGrants ?? [], config.oidc),
       );
       if (!adopted.ok) throw new Refusal("recovery-unavailable", adopted);
       // A stop between a revocation and its last partition left work to finish.
@@ -826,6 +826,11 @@ async function serve(
     });
   }
   startup.complete();
+  await using _viewerRows = stopStep(
+    track,
+    "shutdown.stop-viewer-row-check",
+    startViewerRowCheck(authority, logger),
+  );
   logDeliveryRepair(logger, config);
   console.log(
     JSON.stringify({
