@@ -5,7 +5,10 @@ import { randomBytes } from "node:crypto";
 import { expect, test } from "bun:test";
 import { startFollowups } from "../../packages/hub/src/program/followups.ts";
 import { hostChoice } from "../../packages/hub/src/program/host-choice.ts";
-import { createPickups } from "../../packages/hub/src/program/pickups.ts";
+import {
+  createPickups,
+  startPickups,
+} from "../../packages/hub/src/program/pickups.ts";
 import {
   createRetryTurns,
   LONG_RETRY_WAIT_MS,
@@ -359,33 +362,90 @@ test("after a restart the repair rounds wait for the first look at the retries, 
   expect(await on.offered()).toEqual([PULL_WORK]);
 });
 
+/** The loop finds no slot until the other loop has looked at the retry, and
+ * then needs only its next looks. The other look finds no work, records
+ * nothing and takes no time. */
+async function goesOnAfter(
+  on: Awaited<ReturnType<typeof openRetries>>,
+  start: typeof startRounds,
+  other: "pickups" | "followups",
+) {
+  const options = on.options();
+  const { retries, clock } = options;
+  let sleeps = 0;
+  const looks = async (more: number) => {
+    const until = sleeps + more;
+    await eventually("the looks", () => sleeps >= until || undefined);
+  };
+  await using _loop = start({
+    ...options,
+    source: { ...options.source, pickupLabel: LABEL },
+    clock: {
+      ...clock,
+      sleep: () => {
+        sleeps += 1;
+        return clock.sleep();
+      },
+    },
+  });
+  await looks(4);
+  expect(await on.offered()).toEqual([]);
+  retries.begins(other);
+  await retries.passed(other);
+  await looks(4);
+}
+
 test("the repair rounds go on in a second once the pickups have looked", async () => {
   await using on = await openEnded();
   await dueRound(on);
   await on.slots(1);
   await on.retry();
-  const { retries, ...options } = on.options();
-  let sleeps = 0;
-  const loop = startRounds({
-    ...options,
-    retries,
-    clock: {
-      ...options.clock,
-      sleep: () => {
-        sleeps += 1;
-        return options.clock.sleep();
-      },
-    },
-  });
-  await eventually("the looks", () => sleeps > 3 || undefined);
-  expect(await on.offered()).toEqual([]);
-  // This look finds no work, records nothing and takes no time.
-  retries.begins("pickups");
-  await retries.passed("pickups");
-  const until = sleeps + 3;
-  await eventually("more looks", () => sleeps > until || undefined);
-  await loop?.[Symbol.asyncDispose]();
+  await goesOnAfter(on, startRounds, "pickups");
   expect(await on.offered()).toEqual([PULL_WORK]);
+});
+
+test("the pickups go on in a second once the follow-ups have looked", async () => {
+  await using on = await openFollowup();
+  await on.change(URGENT);
+  await on.slots(1);
+  await goesOnAfter(on, startPickups, "followups");
+  expect(await on.offered()).toEqual([workIdOf(URGENT)]);
+});
+
+test("a hold label on the issue frees the kept slot before the next look", async () => {
+  await using on = await openEnded();
+  await on.slots(0);
+  await on.retry();
+  await on.evaluate();
+  const { retries } = on.options();
+  expect(retries.ahead(PULL_WORK)).toHaveLength(1);
+  await on.change(12, {
+    labels: list([{ name: LABEL }, { name: "jig:hold" }]),
+  });
+  expect(retries.ahead(PULL_WORK)).toEqual([]);
+  await on.change(12);
+  expect(retries.ahead(PULL_WORK)).toHaveLength(1);
+});
+
+test("a clock that steps back holds no automatic work and keeps no slot", async () => {
+  await using on = await openEnded();
+  await on.retry();
+  let backMs = 0;
+  const retries = createRetryTurns({
+    storage: on.hub.hub,
+    clock: { wallMs: () => on.scratch.clock.now() - backMs },
+    onLongWait: (retry) => on.told.push(retry),
+  });
+  const automatic = { repo: REPO, workId: workIdOf(URGENT) };
+  retries.tried({ repo: REPO, workId: ISSUE_WORK }, "hosts-busy");
+  expect(retries.letsFirst("rounds")).toBe(true);
+  expect(retries.defers(automatic)).toBe(true);
+  expect(retries.ahead(PULL_WORK)).toHaveLength(1);
+  // The request and the last look now lie an hour ahead of the clock.
+  backMs = 60 * MINUTE;
+  expect(retries.letsFirst("rounds")).toBe(false);
+  expect(retries.defers(automatic)).toBe(false);
+  expect(retries.ahead(PULL_WORK)).toEqual([]);
 });
 
 test("two retries go by the time they were asked for", async () => {

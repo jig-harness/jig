@@ -104,6 +104,17 @@ test("a retry of a person is listed until it is held or used, and its wait keeps
   expect(hub.askedRetries()).toEqual([]);
   f.db.query("DELETE FROM control_request WHERE action='hold'").run();
   expect(hub.askedRetries()).toEqual([ASKED]);
+  // A newer attempt used it, also when that one gave its slot back.
+  const second = "work_id='work-order' AND attempt_no=2";
+  f.db
+    .query(
+      `INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,terminal,granted_ms)
+      VALUES ('work','work-order',2,'runner','boot',1,'second',900,'failed',225)`,
+    )
+    .run();
+  expect(hub.askedRetries()).toEqual([]);
+  f.db.query(`DELETE FROM attempt WHERE ${second}`).run();
+  expect(hub.askedRetries()).toEqual([ASKED]);
   f.db.query("UPDATE work_order SET remaining=0").run();
   expect(hub.askedRetries()).toEqual([]);
 });

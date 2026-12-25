@@ -72,16 +72,20 @@ export function createRetryTurns({
   /** The stored waits of each loop, as its last pass kept them. */
   const stored = new Map<RetryPass, readonly RetryWait[]>();
 
+  /** Whether less than this has passed. A time ahead of the clock, which then
+   * stepped back, is not recent, so that nothing waits until it comes. */
+  const isWithin = (limitMs: number, atMs: number) =>
+    Math.abs(clock.wallMs() - atMs) < limitMs;
+
   /** The retries that their own loop has not looked at yet, also since this
    * Hub started. Other work lets them go first, for a short time. */
   function unseen(): readonly AskedRetry[] {
-    const nowMs = clock.wallMs();
     return storage
       .askedRetries()
       .filter(
         (retry) =>
           (looked.get(passOfRetry(retry)) ?? -1) < retry.askedAtMs &&
-          nowMs - Math.max(retry.askedAtMs, openedAtMs) < FIRST_LOOK_MS,
+          isWithin(FIRST_LOOK_MS, Math.max(retry.askedAtMs, openedAtMs)),
       );
   }
 
@@ -172,11 +176,10 @@ export function createRetryTurns({
       if (!waiting.size) return [];
       const asked = storage.askedRetries();
       const own = asked.findIndex((retry) => retry.workId === workId);
-      const seenSinceMs = clock.wallMs() - KEPT_MS;
       return asked
         .slice(0, own < 0 ? undefined : own)
         .flatMap((retry) => waiting.get(nameOf(retry)) ?? [])
-        .filter(({ seenAtMs }) => seenAtMs > seenSinceMs)
+        .filter(({ seenAtMs }) => isWithin(KEPT_MS, seenAtMs))
         .map(({ needs }) => needs);
     },
 
