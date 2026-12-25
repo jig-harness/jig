@@ -15,8 +15,9 @@ import { openPullWorld, ROUND } from "./hub-hold-rounds-fixture.ts";
 
 type Renew = HostHub["renew"];
 
-/** A claimed round whose evidence read gets no answer until it is cancelled. */
-async function openWaitingRound(renew: Renew) {
+/** A claimed round whose evidence read gets no answer. Once it is cancelled, it
+ * ends when `readEnds` does. */
+async function openWaitingRound(renew: Renew, readEnds?: Promise<void>) {
   const reading = Promise.withResolvers<void>();
   const world = await openPullWorld({
     tapHub: (hub) => ({
@@ -24,9 +25,10 @@ async function openWaitingRound(renew: Renew) {
       renew,
       async world(_workId, _threadsOnly, limits) {
         const cancelled = Promise.withResolvers<never>();
-        limits?.signal?.addEventListener("abort", () =>
-          cancelled.reject(new Error("The read was cancelled")),
-        );
+        limits?.signal?.addEventListener("abort", async () => {
+          await readEnds;
+          cancelled.reject(new Error("The read was cancelled"));
+        });
         reading.resolve();
         return cancelled.promise;
       },
@@ -47,6 +49,7 @@ async function openWaitingRound(renew: Renew) {
 
 test("a dispatcher killed while a lapsed attempt waits for a renewal leaves the lease to the Hub", async () => {
   const unanswered = Promise.withResolvers<Renewal>();
+  const readEnds = Promise.withResolvers<void>();
   let renewals = 0;
   let renewAgain: (() => void) | undefined;
   const { world, taken } = await openWaitingRound(async (grant) => {
@@ -59,19 +62,25 @@ test("a dispatcher killed while a lapsed attempt waits for a renewal leaves the 
       status: "renewed",
       endsAtMs: world.scratch.clock.now(),
     };
-  });
+  }, readEnds.promise);
   await using _world = world;
   renewAgain = taken.renewNow;
   try {
+    const has = (name: string) =>
+      world.events.some(({ event }) => event === name);
+    const onDisk = () =>
+      [...world.slots.held(), ...world.slots.cleanup()][0]?.read();
     taken.renewNow();
-    await eventually("the attempt ends before its launch", () =>
-      world.events.some(({ event }) => event === "not-started"),
-    );
+    await eventually("the lease reaches its cutoff", () => has("stopping"));
+    // The cancelled read has not ended yet, and the decision is saved already.
+    expect(has("not-started")).toBe(false);
+    expect(onDisk()).toMatchObject({ phase: "cleanup", waitForLapse: true });
+    readEnds.resolve();
+    await eventually("the read ends", () => has("not-started"));
+    // The second renewal is still unanswered, so the attempt is not over.
     expect(renewals).toBe(2);
-    expect(world.events.map(({ event }) => event)).not.toContain(
-      "left-to-lapse",
-    );
-    const saved = [...world.slots.held(), ...world.slots.cleanup()][0]?.read();
+    expect(has("left-to-lapse")).toBe(false);
+    const saved = onDisk();
     expect(saved).toMatchObject({ phase: "cleanup", waitForLapse: true });
     assert(saved?.phase === "cleanup");
     assert(saved.offer.target.targetKind === "pr-branch");
@@ -137,6 +146,7 @@ test("a dispatcher killed while a lapsed attempt waits for a renewal leaves the 
       await running;
     }
   } finally {
+    readEnds.resolve();
     unanswered.resolve({ status: "lease-expired" } as Renewal);
     await taken.ended;
   }

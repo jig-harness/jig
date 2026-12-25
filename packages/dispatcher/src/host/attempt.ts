@@ -53,6 +53,7 @@ import {
   keepLease,
   type KeptLease,
   mayStartLater,
+  onLapse,
   ReservationWaitEnded,
   pause,
   untilAnswered,
@@ -705,6 +706,34 @@ export function hostAttempts(
     return undefined;
   }
 
+  /** Save that the lease is left to lapse. A dispatcher killed at any later
+   * point leaves the release to the Hub. */
+  function saveLapse(claimed: Claimed) {
+    const { slot, offer, grant } = claimed;
+    claimed.finishLapse ??= leaveToLapse(slot, offer, grant);
+  }
+
+  /** Read evidence before a launch. A cancelled read may take a while to end,
+   * so a lapse is saved before that. */
+  async function readFromHub<T>(
+    claimed: Claimed,
+    evidence: (bounded: AbortSignal) => Promise<T>,
+    signal: AbortSignal,
+  ): Promise<T> {
+    using _lapse = onLapse(signal, () => {
+      try {
+        saveLapse(claimed);
+      } catch (error) {
+        // The attempt tries again when the read has ended.
+        log("lapse-not-saved", {
+          workId: claimed.grant.workId,
+          reason: String(error),
+        });
+      }
+    });
+    return await untilHubRead(evidence, signal);
+  }
+
   /** Carry out a granted attempt, and say how its lease ends. Undefined when
    * the next process of this host carries its publication on. */
   async function work(
@@ -753,7 +782,7 @@ export function hostAttempts(
       const said =
         isRunning || offer.target.targetKind === "pickup"
           ? await evidence(signal)
-          : await untilHubRead(evidence, signal);
+          : await readFromHub(claimed, evidence, signal);
       description ??= said.tracker?.body;
       return workspace.freeze(name, offer, grant, said, clock.now());
     };
@@ -859,7 +888,6 @@ export function hostAttempts(
 
     async function run() {
       let reason: ReleaseReason | undefined = "refused-before-launch";
-      let finishLapse: (() => Promise<void>) | undefined;
       let retryAtMs: number | undefined;
       {
         await using lease = kept;
@@ -869,8 +897,7 @@ export function hostAttempts(
           if (!(error instanceof ProgramFailed)) throw error;
           const free = unspentEnd(error, signal);
           // Giving up the lease may wait for a renewal, so save this first.
-          if (free === "lease-lapsed")
-            finishLapse = leaveToLapse(slot, offer, grant);
+          if (free === "lease-lapsed") saveLapse(claimed);
           else if (free) reason = free;
           if (error instanceof RequestLimited)
             retryAtMs = retryAtOf(error, grant, clock.now());
@@ -880,7 +907,7 @@ export function hostAttempts(
           shutdown.removeEventListener("abort", onShutdown);
         }
       }
-      if (finishLapse) await finishLapse();
+      if (claimed.finishLapse) await claimed.finishLapse();
       else if (reason)
         await release(slot, offer, grant, reason, true, retryAtMs);
       else {
@@ -961,4 +988,6 @@ interface Claimed {
   readonly grant: Grant;
   readonly seat: Seat;
   workspace?: WorkspacePreparation | undefined;
+  /** Set once the lapse of the lease is saved. Removes the workspace. */
+  finishLapse?: () => Promise<void>;
 }
