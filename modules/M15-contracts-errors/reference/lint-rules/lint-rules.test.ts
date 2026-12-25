@@ -40,7 +40,12 @@ for (const rule of rules)
         expect(m.startsWith(`jig/${rule}: `)).toBe(true);
     });
 
-test("no-message-branch reports a test in a nested catch clause once", () => {
+const linesOf = (rule: string, source: string) =>
+  ruleDiagnosticsOf(dir, rule, source)
+    .map((d) => d.line)
+    .sort((a, b) => a - b);
+
+test("no-message-branch reports a test in a nested catch clause once, at the test", () => {
   const source = `export function nested(f: () => void): boolean {
   try {
     f();
@@ -48,14 +53,51 @@ test("no-message-branch reports a test in a nested catch clause once", () => {
     try {
       f();
     } catch (inner) {
-      return (inner as Error).message.includes("x");
+      return (
+        (inner as Error).message.includes("x")
+      );
     }
-    return (outer as Error).message === "y";
+    return (
+      (outer as Error).message === "y"
+    );
   }
   return false;
 }
 `;
-  expect(
-    ruleDiagnosticsOf(dir, "no-message-branch", source).map((d) => d.line),
-  ).toEqual([8, 10]);
+  expect(linesOf("no-message-branch", source)).toEqual([9, 13]);
+});
+
+test("no-message-branch finds each test on each way to read the message", () => {
+  const readings = ["e.message", "e?.message"].flatMap((message) => [
+    message,
+    ...["toLowerCase", "toUpperCase"].flatMap((fold) => [
+      `${message}.${fold}()`,
+      `${message}?.${fold}()`,
+    ]),
+  ]);
+  const methods = "startsWith endsWith includes match indexOf search";
+  const tests = readings.flatMap((text) => [
+    ...methods
+      .split(" ")
+      .flatMap((method) => [
+        `${text}.${method}(x)`,
+        `${text}?.${method}(x)`,
+        `${text}.${method}(x, 1)`,
+      ]),
+    `x.test(${text})`,
+    `x.exec(${text})`,
+    ...["===", "!==", "==", "!="].flatMap((equality) => [
+      `${text} ${equality} x`,
+      `x ${equality} ${text}`,
+    ]),
+  ]);
+  const source = [
+    "export function all(f: any, x: any): void { try { f(); } catch (e: any) {",
+    ...tests.map((expression) => `f(${expression});`),
+    "} }",
+  ].join("\n");
+  const found = linesOf("no-message-branch", source).map(
+    (line) => tests[line - 2],
+  );
+  expect(found).toEqual(tests);
 });

@@ -11,61 +11,48 @@
 // `.catch(callback)`, which is not a catch clause.
 // The node kinds and the catch clause come before the patterns: Biome then
 // tries the patterns inside catch clauses only, not on every node of a file.
+
+// The message as a test may read it: whole or in one case, each step optional.
+pattern message_text() {
+  or {
+    `$_.message`,
+    `$_?.message`,
+    `$_.message.toLowerCase()`,
+    `$_?.message.toLowerCase()`,
+    `$_.message?.toLowerCase()`,
+    `$_?.message?.toLowerCase()`,
+    `$_.message.toUpperCase()`,
+    `$_?.message.toUpperCase()`,
+    `$_.message?.toUpperCase()`,
+    `$_?.message?.toUpperCase()`
+  }
+}
+
 or { JsCallExpression(), JsBinaryExpression() } as $test where {
   $test <: within JsCatchClause(),
   $test <: or {
-    `$obj.message.startsWith($_)`,
-    `$obj.message.endsWith($_)`,
-    `$obj.message.includes($_)`,
-    `$obj.message.match($_)`,
-    `$obj.message.indexOf($_)`,
-    `$obj.message.search($_)`,
-    `$obj?.message.indexOf($_)`,
-    `$obj?.message.search($_)`,
-    `$obj.message?.indexOf($_)`,
-    `$obj.message?.search($_)`,
-    `$obj?.message?.indexOf($_)`,
-    `$obj?.message?.search($_)`,
-    `$obj?.message.startsWith($_)`,
-    `$obj?.message.endsWith($_)`,
-    `$obj?.message.includes($_)`,
-    `$obj?.message.match($_)`,
-    `$obj.message?.startsWith($_)`,
-    `$obj.message?.endsWith($_)`,
-    `$obj.message?.includes($_)`,
-    `$obj.message?.match($_)`,
-    `$obj?.message?.startsWith($_)`,
-    `$obj?.message?.endsWith($_)`,
-    `$obj?.message?.includes($_)`,
-    `$obj?.message?.match($_)`,
-    `$obj.message.toLowerCase().startsWith($_)`,
-    `$obj.message.toLowerCase().endsWith($_)`,
-    `$obj.message.toLowerCase().includes($_)`,
-    `$obj.message.toUpperCase().startsWith($_)`,
-    `$obj.message.toUpperCase().endsWith($_)`,
-    `$obj.message.toUpperCase().includes($_)`,
-    `$obj.message === $_`,
-    `$obj.message !== $_`,
-    `$_ === $obj.message`,
-    `$_ !== $obj.message`,
-    `$obj.message == $_`,
-    `$obj.message != $_`,
-    `$_ == $obj.message`,
-    `$_ != $obj.message`,
-    `$obj?.message === $_`,
-    `$obj?.message !== $_`,
-    `$obj?.message == $_`,
-    `$obj?.message != $_`,
-    `$_ === $obj?.message`,
-    `$_ !== $obj?.message`,
-    `$_ == $obj?.message`,
-    `$_ != $obj?.message`,
-    `$obj.message.toLowerCase() === $_`,
-    `$obj.message.toLowerCase() !== $_`,
-    `$obj.message.toUpperCase() === $_`,
-    `$obj.message.toUpperCase() !== $_`,
-    `$_.test($obj.message)`,
-    `$_.exec($obj.message)`
+    or {
+      `$text.startsWith($...)`,
+      `$text?.startsWith($...)`,
+      `$text.endsWith($...)`,
+      `$text?.endsWith($...)`,
+      `$text.includes($...)`,
+      `$text?.includes($...)`,
+      `$text.match($...)`,
+      `$text?.match($...)`,
+      `$text.indexOf($...)`,
+      `$text?.indexOf($...)`,
+      `$text.search($...)`,
+      `$text?.search($...)`,
+      `$_.test($text)`,
+      `$_.exec($text)`
+    } where { $text <: message_text() },
+    or {
+      `$left === $right`,
+      `$left !== $right`,
+      `$left == $right`,
+      `$left != $right`
+    } where { or { $left <: message_text(), $right <: message_text() } }
   },
   register_diagnostic(
     span = $test,

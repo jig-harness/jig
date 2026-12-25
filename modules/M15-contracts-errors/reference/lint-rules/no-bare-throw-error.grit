@@ -1,6 +1,6 @@
 // Flags a thrown native error: `throw new Error(...)` and the sibling
 // built-in constructors, with or without `new`, also spelled through
-// `globalThis`. A failure that crosses a module boundary carries a type and a
+// `globalThis`, and `throw new Error` without parentheses. A failure that crosses a module boundary carries a type and a
 // registered code, and a bug goes through the defect primitive; a native error
 // carries neither, so a caller can only branch on its message. The typed
 // error family's own module and the defect primitive construct native errors
@@ -13,7 +13,7 @@
 // statements only.
 JsThrowStatement() as $throw where {
   $throw <: or {
-    `throw new $ctor($...)` where {
+    or { `throw new $ctor($...)`, `throw new $ctor` } where {
       $ctor <: or {
         `Error`, `TypeError`, `RangeError`, `SyntaxError`, `ReferenceError`,
         `EvalError`, `URIError`, `AggregateError`,
