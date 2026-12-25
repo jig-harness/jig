@@ -8,6 +8,7 @@ import {
 } from "@jig/protocol/hold-labels";
 import { isMapping } from "../../../plugin/shared/config-layers.ts";
 import { swallow } from "../../../plugin/shared/errors.ts";
+import { carriedLabel } from "../../../plugin/shared/pr-labels/projection.ts";
 import { canonicalJson } from "./digest.ts";
 import { GitObjects } from "./git-objects.ts";
 import { readBaseConfig } from "./pr-guidance.ts";
@@ -92,7 +93,7 @@ function holdLabelsAt(
   }
 }
 
-/** Whether the item has the hold labels it had. */
+/** Whether the item has the hold labels it had, in any case. */
 function keepsHolds(
   before: Snapshot,
   after: Snapshot,
@@ -100,7 +101,7 @@ function keepsHolds(
 ): boolean {
   if (holds === undefined) return false;
   const [was, is] = [before, after].map(({ tracker }) =>
-    holds.filter((label) => tracker?.labels.includes(label)),
+    holds.filter((label) => carriedLabel(tracker?.labels, label) !== undefined),
   );
   return isSame(was, is);
 }
