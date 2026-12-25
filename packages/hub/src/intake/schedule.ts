@@ -55,8 +55,12 @@ export interface SourceSchedule extends AsyncDisposable {
   /** A connector listed a whole scope: ask about the rows it missed. */
   confirmMissing(scan: EnumeratedScan): void;
   /** The sources that nothing is read from, because the last check did not find
-   * them served, and those that refused or put off their last listing. */
+   * them served, and those that refused or put off their last listing, or their
+   * last scan when nothing lists them. */
   short(): readonly ConfiguredSource[];
+  /** When every listing of a source last came through, the oldest of them.
+   * Undefined until each has once since the start. */
+  readAt(source: ConfiguredSource): number | undefined;
 }
 
 /** Deliveries for one item within this time lead to one more read of it. */
@@ -107,8 +111,14 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   /** The sources no check has found served yet, with their next check. */
   const unbound = new Map(sources.map((source) => [source, 0]));
   const refused = new Set<ConfiguredSource>();
-  /** The sources whose last listing by a lister came to nothing. */
-  const unlisted = new Map<IssueLister, Set<ConfiguredSource>>();
+  /** The sources whose last listing, or scan when nothing lists them, came to
+   * nothing. */
+  const unlisted = new Map<IssueLister | ScanTarget, Set<ConfiguredSource>>();
+  /** When each listing or scan last came through, by source. */
+  const readTimes = new Map<
+    IssueLister | ScanTarget,
+    Map<ConfiguredSource, number>
+  >();
   const bindAlarm = wakeable(clock);
   /** The partitions that have their refresh loop. */
   const read = new Set<string>();
@@ -176,6 +186,42 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     }
   }
 
+  /** A listing or scan ended. One that did not come through leaves the source
+   * short until the next one does. */
+  function noteRead(
+    part: IssueLister | ScanTarget,
+    source: ConfiguredSource,
+    whole: boolean,
+  ) {
+    const behind = unlisted.get(part) ?? new Set();
+    unlisted.set(part, behind);
+    if (!whole) {
+      behind.add(source);
+      return;
+    }
+    behind.delete(source);
+    const times = readTimes.get(part) ?? new Map<ConfiguredSource, number>();
+    readTimes.set(part, times.set(source, options.nowMs()));
+  }
+
+  /** What tells how old a source's facts are: its listings, or its hourly
+   * scans when nothing lists it. */
+  function readParts({
+    subject,
+    scans,
+  }: ConfiguredSource): readonly (IssueLister | ScanTarget)[] {
+    const listers =
+      subject.kind === "repository"
+        ? [options.lister, options.pulls]
+        : [
+            options.trackerListers?.get(
+              sourceKindOf(subject.trackerInstanceId),
+            ),
+          ];
+    const used = listers.filter((lister) => lister !== undefined);
+    return used.length > 0 ? used : scans;
+  }
+
   async function refreshOnce(partition: string): Promise<void> {
     // Carrying obligations over takes no read, so a long backlog must not hold
     // up the reads a delivery named. The pass still ends with its drain.
@@ -207,9 +253,14 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
 
   /** Scan once. Answers how long to wait for the next scan: from the start of
    * this one, or until the hold that stopped it ends. */
-  async function scanOnce({ partition, scope }: ScanTarget): Promise<number> {
+  async function scanOnce(
+    source: ConfiguredSource,
+    target: ScanTarget,
+  ): Promise<number> {
+    const { partition, scope } = target;
     const startedAtMs = clock.monotonicMs();
     let dueAtMs = startedAtMs + RETRY_MS;
+    let whole = false;
     await step(partition, async () => {
       const result = await scanner.scan({
         partition,
@@ -218,8 +269,10 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
         // The listing finds new issues. Only this finds a pull no delivery named.
         ...(scope.kind === "pulls" ? { readOpen: true } : {}),
       });
-      if (result.kind === "completed") dueAtMs = startedAtMs + SCAN_MS;
-      else if (result.kind === "refused")
+      if (result.kind === "completed") {
+        dueAtMs = startedAtMs + SCAN_MS;
+        whole = true;
+      } else if (result.kind === "refused")
         onDefect({ stage: "refresh", partition, cause: result.code });
       else if (result.holdUntilAtMs !== undefined)
         dueAtMs = Math.min(
@@ -230,6 +283,8 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
           ),
         );
     });
+    if (!signal.aborted && readParts(source).includes(target))
+      noteRead(target, source, whole);
     return Math.max(0, dueAtMs - clock.monotonicMs());
   }
 
@@ -241,7 +296,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
       // A source without its partitions has nothing to scan into.
       const wait = unbound.has(source)
         ? IDLE_MS
-        : await observeLoopPass("source-scan", () => scanOnce(target));
+        : await observeLoopPass("source-scan", () => scanOnce(source, target));
       await clock.sleep(wait, signal);
     }
   }
@@ -255,14 +310,13 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   ): Promise<number> {
     const due = clock.monotonicMs() + interval;
     let hold = 0;
+    let whole = false;
     await step(partition, async () => {
       const { holdUntilAtMs, short } = await lister.list(repositoryId, signal);
-      const behind = unlisted.get(lister) ?? new Set();
-      unlisted.set(lister, behind);
-      if (short) behind.add(source);
-      else behind.delete(source);
+      whole = !short;
       if (holdUntilAtMs !== null) hold = holdUntilAtMs - options.nowMs();
     });
+    if (!signal.aborted) noteRead(lister, source, whole);
     return Math.min(Math.max(0, due - clock.monotonicMs(), hold), SCAN_MS);
   }
 
@@ -404,6 +458,15 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     short: () => [
       ...refused.union(new Set([...unlisted.values()].flatMap((s) => [...s]))),
     ],
+    readAt(source) {
+      const times = readParts(source).map((part) =>
+        readTimes.get(part)?.get(source),
+      );
+      const known = times.filter((time) => time !== undefined);
+      return known.length > 0 && known.length === times.length
+        ? Math.min(...known)
+        : undefined;
+    },
     async [Symbol.asyncDispose]() {
       stopping.abort();
       await Promise.all([running, confirming]);

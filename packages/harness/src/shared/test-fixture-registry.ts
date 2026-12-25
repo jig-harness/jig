@@ -21,6 +21,7 @@ import {
   encodeIdentity,
   judge,
   isAliveSync,
+  isOwnIdentity,
   ownIdentity,
   type ProcessIdentity,
 } from "../../../../plugin/shared/liveness.ts";
@@ -36,7 +37,7 @@ import {
   type Outcome,
 } from "../../../../plugin/shared/outcome.ts";
 import { isRecord } from "../../../../plugin/shared/guards.ts";
-import { failureFields, swallow } from "../../../../plugin/shared/errors.ts";
+import { failureFields } from "../../../../plugin/shared/errors.ts";
 import { log } from "../../../../plugin/shared/log.ts";
 import {
   currentIso,
@@ -44,15 +45,22 @@ import {
   parseMs,
 } from "../../../../plugin/shared/time.ts";
 import {
+  claimFixtureIdentity,
   type FixtureScope,
   fixtureRegistryLimit,
   type FixtureNameIndex,
   recordFixtureNameChange,
   removeFixtureRegistration,
+  removeIsolatedRegistrations,
   scopeName,
   testFixtureRegistryRoot,
-  visitFixtureRegistryNames,
   withFixtureNameIndex,
+  type CachedFixtureEnclosure,
+  type FixtureEnclosureIndex,
+  RACY_NS,
+  readFixtureEnclosure,
+  storeWitness,
+  unreadFixtureEnclosure,
 } from "./fixture-registry-index.ts";
 
 export {
@@ -98,7 +106,7 @@ function publish(file: string, value: unknown): void {
   }
 }
 /** A child keeps its parent's machine store even when its fixture changes HOME. */
-function fixtureLockRoot(store: string): string {
+export function fixtureLockRoot(store: string): string {
   return join(dirname(store), "gc-locks");
 }
 function inFixtureAdmission<T>(registry: string, action: () => T): T {
@@ -116,7 +124,9 @@ function admitted<T>(registry: string, action: () => T): Outcome<T> {
 }
 const ADMISSION_PAGE = 128;
 const ADMISSION_HEADROOM = 64;
-const ADMISSION_MS = 5000;
+const ADMISSION_MS = 2000;
+/** The largest store an admission reads whole, since every other test process waits for its lock meanwhile. */
+const ADMISSION_ENCLOSURE_STORE = 2000;
 
 /** Register outside disposable scratch, so a surviving child cannot erase membership by recreating its root. */
 export function registerFixtureScope(
@@ -133,16 +143,18 @@ export function registerFixtureScope(
     registry: join(store, randomUUID()),
     node: randomUUID(),
   };
+  const isolated: string[] = [];
   const indexed = retryFixtureGcAdmission(() =>
     withFixtureNameIndex(
       store,
       (index): Outcome<FixtureMembership> => {
         const limit = fixtureRegistryLimit();
-        if (index.count() === limit) makeFixtureRoom(store, limit, index);
+        if (index.count() === limit)
+          makeFixtureRoom(store, limit, index, isolated);
         if (index.count() >= limit)
           return failed(
             "fixture-registry-full",
-            `The fixture registry holds ${index.count()} registrations against its bound of ${limit}, with no reusable slot available; run jig gc --collect`,
+            `The fixture registry holds ${index.count()} registrations against its bound of ${limit}, with no reusable slot available; run jig gc --kind scratch --collect`,
           );
         writeFixtureScope(root, membership, true);
         index.add(basename(membership.registry));
@@ -152,6 +164,7 @@ export function registerFixtureScope(
       (body) => exclusiveFixtureGcLock(fixtureLockRoot(store), body),
     ),
   );
+  removeIsolatedRegistrations(isolated);
   return indexed.ok ? indexed.value : indexed;
 }
 
@@ -189,12 +202,18 @@ function makeFixtureRoom(
   store: string,
   limit: number,
   index: FixtureNameIndex,
+  isolated: string[],
 ): void {
   const { names } = index.page("admission_cursor", ADMISSION_PAGE);
   const deadline = performance.now() + ADMISSION_MS;
+  const readable = index.count() <= ADMISSION_ENCLOSURE_STORE;
   let enclosure: FixtureEnclosureIndex | undefined;
+  // Unread, an opaque launch keeps its registration for a collection to judge.
   const enclosing = () =>
-    (enclosure ??= fixtureEnclosureIndex(store, deadline));
+    (enclosure ??= readable
+      ? fixtureEnclosureIndex(store, deadline)
+      : unreadFixtureEnclosure());
+  const unproven: string[] = [];
   for (const name of names) {
     if (performance.now() >= deadline) break;
     index.advance("admission_cursor", name);
@@ -205,19 +224,23 @@ function makeFixtureRoom(
       enclosing,
     );
     if (proof.state !== "dead") {
-      // Keep the conservative refusal, but say why a probe could not prove it.
       if (proof.state === "unverified")
-        log.warn("Cannot prove a fixture registration retired", {
-          registry,
-          reason: proof.reason,
-        });
+        unproven.push(`${name}: ${proof.reason}`);
       continue;
     }
-    if (!deleteFixtureRegistration(registry, true).ok) continue;
+    const isolate = (path: string) => void isolated.push(path);
+    if (!deleteFixtureRegistration(registry, true, isolate).ok) continue;
     index.remove(name);
     if (index.count() <= Math.max(0, limit - ADMISSION_HEADROOM)) break;
   }
   if (index.count() < limit) recordFixtureNameChange(index, store);
+  else if (unproven.length > 0)
+    // The refusal itself is the one line a run prints.
+    log.debug("Cannot prove fixture registrations retired", {
+      store,
+      count: unproven.length,
+      first: unproven[0],
+    });
 }
 /** This pending edge must land before the spawn. A missed acknowledgement keeps the whole tree unverified. */
 export function beginFixtureLaunch(
@@ -243,11 +266,12 @@ export function acknowledgeFixtureLaunch(
   const acknowledged = admitted(membership.registry, () => {
     const file = nodePath(membership);
     const record = nodeRecord(file);
-    const identity = encodeIdentity(ownIdentity());
     if (record?.state === "opaque") return "opaque" as const;
-    if (record?.state === "registered") return record.identity === identity;
+    if (record?.state === "registered")
+      return isOwnIdentity(record.identity ?? "");
     if (record?.state !== "pending") return false;
-    if (!claimFixtureIdentity(file, identity)) return false;
+    const identity = claimFixtureIdentity(file);
+    if (identity === null) return false;
     publish(file, {
       ...record,
       state: "registered",
@@ -263,16 +287,6 @@ export function acknowledgeFixtureLaunch(
         "fixture-acknowledgement",
         "fixture acknowledgement is invalid or belongs to another process",
       );
-}
-function claimFixtureIdentity(file: string, identity: string): boolean {
-  const claim = file.replace(/\.json$/, ".claim");
-  try {
-    writeFileSync(claim, identity, { flag: "wx", mode: 0o600 });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    return readFileSync(claim, "utf8") === identity;
-  }
-  return true;
 }
 function regular(file: string): boolean {
   const stat = lstatSync(file);
@@ -401,8 +415,9 @@ export interface FixtureRegistryPage {
   /** True when this page read every folder the store held. */
   complete: boolean;
 }
-const PAGE_REGISTRIES = 10_000;
-const PAGE_MS = 30_000;
+/** A page holds a full store of the default limit, so one run reaches what a day of test runs added. */
+const PAGE_REGISTRIES = 100_000;
+const PAGE_MS = 120_000;
 type PageEntry =
   | { kind: "registration"; registration: FixtureRegistration }
   | { kind: "malformed"; reason: string }
@@ -499,105 +514,38 @@ export function fixtureRootGone(root: string): boolean {
     return false;
   }
 }
-/** Every registered root and the registrations holding it, read once for a proof batch. */
-export interface FixtureEnclosureIndex {
-  roots: Map<string, Set<string>>;
-  /** The roots each registration holds, so retiring one touches only those. */
-  held: Map<string, Set<string>>;
-  /** False when a folder could not be read as a registration, so some root is unknown. */
-  complete: boolean;
-}
 /**
  * Read the roots every registration holds without the strict inventory's
  * count ceiling and all-or-nothing rejection, so a store larger than one
- * strict read can still show which roots enclose which. A folder that is not
- * a readable registration, or a read past its time bound, leaves the index
- * incomplete rather than guessing.
+ * strict read can still show which roots enclose which.
  */
 function fixtureEnclosureIndex(
   store = testFixtureRegistryRoot(),
-  deadline = performance.now() + PAGE_MS,
+  deadline?: number,
+  previous?: FixtureEnclosureIndex,
 ): FixtureEnclosureIndex {
-  const index: FixtureEnclosureIndex = {
-    roots: new Map(),
-    held: new Map(),
-    complete: true,
+  const read = (registry: string): string[] | "vanished" | null => {
+    const entry = pageEntry(registry);
+    if (entry.kind === "vanished") return entry.kind;
+    return entry.kind === "registration"
+      ? entry.registration.scopes.map((scope) => resolve(scope.root))
+      : null;
   };
-  try {
-    const complete = visitFixtureRegistryNames(store, (name) => {
-      if (performance.now() > deadline) return false;
-      const registry = join(store, name);
-      const entry = pageEntry(registry);
-      if (entry.kind === "malformed") index.complete = false;
-      if (entry.kind !== "registration") return true;
-      for (const scope of entry.registration.scopes) {
-        const root = resolve(scope.root);
-        const holders = index.roots.get(root) ?? new Set<string>();
-        holders.add(registry);
-        index.roots.set(root, holders);
-        const own = index.held.get(registry) ?? new Set<string>();
-        own.add(root);
-        index.held.set(registry, own);
-      }
-      return true;
-    });
-    index.complete &&= complete;
-  } catch (error) {
-    log.warn("Cannot inspect fixture registration enclosure", {
-      store,
-      ...failureFields(error),
-    });
-    index.complete = false;
-  }
-  return index;
-}
-/** What the store looked like when an index was read: entry count and newest registration-folder change. */
-interface StoreWitness {
-  entries: number;
-  newestNs: bigint;
-}
-const RACY_NS = 2_000_000_000n;
-/** Null when the store cannot be summarized inside its time bound. Scope files land by atomic rename, so adding one moves its folder's change time. */
-function storeWitness(store: string): StoreWitness | null {
-  try {
-    const deadline = currentMs() + PAGE_MS;
-    let newestNs = 0n;
-    let entries = 0;
-    const complete = visitFixtureRegistryNames(store, (name) => {
-      if (currentMs() > deadline) return false;
-      entries++;
-      const stat = lstatSync(join(store, name), {
-        bigint: true,
-        throwIfNoEntry: false,
-      });
-      if (stat && stat.mtimeNs > newestNs) newestNs = stat.mtimeNs;
-      return true;
-    });
-    return complete ? { entries, newestNs } : null;
-  } catch (error) {
-    swallow(
-      error,
-      "an unreadable store has no witness, so its index is read again",
-    );
-    return null;
-  }
+  return readFixtureEnclosure(store, read, deadline, previous);
 }
 /**
- * An enclosure index reused across batches only while the store is provably
+ * An enclosure index reused across batches while the store is provably
  * unchanged: the same entry count and no folder changed since the read, with
- * a guard against a change landing in the clock's last tick before it.
+ * a guard against a change landing in the clock's last tick before it. In a
+ * store other processes write to, only the folders that changed are read again.
  */
 export function cachedFixtureEnclosure(
   store: string,
-  previous?: {
-    index: FixtureEnclosureIndex;
-    witness: StoreWitness | null;
-    at: bigint;
-  },
-): { index: FixtureEnclosureIndex; witness: StoreWitness | null; at: bigint } {
+  previous?: CachedFixtureEnclosure,
+): CachedFixtureEnclosure {
   const witness = storeWitness(store);
   if (
-    previous &&
+    previous?.index.complete &&
     witness &&
     previous.witness &&
     witness.entries === previous.witness.entries &&
@@ -606,34 +554,8 @@ export function cachedFixtureEnclosure(
   )
     return previous;
   const at = BigInt(currentMs()) * 1_000_000n;
-  return { index: fixtureEnclosureIndex(store), witness, at };
-}
-/**
- * Account for registrations the caller itself just removed, so the next
- * batch's witness still matches without reading the index again. Removing a
- * folder moves no other folder's change time, and the cached newest time only
- * ever bounds from above, so an external addition still shows as a newer one.
- */
-export function withoutRetired(
-  cached: ReturnType<typeof cachedFixtureEnclosure>,
-  retired: string[],
-): ReturnType<typeof cachedFixtureEnclosure> {
-  const gone = new Set(retired);
-  for (const registry of gone) {
-    for (const root of cached.index.held.get(registry) ?? []) {
-      const holders = cached.index.roots.get(root);
-      holders?.delete(registry);
-      if (holders?.size === 0) cached.index.roots.delete(root);
-    }
-    cached.index.held.delete(registry);
-  }
-  return {
-    ...cached,
-    witness: cached.witness && {
-      ...cached.witness,
-      entries: cached.witness.entries - gone.size,
-    },
-  };
+  const index = fixtureEnclosureIndex(store, undefined, previous?.index);
+  return { index, witness, at };
 }
 /**
  * Whether a scope that still counts this registration's unknown launches
@@ -704,6 +626,11 @@ function retirementVeto(
  */
 type IdentityCheck = (identity: ProcessIdentity) => ReturnType<typeof judge>;
 
+/** Without a start time only this process can still tell that a record is its own. */
+function judgeable(identity: ProcessIdentity): boolean {
+  return identity.start !== "" || isOwnIdentity(encodeIdentity(identity));
+}
+
 function unrecordedWriters(
   scopes: FixtureScope[],
   nodes: NodeRecord[],
@@ -712,7 +639,7 @@ function unrecordedWriters(
   const recorded = new Set(nodes.map((node) => node.identity));
   for (const scope of scopes) {
     if (recorded.has(encodeIdentity(scope.registeredBy))) continue;
-    if (!scope.registeredBy.start)
+    if (!judgeable(scope.registeredBy))
       return {
         state: "unverified",
         reason: "a scope's registering process identity is unreadable",
@@ -735,7 +662,7 @@ function registeredProcesses(
     if (node.state !== "registered") continue;
     const identity =
       typeof node.identity === "string" ? decodeIdentity(node.identity) : null;
-    if (!identity?.start)
+    if (!identity || !judgeable(identity))
       return {
         state: "unverified",
         reason: "fixture process identity is unreadable",
@@ -811,11 +738,12 @@ export function fixtureRetirementProof(
 function deleteFixtureRegistration(
   registry: string,
   reportFailure = false,
+  remove?: (path: string) => void,
 ): Outcome<void> {
   const result = attempt(
     "fixture-retirement",
     "Cannot retire fixture registration",
-    () => removeFixtureRegistration(registry),
+    () => removeFixtureRegistration(registry, remove),
   );
   if (!result.ok && reportFailure)
     log.warn(result.failure.reason, {
