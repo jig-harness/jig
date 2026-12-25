@@ -39,15 +39,12 @@ async function openLinear(repositoryId = String(REPO_ID)) {
 }
 
 /** What Linear says about the number that a key ends in. */
-const numbered = (...ids: readonly string[]) =>
+const numberedAs = (key: string, ...ids: readonly string[]) =>
   success({
     organization: { id: WORKSPACE },
-    team: {
-      id: TEAM,
-      key: "ENG",
-      issues: { nodes: ids.map((id) => ({ id })) },
-    },
+    team: { id: TEAM, key, issues: { nodes: ids.map((id) => ({ id })) } },
   });
+const numbered = (...ids: readonly string[]) => numberedAs("ENG", ...ids);
 
 const asked = (on: Adoption, operation: string) =>
   on.reads.requests.filter((request) => request.operation === operation).length;
@@ -172,6 +169,10 @@ test("a merge waits while Linear gives no whole answer", async () => {
   on.scratch.advance(300_000);
   await on.look();
   expect(on.isTaken()).toBe(false);
+  // Work cannot tell yet whether the text is a key at all.
+  expect(await reasonOf(on)).toContain(
+    "It names ENG-42, which Jig has not read. If that is an issue of this repository, its follow-up waits for it.",
+  );
   on.reads.answer("JigLinearIssueNumber", () => numbered("issue-42"));
   on.reads.answer("JigLinearIssue", () => linearAnswer(linearIssue()));
   for (let poll = 0; poll < 3; poll += 1) {
@@ -205,4 +206,57 @@ test("a merge that names a read and an unread issue waits", async () => {
   await on.sees({ more });
   expect(on.isTaken()).toBe(false);
   expect(on.told).toEqual([`${PULL_WORK} issue-unread`]);
+});
+
+test("a team that got another key in Linear is noticed at the next merge", async () => {
+  await using on = await openLinear();
+  await on.look();
+  on.reads.answer("JigLinearIssueNumber", () => numbered());
+  await on.sees({ more: { ...botMerge(on.at(1)), title: "Read UTF-8" } });
+  expect(on.followups()).toEqual([PULL_WORK]);
+
+  on.reads.answer("JigLinearIssueNumber", () => numberedAs("NEW"));
+  const number = 8;
+  const next = {
+    ...botMerge(on.at(400)),
+    number,
+    title: "Do it (NEW-42)",
+    updatedAt: on.at(400),
+  };
+  listsMerge(on, next);
+  on.scratch.advance(600_000);
+  await on.look();
+  expect(asked(on, "JigLinearIssueNumber")).toBe(2);
+  expect(on.followups()).toEqual([PULL_WORK]);
+  expect(on.told).toEqual([
+    `${PULL_WORK} taken`,
+    `${PULL_WORK.replace(/\d+$/, String(number))} issue-unread`,
+  ]);
+});
+
+test("reads that fail are spaced out as well", async () => {
+  await using on = await openLinear();
+  await on.look();
+  on.reads.answer("JigLinearIssueNumber", () => success({ team: null }));
+  listsMerge(on, { ...botMerge(on.at(60)), ...NAMED, updatedAt: on.at(60) });
+  // Five hours of listings, one every five minutes.
+  for (let poll = 0; poll <= 60; poll += 1) {
+    on.scratch.advance(300_000);
+    await on.look();
+  }
+  expect(asked(on, "JigLinearIssueNumber")).toBe(5);
+});
+
+test("Work no longer says that a merge waits after the seven days", async () => {
+  await using on = await openLinear();
+  await on.look();
+  on.reads.answer("JigLinearIssue", () =>
+    linearAnswer(linearIssue({ identifier: "ENG-41" })),
+  );
+  expect(await on.reads.refresher.refresh(TARGET)).toEqual(REFRESHED);
+  on.reads.answer("JigLinearIssueNumber", () => numbered());
+  await on.sees({ more: { ...botMerge(on.at(1)), ...NAMED } });
+  expect(await reasonOf(on)).toContain("Its follow-up waits for ENG-42");
+  on.scratch.advance(7 * 86_400_000 + 60_000);
+  expect(await reasonOf(on)).not.toContain("ENG-42");
 });

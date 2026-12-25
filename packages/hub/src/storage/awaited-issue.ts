@@ -4,7 +4,7 @@
 import { sql } from "drizzle-orm/sql";
 import { once } from "./item-facts.ts";
 import { first, type Queries } from "./connection.ts";
-import { mergeAuthors } from "./merge-author-policy.ts";
+import { MERGE_LOOKBACK_MS, mergeAuthors } from "./merge-author-policy.ts";
 import { completeMergeRead } from "./merge-evidence.ts";
 import { takeoverOf } from "./pull-takeover.ts";
 import type { SourceItemView } from "./source-model.ts";
@@ -14,9 +14,16 @@ const KEYS = /(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]*-\d+(?![A-Za-z0-9])/g;
 /** A longer number, such as a date with a time, counts no issues. */
 const MAX_DIGITS = 9;
 
-/** What the keys of a repository's trackers begin with, as far as the program
- * knows. `any` means that a tracker has not said it yet. */
-export type TrackerKeys = readonly string[] | "any";
+/** What the keys of a repository's trackers begin with, as the trackers said it
+ * at that moment. A tracker can change it, so any text that looks like a key
+ * can be one for a merge after that moment. */
+export interface TrackerKeys {
+  readonly prefixes: readonly string[];
+  readonly saidAtMs: number;
+}
+const NO_TRACKER: TrackerKeys = { prefixes: [], saidAtMs: Infinity };
+/** No tracker has said anything yet. */
+const UNKNOWN: TrackerKeys = { prefixes: [], saidAtMs: -Infinity };
 
 /** The prefix and the number of an issue key in upper case. */
 export function keyParts(key: string) {
@@ -66,17 +73,18 @@ const hasPrefix = (db: Queries, repositoryId: string, prefix: string) =>
  * repository has, although one of the repository's trackers writes such keys. */
 export function awaitedKey(
   db: Queries,
-  title: string | null,
+  { title, closedAtMs }: Pick<SourceItemView, "title" | "closedAtMs">,
   branch: string,
   repositoryId: string,
-  trackerKeys: TrackerKeys = [],
+  { prefixes, saidAtMs }: TrackerKeys = NO_TRACKER,
 ): string | undefined {
+  const saidBefore = closedAtMs !== null && closedAtMs > saidAtMs;
   return namedKeys(title, branch).find((key) => {
     const { prefix, number } = keyParts(key);
     return (
       number.length <= MAX_DIGITS &&
-      (trackerKeys === "any" ||
-        trackerKeys.includes(prefix) ||
+      (saidBefore ||
+        prefixes.includes(prefix) ||
         hasPrefix(db, repositoryId, prefix)) &&
       !issuesNamed(db, repositoryId, key).length
     );
@@ -96,14 +104,30 @@ export function mergedByListed(
   return typeof since === "number" && closedAtMs !== null && closedAtMs > since;
 }
 
+/** The key of an issue that a follow-up waits for. */
+export interface AwaitedIssue {
+  readonly key: string;
+  /** The Hub knows no other issue whose key begins the same way, so only the
+   * tracker can say whether the text is a key. */
+  readonly unsure?: true;
+}
+
+const hasTracker = (db: Queries) =>
+  first(
+    db,
+    sql`SELECT 1 FROM partition_head WHERE p>='tracker:' AND p<'tracker;' LIMIT 1`,
+  ) !== undefined;
+
 /** The issue that the follow-up of this merge waits for, for a person to read.
  * Only for a merge that this Hub would otherwise follow up. */
 export function followupAwaits(
   db: Queries,
   item: SourceItemView,
   nowMs: number,
-): string | undefined {
-  const { repositoryId, title } = item;
+): AwaitedIssue | undefined {
+  const { repositoryId, closedAtMs } = item;
+  if (closedAtMs === null || closedAtMs < nowMs - MERGE_LOOKBACK_MS)
+    return undefined;
   if (item.state !== "merged" || !repositoryId || takeoverOf(db, item))
     return undefined;
   const facts = completeMergeRead(db, item, nowMs, true);
@@ -113,5 +137,11 @@ export function followupAwaits(
     facts.managedBase !== item.approval?.baseRef
   )
     return undefined;
-  return awaitedKey(db, title, facts.headBranch?.name ?? "", repositoryId);
+  const branch = facts.headBranch?.name ?? "";
+  const known = awaitedKey(db, item, branch, repositoryId);
+  if (known !== undefined) return { key: known };
+  const key = hasTracker(db)
+    ? awaitedKey(db, item, branch, repositoryId, UNKNOWN)
+    : undefined;
+  return key === undefined ? undefined : { key, unsure: true };
 }

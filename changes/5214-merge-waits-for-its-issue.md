@@ -5,4 +5,4 @@
   Linear issue that the Hub has not read yet. It asks Linear for the issue and
   follows the merge up for it, so a hold on the issue counts. Until then the
   merge waits, and Work says for which issue. Text such as `UTF-8` stops
-  nothing.
+  nothing once Linear has told the Hub the keys of the repository's teams.

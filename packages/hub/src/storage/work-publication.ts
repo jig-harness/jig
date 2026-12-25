@@ -1,7 +1,7 @@
 // Scope: pull-request publication, settlement and opening-base state for a Work row.
 import type { PullJudgment } from "../core/pull-readiness.ts";
 import type { Queries } from "./connection.ts";
-import { followupAwaits } from "./awaited-issue.ts";
+import { type AwaitedIssue, followupAwaits } from "./awaited-issue.ts";
 import { type FollowupState, followupState } from "./followup.ts";
 import { wasDoneOutside } from "./outside-work.ts";
 import type { PublicationLinks } from "./publication-links.ts";
@@ -45,7 +45,7 @@ export interface PullState {
    * with shared openings serves notifications, which do not say it. */
   readonly outside?: true;
   /** The issue that the follow-up of a listed author's merge waits for. */
-  readonly followupAwaits?: string;
+  readonly followupAwaits?: AwaitedIssue;
   /** Started repair rounds, measured only for a pull request opened here, and
    * the repositories that the hosts named. */
   readonly repairRounds?: {

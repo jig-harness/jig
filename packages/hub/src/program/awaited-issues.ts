@@ -15,19 +15,24 @@ const LONGEST_MS = 86_400_000;
 
 interface Asked {
   readonly key: string;
-  /** How often the tracker answered and the merge still waited. */
-  readonly answers: number;
+  /** How often the Hub asked, whether or not the tracker answered. */
+  readonly times: number;
   readonly againAtMs: number;
   readonly told: boolean;
 }
+
+type AwaitingMerge = ReturnType<
+  RecoveredHubStorage["mergesAwaitingIssue"]
+>[number];
 
 export function createAwaitedIssues(
   storage: Pick<RecoveredHubStorage, "mergesAwaitingIssue">,
   nowMs: () => number,
   onWaiting: (workId: string, refused: RefusedCommand) => void,
 ) {
-  /** What the keys of each Linear team begin with, once Linear said it. */
-  const teamKeys = new Map<string, string>();
+  /** What the keys of each Linear team begin with, or did earlier, and when the
+   * Hub last asked. */
+  const teamKeys = new Map<string, TrackerKeys>();
   const asked = new Map<string, Asked>();
 
   const teamsOf = ({ linear }: IssueSource, repositoryId: string) =>
@@ -43,63 +48,71 @@ export function createAwaitedIssues(
     const known = teamsOf(source, repositoryId).map(({ teamId }) =>
       teamKeys.get(teamId),
     );
-    return known.every((key) => key !== undefined) ? known : "any";
+    return {
+      prefixes: known.flatMap((keys) => keys?.prefixes ?? []),
+      saidAtMs: Math.min(...known.map((keys) => keys?.saidAtMs ?? -Infinity)),
+    };
   }
 
-  /** Ask one team for the issue with this key and read it. False when Linear
-   * gave no answer. */
+  /** Ask one team for the issue with this key and read it. */
   async function readFrom(
     teamId: string,
     { linear, refresher }: IssueSource,
     key: string,
     signal: AbortSignal,
-  ): Promise<boolean> {
+  ): Promise<void> {
     const { prefix, number } = keyParts(key);
+    const saidAtMs = nowMs();
     const found = await linear?.issueNumbered?.(teamId, Number(number), signal);
-    if (!linear || !found) return false;
-    teamKeys.set(teamId, found.teamKey);
-    if (found.teamKey !== prefix || found.itemId === undefined) return true;
-    const { kind } = await refresher.refresh(
+    if (!linear || !found) return;
+    const earlier = teamKeys.get(teamId)?.prefixes ?? [];
+    const prefixes = [...new Set([...earlier, found.teamKey])];
+    teamKeys.set(teamId, { prefixes, saidAtMs });
+    if (!prefixes.includes(prefix) || found.itemId === undefined) return;
+    await refresher.refresh(
       {
         partition: trackerPartition(linear.organizationId),
         target: issueTarget(teamId, found.itemId),
       },
       signal,
     );
-    return kind === "refreshed" || kind === "absent";
   }
 
-  /** Whether every team that can have the issue answered. */
+  /** Ask every team that can have the issue. One that named its keys after the
+   * merge, and not this one, cannot. */
   async function readIssue(
     source: IssueSource,
     repositoryId: string,
-    key: string,
+    { key, mergedAtMs }: AwaitingMerge,
     signal: AbortSignal,
-  ): Promise<boolean> {
+  ): Promise<void> {
     const { prefix } = keyParts(key);
-    let answered = true;
-    for (const { teamId } of teamsOf(source, repositoryId))
-      if ((teamKeys.get(teamId) ?? prefix) === prefix)
-        answered = (await readFrom(teamId, source, key, signal)) && answered;
-    return answered;
+    for (const { teamId } of teamsOf(source, repositoryId)) {
+      const said = teamKeys.get(teamId);
+      if (
+        !said ||
+        said.prefixes.includes(prefix) ||
+        (mergedAtMs ?? 0) > said.saidAtMs
+      )
+        await readFrom(teamId, source, key, signal);
+    }
   }
 
   /** Ask for the issue of one merge, unless that was done a short while ago. */
   async function ask(
     workId: string,
     key: string,
-    read: () => Promise<boolean>,
+    read: () => Promise<void>,
   ): Promise<void> {
     const last = asked.get(workId);
-    const { answers, againAtMs, told } =
-      last?.key === key ? last : { answers: 0, againAtMs: 0, told: false };
+    const { times, againAtMs, told } =
+      last?.key === key ? last : { times: 0, againAtMs: 0, told: false };
     if (againAtMs > nowMs()) return;
-    const count = answers + ((await read()) ? 1 : 0);
-    const waitMs = FIRST_MS * 2 ** Math.max(0, count - 1);
+    await read();
     asked.set(workId, {
       key,
-      answers: count,
-      againAtMs: nowMs() + Math.min(LONGEST_MS, waitMs),
+      times: times + 1,
+      againAtMs: nowMs() + Math.min(LONGEST_MS, FIRST_MS * 2 ** times),
       told,
     });
   }
@@ -142,10 +155,10 @@ export function createAwaitedIssues(
       );
     const found = waiting();
     if (!found.length) return forget(prefix);
-    for (const { number, key } of found) {
+    for (const merge of found) {
       if (signal.aborted) return;
-      await ask(`${prefix}${number}`, key, () =>
-        readIssue(source, repositoryId, key, signal),
+      await ask(`${prefix}${merge.number}`, merge.key, () =>
+        readIssue(source, repositoryId, merge, signal),
       );
     }
     if (signal.aborted) return;

@@ -344,7 +344,7 @@ function mergeStanding(
 ):
   | "later"
   | "never"
-  | { readonly awaits: string }
+  | { readonly awaits: string; readonly mergedAtMs: number | null }
   | { readonly issue: string; readonly branch: string } {
   const { forgeId, repositoryId, number, trackerKeys } = terms;
   if (takeoverOf(tx, ref)) return "never";
@@ -360,8 +360,8 @@ function mergeStanding(
   // A deleted head repository does not prevent settling the merge. The head
   // name still identifies tracker keys when no closing link was reported.
   const branch = facts.headBranch?.name ?? "";
-  const awaits = awaitedKey(tx, item.title, branch, repositoryId, trackerKeys);
-  if (awaits !== undefined) return { awaits };
+  const awaits = awaitedKey(tx, item, branch, repositoryId, trackerKeys);
+  if (awaits !== undefined) return { awaits, mergedAtMs: item.closedAtMs };
   const behind = issueBehind(tx, item, branch, terms, undefined);
   if ("refused" in behind) return "never";
   const { issue } = behind;
@@ -658,13 +658,19 @@ export function takeOverOperations(
       });
     },
 
-    /** The merges that name an issue the Hub has not read, with its key. An
-     * older read of the merge shows that as well as a new one. */
+    /** The merges that name an issue the Hub has not read, with its key
+     * and the time of the merge. An older read of the merge shows that as well as a new one. */
     mergesAwaitingIssue(...repository: MergeScope) {
       return recentStandings(repository, true).flatMap(
         ({ number, standing }) =>
           typeof standing === "object" && "awaits" in standing
-            ? [{ number, key: standing.awaits }]
+            ? [
+                {
+                  number,
+                  key: standing.awaits,
+                  mergedAtMs: standing.mergedAtMs,
+                },
+              ]
             : [],
       );
     },

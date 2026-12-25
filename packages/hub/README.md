@@ -2221,14 +2221,16 @@ The title or the branch of such a merge can name a Linear issue, such as
 `ENG-42`, that the Hub has not read as an issue of the repository. This counts
 for the teams that `teamRepositories` maps to the repository. The merge then
 waits, since the pull request must not stand for itself. The Hub asks Linear for
-the issue: again after ten minutes, and then ever more rarely, up to once a day.
-Once it has read the issue, it follows the merge up for that issue, and a hold
-on the issue counts. Work says which issue the merge waits for, and the log has
-`hub.pull-not-taken-over` with the code `issue-unread`. If the issue does not
-turn up within seven days of the merge, for example because it was deleted, a
-person follows the merge up. Text such as `UTF-8` that is no key of the
-repository's teams stops nothing, once Linear has told the Hub the keys of
-those teams.
+the issue: again after ten minutes, and then ever more rarely, up to once a day,
+also when Linear does not answer. Once it has read the issue, it follows the
+merge up for that issue, and a hold on the issue counts. Work says which issue
+the merge waits for, or which text could be such an issue as long as the Hub has
+read no other one of that team. The log has `hub.pull-not-taken-over` with the
+code `issue-unread`. If the issue does not turn up within seven days of the
+merge, for example because it was deleted, a person follows the merge up. Text
+such as `UTF-8` that is no key of the repository's teams stops nothing, once
+Linear has told the Hub the keys of those teams. The Hub asks for them again
+when a later merge has such text, so it notices a team whose key changed.
 
 Two Hubs on one repository [are not supported](#binding-a-source). When both list
 the author of a merge with a linked issue, both can follow it up: the report of
