@@ -87,6 +87,24 @@ describe("the merge base", () => {
     expect(gate(r, 0)).toMatchObject({ head: 2, base: 4 });
   });
 
+  test.each([
+    ["only the change calls its command repeatable", words],
+    [
+      "the base calls another command repeatable",
+      { ...words, repeatable: true, command: [...words.command, "--old"] },
+    ],
+    ["the base has no such counter", { ...words, repeatable: true, name: "x" }],
+  ])("is counted again when %s", (_, before) => {
+    const r = repo(base(), { ...wiring, counters: [before] });
+    r.write("ratchet.json", JSON.stringify(wiring));
+    r.commit("change the wiring");
+    // A changed command and a dropped counter are loosenings of their own.
+    expect(gate(r, before === words ? 0 : 1)).toMatchObject({
+      head: 1,
+      base: 2,
+    });
+  });
+
   test("is not counted when a counter's repeatable is no boolean", () => {
     const counters = [{ ...words, repeatable: "yes" }];
     const r = repo(base(), { ...wiring, counters });

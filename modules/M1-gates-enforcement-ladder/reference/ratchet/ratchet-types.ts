@@ -19,8 +19,8 @@ interface CommandCounter {
    * The command counts the same on every run over the same files: it reads
    * only their names, permissions and contents, never their times, and keeps
    * nothing from one run to the next. The gate cannot see this from outside,
-   * so whoever wires the command states it. Without it the merge base is
-   * always counted twice.
+   * so whoever wires the command states it. It counts once the merge base
+   * states it too; until then the base is counted twice.
    */
   repeatable?: boolean;
 }

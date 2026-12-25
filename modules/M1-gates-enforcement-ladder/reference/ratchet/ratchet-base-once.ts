@@ -4,12 +4,13 @@
 // second count repeats the first when the base already holds the head's
 // configuration, which is read from the files here, and when each command
 // counts the same on every run, which only its wiring can state
-// (`repeatable`). Anything else, and any doubt, has the base counted twice.
+// (`repeatable`). A change cannot state it for itself: the base's own wiring
+// must say it too. Anything else, and any doubt, has the base counted twice.
 import { lstatSync, readdirSync, readFileSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 import type { GitQueryFn } from "./ratchet-fast.ts";
-import type { Measured, RatchetConfig } from "./ratchet-types.ts";
+import type { Counter, Measured, RatchetConfig } from "./ratchet-types.ts";
 
 /** A larger file is not compared, so it counts as different. */
 const MAX_COMPARED_BYTES = 16 * 1024 * 1024;
@@ -81,9 +82,27 @@ export function holdsHeadConfiguration(
   }
 }
 
-/** Whether every command's wiring states that it counts the same on each run. */
-const allRepeatable = (config: RatchetConfig): boolean =>
-  config.counters.every((c) => !("command" in c) || c.repeatable === true);
+type CommandCounter = Extract<Counter, { command: string[] }>;
+
+const repeatable = (counter: Counter): counter is CommandCounter =>
+  "command" in counter && counter.repeatable === true;
+
+/** Whether the head's and the base's wiring both state, for every command, that it counts the same on each run. */
+const allRepeatable = (
+  config: RatchetConfig,
+  baseWiring: RatchetConfig | undefined,
+): boolean =>
+  config.counters.every(
+    (now) =>
+      !("command" in now) ||
+      (repeatable(now) &&
+        baseWiring?.counters.some(
+          (before) =>
+            before.name === now.name &&
+            repeatable(before) &&
+            JSON.stringify(before.command) === JSON.stringify(now.command),
+        )),
+  );
 
 /** Everything in `tree` that is not as its commit has it. */
 const strayFiles = (tree: string, git: GitQueryFn): string | undefined =>
@@ -108,14 +127,17 @@ function allMeasured(
  * the tree in spite of its wiring, and when the head's configuration changed
  * while the base was counted.
  */
-export function countedOnce(
-  root: string,
-  tree: string,
-  config: RatchetConfig,
-  git: GitQueryFn,
-): (own: Map<string, Measured | Error>) => Map<string, Measured> | undefined {
+export function countedOnce(options: {
+  root: string;
+  tree: string;
+  config: RatchetConfig;
+  /** The base's own wiring. */
+  wiring: RatchetConfig | undefined;
+  git: GitQueryFn;
+}): (own: Map<string, Measured | Error>) => Map<string, Measured> | undefined {
+  const { root, tree, config, wiring, git } = options;
   const before =
-    allRepeatable(config) && holdsHeadConfiguration(root, tree, config)
+    allRepeatable(config, wiring) && holdsHeadConfiguration(root, tree, config)
       ? strayFiles(tree, git)
       : undefined;
   return (own) =>

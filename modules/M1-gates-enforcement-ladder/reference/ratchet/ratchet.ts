@@ -452,6 +452,8 @@ export function measuredLoosening(
 }
 
 interface BaseMeasurement {
+  /** The base's own ratchet wiring, if it has one. */
+  wiring: RatchetConfig | undefined;
   /** The base measured with the head's configuration and tools. */
   counts: Map<string, Measured>;
   /** The base measured with its own configuration, or why that failed. */
@@ -502,7 +504,9 @@ async function measureBase(
   root: string,
   commit: string,
   config: RatchetConfig,
+  configPath: string,
 ): Promise<BaseMeasurement> {
+  const wiring = baseWiringOf(commit, configPath);
   const scratch = mkdtempSync(join(tmpdir(), "ratchet-"));
   const tree = join(scratch, "base");
   const hooks = join(scratch, "no-hooks");
@@ -542,7 +546,7 @@ async function measureBase(
     const orderingMap = new Map(
       config.configs.map((c) => [c.path, ordering(c.kind, tree, c.path)]),
     );
-    const reusable = countedOnce(root, tree, config, git);
+    const reusable = countedOnce({ root, tree, config, wiring, git });
     const own = await measureOwn(tree, config.counters);
     let counts = reusable(own);
     if (counts === undefined) {
@@ -550,6 +554,7 @@ async function measureBase(
       counts = await measureAllAsync(tree, config.counters, true);
     }
     return {
+      wiring,
       counts,
       own,
       strictness: strictnessMap,
@@ -897,7 +902,7 @@ async function main(args: string[]): Promise<number> {
   // HEAD and BASE measurement run together, and both settle before either
   // error is reported: BASE's cleanup must not race a live worker, and the
   // worktree must not outlive a failed run.
-  const baseRun = measureBase(root, mergeBase, config);
+  const baseRun = measureBase(root, mergeBase, config, configPath);
   const [headResult, baseResult] = await Promise.allSettled([headRun, baseRun]);
   if (headResult.status === "rejected") throw headResult.reason;
   if (baseResult.status === "rejected") throw baseResult.reason;
@@ -936,12 +941,11 @@ async function main(args: string[]): Promise<number> {
       root,
     ) ?? "";
   const allowed = trailers(values);
-  const baseWiring = baseWiringOf(mergeBase, configPath);
   const all = [
-    ...declaredLoosenings(root, config, base, baseWiring),
-    ...measuredLoosenings(config, base, baseWiring),
+    ...declaredLoosenings(root, config, base, base.wiring),
+    ...measuredLoosenings(config, base, base.wiring),
     ...wiringLoosenings(
-      baseWiring,
+      base.wiring,
       config,
       (path) =>
         git(["cat-file", "-e", `${mergeBase}:${path}`], root) !== undefined,
