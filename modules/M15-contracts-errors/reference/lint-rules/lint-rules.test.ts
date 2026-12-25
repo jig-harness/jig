@@ -8,6 +8,7 @@ import {
   expectedFindings,
   FIXTURES,
   fixtureFiles,
+  ruleDiagnosticsOf,
   ruleFindings,
   ruleNames,
 } from "../../../../lib/test-helpers/grit-fixtures.ts";
@@ -38,3 +39,23 @@ for (const rule of rules)
       for (const m of messages)
         expect(m.startsWith(`jig/${rule}: `)).toBe(true);
     });
+
+test("no-message-branch reports a test in a nested catch clause once", () => {
+  const source = `export function nested(f: () => void): boolean {
+  try {
+    f();
+  } catch (outer) {
+    try {
+      f();
+    } catch (inner) {
+      return (inner as Error).message.includes("x");
+    }
+    return (outer as Error).message === "y";
+  }
+  return false;
+}
+`;
+  expect(
+    ruleDiagnosticsOf(dir, "no-message-branch", source).map((d) => d.line),
+  ).toEqual([8, 10]);
+});
