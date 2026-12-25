@@ -159,6 +159,18 @@ function currentPrNumber(runner: Runner): string {
   );
 }
 
+function jsonPath(line: string, number: number): string {
+  try {
+    const path: unknown = JSON.parse(line);
+    if (typeof path === "string") return path;
+  } catch {
+    // Reported below with the other unreadable lines.
+  }
+  throw new CensusError(
+    `could not parse the full file list of pull request #${number}; aborting rather than scoping against an incomplete census`,
+  );
+}
+
 /** The paths of a pull request `gh pr list` cut short, or a CensusError. */
 function allFiles(pr: OpenPr, runner: Runner): string[] {
   const address =
@@ -179,7 +191,8 @@ function allFiles(pr: OpenPr, runner: Runner): string[] {
       "--paginate",
       `repos/${repository}/pulls/${pr.number}/files?per_page=100`,
       "--jq",
-      ".[].filename",
+      // One JSON string a line: a file name may itself hold a line break.
+      ".[].filename | @json",
     ],
     PAGED_TIMEOUT_MS,
   );
@@ -187,7 +200,10 @@ function allFiles(pr: OpenPr, runner: Runner): string[] {
     throw new CensusError(
       `could not read the full file list of pull request #${pr.number} (${result.stderr.trim() || "timed out"}); aborting rather than scoping against an incomplete census`,
     );
-  const paths = result.stdout.split("\n").filter((path) => path !== "");
+  const paths = result.stdout
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => jsonPath(line, pr.number));
   if (new Set(paths).size < pr.changedFiles)
     throw new CensusError(
       `pull request #${pr.number}: GitHub listed ${paths.length} of ${pr.changedFiles} changed files; aborting rather than scoping against an incomplete census. GitHub lists at most 3000 files per pull request: merge, close or split a larger one, otherwise run again (it may have changed while it was read)`,

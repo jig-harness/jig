@@ -18,9 +18,11 @@ function runner(opts: {
   list?: RunResult;
   top?: RunResult;
   api?: RunResult;
-}): Runner & { calls: string[] } {
+}): Runner & { calls: string[]; timeouts: (number | undefined)[] } {
   const calls: string[] = [];
-  const fn = ((command: string, args: string[]) => {
+  const timeouts: (number | undefined)[] = [];
+  const fn = ((command: string, args: string[], timeoutMs?: number) => {
+    timeouts.push(timeoutMs);
     calls.push(`${command} ${args.slice(0, 2).join(" ")}`);
     if (args[0] === "api") {
       calls.push(args.join(" "));
@@ -31,8 +33,9 @@ function runner(opts: {
     if (command === "git") return opts.branch ?? ok("feature/x\n");
     if (args[1] === "view") return opts.view ?? ok("7\n");
     return opts.list ?? ok("[]");
-  }) as Runner & { calls: string[] };
+  }) as Runner & { calls: string[]; timeouts: (number | undefined)[] };
   fn.calls = calls;
+  fn.timeouts = timeouts;
   return fn;
 }
 
@@ -97,15 +100,27 @@ describe("open-pr-docs", () => {
   const source = Array.from({ length: 100 }, (_, i) => `src/${i}.ts`);
   const cut = (changedFiles: number) =>
     ok(JSON.stringify([pr(3, source, changedFiles)]));
-  const pages = (paths: string[]) => ok(paths.map((p) => `${p}\n`).join(""));
+  const pages = (paths: string[]) =>
+    ok(paths.map((p) => `${JSON.stringify(p)}\n`).join(""));
 
   it("reads a large pull request's full file list, paged", () => {
     const api = pages([...source, "docs/past-the-first-page.md"]);
     const r = runner({ list: cut(101), api });
     expect(openPrDocs("docs", r)).toEqual(["docs/past-the-first-page.md"]);
     expect(r.calls).toContain(
-      "api --hostname github.com --paginate repos/octo/repo/pulls/3/files?per_page=100 --jq .[].filename",
+      "api --hostname github.com --paginate repos/octo/repo/pulls/3/files?per_page=100 --jq .[].filename | @json",
     );
+    // Only the paged read gets longer than the runner's default.
+    expect(r.timeouts.filter((ms) => ms !== undefined)).toEqual([180_000]);
+  });
+
+  it("keeps a file name with a line break as one file", () => {
+    const api = pages([...source, "docs/a\nb.md"]);
+    expect(openPrDocs("docs", runner({ list: cut(101), api }))).toEqual([
+      "docs/a\nb.md",
+    ]);
+    const short = runner({ list: cut(102), api });
+    expect(() => openPrDocs("docs", short)).toThrow(/101 of 102/);
   });
 
   it("goes on when a large pull request touches no document", () => {
