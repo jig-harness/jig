@@ -426,7 +426,7 @@ log, an error, the status file or an export.
 
 **Setup checks.** The command trades the credential for an access token and
 asks these in order. Before the last one it writes nothing but the record of its
-calls, so a refusal leaves the sign-in that was there. It takes the renewal's lock only after the
+calls and a hold that Jira asked for, so a refusal leaves the sign-in that was there. It takes the renewal's lock only after the
 operator's `yes`, since nothing before that uses anything up: under the lock it
 reads again which account is kept, and writes. So a renewal never waits for a
 person.
@@ -468,13 +468,14 @@ each:
   is asked with this credential by nobody else, so root's record is the only
   one. A renewal asks nothing else. While it is held the status says `waiting`.
 - **Jira** (`api.atlassian.com`) is read by the setup checks and by the
-  credential's holder, so a hold passes both ways through files without a
-  secret in the token's directory. The command writes a 429 as `jiraHeldUntil`
-  into the status file, and the holder sends nothing before that time. The
-  holder writes its own hold into `<tokenFile>.held.json`, and the command does
-  not start before that time. It reads that file as it reads the token file:
-  plain, small and no link. Either side heeds at most one hour of a hold it did
-  not see itself.
+  credential's holder, so a hold passes both ways, in two files without a secret
+  beside the token: the command writes `<tokenFile>.setup-held.json`, the holder
+  `<tokenFile>.held.json`. Each holds only the time that Jira named. Both sides
+  look at the other's file before every request to Jira and send nothing before
+  that time; a setup that meets a hold ends and says until when. Root reads the
+  holder's file as it reads the token file: plain, small and no link. A file
+  that cannot be read holds nothing, and a time more than a day ahead counts as
+  one day, so a damaged file cannot stop a side for good.
 
 **Renewal.** `renew-tokens` keeps its lock, its deadline of 15 seconds, its
 start at half of the token's life and its way of writing. It sends
