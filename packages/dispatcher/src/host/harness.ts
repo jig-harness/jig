@@ -47,6 +47,9 @@ export const CLEANUP_MS = 15_000;
 const SIGNAL_MS = 5_000;
 const HANDSHAKE_MS = 10_000;
 const FRAME_LIMIT = 1 << 20;
+/** How much of what a harness writes to standard error is held. */
+const OUTPUT_LIMIT = 256 << 10;
+const CLOSE_MS = 1_000;
 /** The exit code of a harness that was killed, as a shell gives it. */
 const KILLED = 137;
 
@@ -192,6 +195,32 @@ function frameReader(output: NodeJS.ReadableStream) {
   };
 }
 
+/** Pass a program's standard error on, and keep its end. */
+function outputTail(stream: NodeJS.ReadableStream) {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let isCut = false;
+  stream.on("data", (chunk: Buffer) => {
+    process.stderr.write(chunk);
+    chunks.push(chunk);
+    size += chunk.length;
+    while (size - (chunks[0]?.length ?? size) > OUTPUT_LIMIT) {
+      size -= chunks.shift()?.length ?? 0;
+      isCut = true;
+    }
+  });
+  const { promise: closed, resolve } = Promise.withResolvers<void>();
+  stream.on("close", () => resolve());
+  /** The end of it once the program is gone. A first line that may lack its
+   * start is left out, because nobody could tell a secret in it. */
+  return async () => {
+    await within(closed, CLOSE_MS);
+    const text = Buffer.concat(chunks).toString("utf8");
+    const line = text.indexOf("\n") + 1;
+    return { text: isCut ? (line ? text.slice(line) : "") : text, isCut };
+  };
+}
+
 /** `promise`, or undefined after `ms`. */
 async function within<T>(
   promise: Promise<T>,
@@ -257,7 +286,7 @@ export async function startHarness(
         JIG_ATTEMPT_AGENT_GROUP: apart.group.agentPath,
       }),
     },
-    stdio: ["pipe", "pipe", "inherit"],
+    stdio: ["pipe", "pipe", "pipe"],
   });
   const { pid } = child;
   if (pid === undefined) {
@@ -265,6 +294,7 @@ export async function startHarness(
     throw new ProgramFailed(`The harness did not start: ${error.message}`);
   }
   const next = frameReader(child.stdout);
+  const output = outputTail(child.stderr);
   const { promise: exited, resolve } = Promise.withResolvers<number | null>();
   child.on("exit", (code) => resolve(code));
   // A harness that is gone says so by its exit.
@@ -359,6 +389,8 @@ export async function startHarness(
   return {
     /** Undefined when this process ended before it could be named. */
     name,
+
+    output,
 
     /** Why this harness may not run the host's orders, or undefined. */
     async handshake(

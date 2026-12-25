@@ -24,6 +24,7 @@ import { keepLease, pause, untilAnswered } from "./lease.ts";
 import { keepOwnerLeases } from "./owner-chores.ts";
 import { endLeftover } from "./process.ts";
 import type { ResumePublication } from "./publication.ts";
+import { inputSweep } from "./failures.ts";
 import { type MemoryReading, memoryRoom, readMemory } from "./memory.ts";
 import { reloadedRunners } from "./runner-reload.ts";
 import { openRunners } from "./runners.ts";
@@ -500,6 +501,7 @@ export async function runHost(
     else unreadOffers = true;
   }
 
+  const sweepInputs = inputSweep(ports);
   let nextRecovery = clock.now() + RECOVER_MS;
   let recovering: Promise<void> | undefined;
   /** Look for the end of every open effect now and then. The feed goes on
@@ -507,6 +509,7 @@ export async function runHost(
   function recoverNowAndThen() {
     if (recovering || clock.now() < nextRecovery) return;
     recovering = Promise.resolve()
+      .then(sweepInputs)
       .then(() => ports.ledger?.recover())
       .then(() => attempts.sweepCleanup())
       .then(() => undefined, fail)

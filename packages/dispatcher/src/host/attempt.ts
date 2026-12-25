@@ -8,6 +8,7 @@ import type { AppliedProof } from "../effects/journal.ts";
 import type { AttemptLease, Effect, HandedOver } from "../effects/ledger.ts";
 import { attemptCleanup, attemptRelease } from "./attempt-cleanup.ts";
 import type { HostConfig, Runner } from "./config.ts";
+import { givenTo, keepFailure } from "./failures.ts";
 import {
   executionDetails,
   type FinishPorts,
@@ -640,7 +641,10 @@ export function hostAttempts(
       throw error;
     });
     if (session && order && outcome.state === "running")
-      return { session, order, runId, mismatch };
+      return {
+        ...{ session, order, runId, mismatch },
+        given: givenTo(seat.runner(), signIn, frozen.snapshot),
+      };
     await session?.end();
     const { state, code } = outcome;
     log("launch-refused", { workId, attempt, state, code });
@@ -816,7 +820,7 @@ export function hostAttempts(
         ? "source-ineligible"
         : "refused-before-launch";
     }
-    const { session, order, runId, mismatch } = started;
+    const { session, order, runId, mismatch, given } = started;
     const runner = seat.runner();
     log("started", {
       workId,
@@ -850,6 +854,7 @@ export function hostAttempts(
     const elapsedMs = endedAtMs - beganAtMs;
     seat.agentEnded();
     log("ended", { workId, attempt, answer: answer.kind, exitCode });
+    await keepFailure(ports, { offer, grant, answer, signal, given, session });
     lease.workerEnded();
     return finishExecution(
       ports,
