@@ -2,11 +2,15 @@
 // commands, the signer and the way back to the release before this one.
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { chmodSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { HUB_SCHEMA_VERSION } from "../../../packages/hub/src/storage/version.ts";
+import { measureProgram } from "../../../packages/protocol/src/package-digest.ts";
+import { FLUSH_PRELOAD } from "../hub-flush-preload.ts";
 import { type Program, withProgram } from "../hub-program-install.ts";
+import { within } from "../hub-server-inbox.ts";
+import { sendRequest } from "../hub-server-wire.ts";
 import {
   manifestOf,
   NOW,
@@ -214,6 +218,81 @@ test("an operator signs, brings, starts and ends a rollout from the command line
     goBack(undefined, 12);
   });
 }, 90_000);
+
+test("a prepared Hub goes on at once although the stop before it met its limit on a slow disk", async () => {
+  await withProgram(async (program) => {
+    const { config, cwd, run, serve, enrollment, clock } = program;
+    const { overrides, rollout, put, sign, freshness } = opened(program);
+    const at = (name: string) => join(cwd, name);
+    // The next package is this one with another digest.
+    cpSync(at("hub"), at("hub-next"), { recursive: true });
+    appendFileSync(at("hub-next/main.js"), "\n// the next package\n");
+    const nextDigest = measureProgram(at("hub-next"));
+    const digest = (hub: string) => `sha256:${hub}`;
+    const old = {
+      ...packageSet("A"),
+      hub: digest(config.expectedPackageDigest),
+    };
+    const next = { ...packageSet("B"), hub: digest(nextDigest) };
+    const source = manifestOf(old, 1, HUB_SCHEMA_VERSION);
+    const target = manifestOf(next, 2, HUB_SCHEMA_VERSION);
+    const steps = stepsBetween(old, next, [HUB_SCHEMA_VERSION]);
+    const transition = transitionOf(source, target, steps);
+    const files = [
+      put("source.json", sign("manifest", source)),
+      put("target.json", sign("manifest", target)),
+      put("freshness.json", freshness([])),
+      put("transition.json", sign("transition", transition)),
+    ];
+    clock.freeze(NOW - 360_000);
+    run("provision", overrides);
+    const configured = { ...overrides, rollout };
+    const preload = at("flushes.js");
+    writeFileSync(preload, FLUSH_PRELOAD);
+    let signal: unknown;
+    await serve(
+      async ({ host }) => {
+        clock.freeze(NOW);
+        const { administer } = enrollment(host);
+        await administer(["rollout", "add", ...files]);
+        await administer(["rollout", "start", transition.transitionId]);
+        await administer(["rollout", "prepare-hub", "writer"]);
+      },
+      {
+        overrides: { ...configured, shutdownMs: 1_500 },
+        preload,
+        env: {
+          FLUSH_FROM: "stop",
+          FLUSH_LOG: at("flushes"),
+          FLUSH_STOP: at("stop-now"),
+          FLUSH_MS: "9000",
+        },
+        async fault(child) {
+          writeFileSync(at("stop-now"), "");
+          expect(await within(child.exited, 10_000)).toBeDefined();
+          signal = child.signalCode;
+        },
+      },
+    );
+    expect(signal).toBe("SIGKILL");
+    cpSync(at("hub-next"), at("hub"), { recursive: true });
+    await serve(
+      async ({ host, feed }) => {
+        const { administer } = enrollment(host);
+        expect(await administer(["rollout", "status"])).toMatchObject({
+          state: "active",
+          hub: { digest: next.hub },
+        });
+        const ready = await sendRequest(new URL(feed), {
+          path: "/ready",
+          method: "GET",
+        });
+        expect(ready.bytes.toString()).not.toContain("quarantine");
+      },
+      { overrides: { ...configured, expectedPackageDigest: nextDigest } },
+    );
+  });
+}, 60_000);
 
 test("a database without a rollout goes back to schema 12, to schema 7 and forward again", async () => {
   await withProgram(async (program) => {
