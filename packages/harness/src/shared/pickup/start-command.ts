@@ -10,12 +10,18 @@
  */
 import { parseArgs } from "node:util";
 import { readMachineFile, type MachineFile } from "../machine-file/config.ts";
-import { isMapping } from "../../../../../plugin/shared/config-layers.ts";
+import {
+  isMapping,
+  OVERLAY_RELPATH,
+} from "../../../../../plugin/shared/config-layers.ts";
 import { consumerRoot } from "../../../../../plugin/shared/consumer.ts";
 import { EXIT_OF_CLASS } from "../../../../../plugin/shared/outbound/failure.ts";
-import { defaultBranchConfig } from "../../../../../plugin/shared/repo-command.ts";
+import {
+  defaultBranchConfig,
+  readFileAtCommit,
+} from "../../../../../plugin/shared/repo-command.ts";
 import { UsageError } from "../../../../../plugin/shared/pickup/cli.ts";
-import { parseTrackerConfig } from "../../../../../plugin/shared/tracker/config.ts";
+import { trackerConfigFromBranch } from "../../../../../plugin/shared/tracker/config.ts";
 import { startSection } from "../tracker/pickup-section.ts";
 import { openTracker } from "../tracker/index.ts";
 import {
@@ -182,7 +188,14 @@ async function startConfig(root: string) {
       "refused",
       "the default branch's Jig configuration must be a mapping",
     );
-  const tracker = parseTrackerConfig(config);
+  const branchText = await readFileAtCommit(
+    root,
+    read.value.commit,
+    OVERLAY_RELPATH,
+  );
+  if (!branchText.ok)
+    throw new TrackerRequestError("refused", branchText.failure.reason);
+  const tracker = trackerConfigFromBranch(root, branchText.value);
   const section = startSection(config, tracker);
   if (!section.ok)
     throw new TrackerRequestError("refused", section.failure.reason);

@@ -1,6 +1,7 @@
 // Scope: what another installation bundles to verify a source binding the way
 // the hub does (`OP-ID-11`): finding a registry, reading it on GitHub, and the
-// verification itself. It holds no hub server code.
+// verification itself, of one subject or several at once. It holds no hub
+// server code.
 export {
   isRefusal,
   type Refusal as BindingRefusal,

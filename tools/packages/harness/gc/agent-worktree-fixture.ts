@@ -7,8 +7,10 @@
  * The forge repository is derived from the remote URL, so the fixture remote
  * is `fakeforge:acme/app.git`, served from a local bare clone through an SSH
  * command the repository configures; `gh` is a fake answering the pull
- * request the test sets, and `lsof` a fake reporting no process holding the
- * worktree, so the proof does not depend on what else the machine has mounted.
+ * request the test sets, `lsof` a fake reporting no process holding the
+ * worktree, and `sh` a fake answering the working-directory probe with a
+ * process listing the fixture chooses, so the proof does not depend on what
+ * else the machine has mounted or which processes work on it.
  */
 import { unshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { ageHeadReflog } from "./age-head-reflog.ts";
@@ -60,7 +62,8 @@ export function setup(regenerable_paths?: string[], verify = false) {
     mkdtempSync(join(temporaryRoot, "gc-agent-")),
   );
   made.push(root);
-  const { repo, user, bin, env, command } = setupWorktreeFixture(root);
+  const { repo, user, bin, env, command, holderScan } =
+    setupWorktreeFixture(root);
   // A declared root that does not hold the agent tool's worktrees.
   const verifier = join(
     root,
@@ -232,6 +235,7 @@ process.exit(result.exitCode ?? 1);
     forge,
     lsof,
     gitAt,
+    holderScan,
     verifier,
     user,
     machine,

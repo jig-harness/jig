@@ -192,7 +192,7 @@ function fixture(root: string) {
         { ...ports, config, hub, log: (event) => void log.push(event) },
         () => ({ remove }),
         shutdown,
-      ).leaveToLapse(slot, offer, grant),
+      ).leaveToLapse(slot, offer, grant)(),
     tree,
     follow: (signal: AbortSignal) => runHost({ ...ports, hub }, signal),
     polls,

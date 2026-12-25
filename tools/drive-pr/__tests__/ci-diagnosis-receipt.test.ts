@@ -8,7 +8,8 @@ import {
  * `readDiagnosis` accepts from the report file, and what `judgeReceipt` makes
  * of a tracker issue key or an open park against the drive state. The
  * end-to-end wiring (repair, diagnose, spent budget) is pinned in
- * drive-pr-drive-final-ci.test.ts.
+ * drive-pr-final-ci-diagnosis.test.ts and
+ * drive-pr-final-ci-diagnosis-push.test.ts.
  */
 
 import { afterAll, afterEach, describe, expect, it } from "bun:test";

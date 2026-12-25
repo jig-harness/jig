@@ -33,7 +33,7 @@
  * with a message naming the field.
  */
 
-import { readOverlay, withSource } from "../consumer.ts";
+import { layeredConfig, readOverlay, withSource } from "../consumer.ts";
 import { parseTrackerLabels, type TrackerLabels } from "../tracker-labels.ts";
 import { refuseRenamedSection } from "../pickup/overlay.ts";
 import {
@@ -442,6 +442,37 @@ export function trackerConfigFrom(
     return parseTrackerConfig(values);
   } catch (err) {
     throw withSource(values, ["issue_tracker", "review"], err);
+  }
+}
+
+/**
+ * Tracker settings from a repository configuration as a branch holds it
+ * (`text`, `null` when the branch has none). The other layers supply only the
+ * Linear application, which no repository's file may set; every other
+ * setting comes from that branch or its default, so a host's own state names
+ * or adapter never change where a branch's items go.
+ */
+export function trackerConfigFromBranch(
+  root: string,
+  text: string | null,
+  env: Record<string, string | undefined> = process.env,
+): TrackerConfig {
+  // `JIG_OVERLAY` names a working file, never the branch `text` came from.
+  const { layers, values } = layeredConfig(
+    root,
+    { ...env, JIG_OVERLAY: undefined },
+    text,
+  );
+  const branch = layers.find(({ name }) => name === "repository");
+  const config = trackerConfigFrom(branch?.values ?? {});
+  try {
+    const tracker = values.issue_tracker;
+    const linear = parseLinearSettings(
+      isRecord(tracker) ? tracker.linear : undefined,
+    );
+    return { ...config, linear };
+  } catch (err) {
+    throw withSource(values, "issue_tracker", err);
   }
 }
 

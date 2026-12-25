@@ -155,6 +155,7 @@ function reasonOf(
   hostVisible: boolean,
   hasFleet: boolean,
   repair: readonly string[],
+  askedRetry: readonly string[],
 ): string[] {
   const ended = sourceEnd(work.item);
   const idle = idleText(work, ended, hostVisible, hasFleet);
@@ -163,7 +164,7 @@ function reasonOf(
     ...sourceText(work, ended),
     ...settledText(work),
     ...controlText(work, nowMs, hostVisible),
-    ...askedRetryText(work),
+    ...askedRetry,
     ...attemptText(work, nowMs, hostVisible),
     ...offerText(work, visibleHostIds),
     ...skippedText(work, visibleHostIds),
@@ -277,7 +278,11 @@ function rowReason(
   hostVisible: boolean,
   fleetVisible: boolean,
   lastSentence: string,
-  epicWork: readonly string[],
+  /** What depends on the repositories that the reader may see. */
+  scoped: {
+    readonly epicWork: readonly string[];
+    readonly askedRetry: readonly string[];
+  },
 ) {
   const place = placeText(work);
   const decision = work.repair?.decision;
@@ -288,7 +293,7 @@ function rowReason(
   const repair = repairText(work);
   const context = [
     ...pausedLaneText(work),
-    ...epicWork,
+    ...scoped.epicWork,
     ...reasonOf(
       work,
       nowMs,
@@ -296,6 +301,7 @@ function rowReason(
       hostVisible,
       fleetVisible,
       timedOut ? [] : repair,
+      scoped.askedRetry,
     ),
   ];
   const failed = failedReadText(work, nowMs);
@@ -531,6 +537,9 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     const repoId = nameOf(item);
     if (!repoId) return undefined;
     const readable = repositoriesWith(access, "work.read");
+    const askedRetry = askedRetryText(work, (pull) =>
+      readable.includes(nameOf(pull) ?? ""),
+    );
     const visibleHostIds = hostsOn(access, repoId);
     const hostVisible =
       attempt !== undefined && visibleHostIds.includes(attempt.hostId);
@@ -549,7 +558,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       hostVisible,
       canSeeFleet(access, repoId),
       lastSentence,
-      epicWork,
+      { epicWork, askedRetry },
     );
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;

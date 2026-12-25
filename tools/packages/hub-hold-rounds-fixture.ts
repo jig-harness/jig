@@ -21,7 +21,10 @@ import {
   type LaunchLedger,
 } from "../../packages/dispatcher/src/host/attempt.ts";
 import { parseHostConfig } from "../../packages/dispatcher/src/host/config.ts";
-import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import {
+  type HostHub,
+  hostHub,
+} from "../../packages/dispatcher/src/host/hub.ts";
 import { openRunners } from "../../packages/dispatcher/src/host/runners.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
@@ -316,6 +319,8 @@ export async function openPullWorld(
     runners?: readonly Runner[];
     prFiles?: Readonly<Record<string, string>>;
     baseOnlyFiles?: Readonly<Record<string, string>>;
+    /** Stands between the dispatcher and the real Hub client. */
+    tapHub?: (hub: HostHub) => HostHub;
   } = {},
 ) {
   const repo = makeRepo(
@@ -435,7 +440,8 @@ export async function openPullWorld(
     options.runners,
   );
   const clock = { now: () => scratch.clock.now(), sleep };
-  const hubClient = hostHub(on.host.state, clock);
+  const realHub = hostHub(on.host.state, clock);
+  const hubClient = options.tapHub?.(realHub) ?? realHub;
   const runners = openRunners({
     config,
     unitSignIn: { CLAUDE_CODE_OAUTH_TOKEN: "test-token" },
@@ -517,6 +523,9 @@ export async function openPullWorld(
     store,
     scratch,
     attempts,
+    config,
+    slots,
+    stopHost: () => shutdown.abort(),
     seats,
     events,
     readPull,

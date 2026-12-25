@@ -14,7 +14,12 @@ import {
   readQuery,
 } from "./connection.ts";
 import { type AppliedProof, provesWrite } from "./effect-outcomes.ts";
-import { enrollmentEnded, storedEffect } from "./effects.ts";
+import {
+  enrollmentEnded,
+  opensPullRequest,
+  pushedHead,
+  storedEffect,
+} from "./effects.ts";
 import { evidenceObject } from "./evidence.ts";
 import { purgedThrough } from "./purged.ts";
 import type { RecoveryMutation } from "./recovered.ts";
@@ -158,6 +163,19 @@ export function operatorOperations(
         ...(summary === undefined ? {} : { summary }),
         ...(operatorDecision === undefined ? {} : { operatorDecision }),
       };
+    },
+
+    /** The commit that the pull request of this effect was to show. */
+    commitBehind(reservationId: string): string | undefined {
+      const id = identifier(reservationId);
+      return readQuery(() => {
+        const effect = storedEffect(db, id);
+        const target =
+          effect && (parseStoredJson(effect.target_body) as EffectTarget);
+        return target && opensPullRequest(target)
+          ? pushedHead(db, effect.work_id, target, Number(effect.attempt_no))
+          : undefined;
+      });
     },
 
     /** Record what the owner verified of an escalated effect. */

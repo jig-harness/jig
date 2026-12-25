@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -153,4 +153,55 @@ test("start reports a governed tracker failure through the command's exit and co
   } finally {
     rmSync(userHome, { recursive: true, force: true });
   }
+});
+
+/** `start` on a Linear repository whose host's user file holds `user`, and the requests it sent. */
+async function linearStart(user: string, env: Record<string, string> = {}) {
+  const home = mkdtempSync(join(tmpdir(), "jig-start-linear-"));
+  try {
+    const log = join(home, "seen");
+    writeFileSync(log, "");
+    writeFileSync(join(home, "jig.yaml"), user);
+    writeFileSync(
+      join(home, "dispatch.yaml"),
+      `credential_command: ${JSON.stringify([process.execPath, "-e", "process.stdout.write('resolved-' + process.argv.at(-1).split('/').at(-1))"])}\n`,
+    );
+    const result = await cli([], [], undefined, {
+      committedConfig: `issue_tracker:\n  adapter: linear\n  team: ENG\n${committed}`,
+      command: "start",
+      args: ["ENG-5", "--to", "factory"],
+      env: {
+        JIG_HOME: home,
+        JIG_USER_LAYER: "",
+        LINEAR_API_KEY: "personal-key",
+        LINEAR_SEEN: log,
+        BUN_OPTIONS: `--preload=${join(import.meta.dir, "fixtures", "linear-start-preload.ts")}`,
+        ...env,
+      },
+    });
+    expectSpawnExit(result, 0);
+    expect(JSON.parse(result.stdout)).toMatchObject([
+      { issue: "ENG-5", outcome: "started", moved: true, state: "Todo" },
+    ]);
+    return readFileSync(log, "utf8").trim().split("\n");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+const hostFile =
+  "issue_tracker:\n  states:\n    todo: Host Todo\n  linear:\n    app:\n      client_id: op://vault/app/id\n      client_secret: op://vault/app/secret\n";
+
+test("start reads on the host's Linear application, writes on the personal key and keeps the branch's states", async () => {
+  const seen = await linearStart(hostFile);
+  expect(seen).toContain("application TrackerPoolIssue");
+  expect(seen).toContain("application TrackerStates");
+  expect(seen).toContain("personal TrackerUsers");
+  expect(seen).toContain("personal TrackerUpdate Todo");
+});
+
+test("start sends every Linear call on the personal key with the user layer off", async () => {
+  const seen = await linearStart(hostFile, { JIG_USER_LAYER: "off" });
+  expect(seen).toContain("personal TrackerPoolIssue");
+  expect(seen.filter((line) => line.startsWith("application"))).toEqual([]);
 });

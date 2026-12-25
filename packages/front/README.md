@@ -165,8 +165,9 @@ what it last knew and says from when that is. It connects again by itself.
   device. On that device, every account and program counts as the person it is
   signed in as.
 - **The address** must be `dashboardOrigin`, or the answer is `421`.
-- **Requests:** the page's files and `POST /feed/*`. The Hub's readiness probe
-  and `/mcp` are not reachable.
+- **Requests:** the page's files and `POST /feed/*`, and the
+  [company sign-in](#sign-in-with-your-company) when it is on. The Hub's
+  readiness probe and `/mcp` are not reachable.
 - **Signing in to GitHub:** with `githubAppClientId` in `front.json`, the
   client ID of the Hub's GitHub App, the page can
   [sign the person in through the App](#sign-in-to-github-through-the-hubs-app).
@@ -176,10 +177,42 @@ what it last knew and says from when that is. It connects again by itself.
   It names the App itself, passes only the flow's fields both ways, and keeps
   and logs nothing. `GET /github/app` tells the page whether to offer it. The Hub never sees these requests.
 - **Headers:** a short list. `X-Jig-Front-Secret`, `X-Jig-Viewer`, cookies and
-  `Authorization` from a browser are dropped. `Origin` and `X-Jig-Csrf` pass
+  `Authorization` from a browser are dropped; only the company sign-in's own two
+  cookies pass, to the Hub's `auth` listener. `Origin` and `X-Jig-Csrf` pass
   unchanged, because the Hub refuses a write without them.
 - **Replies** pass as they arrive, with the Hub's own security and cache
   headers. Closing the page ends its waiting request.
+
+## Sign in with your company
+
+Where the Hub knows the
+[company's identity provider](../hub/README.md#people-of-the-companys-identity-provider),
+the page can offer "Sign in with your company": on the account page, and to
+somebody whom the private network lets in but the Hub gives no access. The
+owner keeps the way in described above.
+
+1. Give the Hub `"authMode": "both"`, the `oidc` settings, and an `auth`
+   listener on a Unix socket beside the `feed` one:
+   `"auth": { "path": "/run/user/1000/jig-hub/auth.sock" }`.
+2. In `front.json`, add that path as `hubAuthSocketPath`. `dashboardOrigin`
+   must be HTTPS. The socket's directory must be private to the account that
+   runs both.
+3. Restart the Hub, then the front.
+
+[The installer](../../tools/hub-install/README.md#sign-in-with-your-company)
+does this with `--oidc-file`.
+
+- **One identity per request.** `/auth/login`, `/auth/callback` and every
+  request that carries a company session go to the `auth` listener with those
+  cookies, and without the front's secret or the name it verified. All other
+  requests go to `feed` with that name and no cookie.
+- **The private network still decides who gets through.** The front asks who is
+  connecting first, also for a request with a session.
+- **A limit per person.** Each person of the private network can begin ten
+  sign-ins in ten minutes, and complete as many. The next gets `429` and the
+  time to wait. Nobody else is held up.
+- **Signing out** ends the session here. The company's own sign-in stays open in
+  the browser, so signing in again may ask for no password; the page says so.
 
 ## Sign in to GitHub through the Hub's App
 

@@ -16,10 +16,6 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import {
-  type JoinRequest,
-  waitsItOut,
-} from "../../packages/dispatcher/src/enrollment/join.ts";
 import type { Held, Offer } from "../../packages/dispatcher/src/host/slot.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
@@ -35,6 +31,7 @@ import {
 } from "./harness/suite.ts";
 import {
   enrollmentScratch,
+  joinUntilAnswered,
   openHost,
   openHub,
   request,
@@ -43,6 +40,8 @@ import {
 import { OFFER, workIdOf, workOffers } from "./hub-offer-fixture.ts";
 
 import { registerPackageTestUnit } from "./package-test-units.ts";
+
+export { joinUntilAnswered };
 
 const REPO = "acme/app";
 const ITEM = 12;
@@ -193,24 +192,6 @@ export async function eventually<T>(
     if (found !== undefined && found !== false) return found;
     assert(performance.now() < until, `never saw: ${what}`);
     await Bun.sleep(20);
-  }
-}
-
-/** Join as a person does, who asks again when the Hub was too slow to answer.
- * The Hub commits a join on its own thread, so one slow sync of a busy disk
- * takes the request past its deadline. */
-export async function joinUntilAnswered(
-  host: ReturnType<typeof openHost>,
-  asked?: JoinRequest,
-) {
-  const until = performance.now() + WAIT_MS;
-  for (;;) {
-    try {
-      return await host.join(asked);
-    } catch (error) {
-      if (!waitsItOut(error) || performance.now() >= until) throw error;
-      await Bun.sleep(250);
-    }
   }
 }
 

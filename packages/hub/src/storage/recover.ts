@@ -745,8 +745,8 @@ export type OpenRecoveryStore = (
 export const openSqliteStore =
   (config: ListenerStorageConfig): OpenRecoveryStore =>
   (fence, reason) => {
-    const { databasePath } = config;
-    const files = inspectDatabase(databasePath);
+    const { databasePath, openWaitMs } = config;
+    const files = inspectDatabase(databasePath, openWaitMs);
     if (files.foreignLog) {
       if (reason === "reconcile") throw new RecoveryStopped("restore-required");
       admitAlone(databasePath, files.backup);
