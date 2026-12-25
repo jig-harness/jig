@@ -495,15 +495,16 @@ machine that has little else to do.
 | --- | --- |
 | Webhook answers stay within 1 s at the 99th percentile, snapshots within 300 ms and host reads within 500 ms at the 95th. | The times of a real network, or of a machine that other work slows down. |
 | Every delivery is recorded, and the last change of every issue reaches Work. | The limits of the real GitHub, which is a stand-in here. |
-| Of two hosts that claim one offer, one gets it. Every renewal is accepted. | What a host does with the work. |
+| Of two hosts that claim one offer, one gets it. Every lease is renewed, and a late `deadline-passed` answer is told apart from a refused or lost lease. | What a host does with the work. |
 | A usage report sent again on a new connection leaves the first row as it was, with its source and time. | A report that the Hub has from before a restore: the [recovery gate](#recovery-gate) restores backups. |
 | When a person loses a repository during the load, no later answer names it, and their Health totals count only the other repositories' attempts. | The dashboard's drawing in a browser. |
 
 The JSON it prints, and writes to `--out`, names the commit, the package digests
 and the machine, and has each target and count beside what was found. It also
 records what has no limit: the delay at the source apart from the time between a
-change and the first page that shows it, the calls to the source, and the growth
-of the database and the size of what the program logged.
+change and the first page that shows it, the calls to the source, the growth
+of the database, the size of what the program logged, and how many renewals
+were answered after the Hub's own deadline.
 
 The command exits 0 when every target and count holds, 1 when one does not, and
 2 when the run did not reach its end. `--small` runs 4 hosts for 4 seconds and

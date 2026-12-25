@@ -6,6 +6,7 @@
   "envMode": "strict",
   "remoteCache": { "enabled": false },
   "globalDependencies": [
+    "biome.json",
     "bun.lock",
     "bunfig.toml",
     "mise.toml",

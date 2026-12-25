@@ -252,7 +252,7 @@ test("a follow-up still runs when only the merged pull request carries jig:hold"
   expect(world.finished()).toBe(1);
 });
 
-test("a follow-up refuses a held issue when webhook was lost, spends no try, cools down, and resumes when hold ends", async () => {
+test("a follow-up refuses a held issue when webhook was lost, spends no try, cools down, reaches a person at the third, and resumes when hold ends", async () => {
   await using world = await openPullWorld();
   await world.readIssueOnHub([]);
   await world.readPull({
@@ -279,10 +279,11 @@ test("a follow-up refuses a held issue when webhook was lost, spends no try, coo
     labels,
   });
 
-  // Repeat 4 times (> FOLLOWUP_TRIES = 3): none spends a try.
-  for (let repeat = 0; repeat < 4; repeat += 1) {
-    if (repeat > 0)
+  for (let repeat = 0; repeat < 3; repeat += 1) {
+    if (repeat === 1)
       world.scratch.advance(SOURCE_INELIGIBLE_COOLDOWN_MS + 1_000);
+    // A newer Hub read of the issue without the hold lifts the cooldown early.
+    if (repeat === 2) await world.readIssueOnHub([]);
     expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([
       ROUND,
     ]);
@@ -319,7 +320,17 @@ test("a follow-up refuses a held issue when webhook was lost, spends no try, coo
     expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([]);
   }
 
-  // A newer Hub read of the issue without the hold lifts cooldown immediately.
+  // The Hub never saw the hold, so the third refusal in a row leaves it to a
+  // person: neither time nor another read without the hold offers it again.
+  world.scratch.advance(SOURCE_INELIGIBLE_COOLDOWN_MS + 1_000);
+  expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([]);
+  await world.readIssueOnHub([]);
+  expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([]);
+
+  // Once a Hub read shows the hold, its end offers the follow-up. The refusals
+  // spent no try.
+  await world.readIssueOnHub(["ops:hold"]);
+  expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([]);
   await world.readIssueOnHub([]);
   expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([ROUND]);
   expect(

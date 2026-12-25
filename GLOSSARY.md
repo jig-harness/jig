@@ -974,8 +974,9 @@ make, use the entry's term instead.
   choose), how branches are named, how titles and commit messages carry the
   issue key, whether they open as drafts and when they are marked Ready, how
   a pull request links its issue, and how large it may be.
-- **Merge class** — a repository rule that selects pull requests whose
-  exact reviewed head the dispatcher may merge. The default branch defines
+- **Merge class** — in release v0.442.6, a repository rule that selects pull
+  requests whose exact reviewed head the dispatcher may merge; nothing on the
+  hosted Hub reads one. The default branch defines
   the class, its checks and its exclusions. See [delegated merge](plugin/CONFIGURATION.md#delegated-merge).
 
 <a id="merge-wish"></a>
@@ -2455,6 +2456,32 @@ make, use the entry's term instead.
   the drive, whoever wrote it
   ([ADR-0027](docs/adr/ADR-0027-jig-ships-a-reference-reviewer.md),
   [drive-pr](plugin/skills/drive-pr/README.md)).
+- <a id="failure-title"></a>**Failure title** — a check-run title that says
+  the check run ended without its review: it contains one of the whole words
+  `did not complete`, `incomplete`, `fail`, `failed`, `failure` or `error`,
+  in any case, and nowhere has a phrase that names none, such as
+  `No error found` or `0 critical errors`. Such a phrase excludes the whole
+  title, so `Review failed without error details` is not a failure title.
+  The drive reads a reviewer check run's summary for gave-up words only under
+  a failure title, since a review's own summary may quote them
+  ([drive-pr](plugin/skills/drive-pr/README.md),
+  [round gate](plugin/skills/drive-pr/references/round-gate.md)).
+- <a id="reviewer-gave-up-mark"></a>**Reviewer-gave-up mark** — the drive's
+  record that the reviewer's check run on the head has completed and says it
+  will not retry, in its title or in its summary under a *failure title*. A
+  run that has not completed never carries it. Its two fields are recorded
+  under different conditions. `reviewer.gaveUp` in the status JSON is `true`
+  for such a run whatever its conclusion. `reviewerGaveUp: true` on the stop
+  event, beside `reviewerHead`, is recorded only on a `REVIEWER_FAILED` (exit
+  `7`) stop whose status read reports a `neutral` conclusion and a full
+  40-character head commit: a neutral run that says it will not retry stops
+  the drive on its first read when the reviewer has no review of that head. A
+  stop on any other conclusion, such as `failure`, records no reviewer
+  evidence, even when `reviewer.gaveUp` is `true`. No code in this repository
+  reads the stop-event field; it stays in the drive's state and ledger as a
+  record
+  ([drive-pr](plugin/skills/drive-pr/README.md),
+  [round gate](plugin/skills/drive-pr/references/round-gate.md)).
 - <a id="managed-review"></a>**Managed review** — a proposed mode in which
   the hosted hub schedules a review and reserves its budget. A separate
   reviewer analyzes the change. The *drive* handles the findings alongside
@@ -3812,7 +3839,7 @@ make, use the entry's term instead.
   encrypted. A phone reads
   the *dispatch dashboard* through its encrypted private-network front for this reason. See
   [MDN's secure-context definition](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts).
-- **Private-network front** — a layer that publishes a
+- <a id="private-network-front"></a>**Private-network front** — a layer that publishes a
   machine's *dispatch dashboard* from its loopback address to a private network, with a
   certificate, so a phone can open the page; called a front for short.
   Tailscale Serve is its first implementation: it can name the viewer in a
@@ -3907,9 +3934,16 @@ make, use the entry's term instead.
   optional. See [tighten security later](packages/hub/README.md#tighten-security-later).
 - <a id="service-account"></a>**Service account** — an account in a
   tracker's or forge's organization that belongs to no person, so it keeps
-  working when people leave. On Jira Cloud the hub reads a served site with
-  one service account's read credential, and only the dispatcher holds its
-  read-and-write credential. See [Jira as a source](design/hub-jira.md).
+  working when people leave. On Jira Cloud it is the second way to sign the
+  hub in, beside a [3LO app](#3lo-app): the hub holds its read credential,
+  and only the dispatcher holds its read-and-write credential. See
+  [Jira as a source](design/hub-jira.md#signing-in).
+- <a id="3lo-app"></a>**3LO app** — an app registered with Atlassian that acts
+  for an account which agreed to it once in a browser ("three-legged OAuth",
+  the OAuth 2.0 authorization code flow). The app gets an access token that
+  ends soon and a refresh token that is replaced at every use. The hub signs
+  in to Jira Cloud this way with an account made for it. See
+  [Jira as a source](design/hub-jira.md#signing-in).
 - <a id="checkpoint"></a>**Checkpoint** — a signed snapshot in a protected
   [source-binding](#source-binding) registry. Its root file `checkpoint.json`
   holds the snapshot or lists its parts. The snapshot records every subject

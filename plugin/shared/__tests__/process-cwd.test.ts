@@ -3,7 +3,9 @@
  * Errors that name a process which ended are accepted, and so is one whose
  * working directory its owner cannot read because it holds privileges its
  * owner lacks or runs in a nested PID namespace (a container's) that does
- * not mount the tree (nested-mounts.test.ts has one that does); any other
+ * not mount the tree (nested-mounts.test.ts has one that does); a process
+ * whose working directory path is too long for the kernel to return also
+ * makes the listing no answer, naming that process; any other
  * error, an ordinary process of the probe's own PID namespace whose
  * directory cannot be read and that does not prove to be exiting included,
  * makes the listing no answer.
@@ -180,6 +182,21 @@ describe("cwdHolders", () => {
       ),
     );
     expect(cwdHolders(run, TOP, "linux")).toEqual({ pids: [] });
+  });
+
+  test("is no answer when a working directory path is too long to read, naming that process", () => {
+    const { run, calls } = runner(
+      result(
+        1,
+        "/proc/1\t/\n/proc/42\t\n",
+        "find: '/proc/42/cwd': File name too long\n",
+      ),
+    );
+    expect(cwdHolders(run, TOP, "linux")).toEqual({
+      unknown: "process 42's working directory path is too long to read",
+    });
+    // The refusal comes before any status probe is asked.
+    expect(calls).toHaveLength(1);
   });
 
   test("accepts a process that exits while find visits its task directory", () => {
@@ -557,6 +574,11 @@ describe("scanCwds and holdersIn", () => {
     [
       "an error that is no answer",
       result(1, "/proc/1\t/\n", "find: boom\n"),
+      {},
+    ],
+    [
+      "a working directory path too long to read",
+      result(1, "/proc/1\t/\n", "find: '/proc/42/cwd': File name too long\n"),
       {},
     ],
     ["a failed listing", result(2, "", "lsof: not found\n"), {}],

@@ -97,8 +97,8 @@ test("the manifest keeps the measured shards and the cases each half runs", () =
     "a conflict merge against an older base starts another round when the base still conflicts",
     "repair the original base after changing the setting and refuse a retargeted pull",
   ];
-  // The storage tests' second run is as long as the rest of its shard, and
-  // `program` has no room for it.
+  // The storage tests' second run is the longest of its shard, beside the
+  // walkthroughs of an outage, and `program` has no room for it.
   const storage = "tools/packages/hub-postgres-storage.test.ts";
   const planned = withDiscoveredPackageTests(
     PACKAGE_SHARDS,
@@ -109,7 +109,16 @@ test("the manifest keeps the measured shards and the cases each half runs", () =
       .filter((half) => half.some((batch) => batch.files.includes(storage)))
       .map((half) => [name, half.flatMap((batch) => batch.files)]),
   );
-  expect(runs).toEqual([["hub-postgres", [storage]]]);
+  expect(runs).toEqual([
+    [
+      "hub-postgres",
+      [
+        storage,
+        "tools/packages/hub-postgres-program.test.ts",
+        "tools/packages/hub-postgres-schema.test.ts",
+      ],
+    ],
+  ]);
   expect(halves("repair-rounds")).toEqual([
     [{ only: repairRounds }],
     [{ "all but": repairRounds }],

@@ -461,9 +461,10 @@ pass installs later into an already searched directory faces no shim where
 the hook does not cover the pass. Those shims
 enforce the same Git and forge refusal rules — direct pushes, direct
 merges (other than `--abort` and `--quit`), `git pull` (it fetches and
-merges), inline `alias.*` definitions in both their detached and attached
-spellings and in every casing git accepts for the section name, and
-`hub`'s git-forwarded push, merge and pull — for OpenCode
+merges), inline Git alias definitions, configuration renames involving an
+alias section on either side, and `hub`'s git-forwarded push, merge and pull.
+An argument that starts with `alias.` passes only as a message, branch, path or
+configuration value of a command the guard can read. These rules apply to OpenCode
 passes, custom pass commands, Codex passes whose hook is not loaded, and
 commands invoked from script files inside a pass, while still allowing
 test operations in positively identified scratch repositories, those
@@ -485,6 +486,11 @@ pass-guard shim directory is active even without the guard marker; the
 merge invokes the real binary by absolute path so the
 children it launches keep the shimmed `PATH`. Commands from a person's
 own session are outside both layers.
+
+In a guarded pass, base sync checks the forge again after converting the
+changelog. A failed read-only preflight preserves local edits when it stops
+base sync before any writes.
+
 Claude Code uses the plugin hook; Codex loads the registered hook according
 to its [hook trust settings](../../CONFIGURATION.md#a-hosts-opt-in-to-bypass).
 Same-user bypasses outside `PATH` (absolute executable paths, modifying
@@ -593,9 +599,12 @@ GitHub quota pacing leaves local controls and the fresh checks required for a
 verdict or a pass active. See [`drive.status_poll`](../../CONFIGURATION.md#drive).
 A completed neutral check whose title starts `Review did not complete`, or
 says the reviewer will not retry (in its title, or in its summary under a
-failure title), stops the drive with
+[failure title](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#failure-title)),
+stops the drive with
 [`REVIEWER_FAILED`](../../protocol/drive-exits.md) on its first read if the
-reviewer has no review of that head.
+reviewer has no review of that head; when the check says it will not retry,
+the stop records the
+[reviewer-gave-up mark](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#reviewer-gave-up-mark).
 
 ### The background time limit
 
@@ -899,7 +908,9 @@ shell, or a Codex background terminal), and nothing would ever report that
 process's result. The driver gives each pass a token in its environment.
 When the pass exits, the driver waits a moment, then looks for a live process
 that still carries the token or is still in the pass's process group, and
-stops it. The driver then starts the pass again in the same tree, whether or
+stops it. A process group whose own leader has gone and in which no process
+carries the token may be a stranger's: the driver leaves it alone and keeps its
+locks. After a pass that finished, the driver then starts the pass again in the same tree, whether or
 not the pass left work there (uncommitted edits, unpushed commits, an
 unfinished git operation), with a notice saying what it stopped and what the
 tree holds, since the stopped process's result was never read.
@@ -932,8 +943,9 @@ ancestry proof, so it clears such unrelated processes while they are still
 running. If the forge could not record the
 stop, run the driver directly from that clone after the same recheck.
 Use a Jig version that understands the retained-pass check in each clone
-that can drive the pull request. On other POSIX hosts the driver sees only
-the pass's process group. A successful pass that leaves
+that can drive the pull request. On other POSIX hosts (macOS) the driver sees
+only that the pass's process group is empty or not: it ends nothing there and
+keeps its locks until the group is empty. A successful pass that leaves
 uncommitted edits and this tree's unverified holds from the current round
 stops immediately with [`WORKTREE_UNCLEAN`](../../protocol/drive-exits.md), naming the unfinished
 held fixes. Validate, commit and push them, then re-arm in that tree. Other
@@ -974,8 +986,8 @@ Dispatch reports a failed read as **read failed** and other tool errors as
 ### Picking up a stopped drive
 
 A drive that stopped holds no lock, except one that stopped with [`PASS_DEADLINE`](../../protocol/drive-exits.md)
-on a kill it could not witness, which keeps its locks until what the pass
-started is gone. So you pick a stopped drive up by running the arm command
+on a kill it could not witness, or over processes its pass left, which keeps
+its locks until what the pass started is gone. So you pick a stopped drive up by running the arm command
 again, from any session of the clone. These stops let it through on a
 mechanical state rather than on anyone's judgement:
 

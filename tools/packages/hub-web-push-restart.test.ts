@@ -1,5 +1,9 @@
 // Scope: Web Push receipt and retry persistence across Hub shutdown.
 import { expect, test } from "bun:test";
+import {
+  DeliveryAbandoned,
+  gatedStores,
+} from "../../packages/hub/src/push/delivery-state.ts";
 import type { RawPushResponse } from "../../packages/hub/src/push/transport.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { asAlice, ask, browser, frame } from "./hub-viewer-requests.ts";
@@ -231,4 +235,182 @@ test("a shutdown while pending rows are built leaves the feed cursor for the res
   await hub.restart();
   await pushOf(hub).flush();
   expect(tags).toHaveLength(1);
+});
+
+function settledWithin(promise: Promise<void>, ms = 500) {
+  const overran = Symbol("overran");
+  return Promise.race([
+    promise.then(() => "stopped" as const),
+    new Promise<typeof overran>((resolve) =>
+      setTimeout(() => resolve(overran), ms),
+    ),
+  ]);
+}
+
+test("a shutdown budget stops waiting for a drain blocked on storage readiness", async () => {
+  using scratch = enrollmentScratch();
+  const device = makeDevice();
+  const tags: string[] = [];
+  await using hub = await openWork(scratch, {
+    push: {
+      vapid: makeVapid(scratch.directory),
+      lookup: PUBLIC_DNS,
+      coalesceMs: 60_000,
+      sendRaw: async ({ body }) => {
+        tags.push(decryptPush(body, device).tag);
+        return { status: 201, retryAfterHeader: null };
+      },
+    },
+  });
+  expect((await subscribeAlice(hub, device, ["pr-ready"])).status).toBe(200);
+  await pushOf(hub).flush();
+
+  scratch.advance(1_000);
+  await keepReadyPull(hub, scratch.clock.now(), {
+    prNumber: 25,
+    headSha: "6".repeat(40),
+  });
+  const raw = hub.hub;
+  const originalReady = raw.ready;
+  const originalFeedPosition = raw.feedPosition;
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<boolean>();
+  let afterStop = false;
+  const late: string[] = [];
+  Object.assign(raw, {
+    ready: () => {
+      entered.resolve();
+      return gate.promise;
+    },
+    feedPosition: (...args: Parameters<typeof originalFeedPosition>) => {
+      if (afterStop) late.push("feedPosition");
+      return originalFeedPosition(...args);
+    },
+  });
+  const flushed = pushOf(hub).flush();
+  await entered.promise;
+  // The budget also binds a stop that began without one.
+  const unbounded = pushOf(hub).stop();
+  const stopped = pushOf(hub).stop(20);
+  let outcome: string | symbol;
+  try {
+    outcome = await settledWithin(stopped);
+    expect(outcome).toBe("stopped");
+    expect(await settledWithin(unbounded)).toBe("stopped");
+  } finally {
+    afterStop = true;
+    gate.resolve(true);
+    await flushed;
+    Object.assign(raw, {
+      ready: originalReady,
+      feedPosition: originalFeedPosition,
+    });
+  }
+  await unbounded;
+  expect(late).toEqual([]);
+  expect(tags).toHaveLength(0);
+});
+
+test("a shutdown budget fences a delivery waiting for storage before it touches the closed store", async () => {
+  using scratch = enrollmentScratch();
+  const device = makeDevice();
+  await using hub = await openWork(scratch, {
+    push: {
+      vapid: makeVapid(scratch.directory),
+      lookup: PUBLIC_DNS,
+      coalesceMs: 60_000,
+      sendRaw: async () => ({ status: 201, retryAfterHeader: null }),
+    },
+  });
+  const store = pushOf(hub).store;
+  expect((await subscribeAlice(hub, device, ["pr-ready"])).status).toBe(200);
+  await pushOf(hub).flush();
+
+  scratch.advance(1_000);
+  await keepReadyPull(hub, scratch.clock.now(), {
+    prNumber: 26,
+    headSha: "7".repeat(40),
+  });
+  const raw = hub.hub;
+  const originalReady = raw.ready;
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<boolean>();
+  let calls = 0;
+  Object.assign(raw, {
+    ready: () => {
+      calls += 1;
+      if (calls === 1) return Promise.resolve(true);
+      entered.resolve();
+      return gate.promise;
+    },
+  });
+  const originalFindById = store.findById;
+  let afterStop = false;
+  const late: string[] = [];
+  Object.assign(store, {
+    findById: (...args: Parameters<typeof originalFindById>) => {
+      if (afterStop) late.push("findById");
+      return originalFindById.apply(store, args);
+    },
+  });
+  const flushed = pushOf(hub).flush();
+  await entered.promise;
+  const stopped = pushOf(hub).stop(20);
+  try {
+    expect(await settledWithin(stopped)).toBe("stopped");
+  } finally {
+    afterStop = true;
+    Object.assign(raw, { ready: originalReady });
+    store.close();
+    gate.resolve(true);
+    await flushed;
+  }
+  expect(late).toEqual([]);
+});
+
+test("a store left to abandoned work refuses every call, nested ones too", () => {
+  let closed = false;
+  const calls: string[] = [];
+  const store = gatedStores(
+    {
+      read: () => calls.push("read"),
+      seed: { apply: () => calls.push("apply") },
+    },
+    () => closed,
+  );
+  const { seed } = store;
+  store.read();
+  seed.apply();
+  closed = true;
+  expect(() => store.read()).toThrow(DeliveryAbandoned);
+  expect(() => seed.apply()).toThrow(DeliveryAbandoned);
+  expect(calls).toEqual(["read", "apply"]);
+});
+
+test("seed work queued behind the writer does nothing once it is cancelled", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const holding = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const first = hub.hub.withPushSeedBoundary(async (_reads, at) => {
+    holding.resolve();
+    await release.promise;
+    return { at, entries: [] };
+  });
+  await holding.promise;
+  const stopping = new AbortController();
+  let captures = 0;
+  const second = hub.hub.withPushSeedBoundary(async () => {
+    captures += 1;
+    return undefined;
+  }, stopping.signal);
+  const cleared = hub.hub.clearPushSeedBoundary(stopping.signal);
+  // The second capture has passed its fence check and waits for the writer.
+  await hub.hub.ready();
+  await Bun.sleep(20);
+  stopping.abort();
+  release.resolve();
+  await Promise.all([first, second, cleared]);
+  expect(captures).toBe(0);
+  expect(hub.hub.pushSeedBoundary()).toBeDefined();
 });

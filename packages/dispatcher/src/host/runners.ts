@@ -12,7 +12,7 @@ import {
   type NoReading,
   publishesLimit,
 } from "./account-budgets.ts";
-import { accountWaits } from "./account-waits.ts";
+import { type AccountRefusal, accountWaits } from "./account-waits.ts";
 import type { HostConfig, Runner } from "./config.ts";
 import type { Answer } from "./harness.ts";
 import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
@@ -31,6 +31,7 @@ import {
   sharedQuota,
 } from "./quotas.ts";
 import { runnerModelTier, scoutPickupRefusal } from "./runner-model.ts";
+import { accountUses, followSignIns } from "./sign-in-moves.ts";
 import type { Refused } from "./slot.ts";
 import { openToolHolds, TOOL_RETRY_MS } from "./tool-holds.ts";
 
@@ -223,30 +224,19 @@ export function openRunners(options: RunnersOptions) {
   const { state, instance } = config;
   const storage = state && instance ? { state, instance } : undefined;
   const waits = accountWaits(storage, options.elapsed);
-  const credentials = new Map(
-    config.runners.map(
-      (runner) => [runner, signInFile(runner, unitSignIn)] as const,
-    ),
+  const uses = accountUses(config.runners, unitSignIn, (runner) =>
+    signInFile(runner, unitSignIn),
   );
-  const accountKeys = new Map(
-    config.runners.map(
-      (runner) =>
-        [runner.name, accountWaitKey(runner, credentials.get(runner))] as const,
-    ),
-  );
+  const signIns = followSignIns(storage, waits, uses);
+  const accountKeys = new Map(uses.map((use) => [use.runner.name, use.key]));
   const accountOf = (runner: Runner) =>
     accountKeys.get(runner.name) ??
     accountWaitKey(runner, signInFile(runner, unitSignIn));
   const accounts = Map.groupBy(config.runners, accountOf);
-  for (const [key, members] of accounts)
+  for (const [key, members] of Map.groupBy(uses, (use) => use.key))
     waits.migrate(
       key,
-      members.map((runner) => ({
-        runner,
-        credential: credentials.get(runner),
-        windows: quotaWindows(runner),
-        source: keyOf(runner),
-      })),
+      members.map((use) => ({ ...use, windows: quotaWindows(use.runner) })),
       clock.now(),
     );
   const launched = new Map<string, Set<string>>();
@@ -799,15 +789,18 @@ export function openRunners(options: RunnersOptions) {
       };
     };
 
+  function learnAccount(account: AccountRefusal, reason: string) {
+    for (const refusal of signIns.forward(account)) {
+      if (!accounts.has(refusal.key)) continue;
+      waits.learn(refusal);
+      signIns.remember(refusal.key);
+      reportPeers(refusal.key, reason);
+    }
+  }
+
   function learnSaved(saved: Refused) {
     if (saved.toolUnavailable) return tools.learn(saved);
-    if (saved.account) {
-      const { key } = saved.account;
-      if (!accounts.has(key)) return;
-      waits.learn(saved.account);
-      reportPeers(key, saved.reason);
-      return;
-    }
+    if (saved.account) return learnAccount(saved.account, saved.reason);
     const runner = config.runners.find(({ name }) => name === saved.runner);
     if (
       !runner ||

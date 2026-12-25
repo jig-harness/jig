@@ -59,6 +59,8 @@ export {
   type GithubRepository,
   type ManagedBase,
 } from "./github-reader.ts";
+export { createFirstReads, type FirstReadOptions } from "./first-reads.ts";
+export type { ReadFirst } from "./read-first.ts";
 export {
   createIssueLister,
   createPullLister,
@@ -81,7 +83,12 @@ export {
   routeRefusalText,
   type TeamRepositories,
 } from "./team-repositories.ts";
-export { issueTarget, parseTarget } from "./targets.ts";
+export {
+  issueTarget,
+  parseTarget,
+  scopeNamespace,
+  targetNamespace,
+} from "./targets.ts";
 export {
   createSourceRefresher,
   type RefreshOptions,

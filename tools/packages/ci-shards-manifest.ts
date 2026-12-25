@@ -1,7 +1,7 @@
 /**
  * Measured CI shard manifest for the `packages` job in `.github/workflows/gates.yml`.
  *
- * Shards are balanced from hosted runs of 2026-12-23 and 2026-12-24 so that
+ * Shards are balanced from hosted runs of 2026-12-23 to 2026-12-25 so that
  * each PostgreSQL job, which runs its two halves at once, takes about 5-6
  * minutes including setup:
  * - `boundary`: package boundary checks with Turborepo cache (no PostgreSQL)
@@ -9,12 +9,13 @@
  * - `repair-rounds`: `tools/packages/repair-rounds.test.ts`
  * - `repair-base`: `tools/packages/repair-base.test.ts` and the owners' first run
  * - `after-merge`: `tools/packages/after-merge.test.ts` and the PostgreSQL
- *   store's cases (~485s of tests)
+ *   store's cases (~545s of tests)
  * - `program`: the remaining walkthroughs, retry cases and checkpoint tests
  *   (~445s of tests), and every other PostgreSQL test file that no shard names
  * - `hub-postgres`: the Hub's database in PostgreSQL. It holds every
  *   `hub-postgres-*` and `postgres-*` file that no shard names, among them the
- *   storage tests' second run (~230s)
+ *   storage tests' second run (~230s), and the walkthroughs of an outage of
+ *   one of two hosts, which fit beside them (~150s)
  */
 export type PhaseKind = "walkthrough" | "retry" | "checkpoint";
 
@@ -143,6 +144,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "settle a merge once and follow it up, also when nobody told the Hub",
             "a merge into the managed base ends its issue, and one into another base settles nothing",
             "write nothing twice when the host dies, and nothing after a stop or a revert",
+            "a follow-up whose agent never answers ends at its deadline, and the next one writes once",
             "a follow-up killed at every step after its agent files, comments and closes once (reserve)",
             "a follow-up killed at every step after its agent files, comments and closes once (consume)",
             "an upgrade writes a follow-up that waited for approval once, and a reopened issue stays open",
@@ -240,6 +242,17 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     name: "hub-postgres",
     postgres: true,
     phases: [
+      {
+        kind: "walkthrough",
+        files: ["tools/packages/host-outage.test.ts"],
+        requiredCases: {
+          "tools/packages/host-outage.test.ts": [
+            "an issue whose host is away past its lease gets one draft, from the host that took it over",
+            "a result that the Hub knows stays with its host while that host is away",
+            "a result that ended while the Hub was killed is published by its own host, also when that one is back last",
+          ],
+        },
+      },
       {
         kind: "checkpoint",
         files: [

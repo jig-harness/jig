@@ -8,6 +8,7 @@ import {
 } from "../../src/contract/index.ts";
 import { DefinitionCollision, merge } from "../../src/contract/portable.ts";
 import { contractProblems } from "./checks.ts";
+import { contractOutputs } from "./outputs.ts";
 import { typeText } from "./types.ts";
 
 /** The documents with `common` given one more definition. */
@@ -255,6 +256,169 @@ describe("the generator refuses", () => {
     expect(contractProblems(DOCUMENTS, twice).join("\n")).toContain(
       `operation ${first.opId} is registered twice`,
     );
+  });
+
+  test("a kind that disagrees with the schema it names, in every paired role", () => {
+    const operation = registry.operations.find(
+      (op) => (op.alternateReplies?.length ?? 0) > 0,
+    );
+    if (operation === undefined)
+      throw new Error("no operation names an alternate reply");
+    const alternate = {
+      ...registry,
+      operations: registry.operations.map((op) =>
+        op === operation
+          ? {
+              ...op,
+              alternateReplies: (op.alternateReplies ?? []).map((reply, i) =>
+                i === 0 ? { ...reply, kind: "other.kind" } : reply,
+              ),
+            }
+          : op,
+      ),
+    };
+    expect(contractProblems(DOCUMENTS, alternate).join("\n")).toContain(
+      'alternateReplies/0: kind "other.kind" differs from the kind',
+    );
+    const bareAlternate = {
+      ...registry,
+      operations: registry.operations.map((op) =>
+        op === operation
+          ? {
+              ...op,
+              alternateReplies: [{ kind: "other.kind" }] as never,
+            }
+          : op,
+      ),
+    };
+    expect(contractProblems(DOCUMENTS, bareAlternate).join("\n")).toContain(
+      "alternateReplies/0: kind has no schemaRef",
+    );
+
+    const withEvent = registry.operations.find(
+      (op) => (op.feedEvents?.length ?? 0) > 0,
+    );
+    if (withEvent === undefined)
+      throw new Error("no operation names a feed event");
+    const event = {
+      ...registry,
+      operations: registry.operations.map((op) =>
+        op === withEvent
+          ? {
+              ...op,
+              feedEvents: (op.feedEvents ?? []).map((item, i) =>
+                i === 0 ? { ...item, kind: "other.kind" } : item,
+              ),
+            }
+          : op,
+      ),
+    };
+    expect(contractProblems(DOCUMENTS, event).join("\n")).toContain(
+      'feedEvents/0: kind "other.kind" differs from the kind',
+    );
+
+    const frame = registry.sharedFrames.find((f) => f.kind !== undefined);
+    if (frame === undefined) throw new Error("no shared frame fixes a kind");
+    const frameIndex = registry.sharedFrames.indexOf(frame);
+    const shared = {
+      ...registry,
+      sharedFrames: registry.sharedFrames.map((f) =>
+        f === frame ? { ...f, kind: "other.kind" } : f,
+      ),
+    };
+    expect(contractProblems(DOCUMENTS, shared).join("\n")).toContain(
+      `sharedFrames/${frameIndex}: kind "other.kind" differs from the kind`,
+    );
+  });
+
+  test("a reply kind, a sub-operation's kinds and listed kinds without their schema", () => {
+    const withSub = registry.operations.find((op) =>
+      (op.subOperations ?? []).some(
+        (sub) => sub.requestKind !== undefined && sub.replyKind !== undefined,
+      ),
+    );
+    if (withSub === undefined || withSub.replyKind === undefined)
+      throw new Error("no operation with a reply names a paired sub-operation");
+    const subIndex = (withSub.subOperations ?? []).findIndex(
+      (sub) => sub.requestKind !== undefined && sub.replyKind !== undefined,
+    );
+    const changed = (change: Partial<typeof withSub>) =>
+      contractProblems(DOCUMENTS, {
+        ...registry,
+        operations: registry.operations.map((op) =>
+          op === withSub ? { ...op, ...change } : op,
+        ),
+      }).join("\n");
+    const subs = (change: object) =>
+      (withSub.subOperations ?? []).map((sub, i) =>
+        i === subIndex ? { ...sub, ...change } : sub,
+      );
+    const { replySchemaRef: _reply, ...noReplyRef } = withSub;
+    const sub = `subOperations/${subIndex}`;
+
+    expect(changed({ replyKind: "other.kind" })).toMatch(
+      /replyKind "other.kind" differs from the kind/,
+    );
+    expect(
+      contractProblems(DOCUMENTS, {
+        ...registry,
+        operations: registry.operations.map((op) =>
+          op === withSub ? noReplyRef : op,
+        ),
+      }).join("\n"),
+    ).toContain("replyKind has no replySchemaRef");
+    expect(
+      changed({ subOperations: subs({ requestKind: "other.kind" }) }),
+    ).toContain(`${sub}: requestKind "other.kind" differs from the kind`);
+    expect(
+      changed({ subOperations: subs({ replyKind: "other.kind" }) }),
+    ).toContain(`${sub}: replyKind "other.kind" differs from the kind`);
+    expect(
+      changed({ subOperations: subs({ requestSchemaRef: undefined }) }),
+    ).toContain(`${sub}: requestKind has no requestSchemaRef`);
+
+    const withEvent = registry.operations.find(
+      (op) => (op.feedEvents?.length ?? 0) > 0,
+    );
+    if (withEvent === undefined)
+      throw new Error("no operation names a feed event");
+    const bareEvent = {
+      ...registry,
+      operations: registry.operations.map((op) =>
+        op === withEvent
+          ? { ...op, feedEvents: [{ kind: "other.kind" }] as never }
+          : op,
+      ),
+    };
+    expect(contractProblems(DOCUMENTS, bareEvent).join("\n")).toContain(
+      "feedEvents/0: kind has no schemaRef",
+    );
+
+    const frameIndex = registry.sharedFrames.findIndex(
+      (f) => f.kind !== undefined,
+    );
+    if (frameIndex < 0) throw new Error("no shared frame fixes a kind");
+    const bareFrame = {
+      ...registry,
+      sharedFrames: registry.sharedFrames.map((f, i) =>
+        i === frameIndex ? ({ ...f, schemaRef: undefined } as never) : f,
+      ),
+    };
+    expect(contractProblems(DOCUMENTS, bareFrame).join("\n")).toContain(
+      `sharedFrames/${frameIndex}: kind has no schemaRef`,
+    );
+  });
+
+  test("a chapter lists other messages that reuse the request or reply schema", () => {
+    const text = contractOutputs(DOCUMENTS, registry).get(
+      "contract/chapters/identity.md",
+    );
+    if (text === undefined) throw new Error("no identity chapter");
+    const row = text
+      .split("\n")
+      .find((line) => line.startsWith("| OP-ID-13 |"));
+    expect(row).toBeDefined();
+    expect(row).toContain("`POST /feed/tokens/refresh` reply");
   });
 
   test("two parts of one document declaring the same name", () => {
