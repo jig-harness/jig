@@ -129,7 +129,7 @@ const medianFigure = (value: HealthMedianValue) =>
 function unmeasured(
   value: HealthMeasuredValue | HealthMedianValue | WindowSummary,
 ): string {
-  return value.kind === "measured" && value.missing > 0
+  return "missing" in value && value.missing > 0
     ? `${reported(value.missing)} unmeasured`
     : "";
 }

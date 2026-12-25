@@ -122,6 +122,7 @@ export function healthTotalsHandler({
 
       const cycles = hub.cycleTimes(reader, {
         days,
+        lastDayMs: today,
         median: request.cycleMedian === true,
       });
       if (!cycles.ok) throw new RequestRefusal(cycles.code);

@@ -387,9 +387,10 @@ test("the cycle card gives the Hub's median, and says that its line shows averag
 });
 
 test.each([
-  [{ kind: "withheld" }, "Withheld"],
-  [{ kind: "withdrawn", atMs: NOW }, "Withdrawn"],
-  [{ kind: "absent", missing: 0 }, "No evidence"],
+  [{ kind: "withheld" }, " | Withheld"],
+  [{ kind: "withdrawn", atMs: NOW }, " | Withdrawn"],
+  [{ kind: "absent", missing: 0 }, " | No evidence"],
+  [{ kind: "absent", missing: 4 }, " · 4 unmeasured | No evidence"],
 ] as const)(
   "a median the Hub does not give is named: %j",
   async (cycleMedian, said) => {
@@ -399,7 +400,7 @@ test.each([
     try {
       await view.settled();
       expect(trendsOf(view.fleet.root)[0]).toBe(
-        `Median cycle | First launch to merge · line: daily average | ${said}`,
+        `Median cycle | First launch to merge · line: daily average${said}`,
       );
     } finally {
       view.fleet.dispose();

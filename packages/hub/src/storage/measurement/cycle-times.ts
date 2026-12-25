@@ -9,7 +9,7 @@ import {
   sightOf,
   TOTALS_CAPABILITIES,
 } from "./boundary.ts";
-import { DAY_MS, dayOf } from "./periods.ts";
+import { DAY_MS } from "./periods.ts";
 import {
   type MeasuredGroup,
   type MeasuredValue,
@@ -47,6 +47,7 @@ function medianIn(
   tx: Queries,
   reader: MeasurementReader,
   startMs: number,
+  endMs: number,
   nowMs: number,
 ): MedianValue {
   const sight = sightOf(tx, reader, nowMs, TOTALS_CAPABILITIES);
@@ -56,7 +57,7 @@ function medianIn(
   const cycles = partitionsOf(tx, "merge")
     .filter((partition) => sight.seesPartition(partition))
     .flatMap((partition) =>
-      mergeCycles(tx, partition, startMs, dayOf(nowMs) + DAY_MS, openings),
+      mergeCycles(tx, partition, startMs, endMs, openings),
     );
   if (
     cycles.some(
@@ -77,15 +78,23 @@ function medianIn(
     : { kind: "measured", medianMs, count: stated.length, missing };
 }
 
-/** The cycle times of each of the last days, the oldest first, and their
- * median when it is asked for. */
+export interface CycleQuery {
+  readonly days: 7 | 14;
+  /** The start of the window's last day. The caller names it, so that the days
+   * are its own also when midnight passes meanwhile. */
+  readonly lastDayMs: number;
+  readonly median: boolean;
+}
+
+/** The cycle times of each day of a window, the oldest first, and their median
+ * when it is asked for. */
 export function readCycleTimes(
   tx: Queries,
   reader: MeasurementReader,
-  { days, median }: { readonly days: 7 | 14; readonly median: boolean },
+  { days, lastDayMs, median }: CycleQuery,
   nowMs: number,
 ) {
-  const startMs = dayOf(nowMs) - (days - 1) * DAY_MS;
+  const startMs = lastDayMs - (days - 1) * DAY_MS;
   const series: (readonly MeasuredGroup[])[] = [];
   for (let day = 0; day < days; day += 1) {
     const answer = readTotals(
@@ -112,6 +121,6 @@ export function readCycleTimes(
         values.flatMap((value) =>
           value.kind === "withdrawn" ? [value.atMs] : [],
         ),
-      ) ?? medianIn(tx, reader, startMs, nowMs),
+      ) ?? medianIn(tx, reader, startMs, lastDayMs + DAY_MS, nowMs),
   } as const;
 }

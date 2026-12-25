@@ -4,6 +4,7 @@
 // reader's days are.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
+import { dayOf } from "../../packages/hub/src/storage/measurement/periods.ts";
 import { medianOf } from "../../packages/hub/src/storage/measurement/stats.ts";
 import { journalTracker, settleLaunch } from "./hub-launch-fixture.ts";
 import {
@@ -81,11 +82,12 @@ function merging(m: MeasuredHub) {
 }
 
 function medianFor(
-  { hub }: Pick<MeasuredHub, "hub">,
+  { hub, clock }: Pick<MeasuredHub, "hub" | "clock">,
   reader: Reader,
   days: 7 | 14 = 7,
+  lastDayMs = dayOf(clock.ms),
 ) {
-  const answer = hub.cycleTimes(reader, { days, median: true });
+  const answer = hub.cycleTimes(reader, { days, lastDayMs, median: true });
   assert(answer.ok, "expected the reader's cycle times");
   expect(answer.series).toHaveLength(days);
   return answer.median;
@@ -114,8 +116,17 @@ test("the median is over the merges of the window, with stored and live days ali
     missing: 1,
   } as const;
   expect(medianFor(m, reader)).toEqual(whole);
-  // The first day leaves the shorter window at midnight.
   m.clock.ms = LAST + DAY;
+  // A request that began before midnight still gets the days it asked for.
+  expect(medianFor(m, reader, 7, LAST)).toEqual(whole);
+  const asked = m.hub.cycleTimes(reader, {
+    days: 7,
+    lastDayMs: LAST,
+    median: false,
+  });
+  assert(asked.ok);
+  expect(asked.series.at(-1)?.[0]?.value).toMatchObject({ total: 34 * HOUR });
+  // The first day leaves the shorter window at midnight.
   expect(medianFor(m, reader)).toEqual({
     ...whole,
     medianMs: 32 * HOUR,
@@ -126,7 +137,7 @@ test("the median is over the merges of the window, with stored and live days ali
   await m.settle();
   expect(medianFor(m, reader, 14)).toEqual(whole);
   expect(
-    m.hub.cycleTimes(reader, { days: 7, median: false }),
+    m.hub.cycleTimes(reader, { days: 7, lastDayMs: LAST, median: false }),
   ).not.toHaveProperty("median");
 });
 
@@ -144,7 +155,9 @@ test("a reader's median holds only merges they may see, and none that rests on h
   const alpha = await m.grantReader([ALPHA.repo], ["health.read"]);
   expect(medianFor(m, alpha)).toEqual({ ...one, medianMs: HOUR });
   // The wide grant ended with the narrower one.
-  expect(m.hub.cycleTimes(wide, { days: 7, median: true })).toEqual({
+  expect(
+    m.hub.cycleTimes(wide, { days: 7, lastDayMs: LAST, median: true }),
+  ).toEqual({
     ok: false,
     code: "grant-stale",
   });
@@ -160,7 +173,9 @@ test("a reader's median holds only merges they may see, and none that rests on h
   expect(medianFor(m, again)).toMatchObject({ medianMs: 7 * HOUR, count: 4 });
 
   const writer = await m.grantReader(BOTH, ["work.operate"]);
-  expect(m.hub.cycleTimes(writer, { days: 7, median: true })).toEqual({
+  expect(
+    m.hub.cycleTimes(writer, { days: 7, lastDayMs: LAST, median: true }),
+  ).toEqual({
     ok: false,
     code: "outside-scope",
   });
