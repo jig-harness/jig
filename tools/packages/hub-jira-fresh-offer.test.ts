@@ -2,9 +2,7 @@
 // before it offers the issue, over a real loopback server. Without a usable
 // answer, or after any change, there is no offer.
 import { expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { issueTarget } from "../../packages/hub/src/intake/index.ts";
 import {
   createPickups,
   startPickups,
@@ -12,52 +10,35 @@ import {
 import { openHost, request } from "./hub-enrollment-fixture.ts";
 import {
   blockedBy,
-  JIRA_PARTITION,
   jiraIssue,
   type JiraRequest,
   openJiraHub,
   OTHER_PROJECT_ID,
-  PROJECT_ID,
   status,
 } from "./hub-jira-fixture.ts";
-import { HubFixtureError } from "./hub-server-data.ts";
+import {
+  isReadable,
+  itemOf,
+  lost,
+  meetClocks,
+  MINUTE,
+  optionsOf,
+  put,
+  refused,
+  SECOND,
+  started,
+  together,
+  wait,
+  type World,
+} from "./hub-jira-offers.ts";
 import { SCOPE } from "./hub-offers-fixture.ts";
 
 // A busy machine takes longer to answer over the loopback.
 setDefaultTimeout(120_000);
 
-type World = Awaited<ReturnType<typeof openJiraHub>>;
 type Change = (world: World) => unknown;
 
-const SECOND = 1_000;
-const MINUTE = 60 * SECOND;
 const NEW_TOKEN = "example-jira-access-token-002";
-
-const itemOf = ({ hub }: World, number: number) =>
-  hub.hub.sourceItem(
-    JIRA_PARTITION,
-    issueTarget(PROJECT_ID, String(20_000 + number)),
-  );
-const isReadable = ({ intake }: World) =>
-  intake.issues?.jira?.isReadable?.() === true;
-const put = (
-  { jira, clock }: World,
-  number: number,
-  fields: Readonly<Record<string, unknown>> = {},
-  rest: Parameters<typeof jiraIssue>[3] = {},
-) => jira.put(jiraIssue(number, clock.wallMs(), fields, rest));
-
-function optionsOf({ intake, hub, clock }: World) {
-  const { issues: source } = intake;
-  if (!source) throw new HubFixtureError("the Hub reads no issues");
-  return {
-    storage: hub.hub,
-    clock: { wallMs: clock.wallMs, sleep: async () => "elapsed" as const },
-    random: randomBytes,
-    source,
-    inTurn: <Result>(run: () => Promise<Result>) => run(),
-  };
-}
 
 const pickupsOf = (world: World) => createPickups(optionsOf(world));
 
@@ -89,37 +70,10 @@ async function offeredWhileDown(world: World, pickups = pickupsOf(world)) {
   return await evaluated;
 }
 
-async function wait({ clock, pass }: World, ms: number) {
-  const until = clock.monotonicMs() + ms;
-  await pass(() => clock.monotonicMs() >= until, ms + SECOND);
-}
-
-/** Start the Hub and wait until it has stored `numbers` and may offer them. */
-async function started(world: World, numbers: readonly number[]) {
-  const running = world.intake.start();
-  await world.pass(
-    () => isReadable(world) && numbers.every((number) => itemOf(world, number)),
-    20 * MINUTE,
-  );
-  return running;
-}
-
 const kindOf = ({ path, item, query }: JiraRequest) =>
   item || (query.jql?.includes("statusCategory != Done OR") ? "sweep" : path);
 const isSearchForChanges = ({ query }: JiraRequest) =>
   /AND updated >= "\d/.test(query.jql ?? "") && !query.jql?.includes(" OR ");
-const refused = (code: number) => new Response("{}", { status: code });
-/** An answer that breaks off. */
-const lost = () =>
-  new Response(
-    new ReadableStream({
-      start(body) {
-        body.enqueue(new TextEncoder().encode('{"id'));
-        body.error(new Error("lost"));
-      },
-    }),
-  );
-
 const GONE: Readonly<Record<string, Change>> = {
   closed: (world) => put(world, 1, { status: status("done") }),
   unlabelled: (world) => put(world, 1, { labels: [] }),
@@ -306,8 +260,7 @@ for (const [name, answer] of Object.entries({
     put(world, 6, { labels: [] });
     world.jira.state.override = ({ item }) =>
       item === "20006" ? answer?.() : undefined;
-    // The other issue's offer follows unless the failure opened the breaker.
-    expect(await offeredWhileDown(world)).not.toContain(1);
+    expect(await offeredWhileDown(world)).toEqual([2]);
   });
 
 test("a blocker that only the fresh answer names is read as well", async () => {
@@ -319,11 +272,6 @@ test("a blocker that only the fresh answer names is read as well", async () => {
   put(world, 1, { issuelinks: [blockedBy("20008", "PROJ-8")] });
   expect(await offered(world)).toEqual([2]);
 });
-
-/** Let the storage and the host live at the time of the Hub's other clock. */
-function meetClocks({ clock, scratch }: World) {
-  scratch.advance(clock.wallMs() - scratch.clock.now());
-}
 
 /** The requests for single issues since `from`. */
 const readsSince = ({ jira }: World, from: number) =>
@@ -378,14 +326,13 @@ test("without a free host nothing is read", async () => {
   expect(await offered(world)).toEqual([1]);
 });
 
-test("the Hub's own loop offers only what Jira still shows, and tries a failed read once a minute", async () => {
+test("the Hub's own loop offers only what Jira still shows, and waits longer after each failed read", async () => {
   await using world = await openBlocked();
   await using _running = world.running;
   const { jira, clock } = world;
   put(world, 3);
   await world.pass(() => itemOf(world, 3) !== undefined, 7 * MINUTE);
   put(world, 2, { status: status("done") });
-  // One issue's read fails. That alone leaves the circuit breaker closed.
   jira.state.override = ({ item }) =>
     item === "20006" ? Response.json({}) : undefined;
   meetClocks(world);
@@ -400,25 +347,18 @@ test("the Hub's own loop offers only what Jira still shows, and tries a failed r
       defects += 1;
     },
   });
-  const together = async (ms: number) => {
-    const until = clock.monotonicMs() + ms;
-    await world.pass(() => {
-      meetClocks(world);
-      return clock.monotonicMs() >= until;
-    }, ms + SECOND);
-  };
-  await together(5 * MINUTE);
+  await together(world, 5 * MINUTE);
   expect(await offers(world)).toEqual([3]);
   // The listings of these minutes read the blocker as well.
   const tries = confirms.mock.calls.filter(([{ target }]) =>
     target.includes("20006"),
   );
-  expect(tries.length).toBeGreaterThanOrEqual(4);
-  expect(tries.length).toBeLessThanOrEqual(6);
+  // At once, after one minute and after three.
+  expect(tries).toHaveLength(3);
   // An issue that waits for its next try asks GitHub for nothing meanwhile.
   expect(bases.mock.calls.length).toBeLessThanOrEqual(8);
   jira.state.override = undefined;
-  await together(62 * SECOND);
+  await together(world, 3 * MINUTE);
   expect((await offers(world)).toSorted()).toEqual([1, 3]);
   expect(defects).toBe(0);
 });

@@ -216,7 +216,6 @@ export function createPickups(options: PickupOptions) {
     source,
     clock,
     retryMs: RETRY_MS,
-    readMs: READ_MS,
   });
   const { repositories } = source;
   const githubLabel = options.label;
@@ -468,7 +467,7 @@ export function createPickups(options: PickupOptions) {
     const repositoryOf = ({ names, issue }: PickupCandidate) =>
       names.resolve(issue.item).repository;
     let failed = false;
-    for (const offer of offers) {
+    for (const offer of confirmation.inOrder(offers)) {
       const { workId, target } = offer;
       const candidate = byWorkId.get(workId);
       if (!candidate || target.targetKind !== "pickup") continue;

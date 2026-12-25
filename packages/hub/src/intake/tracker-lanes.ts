@@ -20,6 +20,8 @@ export function trackerLanes<Page>(options: TrackerLaneOptions<Page>) {
     budgetKey: options.backgroundBudgetKey ?? options.budgetKey,
   };
   const urgent = { ...options, priority: true };
+  /** Before an offer. One issue that the tracker cannot show is no outage. */
+  const offer = { ...urgent, isolated: true };
   const priorityBackground = { ...background, priority: true };
   const polling = {
     ...priorityBackground,
@@ -45,6 +47,7 @@ export function trackerLanes<Page>(options: TrackerLaneOptions<Page>) {
     /** Read one issue with the share that its priority may use. */
     async readFrom<Value>(priority: Priority, read: Read<Value>) {
       if (priority === "poll") return await pollFrom(read);
+      if (priority === "offer") return await read(offer);
       if (priority === "repair") return await orBackground(delivery, read);
       return await read(priority === "pickup" ? urgent : background);
     },

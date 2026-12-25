@@ -3363,9 +3363,18 @@ reads Jira: it writes no label, comment or status there.
   blockers are closed, and the issue's status, labels, assignee and project are
   what they were. So an issue that was closed, moved, deleted or lost its label
   since the last search is not offered, also while Jira is down or limits
-  requests. After a try without an offer the Hub waits a minute before it reads
-  that issue for an offer again. An offer that is already out is not checked
-  again.
+  requests. A change in the short moment between Jira's answer and the offer is
+  not seen, and an offer that is already out is not checked again.
+- **When that read leads to no offer**, the Hub tries the issue again after a
+  minute. When the read of the issue or of a blocker failed, the wait doubles
+  with each failure in a row, up to an hour, and a read that worked ends that.
+  After a restart the waits begin anew. An issue that was moved or deleted and
+  comes back can wait for about an hour. Such a failure does not count as an
+  outage of Jira, so the searches and the other issues go on. Two things hold
+  the others back for a while: a 429 that names a time, and ten failures in a
+  row. All reads for one offer have six seconds together, with at most eight
+  blockers read at once: an issue with many blockers is not offered while Jira
+  is too slow for that.
 - **`projects`** names each project by its ID, which stays when its key is
   renamed. `GET /rest/api/3/project/<key>` shows the ID. After a rename, change
   `key` here: the Hub uses it to recognise blockers between served projects.

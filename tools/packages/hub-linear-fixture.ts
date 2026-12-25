@@ -702,6 +702,8 @@ export async function openLinearHub(
     parsed,
     feed,
     tokenFile: rawSources.linear.tokenFile,
+    /** The requests that have no answer yet. */
+    inFlight: () => inFlight,
     /** The wall-clock work every `pass` so far has done. */
     work: () => ({ ...work }),
     /**
