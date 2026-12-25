@@ -14,7 +14,8 @@
  *   (~445s of tests), and every other PostgreSQL test file that no shard names
  * - `hub-postgres`: the Hub's database in PostgreSQL. It holds every
  *   `hub-postgres-*` and `postgres-*` file that no shard names, among them the
- *   storage tests' second run (~230s)
+ *   storage tests' second run (~230s), and the walkthroughs of an outage of
+ *   one of two hosts, which fit beside them (~150s)
  */
 export type PhaseKind = "walkthrough" | "retry" | "checkpoint";
 
@@ -240,6 +241,17 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     name: "hub-postgres",
     postgres: true,
     phases: [
+      {
+        kind: "walkthrough",
+        files: ["tools/packages/host-outage.test.ts"],
+        requiredCases: {
+          "tools/packages/host-outage.test.ts": [
+            "an issue whose host is away past its lease gets one draft, from the host that took it over",
+            "a result that the Hub knows stays with its host while that host is away",
+            "a result that ended while the Hub was killed is published by its own host, also when that one is back last",
+          ],
+        },
+      },
       {
         kind: "checkpoint",
         files: [
