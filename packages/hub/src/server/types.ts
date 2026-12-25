@@ -219,6 +219,8 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly pausedLane?: boolean;
   readonly followupWrites?: boolean;
   readonly roundReads?: boolean;
+  /** Asks for the median cycle time beside Health's daily totals. */
+  readonly cycleMedian?: boolean;
   readonly reviewOpenComments?: boolean;
   readonly partialHostMetrics?: boolean;
   readonly workRounds?: boolean;
