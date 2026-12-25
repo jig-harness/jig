@@ -32,6 +32,7 @@ export interface ReplyContext {
   readonly expectedManifestDigest: string;
   readonly signer: ReplySigner;
   readonly authority: HubOptions["authority"];
+  readonly paused?: HubOptions["paused"];
   /** Refusals waiting to be signed under the authority's fence. */
   readonly refusals: { waiting: number };
   readonly now: () => number;
@@ -548,6 +549,30 @@ export function reportWebhookRefusal(
   }
 }
 
+/** Tell the dashboard what ends a pause. The words are closed, because nobody
+ * can be signed in while the Hub is paused. */
+function pauseDetails(
+  context: ReplyContext,
+  listener: HubListener,
+  code: RefusalCode,
+) {
+  if (
+    code !== "recovery-paused" ||
+    (listener !== "feed" && listener !== "auth")
+  )
+    return {};
+  const pause = context.paused?.();
+  return pause === undefined
+    ? {}
+    : {
+        details: {
+          pausedSinceMs: pause.sinceMs,
+          pausedBy: pause.cause,
+          pauseNeeds: pause.needs,
+        },
+      };
+}
+
 export function frameRefusal(
   context: ReplyContext,
   listener: HubListener,
@@ -598,6 +623,7 @@ export function frameRefusal(
               ? `Reinstall the tested release with manifest digest sha256:${context.expectedManifestDigest}.`
               : refused.reason,
           ...(refused.code === "internal-defect" ? { traceId } : {}),
+          ...pauseDetails(context, listener, refused.code),
         },
         meta: {
           serverTimeMs,

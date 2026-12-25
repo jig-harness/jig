@@ -69,6 +69,7 @@ import { OpenWorkActions } from "./open-work-actions.ts";
 import { parseServedRelayBuild, RELAY_BUILD_HEADER } from "./sw-policy.ts";
 import { workReadOptions, type Positioned } from "./open-view.ts";
 import { deviceNow } from "./wall-time.ts";
+import { type HubPause, pauseText } from "./pause-words.ts";
 import { withKnownIcons } from "./icon-keep.ts";
 
 export type { LiveState };
@@ -99,6 +100,7 @@ export class LiveViewer {
   #parallelWork = false;
   #problem: string | undefined;
   #diagnostic: string | undefined;
+  #pause: HubPause | undefined;
   #scopeEpoch = 0;
   #dataVersion = 0;
   #retryUntilLocal = 0;
@@ -144,6 +146,7 @@ export class LiveViewer {
       phase: expired ? "connecting" : this.#phase,
       parallelWork: this.#parallelWork,
       problem: this.#problem,
+      pause: this.#phase === "busy" ? this.#pause : undefined,
       diagnostic: this.#diagnostic,
       now,
       scopeEpoch: this.#scopeEpoch,
@@ -960,7 +963,8 @@ export class LiveViewer {
     if (unavailable) this.#forget();
     if (this.#scope === "unknown" && error instanceof Unreachable)
       this.#scope = "unreachable";
-    const busy = busyText.get(code);
+    this.#pause = error instanceof ViewerError ? error.pause : undefined;
+    const busy = this.#pause ? pauseText(this.#pause) : busyText.get(code);
     this.#current = false;
     this.#phase = unavailable ? "unavailable" : busy ? "busy" : "offline";
     const notice = unavailable ? "Jig access unavailable." : "Can’t reach Jig.";

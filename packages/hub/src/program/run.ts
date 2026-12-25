@@ -28,6 +28,7 @@ import {
   Refusal,
 } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
+import { PAUSE_EVENT, reportPause, watchPause } from "./pause-watch.ts";
 import {
   githubCloseLabelsFor,
   githubParkingFor,
@@ -60,7 +61,7 @@ import {
 } from "./startup-log.ts";
 import { reserveListeners } from "./ports.ts";
 import { provisionHub } from "./provision.ts";
-import { connectRecovery } from "./recovery.ts";
+import { connectRecovery, proveStart } from "./recovery.ts";
 import {
   armShutdownDeadline,
   listenerDrainMs,
@@ -179,18 +180,19 @@ function termination(
   clock: Pick<ReturnType<typeof createSystemClock>, "monotonicMs">,
   armDeadline: (startedAtMs: number) => void,
 ) {
-  const stopped = Promise.withResolvers<void>();
+  const stopped = Promise.withResolvers<Refusal | undefined>();
   let startedAtMs: number | undefined;
-  const notify = () => {
+  const notify = (reason: Refusal | NodeJS.Signals) => {
     if (startedAtMs !== undefined) return;
     startedAtMs = clock.monotonicMs();
     armDeadline(startedAtMs);
-    stopped.resolve();
+    stopped.resolve(typeof reason === "string" ? undefined : reason);
   };
   const signals = ["SIGTERM", "SIGINT"] as const;
   for (const signal of signals) process.on(signal, notify);
   return {
     requested: stopped.promise,
+    end: notify,
     drainMs: () =>
       listenerDrainMs(shutdownMs, startedAtMs, clock.monotonicMs()),
     [Symbol.dispose]() {
@@ -517,6 +519,14 @@ async function serve(
       return { inTurn, priorities, reviewerHealth, feed, viewReads };
     });
   using stop = termination(config.shutdownMs, clock, shutdown.arm);
+  await using pause = watchPause({
+    clock,
+    whenPaused: authority.whenPaused,
+    proveStart: () =>
+      proveStart(config.recovery, storage, clock, logger, authority.fence),
+    onReport: reportPause(logger),
+    end: stop.end,
+  });
   const result = await startup.step("startup.server", () =>
     startHub({
       ...server,
@@ -533,6 +543,7 @@ async function serve(
           fields: { phase, ...(listener ? { listener } : {}) },
         }),
       authority,
+      paused: pause.report,
       auth: {
         ...identity.auth,
         ...(intake ? { webhook: intake.webhook } : {}),
@@ -825,7 +836,8 @@ async function serve(
     }),
   );
   shutdown.step("serving");
-  await stop.requested;
+  const ended = await stop.requested;
+  if (ended) throw ended;
 }
 
 function configFile(args: string[]): string {
@@ -941,6 +953,7 @@ export async function run(command: "start" | "provision", args: string[]) {
           state: { codes: ["same-filesystem"] },
         },
         "hub.recovery-failure": FAILURE_EVENT,
+        "hub.recovery-pause": PAUSE_EVENT,
       },
     });
     const startup = createStartupLog({

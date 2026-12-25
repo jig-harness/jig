@@ -1,0 +1,152 @@
+import { expect, test } from "bun:test";
+import type { HubClock } from "../../core/clock.ts";
+import type { PauseReport } from "../../server/types.ts";
+import type { WriterPause } from "../../storage/recovered.ts";
+import { Refusal } from "../failure.ts";
+import { LEAST_RUN_MS, watchPause } from "../pause-watch.ts";
+
+const full = Object.assign(new Error("write"), { code: "ENOSPC" });
+const laterRoom = new Refusal("storage-unavailable", full);
+const later = new Refusal("recovery-unavailable");
+
+/** A Hub that ran for `ranMs`, paused by `reason`, whose proofs end one after
+ * another as `proofs` says. Time passes only in its waits. */
+async function paused(
+  reason: unknown,
+  proofs: readonly (Error | undefined)[],
+  ranMs = LEAST_RUN_MS,
+) {
+  let now = 0;
+  const waits: number[] = [];
+  const reports: PauseReport["needs"][] = [];
+  const ends: Refusal[] = [];
+  const idle = Promise.withResolvers<void>();
+  const clock: HubClock = {
+    wallMs: () => now,
+    monotonicMs: () => now,
+    sample: () => 0,
+    async sleep(ms, signal) {
+      if (tried === proofs.length) {
+        idle.resolve();
+        await new Promise((done) => signal?.addEventListener("abort", done));
+        return "aborted";
+      }
+      waits.push(ms);
+      now += ms;
+      return "elapsed";
+    },
+  };
+  let tried = 0;
+  const pause = Promise.withResolvers<WriterPause>();
+  const watch = watchPause({
+    clock,
+    whenPaused: pause.promise,
+    async proveStart() {
+      const outcome = proofs[tried];
+      tried += 1;
+      if (outcome) throw outcome;
+    },
+    onReport: ({ needs }) => {
+      reports.push(needs);
+      if (needs === "restart") idle.resolve();
+    },
+    end: (why) => {
+      ends.push(why);
+      idle.resolve();
+    },
+  });
+  expect(watch.report()).toBeUndefined();
+  now = ranMs;
+  pause.resolve({ sinceMs: 7, reason });
+  await idle.promise;
+  const report = watch.report();
+  await watch[Symbol.asyncDispose]();
+  return { waits, reports, ends: ends.map(({ code }) => code), report, tried };
+}
+
+test("a failed write ends the Hub once a start is proven", async () => {
+  expect(await paused(full, [undefined])).toEqual({
+    waits: [1_000],
+    reports: ["nothing"],
+    ends: ["pause-over"],
+    report: { sinceMs: 7, cause: "storage-error", needs: "nothing" },
+    tried: 1,
+  });
+});
+
+test("a full disk is named until a try finds room, and each wait is longer", async () => {
+  const { waits, reports, ends } = await paused(full, [
+    laterRoom,
+    laterRoom,
+    later,
+    laterRoom,
+    laterRoom,
+    laterRoom,
+    undefined,
+  ]);
+  expect(waits).toEqual([1e3, 5e3, 15e3, 60e3, 300e3, 300e3, 300e3]);
+  expect(reports).toEqual(["nothing", "room", "nothing", "room"]);
+  expect(ends).toEqual(["pause-over"]);
+});
+
+test("a young run waits, so that no service manager gives up on it", async () => {
+  const { waits } = await paused("unavailable", [undefined], 60_000);
+  expect(waits).toEqual([LEAST_RUN_MS - 60_000]);
+});
+
+test.each([
+  "stale-fence",
+  "database-replaced",
+  "invalid-anchor-evidence",
+  "unverified-append",
+])("a pause by %s is never left without a person", async (reason) => {
+  const { tried, ends, report } = await paused(reason, []);
+  expect({ tried, ends }).toEqual({ tried: 0, ends: [] });
+  expect(report).toEqual({ sinceMs: 7, cause: reason, needs: "restart" });
+});
+
+test.each(["recovery-unsafe", "restore-required", "log-replaced"] as const)(
+  "a database and a log that do not fit (%s) keep the Hub paused",
+  async (code) => {
+    const { tried, ends, report } = await paused(full, [
+      later,
+      new Refusal(code),
+      undefined,
+    ]);
+    expect({ tried, ends }).toEqual({ tried: 2, ends: [] });
+    expect(report?.needs).toBe("restart");
+  },
+);
+
+test("a Hub that never paused stops at once, and one that stops never ends itself", async () => {
+  const proof = Promise.withResolvers<void>();
+  const asked = Promise.withResolvers<void>();
+  const pause = Promise.withResolvers<WriterPause>();
+  const ends: unknown[] = [];
+  const clock: HubClock = {
+    wallMs: () => 0,
+    monotonicMs: () => 0,
+    sample: () => 0,
+    sleep: async (_ms, signal) => (signal?.aborted ? "aborted" : "elapsed"),
+  };
+  const options = { clock, onReport: () => undefined, end: () => ends.push(1) };
+  await watchPause({
+    ...options,
+    whenPaused: new Promise(() => undefined),
+    proveStart: () => proof.promise,
+  })[Symbol.asyncDispose]();
+  const watch = watchPause({
+    ...options,
+    whenPaused: pause.promise,
+    proveStart: () => {
+      asked.resolve();
+      return proof.promise;
+    },
+  });
+  pause.resolve({ sinceMs: 1, reason: full });
+  await asked.promise;
+  const stopped = watch[Symbol.asyncDispose]();
+  proof.resolve();
+  await stopped;
+  expect(ends).toEqual([]);
+});

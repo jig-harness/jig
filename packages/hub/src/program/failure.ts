@@ -2,7 +2,7 @@ import type { Failure, HubStartupFailureCode } from "../server.ts";
 import type { LogFaultCode, RecoveryLogFault } from "../recovery-log/sqlite.ts";
 import { ForeignInstance } from "../storage/connection.ts";
 
-type Code =
+export type Code =
   | HubStartupFailureCode
   | LogFaultCode
   | "log-foreign"
@@ -17,6 +17,7 @@ type Code =
   | "backup-exists"
   | "hub-busy"
   | "hub-not-stopped"
+  | "pause-over"
   | "database-in-use"
   | "hub-unreachable"
   | "insecure-secret-file";
@@ -87,6 +88,14 @@ export class Refusal extends Error {
     const { code, path } = fault;
     return new Refusal(code, cause, `${path}: ${logHints[code]}`);
   }
+  /** The Hub ends itself with this, so that its service manager starts it. */
+  static pauseOver() {
+    return new Refusal(
+      "pause-over",
+      undefined,
+      "a write had failed and paused the Hub. The database and the recovery log were checked and a start can go on from them, so the Hub ends now for its service manager to start it again. If none does, start it yourself",
+    );
+  }
   static lostLog(path: string) {
     return new Refusal(
       "log-missing",
@@ -124,7 +133,7 @@ export class Refusal extends Error {
 
 /** The innermost code of a failure. A code is one closed word, while a message
  * may name a path or hold data, so no message is read. */
-function problemOf(failure: unknown): string {
+export function problemOf(failure: unknown): string {
   let problem = "an unknown problem";
   let at = failure;
   for (let depth = 0; depth < 8 && typeof at === "object" && at; depth++) {

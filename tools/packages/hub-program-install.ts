@@ -208,7 +208,7 @@ interface ServeOptions {
   /** End the program without a chance to finish anything. */
   readonly crash?: boolean;
   readonly fault?: (
-    child: Pick<Bun.Subprocess, "exited" | "signalCode">,
+    child: Pick<Bun.Subprocess, "exitCode" | "exited" | "signalCode">,
     stderr: Promise<string>,
   ) => Promise<void>;
   /** How long the start may take, for a case whose start itself has to wait. */

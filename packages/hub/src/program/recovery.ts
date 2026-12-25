@@ -3,13 +3,16 @@ import {
   type HostedRecoveryLog,
   type RecoveryCoordinatorPort,
   type RecoveryFailureCode,
+  type RecoveryFence,
   type RecoveryResult,
 } from "../recovery-log/port.ts";
+import { matchesFence } from "../recovery-log/integrity.ts";
 import type { HubStartupEvidence } from "../server/types.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { PushTransitionKeys } from "../storage/push-seed.ts";
 import type { ListenerStorageConfig } from "../storage/connection.ts";
 import { databaseOf, type HubDatabase } from "../storage/database.ts";
+import { requireRoomFor } from "../storage/room.ts";
 import type {
   HubRecoveryOptions,
   RecoveredHubStorage,
@@ -206,6 +209,63 @@ export async function recoverAuthority(
   } catch (error) {
     authority[Symbol.dispose]();
     throw error;
+  }
+}
+
+/** Ends a start that was only tried. */
+class Proven extends Error {}
+
+/** Prove, for a Hub that paused under `fence`, that its next start would
+ * succeed: room for its first writes, and the same checks in the same order, up
+ * to where a start would first change something. Another start that moved the
+ * fence meanwhile is refused, because ours would take the Hub away from it. */
+export async function proveStart(
+  source: RecoverySource,
+  storage: ListenerStorageConfig,
+  clock: HubClock,
+  logger: Logger,
+  fence: RecoveryFence,
+): Promise<void> {
+  await using connection = connect(source, logger);
+  const { log, logPath } = connection;
+  try {
+    await using coordinator = connection.openCoordinator();
+    const current = verified(
+      await coordinator.readCoordinator(fence.instanceId),
+    );
+    if (!matchesFence(current, fence))
+      throw new Refusal(
+        "recovery-unsafe",
+        undefined,
+        "another start took over",
+      );
+    // First, because a rehearsal copies the database and names no full disk.
+    if ("logPath" in source) {
+      requireRoomFor(source.logPath);
+      if (source.copyPath !== undefined) requireRoomFor(source.copyPath);
+    } else {
+      // The row of the run that serves, which stays as it is.
+      verified(await log.recordRun(fence, null));
+    }
+    await databaseOf(storage).requireRoom();
+    try {
+      await recoverAuthority(
+        {
+          log,
+          coordinator,
+          onFailure: failures(logger),
+          ...(logPath === undefined ? {} : { logPath }),
+          beforeFence: () => Promise.reject(new Proven()),
+        },
+        storage,
+        clock,
+        "reconcile",
+      );
+    } catch (error) {
+      if (!(error instanceof Proven)) throw error;
+    }
+  } catch (error) {
+    throw explained(error, connection);
   }
 }
 

@@ -446,6 +446,8 @@ export function openPostgresRecoveryLog(
     );
   return {
     close,
+    // Each call takes a new connection when the last one broke.
+    isStopped: () => false,
     async append(input) {
       const request = { ...input };
       if (request.payload instanceof Uint8Array) {

@@ -6,6 +6,7 @@ import type {
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
 import type { KeptWork } from "./kept-work.ts";
+import type { HubPause } from "./pause-words.ts";
 import { SNAPSHOT_TIMEOUT_MS, ViewerError } from "./protocol.ts";
 import type { CommittedView } from "./viewer-state.ts";
 
@@ -37,6 +38,8 @@ export interface LiveState {
   readonly current: boolean;
   readonly phase: Phase;
   readonly problem: string | undefined;
+  /** Set while the Hub is paused and a person has to act. */
+  readonly pause?: HubPause | undefined;
   /** Privacy-safe failure detail shown beside the status for operators. */
   readonly diagnostic: string | undefined;
   readonly now: number;
