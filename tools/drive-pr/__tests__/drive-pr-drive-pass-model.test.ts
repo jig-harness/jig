@@ -9,39 +9,26 @@
  */
 
 import { describe, expect, it, setDefaultTimeout } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import {
   ciRepairPassModel,
   effectivePassAt,
 } from "../../../packages/harness/src/skills/drive-pr/lib/pass-model.ts";
+import { useDrivePrSuite } from "./drive-pr-harness.ts";
 import {
-  DORMANT_ARM,
-  REVIEWER_RUN,
-  scratchClean,
-  useDrivePrSuite,
-  writeFixture as rawFixture,
-} from "./drive-pr-harness.ts";
-import { FAILING_RUN } from "./drive-loop-harness.ts";
-import { runDrive, runDriveIn } from "./scratch-policy.ts";
+  CLAUDE_PASS,
+  COMPATIBLE_CLAUDE,
+  ROUND_READY,
+  runRedCiDrive,
+  wouldRun,
+} from "./pass-model-drives.ts";
+import { runDrive } from "./scratch-policy.ts";
 
 useDrivePrSuite(); // Measured: slowest case ~5 s idle; a starved shared runner passes 30 s; 120 s end-to-end budget.
 setDefaultTimeout(120_000);
-const ROUND_READY = {
-  threads: [
-    {
-      id: "PRRT_model_probe",
-      path: "a.ts",
-      bot: true,
-      comments: [{ author: "example-review[bot]", bot: true, body: "x" }],
-    },
-  ],
-};
-const CLAUDE_PASS = ["claude", "-p", "/jig:drive-pr --bots-only 999"];
 
 /** The CI-repair role a consumer sets for Claude Code, against a pinned model. */
 const ROLE = {
@@ -53,11 +40,6 @@ const PASS_MODEL = join(
   import.meta.dir,
   "../../../packages/harness/src/skills/drive-pr/lib/pass-model.ts",
 );
-
-/** The version the fake Claude CLI reports for a compatible client. */
-const COMPATIBLE_CLAUDE = {
-  CLAUDE_STUB_VERSION: "2.1.354",
-};
 
 /** This process's environment without a provider account's launch variables. */
 function subscriptionEnv(): Record<string, string> {
@@ -378,11 +360,6 @@ async function dryRun(flags: string[], env: Record<string, string> = {}) {
   );
 }
 
-/** The command the dry run says it would run. */
-function wouldRun(stderr: string): string {
-  return /\(dry-run\) would run: (.*)/.exec(stderr)?.[1] ?? "";
-}
-
 describe("the pass model", () => {
   it("uses the Sonnet model id with no setting on a compatible client, added after claude and named in the driver log", async () => {
     const r = await dryRun([]);
@@ -570,152 +547,6 @@ describe("the pass model", () => {
   });
 });
 
-const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
-  rawFixture(f, scratchClean.dir);
-
-/** A fixture whose CI is green, optionally carrying one bot thread. */
-const green = (threaded: boolean) => ({
-  threads: threaded
-    ? [
-        {
-          id: "PRRT_model_pass",
-          path: "a.ts",
-          bot: true,
-          comments: [{ author: "example-review[bot]", bot: true, body: "x" }],
-        },
-      ]
-    : [],
-  head: scratchClean.head,
-  reviewedSha: scratchClean.head,
-  checkRuns: [REVIEWER_RUN, DORMANT_ARM],
-});
-
-/** A fixture whose CI is red and whose threads are resolved. */
-const red = () => ({
-  threads: [],
-  head: scratchClean.head,
-  reviewedSha: scratchClean.head,
-  checkRuns: [REVIEWER_RUN, DORMANT_ARM, FAILING_RUN],
-});
-
-/**
- * A stand-in `claude` that records the argv each pass runs with and walks a
- * red-CI round: the first pass (a review round) makes CI fail and clears the
- * thread; the second (the CI-repair pass) makes it green again. The log and
- * program share one temporary directory the caller removes.
- */
-function claudeStub(): { bin: string; claude: string; log: string } {
-  const bin = mkdtempSync(join(tmpdir(), "drive-pass-model-claude-"));
-  const log = join(bin, "argv.log");
-  writeFakeProgram(
-    join(bin, "claude"),
-    [
-      "#!/usr/bin/env bun",
-      "import { appendFileSync, copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';",
-      "import { join } from 'node:path';",
-      "if (process.argv[2] === '--version') {",
-      "  if (process.env.CLAUDE_STUB_VERSION) console.log(process.env.CLAUDE_STUB_VERSION + ' (Claude Code)');",
-      "  process.exit(0);",
-      "}",
-      "appendFileSync(process.env.CLAUDE_ARGV_LOG, JSON.stringify(process.argv.slice(2)) + '\\n');",
-      "const model = process.argv.find((arg) => arg.startsWith('--model='))?.slice(8) ?? process.argv[process.argv.indexOf('--model') + 1];",
-      "const expected = process.env.EXPECTED_CLAUDE_MODELS?.split(',');",
-      "if (expected && !expected.includes(model)) {",
-      "  console.error('unsupported model: ' + model);",
-      "  process.exit(2);",
-      "}",
-      "if (process.env.EXPECTED_CONTEXT_WINDOW && process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== process.env.EXPECTED_CONTEXT_WINDOW) {",
-      "  console.error('context window changed before launch');",
-      "  process.exit(3);",
-      "}",
-      "if (process.env.CLAUDE_SETTINGS_MARKER && !model.startsWith('claude-')) {",
-      "  const settings = JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR, 'settings.json'), 'utf8'));",
-      "  const chosen = settings.env['ANTHROPIC_DEFAULT_' + model.toUpperCase() + '_MODEL'];",
-      "  if (chosen !== process.env.CLAUDE_SETTINGS_MARKER) process.exit(3);",
-      "}",
-      "const state = process.env.DRIVE_PR_STATE_DIR;",
-      "const calls = join(state, '.calls');",
-      "const n = (existsSync(calls) ? Number(readFileSync(calls, 'utf8')) : 0) + 1;",
-      "writeFileSync(calls, String(n));",
-      "const fixtures = process.env.DRIVE_PR_FIXTURES;",
-      "const copy = (from, name) => copyFileSync(join(from, name), join(fixtures, name));",
-      "if (n === 1) {",
-      "  copy(process.env.RED_FIXTURE, 'check-runs.json');",
-      "  copy(process.env.CLEAN_FIXTURE, 'threads.json');",
-      "} else {",
-      "  copy(process.env.GREEN_FIXTURE, 'check-runs.json');",
-      "}",
-    ].join("\n"),
-  );
-  return { bin, claude: join(bin, "claude"), log };
-}
-
-/** The argv each pass of the drive above ran with. */
-function ranArgv(log: string): string[][] {
-  return readFileSync(log, "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line) as string[]);
-}
-
-/** Run a red-CI fixture through its review and repair passes. */
-async function runRedCiDrive(
-  pass: string[],
-  env: Record<string, string> = {},
-  settings?: Record<string, string> | string,
-): Promise<{ argv: string[][]; log: string }> {
-  const stub = claudeStub();
-  const base = writeFixture(green(true));
-  const failing = writeFixture(red());
-  const clean = writeFixture(green(false));
-  try {
-    if (settings !== undefined)
-      writeFileSync(
-        join(stub.bin, "settings.json"),
-        typeof settings === "string"
-          ? settings
-          : JSON.stringify({ env: settings }),
-      );
-    const result = await runDriveIn(
-      base.dir,
-      base.stateDir,
-      [
-        "--keep-draft",
-        "--no-head-sync",
-        "--bots-only",
-        "--max-rounds",
-        "3",
-        "--",
-        stub.claude,
-        ...pass,
-        "-p",
-        "/jig:drive-pr --bots-only 999",
-      ],
-      undefined,
-      {
-        env: {
-          DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1",
-          DRIVE_PR_CI_REPAIR_ROUNDS: "1",
-          JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
-          CLAUDE_ARGV_LOG: stub.log,
-          CLAUDE_CONFIG_DIR: stub.bin,
-          RED_FIXTURE: failing.dir,
-          CLEAN_FIXTURE: clean.dir,
-          GREEN_FIXTURE: clean.dir,
-          JIG__routing__subagents__ci_repair: '{"claude-code":"opus"}',
-          ...COMPATIBLE_CLAUDE,
-          ...env,
-        },
-      },
-    );
-    expectSpawnExit({ ...result, stdout: null }, 0, "red-CI drive");
-    const log = /driver log → (\S+)/.exec(result.stderr)?.[1] ?? "";
-    return { argv: ranArgv(stub.log), log: readFileSync(log, "utf8") };
-  } finally {
-    rmSync(stub.bin, { recursive: true, force: true });
-  }
-}
-
 describe("the CI-repair model the driver dispatches, from a red-CI fixture", () => {
   it("keeps the dispatcher's pin on the review and CI-repair passes", async () => {
     const { argv: ran } = await runRedCiDrive(
@@ -742,262 +573,5 @@ describe("the CI-repair model the driver dispatches, from a red-CI fixture", () 
     // applies the role, because the command named no model to keep.
     expect(model(ran[0] as string[])).toBe("sonnet");
     expect(model(ran[1] as string[])).toBe("opus");
-  });
-});
-
-/** Each pass should hand the same model token to the launcher. */
-function launchedModels(argv: string[][]): Array<string | undefined> {
-  return argv.map((pass) => pass[pass.indexOf("--model") + 1]);
-}
-
-describe("Claude model choices at launch", () => {
-  const rearm = {
-    DRIVE_PR_ROUTING_STAGE: "rearm",
-    JIG__ROUTING__STAGES:
-      '{"rearm":{"models":{"claude-code":{"standard":"opus"}}}}',
-  };
-
-  it("keeps a profiled Opus alias and its context window on both passes", async () => {
-    const { argv, log } = await runRedCiDrive(["--model", "opus"], {
-      ...rearm,
-      JIG_PROVIDER_MODEL: "opus",
-      CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000",
-      EXPECTED_CONTEXT_WINDOW: "200000",
-    });
-    expect(launchedModels(argv)).toEqual(["opus", "opus"]);
-    expect(log).toContain("pass model: opus (");
-    expect(log).toContain("CI repair pass model: opus (");
-  });
-
-  it.each(["opus", "claude-opus-5-5"])(
-    "keeps the command's alias on a gateway when the rearm cell says %s",
-    async (standard) => {
-      const { argv, log } = await runRedCiDrive(["--model", "opus"], {
-        DRIVE_PR_ROUTING_STAGE: "rearm",
-        JIG_PROVIDER_IDENTITY: "",
-        ANTHROPIC_BASE_URL: "https://gateway.example.test",
-        JIG__ROUTING__STAGES: JSON.stringify({
-          rearm: { models: { "claude-code": { standard } } },
-        }),
-        JIG__routing__subagents__ci_repair: '{"claude-code":"sonnet"}',
-      });
-      expect(launchedModels(argv)).toEqual(["opus", "opus"]);
-      expect(log).toContain("pass model: opus (");
-    },
-  );
-
-  it.each(["opus", "sonnet"])(
-    "runs the catalog id %s on a compatible subscription client",
-    async (alias) => {
-      const model = `claude-${alias}-5-5`;
-      const { argv, log } = await runRedCiDrive([], {
-        JIG_PROVIDER_IDENTITY: "",
-        ...(alias === "opus" ? rearm : {}),
-        EXPECTED_CLAUDE_MODELS: model,
-        JIG__routing__subagents__ci_repair: JSON.stringify({
-          "claude-code": alias,
-        }),
-      });
-      expect(launchedModels(argv)).toEqual([model, model]);
-      expect(log).toContain(`pass model: ${model} (`);
-    },
-  );
-
-  it.each(["opus", "sonnet"])(
-    "runs the family alias %s on an alias-only launcher",
-    async (model) => {
-      const { argv, log } = await runRedCiDrive([], {
-        JIG_PROVIDER_IDENTITY: "",
-        CLAUDE_STUB_VERSION: "",
-        CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
-        ...(model === "opus" ? rearm : {}),
-        EXPECTED_CLAUDE_MODELS: model,
-        JIG__routing__subagents__ci_repair: JSON.stringify({
-          "claude-code": model,
-        }),
-      });
-      expect(launchedModels(argv)).toEqual([model, model]);
-      expect(log).toContain(`pass model: ${model} (`);
-    },
-  );
-
-  it("keeps the alias the account's settings map, without naming the mapped model", async () => {
-    const marker = "settings-model-marker";
-    const { argv, log } = await runRedCiDrive(
-      ["--model", "opus"],
-      {
-        ...rearm,
-        JIG_PROVIDER_IDENTITY: "",
-        CLAUDE_SETTINGS_MARKER: marker,
-      },
-      { ANTHROPIC_DEFAULT_OPUS_MODEL: marker },
-    );
-    expect(launchedModels(argv)).toEqual(["opus", "opus"]);
-    expect(JSON.stringify(argv)).not.toContain(marker);
-    expect(log).toContain("pass model: opus (");
-    expect(log).not.toContain(marker);
-  });
-
-  it("keeps the alias a model override in the environment maps, without naming it", async () => {
-    const marker = "environment-model-marker";
-    const { argv, log } = await runRedCiDrive(["--model", "opus"], {
-      ...rearm,
-      JIG_PROVIDER_IDENTITY: "",
-      ANTHROPIC_DEFAULT_OPUS_MODEL: marker,
-    });
-    expect(launchedModels(argv)).toEqual(["opus", "opus"]);
-    expect(JSON.stringify(argv)).not.toContain(marker);
-    expect(log).not.toContain(marker);
-  });
-
-  it("asks an unversioned claude for its version and gives a supported one the catalog id", async () => {
-    const { argv, log } = await runRedCiDrive([], {
-      ...rearm,
-      JIG_PROVIDER_IDENTITY: "",
-      CLAUDE_CODE_EXECPATH: "",
-      CLAUDE_STUB_VERSION: "2.1.354",
-      EXPECTED_CLAUDE_MODELS: "claude-opus-5-5",
-      JIG__routing__subagents__ci_repair: '{"claude-code":"opus"}',
-    });
-    expect(launchedModels(argv)).toEqual([
-      "claude-opus-5-5",
-      "claude-opus-5-5",
-    ]);
-    expect(log).toContain("pass model: claude-opus-5-5 (");
-  });
-
-  it("keeps the alias on an unversioned claude that reports an older release", async () => {
-    const { argv } = await runRedCiDrive([], {
-      ...rearm,
-      JIG_PROVIDER_IDENTITY: "",
-      CLAUDE_CODE_EXECPATH: "",
-      CLAUDE_STUB_VERSION: "2.1.200",
-      EXPECTED_CLAUDE_MODELS: "opus",
-      JIG__routing__subagents__ci_repair: '{"claude-code":"opus"}',
-    });
-    expect(launchedModels(argv)).toEqual(["opus", "opus"]);
-  });
-
-  it("keeps the command's pin through CI repair when the account's settings select a gateway", async () => {
-    const { argv, log } = await runRedCiDrive(
-      ["--model", "opus"],
-      {
-        ...rearm,
-        JIG_PROVIDER_IDENTITY: "",
-        JIG__routing__subagents__ci_repair: '{"claude-code":"sonnet"}',
-      },
-      { ANTHROPIC_BASE_URL: "https://gateway.example.test" },
-    );
-    expect(launchedModels(argv)).toEqual(["opus", "opus"]);
-    expect(log).toContain(
-      "CI repair pass model: opus (the pass command's own model",
-    );
-  });
-
-  it("keeps the command's pin through CI repair when the account settings cannot be read", async () => {
-    const { argv } = await runRedCiDrive(
-      ["--model", "opus"],
-      {
-        ...rearm,
-        JIG_PROVIDER_IDENTITY: "",
-        JIG__routing__subagents__ci_repair: '{"claude-code":"sonnet"}',
-      },
-      "{ invalid json",
-    );
-    expect(launchedModels(argv)).toEqual(["opus", "opus"]);
-  });
-
-  it("keeps the family alias on both passes when --settings selects a gateway", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "drive-pass-settings-gw-"));
-    const gateway = join(dir, "gateway.json");
-    writeFileSync(
-      gateway,
-      JSON.stringify({
-        env: { ANTHROPIC_BASE_URL: "https://gw.example.test" },
-      }),
-    );
-    try {
-      const defaults = await runRedCiDrive(["--settings", gateway], {
-        JIG_PROVIDER_IDENTITY: "",
-        JIG__routing__subagents__ci_repair: '{"claude-code":"opus"}',
-      });
-      expect(launchedModels(defaults.argv)).toEqual(["sonnet", "opus"]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("keeps the command's pin through CI repair when --settings selects a gateway", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "drive-pass-settings-pin-"));
-    const gateway = join(dir, "gateway.json");
-    writeFileSync(
-      gateway,
-      JSON.stringify({
-        env: { ANTHROPIC_BASE_URL: "https://gw.example.test" },
-      }),
-    );
-    try {
-      const pinned = await runRedCiDrive(
-        ["--model", "opus", "--settings", gateway],
-        {
-          ...rearm,
-          JIG_PROVIDER_IDENTITY: "",
-          JIG__routing__subagents__ci_repair: '{"claude-code":"sonnet"}',
-        },
-      );
-      expect(launchedModels(pinned.argv)).toEqual(["opus", "opus"]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("keeps the family alias when --pass-args passes a --settings gateway", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "drive-pass-args-settings-"));
-    const gateway = join(dir, "gateway.json");
-    writeFileSync(
-      gateway,
-      JSON.stringify({
-        env: { ANTHROPIC_BASE_URL: "https://gw.example.test" },
-      }),
-    );
-    try {
-      const fromPassArgs = await runDrive(
-        ROUND_READY,
-        [
-          "--dry-run",
-          "--no-head-sync",
-          "--bots-only",
-          "--pass-args",
-          `--settings ${gateway}`,
-          "--",
-          ...CLAUDE_PASS,
-        ],
-        undefined,
-        {
-          env: {
-            DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1",
-            ...COMPATIBLE_CLAUDE,
-          },
-        },
-      );
-      expect(wouldRun(fromPassArgs.stderr)).toContain(
-        `claude --model sonnet --settings ${gateway} -p`,
-      );
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("launches a caller's dated snapshot as written", async () => {
-    const snapshot = "claude-opus-5-5-20260101";
-    const { argv, log } = await runRedCiDrive([`--model=${snapshot}`], {
-      ...rearm,
-      JIG_PROVIDER_MODEL: snapshot,
-      CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000",
-      EXPECTED_CLAUDE_MODELS: snapshot,
-    });
-    expect(argv).toHaveLength(2);
-    for (const pass of argv) expect(pass).toContain(`--model=${snapshot}`);
-    expect(log).toContain(`pass model: ${snapshot} (`);
   });
 });

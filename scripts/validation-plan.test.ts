@@ -152,7 +152,7 @@ test("a change to a shared module names the tests that reach it outside its own 
       checks.some(
         (check) =>
           check.startsWith("bun run test ") &&
-          check.split(" ").includes("./tools/packages/build.test.ts"),
+          check.split(" ").includes("./tools/packages/build-edits.test.ts"),
       ),
     ).toBe(true);
 });
