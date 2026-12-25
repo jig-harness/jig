@@ -48,9 +48,11 @@ export const STOPPED = "released:stopped";
  * second part starts from the few unsettled effects, by their index. */
 export const resultsOwedByHosts = sql`SELECT work_id,expires_ms FROM attempt
     WHERE p='work' AND terminal IS NULL AND proposal IS NOT NULL
-  UNION SELECT a.work_id,a.expires_ms FROM effect AS e
-    JOIN attempt AS a ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
-    WHERE e.p='work' AND e.effect_kind<>'launch' AND e.${sql.raw(UNSETTLED)}
+  UNION SELECT a.work_id,a.expires_ms FROM effect AS unsettled
+    JOIN attempt AS a ON a.p=unsettled.p AND a.work_id=unsettled.work_id
+      AND a.attempt_no=unsettled.attempt_no
+    WHERE unsettled.p='work' AND unsettled.effect_kind<>'launch'
+      AND unsettled.${sql.raw(UNSETTLED)}
       AND a.terminal=${STOPPED} AND a.proposal IS NOT NULL`;
 /** When the hosts of these results will have been away for an hour. */
 export const resultAwayDeadlinesAfter = (fromMs: number) =>
