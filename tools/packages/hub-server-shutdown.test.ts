@@ -425,11 +425,12 @@ process.stderr.write = function(chunk, ...rest) {
 // as the runtime does to a socket (the journal's). Between two fills it waits
 // for a line on its standard input: the parent sends it once nothing more can
 // move toward the reader without a read, so the second fill leaves no room
-// for the records. Its own clock records when it began writing the deadline's
-// records and just before it killed itself.
+// for the records. Its own clock marks when it began writing the deadline's
+// records and when it was about to kill itself: one short write to a file it
+// opened beforehand is all that lies between that mark and the kill.
 const LAST_WORDS_CHILD = `
 import { dlopen } from "bun:ffi";
-import { constants, openSync, readSync, writeFileSync, writeSync } from "node:fs";
+import { constants, openSync, readSync, writeSync } from "node:fs";
 import { reportShutdownDeadline } from ${JSON.stringify(
   join(import.meta.dir, "../../packages/hub/src/program/shutdown.ts"),
 )};
@@ -454,15 +455,13 @@ fillUntilRefused();
 writeSync(1, "refused\\n");
 readSync(0, Buffer.alloc(1));
 fillUntilRefused();
+const marks = openSync(process.argv[3], "w");
 writeSync(1, "full\\n");
 const recordsStartedAt = performance.now();
 const written = reportShutdownDeadline("shutdown.close-administration", 2_000);
-const dyingAt = performance.now();
-writeFileSync(
-  process.argv[3],
-  JSON.stringify({ recordsStartedAt, dyingAt, written }),
-);
 writeSync(1, \`written \${written}\\n\`);
+const dyingAt = performance.now();
+writeSync(marks, JSON.stringify({ recordsStartedAt, dyingAt, written }));
 process.kill(process.pid, "SIGKILL");
 `;
 
