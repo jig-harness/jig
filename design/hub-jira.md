@@ -457,14 +457,24 @@ for each of at most 50 served projects; they end after three
 minutes in all, before the operator is asked.
 
 The module uses the shared library's budget and cost ledger
-(`plugin/shared/outbound/`), with their database in the sign-in directory and
-a hash of the client ID as the credential's key, as the library makes it. So each call is admitted before it is
-sent and recorded by name with its time and result, and a 429 ends the run and
-holds every later one until the time that Atlassian names, or for one minute if
-it names none. The page says `waiting` meanwhile. The Hub's and the dispatcher's
-own reads of Jira are counted where they are today, because neither may open
-root's files. So a limit that one side meets is met once by the other too, which
-then holds its own calls.
+(`plugin/shared/outbound/`), with their database in the sign-in directory and a
+hash of the client ID as the credential's key, as the library makes it. Each
+call is admitted before it is sent and recorded by name with its time and
+result. A 429 ends the run and holds the later calls to that system until the
+time it names, or for one minute if it names none. The two systems have a hold
+each:
+
+- **Atlassian's sign-in** (`auth.atlassian.com`: the exchange and introspection)
+  is asked with this credential by nobody else, so root's record is the only
+  one. A renewal asks nothing else. While it is held the status says `waiting`.
+- **Jira** (`api.atlassian.com`) is read by the setup checks and by the
+  credential's holder, so a hold passes both ways through files without a
+  secret in the token's directory. The command writes a 429 as `jiraHeldUntil`
+  into the status file, and the holder sends nothing before that time. The
+  holder writes its own hold into `<tokenFile>.held.json`, and the command does
+  not start before that time. It reads that file as it reads the token file:
+  plain, small and no link. Either side heeds at most one hour of a hold it did
+  not see itself.
 
 **Renewal.** `renew-tokens` keeps its lock, its deadline of 15 seconds, its
 start at half of the token's life and its way of writing. It sends
