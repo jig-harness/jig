@@ -392,20 +392,11 @@ test.each(cases)(
   SLOW,
 );
 
-// The first of the two cases that reach nobody yet. One that is repaired leaves
-// the README's paragraph and this test.
 test.each(cases)(
-  "$name leaves a dispatched issue without the label as the README says",
+  "$name recovers a dispatched issue without the label as the README says",
   async ({ ending, cells: [, recovery = ""], launched }) => {
     await using on = await issueLine(false);
-    const isStranded =
-      recovery !== "a person" && ending !== "released:host-shutdown";
-    expect(await recoveryOf(on, ending, launched)).toBe(
-      isStranded ? "nobody" : recovery,
-    );
-    if (!isStranded) return;
-    await on.dispatch();
-    expect(await on.next()).toMatchObject({ attempt: 2 });
+    expect(await recoveryOf(on, ending, launched)).toBe(recovery);
   },
   SLOW,
 );

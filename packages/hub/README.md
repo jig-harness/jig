@@ -2506,16 +2506,12 @@ on any head (`round-limit`).
 While a person's stop is in force, nothing starts and nobody is told, until a
 person releases the stop.
 
-Two cases reach nobody yet:
+The column "An issue" also holds for an issue that a person dispatched and that
+has no pickup label.
 
-- An issue that a person dispatched and that has no pickup label goes on by
-  itself after `released:host-shutdown` only. After every other ending for which
-  the column "An issue" says "goes on" or "N tries", it gets no other try: it
-  stays in Work until a person dispatches it again. Where that column says
-  "a person", the Inbox tells one.
-- An attempt that handed in its result keeps its work until its machine
-  publishes the result. When that machine stays away, Work says that the lease
-  ended. Nothing else happens until a person stops the work.
+One case reaches nobody yet: an attempt that handed in its result keeps its work
+until its machine publishes the result. When that machine stays away, Work says
+that the lease ended. Nothing else happens until a person stops the work.
 
 ### What a repair round can wait for
 
