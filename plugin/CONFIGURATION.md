@@ -304,8 +304,9 @@ How agents open and stack pull requests. `do-item` applies it through
 its `pr-plan` script when it opens a pull request; `drive-pr` applies
 `mark_ready` as a drive runs, and `drive-pr`, `fix-ci`, `resolve-conflicts`
 and `do-item` apply `commit_prefix` before they push. A person merges by
-default; a repository's [delegated merge policy](#delegated-merge) is read by
-`main`'s dispatcher.
+default; the hosted Hub reads the dashboard merge keys in
+[§ Delegated merge](#delegated-merge) from the base branch, and `main`'s
+dispatcher reads the full delegated merge policy.
 Without the section the policy is: one pull request
 per change against the integration branch, branch named `{key_lower}-{slug}`,
 opened as a draft, marked Ready after the first review round, closing its
@@ -431,29 +432,39 @@ delegated-merge reader on `main` does not apply these exclusions.
 
 Delegated merge, where the dispatcher merges an eligible pull request through
 a configured GitHub App at the certified head, runs from `main`'s release
-until the hosted hub's cutover; this line has no dispatcher to merge. The
-`pull_requests.merge` keys stay readable because that release reads them from
-the default branch; its
+until the hosted hub's cutover; its
 [reference](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#delegated-merge)
-has the policy's behaviour, its classes and the App's key. A person merges by
-default.
+has the policy's behaviour, its classes and the App's key.
 [ADR-0030](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
 records the decision.
 
-| Field | Type | What it is |
-|-------|------|------------|
-| `pull_requests.merge.mode` | `merge`, `shadow` | Whether the policy merges, or only records what it would do |
-| `pull_requests.merge.check` | `none`, `always` (default) | Whether the Hub requires a separate Jig check before it will send a dashboard merge |
-| `pull_requests.merge.method` | `merge`, `squash` | Method the publisher sends for a dashboard merge, read from `.config/jig.yaml` on the target base commit; an explicit choice that GitHub disallows sends nothing, and only an unset field falls back to `merge` when allowed else `squash` (upgrade dispatchers before setting `squash` on dual-method repositories) |
-| `pull_requests.merge.identity.app_id` | positive integer | The dedicated GitHub App that makes the merge |
-| `pull_requests.merge.identity.installation_id` | positive integer | The App installation, which must select exactly the target repository |
-| `pull_requests.merge.protected_paths` | list of path globs | Paths that refuse a delegated merge or require confirmation to merge from the dashboard (does not affect publishing) |
-| `pull_requests.merge.classes` | ordered list | The classes of pull request the policy may merge, each with its selectors and checks |
+On the hosted Hub line, a person merges from the dashboard by default, and no
+component runs the delegated-merge policy. The Hub reads `check`,
+`protected_paths` and `when_ready` from `.config/jig.yaml` on the pull
+request's base branch, and its publisher reads `method` from the target base
+commit. `mode`, `identity.*` and `classes` belong to the delegated-merge
+policy: they stay accepted, and `main`'s release reads them from the default
+branch, but no component on the hosted Hub reads them, so the audit warns
+when a repository sets them. Every `pull_requests.merge` field is
+repository-only, and the Hub and publisher read the keys they use from the
+committed file directly, never from the user layer or environment overrides.
+
+| Field | Type | Default | Read by | What it is |
+|-------|------|---------|---------|------------|
+| `pull_requests.merge.mode` | `merge`, `shadow` | `merge` | dispatch (`main` release only; not read on the hosted Hub) | Whether the delegated-merge policy merges, or only records what it would do. Has no effect on the hosted Hub; the audit warns when it is set |
+| `pull_requests.merge.check` | `none`, `always` | `always` | hub (base branch) | Whether the Hub requires a separate Jig check before it will send a dashboard merge |
+| `pull_requests.merge.method` | `merge`, `squash` | none: `merge` when GitHub allows it, else `squash` | dispatch (publisher, target base commit) | Method the publisher sends for a dashboard merge, read from `.config/jig.yaml` on the target base commit; an explicit choice that GitHub disallows sends nothing, and only an unset field falls back to `merge` when allowed else `squash` (upgrade dispatchers before setting `squash` on dual-method repositories) |
+| `pull_requests.merge.identity.app_id` | positive integer | none | dispatch (`main` release only; not read on the hosted Hub) | The dedicated GitHub App that makes the delegated merge. Has no effect on the hosted Hub; the audit warns when it is set |
+| `pull_requests.merge.identity.installation_id` | positive integer | none | dispatch (`main` release only; not read on the hosted Hub) | The App installation, which must select exactly the target repository. Has no effect on the hosted Hub; the audit warns when it is set |
+| `pull_requests.merge.protected_paths` | list of path globs | none | hub (base branch) | Paths that require confirmation to merge from the dashboard (and refuse a delegated merge); does not affect publishing |
+| `pull_requests.merge.when_ready` | boolean | `false` | hub (base branch) | Allows a person's **Merge when ready** switch in the dashboard; the switch is never offered when the pull request touches protected paths |
+| `pull_requests.merge.classes` | ordered list | none | dispatch (`main` release only; not read on the hosted Hub) | The classes of pull request the delegated-merge policy may merge, each with its selectors and checks. Has no effect on the hosted Hub; the audit warns when it is set |
 
 #### Shadow mode
 
-`pull_requests.merge.mode: shadow` runs the policy against live pull requests
-and merges none.
+`pull_requests.merge.mode: shadow` runs the delegated-merge policy in `main`'s
+release against live pull requests and merges none. On the hosted Hub, where
+no delegated-merge policy runs, the key has no effect.
 
 ### Trusted automation
 
@@ -2721,15 +2732,16 @@ pull_requests:
     - dependabot[bot]
   publish:                               # optional extra paths that wait for publish approval
     protected_paths: ["scripts/ci/**"]
-  merge:                                 # opt in on the default branch after provisioning the merge App
-    mode: merge                          # or shadow: record what it would merge, merge nothing
+  merge:                                 # dashboard merge keys, read from the base branch
+    mode: merge                          # delegated-merge policy only: not read on the hosted Hub yet
     check: always                        # require a Jig check before a dashboard send
     method: squash                       # or merge: method sent for dashboard merges when allowed by GitHub
-    identity:
+    identity:                            # delegated-merge policy only: not read on the hosted Hub yet
       app_id: 12345
       installation_id: 67890
     protected_paths: ["review/**"]
-    classes:
+    when_ready: true                     # allows the dashboard's Merge when ready switch; never offered when protected paths are touched
+    classes:                             # delegated-merge policy only: not read on the hosted Hub yet
       - name: small-fixes
         commits: [fix]
         authors: [own]

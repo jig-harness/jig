@@ -985,6 +985,9 @@ fields:
     repository_only: true
     read_by: [dispatch]
     since: next
+  # Delegated merge is not built on the hosted Hub yet: no component there
+  # reads mode, identity.* or classes. main's release still reads them, and the
+  # audit warns when a repository sets them on the hosted Hub line.
   pull_requests.merge.mode:
     type: enum
     values: [merge, shadow]
@@ -997,7 +1000,7 @@ fields:
     values: [none, always]
     default: always
     repository_only: true
-    read_by: [dispatch]
+    read_by: [hub]
     since: next
   pull_requests.merge.method:
     type: enum
@@ -1021,8 +1024,14 @@ fields:
     type: list
     items: string
     repository_only: true
-    read_by: [dispatch]
+    read_by: [hub]
     since: 0.370.0
+  pull_requests.merge.when_ready:
+    type: boolean
+    default: false
+    repository_only: true
+    read_by: [hub]
+    since: next
   pull_requests.merge.classes:
     type: list
     items:

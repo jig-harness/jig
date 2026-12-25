@@ -73,7 +73,7 @@ const TRUSTED_AUTOMATION_PROCEDURE =
  * start its first drive. With the explicit opt-out, none of those starts is
  * left: a person starts every listed bot's drive, directly.
  */
-export function trustedFit(config: Config): Finding[] {
+function trustedFit(config: Config): Finding[] {
   if (at(config, "pull_requests.trusted_automation") === undefined) return [];
   const list = trustedAutomationOf(config);
   if (!list.ok)
@@ -114,4 +114,35 @@ export function trustedFit(config: Config): Finding[] {
       }arms it by hand, or when a completed process pickup starts it for its own same-repository pull request; a drive that stopped in an eligible state can restart from its ledger. Set dispatch.adopt.trusted_automation: false to require a person to start every listed bot's drive, and review its install inputs first.`,
     });
   return findings;
+}
+
+/** Delegated-merge keys accepted here that no component on the hosted Hub reads yet. */
+const UNREAD_MERGE_KEYS = [
+  "mode",
+  "identity.app_id",
+  "identity.installation_id",
+  "classes",
+] as const;
+
+function mergePolicyFindings(config: Config): Finding[] {
+  return UNREAD_MERGE_KEYS.flatMap((key) => {
+    const path = `pull_requests.merge.${key}`;
+    return at(config, path) === undefined
+      ? []
+      : [
+          {
+            id: `no-effect:${path}`,
+            severity: "warning" as const,
+            message: `${path} has no effect on the hosted Hub: delegated merge is not built there yet, so no component reads it; main's release still reads it`,
+          },
+        ];
+  });
+}
+
+/**
+ * The offline pull-request policy findings: trusted automation and the
+ * delegated-merge keys no component on the hosted Hub reads.
+ */
+export function offlinePolicyFindings(config: Config): Finding[] {
+  return [...trustedFit(config), ...mergePolicyFindings(config)];
 }
