@@ -102,7 +102,9 @@ test.skipIf(onPostgres)(
 
 test("an urgent decision never joins one that waits longer", async () => {
   const groups: GatheredGroup[] = [];
-  const gathered = gatheringWaiting((group) => groups.push(group));
+  const gathered = gatheringWaiting({ barriers: () => 0 }, (group) =>
+    groups.push(group),
+  );
   const ask = (name: string) =>
     gathered("work", [], () => ({ ...changed, name }));
   const asked = [

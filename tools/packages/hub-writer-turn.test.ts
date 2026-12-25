@@ -6,35 +6,69 @@ import {
   writerTurns,
 } from "../../packages/hub/src/adapters/writer-turn.ts";
 
-test("what has only seconds goes before what waits already, each in order of arrival", async () => {
-  const take = writerTurns();
+/** Runs what `asked` asks for while the writer is held, and gives its order. */
+async function orderOf(
+  asked: (write: (name: string, harmless?: boolean) => Promise<void>) => void,
+) {
+  const { take } = writerTurns();
   const order: string[] = [];
-  const write = async (name: string) => {
-    const end = await take();
-    order.push(name);
-    await Bun.sleep(1);
-    end();
+  const turns: Promise<void>[] = [];
+  const write = (name: string, harmless?: boolean) => {
+    const turn = (async () => {
+      const end = await take(harmless);
+      order.push(name);
+      await Bun.sleep(1);
+      end();
+    })();
+    turns.push(turn);
+    return turn;
   };
-  await Promise.all([
-    write("running"),
-    write("delivery 1"),
-    write("delivery 2"),
-    writeFirst(() => write("renewal 1")),
-    writeFirst(async () => {
-      // What a decision sets off later is not urgent itself.
-      const later = inNoHurry(() => write("follow-up"));
-      await write("renewal 2");
-      await later;
+  void write("running");
+  asked(write);
+  for (const turn of turns) await turn;
+  // Nobody holds the writer now.
+  (await take())();
+  return order.slice(1);
+}
+
+test("a hurried harmless turn passes harmless ones, each in order of arrival", async () => {
+  expect(
+    await orderOf((write) => {
+      void write("delivery 1", true);
+      void write("delivery 2", true);
+      void writeFirst(() => write("renewal 1", true));
+      void writeFirst(() => {
+        // What a decision sets off later is not urgent itself.
+        void inNoHurry(() => write("follow-up", true));
+        return write("renewal 2", true);
+      });
     }),
-  ]);
-  expect(order).toEqual([
-    "running",
+  ).toEqual([
     "renewal 1",
     "renewal 2",
     "delivery 1",
     "delivery 2",
     "follow-up",
   ]);
-  // Nobody holds the writer now.
-  (await take())();
+});
+
+test("a turn that nobody called harmless is a barrier: it passes nothing and nothing passes it", async () => {
+  expect(
+    await orderOf((write) => {
+      void write("delivery 1", true);
+      void writeFirst(() => write("new kind"));
+      void write("delivery 2", true);
+      void writeFirst(() => write("renewal", true));
+    }),
+  ).toEqual(["delivery 1", "new kind", "renewal", "delivery 2"]);
+});
+
+test("every barrier is counted when it is asked for", async () => {
+  const { take, barriers } = writerTurns();
+  const end = await take(true);
+  expect(barriers()).toBe(0);
+  const waiting = take();
+  expect(barriers()).toBe(1);
+  end();
+  (await waiting)();
 });

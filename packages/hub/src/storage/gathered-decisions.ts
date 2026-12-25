@@ -1,7 +1,7 @@
 // Scope: gathering decisions, so that those of each partition become one entry
 // of the log and one commit: those that one pass asks for, and those that wait
 // for the writer at the same time.
-import { isUrgent } from "../adapters/writer-turn.ts";
+import { isUrgent, type WriterTurns } from "../adapters/writer-turn.ts";
 import {
   changed,
   type Decision,
@@ -73,18 +73,23 @@ export type GatheredMutation = <Result extends Decision>(
 /** Join the decisions of a partition that wait for the writer: they are made
  * together when the turn of the first of them comes. So a disk that takes long
  * for each flush is asked once for all of them. An urgent one never joins one
- * that is not, because that one waits longer. */
+ * that is not, because that one waits longer. None joins across a barrier: it
+ * would pass a decision that was asked for before it. Only for decisions that
+ * are harmless to the writer's turns. */
 export function gatheringWaiting(
+  { barriers }: Pick<WriterTurns, "barriers">,
   decideTogether: (group: GatheredGroup) => void,
 ): GatheredMutation {
-  const waiting = new Map<string, GatheredGroup>();
+  const waiting = new Map<string, GatheredGroup & { since: number }>();
   return async (partition, alsoLock, decide) => {
     const key = `${isUrgent()} ${partition}`;
     const answer = Promise.withResolvers<Decision>();
     let own: ReturnType<typeof decide> | undefined;
     const part = { answer, decide: (db: Queries) => (own = decide(db)) };
-    const joined = waiting.get(key);
+    const last = waiting.get(key);
+    const joined = last?.since === barriers() ? last : undefined;
     const group = joined ?? {
+      since: barriers(),
       partition,
       locks: [],
       parts: [],
@@ -114,12 +119,13 @@ export function gatheringWaiting(
 export function nonceRecorder(
   db: Queries,
   now: () => number,
-  write: (decide: () => Promise<Decision>) => Promise<Decision>,
-  commit: () => Promise<unknown>,
+  write: (decide: () => Promise<Decision>, harmless: true) => Promise<Decision>,
+  database: { commitServing(): Promise<unknown> },
+  { barriers }: Pick<WriterTurns, "barriers">,
 ) {
   type Answer = "recorded" | "reused" | "unavailable";
   type Asked = { nonce: RequestNonce; answer: PromiseWithResolvers<Answer> };
-  const waiting = new Map<boolean, Asked[]>();
+  const waiting = new Map<boolean, { since: number; asked: Asked[] }>();
 
   async function record(asked: Asked[], close: () => void) {
     let fresh: boolean[] = [];
@@ -128,9 +134,9 @@ export function nonceRecorder(
         close();
         fresh = asked.map(({ nonce }) => insertNonce(db, nonce, now()));
         if (!fresh.includes(true)) return unchanged;
-        await commit();
+        await database.commitServing();
         return changed;
-      });
+      }, true);
       close();
       for (const [index, { answer }] of asked.entries()) {
         const kept = fresh[index] ? "recorded" : "reused";
@@ -147,13 +153,13 @@ export function nonceRecorder(
     checkNonce(nonce);
     const urgent = isUrgent();
     const answer = Promise.withResolvers<Answer>();
-    const joined = waiting.get(urgent);
-    if (joined) joined.push({ nonce, answer });
+    const last = waiting.get(urgent);
+    if (last?.since === barriers()) last.asked.push({ nonce, answer });
     else {
-      const asked = [{ nonce, answer }];
-      waiting.set(urgent, asked);
-      void record(asked, () => {
-        if (waiting.get(urgent) === asked) waiting.delete(urgent);
+      const group = { since: barriers(), asked: [{ nonce, answer }] };
+      waiting.set(urgent, group);
+      void record(group.asked, () => {
+        if (waiting.get(urgent) === group) waiting.delete(urgent);
       });
     }
     return await answer.promise;

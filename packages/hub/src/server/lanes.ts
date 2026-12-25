@@ -37,9 +37,6 @@ export const REQUEST_DEADLINE_MS: Record<Lane, number> = {
   signIn: 40_000,
 };
 
-/** Whether a request with this deadline has only seconds to be answered. */
-export const isUrgent = (deadlineMs: number): boolean => deadlineMs <= 5_000;
-
 export function laneFor(
   listener: HubListener,
   path: string,

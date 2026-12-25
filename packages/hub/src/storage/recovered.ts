@@ -188,7 +188,7 @@ function coordinatorWriter(
   const { run: file, writes } = store;
   const listeners = new Set<() => void>();
   let keysOf = options.pushTransitionKeys;
-  const take = writerTurns();
+  const turns = writerTurns();
   let pending = 0;
   let paused = false;
   let disposed = false;
@@ -208,10 +208,11 @@ function coordinatorWriter(
   }
 
   /** Decisions and signatures take the one writer by turns. A caller that
-   * waited sees the outcome of everything ahead of it, including a pause. */
-  async function exclusively<T>(run: () => Promise<T>): Promise<T> {
+   * waited sees the outcome of everything ahead of it, including a pause. Only
+   * deliveries, renewals, nonces, page snapshots and signatures are harmless. */
+  async function exclusively<T>(run: () => Promise<T>, harmless?: boolean) {
     pending += 1;
-    const end = await take();
+    const end = await turns.take(harmless);
     try {
       return await measureLoopWork(run);
     } finally {
@@ -261,6 +262,7 @@ function coordinatorWriter(
       /** Names the entry to report if the write fails from here on. */
       beginDurableWrite: (entry: FailureContext | undefined) => void,
     ) => Promise<Result>,
+    harmless?: boolean,
   ): Promise<Result | Refused> {
     return exclusively<Result | Refused>(async () => {
       if (paused || disposed) return refuse("recovery-paused");
@@ -288,7 +290,7 @@ function coordinatorWriter(
         if (blocked) return blocked;
         throw storageFailure(error);
       }
-    });
+    }, harmless);
   }
 
   /** The transition keys to keep with a decision. They are read before the
@@ -319,6 +321,7 @@ function coordinatorWriter(
     decide: (db: Queries, opId: string) => Result,
     config: MutationConfig | undefined,
     discarded: () => bigint,
+    harmless?: boolean,
   ) =>
     write(async (position, beginDurableWrite) => {
       const local = lockedHead(db, partition, alsoLock);
@@ -389,7 +392,7 @@ function coordinatorWriter(
       });
       for (const decided of listeners) inNoHurry(decided);
       return outcome;
-    });
+    }, harmless);
 
   const mutate: RecoveryMutation = (partition, alsoLock, decide, config) =>
     decision(partition, alsoLock, decide, config, () => 0n);
@@ -401,7 +404,7 @@ function coordinatorWriter(
    * its own outcome, so a part that refuses, changes nothing or throws leaves
    * the rest as they would stand alone. The decision is refused, or fails, for
    * all of them at once. */
-  async function decideGathered(group: GatheredGroup) {
+  async function decideGathered(group: GatheredGroup, harmless?: boolean) {
     const outcomes = new Map<GatheredPart, Decision | { error: unknown }>();
     let discarded = 0n;
     const count = () =>
@@ -439,6 +442,7 @@ function coordinatorWriter(
         },
         undefined,
         () => discarded,
+        harmless,
       );
       group.close();
       for (const part of group.parts) {
@@ -455,7 +459,9 @@ function coordinatorWriter(
   }
 
   const together = gathering(mutate, (group) => void decideGathered(group));
-  const gathered = gatheringWaiting((group) => void decideGathered(group));
+  const gathered = gatheringWaiting(turns, (group) => {
+    void decideGathered(group, true);
+  });
 
   function sign<T>(
     emit: () => T,
@@ -470,13 +476,7 @@ function coordinatorWriter(
         const frame = await options.log.withCurrentFence(fence, () => {
           if (!file.unchanged()) pause("database-replaced");
           if (paused || disposed) return failure("unavailable");
-          if (
-            host &&
-            !hostGrantMatches(db, "work", {
-              ...host,
-              nowMs: now(),
-            })
-          )
+          if (host && !hostGrantMatches(db, "work", { ...host, nowMs: now() }))
             return grantStale;
           return measureLoopWork(() => synchronousValue(emit));
         });
@@ -488,7 +488,7 @@ function coordinatorWriter(
       }
     };
     return writeFirst(() =>
-      exclusively<RecoveryResult<T> | typeof grantStale>(signed),
+      exclusively<RecoveryResult<T> | typeof grantStale>(signed, true),
     );
   }
 
@@ -555,10 +555,10 @@ function coordinatorWriter(
     });
   }
 
-  const recordNonce = nonceRecorder(db, now, write, () => file.commitServing());
+  const recordNonce = nonceRecorder(db, now, write, file, turns);
 
-  /** Commit rows that follow from what is decided, after every decision ahead
-   * of them. The log does not hold them, and a restore does not need them. */
+  /** Commit the rows of a page snapshot, after every decision ahead of them.
+   * The log does not hold them, and a restore does not need them. */
   async function keepDerived<T>(
     run: (db: Queries) => T,
   ): Promise<{ ok: true; changed: true; value: T } | Refused> {
@@ -566,7 +566,7 @@ function coordinatorWriter(
       const value = run(db);
       await file.commitServing();
       return { ok: true, changed: true, value };
-    });
+    }, true);
   }
 
   /** Let the Push reader yield while it captures a boundary, then store the

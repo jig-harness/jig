@@ -34,7 +34,6 @@ import { reportDefect } from "./defect.ts";
 import {
   type createChallengeQuota,
   type createLanes,
-  isUrgent,
   type Lane,
   laneFor,
   REQUEST_DEADLINE_MS,
@@ -674,7 +673,9 @@ async function runRequest(
           cause,
         }),
     );
-  return await (isUrgent(timeoutMs) ? writeFirst(answer) : answer());
+  // A renewal has two seconds and passes a burst of deliveries. Every other
+  // request keeps its place in the writer's queue.
+  return await (route.lane === "renew" ? writeFirst(answer) : answer());
 }
 
 export async function dispatch(
