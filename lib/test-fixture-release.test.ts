@@ -293,6 +293,43 @@ process.env.JIG_TEST_FIXTURE_NODE = ${JSON.stringify(randomUUID())};
   expect(left(m)).toEqual([]);
 }, 60_000);
 
+test("a child whose run's registration goes while it starts can still open a scope", async () => {
+  const m = machine();
+  const registry = join(m.store, randomUUID());
+  mkdirSync(join(registry, "nodes"), { recursive: true });
+  const locks = join(m.state, "gc-locks");
+  let child: ReturnType<typeof start> | undefined;
+  await exclusiveGcLock(
+    "scratch",
+    async () => {
+      child = start(
+        m,
+        `console.log("open"); scope.release();`,
+        `process.env.JIG_TEST_FIXTURE_REGISTRY = ${JSON.stringify(registry)};
+process.env.JIG_TEST_FIXTURE_NODE = ${JSON.stringify(randomUUID())};
+`,
+      );
+      // Its first try for the lock comes after it saw the registration.
+      const deadline = Date.now() + 5000;
+      while (
+        !readdirSync(join(locks, "scratch")).some((name) =>
+          name.startsWith("reader-"),
+        )
+      ) {
+        if (Date.now() >= deadline) throw new Error("The child did not start");
+        await Bun.sleep(1);
+      }
+      rmSync(registry, { recursive: true });
+    },
+    locks,
+  );
+  if (!child) throw new Error("No child was started");
+  const run = await ended(child);
+  expectSpawnExit(run, 0);
+  expect(run.stdout).toContain("open");
+  expect(left(m)).toEqual([]);
+}, 60_000);
+
 /** Large enough that reading it whole takes seconds, which a run must not do under the shared lock. */
 const FULL = 30_000;
 const RUNS = 32;

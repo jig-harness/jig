@@ -140,7 +140,10 @@ function acknowledgeTrackedFixture(): void {
   // A run that ended took its registration with it; a child that outlived it
   // starts one of its own at its first scope.
   if (!membership || !existsSync(membership.registry)) return;
-  const trusted = must(acknowledgeFixtureLaunch(membership));
+  const acknowledged = acknowledgeFixtureLaunch(membership);
+  // It can also leave between the look above and the acknowledgement.
+  if (!acknowledged.ok && !existsSync(membership.registry)) return;
+  const trusted = must(acknowledged);
   state.current = membership;
   state.trusted = trusted;
   state.started = true;
@@ -303,10 +306,14 @@ function enclosingMembership(): FixtureMembership | undefined {
  * removed; a scope that joined another's registration leaves it to that one.
  */
 export function trackFixtureScope(root: string, startup = false): () => void {
-  const parent = enclosingMembership();
+  let parent = enclosingMembership();
   const rootStartup = !parent && !state.started && startup;
   state.started = true;
-  const registration = registerFixtureScope(root, parent);
+  let registration = registerFixtureScope(root, parent);
+  if (parent && !registration.ok && !existsSync(parent.registry)) {
+    parent = undefined;
+    registration = registerFixtureScope(root);
+  }
   if (!registration.ok && staysReportOnly(registration.failure, !parent, root))
     return () => undefined;
   const membership = must(registration);

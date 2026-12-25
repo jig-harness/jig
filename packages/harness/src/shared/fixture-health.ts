@@ -81,7 +81,7 @@ export function fixtureRegistryCheck(): DoctorCheck {
     : {
         id,
         status: "fail",
-        detail: `${detail}, so new test scopes stay report-only and the scratch kind of jig gc fails a scheduled run that retires no registration`,
+        detail: `${detail}, so a new test scope stays report-only unless an ended registration can make room, and the scratch kind of jig gc fails a scheduled run that retires no registration`,
         fix: "Run jig gc --kind scratch --collect and inspect the receipt for retained registrations; when no registered repository declares the scratch kind, add it to that repository's gc.kinds, declare its scratch prefixes, and refresh the installed collector first: collection intersects the base declaration recorded at install, and a machine that disables the kind skips it",
       };
 }
