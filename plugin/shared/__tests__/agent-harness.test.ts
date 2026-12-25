@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -14,7 +15,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import {
   CLAUDE_MODEL_ID_MIN_VERSION,
@@ -84,6 +86,7 @@ describe("every harness keeps the interface's contract", () => {
           effort: "high",
           hostArgs: ["--extra"],
           sessionId: "00000000-0000-4000-8000-000000000000",
+          programVersion: null,
         });
         expect(routed.at(-1)).toBe("do the round");
         expect(routed.join(" ")).toContain(harness.model("m-1").join(" "));
@@ -257,6 +260,7 @@ describe("Claude Code's and Codex's commands", () => {
         effort: "high",
         bypass: true,
         hostArgs: ["--dangerously-bypass-hook-trust"],
+        programVersion: null,
       }),
     ).toEqual([
       "codex",
@@ -277,20 +281,19 @@ describe("Claude Code's and Codex's commands", () => {
   });
 
   it("give Codex its effort as its version takes it (#4915)", () => {
-    const pass = (programVersion: string | null) =>
-      codex.passCommand({
-        prompt: "p",
-        model: "gpt-x",
-        effort: "high",
-        programVersion,
-      });
+    const request = (programVersion: string | null) => ({
+      prompt: "p",
+      model: "gpt-x",
+      effort: "high",
+      programVersion,
+    });
     for (const version of [
       "0.180.0",
       "0.180.0+build.1",
       "codex-cli 0.180.0",
       "0.181.0",
     ])
-      expect(pass(version)).toEqual([
+      expect(codex.passCommand(request(version))).toEqual([
         "codex",
         "exec",
         "-m",
@@ -300,7 +303,7 @@ describe("Claude Code's and Codex's commands", () => {
         "p",
       ]);
     for (const version of ["0.159.0", "0.179.0", "0.180.0-alpha.1", null])
-      expect(pass(version)).toEqual([
+      expect(codex.passCommand(request(version))).toEqual([
         "codex",
         "exec",
         "-m",
@@ -312,13 +315,75 @@ describe("Claude Code's and Codex's commands", () => {
     expect(
       codex.passCommand({ prompt: "p", programVersion: "0.180.0" }),
     ).toEqual(["codex", "exec", "p"]);
-    // The interactive client takes no `--effort` on 0.180.0.
-    expect(codex.interactiveCommand({ prompt: "p", effort: "high" })).toEqual([
-      "codex",
-      "-c",
-      'model_reasoning_effort="high"',
-      "p",
-    ]);
+  });
+
+  it("reads Codex's effort spelling from the program when the caller gives no version, for a headless pass only (#4915)", () => {
+    const bin = mkdtempSync(join(tmpdir(), "jig-codex-bin-"));
+    const ran = join(bin, "ran");
+    const codexUrl = new URL("../agent-harness/codex.ts", import.meta.url).href;
+    const child = (command: "passCommand" | "interactiveCommand") => `
+      const { codex } = await import(${JSON.stringify(codexUrl)});
+      const request = { prompt: "p", model: "gpt-x", effort: "high" };
+      process.stdout.write(JSON.stringify(codex.${command}(request)));
+    `;
+    const command = (which: "passCommand" | "interactiveCommand") => {
+      const done = Bun.spawnSync([process.execPath, "-e", child(which)], {
+        env: {
+          ...process.env,
+          PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(done, 0, "codex command child");
+      return JSON.parse(done.stdout.toString()) as string[];
+    };
+    const says = (version: string) =>
+      writeFakeProgram(
+        join(bin, "codex"),
+        `#!/bin/sh\n: > '${ran}'\nif [ "$1" = --version ]; then echo "codex-cli ${version}"; exit 0; fi\nexit 1\n`,
+      );
+    const override = ["-c", 'model_reasoning_effort="high"'];
+    // Windows asks the program nothing (`codexProgramVersion`), so a pass
+    // there keeps the override whatever the program would say.
+    const flag = process.platform === "win32" ? override : ["--effort", "high"];
+    try {
+      says("0.180.0");
+      expect(command("passCommand")).toEqual([
+        "codex",
+        "exec",
+        "-m",
+        "gpt-x",
+        ...flag,
+        "p",
+      ]);
+      says("0.179.0");
+      expect(command("passCommand")).toEqual([
+        "codex",
+        "exec",
+        "-m",
+        "gpt-x",
+        ...override,
+        "p",
+      ]);
+      writeFakeProgram(join(bin, "codex"), "#!/bin/sh\nexit 2\n");
+      expect(command("passCommand")).toContain("-c");
+      // The interactive `codex` of 0.180.0 refuses `--effort` ("unexpected
+      // argument"): only `codex exec` takes it, so a session keeps the
+      // override on every version and asks the program nothing.
+      says("0.180.0");
+      rmSync(ran, { force: true });
+      expect(command("interactiveCommand")).toEqual([
+        "codex",
+        "-m",
+        "gpt-x",
+        ...override,
+        "p",
+      ]);
+      expect(existsSync(ran)).toBe(false);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
   });
 
   it("run a skill as each takes it, and resume a session", () => {

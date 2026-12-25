@@ -247,7 +247,10 @@ function attemptFor(
   if (moreRound !== undefined)
     return admitOneMoreRound(tx, workId, moreRound, nowMs);
   return action === "retry"
-    ? grantRetrySlot(tx, workId, request.arguments)
+    ? grantRetrySlot(tx, workId, request.arguments, {
+        isPerson: request.principalKind === "human",
+        nowMs,
+      })
     : ({ ok: true, attempt } as const);
 }
 

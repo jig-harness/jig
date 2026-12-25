@@ -367,7 +367,8 @@ test("a pull request that was handed over gets rounds, and one follow-up", async
   assert(typeof again === "object", String(again));
   expect(await on.complete(again)).toMatchObject({ ok: true });
   expect(on.followups()).toEqual([]);
-  await expect(on.dispatch()).rejects.toEqual(refusal("already-published"));
+  // The issue stayed open, so a person may start the rest of it.
+  expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
 });
 
 test("what another read finds wrong is refused by name, and nothing is recorded", async () => {

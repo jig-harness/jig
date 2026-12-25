@@ -6,7 +6,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { harnessTakes } from "../../packages/dispatcher/src/host/harness.ts";
+import { questionsTaken } from "../../packages/dispatcher/src/host/harness.ts";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { openPublications } from "../../packages/dispatcher/src/publisher/publications.ts";
 import type { PublishRequest } from "../../packages/dispatcher/src/publisher/publish.ts";
@@ -158,6 +158,7 @@ test("an older Hub refuses to hear of questions, and the host works on without",
         "followupPickupLabel",
         "takenOverPulls",
         "questions",
+        "followupQuestions",
       ].filter((n) => n in payload);
       heard.push(says.join());
       if (says.some((name) => !known.includes(name)))
@@ -195,7 +196,7 @@ test("an older Hub refuses to hear of questions, and the host works on without",
     "followupPickupLabel,takenOverPulls",
     "takenOverPulls",
   ]);
-  client.enableQuestions();
+  client.enableQuestions("questions");
   expect(await poll()).toEqual([both, "takenOverPulls"]);
   expect(await poll()).toEqual(["takenOverPulls"]);
   // A Hub that is older still, and then one that knows both.
@@ -210,6 +211,16 @@ test("an older Hub refuses to hear of questions, and the host works on without",
   known = ["followupPickupLabel", "takenOverPulls", "questions"];
   scratch.advance(600_000);
   expect(await poll()).toEqual([all]);
+
+  // The questions of follow-ups are the newest word, and are said once.
+  client.enableQuestions("followupQuestions");
+  client.enableQuestions("followupQuestions");
+  const newest = `${all},followupQuestions`;
+  expect(await poll()).toEqual([newest, all]);
+  expect(await poll()).toEqual([all]);
+  known.push("followupQuestions");
+  scratch.advance(600_000);
+  expect(await poll()).toEqual([newest]);
 });
 
 const DIGEST = `sha256:${"b".repeat(64)}`;
@@ -220,51 +231,45 @@ const REPLY = {
   ready: true,
 };
 
+type Greeted = Readonly<Record<string, unknown>>;
+const says = (payload: Greeted) => ({ kind: "harness.handshake", payload });
+const refuses = (code: string) => ({
+  kind: "error",
+  payload: { code, reason: "No", traceId: "trace-1" },
+});
+const pickups = says({ ...REPLY, questions: true });
+const followups = says({ ...REPLY, followupQuestions: true });
+const silent = says(REPLY);
+const older = refuses("invalid-request");
+const away = refuses("dependency-unavailable");
+
 test.each([
-  [
-    "one that says so",
-    "harness.handshake",
-    { ...REPLY, questions: true },
-    true,
-  ],
-  ["one that is silent on them", "harness.handshake", REPLY, false],
-  [
-    "an older one, which refuses the word",
-    "error",
-    { code: "invalid-request", reason: "No", traceId: "trace-1" },
-    false,
-  ],
-  [
-    "one that cannot answer now",
-    "error",
-    { code: "dependency-unavailable", reason: "No", traceId: "trace-1" },
-    undefined,
-  ],
+  ["one that says so of both", pickups, followups, ["Q", "F"], true],
+  ["one that is silent on them", silent, followups, [], true],
+  ["an older one, which refuses the word", older, older, [], true],
+  ["one that knows those of pickups only", pickups, older, ["Q"], true],
+  ["one that cannot answer now", away, away, [], false],
+  ["one that then cannot answer", pickups, away, ["Q"], false],
 ] as const)(
   "a host carries questions only for a harness that lets its agents ask: %s",
-  async (_, kind, payload, takes) => {
+  async (_, onQuestions, onFollowups, taken, isKnown) => {
     const at = mkdtempSync(join(tmpdir(), "jig-takes-"));
     try {
       const program = join(at, "harness");
-      const reply = JSON.stringify({
-        ...{ kind, v: 1, id: "reply", replyTo: "ID" },
-        payload,
-      });
+      const replies = JSON.stringify({ onQuestions, onFollowups });
       writeFileSync(
         program,
-        `#!${process.execPath}\nconst line = (await Bun.stdin.stream().getReader().read()).value;\nconst { id, payload } = JSON.parse(new TextDecoder().decode(line));\nif (payload.questions !== true) process.exit(3);\nconsole.log(${JSON.stringify(reply)}.replace('"ID"', JSON.stringify(id)));\n`,
+        `#!${process.execPath}\nconst line = (await Bun.stdin.stream().getReader().read()).value;\nconst { id, payload } = JSON.parse(new TextDecoder().decode(line));\nif (payload.questions === payload.followupQuestions) process.exit(3);\nconst { onQuestions, onFollowups } = ${replies};\nconsole.log(JSON.stringify({ ...(payload.questions ? onQuestions : onFollowups), v: 1, id: "reply", replyTo: id }));\n`,
       );
       chmodSync(program, 0o755);
+      const words = { Q: "questions", F: "followupQuestions" } as const;
       expect(
-        await harnessTakes(
-          {
-            program,
-            manifestDigest: DIGEST,
-            packageDigest: DIGEST,
-          },
-          "questions",
-        ),
-      ).toBe(takes);
+        await questionsTaken({
+          program,
+          manifestDigest: DIGEST,
+          packageDigest: DIGEST,
+        }),
+      ).toEqual({ words: taken.map((word) => words[word]), isKnown });
     } finally {
       rmSync(at, { recursive: true, force: true });
     }

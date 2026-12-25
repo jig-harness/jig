@@ -845,15 +845,17 @@ export function feedOperations(
             .map(({ work_id }) => work_id),
           true,
         );
-        const asked = inRepos(
-          db
-            .all<{ work_id: string }>(
-              sql`SELECT target AS work_id FROM control_request
-                  WHERE p='work' AND actor='hub' AND request_id LIKE 'question:%' AND disposition IS NULL`,
-            )
-            .map(({ work_id }) => work_id),
-          true,
-        );
+        const questions = db
+          .all<{ work_id: string }>(
+            sql`SELECT target AS work_id FROM control_request
+                WHERE p='work' AND actor='hub' AND request_id LIKE 'question:%' AND disposition IS NULL`,
+          )
+          .map(({ work_id }) => work_id);
+        // The follow-up of a merge asks about work that is closed.
+        const asked = [
+          ...inRepos(questions, true),
+          ...inRepos(questions.filter((id) => id.startsWith("pull:"))),
+        ];
         const takenMerged = followupInbox
           ? []
           : db

@@ -8,6 +8,8 @@ import {
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
+import { decodeUnfencedBacklog } from "../../../../plugin/shared/review-summary/backlog.ts";
+import { dropped } from "../../../../plugin/shared/dropped.ts";
 import { ghCall, type GhCallName, type GhCallValues } from "../gh-calls.ts";
 import type { HostConfig } from "./config.ts";
 import { hubUnreachable } from "./hub.ts";
@@ -74,6 +76,69 @@ function comment({ author, body, createdAt }: Json): Comment {
   };
 }
 
+const SUMMARY_NOTE =
+  "[The reviewer's summary, not a thread. Answer the blocker and high findings in it that no review thread carries.]";
+
+/** The severe findings that the reviewer recorded in a comment that no reader of
+ * the page sees. The Hub counts them, so the worker needs their words. */
+function recordedFindings(body: string): readonly string[] {
+  try {
+    return decodeUnfencedBacklog(body)
+      .filter(({ severity }) => /^(?:blocker|high)$/i.test(severity))
+      .map(
+        ({ path, line, severity, comment: said }) =>
+          `- \`${path}${line === null ? "" : `:${line}`}\` — **${severity}** — ${said.replace(/\s+/g, " ")}`,
+      );
+  } catch (error) {
+    dropped(error, "the text a reader sees is still the round's evidence");
+    return [];
+  }
+}
+
+/** A text in pieces that each fit one comment of the snapshot. GitHub's limit
+ * on a comment keeps them well below the most comments a thread may have. */
+function pieces(text: string): readonly string[] {
+  const parts: string[] = [];
+  let part = "";
+  const chunks = text
+    .split(/(?<=\n)/)
+    .flatMap((line) => line.match(/[\s\S]{1,4000}/gu) ?? []);
+  for (const chunk of chunks) {
+    if (part && part.length + chunk.length > BODY_LIMIT) {
+      parts.push(part);
+      part = "";
+    }
+    part += chunk;
+  }
+  return [...parts, part];
+}
+
+/** The text that a reader of the page sees. A comment without an end hides
+ * all that follows it, up to the next one. */
+function withoutComments(text: string): string {
+  const [first = "", ...hidden] = text.split("<!--");
+  const seen = hidden.map((part) => {
+    const end = part.indexOf("-->");
+    return end === -1 ? "" : part.slice(end + 3);
+  });
+  return [first, ...seen].join("");
+}
+
+/** A summary whole, in as many comments as it needs. The reviewer's hidden
+ * comments stay out, except the severe findings they record. */
+function summaryParts(node: Json): Comment[] {
+  const written = typeof node.body === "string" ? node.body : "";
+  const recorded = recordedFindings(written);
+  const text = [
+    SUMMARY_NOTE,
+    ...(recorded.length
+      ? [`The severe findings in its record:\n${recorded.join("\n")}`]
+      : []),
+    withoutComments(written).trim(),
+  ].join("\n\n");
+  return pieces(text).map((body) => comment({ ...node, body }));
+}
+
 function pullLabelNames(raw: unknown): readonly string[] {
   if (!Array.isArray(raw))
     throw new ToolFailed("The pull request's labels could not be read");
@@ -128,11 +193,12 @@ function threadOf(
     throw new ProgramFailed("A thread of the round is not on the pull request");
   checkGraphqlPull(pull, holdLabels);
   const { path, line, comments } = node;
-  const written = comments ? list(object(comments).nodes) : [node];
-  const kept = written
-    .slice(0, threadRevision)
-    .map(comment)
-    .slice(-MAX_COMMENTS);
+  const kept = comments
+    ? list(object(comments).nodes)
+        .slice(0, threadRevision)
+        .map(comment)
+        .slice(-MAX_COMMENTS)
+    : summaryParts(node);
   const isPath = typeof path === "string" && PATH.test(path);
   return {
     threadId,
