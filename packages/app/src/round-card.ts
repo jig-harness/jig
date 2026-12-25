@@ -9,7 +9,9 @@ export const oneMoreRoundOf = ({
 }: ViewerInboxItem): string | undefined =>
   occurrenceId?.startsWith("one-more-round:") ? occurrenceId : undefined;
 
-/** Why the rounds stopped, by how the item's summary begins. */
+/** Why the rounds stopped, by how the item's summary begins. A read that lacks
+ * evidence can follow a limit, and the summary does not say so: those words
+ * claim nothing about earlier repairs. */
 const STOPPED: readonly (readonly [string, string])[] = [
   [
     "Two repair rounds made no progress",
@@ -41,7 +43,7 @@ const STOPPED: readonly (readonly [string, string])[] = [
   ],
   [
     "Jig did not get enough evidence in time",
-    "Jig could not read enough of this pull request from GitHub in time, so it cannot tell whether a repair is needed. The rounds stopped for that reason, not because a repair failed.",
+    "Jig could not read enough of this pull request from GitHub in time, so it cannot tell whether a repair is needed until it reads the pull request again.",
   ],
 ];
 const NO_REASON = "The repair rounds stopped, and Jig recorded no reason.";
@@ -60,7 +62,7 @@ export const isUnread = (item: ViewerInboxItem): boolean =>
 export function roundsStopped(item: ViewerInboxItem): string {
   const since = unreadSince(item);
   if (since)
-    return `Jig could not read enough of this pull request from GitHub since ${since}, so it cannot tell whether a repair is needed. The rounds stopped for that reason, not because a repair failed.`;
+    return `Jig could not read enough of this pull request from GitHub since ${since}, so it cannot tell whether a repair is needed until it reads the pull request again.`;
   return (
     STOPPED.find(([start]) => item.summary.startsWith(start))?.[1] ?? NO_REASON
   );
