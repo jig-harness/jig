@@ -99,6 +99,46 @@ test("only a trusted refresh completes the receipts covered by its capture", () 
   expect(store.recordWebhookDelivery(first)).toEqual(unchanged);
 });
 
+test("a read names the receipt time of each delivery it made good, once", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const received = (name: string, receivedAtMs: number) =>
+    store.recordWebhookDelivery({ ...delivery(pull, name), receivedAtMs });
+  expect(received("first", 10)).toEqual(accepted);
+  expect(received("second", 20)).toEqual(accepted);
+  const captured = store.captureSourceTarget(pull);
+  expect(store.coveredDeliveries(captured, 0)).toEqual([]);
+  readNow(store, pull, [pullRead()]);
+  expect([...store.coveredDeliveries(captured, 0)].sort()).toEqual([10, 20]);
+  // Only reads observed since then count.
+  expect(store.coveredDeliveries(captured, Number.MAX_SAFE_INTEGER)).toEqual(
+    [],
+  );
+
+  expect(received("third", 30)).toEqual(accepted);
+  const later = store.captureSourceTarget(pull);
+  readNow(store, pull, [pullRead()]);
+  expect(store.coveredDeliveries(later, 0)).toEqual([30]);
+});
+
+test("the last whole scan of a scope is told, and none when it never ended", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const scope = { kind: "pulls" } as const;
+  expect(store.lastScannedAtMs(pull.partition, scope)).toBeUndefined();
+  for (const [entity, body] of [
+    ["one", '{"completedAtMs":700}'],
+    ["two", '{"completedAtMs":900}'],
+    ["open", '{"startedAtMs":950}'],
+  ] as const)
+    f.db
+      .query(
+        "INSERT INTO event_record VALUES (?,'inventory-scan',?,1,'{\"kind\":\"pulls\"}',1,?)",
+      )
+      .run(pull.partition, entity, body);
+  expect(store.lastScannedAtMs(pull.partition, scope)).toBe(900);
+});
+
 test("a trusted read leaves one obligation that makes the target eligible", () => {
   using f = fixture();
   using store = openHubStorage(f.config);

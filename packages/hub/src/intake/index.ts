@@ -81,7 +81,12 @@ export {
   routeRefusalText,
   type TeamRepositories,
 } from "./team-repositories.ts";
-export { issueTarget, parseTarget } from "./targets.ts";
+export {
+  issueTarget,
+  parseTarget,
+  scopeNamespace,
+  targetNamespace,
+} from "./targets.ts";
 export {
   createSourceRefresher,
   type RefreshOptions,
