@@ -102,6 +102,10 @@ test("every host of a Team holds its feed while a claim and a report get through
 });
 
 test("a small load records every delivery, claim and usage report once", async () => {
-  const { counts } = await runLoad(SMALL);
+  // The first host renews only after the usage reports would have gone, as on
+  // a slow runner: its lease still has one renewal before its run reports.
+  const { counts } = await runLoad(SMALL, {
+    holdFirstRenewalMs: (SMALL.burstSeconds * 1_000) / 2,
+  });
   expect(countProblems(counts)).toEqual([]);
 }, 90_000);
