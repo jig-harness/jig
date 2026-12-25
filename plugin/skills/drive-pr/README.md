@@ -593,9 +593,12 @@ GitHub quota pacing leaves local controls and the fresh checks required for a
 verdict or a pass active. See [`drive.status_poll`](../../CONFIGURATION.md#drive).
 A completed neutral check whose title starts `Review did not complete`, or
 says the reviewer will not retry (in its title, or in its summary under a
-failure title), stops the drive with
+[failure title](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#failure-title)),
+stops the drive with
 [`REVIEWER_FAILED`](../../protocol/drive-exits.md) on its first read if the
-reviewer has no review of that head.
+reviewer has no review of that head; when the check says it will not retry,
+the stop records the
+[reviewer-gave-up mark](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#reviewer-gave-up-mark).
 
 ### The background time limit
 
