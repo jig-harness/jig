@@ -95,7 +95,17 @@ database that a Hub has served from. `generation` is the
 with. Leave it as it is afterwards: each [restore](#back-up-and-restore)
 advances the stored one, and the recovery log keeps it. Startup requires an existing matching database. An empty file, or one
 whose provisioning stopped before its instance row, is refused as unprovisioned;
-run `provision` again to finish it. Startup then takes its listener
+run `provision` again to finish it.
+
+`provision` makes a new database beside its path and puts it in place when it is
+whole. If a kill or a power failure ends it earlier, run it again. A file with
+`-draft-` in its name is then left over, and you can delete it. A Hub of an
+earlier release could leave a half-made database and a `-journal` file instead.
+`start` and `provision` then refuse with `unfinished-first-start`, name both
+files and say what to do. They say so only when nothing in the files shows that
+a Hub has served from them.
+
+Startup then takes its listener
 addresses and checks that the database is [not a copy](#back-up-and-restore)
 and that its recovery would succeed. A start refused by one of these checks
 leaves the log's fence alone, so it cannot stop a Hub that is serving. After

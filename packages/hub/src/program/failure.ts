@@ -8,6 +8,7 @@ type Code =
   | "log-foreign"
   | "log-older"
   | "unprovisioned-database"
+  | "unfinished-first-start"
   | "storage-unavailable"
   | "foreign-database"
   | "relay-incompatible"
@@ -92,6 +93,13 @@ export class Refusal extends Error {
       "log-missing",
       undefined,
       `${path}: there is no recovery log, and the database holds decisions that a new one would forget. Correct recoveryLogPath or mount its disk. If the log is lost: ${newHub}`,
+    );
+  }
+  static unfinishedStart(path: string, cause: unknown) {
+    return new Refusal(
+      "unfinished-first-start",
+      cause,
+      `${path}: a kill or a power failure ended the first start of this Hub, and left ${path}-journal. Move these two files away and keep them. If this Hub has never served, run: main.js provision <configuration>, and start again. If it has, put back a backup of its database and run: main.js restore <configuration>`,
     );
   }
   static foreignLog(path: string) {

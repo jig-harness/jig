@@ -69,6 +69,7 @@ import {
 } from "./shutdown.ts";
 import { connectPriorities } from "./priorities-command.ts";
 import { createTakeOver } from "./take-over.ts";
+import { explainingCutOff } from "./unfinished-start.ts";
 import { connectSources } from "./sources.ts";
 import {
   familyOf,
@@ -231,7 +232,9 @@ async function serve(
   const { server, expectedManifestDigest, expectedPackageDigest } = config;
   const storage = { ...config.storage, openWaitMs: START_WAIT_MS };
   await startup.step("startup.verify", () =>
-    observeLoopPass("startup.verify", () => requireProvisioned(storage)),
+    observeLoopPass("startup.verify", () =>
+      explainingCutOff(config, () => requireProvisioned(storage)),
+    ),
   );
   const packageDigest = await startup.step("startup.package", () =>
     observeLoopPass("startup.package", () =>

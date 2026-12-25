@@ -954,6 +954,12 @@ enforces its rules then, so the
   log is opened. The serving database commits in the same way.
 - Only provisioning creates a log. A start without one is refused. So is
   provisioning beside the files that a lost log left.
+- Provisioning makes the database and the log each as a draft, and links it into
+  place when it is whole. The database keeps a write-ahead log from then on, so
+  neither provisioning nor the first start leaves a rollback journal. No command
+  rolls back a journal that it finds beside a database: it could belong to
+  another one. The refusal names the files. It offers to provision again only
+  when the files and a log in a file show no run.
 - The log records its path, inode and creation time. A note beside it records
   the main file's last change that the Hub made. A moved, copied or replaced
   log is refused, and a Hub that serves stops at its next append or signature.
