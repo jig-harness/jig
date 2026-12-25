@@ -366,32 +366,154 @@ renewal.
 #### Second: a service account
 
 A service account belongs to no person, never signs in through a browser and
-has no refresh token, so there is no consent to give or to lose. It signs in
-with an
-[OAuth 2.0 client credential](https://support.atlassian.com/user-management/docs/create-oauth-2-0-credential-for-service-accounts/),
-whose access token lasts 60 minutes, or with a
-[scoped API token](https://support.atlassian.com/user-management/docs/manage-api-tokens-for-service-accounts/),
-which lasts at most 365 days. It carries one credential for the Hub and one
-for each dispatcher.
+has no refresh token, so there is no consent to give or to lose. What this
+section says about Atlassian was read on 2026-12-25; what no page says stands
+under [what only a live site answers](#what-only-a-live-site-answers).
 
-- **The client credential** is renewed by the same program: the same unit,
-  lock, half of the token's life, deadline and replacement of the access-token
-  file. Each renewal only exchanges the client id and secret again, so a lost
-  answer costs nothing and the next run asks anew. A refused secret shows on
-  the page as "Jira refused the service account's credential", with the time.
-- **The scoped token** cannot be renewed by a program. The operator gives its
-  end when they hand it over, and it goes into the access-token file with that
-  end. The page names the date, and raises a need for the operator 30 days
-  before it. A new token replaces the file through the same command and checks,
-  without a restart.
+**The client credential comes first.** Atlassian offers two kinds of credential
+for such an account. Step 8 builds the first; the second
+[may follow](#a-scoped-api-token-only-if-its-scopes-can-be-read).
 
-An organization has
-[five service accounts free](https://support.atlassian.com/user-management/docs/understand-service-accounts/);
-more need Atlassian Guard, and the OAuth credential needs the organization's
-centralized user management. The checks at setup are the same: it refuses
-an account that can administer the site or reach a project the Hub does not
-serve, and a Hub credential whose scopes include a write or cannot be read.
-Whether a scoped API token reports its scopes is part of the live proof below.
+| | [OAuth 2.0 client credential](https://support.atlassian.com/user-management/docs/create-oauth-2-0-credential-for-service-accounts/) | [Scoped API token](https://support.atlassian.com/user-management/docs/manage-api-tokens-for-service-accounts/) |
+| --- | --- | --- |
+| What the Hub and the dispatcher hold | An access token that lasts 60 minutes | The credential itself, for 1 to 365 days |
+| Scopes | Named in the answer that brings the access token | The page names no way to read them from the token |
+| Work for the operator | None until the credential ends or is revoked | A new token at least once a year |
+| Needs | The organization's centralized user management | Not that |
+
+**What the operator does.** An organization administrator does steps 1 to 3 in
+Atlassian Administration, and root on the machine does the others.
+
+1. **Create the account** under Directory, Service accounts, with the role
+   "User" for Jira on this one site and nothing else: it
+   "[can only reach the sites and apps you give it a role on](https://support.atlassian.com/atlassian-ai-gateway/docs/authenticate-with-a-service-account/)".
+2. **Give it a role on the served projects only,** one that may be assigned
+   issues and may not delete them. Where the site's default groups open other
+   projects to every user, close those to this account; setup refuses it
+   otherwise.
+3. **Create one OAuth 2.0 credential for each machine,** all with a client
+   secret: one for the Hub with `read:jira-work` and `read:jira-user`, and one
+   for each dispatcher with those and `write:jira-work`. No two machines share
+   one, so one can be revoked alone. Scopes
+   [cannot be changed later](https://support.atlassian.com/atlassian-ai-gateway/docs/authenticate-with-a-service-account/).
+   Look on the account's Credentials tab whether it names an end.
+4. **On each machine,** make the two directories as for a 3LO app, and write
+   the configuration of `renew-tokens`. It has `"signIn": "service-account"`,
+   and the `app`, `cloudId`, `projects`, `signInDirectory` and `tokenFile` that
+   a 3LO app's has; `clientId` and `callback` are refused. Without `signIn` a
+   configuration means a 3LO app.
+5. **Hand the credential over** in the file `credential.next` in the sign-in
+   directory, owned by root with mode 600: the client ID on the first line, the
+   secret on the second.
+6. **Run `sign-in-jira <configuration> --ends <date or none>`,** on the Hub's
+   machine first. A dispatcher's needs `--account <account ID>` too, with the
+   ID that the Hub's run showed. The command checks, shows the site, the account
+   and the scopes, and keeps them once the operator types `yes`.
+7. **Turn on the timer** that a 3LO app has: the same unit, once a minute.
+
+**Where the secret lies.** `sign-in.json` in the sign-in directory, which only
+root can enter, holds the client ID and secret together with the account, the
+site, the credential's end and the last renewal. The two are in one file so
+that they are replaced at once. Only `sign-in-jira` and `renew-tokens` read it.
+The Hub or the dispatcher reads the access-token file and nothing else, so what
+it can lose is a token of an hour. The Hub never has a dispatcher's credential.
+The directory stays out of backups and copies, and no secret or token is in a
+log, an error, the status file or an export.
+
+**Setup checks.** The command takes the renewal's lock, trades the credential
+for an access token and asks these in order. It writes nothing before the last
+one, so a refusal leaves the sign-in that was there.
+
+| Asked | Refused |
+| --- | --- |
+| The exchange | Anything but an access token with a life. |
+| Its scopes, from [Atlassian's introspection](https://developer.atlassian.com/cloud/oauth/getting-started/token-introspection/) of the token (`POST https://auth.atlassian.com/introspect`) and from `scope` in the exchange's answer | A token that is not `active`; scopes that introspection does not name; one more or one less than the table of step 3 in either answer. A `scope` that the exchange leaves out is no refusal. |
+| `myself` on the configured site | No answer for this `cloudId`; an `accountType` other than `app`; an `appType` that is given and is not `service`; an account other than the one named or kept. |
+| `accessible-resources` | A list with any other site. An empty list or a refusal (4xx) proves nothing, since Atlassian describes it for 3LO apps only: then the operator confirms that the account has a role on this site alone. |
+| `mypermissions` for `ADMINISTER` | An account that administers the site, or an answer that does not say. |
+| The projects it can see | One that is not served, a served one that is missing, or a list that does not end within ten pages. |
+| The operator, within five minutes | Anything but `yes`. |
+
+No answer, a 429 or a 5xx at any of them also ends the command with nothing
+kept, and says that it can be run again. The site's address, for the page, comes
+from `serverInfo`.
+
+**Renewal.** `renew-tokens` keeps its lock, its deadline of 15 seconds, its
+start at half of the token's life and its way of writing. It sends
+`grant_type=client_credentials` with the ID and the secret as a form to
+`https://auth.atlassian.com/oauth/token`, without a scope or an audience, as
+Atlassian's page shows. The secret is not used up, so asking twice is harmless
+and there are no ten minutes to keep. The order stays: note the attempt, ask,
+write `sign-in.json` with the new token's digest, then the access-token file.
+
+| What goes wrong | What happens |
+| --- | --- |
+| Two runs at once on one machine | The second waits for the lock, finds a fresh token and sends nothing. |
+| Two dispatchers, or a dispatcher and the Hub | Each renews its own credential on its own machine. Nothing is shared and nobody waits. |
+| The process is killed, or the machine restarts | The next run finds no token file that fits `sign-in.json`, or finds it due, and asks anew. |
+| The answer is lost | The next run asks anew, a minute later. The lost token ends by itself. |
+| An outage of Atlassian or the network | The token in use has about half of its life left. The runs go on every minute, and after ten minutes about every three. The status says `waiting`, since when and why. After the token's end the page says "Jira does not answer". |
+| A full disk | The attempt cannot be noted, so nothing is sent. |
+| The answer names other scopes | The new token is not handed on. The status says `waiting` and names the scopes. |
+| A 400, 401 or 403 with the error `invalid_client`, `unauthorized_client`, `invalid_grant` or `access_denied` | The credential was refused: revoked, ended, or its account deleted. The status says `refused` and since when. The runs go on at the pace of an outage, because asking costs nothing and a wrong refusal then heals by itself. Any other refusal counts as `waiting`. |
+| The Hub's database is restored | Nothing: the sign-in is not in it. |
+| An old disk image comes back | Its credential still works unless it was replaced since; then it is `refused`, and the operator hands the current one over. |
+| `sign-in.json` is damaged | Nothing is sent. The operator hands the credential over again, with `--account`. |
+
+**Replacing a credential,** before its end or after a refusal: create a second
+one beside the first, write `credential.next`, run `sign-in-jira`, then revoke
+the first. Until the new one has passed every check, the old one stays in use.
+The command writes `sign-in.json`, the access-token file and the status, and
+deletes `credential.next` last; killed anywhere, it is simply run again. Without
+a `credential.next` it checks the kept credential again, which is also how
+`--ends` is corrected. The Hub and the dispatcher read the token file for each
+request, so nothing restarts.
+
+**After a leak,** revoke the credential first and then replace it. Atlassian's
+pages do not say when access tokens already given out stop, so count on up to an hour; to
+stop them sooner, take the account's Jira role away until the hour is over.
+
+**What the page shows.** The source's row names the account, "service account",
+the last renewal and the credential's end, or "no end known". It comes from the
+status file, which gets `signIn`, `credentialEndsAt` and the state `refused`; a
+dispatcher reports its own as for a 3LO app.
+
+| When | Row | Need for the operator |
+| --- | --- | --- |
+| 30 days before the credential's end | "The Jira credential ends on" and the date | One, open until a new credential is in |
+| Refused | "Jira refused the service account's credential", with the time, and the end if it has passed | One, once it has lasted ten minutes. That is before reading stops, since half of the token's life is left. It closes when a renewal comes through. |
+| Waiting without an answer | "Jira does not answer" once the token has ended | None |
+| Waiting after an answer that is no use: other scopes, or a refusal in words not listed above | "The Jira sign-in cannot be renewed", with the reason | One, once the token has ended |
+
+What stops and what goes on then is the same as
+[when consent ends](#keeping-the-sign-in).
+
+##### What only a live site answers
+
+| Not on Atlassian's pages | What is known, and what the code does until then |
+| --- | --- |
+| Can the account be an issue's assignee? | [Users report](https://community.atlassian.com/forums/Rovo-questions/How-to-assign-Jira-work-item-to-a-Service-account-using-Jira/qaq-p/3193028) that it can, by hand and by account ID, though automation rules do not offer it. Atlassian's own pages do not say. If a live site says no, step 6 is designed anew for such sites before it is built. |
+| Does the history tell it from a person? | Jira's [API description](https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/) gives a user the `accountType` `app` and the `appType` `service` for a service account; a change's author has only the `accountType`. So the Hub knows its own account by its ID, and never takes an `app` for a person. |
+| Does introspection name exactly the chosen scopes? | Its page speaks of OAuth tokens in general. Anything else is refused at setup. |
+| Do access tokens end when their credential is revoked, or when a newer one is issued? | Not said. The code relies on neither: each machine has its own credential and replaces its token long before the end. |
+| Does a client credential end? | The page on creating one names no end, but the [administration API](https://developer.atlassian.com/cloud/admin/api-access/rest/api-group-service-account/) has an optional `expiresAt` for it. So `--ends` must be given, also as `none`. |
+| Which words refuse a revoked credential? | Not said. Unknown words count as `waiting`, whose reason names the status, and raise a need at the token's end. |
+| Which request limits count? | The [page on limits](https://developer.atlassian.com/cloud/jira/platform/rate-limiting/) names 3LO apps and API tokens, not this. The Hub keeps its own budget and obeys a 429 as always. |
+| Does the Free plan have service accounts? | [One page](https://support.atlassian.com/user-management/docs/understand-service-accounts/) gives every organization five free, and names Guard Standard and Enterprise as the plans they are for. They take no Jira seat. |
+
+##### A scoped API token, only if its scopes can be read
+
+It would serve an organization without centralized user management. It is built
+only if a live site shows that introspection names such a token's scopes. The
+administration API lists them too, but needs a key of the whole organization,
+which the Hub does not ask for. If introspection does not name them, this kind
+is left out, since setup could not tell a token that reads from one that writes,
+and such a site uses a 3LO app.
+
+If it is built: `"signIn": "api-token"`, one line in `credential.next`, `--ends`
+with a date at most 365 days off, the same command, checks, page and need. The
+token is sent as `Bearer`. `renew-tokens` cannot renew it; it only puts a
+missing token file back from `sign-in.json`.
 
 #### Open before the first customer
 
@@ -479,8 +601,22 @@ and Linear issues as before.
    not offer, and history that shows a write late.
 7. **Write-back:** statuses on publication, the pull request comment and
    follow-ups.
-8. **Sign-in with a service account:** the client-credential exchange or a
-   scoped token, into the same access-token file and through the same checks.
+8. **Sign-in with a service account,** [as above](#second-a-service-account):
+   `sign-in-jira` with its checks, and the client credential in `renew-tokens`.
+   Proved against the fake authorization server: every row of the renewal's
+   table; a kill before and after each write of the command; two processes at
+   once; every refusal of the setup checks; and planted secrets that appear in
+   no log, error or status file.
+   - It shares with step 5 the lock and the replacing of files, the setup
+     check's requests, the status file, the unit and the fake server. If they are
+     not on `main` yet, step 8 brings them, and step 5 builds on them.
+   - It does not wait for the consent command, the callback, a dispatcher's
+     report, the live proof of a 3LO app or
+     [Atlassian's answer](#open-before-the-first-customer) about them.
+   - The page's row and its needs require step 4. Whichever of steps 5 and 8
+     comes to them first builds them for both ways.
+   - A scoped API token is a pull request of its own, after the live proof.
+9. **Webhooks,** the administrator's form, after steps 4 and 8.
 
 Steps 1 to 3 were worth doing without Jira: they remove Linear-only
 assumptions and carry no Jira risk.
@@ -490,7 +626,8 @@ assumptions and carry no Jira risk.
 | 4 | No: a fake Jira and a token file | Now |
 | 5 | No: a fake authorization server. Its live proof needs Jig's own site, the account and its apps | Now |
 | 6, 7 | No: the fake Jira. Their live proof needs 5 | After 4, when a team on Jira has a start date |
-| 8 | No: the same fake authorization server. Its live proof needs a service account | After 5 |
+| 8 | No: the same fake authorization server. Its live proof needs a service account | Now, before 9 |
+| 9 | No: signed deliveries made by the test. Its live proof needs a public address | After 4 and 8 |
 
 **Testing without a team's Jira.** The adapter's fake transport, and a
 small fake Jira server whose requests and answers are checked against
@@ -502,11 +639,9 @@ one account made for the Hub, a read app and a write app for each of two
 dispatchers, proves what fakes cannot: the
 claim race, transitions, how soon history shows a write, how far search lags,
 that a used refresh token is accepted again within the 10 minutes, and that a
-callback on a private address is accepted. For the service account it proves
-whether one can be assigned issues, whether the issue's history tells it from
-a person, and whether each kind of credential reports its scopes. Atlassian's
-pages do not say whether the Free plan offers service accounts or whether one
-can be an assignee.
+callback on a private address is accepted. For the service account it
+answers [what Atlassian's pages leave open](#what-only-a-live-site-answers), and
+the answers replace that table.
 
 ## Left out
 
@@ -517,6 +652,10 @@ can be an assignee.
   refuses to hand over a credential, or Atlassian's answer to
   [the open question](#open-before-the-first-customer) asks for one app for
   everybody.
+- **A signed key instead of a client secret** (`private_key_jwt`) for the
+  service account. Atlassian's administration API has it, but only for an
+  organization that has it enabled. Revisit it when a customer forbids
+  shared secrets.
 - **Personal API tokens,** and a 3LO app consented to by somebody on the team.
   Both act as that person, and stop working when they leave.
 - **Connect apps.** Atlassian no longer accepts new ones, and their support
