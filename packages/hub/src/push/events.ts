@@ -11,6 +11,7 @@ import {
 } from "@jig/protocol/web-push";
 import { awaitsApproval } from "../adapters/viewer/attempt-facts.ts";
 import { readinessOf } from "../adapters/viewer/merge-facts.ts";
+import { sharedCheckKey } from "../storage/standing-waits.ts";
 import type { StoredMergeWish } from "../storage/merge-wish-rows.ts";
 import type { WorkItem } from "../storage/work-items.ts";
 
@@ -106,6 +107,21 @@ function followupEvent(ctx: InspectContext): PushCandidateEvent | undefined {
   };
 }
 
+/** What a person is told of the repair rounds, once for each key. All pull
+ * requests that wait for one check of a base branch have the same one. */
+function repairKeys(work: WorkItem, repoId: string): readonly string[] {
+  const decision = work.repair?.decision;
+  if (decision?.kind !== "person") return [];
+  const key = `repair:${work.workId}:${work.attempt?.number ?? 0}:${decision.reason}`;
+  if (!("checks" in decision)) return [key];
+  const { waitingFor, checks, baseBranch, deadlineAtMs } = decision;
+  if (waitingFor !== "base-red" || !checks.length)
+    return [`${key}:${waitingFor}:${deadlineAtMs}`];
+  return checks.map(
+    (check) => `base-red:${sharedCheckKey(repoId, baseBranch, check)}`,
+  );
+}
+
 function parkedEvents(
   ctx: InspectContext,
   escalatedReservations: readonly string[],
@@ -135,17 +151,15 @@ function parkedEvents(
       serial,
     });
   }
-  if (work.repair?.decision.kind === "person") {
-    const attemptNo = work.attempt?.number ?? 0;
+  for (const key of repairKeys(work, repoId))
     events.push({
       workId: work.workId,
       kind: "need-parked",
-      dedupKey: `need-parked:repair:${work.workId}:${attemptNo}:${work.repair.decision.reason}`,
+      dedupKey: `need-parked:${key}`,
       repoId,
       path: `/#work/${encodedId}`,
       serial,
     });
-  }
   return events;
 }
 

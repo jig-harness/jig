@@ -5,6 +5,7 @@ import { h, sourceLink, svg } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { othersReady } from "./merge-order.ts";
 import { recordLinks } from "./record-presentation.ts";
+import { clock } from "./work-time.ts";
 
 /** The pull request, its issue, and the commit and branch it is about. */
 export function mergeIdentity(row: ViewerRowUpdate): HTMLElement {
@@ -24,6 +25,25 @@ export function mergeIdentity(row: ViewerRowUpdate): HTMLElement {
           h("code", "", target.baseRef),
         ]
       : []),
+  );
+}
+
+/** Whose work it is, where the Hub had no part in it, and how long it has been
+ * ready to merge. */
+export function mergeStanding(
+  row: ViewerRowUpdate,
+  ready: boolean,
+  now: number,
+): HTMLElement | undefined {
+  const { openedOutside, readySinceMs } = row;
+  const wait = ready && readySinceMs !== undefined;
+  if (!openedOutside && !wait) return undefined;
+  return h(
+    "p",
+    "merge-origin",
+    openedOutside && "This work was done outside Jig.",
+    openedOutside && wait && " ",
+    wait && h("span", "", "Ready to merge for ", clock(readySinceMs, now), "."),
   );
 }
 

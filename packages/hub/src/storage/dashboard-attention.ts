@@ -9,6 +9,7 @@ import type { SourceItemRef } from "./source-model.ts";
 import { managedPullRoster } from "./followup.ts";
 import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
 import { repairWaitDeadlinesAfter } from "./round-waits.ts";
+import { standingWaitDeadlinesAfter } from "./standing-waits.ts";
 import { parseStoredJson } from "./records.ts";
 import {
   repoHoldLabels,
@@ -154,6 +155,7 @@ export function dashboardDeadline(db: Queries, nowMs: number): number {
       UNION ALL SELECT min(at) FROM (${followupWaitDeadlinesAfter(nowMs)})
       UNION ALL SELECT min(at) FROM (${readinessDeadlinesAfter(nowMs)})
       UNION ALL SELECT min(at) FROM (${repairWaitDeadlinesAfter(nowMs)})
+      UNION ALL SELECT min(at) FROM (${standingWaitDeadlinesAfter(nowMs)})
       UNION ALL SELECT min(${wishUntil}) FROM merge_wish WHERE p='work'
         AND json_extract(body,'$.wish.stage') IN ('waiting','checking','sending') AND ${wishUntil}>${nowMs}
     )

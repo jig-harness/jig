@@ -13,7 +13,7 @@ import {
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
-import { first, type Queries } from "./connection.ts";
+import { first, type Queries, storedInteger } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { FOLLOWUP_WAIT, followupWaitUntil } from "./followup-waits.ts";
 import { holdsWork } from "./lapse.ts";
@@ -47,6 +47,8 @@ import { hasRetrySlot } from "./retry.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { readUpToDate } from "./source-reads.ts";
 import { eventBody } from "./source-events.ts";
+import { readsClosed } from "./source-facts.ts";
+import { observationEntity } from "./source.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 import type { WorkRepository } from "./work-repositories.ts";
@@ -61,6 +63,9 @@ const THROTTLED = "released:tracker-rate-limited";
 const INELIGIBLE = "released:source-ineligible";
 /** And when the agent's account had no budget left before the launch. */
 const UNFUNDED = "released:runner-budget-exhausted";
+/** How many such refusals in a row reach a person while the Hub's own reads show
+ * neither a hold nor a close. */
+const MAX_SOURCE_REFUSALS = 3;
 /** What a follow-up settles: a comment on the issue and its end, and an issue
  * for everything the change left for later. */
 export const FOLLOWUP_ARMS = ["tracker", "deferrals"] as const;
@@ -78,10 +83,10 @@ export type FollowupState =
   | { readonly kind: "due"; readonly followup: Followup; readonly repo: string }
   /** A request limit kept it from starting, and says until when. */
   | { readonly kind: "waiting"; readonly untilMs: number }
-  /** `person` says that the Hub tried often enough. */
-  | {
-      readonly kind: "working" | "unsettled" | "held" | "person" | "done";
-    };
+  /** The Hub tried often enough. `refused` says that machines keep finding the
+   * issue held or closed, which the Hub's own reads do not show. */
+  | { readonly kind: "person"; readonly refused?: true }
+  | { readonly kind: "working" | "unsettled" | "held" | "done" };
 
 const isHeldAtSource = (
   tx: Queries,
@@ -182,8 +187,9 @@ function attemptsOn(tx: Queries, workId: string) {
     isFollowup: bigint;
     launched: bigint;
     waited: bigint;
+    granted_ms: bigint;
   }>(
-    sql`SELECT a.terminal,json_extract(o.payload,'$.followup') IS NOT NULL AS isFollowup,
+    sql`SELECT a.terminal,a.granted_ms,json_extract(o.payload,'$.followup') IS NOT NULL AS isFollowup,
       EXISTS (SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
         AND e.attempt_no=a.attempt_no AND e.effect_kind='launch') AS launched,
       EXISTS (SELECT 1 FROM event_record AS v WHERE v.p='work' AND v.family=${FOLLOWUP_WAIT}
@@ -205,7 +211,60 @@ function attemptsOn(tx: Queries, workId: string) {
       terminal !== THROTTLED &&
       !(launched !== 1n && (terminal === INELIGIBLE || terminal === UNFUNDED)),
   ).length;
-  return { prior, tries };
+  const refusedAtMs = ends
+    .slice(ends.findLastIndex(({ launched }) => launched === 1n) + 1)
+    .filter(({ terminal }) => terminal === INELIGIBLE)
+    .at(-MAX_SOURCE_REFUSALS)?.granted_ms;
+  return {
+    prior,
+    tries,
+    /** When the first of the latest refusals at the source was tried, once
+     * there are enough of them. */
+    refusedSinceMs:
+      refusedAtMs === undefined
+        ? undefined
+        : storedInteger(refusedAtMs, "attempt.granted_ms"),
+  };
+}
+
+/** Whether a read of the Hub after `sinceMs` showed the issue held by a label,
+ * or showed it closed when it was open before. A merge closes most issues, so
+ * one that was closed all along explains no refusal. */
+function issueSeenStoppedSince(
+  tx: Queries,
+  { issue }: Followup,
+  sinceMs: number,
+  holdLabels: RepoHoldLabels,
+): boolean {
+  const ref = sourceItemOf(issue);
+  if (!ref) return false;
+  const reads = sql`FROM observation WHERE p=${ref.partition} AND source='tracker'
+    AND event_id=${observationEntity("trusted", ref.item)}`;
+  const closed = readsClosed(sql`details`);
+  const since = tx.all<{ closed: bigint; labels: string | null }>(
+    sql`SELECT DISTINCT CASE WHEN ${closed} THEN 1 ELSE 0 END AS closed,
+      json_extract(details,'$.observation.issueLabels') AS labels
+      ${reads} AND observed_ms>${sinceMs}`,
+  );
+  const before = first<{ closed: bigint }>(
+    tx,
+    sql`SELECT CASE WHEN ${closed} THEN 1 ELSE 0 END AS closed
+      ${reads} AND observed_ms<=${sinceMs} ORDER BY revision DESC LIMIT 1`,
+  );
+  const isHeld = ({ labels }: { labels: string | null }) => {
+    const names = labels === null ? [] : parseStoredJson(labels);
+    return (
+      Array.isArray(names) &&
+      holdLabels !== null &&
+      matchedHoldLabel(names.map(String), holdLabels) !== undefined
+    );
+  };
+  const wasOpen = [...(before ? [before] : []), ...since].some(
+    (read) => read.closed === 0n,
+  );
+  return (
+    since.some(isHeld) || (wasOpen && since.some((read) => read.closed === 1n))
+  );
 }
 
 /** A report already reconciled by this Hub is evidence of one of this
@@ -343,6 +402,25 @@ export function followupRuns(
   );
 }
 
+/** Whether the Hub hands the follow-up to a person: after enough tries, or
+ * after enough refusals that its own reads do not explain. */
+function followupHandover(
+  tx: Queries,
+  workId: string,
+  followup: Followup,
+  { tries, refusedSinceMs }: ReturnType<typeof attemptsOn>,
+): Extract<FollowupState, { kind: "person" }> | undefined {
+  const isSpent = tries >= FOLLOWUP_TRIES;
+  if (!isSpent && refusedSinceMs === undefined) return undefined;
+  if (hasRetrySlot(tx, workId)) return undefined;
+  if (isSpent) return { kind: "person" };
+  const holdLabels = repoHoldLabels(tx, pullRepositoryId(workId));
+  return refusedSinceMs === undefined ||
+    issueSeenStoppedSince(tx, followup, refusedSinceMs, holdLabels)
+    ? undefined
+    : { kind: "person", refused: true };
+}
+
 /** Where the follow-up of a pull request stands. Undefined until a read found
  * it merged, and for one that the Hub does not look after. The offer sweep
  * needs only due work and can share its read of opening effects. */
@@ -358,7 +436,8 @@ export function followupState(
   const ref = workId.startsWith("pull:") ? sourceItemOf(workId) : undefined;
   const settled = ref && settlementOf(tx, ref);
   if (settled?.outcome !== "merged" || !ref) return undefined;
-  const { prior, tries } = attemptsOn(tx, workId);
+  const attempts = attemptsOn(tx, workId);
+  const { prior } = attempts;
   if (options?.dueOnly && prior) return undefined;
   const [opened] = managedPulls(tx, ref, options?.openings());
   if (!opened) return undefined;
@@ -376,8 +455,8 @@ export function followupState(
   );
   if (unsettled) return { kind: "unsettled" };
   if (followupHeld(tx, ref, workId, followup, nowMs)) return { kind: "held" };
-  if (tries >= FOLLOWUP_TRIES && !hasRetrySlot(tx, workId))
-    return { kind: "person" };
+  const handover = followupHandover(tx, workId, followup, attempts);
+  if (handover) return handover;
   const untilMs = followupWaitUntil(tx, workId, nowMs);
   if (untilMs !== undefined) return { kind: "waiting", untilMs };
   return { kind: "due", followup, repo: opened.repoId.toLowerCase() };

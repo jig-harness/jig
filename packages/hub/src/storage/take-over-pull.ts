@@ -480,8 +480,11 @@ export function takeOverOperations(
   held: HeldSources,
   served: RepairServing,
 ) {
+  const policy = mergeAuthorPolicyOperations(mutate, read, now);
   return {
-    ...mergeAuthorPolicyOperations(mutate, read, now),
+    configureMergeAuthors: policy.configureMergeAuthors,
+    mergeAuthors: policy.mergeAuthors,
+
     /** The open pull requests of these authors that would get a round, if the
      * Hub looked after them, the oldest first. */
     pullsToAdopt(

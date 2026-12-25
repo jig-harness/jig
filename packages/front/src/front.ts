@@ -4,6 +4,7 @@
 import {
   FOLLOWUP_WRITES_HEADER,
   PAUSED_LANE_HEADER,
+  PULL_STANDING_HEADER,
   WORK_PARENT_REF_HEADER,
 } from "@jig/protocol/contract";
 import {
@@ -92,6 +93,7 @@ const PASSED = [
   "x-jig-attempt-decline",
   FOLLOWUP_WRITES_HEADER,
   PAUSED_LANE_HEADER,
+  PULL_STANDING_HEADER,
   "x-jig-work-ran-on",
   "x-jig-work-change-areas",
   "x-jig-work-rounds",

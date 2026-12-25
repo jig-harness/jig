@@ -162,6 +162,15 @@ export const EVENT_FAMILIES = {
     writers: [],
     readers: ["OP-VIEW-02", "OP-VIEW-03"],
   },
+  "round-standing-wait": {
+    name: "round-standing-wait",
+    entity: "Managed pull, in its repository partition",
+    binding: "The pull",
+    body: "What only a change from outside ends: the reason, the comparison, and each run waited for with its start. Only the current wait is kept.",
+    bodyFields: ["reason", "headSha", "baseSha", "baseBranch", "waits"],
+    writers: ["OP-SRC-03"],
+    readers: ["OP-VIEW-02", "OP-VIEW-03"],
+  },
   "reviewer-health": {
     name: "reviewer-health",
     entity: "The managed base, in its repository partition",
