@@ -1,0 +1,12 @@
+### Changed
+
+- **The Hub keeps answering while its disk is slow (jig#4867).** On SQLite, a
+  decision waited three times for the disk (recovery log, database, run file)
+  and held up every other request meanwhile. The Hub now waits for these
+  flushes beside its loop. What is safe stays the same: a decision is answered
+  only after all three are on the disk, in the same order, and a flush that
+  fails pauses the Hub. A wait above 100 ms is logged as `hub.storage-wait`
+  with the name of the file, no longer as a loop stall. A request that finds
+  its lane full while the Hub writes waits its turn instead of getting
+  `hub-busy`. Folding a full log still holds the loop for a moment.
+  **Consumer action:** none.

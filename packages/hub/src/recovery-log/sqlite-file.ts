@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { observeLoopPass } from "../adapters/loop-stalls.ts";
 import { openAlone, unreadable } from "../storage/alone.ts";
+import { walFlusher } from "../storage/disk-flush.ts";
 import anchorSchema from "./anchor.sql" with { type: "text" };
 import {
   type CoordinatorRow,
@@ -309,8 +310,18 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     copyDb && copyPath
       ? mirroredDb(connection.db, copyDb, copyPath)
       : connection.db;
+  const primary = connection.db;
+  const wal = walFlusher(path);
+  const copyWal = copyPath === undefined ? undefined : walFlusher(copyPath);
   let last: LastWrite | undefined;
   let stopped = false;
+  /** Pending while a write waits for the disk between its two commits, or
+   * before it is acknowledged. Nothing else may use the connections then. */
+  let writing: Promise<void> | undefined;
+
+  /** Run in this very turn, unless a write is waiting for the disk. */
+  const whenIdle = <T>(run: () => T): T | Promise<T> =>
+    writing ? writing.then(() => whenIdle(run)) : run();
 
   function refuse(error: unknown) {
     const fault = faultOf(error, path);
@@ -437,6 +448,7 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       const current = requireCurrent(fence);
       if (!current.ok) return current;
       // Never note a copy as a change of this Hub's own.
+      requireUntouched(fence);
       requireNoted();
       noteChanging(path, settledChanges(path) ?? 0);
       folder.query("PRAGMA wal_checkpoint(PASSIVE)").all();
@@ -467,31 +479,56 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     if (emptied.ok && walSalts(path) !== before && copyEmptied) foldDue = false;
   }
 
+  /** Both files as they are now, after a write under this fence. */
+  const written = (fence: RecoveryFence): LastWrite => ({
+    fence: { ...fence },
+    main: stamp(path),
+    wal: stamp(walFile(path)),
+    ...(copyPath === undefined
+      ? {}
+      : { copyMain: stamp(copyPath), copyWal: stamp(walFile(copyPath)) }),
+  });
+
   function afterCommit(fence: RecoveryFence) {
-    // The first write of a run folds. An older copy of the main file then never
-    // equals the one in use, whatever the copy program compares.
-    if (!last || !matchesFence(last.fence, fence)) foldDue = true;
     if (
       walSize(path) > walLimitBytes ||
       (copyPath !== undefined && walSize(copyPath) > walLimitBytes)
     )
       foldDue = true;
+    if (!foldDue) return;
     try {
-      if (foldDue) fold(fence);
+      fold(fence);
     } finally {
       // A fold that found the log busy changed nothing, and is due again.
-      last = {
-        fence: { ...fence },
-        main: stamp(path),
-        wal: stamp(walFile(path)),
-        ...(copyPath === undefined
-          ? {}
-          : {
-              copyMain: stamp(copyPath),
-              copyWal: stamp(walFile(copyPath)),
-            }),
-      };
+      last = written(fence);
     }
+  }
+
+  /** Run one write inside the transaction that was just begun. */
+  function decide<T>(
+    expected: RecoveryFence,
+    run: () => RecoveryResult<T>,
+  ): RecoveryResult<T> {
+    const current = requireCurrent(expected);
+    if (!current.ok) return current;
+    requireUntouched(expected);
+    const changed = run();
+    if (changed.ok) countChange(db);
+    return changed;
+  }
+
+  const mainFiles = () => ({
+    main: stamp(path),
+    copyMain: copyPath === undefined ? "" : stamp(copyPath),
+  });
+
+  /** A copy that arrived during the commit may have destroyed the entry. */
+  function requireSameFiles(before: ReturnType<typeof mainFiles>) {
+    const { main, copyMain } = mainFiles();
+    if (main !== before.main) throw new RecoveryLogFault("log-replaced", path);
+    if (copyPath !== undefined && copyMain !== before.copyMain)
+      throw new RecoveryLogFault("log-replaced", copyPath);
+    requireInPlace();
   }
 
   /** Commit what `run` accepts. A refusal rolls back. */
@@ -500,45 +537,148 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     run: () => RecoveryResult<T>,
   ): RecoveryResult<T> {
     if (stopped) return failure("unavailable");
-    let main = "";
-    let copyMain = "";
+    let files = { main: "", copyMain: "" };
     try {
       const result = inTransaction("BEGIN IMMEDIATE", () => {
-        const current = requireCurrent(expected);
-        if (!current.ok) return current;
-        requireUntouched(expected);
-        main = stamp(path);
-        copyMain = copyPath === undefined ? "" : stamp(copyPath);
-        const changed = run();
-        if (changed.ok) countChange(db);
-        return changed;
+        files = mainFiles();
+        return decide(expected, run);
       });
-      // A copy that arrived during the commit may have destroyed the entry.
-      if (result.ok && stamp(path) !== main)
-        throw new RecoveryLogFault("log-replaced", path);
-      if (result.ok && copyPath !== undefined && stamp(copyPath) !== copyMain)
-        throw new RecoveryLogFault("log-replaced", copyPath);
-      if (result.ok) requireInPlace();
+      if (result.ok) requireSameFiles(files);
       return result;
     } catch (error) {
       return stop(error);
     }
   }
 
-  /** Commit as the holder of the fence, who then looks after both files. */
-  function write<T>(
+  /** SQLite leaves the flush after a commit to `walFlusher` under NORMAL. Every
+   * other transaction keeps FULL. */
+  const flushAtCommit = (level: "FULL" | "NORMAL") =>
+    db.run(`PRAGMA synchronous=${level}`);
+
+  /** Commit the open transaction on the copy and wait for its disk. */
+  async function commitCopy(flush: (wait: string) => Promise<void>) {
+    try {
+      observeLoopPass("storage.recovery-copy-flush", () =>
+        copyDb?.run("COMMIT"),
+      );
+      const copyWalStamp = stamp(walFile(copyPath ?? ""));
+      await flush("storage.recovery-copy-flush");
+      return copyWalStamp;
+    } catch (error) {
+      throw faultOf(error, copyPath ?? path);
+    }
+  }
+
+  /** Commit what `run` accepts and wait for the disk off this thread, the log
+   * first and then its copy. The copy commits only once the log is durable, so
+   * a power cut never leaves an entry in the copy alone. */
+  async function commitFlushed<T>(
     expected: RecoveryFence,
     run: () => RecoveryResult<T>,
-  ): RecoveryResult<T> {
-    const result = commit(expected, run);
-    if (!result.ok) return result;
+  ): Promise<RecoveryResult<T>> {
+    flushAtCommit("NORMAL");
     try {
-      afterCommit(expected);
-    } catch (error) {
-      // The commit stands, so the caller hears of it. The next call is refused.
-      stop(error);
+      requireInPlace();
+      observeLoopPass("storage.recovery-lock-wait", () =>
+        db.run("BEGIN IMMEDIATE"),
+      );
+      const files = mainFiles();
+      const result = decide(expected, run);
+      if (!result.ok) return result;
+      observeLoopPass("storage.recovery-flush", () => primary.run("COMMIT"));
+      // What changes the files from here on is not this write.
+      let done = written(expected);
+      await wal.flush("storage.recovery-flush");
+      if (copyWal) done = { ...done, copyWal: await commitCopy(copyWal.flush) };
+      requireSameFiles(files);
+      // The first write of a run folds. An older copy of the main file then
+      // never equals the one in use, whatever the copy program compares.
+      if (!last || !matchesFence(last.fence, expected)) foldDue = true;
+      last = done;
+      return result;
+    } finally {
+      for (const one of [primary, copyDb])
+        if (one?.inTransaction) one.run("ROLLBACK");
+      flushAtCommit("FULL");
     }
-    return result;
+  }
+
+  /** Commit as the holder of the fence, who then looks after both files. */
+  async function write<T>(
+    expected: RecoveryFence,
+    run: () => RecoveryResult<T>,
+  ): Promise<RecoveryResult<T>> {
+    while (writing) await writing;
+    if (stopped) return failure("unavailable");
+    const turn = Promise.withResolvers<void>();
+    writing = turn.promise;
+    try {
+      const result = await commitFlushed(expected, run);
+      if (!result.ok) return result;
+      try {
+        afterCommit(expected);
+      } catch (error) {
+        // The commit stands, so the caller hears of it. The next call is refused.
+        stop(error);
+      }
+      return result;
+    } catch (error) {
+      return stop(error);
+    } finally {
+      writing = undefined;
+      turn.resolve();
+    }
+  }
+
+  function hold<T>(
+    expected: RecoveryFence,
+    emit: () => RecoveryResult<T>,
+  ): RecoveryResult<T> {
+    if (stopped) return failure("unavailable");
+    try {
+      return inTransaction("BEGIN IMMEDIATE", () => {
+        const current = requireCurrent(expected);
+        if (!current.ok) return current;
+        requireUntouched(expected);
+        try {
+          return emit();
+        } catch {
+          return failure("unavailable");
+        }
+      });
+    } catch (error) {
+      return stop(error);
+    }
+  }
+
+  function read<T>(
+    run: () => RecoveryResult<T>,
+    expected?: RecoveryFence,
+  ): RecoveryResult<T> {
+    if (stopped) return failure("unavailable");
+    try {
+      return inTransaction("BEGIN", () => {
+        const current = expected
+          ? requireCurrent(expected)
+          : success(undefined);
+        return current.ok ? run() : current;
+      });
+    } catch (error) {
+      return refuse(error);
+    }
+  }
+
+  function closeNow() {
+    try {
+      if (last && !stopped) fold(last.fence);
+    } catch (error) {
+      refuse(error);
+    } finally {
+      wal.close();
+      copyWal?.close();
+      copy?.connection.close();
+      close();
+    }
   }
 
   return {
@@ -546,52 +686,18 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     commit,
     write,
     /** Run `emit` while no other process can move the fence. */
-    hold<T>(
-      expected: RecoveryFence,
-      emit: () => RecoveryResult<T>,
-    ): RecoveryResult<T> {
-      if (stopped) return failure("unavailable");
-      try {
-        return inTransaction("BEGIN IMMEDIATE", () => {
-          const current = requireCurrent(expected);
-          if (!current.ok) return current;
-          requireUntouched(expected);
-          try {
-            return emit();
-          } catch {
-            return failure("unavailable");
-          }
-        });
-      } catch (error) {
-        return stop(error);
-      }
-    },
-    read<T>(run: () => RecoveryResult<T>, expected?: RecoveryFence) {
-      if (stopped) return failure("unavailable");
-      try {
-        return inTransaction("BEGIN", () => {
-          const current = expected
-            ? requireCurrent(expected)
-            : success(undefined);
-          return current.ok ? run() : current;
-        });
-      } catch (error) {
-        return refuse(error);
-      }
-    },
+    hold: <T>(expected: RecoveryFence, emit: () => RecoveryResult<T>) =>
+      whenIdle(() => hold(expected, emit)),
+    read: <T>(run: () => RecoveryResult<T>, expected?: RecoveryFence) =>
+      whenIdle(() => read(run, expected)),
     /** The next write empties the write-ahead log of what was deleted. */
     emptyLog() {
       foldDue = true;
     },
+    /** A write that still waits for the disk ends first. */
     close() {
-      try {
-        if (last && !stopped) fold(last.fence);
-      } catch (error) {
-        refuse(error);
-      } finally {
-        copy?.connection.close();
-        close();
-      }
+      if (writing) void writing.then(closeNow);
+      else closeNow();
     },
   };
 }

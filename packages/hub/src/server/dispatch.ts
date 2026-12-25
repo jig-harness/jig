@@ -559,7 +559,10 @@ async function authenticateRequest(
         )
       : undefined;
   scope.check();
-  const releaseAuth = context.lanes.authentication(route.lane);
+  const releaseAuth = await context.lanes.authentication(
+    route.lane,
+    scope.deadline.signal,
+  );
   try {
     if (prepared) {
       await checkChallenge(
@@ -627,7 +630,10 @@ async function runRequest(
           ),
       );
       scope.check();
-      const leave = context.lanes.execution(route.lane);
+      const leave = await context.lanes.execution(
+        route.lane,
+        scope.deadline.signal,
+      );
       try {
         if (request.principal.kind === "challenge") {
           context.challengeQuota(

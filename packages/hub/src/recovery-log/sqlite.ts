@@ -343,7 +343,7 @@ export function openSqliteRecoveryCoordinator(
       )
       .get(instanceId)?.latest ?? undefined;
   /** Read what the log holds of an instance that it knows. */
-  const known = <T>(instanceId: string, read: () => T): RecoveryResult<T> =>
+  const known = <T>(instanceId: string, read: () => T) =>
     validText(instanceId)
       ? file.read(() => {
           const fence = readFence(db, instanceId);
