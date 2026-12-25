@@ -26,6 +26,8 @@ const word = readFileSync("rules/word.txt", "utf8").trim();
 const n = readFileSync("a.md", "utf8").split(word).length - 1;
 console.log(JSON.stringify({ counts: { word: { "a.md": n } } }));
 `;
+/** The file that pins the command's tools. */
+const PINS = ["tools.lock"];
 const words = {
   name: "words",
   format: "json",
@@ -33,13 +35,14 @@ const words = {
 };
 const wiring = {
   ...defaultWiring,
-  counters: [{ ...words, repeatable: true }],
+  counters: [{ ...words, repeatable: PINS }],
   support: ["count.ts", "rules"],
 };
 const base = (at?: string) => ({
   "count.ts": countScript(at),
   "rules/word.txt": "cat\n",
   ".gitignore": "*.local\n",
+  "tools.lock": "counter 1.0\n",
   "a.md": "cat cat dog\n",
 });
 
@@ -77,7 +80,7 @@ describe("the merge base", () => {
 
   test.each([
     ["does not say that it is repeatable", undefined],
-    ["is said not to be repeatable", false],
+    ["names a file that neither tree has", ["absent.lock"]],
   ])("is counted again when one command %s", (_, repeatable) => {
     const counters = [
       ...wiring.counters,
@@ -87,30 +90,54 @@ describe("the merge base", () => {
     expect(gate(r, 0)).toMatchObject({ head: 2, base: 4 });
   });
 
+  test("is counted again when the change upgrades a pinned tool, and once after that", () => {
+    const r = repo(base(), wiring);
+    r.write("tools.lock", "counter 2.0\n");
+    r.commit("upgrade the counter");
+    expect(gate(r, 0)).toMatchObject({ head: 1, base: 2 });
+    // The upgrade is merged, and the next change starts from it.
+    expect(sh(r.dir, "git", ["branch", "-f", "main"]).code).toBe(0);
+    r.write("b.md", "new\n");
+    r.commit("add a document");
+    expect(gate(r, 0)).toMatchObject({ head: 1, base: 1 });
+  });
+
   test.each([
     ["only the change calls its command repeatable", words],
     [
       "the base calls another command repeatable",
-      { ...words, repeatable: true, command: [...words.command, "--old"] },
+      { ...words, repeatable: PINS, command: [...words.command, "--old"] },
     ],
-    ["the base has no such counter", { ...words, repeatable: true, name: "x" }],
+    ["the base has no such counter", { ...words, repeatable: PINS, name: "x" }],
+    [
+      "the base names another file that pins its tools",
+      { ...words, repeatable: ["a.md"] },
+    ],
   ])("is counted again when %s", (_, before) => {
     const r = repo(base(), { ...wiring, counters: [before] });
     r.write("ratchet.json", JSON.stringify(wiring));
     r.commit("change the wiring");
     // A changed command and a dropped counter are loosenings of their own.
-    expect(gate(r, before === words ? 0 : 1)).toMatchObject({
+    const isSameCounter =
+      before.name === words.name &&
+      before.command.length === words.command.length;
+    expect(gate(r, isSameCounter ? 0 : 1)).toMatchObject({
       head: 1,
       base: 2,
     });
   });
 
-  test("is not counted when a counter's repeatable is no boolean", () => {
-    const counters = [{ ...words, repeatable: "yes" }];
+  const malformed = "a counter or config entry is malformed";
+  test.each([
+    ["is no list", true, malformed],
+    ["names no file", [], malformed],
+    ["leaves the repository", ["../tools.lock"], "inside the repository"],
+  ])("is not counted when a counter's repeatable %s", (_, repeatable, says) => {
+    const counters = [{ ...words, repeatable }];
     const r = repo(base(), { ...wiring, counters });
     const { code, out } = r.ratchet({});
     expectSpawnExit({ exitCode: code, stdout: out, stderr: "" }, 2);
-    expect(out).toContain("a counter or config entry is malformed");
+    expect(out).toContain(says);
   });
 
   test("is counted again when the head's rules changed while it was counted", () => {

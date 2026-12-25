@@ -220,7 +220,7 @@ import {
   runAsync,
   type TextCache,
 } from "./ratchet-fast.ts";
-import { countedOnce } from "./ratchet-base-once.ts";
+import { countedOnce, pinsOf } from "./ratchet-base-once.ts";
 import { parseRatchetOptions, runChangedOnly } from "./ratchet-changed.ts";
 import { fileLineCounts } from "./ratchet-file-lines.ts";
 import { record, trailers } from "./ratchet-common.ts";
@@ -264,7 +264,8 @@ const optionalString = (v: unknown) => v === undefined || typeof v === "string";
 const hasCommand = (c: Record<string, unknown>) =>
   strings(c.command) &&
   c.command.length > 0 &&
-  (c.repeatable === undefined || typeof c.repeatable === "boolean");
+  (c.repeatable === undefined ||
+    (strings(c.repeatable) && c.repeatable.length > 0));
 
 /** Each format's own fields, checked once its name is known. */
 const COUNTER_SHAPES: Record<string, (c: Record<string, unknown>) => boolean> =
@@ -323,7 +324,11 @@ function validated(doc: Record<string, unknown>, where: string): RatchetConfig {
     );
   if (support !== undefined && !strings(support))
     throw new Error(`${where}: "support" must list paths`);
-  const paths = [...configs.map((c: ConfigFile) => c.path), ...(support ?? [])];
+  const paths = [
+    ...configs.map((c: ConfigFile) => c.path),
+    ...(support ?? []),
+    ...counters.flatMap(pinsOf),
+  ];
   const outside = paths.filter((p) => !inRepository(p));
   if (outside.length)
     throw new Error(

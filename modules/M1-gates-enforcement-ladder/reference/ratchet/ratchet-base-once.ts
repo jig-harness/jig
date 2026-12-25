@@ -4,8 +4,10 @@
 // second count repeats the first when the base already holds the head's
 // configuration, which is read from the files here, and when each command
 // counts the same on every run, which only its wiring can state
-// (`repeatable`). A change cannot state it for itself: the base's own wiring
-// must say it too. Anything else, and any doubt, has the base counted twice.
+// (`repeatable`, for the versions of its tools that the named files pin). A
+// change cannot state it for itself: the base's own wiring must say it too, of
+// the same files as they are. Anything else, and any doubt, has the base
+// counted twice.
 import { lstatSync, readdirSync, readFileSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
@@ -60,10 +62,15 @@ function samePath(a: string, b: string, path: string): boolean {
   );
 }
 
+/** The files that pin the tools of a command that counts the same on each run. */
+export const pinsOf = (counter: Counter): readonly string[] =>
+  "command" in counter ? (counter.repeatable ?? []) : [];
+
 /**
- * Whether `tree` holds the head's configuration and support files already:
- * the paths `copyHeadConfiguration` would copy, files git ignores included.
- * Files that cannot be read are not known to be the same.
+ * Whether `tree` holds the head's configuration and support files already (the
+ * paths `copyHeadConfiguration` would copy, files git ignores included) and
+ * every file that pins a command's tools as the head has it. Files that cannot
+ * be read are not known to be the same, and one that is absent pins nothing.
  */
 export function holdsHeadConfiguration(
   root: string,
@@ -74,20 +81,25 @@ export function holdsHeadConfiguration(
     ...config.configs.map((c) => c.path),
     ...(config.support ?? []),
   ];
+  const pins = config.counters.flatMap(pinsOf);
   try {
-    return paths.every((path) => samePath(root, tree, path));
+    return (
+      [...paths, ...pins].every((path) => samePath(root, tree, path)) &&
+      pins.every((path) => entryAt(tree, path) !== "absent")
+    );
   } catch (error) {
     swallow(error, "the base is counted twice, and the copy reports the fault");
     return false;
   }
 }
 
-type CommandCounter = Extract<Counter, { command: string[] }>;
+/** What the wiring states of a command: how it runs, and what pins its tools. */
+const statedOf = (counter: Counter): string | undefined =>
+  pinsOf(counter).length > 0 && "command" in counter
+    ? JSON.stringify([counter.command, counter.repeatable])
+    : undefined;
 
-const repeatable = (counter: Counter): counter is CommandCounter =>
-  "command" in counter && counter.repeatable === true;
-
-/** Whether the head's and the base's wiring both state, for every command, that it counts the same on each run. */
+/** Whether the head's and the base's wiring state the same of every command: that it counts the same on each run. */
 const allRepeatable = (
   config: RatchetConfig,
   baseWiring: RatchetConfig | undefined,
@@ -95,12 +107,10 @@ const allRepeatable = (
   config.counters.every(
     (now) =>
       !("command" in now) ||
-      (repeatable(now) &&
+      (statedOf(now) !== undefined &&
         baseWiring?.counters.some(
           (before) =>
-            before.name === now.name &&
-            repeatable(before) &&
-            JSON.stringify(before.command) === JSON.stringify(now.command),
+            before.name === now.name && statedOf(before) === statedOf(now),
         )),
   );
 

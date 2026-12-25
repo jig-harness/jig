@@ -35,7 +35,8 @@
 // the same files, so the merge base need not be counted twice. It holds here:
 // Biome runs without its server, the type check without --incremental, and the
 // two scripts read only what the files contain. Leave it off a command that
-// caches or reads file times.
+// caches or reads file times. The files it names pin the tools' versions, so a
+// change that upgrades one still has the base counted twice.
 {
   "counters": [
     {
@@ -55,7 +56,7 @@
     {
       "name": "biome",
       "format": "biome-json",
-      "repeatable": true,
+      "repeatable": ["bun.lock", "mise.toml"],
       "command": [
         "biome",
         "lint",
@@ -67,13 +68,13 @@
     {
       "name": "types",
       "format": "tsc",
-      "repeatable": true,
+      "repeatable": ["bun.lock", "mise.toml"],
       "command": ["bun", "check", "--no-pretty", "--all", "-p", "tsconfig.ratchet.json"]
     },
     {
       "name": "skill-authoring",
       "format": "json",
-      "repeatable": true,
+      "repeatable": ["bun.lock", "mise.toml"],
       "per": "file",
       "command": [
         "bun",
@@ -85,7 +86,7 @@
     {
       "name": "voice",
       "format": "json",
-      "repeatable": true,
+      "repeatable": ["bun.lock", "mise.toml"],
       "command": ["bun", "scripts/check-voice.ts", "--json"]
     },
     {
