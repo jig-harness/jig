@@ -150,9 +150,14 @@ test.each([
     await Bun.sleep(0);
     expect(sent).toEqual([]);
     expect(buttons(view.detail)).toEqual(["One more round", "Stop here"]);
+    const said = () => view.detail.querySelector("[role=status]")?.textContent;
+    expect(said()).toContain("A new commit was pushed");
     // Asked again, the question is about the commit the card shows now.
     await press("One more round");
-    expect(view.detail.querySelector("input")?.value).toBe("");
+    expect(said()).toBe("");
+    expect(view.detail.querySelector("input")?.value).toBe(
+      "The last commit was nearly right",
+    );
     await press("Ask for one round");
     await until(() => sent.length > 0);
     expect(sent).toEqual([
@@ -161,6 +166,21 @@ test.each([
     view.dispose();
   },
 );
+
+test("a push that also changes the row says why the question closed", async () => {
+  const { view, press, sent, set } = await inbox(OPERATE, stopped, row);
+  await press("One more round");
+  const why = view.detail.querySelector("input");
+  if (why) why.value = "Nearly right";
+  const next = ONE_MORE.replace("a".repeat(40), "b".repeat(40));
+  set([{ ...stopped, occurrenceId: next }], { ...row, evidenceRevision: 2 });
+  expect(buttons(view.detail)).toEqual(["One more round", "Stop here"]);
+  expect(view.detail.textContent).toContain("A new commit was pushed");
+  expect(sent).toEqual([]);
+  await press("One more round");
+  expect(view.detail.querySelector("input")?.value).toBe("Nearly right");
+  view.dispose();
+});
 
 test("stop here stops the whole drive", async () => {
   const { view, press, sent } = await inbox(OPERATE, stopped, row);
@@ -181,6 +201,7 @@ test("a question about a stop stays open when a new commit comes", async () => {
   const { view, press, sent, set } = await inbox(OPERATE, stopped, row);
   await press("Stop here");
   set([{ ...stopped, occurrenceId: `${ONE_MORE}:next` }], row);
+  expect(view.detail.textContent).not.toContain("A new commit was pushed");
   await press("Stop the rounds");
   await until(() => sent.length > 0);
   expect(sent.map(([kind]) => kind)).toEqual(["work.stop"]);

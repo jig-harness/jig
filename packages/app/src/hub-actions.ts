@@ -224,6 +224,8 @@ const NO_ATTEMPT =
   "Jig names no attempt of this work, so there is none to ask this about.";
 const OTHER_ATTEMPT =
   "Another attempt has started since you chose. Choose again.";
+const OTHER_COMMIT =
+  "A new commit was pushed while this question was open, so it closed and nothing was sent.";
 const outcomes: Record<string, string> = {
   recorded: "recorded. Jig has not applied it yet.",
   applied: "applied.",
@@ -273,6 +275,8 @@ export class HubActions {
   readonly #quick = h("div", "quick-actions");
   readonly #quickReason = h("input");
   #asking: Choice | undefined;
+  /** A push closed the question, until another one is opened. */
+  #overtaken = false;
   /** What the last request asked for, which a refusal is about. */
   #asked: Verb | undefined;
   #quickKey = "";
@@ -408,6 +412,7 @@ export class HubActions {
       this.#reason.value = "";
       this.#quickReason.value = "";
       this.#asking = undefined;
+      this.#overtaken = false;
       this.#reasked = false;
     } else if (row?.attempt !== this.#row?.attempt) this.#askAttemptAgain();
   }
@@ -426,12 +431,16 @@ export class HubActions {
     row: ViewerRowUpdate | undefined,
     settles: Settles | undefined,
   ): void {
+    const asked = this.#asking?.oneMore;
+    const pushed = !!asked && !!settles?.oneMore && asked !== settles.oneMore;
+    if (pushed) this.#overtaken = true;
     if (
-      (settles || this.#earlyRetry(row?.workId)) &&
-      row?.evidenceRevision !== this.#row?.evidenceRevision
+      pushed ||
+      ((settles || this.#earlyRetry(row?.workId)) &&
+        row?.evidenceRevision !== this.#row?.evidenceRevision)
     ) {
       this.#asking = undefined;
-      this.#quickReason.value = "";
+      if (!pushed) this.#quickReason.value = "";
     }
   }
 
@@ -645,11 +654,13 @@ export class HubActions {
     const early = !this.#settles && this.#earlyRetry(this.#row?.workId);
     this.#paintQuick((live || early) && !this.#task.busy && !waiting, early);
     const { message, busy } = this.#task;
-    const painted = JSON.stringify([live, busy, message, intent]);
+    const overtaken = this.#overtaken;
+    const painted = JSON.stringify([live, busy, message, intent, overtaken]);
     if (painted === this.#painted) return;
     this.#painted = painted;
     const content: HTMLElement[] = [];
     if (message) content.push(h("p", "form-error", message));
+    if (overtaken) content.push(h("p", "", OTHER_COMMIT));
     if (intent) content.push(...this.#describeIntent(intent, live));
     replaceWithFocus(this.#status, ...content);
   }
@@ -686,15 +697,6 @@ export class HubActions {
     return row && isSpent(row) ? RETRY_PRESS : undefined;
   }
 
-  /** The open question, while one of `choices` is still what it is about: one
-   * about a hold or a commit that is gone is not asked about another. */
-  #stillAsked(choices: readonly Choice[]): Choice | undefined {
-    const asking = choices.find((one) => same(one, this.#asking));
-    if (this.#asking?.oneMore && !asking) this.#quickReason.value = "";
-    this.#asking = asking;
-    return asking;
-  }
-
   /** The buttons, or the question one of them asks before it sends. */
   #paintQuick(ready: boolean, early = false): void {
     const settles = this.#settles;
@@ -705,7 +707,10 @@ export class HubActions {
       this.#roundPress(verb) ?? (verb === "retry" ? retry : undefined);
     const question = (choice: Choice): string =>
       press(choice.verb)?.ask ?? (row ? askText(choice, row) : "");
-    const asking = this.#stillAsked(choices);
+    // A question about a hold or a commit that is gone is not asked about
+    // another.
+    this.#asking = choices.find((one) => same(one, this.#asking));
+    const asking = this.#asking;
     const elsewhere = settles && choices.length === 0;
     const unnamed = this.#namesNoHold;
     const exact = !!settles || early;
@@ -744,7 +749,8 @@ export class HubActions {
     };
     const turn = (to: Choice | undefined) => {
       this.#asking = to;
-      this.#paintQuick(ready, early);
+      if (to) this.#overtaken = false;
+      this.#paint();
     };
     if (!asking) {
       replaceWithFocus(
