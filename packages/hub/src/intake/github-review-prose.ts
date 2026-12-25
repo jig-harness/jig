@@ -32,20 +32,23 @@ function isSevere(line: string, next = ""): boolean {
   );
 }
 
-/** The lines that stand in no code block. A comment that never closes hides
- * nothing here, so its marks are taken out first. */
-const proseLines = (body: string) =>
-  withoutFencedExamples(body.replaceAll("<!--", ""))
-    .split("\n")
-    .map(withoutLead)
-    .filter(Boolean);
+/** The lines that stand in no code block, read twice: without the comments, and
+ * with their marks taken out, since one that never closes may hide a finding. A
+ * mark can also open or close a code block, so each reading may show a line that
+ * the other does not. */
+const proseReadings = (body: string) =>
+  [body, body.replaceAll("<!--", "")].map((text) =>
+    withoutFencedExamples(text).split("\n").map(withoutLead).filter(Boolean),
+  );
 
 /** Whether a line opens by saying that the review is incomplete. */
 export const saysIncomplete = (body: string): boolean =>
-  proseLines(body).some((line) => INCOMPLETE.test(line));
+  proseReadings(body).some((lines) =>
+    lines.some((line) => INCOMPLETE.test(line)),
+  );
 
 /** Whether a line opens by naming a severe finding. */
 export const namesSevere = (body: string): boolean =>
-  proseLines(body).some((line, index, lines) =>
-    isSevere(line, lines[index + 1]),
+  proseReadings(body).some((lines) =>
+    lines.some((line, index) => isSevere(line, lines[index + 1])),
   );

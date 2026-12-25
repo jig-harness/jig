@@ -497,6 +497,12 @@ const TEXTS: readonly (readonly [string, string, object])[] = [
     signed(`P1: the lock is never released\n\n${bullet(HIGH)}`, E),
     { reasons: ["findings"] },
   ],
+  // This form was never read here, whatever else the review reports.
+  [
+    "a bold high line, a high one held",
+    signed("**High**: the lock is never released", encoded([HIGH])),
+    UNREADABLE,
+  ],
   [
     "a P1 line, a low one held",
     signed("P1: the lock is never released", encoded([mildE])),
@@ -682,6 +688,7 @@ test.each([
   "Critical: none. High: the lock is never released",
   "<!-- cut here\nP1: data loss on restart",
   "> ```\n> an example\nP1: data loss on restart",
+  "<!--\n> ```\n> -->\n> P1: data loss on restart",
 ])(
   "a submitted review that says %j above its record is unreadable",
   async (words) => {
