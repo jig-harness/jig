@@ -181,6 +181,38 @@ test("a reader's median holds only merges they may see, and none that rests on h
   });
 });
 
+test("work that has since reached another repository counts at once, before upkeep restates its day", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using hub = m.hub;
+  await merging(m)(ALPHA, 21, NOON, 1);
+  m.clock.ms = NOON + DAY;
+  await m.settle();
+  const alpha = await m.grantReader([ALPHA.repo], ["health.read"]);
+  const told = {
+    kind: "measured",
+    medianMs: HOUR,
+    count: 1,
+    missing: 0,
+  } as const;
+  expect(medianFor(m, alpha)).toEqual(told);
+
+  // The stored day still names one repository. The work itself names both.
+  const work = deliveryOf(
+    `pull:forge:${ALPHA.repositoryId}:21`,
+    ALPHA.repositoryId,
+    "d",
+  );
+  await m.offer(work, 2, [ALPHA.pull, BETA.pull]);
+  expect(medianFor(m, alpha)).toEqual({ kind: "withheld" });
+  const wide = await m.grantReader(BOTH, ["health.read"]);
+  expect(medianFor(m, wide)).toEqual(told);
+  const [, other] = REPOSITORIES;
+  assert(other);
+  expect(await hub.purgeMeasurements(other)).toEqual(accepted);
+  expect(medianFor(m, wide)).toEqual({ kind: "withdrawn", atMs: m.clock.ms });
+});
+
 test("a purge takes the median back, also once the merges are gone", async () => {
   using f = recoveryFixture();
   const m = await startedHub(f);
