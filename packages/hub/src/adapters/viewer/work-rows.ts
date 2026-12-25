@@ -313,12 +313,14 @@ function rowReason(
   if (timedOut) {
     const unread = notReadText(work);
     const read = failed.length || unread.length ? failed : [unanswered];
-    // The Inbox reads the first sentences, so they come before any that may
-    // have to be left out.
+    // The Inbox tells by these whether the wait for the base is the only one,
+    // so they stand first and are left out only together.
     const person = isOpenPull(work.item) ? personSentences(work, nowMs) : [];
+    const [wait, ...notes] = repair;
+    const lead = [wait, ...person].join(" ");
     const rest = context.filter((sentence) => !person.includes(sentence));
     return fitted(
-      [...repair, ...person, ...read, ...rest, lastSentence].filter(Boolean),
+      [lead, ...notes, ...read, ...rest, lastSentence].filter(Boolean),
       [...unread, ...place].join(" "),
     );
   }

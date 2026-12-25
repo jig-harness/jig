@@ -104,3 +104,58 @@ test("a holder keeps its place sentence when its other sentences fill the row", 
   );
   expect(row?.reason?.length).toBeLessThanOrEqual(256);
 });
+
+const RED_BASE =
+  "The failed check also fails on the base branch and did not pass there in time, so a person takes over.";
+const redBase = (reasons: readonly string[], more: object, judged: object) =>
+  rows.rowOf(
+    holder({
+      repair: {
+        rounds: 1,
+        decision: {
+          kind: "person",
+          reason: "wait-expired",
+          waitingFor: "base-red",
+          deadlineAtMs: 0,
+          baseBranch: "main",
+          checks: [],
+        },
+        ...more,
+      } as never,
+      pullJudgment: { reasons, ...judged } as never,
+    }),
+    access,
+    1,
+  )?.reason ?? "";
+
+test.each([
+  { also: "nothing more", more: {}, judged: {} },
+  {
+    also: "a skipped comment and a held place",
+    more: { reviewPermissionSkipped: true, place: "checks" },
+    judged: {},
+  },
+  {
+    also: "reads that fail",
+    more: { reviewPermissionSkipped: true },
+    judged: { notRead: { sinceMs: 0, nextAtMs: 60_000 } },
+  },
+])(
+  "a second wait for a person is never left out behind the red base: $also",
+  ({ more, judged }) => {
+    const reason = redBase(
+      ["check-failed", "human-gate", "changes-requested"],
+      more,
+      judged,
+    );
+    expect(reason.length).toBeLessThanOrEqual(256);
+    // Without room for all of it, the row does not claim to wait for the base.
+    if (reason.includes(RED_BASE))
+      expect(reason).toStartWith(
+        `${RED_BASE} Waiting for a person’s decision. Waiting for requested changes.`,
+      );
+    const one = redBase(["check-failed", "changes-requested"], more, judged);
+    expect(one).toStartWith(`${RED_BASE} Waiting for requested changes.`);
+    expect(redBase(["check-failed"], more, judged)).toStartWith(RED_BASE);
+  },
+);

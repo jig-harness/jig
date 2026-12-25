@@ -107,7 +107,7 @@ export const isSharedWait = ({ category, inboxId }: ViewerInboxItem): boolean =>
 
 const WAITS_FOR_BASE =
   /^The failed check also fails on the base branch and did not pass there in time, so a person takes over\./;
-/** The Hub says these right after the sentence above, so none is cut off. */
+/** The Hub says these right after the sentence above, or leaves out both. */
 const WAITS_FOR_PERSON =
   /\bWaiting for (?:a person’s decision|requested changes)\./;
 
