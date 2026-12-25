@@ -391,11 +391,28 @@ test("Work says that the machines need an update when none reads the answer, unt
     owner,
     name,
   };
-  const sweep = async (carries: object) => {
+  const sweep = async (carries: object, full = false) => {
     await on.poll(carries);
+    const store = on.store();
+    const hostLoads: typeof store.hostLoads = (hosts) =>
+      new Map(
+        [...store.hostLoads(hosts)].map(([hostId, load]) => [
+          hostId,
+          full
+            ? {
+                ...load,
+                capacity: {
+                  availableSlots: 0,
+                  activeAttempts: 0,
+                  usableSlots: 0,
+                },
+              }
+            : load,
+        ]),
+      );
     const swept = Promise.withResolvers<void>();
     await using _offers = startFollowups({
-      storage: on.store(),
+      storage: { ...store, hostLoads },
       clock: {
         wallMs: on.scratch.clock.now,
         sleep: async (_ms: number, signal?: AbortSignal) => {
@@ -421,6 +438,9 @@ test("Work says that the machines need an update when none reads the answer, unt
   expect(await sweep({ takenOverPulls: true, questions: true })).toContain(
     outdated,
   );
+  // An updated machine that only has no room now needs no update.
+  expect(await sweep(CARRIES, true)).not.toContain(outdated);
+  expect(await on.poll()).toEqual([]);
   expect(await sweep(CARRIES)).not.toContain(outdated);
   expect(await on.poll()).toMatchObject([{ answers: [{ option: "A" }] }]);
 }, 60_000);

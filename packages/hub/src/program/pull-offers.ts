@@ -54,7 +54,7 @@ interface PullWork {
 async function offerPull(
   options: PullOfferOptions,
   { stage, offer }: PullWork,
-  repo: string,
+  { repo, repositoryId }: { repo: string; repositoryId: string },
   workId: string,
   allowedProviders: AllowedProviders | null | undefined,
 ) {
@@ -84,6 +84,12 @@ async function offerPull(
     await keepWorkProviderRefusal(storage, workId, NO_ALLOWED_RUNNER);
   if (result === "hosts-outdated")
     await keepWorkProviderRefusal(storage, workId, HOSTS_OUTDATED);
+  // It can wait for another reason once a machine has its update.
+  else if (
+    storage.workItem(workId, [repositoryId])?.order?.baseRefusal ===
+    HOSTS_OUTDATED
+  )
+    await keepWorkProviderRefusal(storage, workId, "");
 }
 
 async function offerPullWork(
@@ -110,7 +116,14 @@ async function offerPullWork(
     for (const workId of work)
       if (policy.reason)
         await keepWorkProviderRefusal(storage, workId, policy.reason);
-      else await offerPull(options, pull, repo, workId, policy.providers);
+      else
+        await offerPull(
+          options,
+          pull,
+          { repo, repositoryId: repository.repositoryId },
+          workId,
+          policy.providers,
+        );
   }
 }
 
