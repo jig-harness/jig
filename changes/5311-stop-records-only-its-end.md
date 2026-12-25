@@ -8,4 +8,7 @@
   there still counts as clean, and a prepared Hub handover goes on without its
   six minutes of quarantine. **Consumer action:** required at instructions. If
   you copy `hub.sqlite` or `recovery-log.sqlite` of a stopped Hub by hand, copy
-  the `-wal` file beside it too. `backup` needs no change.
+  the `-wal` file beside it too. `backup` needs no change. If you go back to an
+  older release after a power failure during the last stop, its `start` can
+  refuse the database as `restore-required`. Run its `restore` first, which
+  keeps every decision.

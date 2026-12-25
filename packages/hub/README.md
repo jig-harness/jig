@@ -392,6 +392,8 @@ removes. For any other copy the Hub compares contents:
   records the final count there, so every copy made during the run is behind.
   A power cut during the stop can lose that last, empty commit of the database.
   The `-run` file is then behind the recovery log as well, and the Hub starts.
+  An older release that doesn't know this case refuses that database as
+  `restore-required`. Its `restore` keeps every decision.
 - The database remembers what its last checkpoint moved into the main file. A
   main file that is older does not belong to the write-ahead log beside it.
   `restore` then drops that log, and replays the decisions from the recovery log.
