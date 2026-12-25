@@ -122,35 +122,30 @@ function refusedAtSource(
   rounds: readonly EarlierRound[],
   headSha: string,
 ): boolean {
-  const earliest = firstOfRefusals(rounds, headSha);
+  const refusals = rounds
+    .slice(rounds.findLastIndex((round) => !round.releasedBeforeStart) + 1)
+    .filter(({ ineligible, round }) => ineligible && round.headSha === headSha);
+  const earliest = refusals.at(-MAX_SOURCE_REFUSALS);
   return !!earliest && !wasSeenStoppedSince(db, ref, earliest.grantedAtMs);
 }
 
-/** The first of the newest refusals that reach the limit, if they do. */
-const firstOfRefusals = (rounds: readonly EarlierRound[], headSha: string) =>
-  rounds
-    .slice(rounds.findLastIndex((round) => !round.releasedBeforeStart) + 1)
-    .filter(({ ineligible, round }) => ineligible && round.headSha === headSha)
-    .at(-MAX_SOURCE_REFUSALS);
-
-/** The attempts whose number a request for one more round may name and still
- * stand: the newest, and each one after which every round was released before
- * its agent started. Such releases end the request where they would count as
- * rounds, or where hosts refused this head too often. */
+/** The attempts that a request for one more round may name and still stand: the
+ * newest, and each one after which every round was released before its agent
+ * started. Such releases after the request end it at the bounds that hold for
+ * other rounds. What came before the request does not count against it. */
 function attemptsAskedAfter(
   rounds: readonly EarlierRound[],
-  headSha: string,
 ): readonly number[] {
-  const refused = firstOfRefusals(rounds, headSha) !== undefined;
   const attempts = [newestAttemptOf(rounds)];
-  for (let from = rounds.length - 1; from >= 0; from -= 1) {
-    const since = rounds.slice(from);
-    if (
-      countedRounds(since).length ||
-      (refused && since.some(({ ineligible }) => ineligible))
-    )
+  let unstarted = 0;
+  let refused = 0;
+  for (const [index, round] of [...rounds.entries()].reverse()) {
+    if (!round.releasedBeforeStart) break;
+    if (round.ineligible) refused += 1;
+    else if (!round.unfunded) unstarted += 1;
+    if (unstarted >= FREE_UNSTARTED_ROUNDS || refused >= MAX_SOURCE_REFUSALS)
       break;
-    attempts.push(newestAttemptOf(rounds.slice(0, from)));
+    attempts.push(rounds[index - 1]?.attempt ?? 0);
   }
   return attempts;
 }
@@ -441,7 +436,7 @@ function decideWithRequest(
     ref,
     workId,
     headSha,
-    attemptsAskedAfter(rounds, headSha).map((attempt) =>
+    attemptsAskedAfter(rounds).map((attempt) =>
       oneMoreRoundId(workId, headSha, attempt),
     ),
     nowMs,

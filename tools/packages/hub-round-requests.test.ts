@@ -496,9 +496,12 @@ test("one more round starts where hosts kept finding the pull request held", asy
     200,
   );
   await on.read();
-  expect(on.due()).toEqual([PULL]);
-  await on.refuseAtSource();
-  await on.read();
+  // The refusals before the press do not count against the request.
+  for (const _refusal of [1, 2, 3]) {
+    expect(on.due()).toEqual([PULL]);
+    await on.refuseAtSource();
+    await on.read();
+  }
   expect(on.due()).toEqual([]);
 });
 
