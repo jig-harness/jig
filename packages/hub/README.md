@@ -1210,6 +1210,7 @@ systemctl --user enable --now jig-dispatcher
 | `switch` | Takes the host out of work for [its step of a rolling upgrade](#move-a-host). |
 | `resume` | Claims again. |
 | `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal: `journalctl --user -u jig-dispatcher`. |
+| `failures` | Prints each [failed run](#the-input-of-a-failed-run) with its cause and input, the oldest first, as one JSON line each. |
 
 A host that reported and then made no contact for two minutes is silent. For a
 person who may see it, Fleet Health then carries a sign on its tab, and the
@@ -2709,6 +2710,39 @@ While Jig cannot read it, the round stays with Jig and nobody is told. When its
 reads have failed for ten minutes, Work says so and Health lists the pull
 request. The next full read decides, and a wait other than `evidence` that it
 finds unchanged since an hour or more before reaches a person at once.
+
+### The input of a failed run
+
+To check later whether a failure was a flake or a real bug, you need what the
+cause was judged from. A host's dispatcher keeps both, in private files on that
+host alone:
+
+| Failed | Its cause | Its input |
+| --- | --- | --- |
+| A check that a repair round worked on | The agent's summary, and the checks it found outside the change | The extract of each failed check's log, the change, and the failed tests that the logs name |
+| An agent that was refused, ended without an answer or ran out of time | The code and the reason | The end of what its harness wrote to standard error, the commit it started from, and the failed checks of a repair round |
+
+The change is its two commits with the diff, or the diff's statistics when the
+diff is larger than 16 KiB. A run that the host or a person stopped is no
+failure and leaves nothing. Neither does one whose dispatcher was killed.
+
+- **Where:** the causes are in `<instance>.failures/` in the dispatcher's
+  directory, and the inputs in `inputs/` below it. Neither is sent to the Hub,
+  a pull request or an issue. `failures --config <file>` prints them together,
+  with the input's file and the time until which it is kept.
+- **How long:** an input is deleted after 90 days, within an hour or so while
+  the dispatcher runs, and its cause stays. Set `"failureInputDays"` in the
+  host's configuration, from 1 to 3650. It also counts for inputs that are
+  already there. Before rolling back to an older dispatcher, remove the field:
+  an older one rejects it.
+- **Size:** one input takes at most 64 KiB. What was shortened says `cut`.
+- **What is removed:** every value of the runner's sign-in, tokens and keys of
+  known shapes, values named as a password or a token, and email addresses.
+  The text is then searched once more for any part of the sign-in, also broken
+  over lines or encoded. A text that may still hold one is dropped whole, and
+  `dropped` says so. When the sign-in cannot be read, no text is kept. A secret
+  of an unknown shape that the runner was not given, such as one that a
+  repository's own test prints, is not recognized.
 
 ### What a marked issue can wait for
 
