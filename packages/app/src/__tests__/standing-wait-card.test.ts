@@ -82,7 +82,7 @@ test.each([
     const text = view.detail.textContent ?? "";
     for (const words of said) expect(text).toContain(words);
     expect(text).not.toMatch(/Attempts spent|Retry|One more round/);
-    expect(buttons(view.detail)).toEqual(shows);
+    expect(buttons(view.detail)).toEqual([...shows]);
     expect(text.includes("Stop here")).toBe(shows.length > 0);
     view.dispose();
   },

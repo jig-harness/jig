@@ -486,7 +486,7 @@ const WAITS: Readonly<
       more: object;
       names: string;
       /** The title of the card in the app. */
-      asks: RegExp;
+      asks: string;
       prepare?: (on: On) => Promise<void>;
     }
   >
@@ -494,12 +494,12 @@ const WAITS: Readonly<
   "base-red": {
     more: { ...redHead, ...redBase },
     names: "gates",
-    asks: /^Fix “gates” on main\?$/,
+    asks: "Fix “gates” on main?",
   },
   "unrelated-check": {
     more: redHead,
     names: "gates",
-    asks: /^Run “gates” again for .+\?$/,
+    asks: "Run “gates” again for “Add a sample”?",
     prepare: (on) =>
       runRound(on, [
         { ...PROPOSED, unrelatedChecks: ["gates"] },
@@ -509,7 +509,7 @@ const WAITS: Readonly<
   "comparison-refused": {
     more: redHead,
     names: "head and base",
-    asks: /^Check .+ on GitHub\?$/,
+    asks: "Check “Add a sample” on GitHub?",
     prepare: (on) =>
       runRound(on, [{ outcome: "failed", roundComparisonMoved: true }]),
   },
@@ -555,8 +555,10 @@ test.each(Object.entries(WAITS))(
     ]);
     const [card] = cards;
     assert(card);
+    // The card offers no further round, so its words name none.
+    expect(card.occurrenceId).toBe(card.inboxId);
     const words = standingWaitOf(card);
-    expect(words?.title).toMatch(asks);
+    expect(words?.title).toBe(asks);
     expect(words?.why).toContain("nothing is wrong with the pull request");
     expect(decisionOf(on)).toMatchObject({
       kind: "person",
