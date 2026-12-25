@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -32,48 +32,25 @@ function check(dir: string) {
   return spawnSync(process.execPath, [script, dir], { env });
 }
 
-test("a released changelog section keeps its links to pages later releases removed", () => {
+test("only the listed retired targets of CHANGELOG.md may be gone", () => {
   const dir = mkdtempSync(join(scratch, "case-"));
   git(dir, ["init", "-q"]);
-  const changelog = (unreleased: string) =>
-    [
-      "# Changelog",
-      "",
-      "## [Unreleased]",
-      "",
-      "### Added",
-      "",
-      `- [current](plugin/current.md) ${unreleased}`,
-      "",
-      "## [1.0.0] - 2026-01-01",
-      "",
-      "### Removed",
-      "",
-      "- [gone](plugin/skills/gone/README.md)",
-      "",
-      "```md",
-      "## [Unreleased]",
-      "```",
-      "",
-      "- [also gone](plugin/skills/old/README.md)",
-      "",
-    ].join("\n");
-  mkdirSync(join(dir, "plugin"));
-  writeFileSync(join(dir, "plugin/current.md"), "Current.\n");
-  writeFileSync(join(dir, "CHANGELOG.md"), changelog(""));
-  git(dir, ["add", "CHANGELOG.md", "plugin/current.md"]);
+  const retired = "[steward](plugin/skills/steward/README.md)";
+  const write = (name: string, text: string) =>
+    writeFileSync(join(dir, name), `${text}\n`);
+  write("CHANGELOG.md", retired);
+  write("README.md", "No links.");
+  git(dir, ["add", "CHANGELOG.md", "README.md"]);
   expect(check(dir).status).toBe(0);
-  // Unreleased and text outside a released heading are still checked.
-  writeFileSync(
-    join(dir, "CHANGELOG.md"),
-    changelog("[also missing](gone.md)"),
+  // A typo in a changelog entry stays a failure.
+  write("CHANGELOG.md", "[steward](plugin/skills/stewrad/README.md)");
+  const typo = check(dir);
+  expect(typo.status).toBe(1);
+  expect(typo.stderr.toString()).toContain(
+    "broken link to plugin/skills/stewrad/README.md",
   );
-  const unreleased = check(dir);
-  expect(unreleased.status).toBe(1);
-  expect(unreleased.stderr.toString()).toContain("broken link to gone.md");
-  writeFileSync(
-    join(dir, "CHANGELOG.md"),
-    "# Changelog\n\n[missing](gone.md)\n",
-  );
+  // Another document may not link a retired page.
+  write("CHANGELOG.md", retired);
+  write("README.md", retired);
   expect(check(dir).status).toBe(1);
 });

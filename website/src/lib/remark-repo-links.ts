@@ -20,7 +20,8 @@
  * It walks the syntax tree itself, so the site needs no tree-walking package.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join, posix, relative, sep } from "node:path";
+import { join, relative, sep } from "node:path";
+import { retiredChangelogLink } from "../../../lib/retired-changelog-links.ts";
 import { Defect } from "../../../plugin/shared/outcome.ts";
 import {
   clip,
@@ -37,8 +38,7 @@ import {
   type GlossaryEntry,
   parseGlossary,
 } from "./glossary.ts";
-import { REPO_URL, resolveHref, siteRoute } from "./routes.ts";
-import { headingId } from "./view.ts";
+import { REPO_URL, resolveHref } from "./routes.ts";
 
 interface MdNode {
   type: string;
@@ -344,66 +344,6 @@ function bareLinkAnchor(
   return named.entries[0]?.anchor ?? null;
 }
 
-/** `main`'s last full release, which still holds the pages later releases removed. */
-const FROZEN_RELEASE = "v0.442.5";
-
-/** The ids a Markdown file declares: heading anchors and explicit `<a id>` anchors. */
-function anchorsOf(file: string): Set<string> {
-  const ids = new Set<string>();
-  let fence: string | undefined;
-  for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
-    const marks = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (marks !== undefined) {
-      if (fence === undefined) fence = marks;
-      else if (marks[0] === fence[0] && marks.length >= fence.length)
-        fence = undefined;
-      continue;
-    }
-    if (fence !== undefined) continue;
-    for (const m of line.matchAll(/<a\s+[^>]*\bid=["']([^"']+)["']/g))
-      if (m[1]) ids.add(m[1]);
-    const heading = /^ {0,3}#{1,6}\s+(.*?)\s*#*\s*$/.exec(line);
-    if (heading) ids.add(headingId(heading[1] ?? ""));
-  }
-  return ids;
-}
-
-/**
- * Where a relative link in released CHANGELOG history goes when this branch
- * no longer holds the page or anchor it named: the same repository path at
- * the frozen release that still does. Other documents, and links whose
- * pages still exist here, resolve as before.
- */
-function historicalChangelogLink(
-  href: string,
-  repoRoot: string,
-  exists: (path: string) => boolean,
-  isFile: (path: string) => boolean,
-): string | null {
-  if (
-    !href ||
-    href.startsWith("#") ||
-    href.startsWith("/") ||
-    /^[a-z][a-z0-9+.-]*:/i.test(href)
-  )
-    return null;
-  const [bare = "", anchor = ""] = href.split("#", 2);
-  if (!bare) return null;
-  const path = posix.normalize(bare);
-  if (path.startsWith("..")) return null;
-  const missing = !exists(path);
-  const staleAnchor =
-    anchor !== "" &&
-    !missing &&
-    path !== "GLOSSARY.md" &&
-    /\.md$/.test(path) &&
-    isFile(path) &&
-    siteRoute(path, exists) !== null &&
-    !anchorsOf(join(repoRoot, path)).has(anchor);
-  if (!missing && !staleAnchor) return null;
-  return `${REPO_URL}/blob/${FROZEN_RELEASE}/${path}${anchor ? `#${anchor}` : ""}`;
-}
-
 export function remarkRepoLinks(options: { repoRoot: string }) {
   const entries = parseGlossary(
     readFileSync(join(options.repoRoot, "GLOSSARY.md"), "utf8"),
@@ -428,23 +368,15 @@ export function remarkRepoLinks(options: { repoRoot: string }) {
     walk(tree, (node) => {
       inlineReference(node, definitions);
       if ((node.type === "link" || node.type === "definition") && node.url) {
-        const historical =
-          from === "CHANGELOG.md"
-            ? historicalChangelogLink(
-                node.url,
-                options.repoRoot,
-                exists,
-                isFile,
-              )
-            : null;
-        node.url =
-          historical ??
-          resolveHref(node.url, from, {
-            linkText: textOf(node),
-            glossaryAnchor,
-            exists,
-            isFile,
-          });
+        const retired = retiredChangelogLink(from, node.url);
+        node.url = retired
+          ? `${REPO_URL}/blob/${retired}`
+          : resolveHref(node.url, from, {
+              linkText: textOf(node),
+              glossaryAnchor,
+              exists,
+              isFile,
+            });
         if (node.type === "link") {
           renamePathLink(node);
           markLink(node, tips);

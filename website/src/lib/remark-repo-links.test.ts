@@ -152,21 +152,21 @@ test("a bare glossary link whose text names several entries fails, naming the pa
   }
 });
 
-test("a released changelog link whose page or anchor is gone opens the frozen release", () => {
+test("a retired changelog target opens the frozen release, and no other link does", () => {
   const root = mkdtempSync(join(tmpdir(), "changelog-links-"));
   try {
     writeFileSync(
       join(root, "GLOSSARY.md"),
       "# Glossary\n\n- **Drift** — a copy that no longer matches.\n",
     );
-    mkdirSync(join(root, "plugin/skills/gone"), { recursive: true });
+    mkdirSync(join(root, "plugin"));
     writeFileSync(
       join(root, "plugin/CONFIGURATION.md"),
       '# Configuration\n\n## Kept\n\n<a id="html-anchor"></a>text\n',
     );
     writeFileSync(join(root, "CHANGELOG.md"), "# Changelog\n");
     const tree = fromMarkdown(
-      "[gone](plugin/skills/gone/README.md), [old](plugin/CONFIGURATION.md#removed-anchor), [kept](plugin/CONFIGURATION.md#kept), [html](plugin/CONFIGURATION.md#html-anchor), [glossary](GLOSSARY.md#drift), [outside](https://example.com/x).\n",
+      "[gone](plugin/protocol/steward-records.md), [old](plugin/CONFIGURATION.md#the-capacity-plan-catalog), [kept](plugin/CONFIGURATION.md#kept), [html](plugin/CONFIGURATION.md#html-anchor), [glossary](GLOSSARY.md#drift), [outside](https://example.com/x), [typo](plugin/protocol/steward-record.md).\n",
     );
     remarkRepoLinks({ repoRoot: root })()(tree as never, {
       path: join(root, "CHANGELOG.md"),
@@ -179,15 +179,17 @@ test("a released changelog link whose page or anchor is gone opens the frozen re
       .filter((c) => c.url !== undefined)
       .map((c) => c.url);
     expect(links).toEqual([
-      "https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/gone/README.md",
-      "https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#removed-anchor",
+      "https://github.com/jig-harness/jig/blob/v0.442.5/plugin/protocol/steward-records.md",
+      "https://github.com/jig-harness/jig/blob/v0.442.5/plugin/CONFIGURATION.md#the-capacity-plan-catalog",
       "/adopt/configuration/#kept",
       "/adopt/configuration/#html-anchor",
       "/glossary/#drift",
       "https://example.com/x",
+      // A site address no page has, which the build's link check fails.
+      "/protocol/steward-record/",
     ]);
-    // Another document resolves the same missing page as before.
-    const other = fromMarkdown("[gone](notes/old.md)\n");
+    // Another document resolves the same retired page as before.
+    const other = fromMarkdown("[gone](plugin/protocol/steward-records.md)\n");
     remarkRepoLinks({ repoRoot: root })()(other as never, {
       path: join(root, "FEATURES.md"),
     });
@@ -197,7 +199,7 @@ test("a released changelog link whose page or anchor is gone opens the frozen re
           children: { children: { url?: string }[] }[];
         }
       ).children[0]?.children[0]?.url,
-    ).toBe("https://github.com/jig-harness/jig/blob/main/notes/old.md");
+    ).toBe("/protocol/steward-records/");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
