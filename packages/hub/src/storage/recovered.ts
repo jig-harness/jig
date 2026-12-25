@@ -1,3 +1,4 @@
+import { askedRetryOperations } from "./asked-retries.ts";
 import { reviewerHealthOperations } from "./reviewer-health.ts";
 import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
 import { baseMergeabilityOperations } from "./base-mergeability.ts";
@@ -119,7 +120,6 @@ import { followupOfferOperations } from "./followup-offers.ts";
 import { offerOperations } from "./offers.ts";
 import { outboundOperations } from "./outbound.ts";
 import { roundOfferOperations } from "./round-offers.ts";
-import { mergeAuthorPolicyOperations } from "./merge-author-policy.ts";
 import { takeOverOperations } from "./take-over-pull.ts";
 import { inboxMessageOperations } from "./inbox-messages.ts";
 import { ownerPrioritiesOperations } from "./owner-priorities.ts";
@@ -136,6 +136,7 @@ import { sourceBatchOperations } from "./source-batch.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { pullReadinessOperations } from "./pull-readiness.ts";
 import { sourceGapOperations } from "./source-gaps.ts";
+import { deliveryReceiptOperations } from "./delivery-receipts.ts";
 import { linearListingOperations } from "./linear-listing-progress.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
@@ -590,10 +591,11 @@ function coordinatorWriter(
    * reads this database only, and nothing is sent without a new one. */
   async function withPushSeedBoundary(
     capture: (at: FeedPosition) => Promise<PushSeedCapture | undefined>,
+    signal?: AbortSignal,
   ): Promise<PushSeedCapture | undefined> {
     if (!(await ready())) return undefined;
     return exclusively(async () => {
-      if (paused || disposed) return;
+      if (paused || disposed || signal?.aborted) return;
       try {
         store.begin();
         const position = ownsPosition();
@@ -617,11 +619,12 @@ function coordinatorWriter(
     });
   }
 
-  /** Drop the durable capture after the companion store applied it. */
-  async function clearPushSeedBoundary(): Promise<void> {
+  /** Drop the durable capture after the companion store applied it. A start
+   * after an aborted clear drops it then. */
+  async function clearPushSeedBoundary(signal?: AbortSignal): Promise<void> {
     if (paused || disposed) return;
     await write(async () => {
-      if (!clearPushSeedCapture(db)) return unchanged;
+      if (signal?.aborted || !clearPushSeedCapture(db)) return unchanged;
       file.commit();
       return changed;
     });
@@ -763,6 +766,7 @@ export async function recoverStorage(
         ),
         Object.assign(
           sourceGapOperations(read),
+          deliveryReceiptOperations(read),
           pullReadinessOperations(read),
           reviewerHealthOperations(read, writer.mutate, now),
         ),
@@ -785,14 +789,14 @@ export async function recoverStorage(
         offerOperations(writer.mutate, read, now, held, config),
         resultOperations(writer.mutate, now, config.spendCaps),
         Object.assign(
-          pickupOperations(writer.mutate, read, now),
+          Object.assign(
+            pickupOperations(writer.mutate, read, now),
+            askedRetryOperations(writer.mutate, read, now),
+          ),
           roundOfferOperations(writer.mutate, read, now, held),
           Object.assign(
             followupOfferOperations(writer.mutate, read, now, held, config),
-            Object.assign(
-              takeOverOperations(writer.mutate, read, now, held, served),
-              mergeAuthorPolicyOperations(writer.mutate, read, now),
-            ),
+            takeOverOperations(writer.mutate, read, now, held, served),
             ownerPrioritiesOperations(writer.mutate, read, now),
             priorityFactOperations(read, now),
           ),
@@ -844,12 +848,15 @@ export async function recoverStorage(
             reads: ReturnType<typeof pushTransitionReads>,
             at: FeedPosition,
           ) => Promise<PushSeedCapture | undefined>,
+          signal?: AbortSignal,
         ) =>
-          writer.withPushSeedBoundary((at) =>
-            capture(
-              pushTransitionReads(read, () => at.atMs),
-              at,
-            ),
+          writer.withPushSeedBoundary(
+            (at) =>
+              capture(
+                pushTransitionReads(read, () => at.atMs),
+                at,
+              ),
+            signal,
           ),
         pushSeedBoundary: () => readQuery(() => readPushSeedCapture(read)),
         clearPushSeedBoundary: writer.clearPushSeedBoundary,

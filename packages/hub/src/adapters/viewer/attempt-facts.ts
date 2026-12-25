@@ -71,7 +71,10 @@ export function settledText({ settled }: WorkItem): string[] {
   ];
 }
 
-const ROUND_WAITS: Record<
+/** What Work says of each reason that a repair round does not start for. A
+ * reason that is new here also needs its recovery in "When work stops" of the
+ * Hub's README. */
+export const ROUND_WAITS: Record<
   Exclude<Extract<RoundDecision, { reason: string }>["reason"], "wait-expired">,
   string | undefined
 > = {
@@ -373,6 +376,28 @@ function notStartedText(
 const askedText = (work: WorkItem) =>
   `${capital(nameOf(work))}${agentOf(work)} asked a person${work.attempt?.question ? " and waits for the answer" : ""}.`;
 
+/** How the newest attempt ended, when nothing more particular is known. A
+ * failed repair round says whether it gave a reason, also to a client that
+ * cannot show it; the reason is its own, never that of a round before it. One
+ * that was recorded before reasons were kept only says that it failed. */
+function endedText(
+  work: WorkItem,
+  terminal: string,
+  hostVisible: boolean,
+): string {
+  const name = capital(nameOf(work));
+  if (!hostVisible) return `${name} ended.`;
+  if (terminal === "failed" && work.item.kind === "pull") {
+    if (work.attempt?.attemptDecline)
+      return `${name}${agentOf(work)} failed and gave a reason.`;
+    if (work.attempt?.gaveNoReason)
+      return `${name}${agentOf(work)} failed and gave no reason.`;
+  }
+  return SHORT_CODE.test(terminal)
+    ? `${name}${agentOf(work)} ended: ${terminal}.`
+    : `${name} ended.`;
+}
+
 function endText(
   work: WorkItem,
   terminal: string,
@@ -388,15 +413,29 @@ function endText(
     return [notStartedText(work, terminal, hostVisible)];
   if (hostVisible && isPublished(work)) return resultText(work);
   if (hostVisible && terminal === "asked") return [askedText(work)];
-  return [
-    hostVisible && SHORT_CODE.test(terminal)
-      ? `${capital(nameOf(work))}${agentOf(work)} ended: ${terminal}.`
-      : `${capital(nameOf(work))} ended.`,
-  ];
+  return [endedText(work, terminal, hostVisible)];
 }
 
 const unattemptedText = ({ refusalHold }: WorkItem): string[] =>
   refusalHold ? [refusalHold.reason] : [];
+
+/** An open attempt whose lease is over. Whether it has a result, or published
+ * one, is a detail of its host, so other viewers read neither. */
+function leaseOverText(
+  work: WorkItem,
+  { leaseExpiresAtMs, publication }: NonNullable<WorkItem["attempt"]>,
+  hostVisible: boolean,
+): string {
+  const name = nameOf(work);
+  if (!hostVisible)
+    return `The lease of ${name} ended, and the attempt is still open.`;
+  const at = time(leaseExpiresAtMs);
+  if (publication?.state === "opened")
+    return `The lease of ${name} ended at ${at} after it opened pull request #${publication.pullNumber}.`;
+  return publication
+    ? `The lease of ${name} ended at ${at} before its result was published.`
+    : `${capital(name)} has no result, and its lease ended at ${at}.`;
+}
 
 /** Where the newest attempt stands. */
 function attemptStateText(
@@ -409,15 +448,10 @@ function attemptStateText(
   const { terminal, leaseExpiresAtMs, publication } = attempt;
   const name = nameOf(work);
   if (terminal !== null) return endText(work, terminal, hostVisible);
-  const lease = hostVisible ? ` at ${time(leaseExpiresAtMs)}` : "";
   if (hostVisible && publication?.approvedBy && !work.controls.length)
     return resultText(work);
   if (!isLiveAttempt(work, nowMs))
-    return [
-      hostVisible && publication
-        ? `The lease of ${name} ended${lease} before its result was published.`
-        : `${capital(name)} has no result, and its lease ended${lease}.`,
-    ];
+    return [leaseOverText(work, attempt, hostVisible)];
   const result = hostVisible ? resultText(work) : [];
   if (result.length) return result;
   const running =
@@ -426,7 +460,7 @@ function attemptStateText(
       : capital(name);
   return [
     hostVisible
-      ? `${running}${agentOf(work)} is running; its lease ends${lease}.`
+      ? `${running}${agentOf(work)} is running; its lease ends at ${time(leaseExpiresAtMs)}.`
       : `${running} is running.`,
   ];
 }

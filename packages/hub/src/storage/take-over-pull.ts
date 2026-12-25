@@ -20,7 +20,11 @@ import { blockingControls } from "./controls-in-force.ts";
 import { roundState } from "./drive-rounds.ts";
 import type { RepairServing } from "./host-load.ts";
 import { holdsWork } from "./lapse.ts";
-import { mergeAuthors, MERGE_LOOKBACK_MS } from "./merge-author-policy.ts";
+import {
+  mergeAuthorPolicyOperations,
+  mergeAuthors,
+  MERGE_LOOKBACK_MS,
+} from "./merge-author-policy.ts";
 import { opensPull } from "./publication.ts";
 import { readinessFacts } from "./pull-readiness.ts";
 import {
@@ -477,6 +481,7 @@ export function takeOverOperations(
   served: RepairServing,
 ) {
   return {
+    ...mergeAuthorPolicyOperations(mutate, read, now),
     /** The open pull requests of these authors that would get a round, if the
      * Hub looked after them, the oldest first. */
     pullsToAdopt(

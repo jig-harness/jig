@@ -9,7 +9,7 @@ import { ghCall, type GhArgs } from "../gh-calls.ts";
 import { ProgramFailed, runGh, ToolFailed } from "./process.ts";
 
 /** How one issue read runs its `gh` call: plain, or with the answer's headers
- * (`--include`) for a follow-up that reads rate-limit headers. */
+ * (`--include`) for a reader of rate-limit headers. */
 export interface IssueReader {
   readonly includeHeaders?: boolean;
   readonly run: (args: GhArgs) => Promise<string>;
@@ -61,8 +61,9 @@ export async function readOpenIssueWithLabels(
   itemId: string,
   limits: Parameters<typeof readIssue>[3],
   holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
+  reader?: IssueReader,
 ) {
-  const snapshot = await readIssue(gh, repo, itemId, limits);
+  const snapshot = await readIssue(gh, repo, itemId, limits, false, reader);
   const refusal = issueClaimRefusal(
     { state: snapshot.issue.state, labels: snapshot.labels },
     holdLabels,

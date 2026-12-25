@@ -47,7 +47,9 @@ import {
 } from "./feed-changes.ts";
 import { collectPushTransitions, recordPushTransitions } from "./push-reads.ts";
 import { type PushTransitionKeys, pushTransitionReads } from "./push-seed.ts";
+import { changeKind, RefusedChange } from "./refused-change.ts";
 import { handoverUnproven } from "./rollout-handover.ts";
+import type { RowWrite } from "./row-changes.ts";
 import { type RecoveryStore, sqliteStore } from "./recovery-store.ts";
 import { readDecisionTime, readPosition } from "./recovery-position.ts";
 
@@ -639,6 +641,32 @@ export async function readReplay(
 
 type Replay = Awaited<ReturnType<typeof readReplay>>;
 
+/** What an applied entry changed for a reader. An entry that this release can
+ * store but not read is refused by its kind as well. */
+function readableChange(writes: readonly RowWrite[], db: Queries) {
+  const attempt = (rows: readonly RowWrite[]) => {
+    try {
+      return { change: feedChangeOf(rows, db) };
+    } catch (error) {
+      return { error };
+    }
+  };
+  const read = attempt(writes);
+  if ("change" in read) return read.change;
+  const { error } = read;
+  const unreadable =
+    error instanceof TypeError ||
+    (error instanceof HubStorageError && error.code === "invalid-database");
+  const row = writes.find((write) => "error" in attempt([write]));
+  if (!unreadable || !row) throw error;
+  const family = (row.after ?? row.before)?.family;
+  throw new RefusedChange(
+    "unreadable-value",
+    changeKind(row.table, family),
+    error,
+  );
+}
+
 /** Write what the database misses. This checks each row it replaces. */
 export async function applyReplay(
   { db, apply, writes }: Pick<RecoveryStore, "db" | "apply" | "writes">,
@@ -658,7 +686,7 @@ export async function applyReplay(
     const serial = decodeDecision(entry.decidedTransition, entry.seq).serial;
     measureLoopWork(() => {
       apply(entry.partition, entry.payload);
-      change = feedChangeOf(writes(entry.partition, entry.payload), db);
+      change = readableChange(writes(entry.partition, entry.payload), db);
       recordFeedChange(db, serial, change);
       advanceHead(db, entry.partition, entry, entry.opId);
     });

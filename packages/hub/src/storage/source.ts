@@ -34,7 +34,7 @@ import {
 import { checkReported } from "./measurement/checks.ts";
 import { reviewDigest } from "./approval-receipt.ts";
 import { recordProvenance } from "./source-events.ts";
-import { readsClosed, reportedFamilies } from "./source-facts.ts";
+import { holds, readsClosed, reportedFamilies } from "./source-facts.ts";
 import type { SourceCoverage, SourceTrust } from "./source-model.ts";
 import { type BaseMove, invalidateBase } from "./base-mergeability.ts";
 import { projectObservation, retireJudgments } from "./source-projection.ts";
@@ -212,7 +212,7 @@ function decodeDelivery(body: string) {
   return value;
 }
 
-function appliedSource(tx: Queries, p: string, target: string) {
+export function appliedSource(tx: Queries, p: string, target: string) {
   const work = first<{ applied: bigint; value_body: string }>(
     tx,
     sql`SELECT applied,value_body FROM work_input
@@ -367,19 +367,24 @@ export function trackerFacts(
     !backedByTrustedObservation(tx, p, target, delta)
   )
     return undefined;
-  const labels = sql`'$.observation.issueLabels'`;
-  const details =
-    withoutLabel === undefined
-      ? sql`details`
-      : sql`json_replace(details,${labels},json((SELECT json_group_array(value)
-        FROM (SELECT value FROM json_each(details,${labels}) WHERE value<>${withoutLabel} ORDER BY key))))`;
+  const from = sql`FROM observation WHERE p=${p} AND source='tracker' AND binding=${target}
+      AND event_id IN (${observationEntity("trusted", delta.entity)},${delta.entity})
+      AND revision=${delta.sourceRevision}
+    ORDER BY (event_id=${delta.entity}) LIMIT 1`;
+  let details = sql`details`;
+  if (withoutLabel !== undefined) {
+    // `holds` compares, not SQL: SQLite's lower() folds ASCII letters only.
+    const stored = first<{ details: string }>(tx, sql`SELECT details ${from}`);
+    const labels = stored && observed(stored.details)?.issueLabels;
+    if (Array.isArray(labels))
+      details = sql`json_replace(details,'$.observation.issueLabels',json(${JSON.stringify(
+        labels.filter((one) => !holds([one], withoutLabel)),
+      )}))`;
+  }
   const read = first<{ facts: string }>(
     tx,
     sql`SELECT json_remove(${details},'$.observation.observedAtMs','$.observation.sourceRevision') AS facts
-    FROM observation WHERE p=${p} AND source='tracker' AND binding=${target}
-      AND event_id IN (${observationEntity("trusted", delta.entity)},${delta.entity})
-      AND revision=${delta.sourceRevision}
-    ORDER BY (event_id=${delta.entity}) LIMIT 1`,
+    ${from}`,
   );
   return read && { ...read, revision: delta.sourceRevision };
 }
@@ -516,30 +521,6 @@ export function closedSinceDispatch(
   );
 }
 
-/** Whether a later read showed `label`, which a dispatch from the dashboard put
- * on the issue, and the latest one no longer does: somebody took it off. The
- * facts can then be those of the admission again. */
-export function addedLabelTakenOff(
-  tx: Queries,
-  { partition, target, watermark }: SourcePosition,
-  label: string,
-): boolean {
-  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
-  const admitted = trackerFacts(tx, partition, target, watermark);
-  const latest = trackerFacts(tx, partition, target, current);
-  if (!admitted || !latest) return false;
-  const labels = observed(latest.facts)?.issueLabels;
-  if (Array.isArray(labels) && labels.includes(label)) return false;
-  return !!first(
-    tx,
-    sql`SELECT 1 FROM observation AS o,
-      json_each(o.details,'$.observation.issueLabels') AS label
-    WHERE o.p=${partition} AND o.source='tracker' AND o.binding=${target}
-      AND o.revision>${admitted.revision} AND o.revision<${latest.revision}
-      AND substr(o.event_id,1,10)<>'connector:' AND label.value=${label} LIMIT 1`,
-  );
-}
-
 /** What a person may change in an issue while its agent works. None of it says
  * that the work is no longer wanted. */
 const EDITABLE = [
@@ -582,17 +563,16 @@ function stillAdmits(
   // Labels and the close must be stated: an omitted one is unknown.
   const labels = current.issueLabels;
   const before = admitted.issueLabels;
+  if (!Array.isArray(labels) || !Array.isArray(before)) return false;
   if (
-    !Array.isArray(labels) ||
-    !Array.isArray(before) ||
     // A pickup label taken off withdraws the start.
-    pickupLabels.some((one) => before.includes(one) && !labels.includes(one)) ||
+    pickupLabels.some((one) => holds(before, one) && !holds(labels, one)) ||
     // The claim gave the issue to the Hub, and a person took it back.
     (assignedTo !== undefined && current.assigneeId !== assignedTo) ||
     current.closedAtMs !== null ||
     (current.workflowState !== undefined &&
       !OPEN_WORKFLOWS.has(String(current.workflowState))) ||
-    labels.some((label) => holdLabels.includes(String(label))) ||
+    labels.some((label) => holds(holdLabels, String(label))) ||
     (stateMoved !== undefined && current.state !== stateMoved)
   )
     return false;

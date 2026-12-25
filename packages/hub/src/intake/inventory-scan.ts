@@ -13,6 +13,7 @@ import type {
 import { inventoryTarget } from "../storage/index.ts";
 import { reportReadFailure } from "./defect.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
+import { type ReadFirst, readAllFirst } from "./read-first.ts";
 import { ENDS_PASS } from "./issue-listing.ts";
 import type { ReadOutcome, SourceReader, TargetAnswer } from "./read.ts";
 import type { RefreshStorage, SourceRefresher } from "./refresh.ts";
@@ -34,6 +35,7 @@ export interface InventoryScanOptions extends WorkNotice {
   readonly readers: readonly SourceReader[];
   readonly scope: SourceScope;
   readonly refresher: SourceRefresher;
+  readonly readFirst?: ReadFirst | undefined;
 }
 
 export interface ScanRequest {
@@ -44,6 +46,13 @@ export interface ScanRequest {
   readonly refreshOpen?: Set<string>;
   /** After a whole scan, read every open item too. */
   readonly readOpen?: boolean;
+}
+
+/** A scan under way. */
+interface RunningScan extends ScanRequest {
+  /** The pulls that were read ahead of others meanwhile. It saves a second read
+   * of one that the listing names, and says of no other whether it is gone. */
+  readonly readAhead: Set<string>;
 }
 
 export type ScanResult =
@@ -157,10 +166,22 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       : await interrupted(request, reason);
   }
 
+  /** Let pulls that wait for their first full read go before the next one. */
+  async function readFirst({
+    partition,
+    scope,
+    signal,
+    readAhead,
+  }: RunningScan): Promise<void> {
+    if (scope.kind !== "pulls") return;
+    for (const read of await readAllFirst(options.readFirst, partition, signal))
+      readAhead.add(read);
+  }
+
   /** Read what is named now. An item that cannot be read leaves its own gap,
    * and only a reason that meets every other one too ends the scan. */
   async function refreshPresent(
-    request: ScanRequest,
+    request: RunningScan,
     ids: readonly string[],
   ): Promise<Stopped | undefined> {
     const { partition, scope, signal, refreshOpen } = request;
@@ -171,6 +192,8 @@ export function createInventoryScanner(options: InventoryScanOptions) {
         scope.kind === "pulls"
           ? pullTarget(Number(id))
           : issueTarget(scope.namespace, id);
+      await readFirst(request);
+      if (request.readAhead.has(target)) refreshOpen.add(target);
       if (refreshOpen.has(target)) continue;
       const result = await refresher.refresh({ partition, target }, signal);
       if (result.kind === "refused") return await ended(request, result.code);
@@ -197,7 +220,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
   /** Read every open item. One whose delivery was lost has no row yet, so no
    * other read would ask about it. */
   async function readOpenItems(
-    request: ScanRequest,
+    request: RunningScan,
     reader: SourceReader,
   ): Promise<Stopped | undefined> {
     const { partition, scope, signal } = request;
@@ -218,7 +241,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
   /** Record every page of the scope. Answers the page count, or how the scan
    * ended before the last page. */
   async function enumerate(
-    request: ScanRequest,
+    request: RunningScan,
     reader: SourceReader,
     scanBoundaryId: string,
   ): Promise<number | Stopped> {
@@ -275,13 +298,14 @@ export function createInventoryScanner(options: InventoryScanOptions) {
    * team without the item removes the row; any other keeps it. Answers whether
    * the row is gone, or why no other candidate can be decided either. */
   async function confirm(
-    request: ScanRequest,
+    request: RunningScan,
     reader: SourceReader,
     { scanBoundaryId, grantRevision }: Enumerated,
     { item, target }: InventoryCandidate,
   ): Promise<boolean | Stopped> {
     const { partition, signal } = request;
     if (request.refreshOpen?.has(target)) return false;
+    await readFirst(request);
     const captured = await storage.captureSourceTarget({ partition, target });
     const answer = await reader.read({ partition, target }, signal);
     if (!answer.ok || answer.value.kind === "found")
@@ -303,7 +327,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
   /** Ask about every row the whole enumeration missed. A refusal, a spent quota
    * or a cancelled signal ends that early, and then the result says so. */
   async function removeConfirmed(
-    request: ScanRequest,
+    request: RunningScan,
     reader: SourceReader,
     enumerated: Enumerated,
   ): Promise<ScanResult> {
@@ -349,7 +373,8 @@ export function createInventoryScanner(options: InventoryScanOptions) {
 
   return {
     /** Scan one scope once. The boundary is new and is never reused. */
-    async scan(request: ScanRequest): Promise<ScanResult> {
+    async scan(asked: ScanRequest): Promise<ScanResult> {
+      const request = { ...asked, readAhead: new Set<string>() };
       const { partition, scope } = request;
       const served = await servedBy(request);
       if (typeof served === "string") return await interrupted(request, served);
@@ -387,7 +412,8 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     async confirmMissing(scan: EnumeratedScan): Promise<void> {
       const served = await servedBy(scan);
       if (typeof served === "string") return;
-      await removeConfirmed(scan, served.reader, scan);
+      const request = { ...scan, readAhead: new Set<string>() };
+      await removeConfirmed(request, served.reader, scan);
       await notifyWork(options, scan.partition);
     },
   };

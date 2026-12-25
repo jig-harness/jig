@@ -1,9 +1,17 @@
-// Scope: feed scanning, shared opening reads and in-flight send tracking
-// for the non-blocking Web Push delivery worker.
+// Scope: feed scanning, shared opening reads, in-flight send tracking and
+// shutdown fencing for the non-blocking Web Push delivery worker.
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
+import { repositoriesWith } from "../core/viewer/access.ts";
+import type { LiveViewerGrant } from "../core/viewer/ports.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import type { SharedPullOpenings } from "../storage/publication.ts";
-import type { PushStore } from "./store.ts";
+import type { PushCandidateEvent } from "./events.ts";
+import { canSeeEvent } from "./recipients.ts";
+import type {
+  PushStore,
+  StoredPendingPush,
+  StoredPushSubscription,
+} from "./store.ts";
 
 const TRANSITIONS_PER_TURN = 64;
 const DELTA_BATCH_LIMIT = 500;
@@ -137,24 +145,28 @@ export function openingsReader(storage: OpeningStore): OpeningsReader {
   };
 }
 
-/** Awaits `work`; once `budgetMs` passes first, calls `expire` and keeps
- * waiting for `work` to settle. */
+/** Awaits `work` up to `budgetMs`; once the budget passes first, calls `expire`
+ * and resolves without waiting for `work`, whose caller fences late work off
+ * the stores. Answers whether the budget expired. */
 export async function drainWithin(
   work: Promise<void>,
   budgetMs: number,
   expire: () => void,
-): Promise<void> {
+): Promise<boolean> {
   let budget: ReturnType<typeof setTimeout> | undefined;
   const ended = new Promise<false>((resolve) => {
     budget = setTimeout(() => resolve(false), Math.max(0, budgetMs));
   });
+  const settled = work.then(() => true);
+  // Late rejection after an expired budget must not become unhandled.
+  settled.catch(() => undefined);
   try {
-    if (await Promise.race([work.then(() => true), ended])) return;
+    if (await Promise.race([settled, ended])) return false;
   } finally {
     clearTimeout(budget);
   }
   expire();
-  await work;
+  return true;
 }
 
 export class InFlightTracker {
@@ -218,4 +230,154 @@ export function groupByKey<T>(
     else groups.set(key, [item]);
   }
   return groups;
+}
+
+/** Late delivery work tried to reach a store after shutdown stopped waiting
+ * for the worker. */
+export class DeliveryAbandoned extends Error {}
+
+/** Refuses every member access through `target` once `closed` is true, so
+ * work left behind by a bounded stop cannot reach a store shutdown is
+ * closing. */
+export function gatedStores<T extends object>(
+  target: T,
+  closed: () => boolean,
+): T {
+  const proxies = new WeakMap<object, object>();
+  const wrap = (object: object): object => {
+    const existing = proxies.get(object);
+    if (existing) return existing;
+    const proxy = new Proxy(object, {
+      get(holder, property) {
+        if (closed()) {
+          return () => {
+            throw new DeliveryAbandoned();
+          };
+        }
+        const member = Reflect.get(holder, property, holder);
+        if (typeof member === "function") {
+          return (...args: unknown[]) => Reflect.apply(member, holder, args);
+        }
+        if (
+          member !== null &&
+          typeof member === "object" &&
+          (Object.getPrototypeOf(member) === Object.prototype ||
+            Object.getPrototypeOf(member) === null)
+        )
+          return wrap(member);
+        return member;
+      },
+    });
+    proxies.set(object, proxy);
+    return proxy;
+  };
+  return wrap(target) as T;
+}
+
+export async function runBounded<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+  onError?: () => void,
+): Promise<void> {
+  if (items.length === 0) return;
+  let next = 0;
+  const count = Math.min(limit, items.length);
+  await Promise.all(
+    Array.from({ length: count }, async () => {
+      while (next < items.length) {
+        const item = items[next++];
+        if (item === undefined) continue;
+        try {
+          await worker(item);
+        } catch (error) {
+          if (!(error instanceof DeliveryAbandoned)) onError?.();
+        }
+      }
+    }),
+  );
+}
+
+/** One send still between authorization and settlement; a dispatched send cut
+ * off at the shutdown budget records its possible acceptance before stores
+ * close. */
+export interface ActiveSend {
+  readonly sub: StoredPushSubscription;
+  readonly events: readonly PushCandidateEvent[];
+  dispatched: boolean;
+  settled: boolean;
+}
+
+/** The sends a delivery worker has in flight. */
+export class ActiveSends {
+  readonly #sends = new Set<ActiveSend>();
+
+  add(
+    sub: StoredPushSubscription,
+    events: readonly PushCandidateEvent[],
+  ): ActiveSend {
+    const send: ActiveSend = { sub, events, dispatched: false, settled: false };
+    this.#sends.add(send);
+    return send;
+  }
+
+  delete(send: ActiveSend): void {
+    this.#sends.delete(send);
+  }
+
+  /** Runs `record` once for every dispatched send not yet settled. */
+  settleDispatched(record: (send: ActiveSend) => void): void {
+    for (const send of this.#sends) {
+      if (!send.dispatched || send.settled) continue;
+      send.settled = true;
+      record(send);
+    }
+  }
+}
+
+export function visibleEventsForViewer(
+  storage: Parameters<typeof canSeeEvent>[0],
+  viewer: LiveViewerGrant,
+  byRepo: ReadonlyMap<string, readonly PushCandidateEvent[]>,
+): PushCandidateEvent[] {
+  const result: PushCandidateEvent[] = [];
+  for (const repoId of repositoriesWith(viewer, "work.read")) {
+    const repoEvents = byRepo.get(repoId);
+    if (!repoEvents) continue;
+    for (const event of repoEvents) {
+      if (canSeeEvent(storage, viewer, event)) result.push(event);
+    }
+  }
+  return result;
+}
+
+export function pendingRowsForViewer(
+  viewerSubs: readonly StoredPushSubscription[],
+  events: readonly PushCandidateEvent[],
+  nowMs: number,
+): StoredPendingPush[] {
+  const rows: StoredPendingPush[] = [];
+  for (const sub of viewerSubs) {
+    for (const event of events) {
+      if (
+        event.serial <= sub.subscribedSerial ||
+        !sub.eventKinds.includes(event.kind)
+      )
+        continue;
+      rows.push({
+        subscriptionId: sub.subscriptionId,
+        dedupKey: event.dedupKey,
+        workId: event.workId,
+        repoId: event.repoId,
+        kind: event.kind,
+        path: event.path,
+        serial: event.serial,
+        ...(event.requiresHostId !== undefined
+          ? { requiresHostId: event.requiresHostId }
+          : {}),
+        enqueuedAtMs: nowMs,
+      });
+    }
+  }
+  return rows;
 }

@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import { expect, test } from "bun:test";
 import { verifiedFollowupThreads } from "../../packages/hub/src/program/adoptions.ts";
 import { startFollowups } from "../../packages/hub/src/program/followups.ts";
+import { createRetryTurns } from "../../packages/hub/src/program/retry-turns.ts";
+import type { RetryWait } from "../../packages/hub/src/storage/asked-retries.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
 import {
   type Adoption,
@@ -15,7 +17,13 @@ import {
 } from "./hub-adoption-fixture.ts";
 import { FORGE, OWNER_ID, REPO_ID } from "./hub-intake-fixture.ts";
 import { forbiddenPull, list, success } from "./hub-read-fixture.ts";
-import { MERGE, merged, PULL_WORK, show } from "./hub-takeover-fixture.ts";
+import {
+  MERGE,
+  merged,
+  PULL_WORK,
+  REPO,
+  show,
+} from "./hub-takeover-fixture.ts";
 
 const mergeOf = (on: Adoption) => {
   const at = on.at(1);
@@ -32,6 +40,15 @@ const mergeOf = (on: Adoption) => {
 };
 /** GitHub shows one label and says that there are more. */
 const cutLabels = { labels: list([{ name: "chore" }], "more") };
+
+/** As many retries of issues as the host has slots. */
+const WAITING = [21, 22, 23, 24].map(
+  (number) => `issue:${FORGE}:${REPO_ID}:${number}`,
+);
+const withoutRoom = (on: Adoption) =>
+  Object.assign(Object.create(on.store()), {
+    declinedHosts: () => new Map([[on.host().hostId, "runner-busy"]]),
+  }) as RecoveredHubStorage;
 
 async function adopted() {
   const on = await openAdoption();
@@ -96,11 +113,41 @@ test("a host's read before launch refuses labels it could not read whole", async
   expect(await on.reserveLaunch(lease)).toMatchObject({ ok: true });
 });
 
+/** The turns of retries that a person asked for before the loops began. */
+function askedRetries(on: Adoption, workIds: readonly string[]) {
+  const asked = workIds.map((workId) => ({
+    workId,
+    attempt: 1,
+    askedAtMs: on.scratch.clock.now(),
+  }));
+  let kept: RetryWait[] = [];
+  const turns = createRetryTurns({
+    storage: {
+      askedRetries: () => asked,
+      quarantine: () => on.store().quarantine(),
+      keepRetryWaits: async (pass, waits) => {
+        if (pass === "followups")
+          kept = waits.map((wait) => ({
+            ...wait,
+            sinceMs: on.scratch.clock.now(),
+            reported: false,
+          }));
+        return { ok: true, changed: true, value: kept };
+      },
+      retryWaitReported: async () => ({ ok: true, changed: true }),
+    } as Parameters<typeof createRetryTurns>[0]["storage"],
+    clock: { wallMs: on.scratch.clock.now },
+    onLongWait: () => undefined,
+  });
+  return { turns, waits: () => kept.map(({ workId }) => workId) };
+}
+
 /** Run the Hub's own follow-up loop for some looks, a second apart. */
 async function offerLoop(
   on: Adoption,
   storage: RecoveredHubStorage = on.store(),
   looks = 10,
+  retries?: ReturnType<typeof askedRetries>["turns"],
 ) {
   let left = looks;
   const over = Promise.withResolvers<void>();
@@ -123,6 +170,7 @@ async function offerLoop(
     random: randomBytes,
     source: on.source,
     inTurn: on.inTurn,
+    retries,
     onDefect: () => over.reject(new Error("a defect")),
   });
   await over.promise;
@@ -172,8 +220,68 @@ test("a refused offer does not make the Hub read the merge at every look", async
 test("a merge is not read for an offer while no host has room", async () => {
   const { on } = await adopted();
   await using _on = on;
-  const full = Object.assign(Object.create(on.store()), {
-    declinedHosts: () => new Map([[on.host().hostId, "runner-busy"]]),
-  }) as RecoveredHubStorage;
-  expect(await offerLoop(on, full)).toBe(0);
+  expect(await offerLoop(on, withoutRoom(on))).toBe(0);
+});
+
+test("a follow-up that a person asked to retry keeps its place while no host has room", async () => {
+  const { on } = await adopted();
+  await using _on = on;
+  const { turns, waits } = askedRetries(on, [PULL_WORK]);
+  expect(await offerLoop(on, withoutRoom(on), 10, turns)).toBe(0);
+  expect(waits()).toEqual([PULL_WORK]);
+  expect(turns.ahead(WAITING[0] ?? "")).toMatchObject([
+    { workId: PULL_WORK, stage: "followup" },
+  ]);
+});
+
+test("a merge is not read for an offer while the free slots are kept for retries", async () => {
+  const { on } = await adopted();
+  await using _on = on;
+  const { turns } = askedRetries(on, WAITING);
+  turns.begins("pickups");
+  for (const workId of WAITING)
+    turns.tried({ workId, repo: REPO, stage: "pickup" }, "hosts-busy");
+  await turns.passed("pickups");
+  expect(await offerLoop(on, on.store(), 10, turns)).toBe(0);
+  expect(await on.claim()).toBe("not offered");
+});
+
+test("a stop during the read before an offer keeps the wait of a retry", async () => {
+  const { on } = await adopted();
+  await using _on = on;
+  const { turns, waits } = askedRetries(on, [PULL_WORK]);
+  await offerLoop(on, withoutRoom(on), 10, turns);
+  expect(waits()).toEqual([PULL_WORK]);
+  on.scratch.advance(60_000);
+  const reading = Promise.withResolvers<void>();
+  const loop = startFollowups({
+    storage: on.store(),
+    clock: {
+      wallMs: on.scratch.clock.now,
+      sleep: () => Promise.resolve("elapsed" as const),
+    },
+    random: randomBytes,
+    source: {
+      ...on.source,
+      refresher: {
+        ...on.source.refresher,
+        refresh: (_target, signal) => {
+          reading.resolve();
+          return new Promise((resolve) =>
+            signal?.addEventListener(
+              "abort",
+              () => resolve({ kind: "unread", reason: "aborted" } as never),
+              { once: true },
+            ),
+          );
+        },
+      },
+    },
+    inTurn: on.inTurn,
+    retries: turns,
+    onDefect: () => undefined,
+  });
+  await reading.promise;
+  await loop?.[Symbol.asyncDispose]();
+  expect(waits()).toEqual([PULL_WORK]);
 });

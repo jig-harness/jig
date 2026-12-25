@@ -5,6 +5,7 @@ import { AssigneeNames, OneOf, OpaqueMap } from "../portable.ts";
 import { capacityEntry } from "./viewer-capacity.ts";
 import { endedOn, workFilters } from "./viewer-ended.ts";
 import { viewerRowParts } from "./viewer-holds.ts";
+import { sourceReads } from "./viewer-source-reads.ts";
 import { webhookRefusals } from "./viewer-webhooks.ts";
 
 export const viewerPart1 = {
@@ -591,6 +592,7 @@ export const viewerPart1 = {
         ),
       ),
       webhookRefusals,
+      sourceReads,
       reviewersOmitted: Type.Optional(
         Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
       ),

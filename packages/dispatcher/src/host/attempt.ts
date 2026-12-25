@@ -246,7 +246,7 @@ export function hostAttempts(
   const { refuse, unfit, unroutable, unavailableRunner, checkHarness } =
     offerRefusals(ports, seats, runners, place);
   const withHolds = holdLabelReads(config);
-  const readGithubIssue = issueReads(config, withHolds);
+  const readGithubIssue = issueReads(config, withHolds, clock.now);
   const wishOf = offerRoutes(ports, readGithubIssue, {
     signal: shutdown,
     timeoutMs: READ_MS,

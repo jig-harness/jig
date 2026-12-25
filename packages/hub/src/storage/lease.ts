@@ -1,4 +1,3 @@
-import { issueSourceKind } from "@jig/protocol/source-kind";
 import { sql } from "drizzle-orm/sql";
 import { recordAttemptContact } from "./attempt-contact.ts";
 import {
@@ -354,8 +353,6 @@ function returnPickupBudget(
 ) {
   if (
     !workId.startsWith("issue:") ||
-    (reason === "tracker-rate-limited" &&
-      issueSourceKind(workId) !== "linear") ||
     hasLaunchEffect(tx, workId, attempt) ||
     (reason === "source-ineligible" && endsTooOften(tx, workId))
   )

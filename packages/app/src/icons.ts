@@ -124,6 +124,74 @@ export function icon(name: IconName, size: number): SVGSVGElement {
   return node;
 }
 
+/** Capitals in the icons' own line, each in a box of 8 by 12. */
+const capitals = new Map(
+  Object.entries({
+    A: "M0 12 4 0l4 12M1.5 8h5",
+    B: "M0 0v12h5a3.2 3.2 0 0 0 0-6.4H0h4.5a2.8 2.8 0 0 0 0-5.6z",
+    C: "M8 2.5A4 4 0 0 0 0 4v4a4 4 0 0 0 8 1.5",
+    D: "M0 0v12h3a5 5 0 0 0 5-5V5a5 5 0 0 0-5-5z",
+    E: "M8 0H0v12h8M0 6h6",
+    F: "M8 0H0v12M0 6h6",
+    G: "M8 2.5A4 4 0 0 0 0 4v4a4 4 0 0 0 8 0V7H5",
+    H: "M0 0v12M8 0v12M0 6h8",
+    I: "M4 0v12M1 0h6M1 12h6",
+    J: "M7 0v8.5a3.5 3.5 0 0 1-7 0",
+    K: "M0 0v12M8 0 0 7M3 4.5 8 12",
+    L: "M0 0v12h8",
+    M: "M0 12V0l4 6 4-6v12",
+    N: "M0 12V0l8 12V0",
+    O: "M4 0a4 4 0 0 1 4 4v4a4 4 0 0 1-8 0V4a4 4 0 0 1 4-4z",
+    P: "M0 12V0h4.5a3.4 3.4 0 0 1 0 6.8H0",
+    Q: "M4 0a4 4 0 0 1 4 4v4a4 4 0 0 1-8 0V4a4 4 0 0 1 4-4zM5 9l3 3",
+    R: "M0 12V0h4.5a3.4 3.4 0 0 1 0 6.8H0M4 6.8 8 12",
+    S: "M8 2.5A3.5 3 0 0 0 4.5 0h-1a3 3 0 0 0 0 6h1a3 3 0 0 1 0 6h-1A3.5 3 0 0 1 0 9.5",
+    T: "M0 0h8M4 0v12",
+    U: "M0 0v8a4 4 0 0 0 8 0V0",
+    V: "m0 0 4 12L8 0",
+    W: "m0 0 2 12 2-8 2 8L8 0",
+    X: "m0 0 8 12M8 0 0 12",
+    Y: "m0 0 4 6 4-6M4 6v6",
+    Z: "M0 0h8L0 12h8",
+  }),
+);
+
+/** One or two capitals in a tile, for a provider. Drawn, so that they are no
+ * words of the name beside it. */
+export function letterMark(text: string): SVGSVGElement {
+  const drawn = [...text.toUpperCase()].filter((c) => capitals.has(c));
+  const node = svg("svg", {
+    class: "provider-mark",
+    viewBox: "0 0 30 24",
+    width: 20,
+    height: 16,
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": 2,
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true",
+    "data-letters": drawn.join(""),
+  });
+  node.append(
+    svg("rect", {
+      x: 1,
+      y: 1,
+      width: 28,
+      height: 22,
+      rx: 5,
+      "stroke-opacity": 0.4,
+    }),
+    ...drawn.map((c, index) =>
+      svg("path", {
+        d: capitals.get(c) ?? "",
+        transform: `translate(${17 - drawn.length * 6 + index * 12} 6)`,
+      }),
+    ),
+  );
+  return node;
+}
+
 const letters = [
   "m18.67 26.33v4.99c0 0.23-0.19 0.41-0.42 0.41h-5.2c-0.6 0-1.07 0.42-1.07 0.99v5.21c0 0.29-0.22 0.51-0.51 0.51h-5.57c-0.25 0-0.43-0.18-0.43-0.43v-8.99c0-0.5 0.18-0.95 0.53-1.28l1.25-1.22c0.36-0.35 0.86-0.57 1.38-0.57h9.62c0.23 0 0.42 0.16 0.42 0.38z",
   "m21.03 26.33v4.99c0 0.23 0.19 0.41 0.42 0.41h5.16c0.6 0 1.09 0.42 1.09 0.99v5.15c0 0.32 0.23 0.57 0.55 0.57h5.55c0.24 0 0.41-0.15 0.41-0.39v-9.03c0-0.5-0.18-0.95-0.53-1.28l-1.25-1.22c-0.36-0.35-0.86-0.57-1.38-0.57h-9.6c-0.23 0-0.42 0.16-0.42 0.38z",

@@ -21,7 +21,7 @@ import {
 } from "./program.ts";
 import type { HubRecoveryOptions } from "./recover.ts";
 import { recoverHubStorage } from "./recovered.ts";
-import { rehearseRecovery } from "./rehearsal.ts";
+import { type Rehearsed, rehearseRecovery } from "./rehearsal.ts";
 
 /** `numbers` goes into a statement that gives the rows their numbers itself. */
 export type Fill = (db: Queries, numbers: SQL) => void;
@@ -45,7 +45,7 @@ export interface HubDatabase {
   read<Result>(read: (db: Queries) => Result): Promise<Result>;
   /** Write a whole database's rows in one transaction, all or nothing. */
   fill(write: Fill): void;
-  rehearse(options: HubRecoveryOptions): Promise<RecoveryResult<void>>;
+  rehearse(options: HubRecoveryOptions): Promise<RecoveryResult<Rehearsed>>;
   recover(options: HubRecoveryOptions): ReturnType<typeof recoverHubStorage>;
   snapshot(): Promise<ReturnType<typeof startupSnapshot>>;
 }

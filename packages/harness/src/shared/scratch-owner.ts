@@ -22,14 +22,19 @@ export interface ScratchOwner {
   createdAt: string;
 }
 let captured: ScratchOwner | undefined;
-/** Captured once per process, from the shared process identity, an unavailable start time included. */
+/**
+ * Captured from the shared process identity once its start time is known;
+ * while it is not, each scope asks again, so a scope made after the process
+ * table recovers records a start a collector can verify.
+ */
 function scratchOwner(): ScratchOwner {
-  captured ??= {
-    version: 1,
-    pid: process.pid,
-    start: ownIdentity().start || null,
-    createdAt: currentIso(),
-  };
+  if (captured === undefined || captured.start === null)
+    captured = {
+      version: 1,
+      pid: process.pid,
+      start: ownIdentity().start || null,
+      createdAt: currentIso(),
+    };
   return captured;
 }
 export function writeScratchOwner(root: string): void {

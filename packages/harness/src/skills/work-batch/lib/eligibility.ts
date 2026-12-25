@@ -21,6 +21,7 @@ import {
   type IssueState,
   type PoolIssue,
 } from "../../../../../../plugin/shared/tracker/port.ts";
+import { carriedLabel } from "../../../../../../plugin/shared/pr-labels/projection.ts";
 import { matchOne } from "../../../../../../plugin/shared/rule-matcher.ts";
 import { areaNamedBy, type BatchPolicy, labelPrefix } from "./policy.ts";
 
@@ -142,7 +143,11 @@ export function batchableSizeOf(
     return issue.size !== null && policy.batchSizes.includes(issue.size)
       ? issue.size
       : null;
-  return policy.batchSizes.find((s) => issue.labels.includes(s)) ?? null;
+  return (
+    policy.batchSizes.find(
+      (s) => carriedLabel(issue.labels, s) !== undefined,
+    ) ?? null
+  );
 }
 
 /** Whether a label is one of the context labels the policy names. */
@@ -222,7 +227,9 @@ const sizeReason: Check = (issue, policy) => {
             : {}),
         }
       : null;
-  const sizeLabels = issue.labels.filter((l) => policy.knownSizes.includes(l));
+  const sizeLabels = issue.labels.filter(
+    (l) => carriedLabel(policy.knownSizes, l) !== undefined,
+  );
   if (sizeLabels.length > 1)
     return { kind: "conflicting-size-labels", sizes: [...sizeLabels].sort() };
   if (batchableSizeOf(issue, policy) === null)
@@ -237,10 +244,15 @@ const sizeReason: Check = (issue, policy) => {
 // about which repository the issue belongs to.
 const repoReason: Check = (issue, policy) => {
   if (policy.repoLabel === null) return null;
-  const repos = issue.labels.filter((l) => policy.repoLabels.includes(l));
+  const repos = issue.labels.filter(
+    (l) => carriedLabel(policy.repoLabels, l) !== undefined,
+  );
   if (repos.length > 1)
     return { kind: "conflicting-repo-labels", repos: [...repos].sort() };
-  if (!policy.repoLabelImplied && !issue.labels.includes(policy.repoLabel))
+  if (
+    !policy.repoLabelImplied &&
+    carriedLabel(issue.labels, policy.repoLabel) === undefined
+  )
     return { kind: "wrong-repo", repo: repos[0] ?? null };
   return null;
 };
@@ -249,10 +261,13 @@ const typeReason: Check = (issue, policy) => {
   const typeLabels = policy.typeLabels;
   if (typeLabels === null) return null;
   if (policy.typeFacet)
-    return issue.type !== null && typeLabels.includes(issue.type)
+    return issue.type !== null &&
+      carriedLabel(typeLabels, issue.type) !== undefined
       ? null
       : { kind: "no-type-label" };
-  const types = issue.labels.filter((l) => typeLabels.includes(l));
+  const types = issue.labels.filter(
+    (l) => carriedLabel(typeLabels, l) !== undefined,
+  );
   if (types.length > 1)
     return { kind: "conflicting-type-labels", types: [...types].sort() };
   return types.length === 0 ? { kind: "no-type-label" } : null;

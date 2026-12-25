@@ -83,6 +83,7 @@ import {
 } from "../storage/index.ts";
 import { pullItem } from "../storage/source-facts.ts";
 import { byListedAuthor, verifiedFollowupThreads } from "./adoptions.ts";
+import { firstReadsOf } from "./first-reads.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
 import {
@@ -90,7 +91,14 @@ import {
   type SourceBindingCommands,
 } from "./source-binding-commands.ts";
 import { breakerRegistry, KEYS, PROBE_LEASE_MS } from "./source-breakers.ts";
+import { createDeliveryTimes } from "./delivery-times.ts";
 import { sourceHealth } from "./source-health.ts";
+import { createSourceReads } from "./source-reads.ts";
+import {
+  type CredentialChange,
+  createCredentialRefusals,
+  type SourceRefusals,
+} from "./credential-refusals.ts";
 import {
   createGithubReadersByOwner,
   forgeByOwner,
@@ -133,6 +141,8 @@ export interface SourceIntakeOptions {
   readonly onBudgetExhausted?: (wait: BudgetWait) => void;
   /** Told of a signed delivery of a kind the Hub does not use. */
   readonly onWebhookIgnored?: (source: WebhookSource, event: string) => void;
+  /** A source began or stopped refusing one of the Hub's credentials. */
+  readonly onCredential?: (change: CredentialChange) => void;
 }
 
 export interface SourceIntake {
@@ -154,6 +164,8 @@ export interface SourceIntake {
   readonly budgetHealth: ReturnType<typeof githubSourceBudget>["health"];
   /** The held calls and the gaps of the sources of these repositories. */
   readonly sourceHealth: ReturnType<typeof sourceHealth>;
+  /** The credentials a source refuses now. */
+  readonly credentialRefusals: SourceRefusals;
   /** Cached visual icons of configured GitHub repositories, for browser feeds. */
   readonly repoIcons?: RepoIconStore | undefined;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
@@ -495,6 +507,10 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         }),
     },
   });
+  const refusals = createCredentialRefusals({
+    nowMs,
+    onChange: options.onCredential,
+  });
   // A verification has no signal of its own, so a stop ends every request here.
   const stopping = new AbortController();
   const http: HttpOptions = {
@@ -516,6 +532,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         governed,
         ...owner,
         priority,
+        // A shared registry token reads every owner's registry.
+        onCredential: refusals.of("registry", ownerId || undefined),
       });
     });
   const registry = registryFor(false);
@@ -570,6 +588,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       source: name,
       key,
       token,
+      onCredential: refusals.of(name, ownerId),
     });
     checks.push([key, transport.probe]);
     return {
@@ -663,9 +682,25 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     ...(linearReader ? [linearReader] : []),
   ];
   const notice = { storage, nowMs, onDefect };
-  const refresher = createSourceRefresher({ ...notice, readers });
+  const deliveryTimes = createDeliveryTimes({
+    nowMs,
+    receivedAt: storage.coveredDeliveries,
+  });
+  const refresher = createSourceRefresher({
+    ...notice,
+    readers,
+    onCovered: deliveryTimes.covered,
+  });
+  /** The repositories that a check found bound to this Hub. */
+  const served = new Set<string>();
+  const readFirst = firstReadsOf(github, githubReader, {
+    ...notice,
+    refresher,
+    serves: (partition) => served.has(partition),
+  });
   const scanner = createInventoryScanner({
     ...notice,
+    readFirst,
     readers,
     scope,
     refresher,
@@ -701,6 +736,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       ...notice,
       refresher,
       reader: githubReader,
+      readFirst,
       targets(repositoryId) {
         const repository = github.repositories.find(
           (repo) => repo.repositoryId === repositoryId,
@@ -822,7 +858,19 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       sources,
       short: () => schedule?.short() ?? [],
       nowMs,
+      refusedSince: refusals.githubSince,
+      reads: createSourceReads({
+        config,
+        sources,
+        storage,
+        refusals,
+        short: () => schedule?.short() ?? [],
+        readAt: (source) => schedule?.readAt(source),
+        deliveries: deliveryTimes,
+        nowMs,
+      }),
     }),
+    credentialRefusals: refusals,
     repoIcons,
     workDiff: connectWorkDiff(config, http, governed, githubBudget),
     releases: releaseInventoryFor(
@@ -918,6 +966,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         ...(lister ? { lister } : {}),
         trackerListers,
         ...(pulls ? { pulls } : {}),
+        readFirst,
+        onServed: (partition) => served.add(partition),
         ...(githubReader
           ? {
               mergeability: {

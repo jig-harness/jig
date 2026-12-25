@@ -24,6 +24,7 @@ import {
   type HealthStallRequest,
 } from "@jig/protocol/health-stall";
 import {
+  CYCLE_MEDIAN_HEADER,
   HEALTH_TOTALS_ROUTE,
   type HealthTotalsReply,
   type HealthTotalsRequest,
@@ -467,6 +468,7 @@ export class ViewerProtocol {
       "x-jig-token-renewals": "1",
       "x-jig-webhook-refusals": "1",
       "x-jig-reviewer-health": "1",
+      "x-jig-source-reads": "1",
       "x-jig-work-ran-on": "1",
       "x-jig-work-rounds": "1",
       "x-jig-work-identity": "1",
@@ -483,6 +485,7 @@ export class ViewerProtocol {
       "x-jig-merge-wait-reason": "1",
       "x-jig-merge-blockers": "1",
       [ROUND_READS_HEADER]: "1",
+      [CYCLE_MEDIAN_HEADER]: "1",
       [OPEN_COMMENTS_HEADER]: "1",
       "x-jig-partial-machine-metrics": "1",
       "content-type": "application/json",

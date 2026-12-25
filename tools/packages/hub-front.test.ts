@@ -214,6 +214,7 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "X-Jig-Host-Capacity-Reason": "1",
     "X-Jig-Token-Renewals": "1",
     "X-Jig-Webhook-Refusals": "1",
+    "X-Jig-Source-Reads": "1",
     "X-Jig-Inbox-Replaced": "1",
     "X-Jig-Work-Rounds": "1",
     "X-Jig-Work-Parent-Ref": "1",
@@ -227,6 +228,7 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "X-Jig-Shown-Occurrence": "1",
     "X-Jig-Active-Work": "1",
     "X-Jig-Round-Reads": "1",
+    "X-Jig-Cycle-Median": "1",
   });
   expect([page.status, await page.text()]).toEqual([200, "page"]);
   expect(page.headers.get("content-security-policy")).toBe(
@@ -246,6 +248,7 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "x-jig-host-capacity-reason": "1",
     "x-jig-token-renewals": "1",
     "x-jig-webhook-refusals": "1",
+    "x-jig-source-reads": "1",
     "x-jig-inbox-replaced": "1",
     "x-jig-work-rounds": "1",
     "x-jig-work-parent-ref": "1",
@@ -259,6 +262,7 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "x-jig-shown-occurrence": "1",
     "x-jig-active-work": "1",
     "x-jig-round-reads": "1",
+    "x-jig-cycle-median": "1",
     "x-jig-viewer": "alice@example.com",
   });
 });
