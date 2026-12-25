@@ -1,13 +1,13 @@
 // Real builds after an edit to the protocol in a scratch copy of the workspace:
 // it reaches every consumer, and undoing it brings the first build back.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../plugin/artifact.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import { readSnapshot } from "./boundaries.ts";
 import { changesSince, revisionSource, worktreeSource } from "./git-source.ts";
-import { type ScratchCopy, scratchWorkspace } from "./scratch-workspace.ts";
+import { checkoutCopies } from "./scratch-workspace.ts";
 import { selectEvidence } from "./select.ts";
 import {
   artifactDigests,
@@ -24,24 +24,21 @@ describe.skipIf(
     "the scratch workspace links its packages as symlinks",
   ),
 )("built workspace", () => {
-  let copy: ScratchCopy;
+  const copies = checkoutCopies();
   let edits: string;
   let head: string;
-  /** What the first build of the unedited copy made. */
+  /** What a clean build of the unedited copy made, here as in another folder. */
   let base: Record<string, string>;
   beforeAll(async () => {
-    copy = scratchWorkspace(
-      join(import.meta.dirname, "..", ".."),
-      "jig-build-edits-",
-    );
-    edits = copy.ws;
+    edits = copies.copyOf("edits");
     head = git(edits, ["rev-parse", "HEAD"]).trim();
     await runPassing(edits);
     base = artifactDigests(edits);
+    const independent = copies.copyOf("clean");
+    await runPassing(independent);
+    expect(base).toEqual(artifactDigests(independent));
   }, SLOW);
-  afterAll(() => {
-    if (copy) rmSync(copy.scratch, { recursive: true, force: true });
-  });
+  afterAll(copies.remove);
 
   test(
     "a protocol edit selects every consumer and changes every artifact",

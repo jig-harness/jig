@@ -7,7 +7,7 @@ import { git } from "../plugin/artifact.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import { readSnapshot } from "./boundaries.ts";
 import { worktreeSource } from "./git-source.ts";
-import { type ScratchCopy, scratchWorkspace } from "./scratch-workspace.ts";
+import { checkoutCopies } from "./scratch-workspace.ts";
 import { artifactDigests, restored, runPassing } from "./workspace-run.ts";
 
 const SLOW = 240_000;
@@ -18,27 +18,16 @@ describe.skipIf(
     "the scratch workspace links its packages as symlinks",
   ),
 )("built workspace", () => {
-  const copies: ScratchCopy[] = [];
-  const copyOf = (name: string) => {
-    const copy = scratchWorkspace(
-      join(import.meta.dirname, "..", ".."),
-      `jig-build-${name}-`,
-    );
-    copies.push(copy);
-    return copy.ws;
-  };
-  afterAll(() => {
-    for (const { scratch } of copies)
-      rmSync(scratch, { recursive: true, force: true });
-  });
+  const copies = checkoutCopies();
+  afterAll(copies.remove);
 
   test(
     "a plugin release or a harness release leaves every hub-line artifact digest unchanged",
     async () => {
-      const ws = copyOf("releases");
+      const ws = copies.copyOf("releases");
       await runPassing(ws);
       const base = artifactDigests(ws);
-      const independent = copyOf("clean");
+      const independent = copies.copyOf("clean");
       await runPassing(independent);
       expect(base).toEqual(artifactDigests(independent));
       const map = readSnapshot(worktreeSource(ws)).map;
