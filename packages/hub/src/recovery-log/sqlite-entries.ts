@@ -53,8 +53,9 @@ export function* checkedEntries(
   through: number,
   checked: CheckedPayloads,
 ): Iterable<EntryRow> {
-  const payload = db.query<{ bytes: Uint8Array }, [number]>(
-    "SELECT bytes FROM recovery_payload WHERE rowid=?",
+  // By its digest, as in `storedEntries`, so that damage is refused alike.
+  const payload = db.query<{ bytes: Uint8Array }, [string, string]>(
+    "SELECT bytes FROM recovery_payload WHERE instance_id=? AND digest=?",
   );
   for (const { place, ...row } of entryRows<
     Omit<EntryRow, "bytes"> & { place: number | null }
@@ -64,7 +65,10 @@ export function* checkedEntries(
     else
       yield {
         ...row,
-        bytes: place === null ? null : (payload.get(place)?.bytes ?? null),
+        bytes:
+          place === null
+            ? null
+            : (payload.get(instanceId, row.payload_digest)?.bytes ?? null),
       };
   }
 }

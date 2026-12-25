@@ -1,5 +1,13 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -238,4 +246,36 @@ test("a payload stored after the sweep is read with its entry", async () => {
       checked,
     }),
   ).toEqual({ ok: false, code: "payload-digest-mismatch", seq: 4 });
+});
+
+/** Where the file keeps the highest place under the first child of the payload
+ * table's root page. A lookup goes by it, and a scan does not. */
+function innerKey(file: Buffer): number {
+  using db = new Database(path, { readonly: true });
+  const root = db
+    .query<{ rootpage: number }, []>(
+      "SELECT rootpage FROM sqlite_schema WHERE name='recovery_payload'",
+    )
+    .get();
+  const page = ((root?.rootpage ?? 0) - 1) * file.readUInt16BE(16);
+  if (file[page] !== 5) throw new TypeError("expected an inner page");
+  // A cell is the child's page number in 4 bytes, and then this place.
+  return page + file.readUInt16BE(page + 12) + 4;
+}
+
+test("a payload that a lookup can no longer reach is not covered by the sweep", async () => {
+  const heads = await filled();
+  using log = openSqliteRecoveryLog(path);
+  const file = readFileSync(path);
+  const at = innerKey(file);
+  expect(file[at]).toBeGreaterThan(1);
+  const disk = openSync(path, "r+");
+  writeSync(disk, Uint8Array.of(1), 0, 1, at);
+  closeSync(disk);
+  const refused = [{ ok: false, code: "unavailable" }];
+  const alone = await pass(log, heads, false);
+  expect(alone.filter(({ ok }) => !ok)).toEqual(
+    expect.arrayContaining(refused),
+  );
+  expect(await pass(log, heads, true)).toEqual(alone);
 });

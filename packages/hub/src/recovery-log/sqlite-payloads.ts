@@ -19,7 +19,7 @@ interface PayloadRow {
 /** The digests of the longest run of sound payloads from the first row on, in
  * 32 bytes each: a log holds a million of them. A log never deletes a payload,
  * so its places are 1, 2, 3 and so on, and a gap means damage. Both the place
- * of a digest here and the start of the next page below rest on that. */
+ * of a digest here and the next place to look up below rest on that. */
 function soundRows() {
   let digests = Buffer.alloc(PAGE_ROWS * DIGEST_BYTES);
   let count = 0;
@@ -52,14 +52,18 @@ function soundRows() {
 export async function checkPayloads(db: Database): Promise<CheckedPayloads> {
   const sound = soundRows();
   try {
-    const page = db.query<PayloadRow, [number]>(
-      `SELECT rowid AS place,digest,bytes FROM recovery_payload NOT INDEXED
-        WHERE rowid>? ORDER BY rowid LIMIT ${PAGE_ROWS}`,
+    // One lookup for each row, not a scan. A scan would also find a row that
+    // damage to the table's inner pages hides from every later lookup.
+    const payload = db.query<PayloadRow, [number]>(
+      "SELECT rowid AS place,digest,bytes FROM recovery_payload WHERE rowid=?",
     );
-    for (let after = 0; ; after += PAGE_ROWS) {
+    for (let place = 1; ; ) {
       const goesOn = measureLoopWork(() => {
-        const rows = page.all(after);
-        return rows.length > 0 && rows.every((row) => sound.add(row));
+        for (const end = place + PAGE_ROWS; place < end; place += 1) {
+          const row = payload.get(place);
+          if (!row || !sound.add(row)) return false;
+        }
+        return true;
       });
       if (!goesOn) return sound;
       // The process handles its signals and timers between two pages.
