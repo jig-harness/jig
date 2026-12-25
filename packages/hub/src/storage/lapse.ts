@@ -21,7 +21,7 @@ import type { RecoveryMutation } from "./recovered.ts";
 export const LAPSE_GRACE_MS = 60_000;
 /** How an attempt ended that its host never gave back. */
 export const LAPSED = "released:lease-lapsed";
-export const SHUTDOWN_TRY_RETURNED = "shutdown-try-returned";
+const SHUTDOWN_TRY_RETURNED = "shutdown-try-returned";
 const UNSETTLED =
   "status IN ('possibly-started','running','possibly-sent','escalated')";
 /** An `effect` that keeps its work from going on: one that may still act, or
