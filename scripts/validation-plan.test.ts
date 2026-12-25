@@ -12,6 +12,7 @@ import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { REPO_COMMAND_MAX_OUTPUT_BYTES } from "../plugin/shared/repo-commands.ts";
 import { readCatalog, resolveAreas, validCatalog } from "./change-areas.ts";
 import { TEST_FILE } from "./test-reach.ts";
+import { validationPlanner } from "./validation-plan.ts";
 
 const root = resolve(import.meta.dir, "..");
 const script = join(root, "scripts/validation-plan.ts");
@@ -25,16 +26,37 @@ function run(cwd: string, input: string) {
   });
 }
 
-/** Jig's plan for `files`, as drive-pr, review and fix-ci read it. */
-function jigPlan(...files: string[]) {
-  const result = run(root, `${files.join("\n")}\n`);
-  expectSpawnExit(result, 0);
-  return JSON.parse(result.stdout.toString()).validation as {
+interface Printed {
+  areas: string[];
+  reviewSkills?: string[];
+  postDeploy?: unknown[];
+  validation: {
     profiles: string[];
     localChecks: string[];
     verificationChecks: string[];
+    testbox: { required: boolean };
   };
 }
+
+/** What the command prints for the changed paths in `input`. */
+function printed(input: string): Printed {
+  const result = run(root, input);
+  expectSpawnExit(result, 0);
+  return JSON.parse(result.stdout.toString());
+}
+
+// The command's own planner, asked in this process: reading and parsing every
+// file of this repository is most of a plan's time, and one planner reads
+// them once. The first test holds what it says to what the command prints.
+let planner: ReturnType<typeof validationPlanner> | undefined;
+function planned(input: string): Printed {
+  planner ??= validationPlanner(root);
+  return JSON.parse(JSON.stringify(planner(input)));
+}
+
+/** Jig's plan for `files`, as drive-pr, review and fix-ci read it. */
+const jigPlan = (...files: string[]) =>
+  planned(`${files.join("\n")}\n`).validation;
 
 const runsTests = (checks: string[]) =>
   checks.some((c) => c === "bun run gates" || c.startsWith("bun run test"));
@@ -46,12 +68,13 @@ test("the configured review command accepts Jig's catalog and runs the full gate
   expect(config.drive.validation_plan_command).toBe(
     "bun scripts/validation-plan.ts",
   );
-  const result = run(
-    root,
-    ".config/jig.yaml\npackages/harness/src/skills/drive-pr/drive.ts\n",
-  );
-  expectSpawnExit(result, 0);
-  const plan = JSON.parse(result.stdout.toString());
+  const input =
+    ".config/jig.yaml\npackages/harness/src/skills/drive-pr/drive.ts\n";
+  const plan = printed(input);
+  expect(planned(input)).toEqual(plan);
+  // A plan the reach walk narrows is the same in both too.
+  const walked = "packages/harness/src/skills/explain/sheet.ts\r\n\r\n";
+  expect(planned(walked)).toEqual(printed(walked));
   expect(plan.areas).toContain("drive-pr");
   expect(plan.reviewSkills).toEqual([]);
   expect(plan.postDeploy).toEqual([]);
@@ -112,7 +135,7 @@ test("a change to a shared test preload runs the full gates through the configur
     "lib/test-tmpdir-bun-preload.ts",
     "lib/test-reap-children-bun-preload.ts",
   ]) {
-    const plan = jigPlan(file);
+    const plan = printed(`${file}\n`).validation;
     expect(plan.profiles).toContain("deep");
     expect(plan.localChecks).toEqual(["bun run gates"]);
     expect(plan.verificationChecks).toEqual(["bun run gates"]);
@@ -368,9 +391,7 @@ for (const file of [
   ...TEST_SUFFIXES.map((suffix) => `design/example${suffix}`),
 ]) {
   test(`proof review is required for ${file} alone`, () => {
-    const result = run(root, `${file}\n`);
-    expectSpawnExit(result, 0);
-    const plan = JSON.parse(result.stdout.toString());
+    const plan = planned(`${file}\n`);
     expect(plan.areas).toContain("proof-obligations");
     expect(plan.reviewSkills).toContain("proof-review");
     // The Lean-equipped formal proofs job runs for the formal-proofs area.
@@ -380,9 +401,7 @@ for (const file of [
 
 for (const file of ["design/example.fixture.ts", "design/test.ts"]) {
   test(`proof review is not required for ${file} alone`, () => {
-    const result = run(root, `${file}\n`);
-    expectSpawnExit(result, 0);
-    const plan = JSON.parse(result.stdout.toString());
+    const plan = planned(`${file}\n`);
     expect(plan.areas).not.toContain("proof-obligations");
     expect(plan.reviewSkills ?? []).not.toContain("proof-review");
   });
