@@ -38,9 +38,11 @@ import {
 import {
   approvalFacts,
   blockersOf,
+  isOpenPull,
   linkTo,
   mergeSentences,
   mergeTargetOf,
+  personSentences,
   readinessOf,
   sourceEnd,
 } from "./merge-facts.ts";
@@ -311,8 +313,12 @@ function rowReason(
   if (timedOut) {
     const unread = notReadText(work);
     const read = failed.length || unread.length ? failed : [unanswered];
+    // The Inbox reads the first sentences, so they come before any that may
+    // have to be left out.
+    const person = isOpenPull(work.item) ? personSentences(work, nowMs) : [];
+    const rest = context.filter((sentence) => !person.includes(sentence));
     return fitted(
-      [...repair, ...read, ...context, lastSentence].filter(Boolean),
+      [...repair, ...person, ...read, ...rest, lastSentence].filter(Boolean),
       [...unread, ...place].join(" "),
     );
   }

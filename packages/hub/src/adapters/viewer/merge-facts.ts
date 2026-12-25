@@ -138,6 +138,19 @@ const WAIT_WORDS: Record<MergeReason, string> = {
   "jig-working": "Jig to finish its change",
 };
 
+const waitingFor = (reason: MergeReason) =>
+  `Waiting for ${WAIT_WORDS[reason]}.`;
+
+/** What a person has to do before the merge, whatever the checks say. The Inbox
+ * tells by these sentences whether a pull request waits only for its base. */
+export const personSentences = (
+  work: WorkItem,
+  nowMs: number,
+): readonly string[] =>
+  (["human-gate", "changes-requested"] as const)
+    .filter((reason) => workReasons(work, nowMs)?.includes(reason))
+    .map(waitingFor);
+
 export function mergeSentences(
   work: WorkItem,
   readiness: Readiness | undefined,
@@ -146,8 +159,7 @@ export function mergeSentences(
   if (!readiness) return [];
   const { item } = work;
   const reasons = workReasons(work, nowMs);
-  if (reasons?.length)
-    return reasons.map((reason) => `Waiting for ${WAIT_WORDS[reason]}.`);
+  if (reasons?.length) return reasons.map(waitingFor);
   if (reasons && readiness === "ready") return [];
   const threads = item.unresolvedThreadCount ?? 0;
   return [

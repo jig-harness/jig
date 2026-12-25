@@ -1,6 +1,7 @@
 // Scope: repair wait deadlines as seen in Work, Inbox and round admission.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
+import { unaskedWork } from "../../packages/app/src/unasked-work.ts";
 import type {
   ViewerBatchReply,
   ViewerSnapshotReply,
@@ -533,5 +534,88 @@ test("a page learns that a wait for a red base ended its hour without another re
       reason: expect.stringContaining("so a person takes over"),
       blockerKinds: expect.arrayContaining(["human-decision"]),
     }),
+  );
+});
+
+test("pull requests behind one red base say so in Work, and name a second wait for a person", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  await hub.admin.allowViewer({ ...terms, ...mine });
+  const gates = {
+    kind: "CheckRun",
+    name: "gates",
+    app: "github-actions",
+    startedAtMs: 1,
+    status: "failed",
+  } as const;
+  const events = [
+    {
+      action: "changes-requested" as const,
+      reviewerId: "42",
+      reviewerKind: "human" as const,
+      actorId: "42",
+      actorKind: "human" as const,
+      reviewId: "42",
+      eventId: "42",
+      occurredAtMs: scratch.clock.now() - 1000,
+      revision: 1,
+      reviewedHeadSha: HEAD_A,
+    },
+  ];
+  const read = async (prNumber: number) => {
+    const { facts, readiness } = readyPullFacts({
+      prNumber,
+      title: `Change ${prNumber}`,
+    });
+    const asked = prNumber === 9 ? events : [];
+    await keepPull(
+      hub,
+      scratch.clock.now(),
+      { coverage: "complete", events: asked },
+      {
+        facts: {
+          ...facts,
+          approvalEvidence: {
+            ...facts.approvalEvidence,
+            forgeDecision: asked.length ? "changes-requested" : "none",
+            events: asked,
+          },
+        },
+        readiness: {
+          ...readiness,
+          earlierLine: {},
+          checks: [{ ...gates, id: "1", required: true, reviewSkipped: false }],
+          baseChecks: [gates],
+        },
+      },
+    );
+  };
+  const pulls = [7, 8, 9];
+  for (const prNumber of pulls) {
+    await read(prNumber);
+    await takeOver(hub, prNumber);
+    await read(prNumber);
+  }
+  for (const minutes of [59, 1]) {
+    scratch.advance(minutes * MINUTE - (minutes === 1 ? 1 : 0));
+    for (const prNumber of pulls) await read(prNumber);
+  }
+  scratch.advance(1);
+  const { inbox, rows } = await snapshot(hub, { views: ["work", "inbox"] });
+  expect(inbox).toEqual([
+    expect.objectContaining({
+      workId: PULL,
+      summary: expect.stringContaining("3 pull requests wait"),
+    }),
+  ]);
+  const { decisions, behindBase } = unaskedWork({
+    inbox: new Map(inbox.map((item) => [item.inboxId, item])),
+    rows: new Map(rows.map((row) => [row.workId, row])),
+  } as unknown as Parameters<typeof unaskedWork>[0]);
+  expect(behindBase.map(({ prNumber }) => prNumber)).toEqual([8]);
+  expect(decisions.map(({ prNumber }) => prNumber)).toEqual([9]);
+  // The second wait comes before any sentence that may have to be left out.
+  expect(decisions[0]?.reason).toStartWith(
+    "The failed check also fails on the base branch and did not pass there in time, so a person takes over. Waiting for requested changes.",
   );
 });
