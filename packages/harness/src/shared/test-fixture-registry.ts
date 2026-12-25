@@ -29,7 +29,6 @@ import {
   processTable,
   type ProcessRow,
 } from "../../../../plugin/shared/process-table.ts";
-import { claimFixtureIdentity } from "./fixture-claim.ts";
 import { SCRATCH_OWNER_FILE } from "./scratch-owner.ts";
 import {
   attempt,
@@ -46,6 +45,7 @@ import {
   parseMs,
 } from "../../../../plugin/shared/time.ts";
 import {
+  claimFixtureIdentity,
   type FixtureScope,
   fixtureRegistryLimit,
   type FixtureNameIndex,
