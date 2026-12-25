@@ -119,12 +119,41 @@ export interface Candidates {
   /** True when a listing hit its cap, so the oldest PRs were not read. */
   capped: boolean;
   /**
-   * True when the REST floor stopped the listing before its end: `prs` is a
-   * prefix of the update-ordered list, so the figures built on it are lower
-   * bounds. The oldest PRs were not read — or, when the floor stopped the
-   * closing re-read, the newest updates were not seen.
+   * True when the REST floor stopped the walk before its end: `prs` is a
+   * prefix of the update-ordered list, so the oldest PRs were not read and the
+   * figures built on it are lower bounds.
    */
   floorStopped: boolean;
+  /**
+   * True when the REST floor refused the closing re-read of page 1: PRs
+   * updated while the walk ran may be missing. With `floorStopped` false the
+   * walk itself reached its end.
+   */
+  rereadStopped?: boolean;
+}
+
+/**
+ * What a listing did not read, one sentence per bound the report must name.
+ * A walk the floor stopped is the wider gap, so it is named alone even when
+ * the closing re-read was refused too.
+ */
+export function listingGaps(c: Candidates, limit: number): string[] {
+  const gaps: string[] = [];
+  if (c.capped) {
+    gaps.push(
+      `a PR listing holds more than --limit ${limit}; the oldest were not read, so every figure is a lower bound`,
+    );
+  }
+  if (c.floorStopped) {
+    gaps.push(
+      "the shared REST budget reached the floor reserved for the other agents during the PR listing, so pull requests deeper in the update-ordered list were not read and every figure is a lower bound",
+    );
+  } else if (c.rereadStopped) {
+    gaps.push(
+      "the shared REST budget reached the floor reserved for the other agents before the PR listing's closing re-read, so pull requests updated during the listing may be missing and every figure is a lower bound",
+    );
+  }
+  return gaps;
 }
 
 /** Pages of 100 read before a listing gives up and reports itself capped. */
@@ -222,16 +251,15 @@ export async function listCandidatePrs(
     }
     return rows.map((row, i) => parseRestPr(row, i));
   };
-  // A page the floor refused reads as an empty one, which the walk already
-  // treats as its end: the listing keeps the pages it read and says it
-  // stopped (`floorStopped`), never a shorter population as complete.
-  const pageOrStopped = async (page: number): Promise<PrListing[]> => {
+  // A page the floor refused is `null`: the listing keeps the pages it read
+  // and says which read stopped (`floorStopped`, `rereadStopped`), never a
+  // shorter population as complete.
+  const pageOrStopped = async (page: number): Promise<PrListing[] | null> => {
     try {
       return await readPage(page);
     } catch (err) {
       if (!(err instanceof BudgetError)) throw err;
-      floorStopped = true;
-      return [];
+      return null;
     }
   };
   const keep = (p: PrListing): boolean =>
@@ -245,6 +273,10 @@ export async function listCandidatePrs(
       break;
     }
     const listed = await pageOrStopped(page);
+    if (listed === null) {
+      floorStopped = true;
+      break;
+    }
     if (listed.length === 0) break;
     for (const p of listed) if (keep(p)) byNumber.set(p.number, p);
     // Ordered by update time, so the first page ending behind the window ends the walk.
@@ -259,8 +291,9 @@ export async function listCandidatePrs(
   // list, behind the page already read: read page 1 again and add what is new.
   // A PR already seen may have been edited or merged meanwhile: the fresher read
   // replaces the retained row. Best-effort: the floor stopping it leaves the
-  // walk's own rows as they were, said by `floorStopped`.
-  for (const p of await pageOrStopped(1)) {
+  // walk's own rows as they were, said by `rereadStopped`.
+  const reread = await pageOrStopped(1);
+  for (const p of reread ?? []) {
     if (!keep(p)) continue;
     const seen = byNumber.get(p.number);
     if (seen === undefined || p.updatedAt > seen.updatedAt)
@@ -273,7 +306,12 @@ export async function listCandidatePrs(
     a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0,
   );
   if (prs.length > limit) capped = true;
-  return { prs: prs.slice(0, limit), capped, floorStopped };
+  return {
+    prs: prs.slice(0, limit),
+    capped,
+    floorStopped,
+    rereadStopped: reread === null,
+  };
 }
 
 /**

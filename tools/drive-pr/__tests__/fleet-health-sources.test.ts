@@ -167,6 +167,33 @@ describe("listCandidatePrs (REST)", () => {
     expect(c.prs).toHaveLength(100);
   });
 
+  it("tells a refused closing re-read from a stopped walk: the walk read every page it needed", async () => {
+    const asked: number[] = [];
+    let charged = 0;
+    const gate = {
+      charge: async () => {
+        charged += 1;
+        // The walk's one page fits; the closing re-read would spend the floor.
+        return charged > 1 ? "below the floor reserved" : permit;
+      },
+    };
+    const c = await listCandidatePrs(
+      REPO,
+      WIN,
+      1000,
+      gh((args) => {
+        asked.push(Number(/[&?]page=(\d+)/.exec(args[1] ?? "")?.[1]));
+        return ok(JSON.stringify([rest(1), rest(2)]));
+      }),
+      gate,
+    );
+    expect(asked).toEqual([1]);
+    expect(charged).toBe(2);
+    expect(c.floorStopped).toBe(false);
+    expect(c.rereadStopped).toBe(true);
+    expect(c.prs.map((p) => p.number).sort()).toEqual([1, 2]);
+  });
+
   it("reports itself capped when the page cap or the limit bites, rather than truncating quietly", async () => {
     const always = gh(() =>
       ok(
