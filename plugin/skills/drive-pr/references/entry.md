@@ -302,15 +302,18 @@ found by the `$JIG_DRIVE_PASS_TOKEN` it inherits and stopped, and the pass is
 restarted, with or without work in the tree, with a notice that starts
 `RESTARTED AFTER A PASS LEFT A BACKGROUND TASK`, within
 `drive.pass_deadline_retries`. Only Linux's `/proc` shows the token: on
-another POSIX host only a process still in the pass's process group is
-found. That group counts as the pass's only until it was seen empty, or its
-number belongs to a process that started at another time: a stranger that got
-the pass's pid is never signalled. On Windows the driver follows the process
+another POSIX host nothing shows that a process still in the pass's process
+group is the pass's, so the driver ends none there and keeps the locks until
+the group is empty. On Linux that group counts as the pass's only while its
+own leader, or a member with the token, is in it: a stranger that got the
+pass's number is never signalled, and one that cannot be told apart keeps the
+locks. On Windows the driver follows the process
 tree while the pass runs, and ends nothing it finds there: it names the
 processes, stays alive and keeps the locks until they are gone, so end them
 yourself. A process that may be the pass's, because its creator came and went
-between two readings, counts as one. A repair pass, held push or not,
-gets the same scan before its post-pass mailbox checkpoint; its tasks are
+between two readings or its creation date cannot be read, counts as one. A
+failed review pass and every repair pass, held push or not, get the same scan
+before any post-pass mailbox checkpoint; their tasks are
 stopped before any pause wait, retry or lock release, and a task that cannot
 be witnessed gone keeps the locks rather than letting a re-run or a timeout
 release them beside it. On Linux, the driver retries unreadable environments

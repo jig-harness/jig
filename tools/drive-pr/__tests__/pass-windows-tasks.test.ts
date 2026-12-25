@@ -52,9 +52,9 @@ const pids = (left: WindowsPassLeft) => ({
   uncertain: left.uncertain.map((r) => r.pid).sort((a, b) => a - b),
 });
 
-function follow(undatedBefore?: ReadonlySet<string>) {
+function follow() {
   let exited: number | null = null;
-  const tree = followWindowsPass(ROOT, T0, () => exited, undatedBefore);
+  const tree = followWindowsPass(ROOT, T0, () => exited);
   return {
     exit: (seconds: number) => {
       exited = ms(seconds);
@@ -189,37 +189,59 @@ describe("the process tree of a Windows pass", () => {
     });
   });
 
-  it("rules out an undated process that another one is seen to have started", () => {
-    const pass = follow(new Set(["4:3"]));
+  it("rules out an undated process while another one is seen to have started it", () => {
+    const pass = follow();
     const launcher = row(60, 1, -30, "explorer.exe");
-    // 4 was undated before the pass; 61 has a creator older than the pass.
-    const older = [row(4, 3, null), row(61, 60, null), launcher];
-    pass.see(2, [root, ...older]);
-    // Both stay ruled out when 61's creator has gone.
-    expect(pass.see(4, [root, row(4, 3, null), row(61, 60, null)])).toEqual({
+    // The system's own process has no creator; 61 has one older than the pass.
+    const undated = [row(4, 0, null), row(61, 60, null)];
+    pass.see(2, [root, launcher, ...undated]);
+    expect(pass.see(4, [root, launcher, ...undated])).toEqual({
       tasks: [ROOT],
       uncertain: [],
+    });
+    // Its creator has gone: a pass process may have had both pids since.
+    expect(pass.see(6, [root, ...undated])).toEqual({
+      tasks: [ROOT],
+      uncertain: [61],
+    });
+  });
+
+  it("rules out what the undated system process starts while the pass runs", () => {
+    const pass = follow();
+    const system = row(4, 0, null);
+    pass.see(2, [root, system]);
+    // A dated and an undated one.
+    expect(
+      pass.see(4, [root, system, row(61, 4, 3), row(62, 4, null)]),
+    ).toEqual({ tasks: [ROOT], uncertain: [] });
+  });
+
+  it("never rules out an undated orphan while the pass could have started it", () => {
+    const pass = follow();
+    // It may have run before the pass, or have got a pid that did.
+    expect(pass.see(2, [root, row(5, 3, null)])).toEqual({
+      tasks: [ROOT],
+      uncertain: [5],
+    });
+    pass.exit(3);
+    expect(pass.see(4, [row(5, 3, null)])).toEqual({
+      tasks: [],
+      uncertain: [5],
     });
   });
 
   it("does not carry an undated process's owner to the next one at its pid", () => {
-    const pass = follow(new Set(["4:3"]));
-    pass.see(2, [root, row(4, 3, null)]);
-    pass.exit(5);
-    expect(pass.see(6, [row(4, ROOT, 4)])).toEqual({
-      tasks: [4],
-      uncertain: [],
-    });
-  });
-
-  it("does not carry it to another undated process there either", () => {
-    const pass = follow(new Set(["4:3"]));
-    pass.see(2, [root, row(4, 3, null)]);
-    pass.exit(5);
-    expect(pass.see(6, [row(4, ROOT, null)])).toEqual({
-      tasks: [],
-      uncertain: [4],
-    });
+    for (const seconds of [4, null]) {
+      const pass = follow();
+      pass.see(2, [root, row(4, 0, null)]);
+      pass.exit(5);
+      const next = pass.see(6, [row(4, ROOT, seconds)]);
+      expect(next).toEqual(
+        seconds === null
+          ? { tasks: [], uncertain: [4] }
+          : { tasks: [4], uncertain: [] },
+      );
+    }
   });
 
   it("does not trust a creator that got its pid while the pass ran", () => {
@@ -395,8 +417,8 @@ it.skipIf(skipsOnWindows("git-bash", "the fixture is a POSIX shell program"))(
         'const windows = await import(lib + "/driver/pass-windows-tasks.ts");',
         "let pid;",
         AS_WINDOWS,
-        // An undated process that outlived its creator before the drive began.
-        "await Bun.write('table.json', JSON.stringify([{ ProcessId: 4, ParentProcessId: 3, CreationDate: null, CommandLine: null }]));",
+        // The system's own process, which has no creator and no date.
+        "await Bun.write('table.json', JSON.stringify([{ ProcessId: 4, ParentProcessId: 0, CreationDate: null, CommandLine: null }]));",
         "await observation.startDriverObservation(process.cwd(), '9', 'now', null, 'nonce');",
         "const result = await observation.runObservedPass([process.execPath, '-e', ''], { onSpawn: (handle) => { pid = handle.pid; } });",
         "const scan = await windows.scanWindowsPass(pid);",

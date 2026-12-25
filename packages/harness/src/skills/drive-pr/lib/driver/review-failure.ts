@@ -1,6 +1,4 @@
 /** Distinguish pass deadlines, quota walls and ordinary failures while preserving mailbox precedence. */
-import type { RunHandle } from "../../../../../../../plugin/shared/drive/proc.ts";
-
 import type { DriveRoundContext } from "./round-context.ts";
 
 import { stopAtCeiling, wallClockReached } from "./circuit-breaker.ts";
@@ -37,47 +35,18 @@ import {
 } from "./restart.ts";
 import { restartAfterTransportReset } from "./transport-restart.ts";
 
+/** After a deadline kill whose pass tree was witnessed gone (`endFailedPass`). */
 async function handlePassDeadline(
   passDeadlineSec: number,
   round: number,
-  passHandle: RunHandle | null,
   context: DriveRoundContext,
 ): Promise<number | "continue"> {
   console.error(
     `pass hit its ${passDeadlineSec}s deadline on round ${round} and was killed.`,
   );
-  // `run()` resolves once its own SIGKILL escalation FIRES — proof a
-  // signal was sent, not that the process group is actually gone (a
-  // descendant in uninterruptible sleep, or one that escaped the group,
-  // can outlive it). Re-poll the same witnessed-termination check the
-  // takeover and signal paths already use before this driver's own
-  // 'exit' handler releases its locks: a live pass under a released
-  // lock is the exact two-drivers-one-tree state those locks exist to
-  // prevent. Idempotent — if `run()`'s own escalation already finished
-  // the job, this resolves immediately.
-  const witnessed = passHandle === null || (await passHandle.stop());
-  if (!witnessed) {
-    console.error(
-      "  Its termination could NOT be witnessed — some descendant may still be running.",
-    );
-    console.error(
-      "  NOT releasing this drive's locks: a live pass under a released lock is the",
-    );
-    console.error(
-      "  exact two-drivers-one-tree state they exist to prevent. Confirm the tree is",
-    );
-    console.error(
-      "  actually gone, then re-arm: the next drive recovers a lock whose driver has exited.",
-    );
-    context.held.length = 0;
-  }
   console.error(
     "  ($DRIVE_PR_PASS_TIMEOUT / --pass-timeout; 0 disables this deadline.)",
   );
-  // An unwitnessed termination keeps the locks and stops here: neither a
-  // mailbox wait (which can itself wait out a live pause) nor a restart is
-  // safe beside a descendant that may still be writing the tree.
-  if (!witnessed) return PASS_DEADLINE_EXIT;
   // A directive sent WHILE this pass ran is honored before anything else.
   const mailboxAfterDeadline = await context.mailboxCheckpoint();
   if (typeof mailboxAfterDeadline === "number") return mailboxAfterDeadline;
@@ -171,7 +140,6 @@ export async function handleFailedReviewPass(
   >,
   passDeadlineSec: number,
   round: number,
-  passHandle: RunHandle | null,
   context: DriveRoundContext,
   passStartedAt: Temporal.Instant,
   preexistingSessions: ReadonlySet<string>,
@@ -183,12 +151,7 @@ export async function handleFailedReviewPass(
   // command whose exit space is its own: one that exits 124 for its own
   // reasons must not be reported as a deadline this driver never fired.
   if (passRes.timedOut) {
-    return await handlePassDeadline(
-      passDeadlineSec,
-      round,
-      passHandle,
-      context,
-    );
+    return await handlePassDeadline(passDeadlineSec, round, context);
   }
 
   // A usage wall is not a pass failure, and reporting it as one is what

@@ -1083,8 +1083,8 @@ wait for, and for an operator running a deliberately short window.
 
 ### Picking up a stopped drive
 
-A drive that stopped holds no lock (except an unwitnessed `PASS_DEADLINE`,
-which exits with its locks held), so picking it up is a **re-arm** from its
+A drive that stopped holds no lock (except one whose pass could not be
+witnessed gone, which exits with its locks held), so picking it up is a **re-arm** from its
 durable state, admitted on mechanical states: after `QUOTA_PARKED` by a
 pass that bills a different account from the one the park recorded (or after
 the reset), and after `HITL_PARKED` once every parked item has an answer later
@@ -1187,10 +1187,10 @@ earlier claim on the same generation shows up after a lagging read hid it.
 A write from a pass of that driver (a park) is skipped for the same
 reasons, and so is any write from a process whose driver no longer holds
 the PR's lock, checked again on every rebuild of the write. A driver that
-exits with its locks retained (an unwitnessed `PASS_DEADLINE`) leaves the
+exits with its locks retained over anything but its pass leaves the
 ledger naming it running, with the reason (`retained`) and no beat, so another
 clone is admitted only once its heartbeat passes the long lease window. A driver that retains its locks after an
-unanswered post-pass process scan records a stopped ledger with the read
+unanswered post-pass process scan or an unwitnessed `PASS_DEADLINE` records a stopped ledger with the read
 failure. The original clone rechecks the retained pass before replacing its
 locks. Other clones refuse the recorded stop. The arbitration holds only once
 every driver of a PR runs a plugin version that reads the ledger: an older

@@ -19,11 +19,15 @@
  * with its locks held. Only the program name of a task is recorded.
  *
  * The token is read from `/proc/<pid>/environ`, so the environment scan is
- * Linux's; another POSIX host finds only the pass's own process group. A Windows
+ * Linux's; another POSIX host can only tell that the pass's process group is
+ * empty, and keeps the locks while it is not. A Windows
  * host finds the descendants in the process tree the driver followed while the
  * pass ran (`windows-pass-tree.ts`).
  */
-import { KILL_ESCALATE_MS } from "../../../../../../../plugin/shared/drive/proc.ts";
+import {
+  KILL_ESCALATE_MS,
+  type RunHandle,
+} from "../../../../../../../plugin/shared/drive/proc.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import {
   admitPassRestart,
@@ -43,7 +47,8 @@ import {
   stopPendingTasks,
   waitForTasks,
 } from "./pass-processes.ts";
-import { retainHeldPass } from "./held-pass-tasks.ts";
+import { retainHeldPass, UNWITNESSED_KILL } from "./held-pass-tasks.ts";
+import { PASS_DEADLINE_EXIT } from "./settings.ts";
 
 /** The notice the pass restarted after one that left a task running reads. */
 function backgroundNotice(
@@ -78,12 +83,13 @@ async function stopOnUnwitnessedPass(
   context: DriveRoundContext,
   pass: PendingPass,
   reason: string,
+  exit: number,
 ): Promise<number | null> {
   if ((await retainHeldPass(context.held, pass, reason)) === "gone") {
     console.error("  They are gone now.");
     return null;
   }
-  driverRuntime.stopProbe = recordProbeStop(PERSON_STOP_EXIT, {
+  driverRuntime.stopProbe = recordProbeStop(exit, {
     state: LIVENESS_READ_FAILED,
     reason,
     failure: "read",
@@ -91,18 +97,21 @@ async function stopOnUnwitnessedPass(
   driverRuntime.retainedPassStop = true;
   context.held.length = 0;
   driverRuntime.stopLeftWork = await measureStop();
-  return PERSON_STOP_EXIT;
+  return exit;
 }
 
 /**
- * Stop what a pass that exited `0` left running: the tasks that were
- * stopped, none when it left none, or the exit when they could not be
- * witnessed gone or not be looked for (the locks stay held).
+ * Stop what a pass left running: the tasks that were stopped, none when it
+ * left none, or `exit` when they could not be witnessed gone or not be looked
+ * for (the locks stay held). `found` says how the pass ended, before their
+ * count.
  */
 async function endPendingTasks(
   context: DriveRoundContext,
   round: number,
   pass: PendingPass,
+  found: (count: number) => string,
+  exit = PERSON_STOP_EXIT as number,
 ): Promise<number | PendingTask[]> {
   // A process on its way out (a helper closing after its input ended) is
   // given the driver's kill grace before it counts as left running.
@@ -111,13 +120,13 @@ async function endPendingTasks(
     console.error(
       `could not look for processes the pass on round ${round} left running: ${scan.unknown}. NOT releasing this drive's locks. Recheck the processes and re-arm after the scan clears.`,
     );
-    return (await stopOnUnwitnessedPass(context, pass, scan.unknown)) ?? [];
+    return (
+      (await stopOnUnwitnessedPass(context, pass, scan.unknown, exit)) ?? []
+    );
   }
   const { tasks } = scan;
   if (tasks.length === 0) return tasks;
-  console.error(
-    `pass on round ${round} exited 0 with ${tasks.length} process(es) it started still running in the background; a headless pass has no next turn to receive their result:`,
-  );
+  console.error(`pass on round ${round} ${found(tasks.length)}:`);
   for (const line of describeTasks(tasks)) console.error(line);
   const unstopped = await stopPendingTasks(pass);
   if (unstopped === null) {
@@ -128,7 +137,7 @@ async function endPendingTasks(
   console.error(
     `  They could NOT be witnessed gone (${reason}). NOT releasing this drive's locks: a live task under a released lock could go on writing the tree. Stop them, then re-arm.`,
   );
-  return (await stopOnUnwitnessedPass(context, pass, reason)) ?? tasks;
+  return (await stopOnUnwitnessedPass(context, pass, reason, exit)) ?? tasks;
 }
 
 /**
@@ -145,7 +154,13 @@ export async function restartAfterPendingTasks(
   pass: PendingPass,
   guard: Disposable,
 ): Promise<number | "continue" | null> {
-  const tasks = await endPendingTasks(context, round, pass);
+  const tasks = await endPendingTasks(
+    context,
+    round,
+    pass,
+    (count) =>
+      `exited 0 with ${count} process(es) it started still running in the background; a headless pass has no next turn to receive their result`,
+  );
   guard[Symbol.dispose]();
   if (typeof tasks === "number") return tasks;
   if (tasks.length === 0) return null;
@@ -157,6 +172,42 @@ export async function restartAfterPendingTasks(
   // been the gates of a fix the pass had already pushed. The pass runs again
   // either way, within the budget.
   return await admitRestart(context, round, tasks, leftovers);
+}
+
+/**
+ * After a pass that did not complete: stop what it left running, before a
+ * pause, a retry or the drive's own exit can follow it, and release its guard.
+ * A pass the driver killed at its deadline (`killed`) must also be witnessed
+ * gone by the handle that killed it. The exit when either could not be
+ * established (the locks stay held), or `null`.
+ */
+export async function endFailedPass(
+  context: DriveRoundContext,
+  round: number,
+  pass: { pending: PendingPass; guard: Disposable },
+  killed: Pick<RunHandle, "stop"> | null,
+): Promise<number | null> {
+  using _guard = pass.guard;
+  // The spawn failed: there is no process to look for.
+  if (pass.pending.pgid === undefined) return null;
+  const exit = killed === null ? PERSON_STOP_EXIT : PASS_DEADLINE_EXIT;
+  const tasks = await endPendingTasks(
+    context,
+    round,
+    pass.pending,
+    (count) =>
+      `ended with ${count} process(es) it started still running; stopping them before the drive goes on`,
+    exit,
+  );
+  if (typeof tasks === "number") return tasks;
+  if (killed === null || (await killed.stop())) return null;
+  console.error(`  ${UNWITNESSED_KILL}. NOT releasing this drive's locks.`);
+  return await stopOnUnwitnessedPass(
+    context,
+    pass.pending,
+    UNWITNESSED_KILL,
+    exit,
+  );
 }
 
 /** Restart the pass within the budget, or `null` when it cannot be. */

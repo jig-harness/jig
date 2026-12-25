@@ -19,6 +19,10 @@ import {
 } from "./pending-pass-record.ts";
 import { driverRuntime } from "./runtime.ts";
 
+/** Why a pass killed at its deadline is kept as possibly still running. */
+export const UNWITNESSED_KILL =
+  "the pass was killed at its deadline and its termination could NOT be witnessed";
+
 /**
  * Scan for processes the pass started that are still running and stop
  * them, witnessed. `null` when none is left; otherwise why they could not be

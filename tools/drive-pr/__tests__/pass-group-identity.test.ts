@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   pendingPassStart,
   pendingTasks,
@@ -75,6 +76,47 @@ describe.skipIf(!linux)(
   },
 );
 
+describe.skipIf(!linux)("a pass's process group where no /proc answers", () => {
+  it("is never signalled, and withholds the answer while it has a member", async () => {
+    // Its leader exits at once and leaves a member, as a stranger's can.
+    const leader = Bun.spawn(
+      ["sh", "-c", "sleep 30 >/dev/null 2>&1 & echo $!"],
+      {
+        detached: true,
+        stdout: "pipe",
+      },
+    );
+    const member = Number((await new Response(leader.stdout).text()).trim());
+    await leader.exited;
+    if (!Number.isSafeInteger(member) || member <= 1)
+      throw new Error("the member's pid was unreadable");
+    const script = [
+      `const { stopPendingTasks } = await import(${JSON.stringify(join(import.meta.dir, "../../../packages/harness/src/skills/drive-pr/lib/driver/pass-processes.ts"))});`,
+      'Object.defineProperty(process, "platform", { value: "darwin" });',
+      "const signalled = [];",
+      "process.kill = (pid) => { signalled.push(pid); return true; };",
+      `const left = await stopPendingTasks({ token: "", pgid: ${leader.pid}, start: undefined });`,
+      "console.log(JSON.stringify({ left, signalled }));",
+    ].join("\n");
+    const probe = Bun.spawnSync([process.execPath, "-e", script], {
+      env: { ...process.env, DRIVE_PR_PROC_ROOT: "/nonexistent" },
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 40_000,
+    });
+    process.kill(member, "SIGKILL");
+    const stdout = probe.stdout.toString();
+    expectSpawnExit(
+      { exitCode: probe.exitCode, stdout, stderr: probe.stderr.toString() },
+      0,
+    );
+    expect(JSON.parse(stdout)).toEqual({
+      left: { unknown: expect.stringContaining(`pid ${member} (sleep)`) },
+      signalled: [],
+    });
+  }, 60_000);
+});
+
 describe.skipIf(!linux)("a pass's process group once it was seen empty", () => {
   let root = "";
   const before = process.env.DRIVE_PR_PROC_ROOT;
@@ -106,6 +148,10 @@ describe.skipIf(!linux)("a pass's process group once it was seen empty", () => {
   it("no longer claims a process that joins a group of that number", async () => {
     const pass = { token: "fixture", pgid: 77, start: 5 };
     list(80, 77, 6);
+    writeFileSync(
+      join(root, "80", "environ"),
+      "JIG_DRIVE_PASS_TOKEN=fixture\0",
+    );
     // The pass's leader has gone; its group still has a member.
     expect(await pendingTasks(pass)).toMatchObject({ tasks: [{ pid: 80 }] });
     rmSync(join(root, "80"), { recursive: true });
@@ -114,6 +160,25 @@ describe.skipIf(!linux)("a pass's process group once it was seen empty", () => {
     list(82, 77, 9);
     expect(await pendingTasks(pass)).toEqual({ tasks: [] });
     expect(readFileSync(join(root, "82", "stat"), "utf8")).toContain(" 77 ");
+  });
+
+  it("is not trusted by its number alone when its leader has gone", async () => {
+    const pass = { token: "fixture", pgid: 77, start: 5 };
+    list(80, 77, 6);
+    // The group may have emptied and its number gone to a stranger's before
+    // this first look.
+    expect(await pendingTasks(pass)).toEqual({
+      unknown: expect.stringContaining("pid 80 (program unreadable)"),
+    });
+    // A member with the pass's token shows that the group never emptied.
+    list(81, 77, 6);
+    writeFileSync(
+      join(root, "81", "environ"),
+      "JIG_DRIVE_PASS_TOKEN=fixture\0",
+    );
+    expect(await pendingTasks(pass)).toMatchObject({
+      tasks: [{ pid: 81 }, { pid: 80 }],
+    });
   });
 
   it("still rules out an unreadable process below an unrelated one", async () => {

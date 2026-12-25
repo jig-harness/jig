@@ -19,7 +19,6 @@ import {
   followWindowsPass,
   type WindowsPassLeft,
   type WindowsPassTree,
-  undatedKey,
 } from "./windows-pass-tree.ts";
 
 /** What a scan found, or why it could not answer. */
@@ -34,17 +33,6 @@ interface FollowedPass {
 
 let followed: FollowedPass | null = null;
 
-/** The processes without a creation date that ran before any pass did. */
-let undatedBefore: ReadonlySet<string> = new Set();
-
-/** Note them, under the driver's locks and before it spawns a pass. */
-export async function noteUndatedProcesses(): Promise<void> {
-  const rows = (await processTable()) ?? [];
-  undatedBefore = new Set(
-    rows.filter((row) => row.start === "").map(undatedKey),
-  );
-}
-
 /** Forget the previous pass: its tree must never answer for the next one. */
 export function forgetWindowsPass(): void {
   followed = null;
@@ -58,7 +46,7 @@ export function trackWindowsPass(
 ): void {
   followed = {
     rootPid,
-    tree: followWindowsPass(rootPid, spawnedMs, rootExitedMs, undatedBefore),
+    tree: followWindowsPass(rootPid, spawnedMs, rootExitedMs),
     turn: Promise.resolve(),
   };
 }

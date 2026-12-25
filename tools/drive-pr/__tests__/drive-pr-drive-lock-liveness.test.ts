@@ -271,7 +271,9 @@ it
     await pollUntil(
       () =>
         existsSync(log) &&
-        /Staying alive|NOT releasing/.test(readFileSync(log, "utf8")),
+        readFileSync(log, "utf8").includes(
+          "Staying alive and keeping the locks",
+        ),
       1600,
     );
     expect(readFileSync(log, "utf8")).toContain(

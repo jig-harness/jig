@@ -56,13 +56,7 @@ import {
   pendingPassCgroup,
   pendingPassStart,
 } from "./pass-processes.ts";
-import {
-  guardPassTasks,
-  retainHeldPass,
-  stopHeldPassTasks,
-} from "./held-pass-tasks.ts";
-
-import { finishDriverPassRegistrations, touchLock } from "./lifecycle.ts";
+import { settleRepairPass } from "./repair-settlement.ts";
 
 import type { FailingStatus } from "../../../../shared/ci-status.ts";
 
@@ -229,7 +223,7 @@ export async function runRepairPass(
   // `string[]`, not `readonly string[]`: `run()`'s own argv parameter is
   // mutable, and widening here would only move the variance error to the call.
   agent: string[],
-  // Mutable: the unwitnessed-deadline branch below needs to clear this array
+  // Mutable: a pass that cannot be witnessed gone clears this array (`unstoppedPassTasks`)
   // in place, the same way the ordinary-pass path clears `held` — see that
   // branch's own comment for why.
   locks: DriveLock[],
@@ -408,59 +402,6 @@ export async function runRepairPass(
   };
 }
 
-/**
- * End everything a finished repair pass may have left, before a post-pass
- * mailbox checkpoint can: a pause wait there can run for minutes, and a stop
- * signal during it releases the locks. A signal that arrives while this looks
- * goes through the same tasks (`guardPassTasks`). The dispatch to report when
- * something could not be witnessed gone, or `null`.
- */
-async function settleRepairPass(
-  res: RoundPassResult,
-  handle: (typeof driverRuntime)["activePass"],
-  locks: DriveLock[],
-  agent: string[],
-  pass: { spawned: PendingPass; task: string; pushHeld: boolean },
-): Promise<RepairDispatch | null> {
-  using _guard = guardPassTasks(locks, pass.spawned);
-  if (!(await finishDriverPassRegistrations(locks)))
-    return {
-      dispatched: true,
-      code: 1,
-      timedOut: false,
-      pushHeld: false,
-      // Cleanup could not be confirmed and the locks were dropped.
-      unwitnessed: true,
-      postPassMailboxExit: null,
-    };
-  // Mirror the ordinary-pass path's PASS_DEADLINE handling: re-poll the
-  // witnessed-termination check before this driver's own exit handler
-  // releases its locks (see `unwitnessedRepairTimeout` for the state that
-  // check exists to prevent).
-  const unwitnessed = await unwitnessedRepairTimeout(res, handle, locks);
-  if (unwitnessed !== null) return unwitnessed;
-  for (const lock of locks) touchLock(lock);
-  await refreshIdentityAfterRepair(locks, agent);
-  return await unstoppedPassTasks(
-    pass.spawned,
-    pass.task,
-    res,
-    locks,
-    pass.pushHeld,
-  );
-}
-
-/**
- * The dispatch result for a repair pass whose deadline kill could not be
- * witnessed, or null when termination was witnessed (or the pass never
- * timed out). `run` resolving once its own SIGKILL escalation FIRES is
- * proof a signal was SENT, not that the process group is actually GONE —
- * a descendant in uninterruptible sleep, or one that escaped the group,
- * can outlive it. A live repair descendant under a released lock is the
- * exact two-drivers-one-tree state those locks exist to prevent; the
- * ordinary path does the same witness via `passHandle.stop()` re-joining
- * the memoised wait `RunHandle.stop()` performs.
- */
 /** Whether this pass's launch- and round-bound finish record reports `PUSH_HELD`; a driver timeout outranks it. */
 function repairPushHeld(
   stateDir: string,
@@ -485,74 +426,6 @@ export function passIdentityBeforeSpawn(env: NodeJS.ProcessEnv): PendingPass {
     ...(ancestors === undefined ? {} : { ancestors }),
     ...(cgroup === undefined ? {} : { cgroup }),
     ...(cgroupNamespace === undefined ? {} : { cgroupNamespace }),
-  };
-}
-
-/**
- * What a repair pass left running is stopped, witnessed, before any post-pass
- * mailbox checkpoint, retry or lock release: a held pass retries, any pass may
- * pause and be signalled while a descendant still writes the tree. The
- * dispatch to report when a task could not be witnessed gone (the locks are
- * kept, with the pass recorded for the next driver), or `null`.
- */
-async function unstoppedPassTasks(
-  spawned: PendingPass,
-  task: string,
-  res: RoundPassResult,
-  locks: DriveLock[],
-  pushHeld: boolean,
-): Promise<RepairDispatch | null> {
-  const unstopped = await stopHeldPassTasks(spawned, task, pushHeld);
-  if (unstopped === null) return null;
-  if ((await retainHeldPass(locks, spawned, unstopped)) === "gone") {
-    console.error("  They are gone now.");
-    return null;
-  }
-  driverRuntime.retainedPassStop = true;
-  console.error(
-    `  They could NOT be witnessed gone (${unstopped}). NOT releasing this drive's locks: a live task under a released lock could go on writing the tree. Stop them, then re-arm.`,
-  );
-  locks.length = 0;
-  return {
-    dispatched: true,
-    code: res.code === 0 ? 1 : res.code,
-    timedOut: false,
-    pushHeld: false,
-    unwitnessed: true,
-    postPassMailboxExit: null,
-  };
-}
-
-async function unwitnessedRepairTimeout(
-  res: RoundPassResult,
-  handle: (typeof driverRuntime)["activePass"],
-  locks: DriveLock[],
-): Promise<RepairDispatch | null> {
-  if (!res.timedOut || handle === null || (await handle.stop())) return null;
-  console.error(
-    "  the repair pass hit its deadline and its termination could NOT be witnessed — some descendant may still be running.",
-  );
-  console.error(
-    "  NOT releasing this drive's locks: a live pass under a released lock is the",
-  );
-  console.error(
-    "  exact two-drivers-one-tree state they exist to prevent. Confirm the tree is",
-  );
-  console.error(
-    "  actually gone, then re-arm: the next drive recovers a lock whose driver has exited.",
-  );
-  locks.length = 0;
-  // No post-pass checkpoint here: termination could not be witnessed, so
-  // a descendant may still be running — this return must stay quick
-  // rather than risk blocking on a pause wait against a tree in that
-  // state.
-  return {
-    dispatched: true,
-    code: res.code,
-    timedOut: true,
-    pushHeld: false,
-    unwitnessed: true,
-    postPassMailboxExit: null,
   };
 }
 
@@ -655,37 +528,4 @@ async function stopIfSignInRefused(
       : "a refused sign-in is not slept through",
     stop,
   );
-}
-
-/**
- * The account-identity refresh after a repair pass, as the ordinary pass
- * takes it after its own.
- */
-async function refreshIdentityAfterRepair(
-  locks: DriveLock[],
-  agent: string[],
-): Promise<void> {
-  // Mirror the ordinary-pass path's post-pass refresh, bounded retry
-  // included: the pass has ended, which is the exact
-  // window a file-backed login change during THIS repair pass needs closed
-  // before the next spawn — the CI-repair budget (default 2) lets the loop
-  // re-gate and dispatch a second repair pass well inside one heartbeat
-  // interval, same as the ordinary path's own back-to-back-spawn risk. A
-  // bare, unretried call here left a merely-transient rewrite failure
-  // unretried right up to that next spawn — see
-  // `refreshAccountIdentityBeforeSpawn`'s own header. Its `compromised` side
-  // effect is picked up by both call sites' existing
-  // `if (compromised !== '')` check immediately after this returns —
-  // there is nothing further to do with it here.
-  const identitySynced = await refreshAccountIdentityBeforeSpawn(locks, agent);
-  if (driverRuntime.compromised === "" && !identitySynced) {
-    // Not a takeover — an ordinary, still-unresolved transient failure
-    // after every retry. Proceeding anyway, same posture as the
-    // ordinary-pass spawn: the heartbeat resumes retrying once this repair
-    // pass's caller reaches its own next tick, and a repair pass must not
-    // stall over a DISPLAY value.
-    console.error(
-      "  the account-identity claim rewrite did not land after the repair pass — proceeding with a possibly-stale display; the heartbeat retries before the next spawn.",
-    );
-  }
 }

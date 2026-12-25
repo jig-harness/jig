@@ -48,12 +48,15 @@ export interface WindowsPassTree {
 /** A creation date can lag the driver's clock by one tick of the system timer. */
 const CLOCK_TICK_MS = 20;
 
+/**
+ * The system's own process, which no other one created: it runs from the boot
+ * on, so it holds its PID also when no creation date tells.
+ */
+const isSystem = (row: ProcessRow): boolean =>
+  row.start === "" && row.ppid === 0 && row.reusedPpid === undefined;
+
 const keyOf = (row: { pid: number; start: string }): string =>
   `${row.pid}:${row.start}`;
-
-/** Names a process whose creation date cannot be read. */
-export const undatedKey = (row: { pid: number; ppid: number }): string =>
-  `${row.pid}:${row.ppid}`;
 
 /** Creation dates share one fixed UTC format, so text order is time order. */
 const createdBefore = (parent: Seen, child: ProcessRow): boolean =>
@@ -64,15 +67,12 @@ const createdBefore = (parent: Seen, child: ProcessRow): boolean =>
 /**
  * Follow the pass whose root process is `rootPid`, spawned after `spawnedMs`.
  * `rootExitedMs` answers when its exit was noticed, `null` while the driver
- * still holds it: Windows cannot reuse the PID before then. `undatedBefore`
- * names (`undatedKey`) the processes without a creation date that ran before
- * the pass did.
+ * still holds it: Windows cannot reuse the PID before then.
  */
 export function followWindowsPass(
   rootPid: number,
   spawnedMs: number,
   rootExitedMs: () => number | null,
-  undatedBefore: ReadonlySet<string> = new Set(),
 ): WindowsPassTree {
   const root: Seen = {
     pid: rootPid,
@@ -84,7 +84,6 @@ export function followWindowsPass(
     present: true,
   };
   let seen: Seen[] = [root];
-  let first = true;
 
   /** Whether `row`, at the root's PID, is the root itself. */
   const rootListed = (row: ProcessRow, exited: number | null): boolean => {
@@ -152,12 +151,16 @@ export function followWindowsPass(
     for (const row of rows) if (waiting.get(row.pid) === row) admit(row);
   };
 
-  const admitUndated = (row: ProcessRow, owner: Owner): void => {
+  const admitUndated = (
+    row: ProcessRow,
+    owner: Owner,
+    startMs: number,
+  ): void => {
     seen.push({
       pid: row.pid,
       ppid: row.ppid,
       start: "",
-      startMs: owner === "other" ? Number.POSITIVE_INFINITY : root.startMs,
+      startMs,
       owner,
       aliveMs: root.startMs,
       present: true,
@@ -165,16 +168,15 @@ export function followWindowsPass(
   };
 
   /**
-   * Whether somebody else's process started `row`, listed for the first time
-   * without a creation date: its creator's PID has had one holder since before
-   * `row` was created, either since before the pass or since the last look
-   * (`held`), which did not list `row`.
+   * Whether somebody else's process started `row`, which has no creation date:
+   * its creator's PID has had one holder, whose own date reads, since before
+   * the pass or since the last look (`held`). A `row` already listed then was
+   * ruled out by that look, or is not asked about again.
    */
   const startedByOther = (
     row: ProcessRow,
     held: ReadonlySet<Seen>,
   ): boolean => {
-    if (row.ppid === 0) return true;
     const creator = seen.find((s) => s.pid === row.ppid && s.present);
     return (
       creator?.owner === "other" &&
@@ -185,8 +187,9 @@ export function followWindowsPass(
   /**
    * A row without a creation date cannot be bound to the pass. It is ruled out
    * only when somebody else's process is shown to have started it, or when no
-   * pass process was left that could have. Otherwise it is `unknown`, and
-   * stays so once its date reads.
+   * pass process was left that could have. Otherwise it is `unknown`, also when
+   * it ran before the pass did: a later process with its PID and creator PID
+   * looks the same. It stays `unknown` once its date reads.
    */
   const admitUnreadable = (
     rows: readonly ProcessRow[],
@@ -196,22 +199,12 @@ export function followWindowsPass(
     const could = passCouldStart();
     for (const row of rows) {
       if (row.start !== "" || listed.has(row.pid)) continue;
-      const other = !could || startedByOther(row, held);
-      admitUndated(row, other ? "other" : "unknown");
+      // Nothing shows since when a stranger's undated process has held its PID,
+      // so it is nobody's creator.
+      if (!could || startedByOther(row, held))
+        admitUndated(row, "other", Number.POSITIVE_INFINITY);
+      else admitUndated(row, "unknown", root.startMs);
     }
-  };
-
-  /**
-   * A process ruled out without a date says nothing of a later one at its PID,
-   * so it stands only while the same undated row is listed.
-   */
-  const refreshUndatedOther = (
-    s: Seen,
-    row: ProcessRow | undefined,
-    askedMs: number,
-  ): void => {
-    s.present = s.start === "" && row?.start === "" && row.ppid === s.ppid;
-    if (s.present) s.startMs = Math.min(s.startMs, askedMs);
   };
 
   /** Bind an identity that could not be read before. */
@@ -242,8 +235,10 @@ export function followWindowsPass(
     seen = seen.filter((s) => s.present);
     for (const s of seen) {
       const row = byPid.get(s.pid);
+      // A process ruled out without a date says nothing of the next look's: the
+      // same PID and creator PID can be another process. That look asks again.
       if (s.owner === "other" && (s.start === "" || row?.start === "")) {
-        refreshUndatedOther(s, row, askedMs);
+        s.present = false;
         continue;
       }
       if (row !== undefined) bindStart(s, row, exited);
@@ -251,13 +246,6 @@ export function followWindowsPass(
       if (s.present) s.aliveMs = Math.max(s.aliveMs, askedMs);
     }
     if (exited !== null) root.aliveMs = exited;
-  };
-
-  /** Rule out what already ran, undated, before the pass did. */
-  const admitUndatedBefore = (rows: readonly ProcessRow[]): void => {
-    for (const row of rows)
-      if (row.start === "" && undatedBefore.has(undatedKey(row)))
-        admitUndated(row, "other");
   };
 
   /** What `rows` lists of the pass, or of what may be its. */
@@ -277,8 +265,8 @@ export function followWindowsPass(
       const byPid = new Map(rows.map((row) => [row.pid, row]));
       refresh(byPid, askedMs, rootExitedMs());
       const held = new Set(seen.filter((s) => s.present));
-      if (first) admitUndatedBefore(rows);
-      first = false;
+      for (const row of rows)
+        if (isSystem(row)) admitUndated(row, "other", Number.NEGATIVE_INFINITY);
       admitNew(rows, askedMs);
       admitUnreadable(rows, held);
       return leftIn(byPid);

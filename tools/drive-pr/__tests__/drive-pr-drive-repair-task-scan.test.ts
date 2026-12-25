@@ -3,9 +3,16 @@
  * before any post-pass mailbox checkpoint, retry or lock release.
  */
 import { expect, it } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { PASS_DEADLINE_EXIT } from "../../../packages/harness/src/skills/drive-pr/lib/driver/settings.ts";
 import { appendDirective } from "../../../packages/harness/src/skills/drive-pr/lib/state/mailbox.ts";
 import {
   DORMANT_ARM,
@@ -30,6 +37,8 @@ const conflictFixture = {
   mergeable: "CONFLICTING",
   mergeStateStatus: "DIRTY",
 };
+
+const reviewFixture = { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }] };
 
 const writer = join(import.meta.dir, "drive-pr-push-held-finish-fixtures.ts");
 
@@ -150,9 +159,7 @@ it.skipIf(process.platform !== "linux").each(["repair", "review"] as const)(
     const name = `scan-stop-${kind}`;
     const tree = trackedTree(name);
     const { dir, stateDir } = writeFixture(
-      kind === "repair"
-        ? conflictFixture
-        : { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }] },
+      kind === "repair" ? conflictFixture : reviewFixture,
       tree,
     );
     const left = join(dir, "pass-left");
@@ -195,4 +202,175 @@ it.skipIf(process.platform !== "linux").each(["repair", "review"] as const)(
     if (!stderr.includes("could not witness")) expect(alive).toBe(false);
   },
   120_000,
+);
+
+it.skipIf(process.platform !== "linux").each([1, 5])(
+  "stops what a review pass that exits %i left running before the drive goes on",
+  async (exit) => {
+    const tree = trackedTree(`failed-review-${exit}`);
+    const { dir, stateDir } = writeFixture(reviewFixture, tree);
+    const args = [
+      "--no-head-sync",
+      "--",
+      "sh",
+      "-c",
+      [
+        ": pass for 999",
+        'F="$DRIVE_PR_FIXTURES"',
+        `setsid sh -c 'echo $$ > "$0"; exec sleep 60' "$F/bg-pid" </dev/null >/dev/null 2>&1 &`,
+        'i=0; while [ ! -s "$F/bg-pid" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done',
+        `exit ${exit}`,
+      ].join("\n"),
+    ];
+    const r = await runDriveIn(dir, stateDir, args, tree);
+    const bgPid = Number(readFileSync(join(dir, "bg-pid"), "utf8").trim());
+    expect(bgPid).toBeGreaterThan(1);
+    const ended = await endedByDriver(bgPid);
+    // A host whose own processes the scan cannot read withholds the answer: the
+    // leftover is left alone, and the locks stay.
+    if (r.stderr.includes("could not look for processes")) {
+      const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
+      expect(lockHeld(locks.pr) && lockHeld(locks.worktree)).toBe(true);
+      return;
+    }
+    expectSpawnExit({ ...r, stdout: null }, exit);
+    expect(ended, r.stderr).toBe(true);
+    expect(r.stderr).toContain("ended with 1 process(es) it started");
+  },
+  120_000,
+);
+
+/** A pid no process has: the kernel's largest is far below it. */
+const LISTED_PID = 2_147_483_647;
+
+it.skipIf(process.platform !== "linux").each([
+  ["repair", "deadline", 9],
+  ["review", "deadline", PASS_DEADLINE_EXIT],
+  ["review", "failure", 1],
+] as const)(
+  "records a %s pass whose end after a %s cannot be witnessed, and refuses a re-arm until it can",
+  async (kind, end, exit) => {
+    const tree = trackedTree(`unwitnessed-${kind}-${end}`);
+    const { dir, stateDir } = writeFixture(
+      kind === "repair" ? conflictFixture : reviewFixture,
+      tree,
+    );
+    // The process list keeps a member of the pass's group that never ends.
+    const procRoot = join(dir, "proc");
+    const member = join(procRoot, String(LISTED_PID));
+    mkdirSync(join(procRoot, "self"), { recursive: true });
+    const stat = (name: string, group: string) =>
+      `${name} (helper) S 1 ${group} ${"0 ".repeat(16)}1`;
+    writeFileSync(join(procRoot, "self", "stat"), stat("self", "0"));
+    const args = [
+      "--no-head-sync",
+      ...(end === "deadline" ? ["--pass-timeout", "3"] : []),
+      "--",
+      "sh",
+      "-c",
+      [
+        ": pass for 999",
+        `mkdir -p '${member}'`,
+        `echo "${stat(String(LISTED_PID), "$$").replace(/ 1$/, ` ${Number.MAX_SAFE_INTEGER}`)}" > '${member}/stat'`,
+        `printf 'OTHER=value\\0' > '${member}/environ'`,
+        end === "deadline" ? "sleep 60" : "exit 1",
+      ].join("\n"),
+    ];
+    const settings = {
+      env: {
+        DRIVE_PR_PROC_ROOT: procRoot,
+        DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "1",
+      },
+    };
+    const stopped = await runDriveIn(dir, stateDir, args, tree, settings);
+    expectSpawnExit({ ...stopped, stdout: null }, exit);
+    const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
+    expect(lockHeld(locks.pr) && lockHeld(locks.worktree)).toBe(true);
+    const refused = await runDriveIn(dir, stateDir, args, tree, settings);
+    expectSpawnExit({ ...refused, stdout: null }, 11);
+    expect(refused.stderr).toContain("retains an unwitnessed pass");
+    rmSync(member, { recursive: true });
+    const rearmed = await runDriveIn(
+      dir,
+      stateDir,
+      [
+        "--no-head-sync",
+        "--take-over",
+        "--",
+        "sh",
+        "-c",
+        ": pass for 999; exit 1",
+      ],
+      tree,
+      settings,
+    );
+    expect(rearmed.stderr).toContain("recovered a stale worktree lock");
+  },
+  180_000,
+);
+
+it.skipIf(process.platform !== "linux")(
+  "records a killed pass whose own kill was not witnessed, also when the scan finds nothing",
+  () => {
+    const tree = trackedTree("killed-unwitnessed");
+    const { dir, stateDir } = writeFixture(conflictFixture, tree);
+    mkdirSync(join(dir, "proc", "self"), { recursive: true });
+    const lib = join(
+      import.meta.dir,
+      "../../../packages/harness/src/skills/drive-pr/lib/driver",
+    );
+    const script = join(dir, "probe.ts");
+    writeFileSync(
+      script,
+      [
+        `const lib = ${JSON.stringify(lib)};`,
+        'const { settleRepairPass } = await import(lib + "/repair-settlement.ts");',
+        'const { endFailedPass } = await import(lib + "/pending-background.ts");',
+        'const { guardPassTasks } = await import(lib + "/held-pass-tasks.ts");',
+        'const { acquire, inspectLock } = await import(lib + "/locks.ts");',
+        "const killed = { pid: 7, exited: Promise.resolve(), stop: async () => false };",
+        "const pending = { token: 'fixture', pgid: 7, start: 1 };",
+        "const dirOf = (kind) => process.env.DRIVE_PR_STATE_DIR + '/' + kind;",
+        "const taken = (kind) => {",
+        "  const locks = ['a', 'b'].map((n) => ({ stateDir: dirOf(kind), name: n, what: n }));",
+        "  for (const lock of locks) acquire(lock, '9');",
+        "  return locks;",
+        "};",
+        "const recorded = (kind) => ['a', 'b'].map((n) => inspectLock(dirOf(kind), n).pendingPassReason);",
+        "const repair = taken('repair');",
+        "const res = { code: 124, timedOut: true };",
+        "const out = await settleRepairPass(res, killed, repair, ['true'], { spawned: pending, task: 'ci-repair', pushHeld: false });",
+        "const review = taken('review');",
+        "const exit = await endFailedPass({ held: review }, 1, { pending, guard: guardPassTasks(review, pending) }, killed);",
+        "console.log(JSON.stringify({",
+        "  repair: { unwitnessed: out.unwitnessed, timedOut: out.timedOut, kept: repair.length === 0, recorded: recorded('repair') },",
+        "  review: { exit, kept: review.length === 0, recorded: recorded('review') },",
+        "}));",
+        "process.exit(0);",
+      ].join("\n"),
+    );
+    const probe = Bun.spawnSync([process.execPath, script], {
+      cwd: tree,
+      env: {
+        ...process.env,
+        DRIVE_PR_STATE_DIR: stateDir,
+        DRIVE_PR_PROC_ROOT: join(dir, "proc"),
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 60_000,
+    });
+    const stdout = probe.stdout.toString();
+    expectSpawnExit(
+      { exitCode: probe.exitCode, stdout, stderr: probe.stderr.toString() },
+      0,
+    );
+    const why = expect.stringContaining("killed at its deadline");
+    const kept = { kept: true, recorded: [why, why] };
+    expect(JSON.parse(stdout.trim().split("\n").at(-1) ?? "")).toEqual({
+      repair: { unwitnessed: true, timedOut: true, ...kept },
+      review: { exit: PASS_DEADLINE_EXIT, ...kept },
+    });
+  },
+  70_000,
 );
