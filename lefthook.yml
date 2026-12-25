@@ -12,9 +12,13 @@
 pre-commit:
   commands:
     # Fix-and-stage: format and apply Biome's safe fixes to the staged files,
-    # then re-stage them, so a commit goes out formatted.
+    # then re-stage them, so a commit goes out formatted. biome.json is left
+    # out: a fix there rewrites its ignore patterns, which the ratchet reads
+    # as a loosened rule. The gates still check the file.
     biome:
       glob: "*.{ts,tsx,json}"
+      exclude:
+        - "biome.json"
       timeout: 60s
       run: bun x biome check --write --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
       stage_fixed: true

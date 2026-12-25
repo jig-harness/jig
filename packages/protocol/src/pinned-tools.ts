@@ -380,7 +380,7 @@ function programDirs(installDir: string): string[] | undefined {
   usual.push(installDir);
   if (usual.some(provides)) return usual;
   const unpacked = directoriesIn(installDir)
-    .sort()
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     .flatMap((name) => [join(installDir, name, "bin"), join(installDir, name)])
     .filter((dir) => within(dir) && provides(dir));
   return unpacked.length === 0 ? undefined : unpacked;
