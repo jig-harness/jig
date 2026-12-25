@@ -106,6 +106,10 @@ function viewerPickupLabels(source: IssueSource | undefined): string[] {
   );
 }
 
+/** How long a start waits for a program that is closing the database. A slow
+ * disk can keep it at that for seconds, and nothing is served yet. */
+const START_WAIT_MS = 10_000;
+
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
 async function requireProvisioned(storage: Config["storage"]) {
@@ -253,8 +257,8 @@ async function serve(
   startup: StartupLog,
 ) {
   const track = (step: string) => shutdown.step(step);
-  const { storage, server, expectedManifestDigest, expectedPackageDigest } =
-    config;
+  const { server, expectedManifestDigest, expectedPackageDigest } = config;
+  const storage = { ...config.storage, openWaitMs: START_WAIT_MS };
   await startup.step("startup.verify", () =>
     observeLoopPass("startup.verify", () => requireProvisioned(storage)),
   );

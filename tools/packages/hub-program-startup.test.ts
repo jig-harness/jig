@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
 import {
@@ -10,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
 import { withProgram } from "./hub-program-install.ts";
 import { readProgramLine, waitForProgramOutput } from "./hub-program-output.ts";
@@ -47,6 +49,52 @@ test("a failed start logs the configuration step without config values", async (
     expect(output).not.toContain('"hub.started"');
   });
 }, 30_000);
+
+/** Lock the whole database, as the last program to close it does. */
+function lockWhole(path: string): Disposable {
+  const db = new Database(path, { readwrite: true });
+  db.run("PRAGMA locking_mode=EXCLUSIVE");
+  db.run("BEGIN EXCLUSIVE");
+  let held = true;
+  return {
+    [Symbol.dispose]() {
+      if (!held) return;
+      held = false;
+      db.run("ROLLBACK");
+      db.close(true);
+    },
+  };
+}
+
+test("a start waits for a slow close of its database, and names the lock of one that never ends", async () => {
+  await withProgram(async ({ config, cwd, run, runBeside, serve }) => {
+    const recovery = {
+      recoveryLogPath: join(cwd, "recovery.sqlite"),
+      recoveryUrlFile: undefined,
+      recoveryOperatorUrlFile: undefined,
+    };
+    run("provision", recovery);
+    {
+      using _held = lockWhole(config.databasePath);
+      const { stdout, stderr, exitCode } = await runBeside("start", {
+        overrides: recovery,
+      });
+      expectSpawnExit({ stdout, stderr, exitCode }, 1, "start");
+      expect(stderr).toContain(
+        "storage-unavailable: startup.verify failed with SQLITE_BUSY",
+      );
+      expect(stdout + stderr).not.toContain(config.databasePath);
+    }
+    // Longer than one statement of a serving Hub waits.
+    using held = lockWhole(config.databasePath);
+    const release = setTimeout(() => held[Symbol.dispose](), 2_000);
+    try {
+      await serve(async () => undefined, { overrides: recovery });
+    } finally {
+      clearTimeout(release);
+    }
+  });
+}, 90_000);
 
 test("a slow shutdown commit is logged before the Hub reports its stop", async () => {
   await withProgram(async ({ cwd, run, serve }) => {

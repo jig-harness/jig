@@ -4,6 +4,7 @@
 // repository content.
 import type { HubClock } from "../core/clock.ts";
 import type { LogEventRegistry, LogInput } from "../core/log-record.ts";
+import { atStep } from "./failure.ts";
 
 /** The steps a start reports, in the order the program mostly runs them. */
 export const STARTUP_STEPS = [
@@ -85,6 +86,8 @@ export function createStartupLog({
       const startedAtMs = clock.monotonicMs();
       try {
         return await work();
+      } catch (error) {
+        throw atStep(name, error);
       } finally {
         record(name, startedAtMs);
       }
