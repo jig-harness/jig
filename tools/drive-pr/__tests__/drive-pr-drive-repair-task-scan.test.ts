@@ -26,6 +26,27 @@ const conflictFixture = {
 
 const writer = join(import.meta.dir, "drive-pr-push-held-finish-fixtures.ts");
 
+/** Whether the drive ended `pid`; one it left is ended here, so no test leaks it. */
+async function endedByDriver(pid: number): Promise<boolean> {
+  const gone = await pollUntil(() => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch {
+      return true;
+    }
+  }, 200);
+  if (!gone) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Raced with its exit.
+    }
+    await Bun.sleep(100);
+  }
+  return gone === true;
+}
+
 it.skipIf(process.platform !== "linux")(
   "stops a held repair's detached task before a pause and a stop signal can release its locks",
   async () => {
@@ -79,23 +100,7 @@ it.skipIf(process.platform !== "linux")(
     ]);
     expectSpawnExit({ exitCode, stdout: null, stderr }, 143);
     expect(stderr).toContain("paused by mailbox directive");
-    const gone = await pollUntil(() => {
-      try {
-        process.kill(bgPid, 0);
-        return false;
-      } catch {
-        return true;
-      }
-    }, 200);
-    if (!gone) {
-      try {
-        process.kill(bgPid, "SIGKILL");
-      } catch {
-        // Raced with its exit.
-      }
-      await Bun.sleep(100);
-    }
-    expect(gone).toBe(true);
+    expect(await endedByDriver(bgPid)).toBe(true);
   },
   120_000,
 );
@@ -125,23 +130,7 @@ it.skipIf(process.platform !== "linux")(
     expectSpawnExit({ ...r, stdout: null }, 9);
     expect(r.stderr).toContain("left 1 process(es) it started still running");
     const bgPid = Number(readFileSync(join(dir, "bg-pid"), "utf8").trim());
-    const gone = await pollUntil(() => {
-      try {
-        process.kill(bgPid, 0);
-        return false;
-      } catch {
-        return true;
-      }
-    }, 200);
-    if (!gone) {
-      try {
-        process.kill(bgPid, "SIGKILL");
-      } catch {
-        // Raced with its exit.
-      }
-      await Bun.sleep(100);
-    }
-    expect(gone).toBe(true);
+    expect(await endedByDriver(bgPid)).toBe(true);
   },
   120_000,
 );

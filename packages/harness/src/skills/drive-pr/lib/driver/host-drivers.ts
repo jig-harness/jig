@@ -1,9 +1,9 @@
 /**
  * Every live driver of a pull request on this host, as the drive's database
  * records it: one row per held `pr-drive-<PR>` lock, of every clone whose
- * state is under the host's state root, whose holder `claimAlive` reads
+ * state is under the host's state root, whose holder `recordedHolderLive` reads
  * alive, and, for a holder outside this host's process namespace (which
- * `claimAlive` cannot probe), whose heartbeat is fresh, so a killed one
+ * `recordedHolderLive` cannot probe), whose heartbeat is fresh, so a killed one
  * stops counting. Each carries what its claim's diagnostics say: the tree it works,
  * its log, when it started and the account identity its passes bill.
  *
@@ -31,7 +31,7 @@ import { heartbeatStaleMs, samePidNamespace } from "../claim.ts";
 import type { HarnessName } from "../../../../../../../plugin/shared/agent-harness/index.ts";
 import { databaseRoot, dbPathFor, MIGRATIONS } from "../state/db.ts";
 import type { LockRow } from "../state/lock.ts";
-import { type ClaimDiag, claimLive, parseDiagText } from "../claim.ts";
+import { type ClaimDiag, parseDiagText, recordedHolderLive } from "../claim.ts";
 import { isAliveSync } from "../../../../../../../plugin/shared/liveness.ts";
 
 /** A live driver of one pull request, as its lock records it. */
@@ -72,41 +72,29 @@ function stateRoot(): Outcome<string, "unreadable"> {
 export function liveHostDrivers(
   root?: string,
 ): Outcome<HostDriver[], "unreadable"> {
-  const what = "the drive's database could not be read for its live drivers";
-  const listingRoot = root === undefined ? stateRoot() : ok(root);
-  if (!listingRoot.ok) return listingRoot;
-  const path = attempt("unreadable", what, () =>
-    dbPathFor(join(databaseRoot(listingRoot.value), "clone")),
+  return listDrivers(
+    root,
+    "the drive's database could not be read for its live drivers",
+    false,
   );
-  if (!path.ok) return path;
-  const opened = openReadOnly({ path: path.value, migrations: MIGRATIONS });
-  if (!opened.ok)
-    return failed(
-      "unreadable",
-      `${what}: ${opened.failure.reason}`,
-      opened.failure.cause,
-    );
-  if (opened.value === null) return ok([]);
-  const { db } = opened.value;
-  try {
-    return attempt("unreadable", what, () =>
-      (
-        db
-          .query("SELECT * FROM locks WHERE name GLOB 'pr-drive-[0-9]*'")
-          .all() as (LockRow & { clone: string })[]
-      ).flatMap((row) => driverOf(row)),
-    );
-  } finally {
-    db.close();
-  }
 }
 
 /** Every driver this host cannot prove gone, including one with a stale heartbeat. */
 export function possibleHostDrivers(
   root?: string,
 ): Outcome<HostDriver[], "unreadable"> {
-  const what =
-    "the drive's database could not be read for its possible drivers";
+  return listDrivers(
+    root,
+    "the drive's database could not be read for its possible drivers",
+    true,
+  );
+}
+
+function listDrivers(
+  root: string | undefined,
+  what: string,
+  possible: boolean,
+): Outcome<HostDriver[], "unreadable"> {
   const listingRoot = root === undefined ? stateRoot() : ok(root);
   if (!listingRoot.ok) return listingRoot;
   const path = attempt("unreadable", what, () =>
@@ -128,7 +116,7 @@ export function possibleHostDrivers(
         db
           .query("SELECT * FROM locks WHERE name GLOB 'pr-drive-[0-9]*'")
           .all() as (LockRow & { clone: string })[]
-      ).flatMap((row) => driverOf(row, true)),
+      ).flatMap((row) => driverOf(row, possible)),
     );
   } finally {
     db.close();
@@ -137,7 +125,7 @@ export function possibleHostDrivers(
 
 function driverOf(
   row: LockRow & { clone: string },
-  possible = false,
+  possible: boolean,
 ): HostDriver[] {
   const pr = PR_LOCK.exec(row.name)?.[1];
   if (pr === undefined) return [];
@@ -184,18 +172,6 @@ function claimOf(row: LockRow): Claim {
   };
 }
 
-function claimAlive(claim: Claim): boolean {
-  const verdict = isAliveSync(claim);
-  if (verdict.ok && verdict.value.state === "dead") return false;
-  const identified = verdict.ok && verdict.value.state === "alive";
-  const age = currentMs() - parseMs(claim.renewedAt);
-  return claimLive({
-    ...claim,
-    ageMs: Number.isFinite(age) ? age : null,
-    identified,
-  });
-}
-
 function holderGone(claim: Claim): boolean {
   if (!samePidNamespace(claim)) return false;
   const verdict = isAliveSync(claim);
@@ -205,7 +181,7 @@ function holderGone(claim: Claim): boolean {
 /** Whether this listing mode retains a lock holder. */
 function kept(claim: Claim, possible: boolean): boolean {
   if (possible) return !holderGone(claim);
-  return claimAlive(claim) && (samePidNamespace(claim) || fresh(claim));
+  return recordedHolderLive(claim) && (samePidNamespace(claim) || fresh(claim));
 }
 
 /** Whether the holder renewed its heartbeat within the window a live driver keeps. */

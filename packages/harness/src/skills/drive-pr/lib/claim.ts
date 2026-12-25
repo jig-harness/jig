@@ -25,6 +25,8 @@ import {
   isHarnessName,
 } from "../../../../../../plugin/shared/agent-harness/index.ts";
 import {
+  isAliveSync,
+  type ProcessIdentity,
   SESSION_LEASE_MIN,
   sameHost,
   thisHost,
@@ -32,6 +34,7 @@ import {
 import { isDigits } from "../../../../../../plugin/shared/drive/cli.ts";
 import { type AccountIdentity, formatAccountIdentity } from "./identity.ts";
 import { pidAlive } from "../../../../../../plugin/shared/drive/pid-alive.ts";
+import { currentMs, parseMs } from "../../../../../../plugin/shared/time.ts";
 
 /** The diagnostics line — every field required, either a string or (for
  * `account`) a shape-checked nested object, except `model` and
@@ -349,10 +352,10 @@ export function heartbeatStaleMs(): number {
 
 /**
  * Is the recorded owner alive, by the SAME rule `drive.ts` recovers by: a
- * dead pid is dead however young the claim; a live pid on this host counts
- * only while its refresh is inside the staleness window (a pid that answers
- * but stopped refreshing is a recycled pid, not a driver); a foreign host is
- * unanswerable and counts as alive. `ageMs === null` — an age nothing can
+ * dead pid is dead however young the claim; a live pid on this host whose
+ * identity is not confirmed counts only while its refresh is inside the
+ * staleness window (it may be a recycled pid, not the driver); a foreign host
+ * is unanswerable and counts as alive. `ageMs === null` — an age nothing can
  * read — stays alive, since an unreadable answer is not evidence of
  * abandonment.
  *
@@ -379,4 +382,22 @@ export function claimLive(
       record.ageMs === null ||
       record.ageMs <= heartbeatStaleMs())
   );
+}
+
+/**
+ * Whether the holder one lock row records is alive: judged by its recorded
+ * identity first, then by `claimLive`. The drive's admission and the host's
+ * listing share it, so neither calls a lock live that the other would take.
+ */
+export function recordedHolderLive(
+  claim: ProcessIdentity & { platform: string; renewedAt: string },
+): boolean {
+  const verdict = isAliveSync(claim);
+  if (verdict.ok && verdict.value.state === "dead") return false;
+  const age = currentMs() - parseMs(claim.renewedAt);
+  return claimLive({
+    ...claim,
+    ageMs: Number.isFinite(age) ? age : null,
+    identified: verdict.ok,
+  });
 }

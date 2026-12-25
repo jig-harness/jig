@@ -303,9 +303,12 @@ restarted, with or without work in the tree, with a notice that starts
 `RESTARTED AFTER A PASS LEFT A BACKGROUND TASK`, within
 `drive.pass_deadline_retries`. Only Linux's `/proc` shows the token: on
 another POSIX host only a process still in the pass's process group is
-found. On Windows the driver finds a pass's descendants from the process
-tree observed while it ran, and withholds the witness when that observation
-could not capture or read the tree whole. A repair pass, held push or not,
+found. On Windows the driver follows the process tree while the pass runs
+and reads it again until the pass's processes are gone. It ends only a
+process whose creator was seen running, as the pass's own, after the process
+was created. A process that may be the pass's, because its creator came and went
+between two readings, is not ended: it withholds the answer and the locks
+stay. A repair pass, held push or not,
 gets the same scan before its post-pass mailbox checkpoint; its tasks are
 stopped before any pause wait, retry or lock release, and a task that cannot
 be witnessed gone keeps the locks rather than letting a re-run or a timeout

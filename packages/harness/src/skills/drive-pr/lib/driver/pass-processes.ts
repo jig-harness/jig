@@ -7,7 +7,10 @@ import {
   errnoCode,
   swallow,
 } from "../../../../../../../plugin/shared/errors.ts";
-import { processTable } from "../../../../../../../plugin/shared/process-table.ts";
+import {
+  processTable,
+  type ProcessRow,
+} from "../../../../../../../plugin/shared/process-table.ts";
 import { currentMs } from "../../../../../../../plugin/shared/time.ts";
 import { KILL_ESCALATE_MS } from "../../../../../../../plugin/shared/drive/proc.ts";
 import {
@@ -17,6 +20,7 @@ import {
   rootedOutsidePass,
   statOf,
 } from "./pass-ancestry.ts";
+import { scanWindowsPass, stopWindowsPass } from "./pass-windows-tasks.ts";
 
 /**
  * The variable that carries a review pass's token to everything it starts.
@@ -267,15 +271,15 @@ function pendingTasksLinux({
 
 /**
  * The live processes a pass left running: by token and process group where
- * `/proc` answers, by process group alone on another POSIX host.
+ * `/proc` answers, by process group alone on another POSIX host, and by the
+ * process tree followed while the pass ran on Windows.
  */
 async function scanPendingTasks(pass: PendingPass): Promise<PendingScan> {
-  if (process.platform === "win32")
-    return {
-      unknown:
-        "the pass's process tree is witnessed from its observation on Windows",
-    };
   const { pgid } = pass;
+  if (process.platform === "win32") {
+    const scan = await scanWindowsPass(pgid);
+    return "unknown" in scan ? scan : { tasks: scan.tasks.map(taskOf) };
+  }
   const viaProc = pendingTasksLinux(pass);
   if (viaProc !== null)
     return viaProc.uninspected.length > 0
@@ -298,13 +302,17 @@ async function scanPendingTasks(pass: PendingPass): Promise<PendingScan> {
         row.pid !== process.pid &&
         !row.stat.startsWith("Z"),
     )
-    .map((row) => ({
-      pid: row.pid,
-      command: programOf(row.args),
-      pgrp: row.pgid,
-      start: row.start,
-    }));
+    .map(taskOf);
   return { tasks };
+}
+
+function taskOf(row: ProcessRow): PendingTask {
+  return {
+    pid: row.pid,
+    command: programOf(row.args),
+    pgrp: row.pgid,
+    start: row.start,
+  };
 }
 
 const sleep = (ms: number): Promise<void> =>
@@ -405,11 +413,13 @@ function signalOf(pid: number, sig: NodeJS.Signals): string | null {
  * usual grace, each to every process found carrying the token or in the
  * group at that moment, and to the group itself. `null` once a scan finds
  * none left; otherwise why they could not be witnessed gone, which the caller
- * treats as still running.
+ * treats as still running. Windows has neither signal nor group: there each
+ * leftover is ended by its creation identity (`stopWindowsPass`).
  */
 export async function stopPendingTasks(
   pass: PendingPass,
 ): Promise<string | { unknown: string } | null> {
+  if (process.platform === "win32") return stopWindowsPass(pass.pgid);
   const refused: string[] = [];
   for (const [sig, waitMs] of STOP_STEPS) {
     const left = await signalAndWait(pass, sig, waitMs, refused);

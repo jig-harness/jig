@@ -373,9 +373,6 @@ export async function runRepairPass(
   if (unwitnessed !== null) return unwitnessed;
   for (const lock of locks) touchLock(lock);
   await refreshIdentityAfterRepair(locks, agent);
-  // A pass refused its account's sign-in did no work: it is reported as not
-  // dispatched, so no caller charges its budget, and the drive parks on the
-  // account rather than stopping on the pull request.
   // A repair pass that left tasks running is scanned BEFORE any post-pass
   // mailbox checkpoint, held push or not: a pause wait can run for minutes,
   // and a stop signal during it releases the locks once the active pass is
@@ -383,14 +380,17 @@ export async function runRepairPass(
   // The scan stops or witnesses those tasks first, failing closed with the
   // locks kept when they cannot be witnessed gone.
   const pushHeld = repairPushHeld(stateDir, pr, round, res);
-  const heldTasksLeft = await unstoppedPassTasks(
+  const tasksLeft = await unstoppedPassTasks(
     spawned,
     task,
     res,
     locks,
     pushHeld,
   );
-  if (heldTasksLeft !== null) return heldTasksLeft;
+  if (tasksLeft !== null) return tasksLeft;
+  // A pass refused its account's sign-in did no work: it is reported as not
+  // dispatched, so no caller charges its budget, and the drive parks on the
+  // account rather than stopping on the pull request.
   const signedOut = await stopIfSignInRefused(
     res,
     task,
@@ -484,9 +484,7 @@ async function unstoppedPassTasks(
   locks: DriveLock[],
   pushHeld: boolean,
 ): Promise<RepairDispatch | null> {
-  const unstopped = await stopHeldPassTasks(spawned, task, {
-    held: pushHeld,
-  });
+  const unstopped = await stopHeldPassTasks(spawned, task, pushHeld);
   if (unstopped === null) return null;
   if ((await retainHeldPass(locks, spawned, unstopped)) === "gone") {
     console.error("  They are gone now.");
