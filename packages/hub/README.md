@@ -4782,8 +4782,34 @@ incarnations and its runtime handle contains the launch's invocation id.
 ### Decide an effect that nothing settles
 
 When the network or the host failed before a write, nothing at the destination
-proves that the write can no longer arrive. The effect then waits for the
-owner, who decides it on the server:
+proves that the write can no longer arrive. Before the Hub asks anyone, it
+looks at GitHub again. A push, a pull request or a review reply that GitHub
+plainly shows as this very write, or a thread that is resolved, is recorded as made, by
+`jig:hub`, and logged as `hub.unknown-write-found` when a later look found it.
+It looks again two minutes later and then ever more seldom, up to once an hour.
+It never concludes by itself that a write is missing.
+
+What GitHub does not show plainly waits in the Inbox. Its card shows what was
+sent, when, and what GitHub shows now, with a link, and takes one of two
+answers:
+
+- **It arrived** is possible only while GitHub shows something that can be the
+  write.
+- **It did not arrive** is possible from ten minutes after the write was handed
+  over, which is longer than a host waits for any request, or at once if the
+  Hub never let the host begin it. The same attempt may then make the write
+  again, after it has looked for the first one. Git can go on with a push after
+  the host gave up. It moves the branch only from where it was before, so a push
+  that lands late is not made twice.
+
+Only a person whose grant has `work.operate` for the repository, and who may
+see the host, can look and answer, and the Hub records who did. It reads GitHub
+once more before it records an answer, and refuses one that was given on
+anything else than what GitHub shows then.
+
+The Hub does not read a tracker's comments and issues here, so the card of such
+a write names this command instead. The owner can decide any effect on the
+server:
 
 ```sh
 bun --no-env-file --no-install main.js resolve-effect hub.json
