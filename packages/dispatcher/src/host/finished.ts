@@ -49,10 +49,12 @@ export interface FinishPorts {
     answer: Extract<Answer, { kind: "asked" }>,
   ) => void;
   /** Keep the result that a repair round or a follow-up ended with, before its
-   * session ends, so that the next process of this host can publish it. */
+   * session ends, so that the next process of this host can publish it. Called
+   * again with what is known of the run once the session ended. */
   readonly proposed?: (
     held: Pick<Finished, "offer" | "grant">,
     answer: Extract<Answer, { kind: "proposed" }>,
+    executionMeta?: Finished["executionMeta"],
   ) => void;
   /** Tell the Hub of a refusal that an earlier process left in its slot. False
    * when the Hub does not take it. */
@@ -277,7 +279,7 @@ export function moveLeftOutput(places: Places, leaseId: string) {
 /** Save the proposal before reporting the worker exit, then hand it to
  * publication. Return the pickup if the runner could not start. */
 export async function finishExecution(
-  ports: Pick<HostPorts, "config" | "finish" | "outlives">,
+  ports: Pick<HostPorts, "config" | "finish" | "outlives" | "proposed">,
   result: Pick<
     Finished,
     "offer" | "grant" | "answer" | "signal" | "executionMeta"
@@ -291,7 +293,10 @@ export async function finishExecution(
   const root = join(config.attempts, grant.leaseId);
   const files = unpublishedFiles(config, grant.leaseId);
   try {
-    if (answer.kind === "proposed") moveOutput(config, grant.leaseId);
+    if (answer.kind === "proposed") {
+      ports.proposed?.({ offer, grant }, answer, result.executionMeta);
+      moveOutput(config, grant.leaseId);
+    }
   } finally {
     await reportExit?.();
   }

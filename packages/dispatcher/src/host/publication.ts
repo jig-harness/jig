@@ -59,8 +59,8 @@ import { measuredIn } from "./usage.ts";
 
 /** How long the next process looks for the end of an agent whose result is
  * kept. The attempt's lease is not renewed meanwhile. */
-const EXIT_TRIES = 30;
-const EXIT_MS = 1_000;
+const EXIT_MS = 30_000;
+const EXIT_LOOK_MS = 1_000;
 
 type Recovery = Omit<
   Finished,
@@ -235,10 +235,15 @@ export function hostEffects(
     const ended = () =>
       ledger.launchEnded(workId, attempt) ||
       !ledger.history(workId, attempt).some(({ slot }) => slot === "launch");
-    for (let left = EXIT_TRIES; left > 0 && !ended(); left -= 1) {
-      await sleep(EXIT_MS, signal);
+    const until = now() + EXIT_MS;
+    while (!ended() && now() < until) {
+      await sleep(EXIT_LOOK_MS, signal);
       if (signal.aborted) return false;
-      await recover();
+      // A look also tells the Hub, which may not answer for longer than this.
+      const looked = new AbortController();
+      const either = AbortSignal.any([signal, looked.signal]);
+      await Promise.race([recover(), sleep(until - now(), either)]);
+      looked.abort();
     }
     return ended();
   }
@@ -504,7 +509,7 @@ export function hostEffects(
       const claim = claimOf(held);
       if (claim) publisher.questions.keep(claim, question);
     },
-    proposed(held, { proposal }) {
+    proposed(held, { proposal }, executionMeta) {
       const claim = claimOf(held);
       if (!claim) return;
       const files = unpublishedFiles(config, claim.leaseId);
@@ -512,6 +517,7 @@ export function hostEffects(
       keepResult(claim, publications.of(instanceId, claim), {
         proposal,
         files,
+        ...(executionMeta ? { executionMeta } : {}),
       });
     },
     async refused(held, refused, signal) {
