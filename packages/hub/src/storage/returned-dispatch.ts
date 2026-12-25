@@ -4,6 +4,7 @@
 import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { LAPSED } from "./lapse.ts";
+import { ASKED } from "./questions.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { closedSinceDispatch } from "./source.ts";
 import { appliedClaimFields, decodeOffer } from "./work.ts";
@@ -22,7 +23,9 @@ const RETURNING_ENDS = JSON.stringify([
 ]);
 
 /** Attempts of a dispatch, with every later one started by the Hub itself after
- * a try came back. A try that a person granted needs a dispatch of its own. */
+ * a try came back. A question of a later one gave its try back too, and its hold
+ * keeps the issue until a person answers. The dispatch's own question is
+ * `askedDispatch`. A try that a person granted needs a dispatch of its own. */
 const returned = (workId: SQL) => sql`FROM work_order AS b
   JOIN attempt AS d ON d.p=b.p AND d.work_id=b.work_id
   JOIN attempt_recovery AS r ON r.p=d.p AND r.work_id=d.work_id
@@ -36,7 +39,8 @@ const returned = (workId: SQL) => sql`FROM work_order AS b
     AND NOT EXISTS (SELECT 1 FROM attempt AS a
       WHERE a.p=d.p AND a.work_id=d.work_id AND a.attempt_no>=d.attempt_no
         AND (a.terminal IS NULL OR a.terminal NOT IN
-          (SELECT value FROM json_each(${RETURNING_ENDS}))))
+          (SELECT value FROM json_each(${RETURNING_ENDS})))
+        AND (a.terminal IS NOT ${ASKED} OR a.attempt_no=d.attempt_no))
     AND NOT EXISTS (SELECT 1 FROM control_request AS c
       WHERE c.p=b.p AND c.target=b.work_id AND c.action='retry'
         AND json_extract(c.arguments,'$.attempt')=(SELECT max(attempt_no)

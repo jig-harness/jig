@@ -2,13 +2,28 @@
 // attempt whose try came back: the Hub offers it again by itself, holds and
 // other work keep it back, and the Inbox names it once no try is left.
 import { expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
+import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
 import { WORK_LEASE_MS } from "../../packages/hub/src/storage/lease.ts";
 import type { ViewerInboxItem } from "../../packages/protocol/src/contract/entry.ts";
 import { REPO_ID } from "./hub-intake-fixture.ts";
 import { claim, REPO, stop } from "./hub-offers-fixture.ts";
-import { openPickups, type Pickups, workId } from "./hub-pickups-fixture.ts";
-import { list, PULL, pullAnswer, REFRESHED } from "./hub-read-fixture.ts";
+import {
+  LABEL,
+  openPickups,
+  type Pickups,
+  signal,
+  workId,
+} from "./hub-pickups-fixture.ts";
+import { openQuestions, WORK_ID } from "./hub-question-fixture.ts";
+import {
+  issueAnswer,
+  list,
+  PULL,
+  pullAnswer,
+  REFRESHED,
+} from "./hub-read-fixture.ts";
 import { asAlice, ask, browser, frame, terms } from "./hub-viewer-requests.ts";
 
 const UNMARKED = { labels: list([]) };
@@ -138,3 +153,43 @@ test.each(["label", "hold", "stop", "closed", "pull"] as const)(
   },
   20_000,
 );
+
+test("a returned try that asks a question goes on once a person answered", async () => {
+  await using on = await openQuestions();
+  on.reads.answer("JigIssue", () => issueAnswer(UNMARKED));
+  const pickups = createPickups({
+    storage: on.hub.hub,
+    clock: { wallMs: on.scratch.clock.now, sleep: async () => "elapsed" },
+    random: randomBytes,
+    source: on.source,
+    label: LABEL,
+    inTurn: on.inTurn,
+  });
+  const first = await on.start();
+  expect(
+    await on.hub.hub.releaseLease({
+      id: "end-1",
+      idempotencyKey: "end-1",
+      hostId: on.hostId,
+      authorityGeneration: 1,
+      workId: WORK_ID,
+      attempt: first.attempt,
+      leaseId: first.leaseId,
+      reason: "tracker-rate-limited",
+      nowMs: on.scratch.clock.now(),
+    }),
+  ).toMatchObject({ ok: true });
+  await pickups.evaluate(signal);
+  expect(await on.report(await on.take(await on.next()))).toMatchObject({
+    status: 200,
+    payload: { attemptClosed: true },
+  });
+  await pickups.evaluate(signal);
+  expect((await on.next()).events).toEqual([]);
+  expect(await on.send(await on.intent())).toMatchObject({ status: 200 });
+  await on.settle();
+  await pickups.evaluate(signal);
+  expect((await on.next()).events).toMatchObject([
+    { payload: { workId: WORK_ID, answers: [expect.anything()] } },
+  ]);
+}, 20_000);

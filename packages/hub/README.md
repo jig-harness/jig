@@ -868,11 +868,13 @@ An issue that a `dispatch` started needs no pickup label for the tries that
 come back. The Hub offers it again by itself after a lapse, a host shutdown, a
 request limit of its tracker, an end as `source-ineligible`, or a runner that
 had no budget or missed a tool, each within the limits that an issue with the
-label has. An unallocated hold does not stop it, but every other hold, a stop
-and an open pull request for the issue do. Closing the issue ends the dispatch,
-also when somebody reopens the issue later. A returned Linear issue has to be
-unassigned and in the queue or backlog before the Hub offers it again, unless
-it still shows what the claim of that dispatch wrote, as after a host went away.
+label has. When the agent of such a later try asks a question, the issue goes on
+once a person has answered it. An unallocated hold does not stop it, but every
+other hold, a stop and an open pull request for the issue do. Closing the issue
+ends the dispatch, also when somebody reopens the issue later. A returned Linear
+issue has to be unassigned and in the queue or backlog before the Hub
+offers it again, unless it still shows what the claim of that dispatch wrote, as
+after a host went away.
 
 After an explicit release, an unsettled launch still holds its targets until
 the host settles it.
