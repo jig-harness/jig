@@ -22,6 +22,7 @@ type Kind =
   | "followup"
   | "followup-manual"
   | "away"
+  | "away-write"
   | "exhausted";
 
 const reviewKind = (summary: string): Kind =>
@@ -33,9 +34,13 @@ const reviewKind = (summary: string): Kind =>
 
 const HANDED_OFF = ["refused", "round", "away", "followup-manual"] as const;
 
-const handedOffKind = (inboxId: string): Kind =>
-  HANDED_OFF.find((kind) => inboxId.startsWith(`${kind}:`)) ??
-  (inboxId.startsWith("followup") ? "followup" : "exhausted");
+function handedOffKind(inboxId: string, summary: string): Kind {
+  const kind = HANDED_OFF.find((prefix) => inboxId.startsWith(`${prefix}:`));
+  // A stop gives up an unpublished result, but settles no write.
+  if (kind === "away" && summary.startsWith("Machine away with a write "))
+    return "away-write";
+  return kind ?? (inboxId.startsWith("followup") ? "followup" : "exhausted");
+}
 
 export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
   switch (category) {
@@ -53,7 +58,7 @@ export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
     case "merge-ready":
       return "merge-ready";
     case "budget-exhausted":
-      return handedOffKind(inboxId);
+      return handedOffKind(inboxId, summary);
   }
 }
 
@@ -143,6 +148,12 @@ const texts: Readonly<
     ask: (name) => `Wait for the machine that holds ${name}?`,
     why: "This machine finished work that it has not published, and its lease on the work ended over an hour ago. Only that machine holds the result, so Jig starts nothing in its place.",
     next: "Bring the machine back. If this item stays, the result can only be given up: open the work, choose Stop under More requests, and release the stop once Work shows that the attempt ended. Jig can then try again while attempts remain.",
+  },
+  "away-write": {
+    label: "Machine away",
+    ask: (name) => `Wait for the machine that worked on ${name}?`,
+    why: "This machine opened the pull request, but Jig could not confirm whether another write of it succeeded. Its lease on the work ended over an hour ago. The pull request gets no repair until that write is settled.",
+    next: "Bring the machine back. If it never returns, ask whoever runs the hub to revoke the machine and then resolve the write with resolve-effect. Stop does not settle the write.",
   },
   "followup-manual": {
     label: "Follow-up handed off",
