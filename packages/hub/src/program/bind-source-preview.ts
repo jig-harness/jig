@@ -1,6 +1,7 @@
 // Scope: classify current Linear issues with the pickup evaluator and report possible
 // dispatcher claim refusals. Uses stored Hub state when provisioned, without a running Hub.
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
+import { carriedLabel } from "../../../../plugin/shared/pr-labels/projection.ts";
 import type { WaitReason } from "../core/eligibility/index.ts";
 import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import { LINEAR_WORKFLOW } from "../intake/linear-facts.ts";
@@ -85,7 +86,7 @@ function intakeExclusionReasons(
       kind: "label",
       detail: "sources.linear.pickupLabel is not configured",
     });
-  } else if (!issue.labels.includes(rules.pickupLabel)) {
+  } else if (carriedLabel(issue.labels, rules.pickupLabel) === undefined) {
     reasons.push({
       kind: "label",
       detail: `missing pickup label "${rules.pickupLabel}"`,

@@ -96,6 +96,7 @@ test("the pickup label queues a GitHub issue until its work has begun", () => {
   expect(queued(issue(1))).toBe(true);
   expect(queued(issue(1, { state: "queued" }))).toBe(true);
   expect(queued(issue(1, { blockerKinds: ["hold"] }))).toBe(true);
+  expect(queued(issue(1, { issueLabels: [LABEL.toUpperCase()] }))).toBe(true);
   expect(queued(issue(1, { issueLabels: [] }))).toBe(false);
   const { issueLabels, ...unlabelled } = issue(1);
   expect(issueLabels).toEqual([LABEL]);

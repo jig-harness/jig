@@ -201,6 +201,15 @@ test("every unread fact is named, in a stable order", () => {
   ]);
 });
 
+test("a hold label holds the merge whatever its case", () => {
+  const judgment = judgePull(
+    pull({ pullLabels: ["JIG:HOLD"] }),
+    facts({ policy: { ...POLICY, holdLabels: ["jig:hold"] } }),
+    true,
+  );
+  expect(judgment.reasons).toEqual(["hold"]);
+});
+
 test("a closed pull request has no judgment to explain", () => {
   const judgment = judgePull(pull({ state: "merged" }), facts(), true);
   expect(judgment).toEqual({ reasons: [], checks: null });
