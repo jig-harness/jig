@@ -20,27 +20,35 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
 });
 
+/** An Apalache that starts, and answers with the version it was asked for. */
+const RUNS = (version = "") =>
+  `#!/bin/sh\n[ "$1" = version ] && echo ${version}\n`;
+
 /**
- * An empty home, and a `bunx` that notes each call and, when `installs`,
- * leaves Apalache where Quint would.
+ * An empty home, and a `bunx` that notes each call and, given `apalache`,
+ * leaves that program where Quint would.
  */
-function home(installs: boolean) {
+function home(apalache?: (version?: string) => string) {
   const dir = mkdtempSync(join(tmpdir(), "jig-apalache-"));
   dirs.push(dir);
   const version = loadIndex(root).index?.tools.apalache;
   const bin = join(dir, `.quint/apalache-dist-${version}/apalache/bin`);
   const calls = join(dir, "calls");
+  const made = join(dir, "made");
+  writeFileSync(made, apalache?.(version) ?? "");
+  chmodSync(made, 0o755);
   mkdirSync(join(dir, "path"));
   writeFileSync(
     join(dir, "path", "bunx"),
     `#!/bin/sh\necho "$*" >> '${calls}'\necho 'quint said so'\n${
-      installs
-        ? `/bin/mkdir -p '${bin}' && : > '${bin}/apalache-mc'\n`
+      apalache
+        ? `/bin/mkdir -p '${bin}' && /bin/cp '${made}' '${bin}/apalache-mc'\n`
         : "exit 1\n"
     }`,
   );
   chmodSync(join(dir, "path", "bunx"), 0o755);
   return {
+    bin,
     installed: () => existsSync(join(bin, "apalache-mc")),
     calls: () =>
       existsSync(calls)
@@ -65,7 +73,7 @@ function home(installs: boolean) {
 test.skipIf(process.platform === "win32")(
   "installs the pinned Apalache once, and not when it is there",
   () => {
-    const at = home(true);
+    const at = home(RUNS);
     expectSpawnExit(at.run(), 0);
     expect(at.installed()).toBe(true);
     expectSpawnExit(at.run(), 0);
@@ -77,9 +85,40 @@ test.skipIf(process.platform === "win32")(
 test.skipIf(process.platform === "win32")(
   "fails with what Quint printed when Apalache is not there afterwards",
   () => {
-    const at = home(false);
+    const at = home();
     const result = at.run();
     expectSpawnExit(result, 1);
     expect(result.stderr.toString()).toContain("quint said so");
   },
 );
+
+// A run that was ended during the install, or a cache saved after one, leaves
+// something at the path that Quint takes for Apalache.
+test.skipIf(process.platform === "win32").each([
+  ["a folder", (path: string) => mkdirSync(path)],
+  ["an empty file", (path: string) => writeFileSync(path, "")],
+  [
+    "a program that ends well and says nothing",
+    (path: string) => writeFileSync(path, "#!/bin/sh\n", { mode: 0o755 }),
+  ],
+  [
+    "a program that cannot start",
+    (path: string) =>
+      writeFileSync(path, "#!/bin/sh\necho no such jar >&2\nexit 1\n", {
+        mode: 0o755,
+      }),
+  ],
+  [
+    "another version",
+    (path: string) =>
+      writeFileSync(path, "#!/bin/sh\necho 0.0.1\n", { mode: 0o755 }),
+  ],
+])("fails when %s is at the place of Apalache", (_, leave) => {
+  const at = home(RUNS);
+  mkdirSync(at.bin, { recursive: true });
+  leave(join(at.bin, "apalache-mc"));
+  const result = at.run();
+  expectSpawnExit(result, 1);
+  expect(result.stderr.toString()).toContain("is there but does not run");
+  expect(at.calls()).toEqual([]);
+});

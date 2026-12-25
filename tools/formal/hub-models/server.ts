@@ -135,6 +135,24 @@ export async function installApalache(
   return existsSync(apalacheBinary(index)) ? undefined : output;
 }
 
+/** Why the installed Apalache cannot be used: what it printed when it did not
+    start, or did not answer with the pinned version. */
+export async function apalacheProblem(
+  index: HubModelIndex,
+  env: Record<string, string | undefined>,
+): Promise<string | undefined> {
+  const run = await runRooted([apalacheBinary(index), "version"], {
+    cwd: tmpdir(),
+    env,
+    timeoutSec: 60,
+  });
+  return run.reported &&
+    run.code === 0 &&
+    run.stdout.trim() === index.tools.apalache
+    ? undefined
+    : `its version command ended with exit ${run.code}: ${run.output}`;
+}
+
 /** Start one Apalache server for every check, so each pays for the model and
     not for a JVM. Without one the checks fall back to a server each. */
 export async function startSharedServer(

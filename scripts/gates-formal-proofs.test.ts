@@ -90,14 +90,43 @@ const FORMAL_STEPS: [label: string, condition: string | undefined][] = [
   ],
 ];
 
+/** The action of each step that has one, by the step's label. */
+const FORMAL_ACTIONS: Record<string, string> = {
+  "actions/checkout": "actions/checkout",
+  "jdx/mise-action": "jdx/mise-action",
+  "Restore the pinned Lean 4 toolchain": "actions/cache",
+  "Restore the pinned Quint and Apalache tools": "actions/cache",
+  "Upload selection-audit failure records": "actions/upload-artifact",
+  "Upload the model run record and traces": "actions/upload-artifact",
+};
+
 const WITH_JAVA = [
   'export JAVA_HOME="$JAVA_HOME_21_X64"',
   'export PATH="$JAVA_HOME/bin:$PATH"',
 ];
-/** What each step that installs or checks runs, line by line. */
+/** What each step runs, line by line. */
 const FORMAL_COMMANDS: Record<string, string[]> = {
   "Install locked dependencies, scripts off": [
     "bun install --frozen-lockfile --ignore-scripts",
+  ],
+  // The digest is checked before the archive is unpacked.
+  "Fetch pinned Lean 4 toolchain": [
+    "set -euo pipefail",
+    "toolchain=$(tr -d '[:space:]' < formal/lean-toolchain)",
+    `tag=\${toolchain##*:}`,
+    `version=\${tag#v}`,
+    "expected=$(tr -d '[:space:]' < formal/lean-toolchain.sha256)",
+    'dir="$GITHUB_WORKSPACE/.context/lean4"',
+    `if [ ! -d "$dir/lean-\${version}-linux" ]; then`,
+    'mkdir -p "$dir"',
+    "curl -fsSL --proto '=https' --proto-redir '=https' \\",
+    `"https://releases.lean-lang.org/lean4/\${tag}/lean-\${version}-linux.tar.zst" \\`,
+    '-o "$dir/lean.tar.zst"',
+    `printf '%s  %s\\n' "$expected" "$dir/lean.tar.zst" | sha256sum -c -`,
+    'tar --zstd -xf "$dir/lean.tar.zst" -C "$dir"',
+    'rm "$dir/lean.tar.zst"',
+    "fi",
+    `echo "$dir/lean-\${version}-linux/bin" >> "$GITHUB_PATH"`,
   ],
   "Verify Lean 4 proofs and vector freshness": [
     "bun tools/formal/check-formal.ts --check",
@@ -149,12 +178,19 @@ test("the formal proof job splits over one leg per check, and every step runs in
   const allowed = ["env", "id", "if", "name", "run", "uses", "with"];
   for (const step of steps)
     for (const key of Object.keys(step)) expect(allowed).toContain(key);
+  const actionOf = (step: WorkflowStep) => step.uses?.split("@")[0];
+  expect(steps.map((step) => [step.name ?? actionOf(step), step.if])).toEqual(
+    FORMAL_STEPS,
+  );
   expect(
-    steps.map((step) => [step.name ?? step.uses?.split("@")[0], step.if]),
-  ).toEqual(FORMAL_STEPS);
-  // The Lean fetch is a script of its own, held by its digest check.
+    Object.fromEntries(
+      steps
+        .filter((step) => step.uses)
+        .map((step) => [step.name ?? actionOf(step), actionOf(step)]),
+    ),
+  ).toEqual(FORMAL_ACTIONS);
   const commands = steps
-    .filter((step) => step.run && step.name !== "Fetch pinned Lean 4 toolchain")
+    .filter((step) => step.run)
     .map((step) => [
       step.name,
       (step.run ?? "")
