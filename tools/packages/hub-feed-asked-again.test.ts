@@ -16,13 +16,13 @@ test("a poll that a stopping Hub refuses is asked again and gets its work", asyn
   const { hub, host, scratch, dispatch } = offers;
   await offers.join();
 
-  const flush = disk.flush;
   const reached = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  using _slow = spyOn(disk, "flush").mockImplementation(async (at) => {
+  // Once let go, no flush waits for the real disk: a slow one would outlast the
+  // grace of the stop, and the poll would be cut off instead of refused.
+  using _slow = spyOn(disk, "flush").mockImplementation(async () => {
     reached.resolve();
     await release.promise;
-    await flush(at);
   });
 
   const clock = {
