@@ -4,11 +4,14 @@
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
 import {
+  accessSync,
   chmodSync,
+  constants,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -21,6 +24,7 @@ import type { Held, Offer } from "../../packages/dispatcher/src/host/slot.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
 import { measureProgram } from "../../packages/protocol/src/package-digest.ts";
+import { swallow } from "../../plugin/shared/errors.ts";
 import { memoryScratchRoot } from "../design/memory-scratch.ts";
 import { git, gitEnv, runChecked } from "../plugin/artifact.ts";
 import {
@@ -210,6 +214,24 @@ export async function joinUntilAnswered(
   }
 }
 
+/** Memory that programs may run from, or nothing. A host test keeps its `gh`
+ * beside its files, and containers often mount /dev/shm with `noexec`. */
+function programScratchRoot(): string | undefined {
+  const root = memoryScratchRoot();
+  if (!root) return undefined;
+  const probe = join(root, `jig-exec-${crypto.randomUUID()}`);
+  try {
+    writeFileSync(probe, "", { mode: 0o700 });
+    accessSync(probe, constants.X_OK);
+    return root;
+  } catch (error) {
+    swallow(error, "tmpfs that runs no programs is no place for a host test");
+    return undefined;
+  } finally {
+    rmSync(probe, { force: true });
+  }
+}
+
 interface FleetFixture {
   readonly hub: TestHub;
   readonly feeds: Map<string, HubHandler>;
@@ -250,7 +272,7 @@ export async function openExecutionHost(
   // the files are kept in memory where the machine has it.
   const scratch = enrollmentScratch({
     realTime: true,
-    parent: memoryScratchRoot(),
+    parent: programScratchRoot(),
   });
   const at = (...parts: string[]) => join(scratch.directory, ...parts);
   const home = await installInto(suite, `host-${name}`);
