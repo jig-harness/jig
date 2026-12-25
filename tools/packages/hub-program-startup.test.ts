@@ -247,6 +247,38 @@ test("a Hub that crashes after a partial readiness line reports its exit and std
   });
 }, 30_000);
 
+test("a child whose exit is seen after a second is reported with its exit code", async () => {
+  const exited = Promise.withResolvers<number>();
+  let killed = false;
+  const child = {
+    exited: exited.promise,
+    exitCode: null as number | null,
+    signalCode: null as number | null,
+    kill() {
+      killed = true;
+    },
+  };
+  // A loaded machine can observe an already ended child this late.
+  setTimeout(() => {
+    child.exitCode = 4;
+    exited.resolve(4);
+  }, 1_500);
+  const failure = await waitForProgramOutput(
+    child,
+    Promise.resolve(undefined),
+    Promise.resolve("crashed early\n"),
+    "Hub start before listeners",
+  ).then(
+    () => assert.fail("the child reported readiness"),
+    (error: unknown) => error,
+  );
+  assert(failure instanceof Error);
+  expect(failure.message).toBe(
+    "Hub start before listeners: stdout closed (exit 4)\nstderr: crashed early",
+  );
+  expect(killed).toBe(false);
+});
+
 test("an enrollment subprocess that closes stdout but stays alive reports the closed stdout", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "jig-join-closed-"));
   try {
