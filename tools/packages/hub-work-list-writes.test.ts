@@ -89,6 +89,10 @@ test("each page of work.list is one state of the sources while they change 20 ti
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   const state = new Map<string, Item>();
+  /** The last decision each source partition told of: at first the tracker's
+   * two issues and the pull request that the fixture begins with. All issues
+   * share one. */
+  const decided = { issue: 2, pull: 1, hidden: 0 };
   /** The state after each write, and the writes that had begun. */
   const states: State[] = [];
   let begun = 0;
@@ -99,6 +103,8 @@ test("each page of work.list is one state of the sources while they change 20 ti
   ) {
     scratch.advance(1);
     const prior = state.get(item.workId);
+    const partition =
+      item.kind === "issue" ? "issue" : item.visible ? "pull" : "hidden";
     const next = {
       open: true,
       priority: null,
@@ -122,15 +128,17 @@ test("each page of work.list is one state of the sources while they change 20 ti
         repository: item.visible ? WIDGETS : SECRETS,
         facts: { prNumber: number, title, state: open ? "open" : "closed" },
       });
-    // Not counted here: a Hub that has run half a minute settles what the
-    // writes left behind, and those are decisions of the same partition.
+    // Not counted exactly: a Hub that has run half a minute settles what the
+    // writes left behind, and those are decisions of the same partition. Every
+    // write is still a later one than the partition's last.
     const stored = hub.hub.workItem(item.workId, [
       WIDGETS.repositoryId,
       SECRETS.repositoryId,
     ]);
     assert(stored);
     const revision = stored.item.evidenceRevision;
-    assert(revision > (prior?.revision ?? 0));
+    assert(revision > decided[partition]);
+    decided[partition] = revision;
     state.set(item.workId, { ...next, revision });
     states.push(new Map(state));
   }
@@ -233,6 +241,8 @@ test("each page of work.list is one state of the sources while they change 20 ti
       page: page.page,
       ids: got.items.map((item) => item.workId),
       match,
+      /** The writes that had begun when the Hub's answer arrived. */
+      latest,
     };
   }
 
@@ -249,8 +259,8 @@ test("each page of work.list is one state of the sources while they change 20 ti
       let cursor: string | undefined;
       do {
         const from = begun;
-        const { page, ids, match } = await read(sort, last, cursor);
-        changesDuringPages += begun - from;
+        const { page, ids, match, latest } = await read(sort, last, cursor);
+        changesDuringPages += latest - from;
         seen.push(...ids);
         watermarks.add(page.watermarkRevision);
         last = match.get(ids.at(-1) ?? "");
