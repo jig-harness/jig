@@ -347,6 +347,18 @@ function linkedIssueReadable(tx: Queries, issueRef: SourceItemRef | undefined) {
   );
 }
 
+/** Whether the issue behind an adopted merge lacks a whole current read, so a
+ * hold label on it could be missing. */
+const adoptedIssueUnread = (
+  tx: Queries,
+  ref: SourceItemRef,
+  workId: string,
+  { issue }: Followup,
+): boolean =>
+  takeoverOf(tx, ref)?.actor === CONFIGURED_MERGE_ACTOR &&
+  issue !== workId.replace(/^pull:/, "issue:") &&
+  !linkedIssueReadable(tx, sourceItemOf(issue));
+
 /** A hold or recent refusal of the issue also keeps the follow-up waiting. */
 function followupHeld(
   tx: Queries,
@@ -359,12 +371,7 @@ function followupHeld(
   const issueRef = sourceItemOf(followup.issue);
   const adopted = takeoverOf(tx, ref)?.actor === CONFIGURED_MERGE_ACTOR;
   if (adopted && !adoptedMergeWhole(tx, ref)) return true;
-  if (
-    adopted &&
-    followup.issue !== workId.replace(/^pull:/, "issue:") &&
-    !linkedIssueReadable(tx, issueRef)
-  )
-    return true;
+  if (adoptedIssueUnread(tx, ref, workId, followup)) return true;
   return (
     blockingControls(tx, workId, target, nowMs).length > 0 ||
     followupControls(tx, workId, followup, nowMs).length > 0 ||
@@ -395,10 +402,13 @@ export function followupRuns(
   launching: boolean,
 ): boolean {
   const followup = followupOfAttempt(tx, workId, attempt);
+  if (!followup) return true;
+  if (followupControls(tx, workId, followup, nowMs).length) return false;
+  if (!launching) return true;
+  const ref = sourceItemOf(workId);
   return (
-    !followup ||
-    (!followupControls(tx, workId, followup, nowMs).length &&
-      (!launching || adoptedMergeStands(tx, workId, followup.mergeSha)))
+    adoptedMergeStands(tx, workId, followup.mergeSha) &&
+    !(ref && adoptedIssueUnread(tx, ref, workId, followup))
   );
 }
 

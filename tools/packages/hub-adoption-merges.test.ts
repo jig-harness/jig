@@ -496,6 +496,9 @@ test.each([
       readThreads(String(REPO_ID), 7, MERGE, never),
     ).rejects.toMatchObject({ failure: { code: "stale-revision" } });
     expect(threadReads).toBe(1);
+    expect(await on.reserveLaunch(lease)).toMatchObject({
+      code: "stale-evidence",
+    });
   },
 );
 
