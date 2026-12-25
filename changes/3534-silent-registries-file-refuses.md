@@ -1,10 +1,11 @@
 ---
-release: patch
+release: minor
 ---
 
 ### Security
 
-- The [standalone harness](../GLOSSARY.md#standalone-harness) no longer takes
+- **Breaking:** The
+  [standalone harness](../GLOSSARY.md#standalone-harness) no longer takes
   a `~/.jig/harness/registries.json` that names no registry as a sign that an
   owner has none. A hub may keep the registry under another name or on another
   branch, so a local run, and a script that publishes, is refused with
@@ -13,4 +14,8 @@ release: patch
   there is none. The refusal prints the entry to add
   ([how it works](../packages/README.md#without-a-hub)). No release of the
   harness is published yet.
-  **Consumer action:** none.
+  **Consumer action:** required at machine. In
+  `~/.jig/harness/registries.json`, name the registry of each owner whose
+  repositories you work on under `registries`, the conventional one included,
+  or list an owner that has none under `ownersWithoutRegistry` with its
+  `forgeId`, `owner` and `ownerId`.

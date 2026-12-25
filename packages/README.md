@@ -918,10 +918,13 @@ repository. Every place that can name it is asked at every start:
    (`values_editable_by: org_actors`), and when it is declared once.
 3. `<owner>/.jig-hub-authority`, by convention, on its default branch.
 
-Two that name different registries prove nothing. A conventional repository
-that GitHub does not show counts as not there only to a credential shown to
-see every repository of the owner, whichever other registry was found. An entry of the operator's file for another forge, or with
-another `ownerId` than the owner has, refuses the run.
+Two that name different registries prove nothing. So a conventional registry
+kept on another branch than its repository's default is refused even when the
+operator names it, until its owner makes that branch the default. A
+conventional repository that GitHub does not show counts as not there only to a
+credential shown to see every repository of the owner, whichever other registry
+was found. An entry of the operator's file for another forge, or with another
+`ownerId` than the owner has, refuses the run.
 
 **What counts as proof.** The registry is verified as the hub verifies it: the
 rules that protect its branch, its whole history from the first commit, and
