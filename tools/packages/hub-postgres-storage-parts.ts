@@ -4,6 +4,14 @@
 // own, since the switch to the other engine holds for a whole process
 // (`hub-postgres-engine.ts`).
 import { expect, test } from "bun:test";
+import {
+  closeSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
@@ -19,6 +27,8 @@ const TOGETHER = 3;
 /** All of them end before the test's own limit, which would leave them behind. */
 const LIMIT_MS = 180_000;
 const CHILDREN_MS = LIMIT_MS - 20_000;
+/** What to show of a file that the deadline ended: its last tests. */
+const LAST_LINES = 20;
 
 /** The seconds of the slowest ones with two others beside them, measured on
  * 2026-12-25. A file that is not here takes less than ten. */
@@ -67,27 +77,118 @@ export const storageParts: readonly (readonly string[])[] = dealt(
   partFiles.length,
 );
 
-async function run(file: string, signal: AbortSignal) {
+interface FileRun {
+  readonly file: string;
+  readonly end: "passed" | "failed" | "still running" | "not started";
+  readonly seconds: number;
+  /** How many tests passed, failed and were left out, as Bun counts them. */
+  readonly tests: string;
+  /** Why the file did not pass, with what it said. */
+  readonly why: string;
+}
+
+async function runFile(
+  file: string,
+  deadline: AbortSignal,
+  output: string,
+): Promise<FileRun> {
+  const start = performance.now();
+  // A file takes the output, not a pipe: a process that an ended test leaves
+  // behind would keep a pipe open, and the reader waiting.
+  const log = openSync(output, "a");
   const child = Bun.spawn(
     [process.execPath, "test", "--timeout", "60000", file],
     {
       cwd: root,
       env: { ...process.env, JIG_HUB_STORAGE_TEST_ENGINE: "postgres" },
-      stdout: "pipe",
-      stderr: "pipe",
-      signal,
+      stdout: log,
+      stderr: log,
+      signal: deadline,
       killSignal: "SIGKILL",
     },
   );
+  closeSync(log);
+  const exitCode = await child.exited;
+  const seconds = (performance.now() - start) / 1000;
+  const said = readFileSync(output, "utf8");
+  const tests = [...said.matchAll(/^ *([1-9]\d* (?:pass|skip|fail))$/gm)]
+    .map(([, count]) => count)
+    .join(", ");
+  const run = { file, seconds, tests };
+  if (deadline.aborted && child.signalCode === "SIGKILL")
+    return { ...run, end: "still running", why: said };
   try {
-    const [stdout, stderr] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
-    expectSpawnExit({ exitCode: await child.exited, stdout, stderr }, 0, file);
+    expectSpawnExit({ exitCode, stdout: said, stderr: "" }, 0, file);
+    return { ...run, end: "passed", why: "" };
+  } catch (error) {
+    return { ...run, end: "failed", why: String(error) };
+  }
+}
+
+/** One line for each file, the slowest first, also when all of them pass. */
+function timesOf(runs: readonly FileRun[]): string {
+  return runs
+    .toSorted((a, b) => b.seconds - a.seconds)
+    .map(({ file, end, seconds, tests }) => {
+      const notes = [tests, end === "passed" ? "" : end].filter(Boolean);
+      return `${seconds.toFixed(1).padStart(6)} s  ${file} (${notes.join(", ")})`;
+    })
+    .join("\n");
+}
+
+/** What went wrong, or nothing. A file that the deadline ended says nothing
+ * about its tests, so it is not among those that failed. */
+function problemsOf(runs: readonly FileRun[]): string {
+  const files = (count: number) => (count === 1 ? "1 file" : `${count} files`);
+  const section = (
+    end: FileRun["end"],
+    title: string,
+    line: (run: FileRun) => string,
+  ) => {
+    const found = runs.filter((run) => run.end === end);
+    return found.length
+      ? [`${files(found.length)} ${title}:\n${found.map(line).join("\n")}`]
+      : [];
+  };
+  return [
+    ...section(
+      "still running",
+      "still ran at the deadline and was ended",
+      ({ file, seconds, why }) =>
+        `${file}, after ${seconds.toFixed(1)} s\n${why.trimEnd().split("\n").slice(-LAST_LINES).join("\n")}`,
+    ),
+    ...section(
+      "not started",
+      "never started, since the time was over",
+      ({ file }) => file,
+    ),
+    ...section("failed", "failed", ({ why }) => why),
+  ].join("\n\n");
+}
+
+/** Runs each file on PostgreSQL, `together` of them at once, until `deadline`. */
+export async function runFiles(
+  files: readonly string[],
+  deadline: AbortSignal,
+  together = TOGETHER,
+): Promise<{ times: string; problems: string }> {
+  const outputs = mkdtempSync(join(tmpdir(), "jig-storage-part-"));
+  try {
+    const runs: FileRun[] = [];
+    const waiting = files.entries();
+    await Promise.all(
+      Array.from({ length: together }, async () => {
+        for (const [index, file] of waiting)
+          runs.push(
+            deadline.aborted
+              ? { file, end: "not started", seconds: 0, tests: "", why: "" }
+              : await runFile(file, deadline, join(outputs, `${index}.log`)),
+          );
+      }),
+    );
+    return { times: timesOf(runs), problems: problemsOf(runs) };
   } finally {
-    child.kill("SIGKILL");
-    await child.exited;
+    rmSync(outputs, { recursive: true, force: true });
   }
 }
 
@@ -101,16 +202,14 @@ export function storagePartCases(testFile: string) {
     async () => {
       const files = storageParts[part] ?? [];
       expect(files).not.toBeEmpty();
-      const waiting = files.values();
-      const failures: unknown[] = [];
-      const deadline = AbortSignal.timeout(CHILDREN_MS);
-      await Promise.all(
-        Array.from({ length: TOGETHER }, async () => {
-          for (const file of waiting)
-            await run(file, deadline).catch((error) => failures.push(error));
-        }),
+      const { times, problems } = await runFiles(
+        files,
+        AbortSignal.timeout(CHILDREN_MS),
       );
-      if (failures.length) throw new HubFixtureError(failures.join("\n"));
+      console.log(
+        `Storage tests on PostgreSQL, part ${part + 1}, ${CHILDREN_MS / 1000} s at most:\n${times}`,
+      );
+      if (problems) throw new HubFixtureError(problems);
     },
     LIMIT_MS,
   );

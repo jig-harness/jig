@@ -1,7 +1,15 @@
 import { expect, test } from "bun:test";
-import { readdirSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { dealt, storageParts } from "./hub-postgres-storage-parts.ts";
+import { eventually } from "./dispatcher-host-fixture.ts";
+import { dealt, runFiles, storageParts } from "./hub-postgres-storage-parts.ts";
 
 const design = join(import.meta.dir, "../design");
 const storageTests = readdirSync(design)
@@ -29,3 +37,56 @@ test("a storage test that nobody measured goes to a part by itself", () => {
   expect(parts.filter((part) => part.includes(added))).toHaveLength(1);
   expect(parts.flat().sort()).toEqual([...storageTests, added].sort());
 });
+
+test("a file that hangs is a timeout with its name, apart from one that fails and one that never started", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-storage-parts-"));
+  try {
+    const hanging = join(dir, "is-hanging");
+    const made = (name: string, body: string) => {
+      const file = join(dir, `${name}.test.ts`);
+      writeFileSync(
+        file,
+        `import { expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+test("made up", async () => { ${body} });
+test.skip("left out", () => {});
+`,
+      );
+      return file;
+    };
+    const passes = made("passes", "expect(1).toBe(1);");
+    const fails = made("fails", 'expect("this one").toBe("wrong");');
+    const hangs = made(
+      "hangs",
+      `writeFileSync(${JSON.stringify(hanging)}, ""); await new Promise(() => setInterval(() => {}, 1_000));`,
+    );
+    const waits = made("waits", "expect(1).toBe(1);");
+
+    const deadline = new AbortController();
+    const running = runFiles([passes, fails, hangs, waits], deadline.signal, 1);
+    await eventually("the made-up file hangs", () => existsSync(hanging));
+    deadline.abort();
+    const { times, problems } = await running;
+
+    const [unfinished = "", failures = ""] = problems.split("1 file failed:");
+    const [timeouts = "", unstarted = ""] = unfinished.split("1 file never");
+    expect(timeouts).toMatch(/^1 file still ran at the deadline and was ended/);
+    expect(timeouts).toMatch(/\/hangs\.test\.ts, after \d+\.\d s/);
+    expect(unstarted).toMatch(/^ started, since the time was over:/);
+    expect(unstarted).toContain(waits);
+    expect(failures).toContain(`${fails}: expected exit 0, got 1`);
+    expect(failures).toContain("this one");
+    expect(problems).not.toContain("137");
+    expect(problems).not.toContain(passes);
+
+    const rows = times.split("\n");
+    const seconds = rows.slice(0, -1).map((row) => Number.parseFloat(row));
+    expect(seconds).toHaveLength(3);
+    expect(seconds).toEqual(seconds.toSorted((a, b) => b - a));
+    expect(times).toContain(`${passes} (1 pass, 1 skip)`);
+    expect(times).toContain(`${hangs} (still running)`);
+    expect(rows.at(-1)).toContain(`${waits} (not started)`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
