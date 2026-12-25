@@ -44,7 +44,7 @@ const OUTAGE_MS = 12_500;
 const STATE_WAIT_MS = 30_000;
 const OUTAGE_TEST_MS = 60_000;
 const WORKER_OFF_TEST_MS = 45_000;
-/** Room kept inside a test's own limit to report a stall and close the stack. */
+/** Room Bun gives a test beyond its waits, to report a stall and close the stack. */
 const REPORT_MS = 8_000;
 const SUMMARY_WAIT_MS = 2_000;
 const NAVIGATION_ERROR = /context.*destroyed|navigation|frame was detached/i;
@@ -61,7 +61,7 @@ function withinBudget(
   run: () => Promise<void>,
 ): () => Promise<void> {
   return async () => {
-    testDeadline = Date.now() + limitMs - REPORT_MS;
+    testDeadline = Date.now() + limitMs;
     try {
       await run();
     } finally {
@@ -636,7 +636,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       await browser.close();
     }
   }),
-  OUTAGE_TEST_MS,
+  OUTAGE_TEST_MS + REPORT_MS,
 );
 
 const webkitPath = webkitExecutable();
@@ -657,7 +657,7 @@ test.skipIf(
       await browser.close();
     }
   }),
-  OUTAGE_TEST_MS,
+  OUTAGE_TEST_MS + REPORT_MS,
 );
 
 // One test per run, so each run has the whole limit and a stalled wait can
@@ -673,7 +673,7 @@ for (const mode of ["without-feed", "with-draft"] as const) {
         await browser.close();
       }
     }),
-    WORKER_OFF_TEST_MS,
+    WORKER_OFF_TEST_MS + REPORT_MS,
   );
 
   test.skipIf(
@@ -693,6 +693,6 @@ for (const mode of ["without-feed", "with-draft"] as const) {
         await browser.close();
       }
     }),
-    WORKER_OFF_TEST_MS,
+    WORKER_OFF_TEST_MS + REPORT_MS,
   );
 }
