@@ -42,35 +42,48 @@ interface PullState {
   };
 }
 
-function settledPullId(
+/** The pull request whose end counts for this item. The ones that were handed
+ * over come last whenever they ended, so one that an attempt opened counts
+ * instead when it was merged after the last of those had ended. */
+function countingEnd(
   db: Queries,
-  ref: SourceItemRef,
-  managed?: { readonly pullId: string },
-  sharedOpenings?: SharedPullOpenings,
-): string | undefined {
-  if (managed) return managed.pullId;
-  return managedPulls(db, ref, sharedOpenings?.pulls).at(-1)?.pullId;
+  pulls: readonly { readonly pullId: string; readonly hostId?: string }[],
+) {
+  const end = (pullId: string | undefined) => {
+    const pull = pullId === undefined ? undefined : sourceItemOf(pullId);
+    const event =
+      pull && latestEvent(db, pull.partition, SETTLEMENT_FAMILY, pull.item);
+    const settlement = settlementIn(event?.body);
+    return pullId && pull && event && settlement
+      ? { pullId, pull, event, settlement }
+      : undefined;
+  };
+  const last = pulls.at(-1);
+  const newest = end(last?.pullId);
+  if (!newest || last?.hostId !== undefined) return newest;
+  const own = end(pulls.findLast(({ hostId }) => hostId !== undefined)?.pullId);
+  return own?.settlement.outcome === "merged" &&
+    own.event.occurredAtMs > newest.event.occurredAtMs
+    ? own
+    : newest;
 }
 
 function settledPull(
   db: Queries,
   ref: SourceItemRef,
   nowMs: number,
-  managed?: { readonly pullId: string },
+  managed?: Parameters<typeof countingEnd>[1],
   sharedOpenings?: SharedPullOpenings,
   grantedAtMs?: number,
 ): SettledPull | undefined {
-  const pullId = settledPullId(db, ref, managed, sharedOpenings);
-  if (!pullId) return undefined;
-  const pull = sourceItemOf(pullId);
-  if (!pull) return undefined;
-  const { partition, item } = pull;
-  const event = latestEvent(db, partition, SETTLEMENT_FAMILY, item);
-  const settlement = settlementIn(event?.body);
-  if (!event || !settlement || settlement.outcome === "reopened")
-    return undefined;
+  const counted = countingEnd(
+    db,
+    managed ?? managedPulls(db, ref, sharedOpenings?.pulls),
+  );
+  if (!counted || counted.settlement.outcome === "reopened") return undefined;
+  const { pullId, pull, event, settlement } = counted;
   const earlier =
-    ref.item !== item &&
+    ref.item !== pull.item &&
     grantedAtMs !== undefined &&
     event.occurredAtMs <= grantedAtMs;
   const followup = followupState(
@@ -148,9 +161,8 @@ export function publicationFields(
   grantedAtMs?: number,
 ): PullState & { readonly settled?: SettledPull } {
   const links = managed ? (managed.get(workId) ?? []) : undefined;
-  const opened = links?.at(-1);
-  const settled = (links ? opened !== undefined : published)
-    ? settledPull(db, item, nowMs, opened, sharedOpenings, grantedAtMs)
+  const settled = (links ? links.length > 0 : published)
+    ? settledPull(db, item, nowMs, links, sharedOpenings, grantedAtMs)
     : undefined;
   return {
     ...(item.kind === "pull"

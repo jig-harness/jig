@@ -143,9 +143,9 @@ async function firstPart(on: On) {
 }
 
 /** The follow-up of the merge ran, and left the issue open. */
-async function followedUp(on: On) {
-  expect(await on.offer("offerFollowup")).toMatchObject({ ok: true });
-  expect(await on.complete(await claimed(on, PULL_WORK))).toMatchObject({
+async function followedUp(on: On, workId = PULL_WORK) {
+  expect(await on.offer("offerFollowup", workId)).toMatchObject({ ok: true });
+  expect(await on.complete(await claimed(on, workId))).toMatchObject({
     ok: true,
   });
 }
@@ -451,6 +451,33 @@ test("the rest stays on the dashboard after an attempt without a pull request an
   expect(isOnDashboard(on)).toBe(true);
   expect((await rowOf(on)).reason).toContain(RESUME);
   expect((await retry(on, await browser(on.hub), "resume")).status).toBe(200);
+  await on.dispatch();
+  expect(await claimed(on)).toMatchObject({ attempt: 2 });
+});
+
+test("a second part that an attempt opened is resumed from Work after a first one that was handed over", async () => {
+  await using on = await world();
+  await handedOverPart(on);
+  await followedUp(on);
+  await on.dispatch();
+  await publish(on, await claimed(on), 8);
+  on.scratch.advance(1_000);
+  show(on.reads, { more: { number: 8, databaseId: 7_008, ...merged } });
+  expect(
+    await on.reads.refresher.refresh({ ...PULL, target: '["pull",8]' }),
+  ).toEqual(REFRESHED);
+  expect((await rowOf(on)).reason).not.toContain(RESUME);
+  await followedUp(on, PULL_WORK.replace(/:7$/, ":8"));
+  const row = await rowOf(on);
+  expect(row.reason).toContain("Pull request #8 was merged as cccccccccccc.");
+  expect(row.reason).toContain(RESUME);
+  // The list of all work says the same.
+  const listed = on
+    .store()
+    .openWorkItems([String(REPO_ID)], 100, 0)
+    .items.find(({ workId }) => workId === ISSUE_WORK);
+  expect(listed?.settled).toMatchObject({ prNumber: 8, followup: "done" });
+  expect((await retry(on, await browser(on.hub), "third")).status).toBe(200);
   await on.dispatch();
   expect(await claimed(on)).toMatchObject({ attempt: 2 });
 });
