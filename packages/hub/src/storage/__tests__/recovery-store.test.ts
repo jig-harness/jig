@@ -44,7 +44,7 @@ test("a record that fails does not end the run while the commit is flushed", asy
   const ended = endRun(run, () => Promise.reject(failed));
   expect(await waits(ended)).toBe(true);
   flushed.resolve(7);
-  expect(ended).rejects.toBe(failed);
+  await expect(ended).rejects.toBe(failed);
 });
 
 test("a commit that fails does not end the run while its record is flushed", async () => {
@@ -54,11 +54,11 @@ test("a commit that fails does not end the run while its record is flushed", asy
   flushed.reject(failed);
   expect(await waits(ended)).toBe(true);
   recorded.resolve();
-  expect(ended).rejects.toBe(failed);
+  await expect(ended).rejects.toBe(failed);
 });
 
 test("a commit that left nothing ends the run without a record", async () => {
   const run = { commitServing: () => Promise.reject(failed) };
   const ended = endRun(run, () => Promise.resolve("recorded"));
-  expect(ended).rejects.toBe(failed);
+  await expect(ended).rejects.toBe(failed);
 });
