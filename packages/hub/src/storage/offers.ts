@@ -131,6 +131,9 @@ export interface OfferPosition extends Omit<CheckedHost, "nowMs"> {
   readonly questions?: {
     /** The hosts whose agents cannot answer their own questions. */
     readonly verifiedHosts: readonly string[];
+    /** Whose questions the host said that it carries. */
+    readonly pickup: boolean;
+    readonly followup: boolean;
   };
 }
 
@@ -785,6 +788,17 @@ function* pendingInFeed(read: Queries, position: OfferPosition, nowMs: number) {
   }
 }
 
+/** An older host refuses a follow-up target with a field it does not know. */
+function withoutLabels(event: OfferedWork): OfferedWork {
+  if (event.target.targetKind !== "followup") return event;
+  const {
+    clearStateLabels: _cleanup,
+    pickupLabel: _unread,
+    ...target
+  } = event.target;
+  return { ...event, target };
+}
+
 function offerForHost(
   read: Queries,
   offer: FeedOffer,
@@ -797,21 +811,14 @@ function offerForHost(
   const event = decodeEvent(offer.delta, offer.stream_seq);
   // A newer dispatcher may resume this cursor with takeover support.
   if (!takesOver && "takenOver" in event.target) return "waits";
-  if (event.target.targetKind === "followup" && !readsPickupLabel) {
-    // An older host refuses a target with a field it does not know.
-    const {
-      clearStateLabels: _cleanup,
-      pickupLabel: _unread,
-      ...target
-    } = event.target;
-    return { ...event, target };
-  }
-  if (event.target.targetKind !== "pickup") return event;
+  const { targetKind } = event.target;
+  if (targetKind !== "pickup" && targetKind !== "followup") return event;
+  const known = readsPickupLabel ? event : withoutLabels(event);
   const { mayAsk, answers } = questionsForOffer(read, event.workId);
   // An older host cannot read the answers, and must not work without them.
-  if (!questions) return answers.length ? "waits" : event;
+  if (!questions?.[targetKind]) return answers.length ? "waits" : known;
   return {
-    ...event,
+    ...known,
     ...(mayAsk && verified ? { mayAsk: true as const } : {}),
     ...(answers.length ? { answers } : {}),
   };

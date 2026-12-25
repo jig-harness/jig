@@ -3,6 +3,7 @@
 import type { ForgeObservation } from "@jig/protocol/contract";
 import type { EarlierLine } from "@jig/protocol/earlier-line";
 import { carriedLabel } from "../../../../plugin/shared/pr-labels/projection.ts";
+import type { SeverityFormat } from "../../../../plugin/shared/review-summary/severity.ts";
 import type { ChangeAreaFacts } from "./change-areas.ts";
 
 type Pull = Omit<ForgeObservation, "sourceRevision">;
@@ -14,6 +15,7 @@ export const MERGE_REASONS = [
   "checks",
   "check-failed",
   "threads",
+  "findings",
   "review",
   "approval",
   "conflict",
@@ -33,6 +35,7 @@ export const UNREAD_FACTS = [
   "checks",
   "policy",
   "threads",
+  "findings",
   "reviews",
   "mergeability",
   "branch-rules",
@@ -41,6 +44,10 @@ export type UnreadFact = (typeof UNREAD_FACTS)[number];
 
 /** How many failed checks a judgment names. */
 export const FAILED_CHECK_NAMES = 20;
+/** How many findings a judgment names. */
+export const OPEN_FINDING_NAMES = 20;
+/** The longest name of one. */
+export const OPEN_FINDING_LENGTH = 256;
 
 export interface MergeFileEvidence {
   /** Complete for this comparison, including the old side of renames. */
@@ -68,6 +75,8 @@ export interface MergePolicy {
     readonly stickyMarker: string;
     readonly shaMarker: string;
   } | null;
+  /** How reviewers write a severity here, beside the built-in ways. */
+  readonly severityFormats?: readonly SeverityFormat[];
   readonly holdLabels: readonly string[];
   /** The labels by which a person asks the earlier dispatcher line for a
    * drive. Only where the repository switched its labels on. */
@@ -99,6 +108,19 @@ export interface BaseCheck
 export interface ReviewPoint {
   readonly id: string;
   readonly revision: number;
+}
+
+/** A severe finding of the reviewer that no review thread carries. */
+export interface ReviewFinding {
+  readonly severity: "blocker" | "high";
+  readonly path: string;
+  readonly line: string | null;
+}
+
+export interface PullFollowupRecords extends EarlierLine {
+  /** Digests of vouched comments that carry a Hub publisher's report mark. */
+  readonly publisherReports?: readonly string[];
+  readonly publisherReportUnproven?: true;
 }
 
 export interface PullReadinessFacts {
@@ -137,6 +159,9 @@ export interface PullReadinessFacts {
   readonly mergeState: string | null;
   readonly threadsComplete: boolean;
   readonly reviewedHead: boolean;
+  /** The severe findings of the reviewer's summary of this head that nobody
+   * answered. Null when the summary cannot be read, and absent without one. */
+  readonly reviewFindings?: readonly ReviewFinding[] | null;
   /** Most recent review witness seen, including a report on a previous head. */
   readonly reviewerReportedAtMs?: number;
   readonly reviewerWitnessComplete?: boolean;
@@ -144,7 +169,7 @@ export interface PullReadinessFacts {
   readonly managedBase?: string;
   /** What the earlier dispatcher line recorded in the comments. Null when they
    * are too many to read, and absent for a pull request of the Hub's own. */
-  readonly earlierLine?: EarlierLine | null;
+  readonly earlierLine?: PullFollowupRecords | null;
   /** The login of its author, with `[bot]` behind that of an app. Read together
    * with `earlierLine`. */
   readonly author?: string;
@@ -165,6 +190,8 @@ export interface PullJudgment {
   readonly checks: "queued" | "failed" | "passed" | null;
   /** The failed checks the merge waits for, the first ones by name. */
   readonly failedChecks?: readonly string[];
+  /** The findings the merge waits for, by severity and place. */
+  readonly openFindings?: readonly string[];
   /** What the read could not see, where it leaves the merge state unknown. */
   readonly unread?: readonly UnreadFact[];
 }
@@ -282,6 +309,21 @@ function failedCheckNames(facts: PullReadinessFacts): readonly string[] {
   return [...new Set(failed)].slice(0, FAILED_CHECK_NAMES);
 }
 
+/** The reviewer looked at this head, and nobody knows what its summary says. */
+const isSummaryUnread = ({ policy, ...facts }: PullReadinessFacts): boolean =>
+  !!policy?.reviewWitness && facts.reviewedHead && !facts.reviewFindings;
+
+/** A finding by its severity and place. What it says is the reviewer's text. */
+function openFindingNames(facts: PullReadinessFacts): readonly string[] {
+  const names = (facts.reviewFindings ?? []).map(({ severity, path, line }) =>
+    `${severity} at ${path}${line === null ? "" : `:${line}`}`.slice(
+      0,
+      OPEN_FINDING_LENGTH,
+    ),
+  );
+  return [...new Set(names)].slice(0, OPEN_FINDING_NAMES);
+}
+
 function forgeReasons(
   pull: Pull,
   facts: PullReadinessFacts,
@@ -313,6 +355,7 @@ function addUnread(
     ],
     ["checks", !facts.checks],
     ["policy", !facts.policy],
+    ["findings", isSummaryUnread(facts)],
     [
       "threads",
       !facts.threadsComplete || pull.unresolvedThreadCount === undefined,
@@ -323,9 +366,11 @@ function addUnread(
 
 function blockers(
   failedChecks: readonly string[],
+  openFindings: readonly string[],
   unread: ReadonlySet<UnreadFact>,
-): Pick<PullJudgment, "failedChecks" | "unread"> {
+): Pick<PullJudgment, "failedChecks" | "openFindings" | "unread"> {
   return {
+    ...(openFindings.length ? { openFindings } : {}),
     ...(failedChecks.length ? { failedChecks } : {}),
     ...(unread.size
       ? { unread: UNREAD_FACTS.filter((fact) => unread.has(fact)) }
@@ -355,6 +400,8 @@ export function judgePull(
   if (unread.size) reasons.add("evidence");
   if (pull.isDraft) reasons.add("draft");
   if (pull.unresolvedThreadCount) reasons.add("threads");
+  const findings = openFindingNames(facts);
+  if (findings.length) reasons.add("findings");
   if (checks === "queued") reasons.add("checks");
   if (checks === "failed") reasons.add("check-failed");
   if (facts.policy?.reviewWitness && !facts.reviewedHead) reasons.add("review");
@@ -373,7 +420,11 @@ export function judgePull(
   return {
     reasons: MERGE_REASONS.filter((reason) => reasons.has(reason)),
     checks,
-    ...blockers(checks === "failed" ? failedCheckNames(facts) : [], unread),
+    ...blockers(
+      checks === "failed" ? failedCheckNames(facts) : [],
+      findings,
+      unread,
+    ),
   };
 }
 

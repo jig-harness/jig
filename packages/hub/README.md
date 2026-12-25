@@ -901,11 +901,12 @@ After a lapse, the agent launch stays for its host to settle when it returns, an
 keeps back no other round, follow-up or retry: an isolated agent reaches no
 forge, and the ended attempt can reserve no push, pull request or tracker
 write. A host that returns finds the attempt closed. An attempt whose result
-waits for its owner is not ended this way, because only its own host holds
+is not published yet is not ended this way, because only its own host holds
 the change: a pull request is therefore published once, by that host. The Hub
-starts no other attempt meanwhile, however long the host stays away.
+starts no other attempt meanwhile, however long the host stays away. An attempt
+whose pull request is open already needs nothing from you, as described below.
 
-Once the lease of such a result has been over for an hour, for an issue, a
+Once the lease of such an unpublished result has been over for an hour, for an issue, a
 repair round or a follow-up, one Inbox card says that its machine is away. It
 names the work, and the machine to viewers who may see it. It goes away when the
 host renews the lease or publishes the result, and when a person stops the work.
@@ -916,6 +917,20 @@ Only the dispatcher process that still holds the result can renew a lease that
 has ended. If that process or its host never returns, stop the work. The Hub
 then ends the attempt as `released:stopped` with its next look, and the work can
 be tried again once you release the stop.
+
+An attempt on an issue whose pull request is open has nothing left to publish.
+If its machine goes away before it reports the end, the pull request gets no
+repair round until the Hub ends the attempt as `published`, an hour after its
+lease ended, and logs `hub.attempt-lapsed`. You need not stop the work. While
+another write of the attempt has an unknown outcome, it stays open, and after
+that hour one Inbox card tells viewers who may see its machine that it is away,
+also when the issue was closed meanwhile. Once the write itself waits for a
+person, its own card takes that place for viewers who may see it. Stop does not
+settle the write. If the machine never returns, revoke its host: the write then
+waits for [your decision](#decide-an-effect-that-nothing-settles), and once you
+decided it, the Hub ends the attempt. A machine that comes back later finds the
+attempt closed: it can write nothing for it. Its late report does not change how
+the attempt ended, but the usage in it is still counted.
 
 Relay can approve results only while `dashboardApprovalHosts` names every
 active dispatcher host. Until a new host's ID is added there, the results of
@@ -1916,14 +1931,18 @@ sources of one kind refuses to start while it is off.
 Set `"agentQuestions": true` in the Hub configuration and restart it to let
 agents on verified hosts ask a person. A question already waiting can still
 be answered with the switch off while the isolation proof holds. An agent that
-works on an issue can then end its attempt with a question. The Hub gives the try back,
-holds the issue and takes the answer from a person who may operate work in that
-repository; the next attempt gets the answer as data. After two questions in a
-row, or when the issue closes or its title or blockers change, no answer is
-awaited. An edited description leaves the question open. While any active
-dispatcher is missing from the list, no host is told that its agents may ask,
-and a question that arrives anyway counts as a failed attempt with its words
-kept. The list does not expire: remove a dispatcher whose isolation you no
+works on an issue, or follows up on a merge, can then end its attempt with a
+question. The Hub gives the try back, holds the work and takes the answer from a
+person who may operate work in that repository; the next attempt gets the answer
+as data. An issue's question no longer waits after two questions in a row, or
+when the issue closes or its title or blockers change. An edited description
+leaves it open. A follow-up asks twice at most in all, and nothing that happens
+to its issue ends its question. After an answer that waits or leaves the next
+step to a person, no follow-up starts until someone releases the hold, and Work
+says why. Work also says so when no connected machine can read the answer. While
+any active dispatcher is missing from the list, no host is told that its agents
+may ask, and a question that arrives anyway counts as a failed attempt with its
+words kept. The list does not expire: remove a dispatcher whose isolation you no
 longer trust. A dispatcher and a dashboard of an earlier release neither send
 nor show questions.
 
@@ -1935,7 +1954,7 @@ active dispatcher to the list and restart the Hub. The same entry allows
 **Publish** from Relay, so there is no list for questions alone. To stop
 questions, take the list out and restart the Hub: agents are no longer told that
 they may ask, and a question that waits cannot be answered until the list is
-back. **Release** in Work frees such an issue without an answer.
+back. **Release** in Work frees such work without an answer.
 
 You can publish a result that changes protected paths from Work on a phone or
 computer. The paths appear above **Publish result that changes protected
@@ -2170,9 +2189,21 @@ Nobody is listed until you do that. An app's login ends in `[bot]`; a person
 with the same name does not count as the app. The Hub reads the open pull
 requests of these authors as it reads its own, and takes one over once a repair
 round would be due: a conflict, a failed required check, a change request or an
-open review thread. Until then it records nothing, and a person merges it
-without a follow-up. From then on it stays with the Hub, also after you remove
-the login.
+open review thread. Once the Hub takes a pull request over, it stays with the
+Hub, also after you remove the login.
+
+The Hub also follows up a listed author's merge when it never needed repair. On
+startup and periodically, it looks for merges it may have missed in the last
+seven days. Only merges into the managed base branch, after the Hub first
+recorded the author as enabled, qualify. On upgrade, the first startup with
+this behavior establishes the date for authors already listed. Removing an
+author and restarting the Hub ends that period of eligibility. The pull request
+and its issue can each hold or stop the follow-up. A follow-up marker on the
+pull request that this Hub did not write also keeps it from being offered.
+Right before the offer, and again before the host starts its agent, the Hub
+reads the pull request and its issue once more. If it cannot read them, or
+cannot see all their labels, it offers and starts nothing until a later read
+succeeds.
 
 The Hub reads the pull request once more before it takes it over, and the checks
 are those of the command. The log says `hub.pull-taken-over`, or
@@ -2280,6 +2311,17 @@ on the head of the pull request, without the network and without a credential,
 like the first time. If it changed anything, the publisher makes one commit on
 that head and pushes it. Then it replies to each thread it was given. With approval on, the push and the
 replies wait for `approve <id>` together.
+
+A blocker or high finding that the configured reviewer reports for the head
+only in its summary, without a thread, counts like an open thread: the pull
+request is not ready and gets a round. The Hub takes it only from the
+reviewer's own account, reads it from the record or the finding lines in that
+summary, and never from prose. A summary that it cannot read keeps the pull
+request from being ready. The round gets the summary's text and answers in a
+comment on the pull request. That answer ends the rounds for this summary, and
+does not make the pull request ready. The finding clears when a review of a
+newer head no longer has it, or when a person who can write to the repository
+declines it with the comment that `drive-pr` records.
 
 - The push is refused when the branch moved meanwhile. Nothing is posted then,
   and the next round starts from the new head.
@@ -2577,7 +2619,7 @@ These came after its launch was recorded:
 | `failed` | The agent or the publisher failed | a person | 2 tries, then a person | 3 tries, then a person |
 | `aborted` | The attempt was broken off | a person | 2 tries, then a person | 3 tries, then a person |
 | `refused` | The machine refused to publish the result | a person | a person | a person |
-| `asked` | The agent asked a question; only one on an issue can | a person | 2 tries, then a person | 3 tries, then a person |
+| `asked` | The agent asked a question; one on a repair round cannot | a person | 2 tries, then a person | a person |
 | `released:host-shutdown` | Its machine shut down | 2 tries, then a person | 2 tries, then a person | 3 tries, then a person |
 | `released:lease-lapsed` | Its machine went away | 2 tries, then a person | 2 tries, then a person | 3 tries, then a person |
 | `released:runner-budget-exhausted` | The runner found no budget on its account | goes on | 2 tries, then a person | 3 tries, then a person |
@@ -2585,7 +2627,9 @@ These came after its launch was recorded:
 | `released:stopped` | Its machine was told to stop | a person | 2 tries, then a person | 3 tries, then a person |
 | `released:superseded` | Other work took its place | a person | 2 tries, then a person | 3 tries, then a person |
 
-`completed` and `released:completed` end finished work. The tries of a repair
+`completed` and `released:completed` end finished work, and so does `published`,
+with which the Hub ends an attempt on an issue whose machine opened the pull
+request and stayed away for an hour after the lease ended. The tries of a repair
 round are those on one head, since a new commit starts the count again; for a
 conflict round a new base commit does too. Five rounds of a kind reach a person
 on any head (`round-limit`). For `released:source-ineligible`, a repair round
@@ -3263,8 +3307,8 @@ the Hub reads only the other.
   The branch must exist and must be outside the namespace used for attempt
   branches.
 - **`takeOverAuthors`** is optional on each entry in `github.repositories`. It
-  lists up to 50 logins whose open pull requests the Hub
-  [takes over once they need work](#take-over-what-listed-authors-open).
+  lists up to 50 logins whose pull requests the Hub
+  [takes over for repairs or follow-ups](#take-over-what-listed-authors-open).
 - **`pickupLabel`** is optional in `github` and in `linear`. An open issue with
   this label is [offered without a command](#offers-without-the-command). It is
   compared exactly, has at most 64 characters, and cannot be `jig:hold`.

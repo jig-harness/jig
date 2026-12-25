@@ -487,7 +487,10 @@ function startupContext(options: HubOptions, accepting: () => boolean) {
     handlers: copyHandlers(options.handlers),
     compatibleDigests,
     expectedManifestDigest,
-    lanes: createLanes(options.lanes),
+    lanes: createLanes(
+      options.lanes,
+      () => options.authority?.isWriting?.() === true,
+    ),
     challengeQuota: createChallengeQuota(),
     serviceWorker: options.serviceWorker !== false,
     quarantine: quarantineSource(options, now),
