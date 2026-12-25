@@ -19,6 +19,12 @@ import {
   openPostgresStorage,
   provisionPostgres,
 } from "../../packages/hub/src/storage/postgres/connection.ts";
+import {
+  askedOneMoreRoundAt,
+  askedRoundDeadlinesAfter,
+  endStoppedRounds,
+  oneMoreRoundId,
+} from "../../packages/hub/src/storage/one-more-round.ts";
 import { pullReadinessOperations } from "../../packages/hub/src/storage/pull-readiness.ts";
 import { newestAttempt } from "../../packages/hub/src/storage/work-attempt.ts";
 import { migratePostgresHub } from "../../packages/hub/src/storage/postgres/schema.ts";
@@ -807,6 +813,95 @@ test.skipIf(!address)(
         );
         expect(day(pg.db), `${outcome} ${repositories.length}`).toEqual(want);
       }
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "PostgreSQL reads a request for one more round as SQLite does",
+  async () => {
+    const ref = { partition: "repo:github.com:1001", item: "pull:7" };
+    const work = "pull:github.com:1001:7";
+    const head = "a".repeat(40);
+    const round = oneMoreRoundId(work, head, 5);
+    const askedAtMs = 1_800_000_000_000;
+    const HOUR = 3_600_000;
+    const control = (
+      tx: Queries,
+      id: string,
+      action: string,
+      target: string,
+      body: object,
+    ) =>
+      tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments,disposition)
+        VALUES ('work',${id},${target},${action},'person',1,${JSON.stringify(body)},NULL)`);
+    /** A read of the pull request, from which the schema keeps its heads. */
+    const change = (tx: Queries, atMs: number, seen: string, state = "open") =>
+      tx.run(sql`INSERT INTO observation(p,source,event_id,revision,binding,observed_ms,coverage,details)
+        VALUES (${ref.partition},'forge',${`read-${atMs}`},${atMs},${ref.item},${atMs},'complete',
+          ${JSON.stringify({ trust: "trusted", observation: { headSha: seen, state } })})`);
+    const asked = (tx: Queries) =>
+      askedOneMoreRoundAt(tx, ref, work, head, round, askedAtMs + HOUR);
+    /** Every step of a request's life, as this engine reads it. */
+    const life = (tx: Queries) => {
+      const target = JSON.stringify([ref.partition, ref.item]);
+      tx.run(sql`INSERT INTO work_order (p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
+        VALUES ('work',${work},${target},1,1,1,'{}')`);
+      tx.run(
+        sql`INSERT INTO partition_head VALUES (${ref.partition},'repo',0,NULL,NULL)`,
+      );
+      change(tx, askedAtMs - 2, "b".repeat(40));
+      change(tx, askedAtMs - 1, head);
+      const seen: unknown[] = [asked(tx)];
+      for (const [id, named, atMs] of [
+        ["r1", round, askedAtMs],
+        ["r2", "retry:other", askedAtMs + 1],
+      ] as const)
+        control(tx, id, "retry", work, {
+          args: { expectedInboxId: named },
+          attempt: 5,
+          recordedAtMs: atMs,
+        });
+      seen.push(
+        asked(tx),
+        tx.all(askedRoundDeadlinesAfter(askedAtMs, HOUR)),
+        tx.all(askedRoundDeadlinesAfter(askedAtMs + HOUR, HOUR)),
+      );
+      for (const [atMs, shown, state] of [
+        [askedAtMs, "c".repeat(40), "open"],
+        [askedAtMs + 1, head, "closed"],
+      ] as const) {
+        change(tx, atMs, shown, state);
+        seen.push(asked(tx));
+        tx.run(sql`DELETE FROM observation WHERE observed_ms>=${askedAtMs}`);
+      }
+      endStoppedRounds(tx);
+      seen.push(asked(tx));
+      control(tx, "r3", "stop", target, {});
+      endStoppedRounds(tx);
+      seen.push(asked(tx));
+      return seen;
+    };
+    using f = fixture();
+    const { sqlite } = connect(f.config);
+    const lite = drizzle(sqlite);
+    const want = life(lite);
+    sqlite.close();
+    expect(want).toEqual([
+      undefined,
+      askedAtMs,
+      [expect.objectContaining({ partition: ref.partition, item: ref.item })],
+      [],
+      undefined,
+      undefined,
+      askedAtMs,
+      undefined,
+    ]);
+    await using store = await postgres();
+    using pg = await openPostgresStorage(store.config);
+    pg.db.run(sql`BEGIN`);
+    expect(life(pg.db)).toEqual(want);
+    pg.db.run(sql`ROLLBACK`);
   },
   60_000,
 );

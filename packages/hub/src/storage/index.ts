@@ -169,6 +169,7 @@ export type {
   WorkItem,
   WorkItems,
 } from "./work-items.ts";
+export { asksOneMoreRound } from "./one-more-round.ts";
 export { sourceItemOf, workIdOf } from "./work-id.ts";
 export type { StoredSession, StoredViewer, ViewerTerms } from "./viewers.ts";
 export type {
