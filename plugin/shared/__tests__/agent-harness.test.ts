@@ -344,6 +344,9 @@ describe("Claude Code's and Codex's commands", () => {
         `#!/bin/sh\n: > '${ran}'\nif [ "$1" = --version ]; then echo "codex-cli ${version}"; exit 0; fi\nexit 1\n`,
       );
     const override = ["-c", 'model_reasoning_effort="high"'];
+    // Windows asks the program nothing (`codexProgramVersion`), so a pass
+    // there keeps the override whatever the program would say.
+    const flag = process.platform === "win32" ? override : ["--effort", "high"];
     try {
       says("0.180.0");
       expect(command("passCommand")).toEqual([
@@ -351,8 +354,7 @@ describe("Claude Code's and Codex's commands", () => {
         "exec",
         "-m",
         "gpt-x",
-        "--effort",
-        "high",
+        ...flag,
         "p",
       ]);
       says("0.179.0");
