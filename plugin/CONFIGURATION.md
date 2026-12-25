@@ -2278,8 +2278,8 @@ line acts on the value: `main`'s dispatcher does.
 | `context_window` | provider | positive whole number of tokens | none | validated only | The default model's context window. It needs `model`, and only Claude Code takes it |
 | `models[]` | provider | list of `{id, price}` | none: any model the harness accepts | a worker role's `model`, when the file is checked | The models the account may run |
 | `models[].price` | provider | `{input, output}`, quoted US dollars per million tokens | none | validated only | What the model costs where the provider reports no cost |
-| `max_per_account` | both | whole number, `0` or more | `2` | the bounds of `stage_caps` and `reserve_for_workers` | The sessions the account may hold at once |
-| `reserve_for_workers` | both | whole number up to `max_per_account` | `0` | validated only | The slots kept free for workers |
+| `max_per_account` | both | whole number, `0` or more | `2` | the bounds of `stage_caps` and `reserve_for_workers`, while above `0` | The sessions the account may hold at once; `0` holds the account |
+| `reserve_for_workers` | both | whole number; up to `max_per_account` when that is above `0` | `0` | validated only | The slots kept free for workers |
 | `stages` | both | list of `pickup`, `rearm`, `followup`, `steward` | every stage | validated only | The stages whose sessions it takes |
 | `stage_caps` | both | map from a stage to a whole number | none | validated only | The [stage cap](https://github.com/jig-harness/jig/blob/hub-1.0/GLOSSARY.md#stage-cap) limited a stage's slots on the standalone dispatcher in `v0.442.5` |
 | `tiers` | both | list of `simple`, `standard`, `complex` | every tier | validated only | The pickup complexity tiers it takes |
