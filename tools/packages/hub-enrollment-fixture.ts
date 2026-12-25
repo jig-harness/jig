@@ -157,7 +157,9 @@ export function enrollmentScratch({
   return {
     directory,
     clock,
-    elapsedMs: () => advancedMs,
+    /** Goes on with `clock`: a Hub trusts no wall time that stands still while
+     * more than a few seconds pass. */
+    elapsedMs: () => (realTime ? performance.now() : 0) + advancedMs,
     advance(ms: number) {
       nowMs += ms;
       if (ms > 0) advancedMs += ms;
@@ -541,11 +543,10 @@ export async function openHub(
     });
     assert(started.ok, JSON.stringify(started));
     const notices = connectors.start();
-    const sysClock = createSystemClock();
     const pushClock = {
-      ...sysClock,
+      ...createSystemClock(),
       wallMs: scratch.clock.now,
-      monotonicMs: () => sysClock.monotonicMs() + scratch.elapsedMs(),
+      monotonicMs: scratch.elapsedMs,
     };
     pushDelivery = startOptionalPushDelivery({
       instanceId,
