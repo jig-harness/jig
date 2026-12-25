@@ -85,12 +85,14 @@ const keptMs = ({ failureInputDays = DEFAULT_INPUT_DAYS }: Places) =>
 
 /** Both files of a failure have this name, which says when it was recorded. */
 const FILE = /^(\d{13})-[A-Za-z0-9_-]{1,128}\.json$/;
-const recordedAt = (name: string) => Number(FILE.exec(name)?.[1]);
+/** The same, and what a write that was cut short left of one. */
+const FILE_OR_PART = /^(\d{13})-[A-Za-z0-9_-]{1,128}\.json(?:\.next)?$/;
+const recordedAt = (name: string) => Number(FILE_OR_PART.exec(name)?.[1]);
 
-function filesIn(directory: string): string[] {
+function filesIn(directory: string, shape = FILE): string[] {
   try {
     return readdirSync(directory)
-      .filter((name) => FILE.test(name))
+      .filter((name) => shape.test(name))
       .sort();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
@@ -100,7 +102,7 @@ function filesIn(directory: string): string[] {
 
 /** Delete each input that is older than the setting allows. */
 export function sweepFailureInputs(places: Places, nowMs: number): number {
-  const over = filesIn(inputsOf(places)).filter(
+  const over = filesIn(inputsOf(places), FILE_OR_PART).filter(
     (name) => recordedAt(name) + keptMs(places) <= nowMs,
   );
   for (const name of over)

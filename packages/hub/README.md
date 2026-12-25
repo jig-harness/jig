@@ -2554,6 +2554,36 @@ One case reaches nobody yet:
   stays in Work until a person dispatches it again. Where that column says
   "a person", the Inbox tells one.
 
+### What a repair round can wait for
+
+| Reason | What ends the wait | Recovery |
+| --- | --- | --- |
+| `working` | The attempt that runs now ends | goes on |
+| `unsettled` | It is known how an earlier write ended. The Inbox asks a person when the Hub cannot find out | goes on |
+| `evidence` | GitHub answers a full read of the pull request | an hour, then a person |
+| `checks` | The checks of the head finish | an hour, then a person |
+| `reviewer` | The reviewer of the head finishes | an hour, then a person |
+| `reviewer-silent` | The reviewer reports again. Health shows it, and a push can tell a person | goes on |
+| `earlier-line` | An earlier Jig release lets go of the pull request | goes on |
+| `base-red` | The check passes on the base branch, or the head changes | an hour, then a person |
+| `unrelated-check` | The check runs again, or the head changes | an hour, then a person |
+| `comparison-refused` | The head or the base changes | an hour, then a person |
+| `round-limit` | A person takes over after five rounds of a kind | a person |
+| `no-progress` | A person takes over, or somebody pushes a commit | a person |
+| `refused-at-source` | A person takes over, or somebody pushes a commit | a person |
+| `wait-expired` | A person takes over, or a read shows that something changed | a person |
+
+For `base-red`, `unrelated-check` and `comparison-refused` the hour counts for
+one head, one base commit and one run of the check, and a change of any of them
+ends the wait and its card. A check that is red on a base branch gets one card,
+however many pull requests of the repository wait for it.
+
+A person is told only while Jig's last read still speaks for the pull request.
+While Jig cannot read it, the round stays with Jig and nobody is told. When its
+reads have failed for ten minutes, Work says so and Health lists the pull
+request. The next full read decides, and a wait other than `evidence` that it
+finds unchanged since an hour or more before reaches a person at once.
+
 ### The input of a failed run
 
 To check later whether a failure was a flake or a real bug, you need what the
@@ -2586,36 +2616,6 @@ failure and leaves nothing. Neither does one whose dispatcher was killed.
   `dropped` says so. When the sign-in cannot be read, no text is kept. A secret
   of an unknown shape that the runner was not given, such as one that a
   repository's own test prints, is not recognized.
-
-### What a repair round can wait for
-
-| Reason | What ends the wait | Recovery |
-| --- | --- | --- |
-| `working` | The attempt that runs now ends | goes on |
-| `unsettled` | It is known how an earlier write ended. The Inbox asks a person when the Hub cannot find out | goes on |
-| `evidence` | GitHub answers a full read of the pull request | an hour, then a person |
-| `checks` | The checks of the head finish | an hour, then a person |
-| `reviewer` | The reviewer of the head finishes | an hour, then a person |
-| `reviewer-silent` | The reviewer reports again. Health shows it, and a push can tell a person | goes on |
-| `earlier-line` | An earlier Jig release lets go of the pull request | goes on |
-| `base-red` | The check passes on the base branch, or the head changes | an hour, then a person |
-| `unrelated-check` | The check runs again, or the head changes | an hour, then a person |
-| `comparison-refused` | The head or the base changes | an hour, then a person |
-| `round-limit` | A person takes over after five rounds of a kind | a person |
-| `no-progress` | A person takes over, or somebody pushes a commit | a person |
-| `refused-at-source` | A person takes over, or somebody pushes a commit | a person |
-| `wait-expired` | A person takes over, or a read shows that something changed | a person |
-
-For `base-red`, `unrelated-check` and `comparison-refused` the hour counts for
-one head, one base commit and one run of the check, and a change of any of them
-ends the wait and its card. A check that is red on a base branch gets one card,
-however many pull requests of the repository wait for it.
-
-A person is told only while Jig's last read still speaks for the pull request.
-While Jig cannot read it, the round stays with Jig and nobody is told. When its
-reads have failed for ten minutes, Work says so and Health lists the pull
-request. The next full read decides, and a wait other than `evidence` that it
-finds unchanged since an hour or more before reaches a person at once.
 
 ### What a marked issue can wait for
 

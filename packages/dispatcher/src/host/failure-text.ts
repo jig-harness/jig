@@ -121,7 +121,7 @@ export function cleanerFor(credentials: readonly string[]): Cleaner {
     masked = redact(maskCredentials(maskedLog(masked), MASK)).toWellFormed();
     const isUnclean =
       masked.includes("\0") ||
-      /-----(?:BEGIN|END) [A-Z ]{0,40}PRIVATE KEY-----/.test(masked) ||
+      /-----(?:BEGIN|END) [A-Z ]{0,40}PRIVATE KEY-----/.test(plain) ||
       hasRawOAuthSecret(masked) ||
       leaks(masked);
     return isUnclean ? undefined : masked;

@@ -17,7 +17,7 @@ const HEADING =
 const NEXT = String.raw`\n[ \t]*(?:[\w+/=.-]{4,}(?=\n|$)|(?=[\w+/=-]*\d)[\w+/=-]{8,}|[\w+/=-]{16,})`;
 /** What a credential starts with. Its length counts over all its lines. */
 const CREDENTIALS = [
-  String.raw`(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|glpat-|npm_(?![a-z]+_)|xox[abprs]-|AKIA|AIza|ya29\.|1\/\/|eyJ|sk-(?:ant-|proj-)?)`,
+  String.raw`(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|glpat-|npm_(?![a-z]+_)|lin_(?:api|oauth|wh)_|xox[abprs]-|AKIA|AIza|ya29\.|1\/\/|eyJ|sk-(?:ant-|proj-)?)`,
   String.raw`\b[Bb]earer\s+`,
   String.raw`\b(?:access_token|refresh_token|id_token|client_secret|oauth_token)\\?["']?\s*[:=]\s*\\?["']?`,
 ].map(

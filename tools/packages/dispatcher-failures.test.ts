@@ -28,7 +28,15 @@ import {
   readFailures,
   sweepFailureInputs,
 } from "../../packages/dispatcher/src/host/failures.ts";
+import { startHarness } from "../../packages/dispatcher/src/host/harness.ts";
+import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
 import { failedTests } from "../../packages/dispatcher/src/host/round-log.ts";
+import { eventually } from "./dispatcher-host-fixture.ts";
+import {
+  makeLoopConfig,
+  makeLoopHarness,
+  writeLimitsHarness,
+} from "./dispatcher-loop-fixture.ts";
 import { list } from "./hub-read-fixture.ts";
 import { openPullWorld, ROUND } from "./hub-hold-rounds-fixture.ts";
 
@@ -248,6 +256,30 @@ test("a long output keeps whole lines of its end, also past a slow journal", asy
   expect(passedOn).toBe(said.length);
 });
 
+test("a line that lost its start is left out, because it may end a secret", async () => {
+  using host = scratchHost();
+  const program = join(host.directory, "loud.sh");
+  // One write is shorter than its line, so the cut falls within a line.
+  const line = `start${"x".repeat(100_000)}`;
+  writeFileSync(join(host.directory, "said"), `${line}\n`.repeat(6));
+  writeFileSync(
+    program,
+    `#!/bin/sh\nexec cat '${join(host.directory, "said")}' >&2\n`,
+    { mode: 0o700 },
+  );
+  const digest = `sha256:${"a".repeat(64)}`;
+  using _errors = spyOn(process.stderr, "write").mockReturnValue(true);
+  const session = await startHarness(
+    { program, manifestDigest: digest, packageDigest: digest },
+    host.directory,
+  );
+  await session.end();
+  const { text, isCut } = await session.output();
+  expect(isCut).toBe(true);
+  expect(text.split("\n").filter((each) => each && each !== line)).toEqual([]);
+  expect(text).toContain(line);
+});
+
 test("a standard error that breaks while it is full stops no agent", async () => {
   await using world = await openPullWorld();
   using _errors = spyOn(process.stderr, "write").mockImplementation((() => {
@@ -458,6 +490,42 @@ describe("how long an input is kept", () => {
     expect(sweepFailureInputs(short, host.now() + DAY - 1)).toBe(0);
     expect(sweepFailureInputs(short, host.now() + DAY)).toBe(1);
   });
+
+  test("a running dispatcher deletes it", async () => {
+    using host = scratchHost();
+    await keepFailure(host.ports, host.run({}, "words"));
+    const inputs = join(host.directory, "hub.failures", "inputs");
+    const harness = writeLimitsHarness(host.directory, "limits", "exit 1");
+    const config = makeLoopConfig(host.directory, "hub", harness, []);
+    const clock = { now: host.now, sleep: async () => undefined };
+    const loop = makeLoopHarness(config, clock);
+    const stop = new AbortController();
+    const done = runHost(loop.ports, stop.signal);
+    try {
+      await eventually("the first feed poll", () => loop.polls() > 0);
+      expect(filesOf(inputs)).toHaveLength(1);
+      host.pass(90 * DAY);
+      loop.tickFeed();
+      await eventually("the clean-up", () => filesOf(inputs).length === 0);
+    } finally {
+      stop.abort();
+      await done;
+    }
+    expect(host.failures()).toHaveLength(1);
+  });
+
+  test("an input whose write was cut short is deleted too", async () => {
+    using host = scratchHost();
+    await keepFailure(host.ports, host.run({}, "words"));
+    const inputs = join(host.directory, "hub.failures", "inputs");
+    const [file = ""] = filesOf(inputs);
+    // What a kill, or a full disk, leaves before the file has its name.
+    renameSync(file, `${file}.next`);
+    sweepFailureInputs(host.places, host.now() + 90 * DAY - 1);
+    expect(filesOf(inputs)).toHaveLength(1);
+    sweepFailureInputs(host.places, host.now() + 90 * DAY);
+    expect(filesOf(inputs)).toEqual([]);
+  });
 });
 
 describe("the cleaner", () => {
@@ -467,6 +535,7 @@ describe("the cleaner", () => {
     ["the value", secret],
     ["a value with colors", `opaque+value\u001b[0m/of-34-signs-in-a-row_`],
     ["another token", SHAPED],
+    ["a Linear app's token", `lin_oauth_${"a1B2".repeat(16)}`],
     ["a named password", "password=hunter2hunter2"],
     ["an address", "someone@example.com"],
   ])("masks %s", (_what, text) => {
@@ -485,6 +554,7 @@ describe("the cleaner", () => {
     ["its base64", Buffer.from(`user:${secret}`).toString("base64")],
     ["its URL form", encodeURIComponent(secret)],
     ["the end of a private key", "MIIabc\n-----END PRIVATE KEY-----"],
+    ["its quoted start", "| -----BEGIN PRIVATE KEY-----\n| MIIabc"],
     ["binary data", "a\0b"],
   ])("refuses %s", (_what, text) => {
     expect(clean(`before\n${text}\nafter`)).toBeUndefined();
