@@ -28,6 +28,7 @@ export type SourceEventFamily =
   | "coverage-gap"
   | "pull-readiness"
   | "repair-place-wait"
+  | "round-standing-wait"
   | "reviewer-health"
   | "pull-settlement"
   | "pull-takeover"

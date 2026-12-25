@@ -24,7 +24,12 @@ import {
   mergeStatus,
   unansweredMerge,
 } from "./merge-evidence.ts";
-import { mergeIdentity, mergeImpact, mergeProof } from "./merge-detail.ts";
+import {
+  mergeIdentity,
+  mergeImpact,
+  mergeProof,
+  mergeStanding,
+} from "./merge-detail.ts";
 import { othersReady } from "./merge-order.ts";
 import { prose, revealProse } from "./prose.ts";
 import { PublicationReview } from "./publication-review.ts";
@@ -733,6 +738,7 @@ export class WorkDetail {
         ),
         h("h2", "", row.title ?? recordId(row)),
         mergeIdentity(row),
+        mergeStanding(row, ready, state.now),
         this.#merge.root,
         ready ? mergeProof(row, approved) : undefined,
         ready && approved ? undefined : approval,

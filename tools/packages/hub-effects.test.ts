@@ -9,6 +9,7 @@ import {
 } from "../../packages/protocol/src/enrollment-failure.ts";
 import {
   enrollmentScratch,
+  joinUntilAnswered,
   openHost,
   openHub,
 } from "./hub-enrollment-fixture.ts";
@@ -427,6 +428,23 @@ test("a Hub that cannot be reached uses up no try", async () => {
   ).toEqual(applied(pushed));
 });
 
+test("a Hub that names no journal entry in its status still gets the write", async () => {
+  await using on = await attemptOnHub();
+  using ledger = on.open({
+    wrap: (hub) => ({
+      ...hub,
+      async status(payload) {
+        const { lastAnchoredJournalSeq: _seq, ...status } =
+          await hub.status(payload);
+        return status;
+      },
+    }),
+  });
+  expect(
+    await ledger.perform(on.lease, push, async () => ({ applied: pushed })),
+  ).toEqual(applied(pushed));
+});
+
 test("the Hub refuses what an attempt may not do", async () => {
   await using on = await attemptOnHub();
   using ledger = on.open();
@@ -492,7 +510,7 @@ test("another host neither sees nor settles an effect", async () => {
   const [{ reservationId } = assert.fail()] = ledger.history("work-1", 1);
   assert(reservationId);
   const other = openHost(on.scratch, on.hub, "other");
-  await other.join();
+  await joinUntilAnswered(other);
   using stranger = openLedger(
     join(on.scratch.directory, "other"),
     "hub",
