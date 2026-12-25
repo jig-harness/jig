@@ -22,7 +22,9 @@ import {
   rehearseRestore,
 } from "../../packages/hub/src/program/recovery.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
+import { adoptRehearsalCopy } from "../../packages/hub/src/recovery-log/sqlite-file.ts";
 import { writeBackup } from "../../packages/hub/src/storage/backup.ts";
+import { copyDatabase } from "../../packages/hub/src/storage/copy.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
 import { grant } from "../design/hub-storage-fixture.ts";
 import { openSources, sourcesConfig } from "./hub-sources-fixture.ts";
@@ -381,6 +383,11 @@ test("a persistently locked database refuses backup as hub-busy rather than stor
 }, 60_000);
 
 const BACKUPS = 50;
+// A restore replays every write made after its backup. The writers cannot slow
+// down to shorten that: a backup only meets the race when writes land between
+// its reads of the log. So every few backups the log is copied, and a backup
+// is restored from the next copy, with the writes that raced it and followed.
+const BACKUPS_PER_LOG = 5;
 // Provision, serve, 20 dispatches, 50 concurrent-load backup processes, and up
 // to 50 sequential restores (sized like hub-restore.test.ts: base + 5 s each).
 const BACKUP_BUSY_TIMEOUT_MS = 60_000 + BACKUPS * 5_000;
@@ -404,7 +411,7 @@ test(
         const start = { ...apis.start, overrides };
         try {
           run("provision", overrides);
-          const succeeded: string[] = [];
+          const succeeded: { file: string; log: string }[] = [];
           const busy: string[] = [];
           await serve(
             async ({ host, feed }) => {
@@ -519,12 +526,16 @@ test(
 
               for (let k = 1; k <= BACKUPS; k++) {
                 const target = join(cwd, `busy-backup-${k}.sqlite`);
+                const log = join(
+                  cwd,
+                  `log-${Math.ceil(k / BACKUPS_PER_LOG)}.sqlite`,
+                );
                 const result = await runBeside("backup", { overrides }, [
                   target,
                 ]);
                 if (result.exitCode === 0) {
                   expect(existsSync(target)).toBe(true);
-                  succeeded.push(target);
+                  succeeded.push({ file: target, log });
                 } else {
                   expect(result.stderr).toContain("hub-busy");
                   expect(result.stderr).not.toContain("recovery-unsafe");
@@ -532,6 +543,10 @@ test(
                   expect(result.stderr).not.toContain("main.js restore");
                   expect(existsSync(target)).toBe(false);
                   busy.push(result.stderr.trim());
+                }
+                if (k % BACKUPS_PER_LOG === 0) {
+                  copyDatabase(logPath, log);
+                  adoptRehearsalCopy(log);
                 }
               }
               writing = false;
@@ -552,13 +567,17 @@ test(
               manifestDigest: config.expectedManifestDigest,
             },
           };
-          let expectedEpoch = 0;
-          for (const file of succeeded) {
-            expectedEpoch += 1;
-            expect(await restoreCopy(file, logPath, storage)).toBe(
-              expectedEpoch,
-            );
-          }
+          const epochs = new Map<string, number>();
+          const restores = async (file: string, log: string) => {
+            const expectedEpoch = (epochs.get(log) ?? 0) + 1;
+            epochs.set(log, expectedEpoch);
+            expect(await restoreCopy(file, log, storage)).toBe(expectedEpoch);
+          };
+          for (const { file, log } of succeeded) await restores(file, log);
+          // The oldest one also replays the whole stream, and the newest one
+          // follows it, from the log that the killed Hub left.
+          const ends = [...succeeded.slice(0, 1), ...succeeded.slice(-1)];
+          for (const { file } of ends) await restores(file, logPath);
         } finally {
           await apis[Symbol.asyncDispose]();
         }
