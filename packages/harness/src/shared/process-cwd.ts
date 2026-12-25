@@ -87,12 +87,13 @@ export type ProbeRun = (argv: string[], cwd?: string) => RunResult;
  * Lists this user's processes and their working directories:
  * `/proc/<pid>\t<cwd>` lines from `/proc` where the host has it (an empty
  * `<cwd>` when it cannot be read, `hidden /proc/<pid>` when the link is not
- * the process's own user's), else `lsof`'s `p<pid>`/`n<cwd>` fields.
+ * the process's own user's), else `lsof`'s `p<pid>`/`n<cwd>` fields. The
+ * error parser reads untranslated `find` diagnostics.
  */
 const CWD_PROBE = `[ -e /proc/self/cwd ] || exec lsof -a -d cwd -Fpn
 for p in /proc/[0-9]*; do [ -O "$p" ] && set -- "$@" "$p/cwd"; done
 [ "$#" -gt 0 ] || { echo "no process of this user is listed in /proc" >&2; exit 2; }
-exec find "$@" -maxdepth 0 '(' -uid "$(id -u)" -printf '%h\\t%l\\n' -o -printf 'hidden %h\\n' ')'`;
+LC_ALL=C exec find "$@" -maxdepth 0 '(' -uid "$(id -u)" -printf '%h\\t%l\\n' -o -printf 'hidden %h\\n' ')'`;
 
 export type CwdAnswer = { pids: string[] } | { unknown: string };
 

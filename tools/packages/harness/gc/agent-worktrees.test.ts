@@ -762,22 +762,38 @@ process.exit(content === "generated" ? 0 : 1);
     expect(existsSync(f.tree)).toBe(true);
   }, 60_000);
 
-  test("a process whose working directory path is too long to read keeps the worktree unverified", () => {
-    const f = setup();
-    idle(f);
-    f.holderScan({
-      listing: "/proc/1\t/\n/proc/4242\t\n",
-      errors: "find: '/proc/4242/cwd': File name too long\n",
-    });
-    const kept = line(gc(f, ["--collect"]));
-    expect(kept).toMatchObject({
-      outcome: "unverified",
-      reason: expect.stringContaining(
-        "process holders could not be enumerated: process 4242's working directory path is too long to read",
-      ),
-    });
-    expect(existsSync(f.tree)).toBe(true);
-  }, 60_000);
+  test.skipIf(process.platform !== "linux")(
+    "a process whose working directory path is too long to read keeps the worktree unverified in a localized environment",
+    () => {
+      const f = setup();
+      idle(f);
+      const bin = join(f.root, "bin");
+      // Run the real probe shell and simulate find's translated diagnostic.
+      rmSync(join(bin, "sh"));
+      f.env.LC_ALL = "fr_FR.UTF-8";
+      writeFakeProgram(
+        join(bin, "find"),
+        `#!/bin/sh
+printf '/proc/1\\t/\\n/proc/4242\\t\\n'
+if [ "$LC_ALL" = C ]; then
+  printf '%s\\n' "find: '/proc/4242/cwd': File name too long" >&2
+else
+  printf '%s\\n' "find: '/proc/4242/cwd': Nom de fichier trop long" >&2
+fi
+exit 1
+`,
+      );
+      const kept = line(gc(f, ["--collect"]));
+      expect(kept).toMatchObject({
+        outcome: "unverified",
+        reason: expect.stringContaining(
+          "process holders could not be enumerated: process 4242's working directory path is too long to read",
+        ),
+      });
+      expect(existsSync(f.tree)).toBe(true);
+    },
+    60_000,
+  );
 
   test("a clone-wide reflog rewrite keeps the worktree until the idle guard elapses again", () => {
     const f = setup();
