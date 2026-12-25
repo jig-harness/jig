@@ -11,6 +11,9 @@ export const writeFirst = <T>(run: () => T): T => urgent.run(true, run);
 /** Run what a decision sets off later, which has no such deadline itself. */
 export const inNoHurry = <T>(run: () => T): T => urgent.exit(run);
 
+/** Whether this runs in `writeFirst`. */
+export const isUrgent = (): boolean => urgent.getStore() === true;
+
 /** One turn at a time. `take` gives the function that ends the turn. */
 export function writerTurns() {
   const first: (() => void)[] = [];
@@ -26,7 +29,7 @@ export function writerTurns() {
   return async function take(): Promise<() => void> {
     if (taken) {
       const turn = Promise.withResolvers<void>();
-      (urgent.getStore() ? first : others).push(turn.resolve);
+      (isUrgent() ? first : others).push(turn.resolve);
       await turn.promise;
     }
     taken = true;

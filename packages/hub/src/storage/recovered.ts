@@ -49,6 +49,8 @@ import {
   type GatheredGroup,
   type GatheredPart,
   gathering,
+  gatheringWaiting,
+  nonceRecorder,
 } from "./gathered-decisions.ts";
 import { gcCandidateReads } from "./gc-candidates.ts";
 import { requestReasonOperations } from "./request-reason.ts";
@@ -64,11 +66,7 @@ import { recoveredReaders } from "./account-use-reader.ts";
 import { hostOperations } from "./host.ts";
 import { connectorWriter } from "./connector-write.ts";
 import { connectorScanOperations, inventoryOperations } from "./inventory.ts";
-import {
-  enrolledHostOperations,
-  insertNonce,
-  type RequestNonce,
-} from "./hosts.ts";
+import { enrolledHostOperations } from "./hosts.ts";
 import { joinOperations } from "./joins.ts";
 import { cycleUpkeep } from "./measurement/cycle-upkeep.ts";
 import { forgetDays } from "./measurement/day-pages.ts";
@@ -414,6 +412,7 @@ function coordinatorWriter(
         group.partition,
         group.locks,
         (db) => {
+          group.close();
           outcomes.clear();
           discarded = 0n;
           let kept = false;
@@ -441,6 +440,7 @@ function coordinatorWriter(
         undefined,
         () => discarded,
       );
+      group.close();
       for (const part of group.parts) {
         const outcome = outcomes.get(part);
         if (!decided.ok || outcome === undefined) part.answer.resolve(decided);
@@ -449,11 +449,13 @@ function coordinatorWriter(
         else part.answer.resolve(outcome);
       }
     } catch (error) {
+      group.close();
       for (const part of group.parts) part.answer.reject(error);
     }
   }
 
   const together = gathering(mutate, (group) => void decideGathered(group));
+  const gathered = gatheringWaiting((group) => void decideGathered(group));
 
   function sign<T>(
     emit: () => T,
@@ -553,18 +555,7 @@ function coordinatorWriter(
     });
   }
 
-  /** Commit a request nonce before the request may act. */
-  async function recordNonce(
-    nonce: RequestNonce,
-  ): Promise<"recorded" | "reused" | "unavailable"> {
-    const stored = await write<Decision>(async () => {
-      if (!insertNonce(db, nonce, now())) return unchanged;
-      await file.commitServing();
-      return changed;
-    });
-    if (!stored.ok) return "unavailable";
-    return stored.changed ? "recorded" : "reused";
-  }
+  const recordNonce = nonceRecorder(db, now, write, () => file.commitServing());
 
   /** Commit rows that follow from what is decided, after every decision ahead
    * of them. The log does not hold them, and a restore does not need them. */
@@ -673,6 +664,7 @@ function coordinatorWriter(
   return {
     mutate,
     together,
+    gathered,
     sign,
     purge,
     addPartition,
@@ -736,7 +728,11 @@ export async function recoverStorage(
     const intake = Object.assign(
       directory,
       Object.assign(
-        sourceOperations(read, mutate),
+        {
+          ...sourceOperations(read, mutate),
+          recordWebhookDelivery: sourceOperations(read, writer.gathered)
+            .recordWebhookDelivery,
+        },
         baseMergeabilityOperations(read, mutate),
         deliveryRepairOperations(read, mutate, now),
         Object.assign(
@@ -798,8 +794,13 @@ export async function recoverStorage(
             priorityFactOperations(read, now),
           ),
           Object.assign(
-            leaseOperations(writer.mutate, now),
-            ownerLeaseOperations(writer.mutate, now, WORK_LEASE_MS),
+            leaseOperations(writer.mutate, now, writer.gathered),
+            ownerLeaseOperations(
+              writer.mutate,
+              now,
+              WORK_LEASE_MS,
+              writer.gathered,
+            ),
             lapseOperations(writer.mutate, now),
           ),
         ),
