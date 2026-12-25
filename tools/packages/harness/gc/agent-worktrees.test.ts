@@ -762,6 +762,23 @@ process.exit(content === "generated" ? 0 : 1);
     expect(existsSync(f.tree)).toBe(true);
   }, 60_000);
 
+  test("a process whose working directory path is too long to read keeps the worktree unverified", () => {
+    const f = setup();
+    idle(f);
+    f.holderScan({
+      listing: "/proc/1\t/\n/proc/4242\t\n",
+      errors: "find: '/proc/4242/cwd': File name too long\n",
+    });
+    const kept = line(gc(f, ["--collect"]));
+    expect(kept).toMatchObject({
+      outcome: "unverified",
+      reason: expect.stringContaining(
+        "process holders could not be enumerated: process 4242's working directory path is too long to read",
+      ),
+    });
+    expect(existsSync(f.tree)).toBe(true);
+  }, 60_000);
+
   test("a clone-wide reflog rewrite keeps the worktree until the idle guard elapses again", () => {
     const f = setup();
     idle(f);

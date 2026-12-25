@@ -12,7 +12,11 @@
  * cannot stat is judged for each tree (`lsof-mounts.ts`): it is set aside
  * unless the mount holds the tree or lies inside it, the tree named both as
  * given and as resolved on the probed host; a tree that cannot be resolved
- * there is no answer while such a warning stands. Any other error, a
+ * there is no answer while such a warning stands. A process whose working
+ * directory cannot be read because its path is too long for the kernel to
+ * return is no answer either: its directory may lie inside any tree, so the
+ * collector refuses rather than pass it over, and a worktree a process still
+ * uses is never removed. Any other error, a
  * process of the probe's own PID namespace whose directory cannot be read
  * for another reason included, means a process in the tree could have been
  * missed; one that is exiting and has released its directory in every thread
@@ -229,11 +233,16 @@ export function parseCwdListing(
   return readEntries(parseEntries(listing), [top]);
 }
 
+/** Why a process's working directory is unknown when the kernel cannot return its path. */
+const tooLongCwd = (pid: string): string =>
+  `process ${pid}'s working directory path is too long to read`;
+
 /**
  * Sort the probe's error lines: a process that vanished is nothing, one
- * denied is a pid to look at, a mount `lsof` could not stat is one to compare
- * with the tree asked about, anything else is the line that makes the listing
- * incomplete.
+ * denied is a pid to look at, one whose path is too long for the kernel to
+ * return refuses the listing and names that process, a mount `lsof` could
+ * not stat is one to compare with the tree asked about, anything else is the
+ * line that makes the listing incomplete.
  */
 function sortCwdErrors(
   stderr: string,
@@ -248,6 +257,8 @@ function sortCwdErrors(
       denied.push(pid);
       continue;
     }
+    if (pid !== undefined && /File name too long/.test(line))
+      return { unknown: tooLongCwd(pid) };
     return { unknown: line.trim() };
   }
   return { denied, mounts };
