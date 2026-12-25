@@ -12,11 +12,15 @@ import { git, gitIdentityEnv } from "../../../../../plugin/shared/proc.ts";
 const REMOTE_KEY = "jig.policyRemote";
 const NO_REMOTE = { name: DEFAULT_REMOTE, url: null };
 
-/** A value as a refusal shows it: on one line, an address cut after its `//`, a credential masked. */
-const shown = (value: string) =>
-  JSON.stringify(
-    maskCredentials(value.replace(/\/\/.*/s, "//…"), "[redacted]"),
+/** A name as a refusal shows it: an address cut after its `//` and before its last `@`, a credential masked. */
+const masked = (value: string) =>
+  maskCredentials(
+    value.replace(/\/\/.*/s, "//…").replace(/^.*@/s, "…@"),
+    "[redacted]",
   );
+
+/** A value of the key as a refusal shows it: masked, and quoted on one line. */
+const shown = (value: string) => JSON.stringify(masked(value));
 
 /** Why the clone's `values` of the key select none of its `remotes`. */
 function refusalCause(values: string[], remotes: string[]): string {
@@ -27,7 +31,7 @@ function refusalCause(values: string[], remotes: string[]): string {
     return `${REMOTE_KEY} is set ${values.length} times in the clone's local Git configuration (${values.map(shown).join(", ")}); keep one`;
   if (value.startsWith("-"))
     return `${REMOTE_KEY} must not start with "-" (it is ${shown(value)})`;
-  return `${REMOTE_KEY} names ${shown(value)}, which is not a remote of this clone (remotes: ${remotes.join(", ") || "none"})`;
+  return `${REMOTE_KEY} names ${shown(value)}, which is not a remote of this clone (remotes: ${remotes.map(masked).join(", ") || "none"})`;
 }
 
 /** Git metadata selects the policy remote. A clone with several must name one locally. */
@@ -74,6 +78,6 @@ export async function trustedPolicyRemote(
     ? ok({ name, url })
     : failed(
         "unreadable",
-        `the policy remote ${name} has no readable URL; repair it, or set ${REMOTE_KEY} to another remote's name`,
+        `the policy remote ${masked(name)} has no readable URL; repair it, or set ${REMOTE_KEY} to another remote's name`,
       );
 }

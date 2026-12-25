@@ -15,6 +15,13 @@ const URL = "https://github.com/acme/app.git";
 const FORK = "https://github.com/someone/app.git";
 const ORIGIN = ["remote", "add", "origin", URL];
 const TWO_REMOTES = [ORIGIN, ["remote", "add", "fork", FORK]];
+/** A remote whose name is an address with a password, which only a direct configuration write makes. */
+const SECRET_NAMED = [
+  "config",
+  "--local",
+  "remote.https://me:hunter2@example.com/app.git.url",
+  URL,
+];
 const ADVICE = `set ${KEY} in the clone's local Git configuration to the trusted remote's name`;
 
 /** The function reads the clone's own file only, so the key is written there. */
@@ -123,6 +130,17 @@ describe("the trusted policy remote", () => {
       `${KEY} names "https://…", which is not a remote of this clone (remotes: origin)`,
     ],
     [
+      "a remote's short address with a password in place of its name",
+      [ORIGIN, key("me:hunter2@example.com:app.git")],
+      `${KEY} names "…@example.com:app.git", which is not a remote of this clone (remotes: origin)`,
+    ],
+    [
+      // Git lists a remote configured under any name, an address too.
+      "a key naming no remote beside a remote named by an address with a password",
+      [ORIGIN, SECRET_NAMED, key("x")],
+      `${KEY} names "x", which is not a remote of this clone (remotes: https://…, origin)`,
+    ],
+    [
       "a token in place of the remote's name",
       [ORIGIN, key(`ghp_${"a1B2".repeat(9)}`)],
       `${KEY} names "[redacted]", which is not a remote of this clone (remotes: origin)`,
@@ -136,6 +154,11 @@ describe("the trusted policy remote", () => {
       "a remote whose URL is rewritten to nothing",
       [ORIGIN, ["config", "--local", "url..insteadOf", URL]],
       `the policy remote origin has no readable URL; repair it, or set ${KEY} to another remote's name`,
+    ],
+    [
+      "a remote named by an address with a password whose URL is rewritten to nothing",
+      [SECRET_NAMED, ["config", "--local", "url..insteadOf", URL]],
+      `the policy remote https://… has no readable URL; repair it, or set ${KEY} to another remote's name`,
     ],
     [
       "a Git configuration that cannot be read",
