@@ -3,7 +3,7 @@
  * the hold's resume and re-runs the round instead of ending the drive.
  */
 import { describe, expect, it } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
 import {
@@ -23,11 +23,20 @@ import {
   binDir,
   gitCleanEnv,
   scratchClean,
+  tmpRoot,
   useDrivePrSuite,
   writeFixture as rawFixture,
 } from "./drive-pr-harness.ts";
-import { DRIVE_PACING_ENV, runDriveIn } from "./drive-loop-harness.ts";
+import {
+  DRIVE_PACING_ENV,
+  runDriveIn,
+  spawnDriveIn,
+} from "./drive-loop-harness.ts";
 import { lockRow } from "./state-rows.ts";
+import { copyScratchWithOrigin } from "../../../plugin/shared/__tests__/scratch-repo-templates.ts";
+import { shellQuote } from "../../../plugin/shared/cli.ts";
+import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
+import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 
 useDrivePrSuite();
 
@@ -421,4 +430,97 @@ describe("a held conflict-resolution pass that left a task running", () => {
     expect(r.stderr).toContain("hold already cleared — re-running the round");
     expect(readFileSync(join(dir, "bg-state"), "utf8").trim()).toBe("gone");
   }, 30_000);
+});
+
+describe("a held push refused through finish-round.ts", () => {
+  it("turns guarded-push's refusal into PUSH_HELD and exercises a driver retry", async () => {
+    const repo = copyScratchWithOrigin(
+      join(tmpRoot, `held-finish-${process.pid}-${Date.now()}`),
+      gitCleanEnv(),
+    );
+    const { dir, stateDir } = rawFixture(
+      {
+        threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
+        head: repo.head,
+        reviewedSha: repo.head,
+      },
+      repo.dir,
+    );
+    const mailboxDir = join(dir, "mailbox");
+    await appendDirective(mailboxDir, "999", "test", "hold-push");
+    const pushLog = join(dir, "pushed.log");
+    const gitBin = join(dir, "gitbin");
+    mkdirSync(gitBin, { recursive: true });
+    const realGit = unshimmedGit();
+    if (realGit === null) throw new Error("no real git on PATH");
+    writeFakeProgram(
+      join(gitBin, "git"),
+      [
+        "#!/usr/bin/env bash",
+        'if [ "$1" = "push" ]; then',
+        `  printf '%s\\n' "$*" >> ${shellQuote(pushLog)}`,
+        "  exit 0",
+        "fi",
+        `exec ${shellQuote(realGit)} "$@"`,
+        "",
+      ].join("\n"),
+    );
+    const finishRound = join(SCRIPTS, "finish-round.ts");
+    const passScript = [
+      ": pass for 999",
+      'if [ ! -e "$DRIVE_PR_FIXTURES/pass-runs" ]; then',
+      '  echo run > "$DRIVE_PR_FIXTURES/pass-runs"',
+      `  ${shellQuote(process.execPath)} ${shellQuote(finishRound)} 999 --json`,
+      "  code=$?",
+      '  echo "pass for 999: FINISH_ROUND_EXIT_$code" >&2',
+      '  exit "$code"',
+      "fi",
+      'echo run >> "$DRIVE_PR_FIXTURES/pass-runs"',
+      `printf '%s' '{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}' > "$DRIVE_PR_FIXTURES/threads.json"`,
+      'echo "pass for 999: RAN_TH""E_PASS" >&2',
+      "exit 0",
+    ].join("\n");
+    const proc = spawnDriveIn(
+      dir,
+      stateDir,
+      ["--no-head-sync", "--", "sh", "-c", passScript],
+      repo.dir,
+      {
+        extraBinDir: gitBin,
+        env: {
+          DRIVE_PR_MAILBOX_DIR: mailboxDir,
+          DRIVE_PR_PAUSE_MAX_SEC: "20",
+        },
+      },
+    );
+    const logPath = join(stateDir, "drive-pr-999.log");
+    for (let n = 0; n < 400; n++) {
+      if (
+        existsSync(logPath) &&
+        readFileSync(logPath, "utf8").includes(
+          "waiting for resume --target hold-push",
+        )
+      )
+        break;
+      await Bun.sleep(50);
+    }
+    expect(readFileSync(logPath, "utf8")).toContain(
+      "waiting for resume --target hold-push",
+    );
+    await appendDirective(mailboxDir, "999", "test", "resume", {
+      target: "hold-push",
+    });
+    const [stderr, exitCode] = await Promise.all([
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    expectSpawnExit({ exitCode, stdout: null, stderr }, 0);
+    expect(stderr).toContain("FINISH_ROUND_EXIT_17");
+    expect(stderr).toContain("resumed — re-running the round");
+    expect(
+      readFileSync(join(dir, "pass-runs"), "utf8").trim().split("\n"),
+    ).toEqual(["run", "run"]);
+    expect(existsSync(pushLog)).toBe(false);
+    expect(lockRow(stateDir, "pr-drive-999")).toBeNull();
+  }, 45_000);
 });

@@ -1,4 +1,5 @@
 import { describeTasks, pendingTasks } from "./pass-processes.ts";
+import { windowsRestartedSince } from "./pass-windows-tasks.ts";
 /** Local evidence needed to recheck a stopped drive's retained locks. */
 import {
   readFileSync,
@@ -9,6 +10,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
+import { parseMs } from "../../../../../../../plugin/shared/time.ts";
 import {
   type Infer,
   matches,
@@ -191,6 +193,22 @@ export function rememberPendingPass(
   return writeFallback(held, record);
 }
 
+/** Drop the record of a pass that was witnessed gone after all. */
+export function forgetPendingPass(held: readonly DriveLock[]): void {
+  for (const lock of held) {
+    removeFallbackPendingPass(lock);
+    try {
+      const drive = driveDb(lock.stateDir);
+      drive.db.run(
+        "UPDATE locks SET detail = json_remove(detail, '$.pendingPass') WHERE clone = ? AND name = ? AND token = ?",
+        [drive.clone, lock.name, lock.nonce ?? ""],
+      );
+    } catch (error) {
+      swallow(error, "the settled pass stays recorded until its lock goes");
+    }
+  }
+}
+
 /** Recheck in the original host and PID namespace; only a clean scan permits replacement. */
 export async function pendingPassFault(
   row: LockRow,
@@ -207,6 +225,10 @@ export async function pendingPassFault(
     })
   )
     return "only the original host and PID namespace can recheck the retained pass";
+  if (process.platform === "win32")
+    return (await windowsRestartedSince(parseMs(row.renewed_at)))
+      ? null
+      : "a retained pass cannot be witnessed gone on Windows until the host has restarted";
   const { bootId } = lockIdentity();
   if (bootId !== "" && row.boot_id !== "" && bootId !== row.boot_id)
     return null;
