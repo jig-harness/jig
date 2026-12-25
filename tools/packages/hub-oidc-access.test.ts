@@ -129,7 +129,8 @@ test("two groups never add up to a pair that neither gives", async () => {
     await both.read("/feed/work/show", "work.show", { workId: HIDDEN }),
   ).toEqual(refused(404, "not-found"));
   expect(await hold(both, ISSUE)).toEqual(refused(404, "not-found"));
-  expect(await hold(both, HIDDEN)).toMatchObject({ status: 200 });
+  // A hold, like every request on work, takes both rights in its repository.
+  expect(await hold(both, HIDDEN)).toEqual(refused(404, "not-found"));
   // A token cannot ask for the combination either.
   const asked = (repositories: string[]) =>
     both.read("/feed/tokens/issue", "viewer.token.issue", {

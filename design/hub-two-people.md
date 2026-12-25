@@ -329,7 +329,7 @@ numbers below and in the protocol:
 7. **One schema describes every call.** `jig hub` is made from it, and the Hub
    serves it to other programs.
 
-Hold, stop, release and retry stay as they are, under `work.operate`. The API
+Hold, stop, release and retry ask for `work.read` and `work.operate`. The API
 adds no way to approve, answer, merge or consent for a person.
 
 ### The export

@@ -392,6 +392,15 @@ export function toViewerAccess(
     fleetScope: grant.fleetScope,
     teamIds: [],
     visibleHostIds: [],
+    // The lists above join what each group gives, also in other repositories.
+    ...(grant.parts && {
+      parts: grant.parts
+        .filter(({ repositories }) => repositories.includes(scopedRepoId))
+        .map(({ expiresAtMs: _end, ...part }) => ({
+          ...part,
+          repositories: [scopedRepoId],
+        })),
+    }),
   };
 }
 

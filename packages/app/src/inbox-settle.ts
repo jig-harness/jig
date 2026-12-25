@@ -2,7 +2,7 @@
 // Merge use: Publish, Retry and Merge, and with the answer to a write whose
 // outcome nobody saw. Each is bound to what the item showed.
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
-import { HubActions } from "./hub-actions.ts";
+import { HubActions, mayOperate } from "./hub-actions.ts";
 import { kindOf } from "./inbox-words.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { MergeActions, type Withheld } from "./merge-actions.ts";
@@ -53,12 +53,7 @@ export function mayPress(state: LiveState, press: Press): boolean {
   if (!authority) return false;
   const { capabilities, principalKind } = authority;
   if (press === "Merge") return capabilities.includes("work.merge");
-  return (
-    capabilities.includes("work.operate") &&
-    (press === "Retry" || principalKind === "human") &&
-    ((press !== "Publish" && press !== "Answer") ||
-      capabilities.includes("work.read"))
-  );
+  return mayOperate(state) && (press === "Retry" || principalKind === "human");
 }
 
 /** The request that settles the item, bound to what the item stands for. */

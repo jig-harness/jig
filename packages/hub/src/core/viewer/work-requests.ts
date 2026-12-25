@@ -1,4 +1,4 @@
-import { holdsOn } from "./access.ts";
+import { holds, holdsOn, operatesOn } from "./access.ts";
 import type {
   RequestRecordedReply,
   RequestStatusReply,
@@ -255,7 +255,8 @@ export function createWorkRequests(store: ViewerWorkStore) {
       options?: { readonly attribution?: WorkRequestAttribution },
     ): Promise<ViewerResult<RequestReceipt>> {
       if (
-        !access.capabilities.includes("work.operate") ||
+        !holds(access, "work.operate") ||
+        !holds(access, "work.read") ||
         ((request.kind === "work.stop" || request.kind === "work.release") &&
           access.principalKind !== "human")
       )
@@ -301,7 +302,7 @@ export function createWorkRequests(store: ViewerWorkStore) {
           const prior = transaction.replay(key);
           if (!prior.ok) return prior;
           if (prior.value !== undefined) {
-            if (!holdsOn(access, "work.operate", prior.value.repoId))
+            if (!operatesOn(access, prior.value.repoId))
               return refuse(
                 "not-found",
                 "No such request is visible to the viewer.",
@@ -315,7 +316,7 @@ export function createWorkRequests(store: ViewerWorkStore) {
           }
           const work = transaction.work(payload.workId);
           if (!work.ok) return work;
-          if (!holdsOn(access, "work.operate", work.value.repoId))
+          if (!operatesOn(access, work.value.repoId))
             return refuse(
               "not-found",
               "No such work is visible to the viewer.",

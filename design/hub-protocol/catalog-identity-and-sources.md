@@ -937,8 +937,8 @@ contains no host ID.
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Dashboard app, `jig hub work retry`, MCP `hub_work_retry` → Hub · `feed` or `auth`
 - **Hub instance / Subject:** Listener-bound `instanceId` · `workId` at `expectedEvidenceRevision`
-- **Permission:** Caller holds `work.operate` capability on target repository/work; browser callers on both `feed` and `auth` must pass `Origin` + `X-Jig-Csrf`
-- **Preconditions:** `idempotencyKey` (`1..128` chars), `workId`, `expectedEvidenceRevision` and the ended attempt that the caller was shown, by its number in `attempt` or by its Inbox item in `expectedInboxId`. Another newest attempt is refused with `409 stale-revision`, and a request that names none with `400 invalid-request`. Under work-partition writer lock: (1) check current access and `work.operate`, (2) check `(instanceId, caller, "work.retry", idempotencyKey)` and verify canonical digest—exact duplicate returns original `requestId` (`request.recorded`) even if `workId` has since advanced, (3) for a new key enforce `currentEvidenceRevision === expectedEvidenceRevision`, no active human stop and remaining retry budget
+- **Permission:** Caller holds both `work.read` and `work.operate` on the repository of the work; browser callers on both `feed` and `auth` must pass `Origin` + `X-Jig-Csrf`
+- **Preconditions:** `idempotencyKey` (`1..128` chars), `workId`, `expectedEvidenceRevision` and the ended attempt that the caller was shown, by its number in `attempt` or by its Inbox item in `expectedInboxId`. Another newest attempt is refused with `409 stale-revision`, and a request that names none with `400 invalid-request`. Under work-partition writer lock: (1) check current access, `work.read` and `work.operate`, (2) check `(instanceId, caller, "work.retry", idempotencyKey)` and verify canonical digest—exact duplicate returns original `requestId` (`request.recorded`) even if `workId` has since advanced, (3) for a new key enforce `currentEvidenceRevision === expectedEvidenceRevision`, no active human stop and remaining retry budget
 - **State transition / Durable decision point:** Serialized work-partition decision → write-ahead recovery log append (arguments, caller, key, revision, receipt, remaining budget) → local SQLite commit inserting durable `requestId` (`requestRevision: 1`) and incrementing `evaluationGeneration`; returns `request.recorded`
 - **Allowed effects:** Schedules deterministic hub re-evaluation; **promises no launch**
 - **Transport / Route & Proof:** `POST /feed/requests/retry` (`feed`/`auth`) & `POST /mcp` (`hub_work_retry`)
@@ -951,7 +951,7 @@ contains no host ID.
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Dashboard app, `jig hub work hold`, MCP `hub_work_hold` → Hub · `feed` or `auth`
 - **Hub instance / Subject:** Listener-bound `instanceId` · `workId`
-- **Permission:** Caller holds `work.operate` capability on target repository; browser callers on both `feed` and `auth` must pass `Origin` + `X-Jig-Csrf`
+- **Permission:** Caller holds both `work.read` and `work.operate` on the repository of the work; browser callers on both `feed` and `auth` must pass `Origin` + `X-Jig-Csrf`
 - **Preconditions:** `workId`, `expectedEvidenceRevision`, `idempotencyKey`, bounded `reason` (max 512 chars)
 - **State transition / Durable decision point:** Serialized work-partition decision → write-ahead recovery log append → local commit placing durable hold on `workId`, cancelling unconsumed pending offers, recording `requestId`, incrementing `evaluationGeneration`, and emitting `work.stopped` (`reason: "hold"`) on `host.feed`
 - **Allowed effects:** Prevents new `work.claim` and `effect.consume` admissions and signals running hosts to cancel workers via `OP-WORK-10`; does not recall an already-consumed effect
@@ -965,7 +965,7 @@ contains no host ID.
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Dashboard app, `jig hub work release`, MCP `hub_work_release` → Hub · `feed` or `auth`
 - **Hub instance / Subject:** Listener-bound `instanceId` · `workId`
-- **Permission:** Caller holds `work.operate` capability; **releasing a human stop (`OP-VIEW-12`) requires `principalKind === "human"`** (service tokens fail closed with `403 outside-scope`); browser callers on both `feed` and `auth` must pass `Origin` + `X-Jig-Csrf`
+- **Permission:** Caller holds both `work.read` and `work.operate` on the repository of the work; **releasing a human stop (`OP-VIEW-12`) requires `principalKind === "human"`** (service tokens fail closed with `403 outside-scope`); browser callers on both `feed` and `auth` must pass `Origin` + `X-Jig-Csrf`
 - **Preconditions:** `workId`, `expectedEvidenceRevision`, `idempotencyKey`, optional `reason` and optional `holdId`, the name of one hold or stop from the row or merge control that the caller was shown. A `holdId` that is no longer in force is refused with `409 stale-revision`. A request without a `holdId` lifts nothing, also when only one hold or stop is in force: it is refused with `409 work-stopped` and a reason that says how many there are and how to see and name them, or with `409 stale-revision` when there are none
 - **State transition / Durable decision point:** Serialized work-partition decision → write-ahead recovery log append → local commit clearing that one hold or stop and no other, recording `requestId` and incrementing `evaluationGeneration`
 - **Allowed effects:** Once nothing else holds the work, allows hub evaluator to re-evaluate `workId` for eligibility; promises no immediate launch
@@ -979,7 +979,7 @@ contains no host ID.
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Dashboard app, `jig hub work stop`, MCP `hub_work_stop` → Hub · `feed` or `auth`
 - **Hub instance / Subject:** Listener-bound `instanceId` · `workId` (carried across attempts, hosts and replacement tasks at the drive or stage scope)
-- **Permission:** Caller holds `work.operate` capability (`principalKind === "human"` for human-stop scope); browser callers on both `feed` and `auth` must pass `Origin` + `X-Jig-Csrf`
+- **Permission:** Caller holds both `work.read` and `work.operate` on the repository of the work (`principalKind === "human"` for human-stop scope); browser callers on both `feed` and `auth` must pass `Origin` + `X-Jig-Csrf`
 - **Preconditions:** `scope` (`attempt | drive | stage` — repo-wide and hub-wide stops belong strictly to `OP-ID-14` `admin.stop`), optional `stage` (`pickup | drive | followup | steward`, required when `scope === "stage"`), `workId`, `attempt` (required when `scope === "attempt"`; a request without it is refused with `400 invalid-request`, and one whose attempt no longer runs with `409 stale-revision`), `idempotencyKey`, bounded `reason`. A drive or stage stop is about the work, whichever attempt runs
 - **State transition / Durable decision point:** Serialized work-partition decision → write-ahead recovery log append → local commit recording durable stop, invalidating active offers, blocking future `work.claim` and `effect.consume` calls, returning `request.recorded`, and immediately emitting `work.stopped` on `host.feed` (and `work-stopped` on `lease.renew`)
 - **Allowed effects:** Permanently blocks automated resumption until an authorized human executes `OP-VIEW-11` (`work.release`) and instructs running dispatchers to cancel active workers via `OP-WORK-10`; changing `workId` cannot clear the stop; already-consumed effects remain subject to reconciliation

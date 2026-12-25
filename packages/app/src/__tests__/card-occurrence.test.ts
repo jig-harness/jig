@@ -619,7 +619,7 @@ test("Merge lifts each hold by its name", async () => {
     fixture.set({
       authority: {
         ...hello,
-        capabilities: ["work.operate", "work.merge"],
+        capabilities: ["work.read", "work.operate", "work.merge"],
       } as never,
     }),
     { workId: pull.workId, repoId: pull.repoId, prNumber: 7 },
@@ -653,6 +653,59 @@ test("Merge lifts each hold by its name", async () => {
   );
   expect(labels(older.root)).toEqual([]);
   older.dispose();
+});
+
+test("who may act and not read is offered no retry, hold, release or stop", async () => {
+  const VERBS = /^(Retry|Hold|Release|Stop|Lift|One more round)/;
+  const offered = (root: HTMLElement) =>
+    root.closest("[hidden]")
+      ? []
+      : labels(root).filter((text) => VERBS.test(text ?? ""));
+  const control = {
+    ...mergeable(),
+    button: undefined,
+    unavailable: "held",
+    releases: [{ workId: pull.workId, evidenceRevision: 1, holds: [bobs] }],
+  } as unknown as MergeControl;
+  const may = async (capabilities: readonly string[]) => {
+    const card = await inbox([...capabilities], held, heldRow);
+    const fixture = await writesFixture();
+    const state = fixture.set({
+      authority: { ...hello, capabilities } as never,
+    });
+    const work = new HubActions(fixture.viewer);
+    work.update(state, heldRow);
+    let asks = 0;
+    Object.defineProperties(fixture.viewer, {
+      merge: {
+        value: async () => {
+          asks += 1;
+          return { items: [control], truncated: false };
+        },
+      },
+    });
+    const merge = new MergeActions(fixture.viewer);
+    merge.update(state, {
+      workId: pull.workId,
+      repoId: pull.repoId,
+      prNumber: 7,
+    });
+    await until(
+      () => asks > 0 && !!merge.root.textContent?.includes("On hold"),
+    );
+    const seen = [card.view.detail, work.root, merge.root].map(
+      (root) => offered(root).length > 0,
+    );
+    card.view.dispose();
+    merge.dispose();
+    return seen;
+  };
+  expect(await may(["work.operate", "work.merge"])).toEqual([
+    false,
+    false,
+    false,
+  ]);
+  expect(await may([...OPERATE, "work.merge"])).toEqual([true, true, true]);
 });
 
 test("a refused publication of a pull request keeps its number and title", () => {
