@@ -64,6 +64,7 @@ import { applyKeepAChangelog } from "../../shared/changelog/keep-a-changelog.ts"
 import {
   currentVersionOf,
   gitEnv,
+  landings,
   readNotes,
   tagsOf,
   tryGit,
@@ -166,10 +167,20 @@ function changelogWith(
 ): string {
   const { format } = options;
   const links = format.credits ? originLinks(options.root) : null;
+  const landed = format.credits
+    ? landings(
+        options.root,
+        written.map((n) => n.file),
+      )
+    : new Map<string, string | null>();
   const toChangelog = written.map((n) => {
     const moved = rebaseLinks(n, options.notes, dirname(options.changelog));
     return format.credits
-      ? credited(moved, creditFor(options, n), links)
+      ? credited(
+          moved,
+          creditFor(options, n, landed.get(n.file) ?? null),
+          links,
+        )
       : moved;
   });
   const settings = {
@@ -359,8 +370,12 @@ function isFirstRelease(
  * else the history's; none when `changelog.authors` is off. Refused where the
  * format needs a person and the history has only bots.
  */
-function creditFor(options: ReleaseOptions, note: ChangeNote) {
-  const credit = creditOf(options.root, note.file);
+function creditFor(
+  options: ReleaseOptions,
+  note: ChangeNote,
+  landing: string | null,
+) {
+  const credit = creditOf(options.root, note.file, "HEAD", landing);
   if (
     options.config.authors &&
     note.authors === null &&

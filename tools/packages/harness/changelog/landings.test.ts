@@ -4,7 +4,15 @@ import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { landings } from "../../../../plugin/shared/changelog/notes-dir.ts";
 import { unshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
-import { cleanEnv, git, repository, temporary, write } from "./scratch.ts";
+import {
+  cleanEnv,
+  COMMON_CHANGELOG,
+  git,
+  jigYaml,
+  repository,
+  temporary,
+  write,
+} from "./scratch.ts";
 
 const NOTE =
   "---\nrelease: patch\n---\n\n### Fixed\n\n- A line that both notes hold.\n";
@@ -80,39 +88,75 @@ describe("the commit that landed each note", () => {
       ]),
     );
   });
+});
 
-  // The shim is a shell script.
-  test.skipIf(process.platform === "win32")(
-    "takes one git process for any number of notes",
-    () => {
-      const names = Array.from({ length: 12 }, (_, i) => `changes/n${i}.md`);
-      const root = repository(
-        Object.fromEntries(names.map((name) => [name, NOTE])),
-      );
-      const bin = temporary("git-shim-");
-      const calls = join(bin, "calls");
-      writeFileSync(
-        join(bin, "git"),
-        `#!/bin/sh\necho call >> '${calls}'\nexec '${unshimmedGit()}' "$@"\n`,
-      );
-      chmodSync(join(bin, "git"), 0o755);
-      const module = resolve(
-        import.meta.dir,
-        "../../../../plugin/shared/changelog/notes-dir.ts",
-      );
-      const result = Bun.spawnSync(
-        [
-          process.execPath,
-          "-e",
-          `const { landings } = await import(${JSON.stringify(module)});
-           const found = landings(${JSON.stringify(root)}, ${JSON.stringify(names)});
-           console.log([...found.values()].filter(Boolean).length);`,
-        ],
-        { env: cleanEnv({ PATH: `${bin}:${process.env.PATH}` }) },
-      );
-      expectSpawnExit(result, 0);
-      expect(result.stdout.toString().trim()).toBe(String(names.length));
-      expect(readFileSync(calls, "utf8")).toBe("call\n");
-    },
-  );
+// The shim is a shell script.
+describe.skipIf(process.platform === "win32")("the git processes", () => {
+  /** Runs `bun ...args`; its output, and the arguments of each git process it started. */
+  function gitCallsOf(args: string[]): { out: string; calls: string[] } {
+    const bin = temporary("git-shim-");
+    const calls = join(bin, "calls");
+    writeFileSync(
+      join(bin, "git"),
+      `#!/bin/sh\necho "$*" >> '${calls}'\nexec '${unshimmedGit()}' "$@"\n`,
+    );
+    chmodSync(join(bin, "git"), 0o755);
+    const result = Bun.spawnSync([process.execPath, ...args], {
+      env: cleanEnv({ PATH: `${bin}:${process.env.PATH}` }),
+    });
+    expectSpawnExit(result, 0);
+    return {
+      out: result.stdout.toString(),
+      calls: readFileSync(calls, "utf8").split("\n").filter(Boolean),
+    };
+  }
+  const repoFile = (path: string) =>
+    resolve(import.meta.dir, "../../../..", path);
+  const notesOf = (count: number) =>
+    Array.from({ length: count }, (_, i) => `changes/n${i}.md`);
+
+  test("are one for any number of notes", () => {
+    const names = notesOf(12);
+    const root = repository(
+      Object.fromEntries(names.map((name) => [name, NOTE])),
+    );
+    const module = repoFile("plugin/shared/changelog/notes-dir.ts");
+    const { out, calls } = gitCallsOf([
+      "-e",
+      `const { landings } = await import(${JSON.stringify(module)});
+       const found = landings(${JSON.stringify(root)}, ${JSON.stringify(names)});
+       console.log([...found.values()].filter(Boolean).length);`,
+    ]);
+    expect(out.trim()).toBe(String(names.length));
+    expect(calls).toHaveLength(1);
+  });
+
+  test("that look up landings are as many for five credited notes as for two", () => {
+    const lookups = (count: number) => {
+      const root = repository({
+        "CHANGELOG.md": COMMON_CHANGELOG,
+        "package.json": `{"version": "1.2.0"}\n`,
+        ".config/jig.yaml": jigYaml(
+          "  file: CHANGELOG.md\n  format: common-changelog",
+        ),
+      });
+      git(root, "remote", "add", "origin", "https://github.com/o/r.git");
+      for (const [i, name] of notesOf(count).entries()) {
+        write(root, name, NOTE);
+        commitAll(root, `note ${i} (#${i + 1})`);
+      }
+      const { out, calls } = gitCallsOf([
+        repoFile("packages/harness/src/skills/changelog/release.ts"),
+        "--root",
+        root,
+        "--date",
+        "2026-02-03",
+      ]);
+      expect(out).toContain("1.2.1");
+      const written = readFileSync(join(root, "CHANGELOG.md"), "utf8");
+      for (let i = 1; i <= count; i++) expect(written).toContain(`pull/${i})`);
+      return calls.filter((call) => call.includes("--diff-filter=A")).length;
+    };
+    expect(lookups(5)).toBe(lookups(2));
+  });
 });
