@@ -9,6 +9,7 @@ import type {
   ViewerSnapshotReply,
 } from "../../packages/protocol/src/contract/entry.ts";
 import type { PullReadinessFacts } from "../../packages/hub/src/core/pull-readiness.ts";
+import type { PushRuntimeConfig } from "../../packages/hub/src/push/runtime.ts";
 import { sourceItemOf } from "../../packages/hub/src/storage/index.ts";
 import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
@@ -33,6 +34,13 @@ import {
   refused,
   terms,
 } from "./hub-viewer-requests.ts";
+import {
+  decryptPush,
+  makeDevice,
+  makeVapid,
+  PUBLIC_DNS,
+  pushOf,
+} from "./hub-web-push-fixture.ts";
 import {
   FORGE,
   keepPull,
@@ -82,7 +90,7 @@ async function snapshot(hub: TestHub) {
 }
 
 /** A pull request whose check stays red, on a Hub with one host. */
-async function redPull() {
+async function redPull(sendRaw?: PushRuntimeConfig["sendRaw"]) {
   const scratch = enrollmentScratch();
   const asked: string[] = [];
   const hub = await openWork(scratch, {
@@ -91,6 +99,15 @@ async function redPull() {
         asked.push(`${repo}#${pull}${again ? " now" : ""}`);
       },
     },
+    ...(sendRaw
+      ? {
+          push: {
+            vapid: makeVapid(scratch.directory),
+            lookup: PUBLIC_DNS,
+            sendRaw,
+          },
+        }
+      : {}),
   });
   const enrolled = await enrollHost(hub, scratch);
   await hub.admin.allowViewer({ ...terms, ...mine });
@@ -660,6 +677,57 @@ test("the card comes back an hour after the press when the read still fails", as
   expect(back.card?.inboxId).not.toBe(shown.card?.inboxId);
   expect((await oneMore(on, back, "once-more", alice)).status).toBe(200);
   expect((await snapshot(hub)).card).toBeUndefined();
+});
+
+test("each card that comes back after an expired wait sends one push notice", async () => {
+  const device = makeDevice();
+  const sent: string[] = [];
+  await using on = await redPull(async ({ body }) => {
+    const { kind, path } = decryptPush(body, device);
+    sent.push(`${kind} ${path}`);
+    return { status: 201, retryAfterHeader: null };
+  });
+  const { hub, scratch } = on;
+  const alice = await browser(hub);
+  const subscribed = await ask(
+    hub,
+    "feed",
+    "/feed/push/subscribe",
+    alice,
+    frame("push.subscribe", {
+      endpoint: "https://fcm.googleapis.com/alice/phone",
+      keys: device.keys,
+      eventKinds: ["need-parked"],
+    }),
+  );
+  expect(subscribed.status).toBe(200);
+  const notice = `need-parked /#work/${encodeURIComponent(PULL)}`;
+  const notices = async () => {
+    await pushOf(hub).flush();
+    return sent;
+  };
+
+  await lackEvidence(on);
+  expect(await notices()).toEqual([notice]);
+  const told = [notice];
+  for (const press of ["first", "second"]) {
+    // Another read of the same expired wait tells nobody again.
+    scratch.advance(MINUTE);
+    await on.read("open", HEAD_A, { mergeable: "UNKNOWN" });
+    expect(await notices()).toEqual(told);
+
+    const shown = await snapshot(hub);
+    expect((await oneMore(on, shown, press, alice)).status).toBe(200);
+    await failedRead(on);
+    scratch.advance(HOUR - 1);
+    expect(await notices()).toEqual(told);
+    // Only the time has passed when the card is back.
+    scratch.advance(1);
+    told.push(notice);
+    expect(await notices()).toEqual(told);
+    await failedRead(on);
+    expect(await notices()).toEqual(told);
+  }
 });
 
 test("a card of an earlier head asks for nothing at a later one that Jig could not read either", async () => {
