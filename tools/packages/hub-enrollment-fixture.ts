@@ -22,6 +22,7 @@ import type {
 import {
   joinHub,
   type JoinRequest,
+  waitsItOut,
 } from "../../packages/dispatcher/src/enrollment/join.ts";
 import { hostLifecycle } from "../../packages/dispatcher/src/enrollment/lifecycle.ts";
 import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
@@ -696,6 +697,24 @@ export const hello = (previousIncarnation?: string) => ({
     ...(previousIncarnation ? { previousIncarnation } : {}),
   },
 });
+
+/** Join as a person does, who asks again when the Hub was too slow to answer.
+ * The Hub commits a join on its own thread, so one slow sync of a busy disk
+ * takes the request past its deadline. */
+export async function joinUntilAnswered(
+  host: ReturnType<typeof openHost>,
+  asked?: JoinRequest,
+) {
+  const until = performance.now() + 30_000;
+  for (;;) {
+    try {
+      return await host.join(asked);
+    } catch (error) {
+      if (!waitsItOut(error) || performance.now() >= until) throw error;
+      await Bun.sleep(250);
+    }
+  }
+}
 
 /** A host with its own private directory and the program's own client. */
 export function openHost(

@@ -47,8 +47,10 @@ import {
   observation,
   trusted,
 } from "../design/hub-storage-fixture.ts";
+import { memoryScratchRoot } from "../design/memory-scratch.ts";
 import {
   enrollmentScratch,
+  joinUntilAnswered,
   openHost,
   openHub,
   request,
@@ -362,7 +364,13 @@ export async function attemptOnHub({
   NonNullable<Parameters<typeof openHub>[2]>,
   "recovery" | "repositories"
 > = {}) {
-  const scratch = enrollmentScratch({ realTime });
+  // The Hub and the host flush each commit to disk, and on a busy disk that
+  // alone passes the deadlines between them. Nothing here loses power, so the
+  // files are kept in memory where the machine has it.
+  const scratch = enrollmentScratch({
+    realTime,
+    parent: memoryScratchRoot(),
+  });
   /** What GitHub answers to the Hub's reads, by path. */
   const github: Record<string, unknown> = {};
   const hub = await openHub(scratch, "hub", {
@@ -376,7 +384,8 @@ export async function attemptOnHub({
     },
   });
   const host = openHost(scratch, hub);
-  const enrollment = await host.join(
+  const enrollment = await joinUntilAnswered(
+    host,
     repositories && {
       ...request,
       scope: {

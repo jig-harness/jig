@@ -9,6 +9,7 @@ import {
 } from "../../packages/protocol/src/enrollment-failure.ts";
 import {
   enrollmentScratch,
+  joinUntilAnswered,
   openHost,
   openHub,
 } from "./hub-enrollment-fixture.ts";
@@ -429,7 +430,7 @@ test("another host neither sees nor settles an effect", async () => {
   const [{ reservationId } = assert.fail()] = ledger.history("work-1", 1);
   assert(reservationId);
   const other = openHost(on.scratch, on.hub, "other");
-  await other.join();
+  await joinUntilAnswered(other);
   using stranger = openLedger(
     join(on.scratch.directory, "other"),
     "hub",
