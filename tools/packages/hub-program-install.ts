@@ -105,7 +105,9 @@ export async function sendBurst<Message>(
     await owner.begin(async (tx) => {
       await tx`SELECT 1 FROM public.coordinator FOR UPDATE`;
       answers = Promise.all(
-        messages.map(async (message) => {
+        messages.map(async (message, index) => {
+          // The Hub takes four uploads at a time and cuts off older ones.
+          await Bun.sleep(index * 25);
           const status = await send(message);
           answered += 1;
           if (answered >= SURELY_REFUSED) refused.resolve();

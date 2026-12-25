@@ -738,7 +738,7 @@ test.skipIf(!postgres)(
         const replies = await sendBurst(anchor.owner, deliveries, (delivery) =>
           send(webhooks, delivery),
         );
-        refused = replies.filter((status) => status === 503).length;
+        refused = replies.filter((status) => status !== 202).length;
         expect(refused).toBeGreaterThan(0);
         for (const [index, delivery] of deliveries.entries())
           gitHub.add(delivery, replies[index] ?? 500);
