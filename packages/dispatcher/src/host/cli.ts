@@ -28,6 +28,7 @@ import {
   openGroup,
   StillRunning,
 } from "./process.ts";
+import { pacePreparations } from "./write-pace.ts";
 import { hostEffects, type ResumePublication } from "./publication.ts";
 import { accountWaitKey, quotaWindows, reportLimit } from "./quotas.ts";
 import { SIGN_IN_VARS, signInFile } from "./runners.ts";
@@ -108,6 +109,7 @@ export async function follow(
   using _alone = holdAlone(join(config.state, `${config.instance}.lock`));
   // Found out now and not by the first attempt, which it would spend.
   limitAgents(config.agentLimits, log);
+  pacePreparations(config.preparationMiBPerSecond, log);
   await openGroup("check")?.clear(clock);
   const lifecycle = hostLifecycle(state, digest, clock, installed);
   const hub = hostHub(state, clock, {

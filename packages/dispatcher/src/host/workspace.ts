@@ -20,6 +20,7 @@ import { currentMs } from "../../../../plugin/shared/time.ts";
 import { readHoldLabels, readReviewSizeBounds, readSetup } from "./setup.ts";
 import type { Offer } from "./slot.ts";
 import { atMost, takeTurns } from "../turns.ts";
+import { openPacedGroup, type PacedGroup } from "./write-pace.ts";
 
 /** Waits for the turn to prepare a workspace, and gives it back when disposed. */
 export type PreparationTurns = (signal: AbortSignal) => Promise<Disposable>;
@@ -103,6 +104,7 @@ function cloneAccess(git: string, clone: string, timeoutMs = GIT_MS) {
     signal: AbortSignal,
     env?: Readonly<Record<string, string>>,
     guard?: () => boolean,
+    pace?: PacedGroup,
   ) =>
     raceAbort(
       inTurn(clone, () => {
@@ -111,11 +113,16 @@ function cloneAccess(git: string, clone: string, timeoutMs = GIT_MS) {
           throw new ProgramFailed(
             "The attempt directory changed before Git ran",
           );
-        return runTool(
+        const inHere = ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args];
+        const [program = git, ...rest] = pace?.within(git, inHere) ?? [
           git,
-          ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args],
-          { signal, timeoutMs, ...(env === undefined ? {} : { env }) },
-        );
+          ...inHere,
+        ];
+        return runTool(program, rest, {
+          signal,
+          timeoutMs,
+          ...(env === undefined ? {} : { env }),
+        });
       }),
       signal,
     );
@@ -328,17 +335,21 @@ export function attemptWorkspace(
 ) {
   const { inClone, have } = cloneAccess(git, clone);
 
-  const checkout = (sha: string, signal: AbortSignal) =>
+  const checkout = (sha: string, signal: AbortSignal, pace?: PacedGroup) =>
     inClone(
       ["worktree", "add", "--detach", join(root, WORKSPACE), sha],
       signal,
+      undefined,
+      undefined,
+      pace,
     );
 
   return {
     /** Read repository routing from the offered commit without running setup. */
     async checkout(sha: string, signal: AbortSignal) {
       await have(sha, signal);
-      await checkout(sha, signal);
+      using pace = openPacedGroup();
+      await checkout(sha, signal, pace);
       return join(root, WORKSPACE);
     },
 
@@ -362,9 +373,10 @@ export function attemptWorkspace(
           "The workspace was stopped before its turn to be prepared",
         );
       });
-      await checkout(sha, signal);
+      using pace = openPacedGroup();
+      await checkout(sha, signal, pace);
       checkedOut?.();
-      await prepareWorkspace(root, at, setup, signal, { registries });
+      await prepareWorkspace(root, at, setup, signal, { registries, pace });
     },
 
     /** Freeze what the evidence says now, and how an order names the file. */

@@ -1258,6 +1258,7 @@ agent, with a number of slots:
 | `repositoryStages` | Kinds of work this runner serves in a repository, in place of `stages` there, for example `{"owner/name": ["repair"]}`. Each repository is one of the host's and of the runner's `repositories`. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 | `preparations` | How many workspaces the host [prepares](#the-workspace-of-an-attempt) at once. Without it, one. |
+| `preparationMiBPerSecond` | About how fast all of the host's preparations together may write, from 10 to 100,000 MiB each second. Without it, [60](#how-fast-a-preparation-writes). |
 
 A new attempt takes the next eligible runner by weight, or in list order when
 no runner names a weight. The host keeps the weighted turn across restarts.
@@ -1626,6 +1627,30 @@ on this host`), a pinned mise tool that the host does not have (`biome 2.1.3
 not fit its manifest, a registry that is not allowed (`403`), and the time
 limit. When the harness refuses the prepared worktree, its reason names the file
 that may not be there.
+
+### How fast a preparation writes
+
+All preparations of a host together write about 60 MiB each second on average,
+the checkouts and the setup commands. When they are ahead of that, the
+dispatcher stops their processes for a moment. It looks every few milliseconds,
+so a short burst can be faster, and this is no strict limit. A small write beside them, such as the
+Hub's, then mostly finds the disk's queue short. An attempt starts later for it: an
+install that writes 5 gigabytes takes about a minute and a half. The time limit of the
+setup counts the stops too, so a repository whose setup writes more than about
+15 gigabytes needs a longer `workspace.setup_timeout_minutes`.
+
+On a host that runs the Hub as well, keep the default, or name a lower rate when
+the Hub still reports slow writes while an attempt is prepared. On a host
+without a Hub, whose disk keeps up, name a higher one:
+`"preparationMiBPerSecond": 1000`. The dispatcher reads it when it starts. An
+older dispatcher refuses the field, so remove it before you go back to one.
+
+The pace needs no right beyond the unit's own `Delegate=yes`: it uses the freezer
+of control groups v2 (Linux 5.2 or later) and the kernel's count of what a
+process writes. Where the host lacks one of them, attempts are prepared at full
+speed, and the journal says `preparation-pace-unavailable` once with the reason.
+The pace covers what a preparation writes, not the agent's own work, nor other
+programs on the disk. It makes long waits rarer; a slow disk can still have one.
 
 ## Publish what an attempt made
 

@@ -25,6 +25,7 @@ import {
   RELAY,
 } from "./registry-gateway.ts";
 import { registriesOf, type Setup } from "./setup.ts";
+import type { PacedGroup } from "./write-pace.ts";
 
 const HOME = "setup-home";
 /** Where an isolated agent finds programs too, so both use the same ones. */
@@ -57,6 +58,8 @@ export interface Allowed {
   readonly programs?: readonly string[];
   /** Registries the host's owner added, as `host:port`. */
   readonly registries?: readonly string[];
+  /** Holds back how fast the commands write. */
+  readonly pace?: PacedGroup | undefined;
   /** The host's environment, where mise keeps the installation of its user. */
   readonly env?: HostEnvironment;
 }
@@ -138,9 +141,15 @@ async function runIsolated(
   args: readonly string[],
   signal: AbortSignal,
   onStdout?: (chunk: Buffer) => void,
+  pace?: PacedGroup,
 ) {
   if (signal.aborted) return { code: null, said: "" };
-  const child = spawn("/usr/bin/bwrap", args, {
+  const bwrap = "/usr/bin/bwrap";
+  const [program = bwrap, ...rest] = pace?.within(bwrap, args) ?? [
+    bwrap,
+    ...args,
+  ];
+  const child = spawn(program, rest, {
     // What is inside can read the variables bubblewrap itself started with.
     env: {},
     stdio: ["ignore", "pipe", "pipe"],
@@ -246,6 +255,7 @@ export async function prepareWorkspace(
     programs = PROGRAMS,
     registries: added = [],
     env = process.env,
+    pace,
   }: Allowed = {},
 ): Promise<void> {
   const pinned =
@@ -278,6 +288,8 @@ export async function prepareWorkspace(
           pinned.provided,
         ),
         ended,
+        undefined,
+        pace,
       );
       // Only what this step asked for: an earlier one may have got past a 403.
       const refused = gateway.takeRefused();
