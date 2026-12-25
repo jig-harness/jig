@@ -13,6 +13,7 @@ import { join } from "node:path";
 
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { passEnv } from "../../../packages/harness/src/skills/drive-pr/lib/driver/repair.ts";
+import { hourCache } from "../../../packages/harness/src/skills/drive-pr/lib/pass-command.ts";
 import { CI_REPAIR_SPENT_EXIT } from "../../../packages/harness/src/skills/drive-pr/lib/driver/settings.ts";
 import {
   ciVerdictOf,
@@ -256,5 +257,17 @@ console.log(JSON.stringify([
     );
     expectSpawnExit(child, 0);
     expect(JSON.parse(child.stdout.toString())).toEqual([null, null, null]);
+  });
+
+  it("keeps a pass's prompt cache for an hour, unless its account says otherwise", () => {
+    expect(hourCache({})).toEqual({ CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" });
+    for (const chosen of [
+      { CLAUDE_CODE_PROMPT_CACHE_TTL: "5m" },
+      { FORCE_PROMPT_CACHING_5M: "1" },
+      { ENABLE_PROMPT_CACHING_1H: "1" },
+      { ANTHROPIC_BASE_URL: "https://models.example" },
+    ])
+      expect(hourCache(chosen)).toEqual({});
+    expect(passEnv()).toMatchObject(hourCache(process.env));
   });
 });

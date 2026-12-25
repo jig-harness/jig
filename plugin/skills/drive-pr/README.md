@@ -895,6 +895,16 @@ work left in the checkout. The dispatcher can re-drive that stop once per
 pull request head. If the pass left edits or unpushed commits, the re-drive
 uses the original checkout and tells the next pass what it inherits.
 
+The driver has Claude Code keep a pass's prompt cache for an hour
+(`CLAUDE_CODE_PROMPT_CACHE_TTL=1h`). A pass waits on gates and pushes, and an
+account on an API key or usage credits otherwise gets five minutes and pays
+for the whole context again after each longer wait. To choose for yourself,
+set `CLAUDE_CODE_PROMPT_CACHE_TTL`, `ENABLE_PROMPT_CACHING_1H` or
+`FORCE_PROMPT_CACHING_5M` in the environment that arms the drive; the driver
+then sets nothing. It also sets nothing when `ANTHROPIC_BASE_URL` names
+another endpoint. A `promptCacheTtl` in Claude Code's settings file does not
+count, since the variable goes before it.
+
 The driver disables Claude Code's background tasks in its spawned passes
 with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`. A pass can still leave a
 process running when it exits (a command sent to the background in the
