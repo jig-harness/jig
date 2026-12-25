@@ -16,13 +16,18 @@ import { frame, terms } from "./hub-viewer-requests.ts";
 import { ISSUE, openWork, storeWork } from "./hub-work-fixture.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
-// Limits from measured step times. On a machine whose test was held to 15%
-// of one CPU the setup took up to 13 s and the slowest case 10.6 s, of
-// which the Hub took 10 s to record a host's status report.
+// Limits from measured step times. On a hosted runner the setup took 11 s,
+// 10.6 s of it to open Health, and no case took 1 s. On a machine whose test
+// was held to 15% of one CPU the setup took up to 13 s, a case on the open
+// page up to 5.3 s, and the Hub took up to 25 s to record a status report.
 /** Build, Hub, host and Health page, shared by every case below. */
 const SETUP_MS = 60_000;
 /** One case on the open page. */
 const CASE_MS = 30_000;
+/** A case that waits for the Hub to record a status report. */
+const REPORT_CASE_MS = 60_000;
+/** Until the page shows what the Hub holds: the sign once took 10 s to go. */
+const SHOWN_MS = 20_000;
 /** Room left before a limit to stop the stalled step and name it. */
 const NAMING_MS = 2_000;
 const WIDTHS = [360, 390, 1280] as const;
@@ -243,9 +248,7 @@ beforeAll(
       expect((await step("report budgets", () => tell(1, true))).status).toBe(
         200,
       );
-      const { page } = opened.use(
-        await step("open Health", () => openHealth(hub)),
-      );
+      const { page } = opened.use(await openHealth(hub, step));
       health = { page, clearWait: () => tell(2, false) };
     }),
   SETUP_MS,
@@ -262,7 +265,7 @@ test(
     timed(CASE_MS, async (step) => {
       const { page, list, rows, sign, stale, gemini } = openPage();
       await step("show the accounts", async () => {
-        await rows.first().waitFor({ timeout: 8_000 });
+        await rows.first().waitFor({ timeout: SHOWN_MS });
         expect(await rows.count()).toBe(10);
         expect(await list.locator(".notice").textContent()).toContain(
           "1 item in sample/widgets waits for Spent to reset",
@@ -277,7 +280,7 @@ test(
         expect(
           await list.getByText("Sign in again", { exact: true }).count(),
         ).toBe(1);
-        await sign.waitFor({ timeout: 8_000 });
+        await sign.waitFor({ timeout: SHOWN_MS });
         expect(await sign.textContent()).toContain(
           "Work waits for account capacity",
         );
@@ -398,13 +401,13 @@ for (const width of WIDTHS)
 test(
   "Jig Health drops the account sign when the wait ends",
   () =>
-    timed(CASE_MS, async (step) => {
+    timed(REPORT_CASE_MS, async (step) => {
       const { rows, sign, clearWait } = openPage();
       expect((await step("clear the wait", clearWait)).status).toBe(200);
       await step("hide the sign", async () => {
-        await sign.waitFor({ state: "hidden", timeout: 8_000 });
+        await sign.waitFor({ state: "hidden", timeout: SHOWN_MS });
         expect(await rows.first().textContent()).toContain("Limit reached");
       });
     }),
-  CASE_MS,
+  REPORT_CASE_MS,
 );

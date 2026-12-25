@@ -62,17 +62,28 @@ export function routeAsAlice(page: Page, hub: Pick<TestHub, "listeners">) {
   });
 }
 
+/** Runs one named part of opening Health; a test passes one to time it. */
+type Part = <T>(name: string, run: () => Promise<T>) => Promise<T>;
+
 /** Health in Chromium at desktop width, until disposed. */
-export async function openHealth(hub: Pick<TestHub, "listeners">) {
-  const browser = await chromium.launch(launchOptions());
-  const page = await browser.newPage({
-    viewport: { width: 1440, height: 900 },
-    serviceWorkers: "block",
-  });
-  await routeAsAlice(page, hub);
-  await page.goto(`${ORIGIN}/#health`, {
-    waitUntil: "domcontentloaded",
-    timeout: BROWSER_WAIT_MS,
+export async function openHealth(
+  hub: Pick<TestHub, "listeners">,
+  part: Part = (_name, run) => run(),
+) {
+  const browser = await part("launch Chromium", () =>
+    chromium.launch(launchOptions()),
+  );
+  const page = await part("load Health", async () => {
+    const opened = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+      serviceWorkers: "block",
+    });
+    await routeAsAlice(opened, hub);
+    await opened.goto(`${ORIGIN}/#health`, {
+      waitUntil: "domcontentloaded",
+      timeout: BROWSER_WAIT_MS,
+    });
+    return opened;
   });
   return {
     page,
