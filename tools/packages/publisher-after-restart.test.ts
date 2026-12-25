@@ -359,13 +359,12 @@ test.each([
       host,
       () => (answers ? "stale-evidence" : undefined),
       async (ms, signal) => {
-        // The rest of the time runs out only when the Hub does not answer.
-        if (ms > 1_000 && answers)
+        // The rest of the time does not run out during a look.
+        if (signal !== request.signal)
           return await new Promise((resolve) =>
             signal?.addEventListener("abort", () => resolve(), { once: true }),
           );
         nowMs += ms;
-        if (ms > 1_000) return;
         looked += 1;
         if (!ends || looked !== 3) return;
         // The journal has it, although the Hub does not take the report.
@@ -403,7 +402,7 @@ test.each([
     assert(carry);
     expect(await carry(leaseOf(request))).toBe("host-shutdown");
     expect(logged.filter((event) => event === "unpublished")).toHaveLength(1);
-    expect(looked).toBe(ends ? 3 : answers ? 30 : 1);
+    expect(looked).toBe(ends ? 3 : 30);
     expect(nowMs).toBeLessThanOrEqual(30_001);
     expect([existsSync(output), existsSync(saved)]).toEqual([!ends, ends]);
     expect(host.effects.handOvers).toEqual([]);

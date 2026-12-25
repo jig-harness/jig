@@ -513,6 +513,32 @@ export function effectLedger(options: LedgerOptions) {
       : gone(effect);
   }
 
+  /** Write down the outcome of an effect that may have happened, if one shows. */
+  async function lookedFor(effect: EffectTry): Promise<EffectTry | undefined> {
+    const seen = await look(effect);
+    if (!seen) return undefined;
+    return "applied" in seen
+      ? applied(effect, seen.applied)
+      : journal.move(effect, "absent", { proof: seen.fenced });
+  }
+
+  /** A released lease or vanished harness alone says nothing about a worker. */
+  function launchEnded(workId: string, attempt: number): boolean {
+    const tries = journal.tries(workId, attempt, "launch");
+    return (
+      tries.length > 0 &&
+      tries.every(
+        ({ step, proof }) =>
+          step === "not-started" ||
+          (step === "applied" &&
+            proof?.kind === "launch-exited" &&
+            proof.zeroLiveProcesses) ||
+          (step === "absent" && proof?.kind === "runtime-fence") ||
+          (step === "refused" && proof?.kind === "launch-spawn-failed"),
+      )
+    );
+  }
+
   /** Give an effect that a crash or a lost answer left open its outcome. This
    * changes only the journal; `report` tells the hub. */
   async function resolve(
@@ -546,11 +572,8 @@ export function effectLedger(options: LedgerOptions) {
       case "handed-over":
       case "running":
       case "uncertain": {
-        const seen = await look(effect);
-        if (seen)
-          return "applied" in seen
-            ? applied(effect, seen.applied)
-            : journal.move(effect, "absent", { proof: seen.fenced });
+        const seen = await lookedFor(effect);
+        if (seen) return seen;
         return effect.step === "handed-over"
           ? journal.move(effect, "uncertain", { code: "crash-after-handoff" })
           : effect;
@@ -841,22 +864,17 @@ export function effectLedger(options: LedgerOptions) {
     history: (workId: string, attempt: number) =>
       journal.tries(workId, attempt),
 
-    /** A released lease or vanished harness alone says nothing about a worker. */
-    launchEnded(workId: string, attempt: number): boolean {
-      const tries = journal.tries(workId, attempt, "launch");
-      return (
-        tries.length > 0 &&
-        tries.every(
-          ({ step, proof }) =>
-            step === "not-started" ||
-            (step === "applied" &&
-              proof?.kind === "launch-exited" &&
-              proof.zeroLiveProcesses) ||
-            (step === "absent" && proof?.kind === "runtime-fence") ||
-            (step === "refused" && proof?.kind === "launch-spawn-failed"),
-        )
-      );
-    },
+    launchEnded,
+
+    /** Look on this machine alone whether every launch of an attempt ended, and
+     * write it down. The hub hears of it from the next `recover`. */
+    lookForLaunchEnd: (workId: string, attempt: number) =>
+      inTurn(async () => {
+        for (const launch of journal.tries(workId, attempt, "launch"))
+          if (["handed-over", "running", "uncertain"].includes(launch.step))
+            await lookedFor(launch);
+        return launchEnded(workId, attempt);
+      }),
   };
 }
 

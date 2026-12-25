@@ -227,25 +227,33 @@ export function hostEffects(
       }
   }
   /** Whether nothing of an attempt still runs. The process that kept its result
-   * may have ended before it saw the agent's session end. */
+   * may have ended before it saw the agent's session end. The Hub is told only
+   * once the end is known, so that it cannot hold up the look. */
   async function agentEnded(
     { workId, attempt }: PublicationClaim,
     signal: AbortSignal,
   ) {
-    const ended = () =>
-      ledger.launchEnded(workId, attempt) ||
-      !ledger.history(workId, attempt).some(({ slot }) => slot === "launch");
+    const wasLaunched = ledger
+      .history(workId, attempt)
+      .some(({ slot }) => slot === "launch");
+    if (!wasLaunched || ledger.launchEnded(workId, attempt)) return true;
     const until = now() + EXIT_MS;
-    while (!ended() && now() < until) {
+    while (now() < until) {
       await sleep(EXIT_LOOK_MS, signal);
       if (signal.aborted) return false;
-      // A look also tells the Hub, which may not answer for longer than this.
+      // Another attempt's effect may have the ledger's turn for longer.
       const looked = new AbortController();
-      const either = AbortSignal.any([signal, looked.signal]);
-      await Promise.race([recover(), sleep(until - now(), either)]);
+      const hasEnded = await Promise.race([
+        ledger.lookForLaunchEnd(workId, attempt),
+        sleep(until - now(), AbortSignal.any([signal, looked.signal])),
+      ]);
       looked.abort();
+      if (hasEnded === true) {
+        await recover();
+        return true;
+      }
     }
-    return ended();
+    return false;
   }
   const report = hubResults(hub.client, hub.self);
   const publisher = createPublisher({
