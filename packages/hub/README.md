@@ -2444,7 +2444,10 @@ has one of these recoveries:
 - **goes on**: the Hub offers the work again by itself. On a pull request,
   another agent then looks at what is wrong.
 - **N tries, then a person**: it goes on until N tries in a row ended this way.
-  Then the Inbox tells a person.
+  Then the Inbox tells a person. Other endings can count toward the same N: on
+  an issue, a lapse and a shutdown share one returned try, and on a repair
+  round any two rounds whose agents started on one head reach a person,
+  however each ended.
 - **a person**: the Inbox tells a person at once.
 - **Work only**: Work says why it waits, and nobody is told.
 
@@ -2483,10 +2486,12 @@ These came after its launch was recorded:
 | `released:superseded` | Other work took its place | a person | 2 tries, then a person | 3 tries, then a person |
 
 `completed` and `released:completed` end finished work. The tries of a repair
-round are those on one head, since a new commit starts the count again.
+round are those on one head, since a new commit starts the count again; for a
+conflict round a new base commit does too. Five rounds of a kind reach a person
+on any head (`round-limit`).
 
-While a person's stop is in force, nothing starts and nobody is told: whoever
-stopped the work releases it.
+While a person's stop is in force, nothing starts and nobody is told, until a
+person releases the stop.
 
 Two cases reach nobody yet:
 
