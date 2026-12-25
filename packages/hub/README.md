@@ -4654,7 +4654,9 @@ grant/repository/host re-verification immediately before encryption.
 On a clean shutdown the Hub stops new sends and lets dispatched requests
 settle within their existing deadlines, but for no longer than half of the
 listeners' share of `shutdownMs`. A request still running then is aborted and
-handled as a timeout after dispatch. The Hub records confirmed acceptances
+handled as a timeout after dispatch, and the Hub stops waiting for the
+delivery worker; work it had not finished then cannot touch the delivery store
+or the Hub's storage once they close. The Hub records confirmed acceptances
 before closing the delivery store. Retryable failures keep their backoff.
 If the Hub observes a timeout after dispatch, it treats the send as possibly
 accepted and records it to suppress a retry.
