@@ -54,7 +54,7 @@ async function open(fleetScope: "all" | "none") {
     authority: { ...authority, fleetScope },
     view: {
       ...seen,
-      hosts: new Map(sees ? [[shared.hostId, shared]] : []),
+      health: { ...seen.health, ...(sees ? { hosts: [shared] } : {}) },
       inbox: new Map([spent, away].map((item) => [item.inboxId, item])),
     },
   });

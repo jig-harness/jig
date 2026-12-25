@@ -25,6 +25,7 @@ import {
   askChanges,
   askSnapshot,
   claimItem,
+  compactHeaders,
   enrollHost,
   escalatePush,
 } from "./hub-viewer-inbox-fixture.ts";
@@ -38,14 +39,18 @@ const SEES_HOSTS = {
   fleetScope: "all",
 } as const;
 
-async function snapshot(hub: TestHub) {
-  const answer = await askSnapshot(hub, { views: ["work", "inbox"] });
+async function snapshot(hub: TestHub, headers?: Record<string, string>) {
+  const answer = await askSnapshot(hub, { views: ["work", "inbox"] }, headers);
   expect(answer.status).toBe(200);
   return answer.payload as unknown as ViewerSnapshotReply["payload"];
 }
 
-async function changes(hub: TestHub, cursor: string) {
-  const answer = await askChanges(hub, { cursor });
+async function changes(
+  hub: TestHub,
+  cursor: string,
+  headers?: Record<string, string>,
+) {
+  const answer = await askChanges(hub, { cursor }, headers);
   expect(answer.status).toBe(200);
   const batch = answer.payload as unknown as ViewerBatchReply["payload"];
   assert(batch.cursor);
@@ -63,6 +68,8 @@ async function heldResult(hub: TestHub, scratch: Scratch) {
     ISSUE,
     "offer-away",
     LEASE,
+    // More tries are left, so nothing else names the work to the Inbox.
+    2,
   );
   const propose = () =>
     enrolled.report({
@@ -93,6 +100,8 @@ test("a viewer gets the card once, across a restart, until a person stops the wo
   scratch.advance(endsAtMs + RESULT_AWAY_MS - 1 - scratch.clock.now());
   const before = await snapshot(hub);
   expect(before.inbox).toEqual([]);
+  const compact = await snapshot(hub, compactHeaders);
+  expect(compact.inbox).toEqual([]);
 
   // Only time passes: no decision of the Hub wakes the reader.
   scratch.advance(1);
@@ -103,11 +112,14 @@ test("a viewer gets the card once, across a restart, until a person stops the wo
     repoId: WIDGETS.repoId,
     category: "budget-exhausted",
     summary: expect.stringMatching(
-      /^Machine away with an unpublished result: #\d+ · Fix the widget$/,
+      /^Machine away with an unpublished result: .*Fix the widget$/,
     ),
     createdAtMs: endsAtMs,
   };
   expect(added.inboxUpdates).toEqual([expect.objectContaining(card)]);
+  expect(
+    (await changes(hub, compact.cursor, compactHeaders)).inboxUpdates,
+  ).toEqual([expect.objectContaining(card)]);
   scratch.advance(MINUTE);
   const later = await changes(hub, added.cursor);
   expect(later.inboxUpdates).toBeUndefined();
@@ -289,13 +301,13 @@ function stayAway(on: Line) {
 }
 
 const LINES: Readonly<Record<string, () => Promise<Line>>> = {
-  issue: issueLine,
+  pickup: issueLine,
   "repair round": () => pullLine("offerRound"),
   "follow-up": () => pullLine("offerFollowup"),
 };
 
 test.each(Object.entries(LINES))(
-  "an unpublished result of a %s reaches a person while its host is away",
+  "%s: an unpublished result reaches a person while its host is away",
   async (_, open) => {
     await using on = await open();
     const { hub, scratch, workId } = on;

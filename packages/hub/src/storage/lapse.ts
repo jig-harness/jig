@@ -24,7 +24,7 @@ export const LAPSE_GRACE_MS = 60_000;
 export const RESULT_AWAY_MS = 60 * 60_000;
 /** When the hosts of unpublished results will have been away that long. */
 export const resultAwayDeadlinesAfter = (fromMs: number) =>
-  sql`SELECT work_id AS id,expires_ms+${RESULT_AWAY_MS} AS at FROM attempt
+  sql`SELECT expires_ms+${RESULT_AWAY_MS} AS at FROM attempt
     WHERE p='work' AND terminal IS NULL AND proposal IS NOT NULL
       AND expires_ms>${fromMs - RESULT_AWAY_MS}`;
 /** How an attempt ended that its host never gave back. */
