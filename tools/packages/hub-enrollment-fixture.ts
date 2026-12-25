@@ -72,6 +72,10 @@ import { inboxPostHandlers } from "../../packages/hub/src/viewer/inbox-post.ts";
 import { prioritiesStatusHandler } from "../../packages/hub/src/viewer/priorities-status.ts";
 import { workDiffHandler } from "../../packages/hub/src/viewer/work-diff.ts";
 import type { PullDiffReader } from "../../packages/hub/src/adapters/sources/pull-diff.ts";
+import {
+  type PullReader,
+  pullReaderOf,
+} from "../../packages/hub/src/viewer/linked-pulls.ts";
 import { workRoundsHandler } from "../../packages/hub/src/viewer/work-rounds.ts";
 import type { SourcesConfig } from "../../packages/hub/src/program/sources-config.ts";
 import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
@@ -107,6 +111,20 @@ const MANIFEST = "a".repeat(64);
 export const FRONT_SECRET = "f".repeat(32);
 export const ORIGIN = "https://hub.example.test";
 const listener = { hostname: "127.0.0.1", port: 0 };
+
+/** Reads and names pull requests as the source of the moment does. */
+const pullReaderNow = (
+  source: IssueSource | (() => IssueSource | undefined) | undefined,
+): PullReader => {
+  const now = () =>
+    pullReaderOf(typeof source === "function" ? source() : source);
+  return {
+    get refresher() {
+      return now().refresher;
+    },
+    nameOf: (repositoryId) => now().nameOf(repositoryId),
+  };
+};
 
 /** The same bytes for the same seed, so two Hubs can name everything alike. */
 function seededRandom(seed: string) {
@@ -387,6 +405,7 @@ export async function openHub(
         ...options.merge,
       },
       githubPickupLabel: options.githubPickupLabel,
+      pullReader: pullReaderNow(options.dispatchSource),
       ...pushCleanupHooks(pushStore, getPushDelivery),
     };
     const identity = await createHubIdentity(identityOptions);

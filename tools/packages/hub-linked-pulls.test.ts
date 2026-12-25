@@ -4,6 +4,7 @@ import { expect, test } from "bun:test";
 import type { LinkedPull } from "../../packages/hub/src/storage/index.ts";
 import {
   asSentence,
+  forOperator,
   pullOpenReason,
   pullsAfterReading,
 } from "../../packages/hub/src/viewer/linked-pulls.ts";
@@ -25,7 +26,7 @@ test("a refusal with many pull requests in the way fits the protocol's reason", 
   const reason = asSentence(
     pullOpenReason(
       { pulls, unread: pulls.slice(0, 6) },
-      { nameOf: () => LONG },
+      forOperator({ nameOf: () => LONG }),
     ),
   );
   expect(reason.length).toBeLessThanOrEqual(512);
