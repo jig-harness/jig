@@ -23,7 +23,8 @@ const bases: string[] = [];
 afterEach(() => {
   for (const base of bases.splice(0))
     rmSync(base, { recursive: true, force: true });
-});
+  // A full registry is tens of thousands of folders on a shared host's disk.
+}, 60_000);
 
 /** Beside this run's own scope, not in it: a live scope around a run rightly keeps what it left. */
 function machine(limit?: number) {
