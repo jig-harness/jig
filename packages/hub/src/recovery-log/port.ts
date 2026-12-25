@@ -127,10 +127,13 @@ export interface HostedRecoveryLog extends RecoveryLogPort {
     expected: RecoveryFence,
     partition: string,
   ): Promise<RecoveryResult<void>>;
-  /** Runs a synchronous boundary while the anchor prevents a fence advance. */
+  /** Runs a synchronous boundary while the anchor prevents a fence advance.
+   * With `check`, nothing leaves the boundary, so a log whose write waits for
+   * the disk may answer from the fence it reads beside that write. */
   withCurrentFence<T>(
     expected: RecoveryFence,
     emit: () => T,
+    purpose?: "check",
   ): Promise<RecoveryResult<T>>;
   readEvidence(
     expected: RecoveryFence,
