@@ -3,6 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -94,30 +95,44 @@ function fill(
   only?: string,
 ): void {
   const identity = encodeIdentity({ ...ownIdentity(), pid: 2_147_483_647 });
-  for (let i = 0; i < count; i++) {
-    const root = only ?? join(m.scratch, `gone-${i}`);
-    const nodes = join(m.store, randomUUID(), "nodes");
-    mkdirSync(nodes, { recursive: true });
-    const owner = randomUUID();
-    const write = (file: string, value: object) =>
+  const [owner, launch] = [randomUUID(), randomUUID()];
+  // One set of files for each family, linked into its registrations, stays
+  // under a filesystem's limit of links and fills a large store in seconds.
+  for (let family = 0; family * 10_000 < count; family++) {
+    const root = only ?? join(m.scratch, `gone-${family}`);
+    const source = (name: string, value: object): string => {
+      const file = join(m.base, `${name}-${family}`);
       writeFileSync(file, JSON.stringify({ version: 1, ...value }));
-    write(join(nodes, `${owner}.json`), {
+      return file;
+    };
+    const registered = source("registered", {
       state: "registered",
       parent: null,
       identity,
     });
-    if (opaque(i))
-      write(join(nodes, `${randomUUID()}.json`), {
-        state: "opaque",
-        parent: owner,
-        opaqueReason: "native",
-      });
-    const hash = createHash("sha256").update(root).digest("hex");
-    write(join(nodes, "..", `scope-${hash}.json`), {
+    const native = source("opaque", {
+      state: "opaque",
+      parent: owner,
+      opaqueReason: "native",
+    });
+    const scope = source("scope", {
       root,
       createdAt: "2026-01-01T00:00:00Z",
       registeredBy: identity,
     });
+    const name = `scope-${createHash("sha256").update(root).digest("hex")}.json`;
+    for (
+      let i = family * 10_000;
+      i < Math.min(count, (family + 1) * 10_000);
+      i++
+    ) {
+      const registry = join(m.store, randomUUID());
+      mkdirSync(join(registry, "nodes"), { recursive: true });
+      linkSync(registered, join(registry, "nodes", `${owner}.json`));
+      if (opaque(i))
+        linkSync(native, join(registry, "nodes", `${launch}.json`));
+      linkSync(scope, join(registry, name));
+    }
   }
 }
 
@@ -186,32 +201,34 @@ test.skipIf(
 )(
   "live and paused runs keep their scratch and registration while others end, and a killed one's goes",
   async () => {
-    // The three held runs fill it, so each later run must make room.
-    const m = machine(3);
+    // The four held runs fill it, so each later run must make room.
+    const m = machine(4);
     const hold = (name: string) => `
 writeFileSync(scope.root + "/work", "work");
 writeFileSync(${JSON.stringify(m.base)} + "/${name}.tmp", scope.root);
 require("node:fs").renameSync(${JSON.stringify(m.base)} + "/${name}.tmp", ${JSON.stringify(m.base)} + "/${name}");
 setInterval(() => {}, 1000);`;
-    const names = ["live", "paused", "killed"];
+    // "rootless" removed its scratch and still runs: only its process counts.
+    const names = ["live", "paused", "killed", "rootless"];
     const held = names.map((name) => start(m, hold(name)));
     try {
       await Promise.all(names.map((name) => until(join(m.base, name))));
       const roots = await Promise.all(
         names.map((name) => Bun.file(join(m.base, name)).text()),
       );
-      const [live = "", paused = "", killed = ""] = roots;
+      const [live = "", paused = "", killed = "", rootless = ""] = roots;
       held[1]?.kill("SIGSTOP");
       held[2]?.kill("SIGKILL");
       await held[2]?.exited;
       rmSync(killed, { recursive: true });
-      expect(left(m)).toHaveLength(3);
+      rmSync(rootless, { recursive: true });
+      expect(left(m)).toHaveLength(4);
       for (let i = 0; i < 3; i++) {
         const run = await ended(start(m, "scope.release();"));
         expectSpawnExit(run, 0);
         expect(run.stderr).not.toContain("report-only");
       }
-      expect(left(m)).toHaveLength(2);
+      expect(left(m)).toHaveLength(3);
       for (const root of [live, paused])
         expect(existsSync(join(root, "work"))).toBe(true);
     } finally {
@@ -276,8 +293,8 @@ process.env.JIG_TEST_FIXTURE_NODE = ${JSON.stringify(randomUUID())};
 }, 60_000);
 
 /** Large enough that reading it whole takes seconds, which a run must not do under the shared lock. */
-const FULL = 8_000;
-const RUNS = 24;
+const FULL = 30_000;
+const RUNS = 32;
 test.each([
   ["half of them with native launches", (i: number) => i % 2 === 0],
   ["all of them with native launches", () => true],
@@ -294,9 +311,7 @@ test.each([
     for (const run of runs) {
       expectSpawnExit(run, 0);
       expect(run.stdout).toContain("ran");
-      const refused = run.stderr
-        .split("\n")
-        .filter((line) => line.includes("report-only"));
+      const refused = run.stderr.split("\n").filter(Boolean);
       expect(refused.length).toBeLessThanOrEqual(1);
       for (const line of refused) {
         expect(line).toContain(`bound of ${FULL}`);

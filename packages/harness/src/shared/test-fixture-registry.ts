@@ -231,8 +231,8 @@ function makeFixtureRoom(
   }
   if (index.count() < limit) recordFixtureNameChange(index, store);
   else if (unproven.length > 0)
-    // One line says why the refusal stands, not one for each registration.
-    log.warn("Cannot prove fixture registrations retired", {
+    // The refusal itself is the one line a run prints.
+    log.debug("Cannot prove fixture registrations retired", {
       store,
       count: unproven.length,
       first: unproven[0],
