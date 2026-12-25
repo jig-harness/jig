@@ -215,6 +215,22 @@ test("a follow-up may ask, its question waits in the Inbox, and no follow-up sta
 }, 60_000);
 
 test.each([
+  ["its labels change", { labels: ["later"], more: merged }],
+  ["its title changes", { more: { ...merged, title: "Another title" } }],
+] as const)(
+  "a follow-up's question can still be answered after %s",
+  async (_what, shown) => {
+    await using on = await mergedPull();
+    await on.ask((await on.claimed()).lease);
+    await on.read(shown);
+    await on.store().endQuestions();
+    expect((await on.answer("A")).status).toBe(200);
+    expect((await on.offered()).answers).toMatchObject([{ option: "A" }]);
+  },
+  60_000,
+);
+
+test.each([
   ["H", "who chose to wait"],
   ["P", "who takes the next step"],
 ] as const)(
