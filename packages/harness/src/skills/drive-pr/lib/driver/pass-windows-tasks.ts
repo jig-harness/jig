@@ -91,17 +91,22 @@ export async function scanWindowsPass(
   };
 }
 
+/** The pid of Windows's own System process, on every boot. */
+const SYSTEM_PID = 4;
+
 /**
- * Whether the host has restarted since `atMs`: nothing it lists is older, its
- * services included. Whatever a pass left running then is gone. One process
- * whose creation date cannot be read withholds the answer.
+ * Whether the host has restarted since `atMs`. The session manager, which the
+ * System process starts at boot, runs until the host stops, so its date shows
+ * the boot: without a dated process of the System's the answer is withheld.
+ * So it is while anything listed is older or has no readable date.
  */
 export async function windowsRestartedSince(
   atMs: number,
   table: () => Promise<ProcessRow[] | null> = processTable,
 ): Promise<boolean> {
-  const dated = (await table())?.filter((row) => !isSystem(row)) ?? [];
+  const rows = (await table()) ?? [];
   return (
-    dated.length > 0 && dated.every((row) => processStartMs(row.start) > atMs)
+    rows.some((row) => row.ppid === SYSTEM_PID && row.start !== "") &&
+    rows.every((row) => isSystem(row) || processStartMs(row.start) > atMs)
   );
 }

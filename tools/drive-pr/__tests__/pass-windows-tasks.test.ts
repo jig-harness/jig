@@ -512,12 +512,20 @@ it.skipIf(skipsOnWindows("git-bash", "the fixture is a POSIX shell program"))(
         "await Bun.write('table.json', 'unreadable');",
         "const unread = await fault();",
         "await list(dated(700, later), dated(701, later));",
-        "console.log(JSON.stringify({ before, undated, unread, restarted: await fault() }));",
+        // Only younger processes are listed, and none that starts with the host.
+        "const unwitnessed = await fault();",
+        "const sessionManager = (ms) => ({ ...dated(500, ms), ParentProcessId: 4 });",
+        "await list(sessionManager(Date.now() - 3_600_000), dated(700, later));",
+        "const running = await fault();",
+        "await list(sessionManager(later), dated(700, later));",
+        "console.log(JSON.stringify({ before, undated, unread, unwitnessed, running, restarted: await fault() }));",
       ]),
     ).toEqual({
       before: expect.stringContaining("until the host has restarted"),
       undated: expect.stringContaining("until the host has restarted"),
       unread: expect.stringContaining("until the host has restarted"),
+      unwitnessed: expect.stringContaining("until the host has restarted"),
+      running: expect.stringContaining("until the host has restarted"),
       restarted: null,
     });
   },
