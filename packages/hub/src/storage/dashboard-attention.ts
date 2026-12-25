@@ -12,6 +12,9 @@ import { resultAwayDeadlinesAfter } from "./lapse.ts";
 import { waitingDispatch } from "./offers.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { managedPullRoster } from "./followup.ts";
+import { openedByIndex } from "./publication.ts";
+import { storedSettlementBody } from "./pull-settlement.ts";
+import { newestTaken } from "./pull-takeover.ts";
 import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
 import { repairWaitDeadlinesAfter } from "./round-waits.ts";
 import { standingWaitDeadlinesAfter } from "./standing-waits.ts";
@@ -148,6 +151,50 @@ function labelSubjects(db: Queries, repositoryIds: readonly WorkRepository[]) {
   `);
 }
 
+/** The open issues whose newest pull request was merged, whether an attempt
+ * opened it or it was handed over. A person decides on the rest, so they stay
+ * after the follow-up is done. The number of reads is fixed, and none walks the
+ * effects. */
+function restSubjects(db: Queries, repositoryIds: readonly WorkRepository[]) {
+  const taken = newestTaken(db);
+  const ordered = db.all<{ issue: string }>(
+    sql`SELECT work_id AS issue FROM work_order WHERE p='work' AND work_id LIKE 'issue:%'`,
+  );
+  const issues = new Set([
+    ...ordered.map(({ issue }) => issue),
+    ...taken.keys(),
+  ]);
+  const open = db
+    .all<SourceItemRef>(sql`
+      SELECT i.p AS partition,i.item
+      FROM ${workFromRefs([...issues].flatMap((issue) => sourceItemOf(issue) ?? []))}
+      WHERE i.source_kind='issue' AND i.closed_ms IS NULL
+        AND i.source_state IS NOT 'closed'
+        AND (i.workflow IS NULL OR i.workflow NOT IN ('done','cancelled'))
+        AND ${within(repositoryIds)}`)
+    .flatMap((ref) => workIdOf(ref) ?? []);
+  if (open.length === 0) return [];
+  const opened = new Map(
+    openedByIndex(db, open).map(({ workId, pullId }) => [workId, pullId]),
+  );
+  const newest = open.flatMap((issue) => {
+    const pullId = taken.get(issue) ?? opened.get(issue);
+    const pull = pullId === undefined ? undefined : sourceItemOf(pullId);
+    return pullId && pull ? [{ issue, pullId, pull }] : [];
+  });
+  const merged = new Set(
+    db
+      .all<SourceItemRef>(sql`
+        SELECT i.p AS partition,i.item
+        FROM ${workFromRefs(newest.map(({ pull }) => pull))}
+        WHERE json_extract(${storedSettlementBody},'$.outcome')='merged'`)
+      .flatMap((ref) => workIdOf(ref) ?? []),
+  );
+  return newest.flatMap(({ issue, pullId }) =>
+    merged.has(pullId) ? [issue] : [],
+  );
+}
+
 /** The roster omits a subject only in the absence of unfinished work. Read
  * the sparse authority records first, then resolve only authorized subjects. */
 export function dashboardUnfinishedWork(
@@ -164,6 +211,7 @@ export function dashboardUnfinishedWork(
       (ref) => workIdOf(ref) ?? [],
     ),
     ...labelSubjects(db, repositoryIds).flatMap((ref) => workIdOf(ref) ?? []),
+    ...restSubjects(db, repositoryIds),
   ]);
   return { members, managedPulls };
 }
