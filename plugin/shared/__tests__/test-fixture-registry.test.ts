@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { Defect } from "../errors.ts";
 import { encodeIdentity, ownIdentity } from "../liveness.ts";
 import {
@@ -65,6 +66,38 @@ test("an acknowledgement is idempotent only for its own process", () => {
   expect(acknowledgeFixtureLaunch(f.launch)).toEqual({ ok: true, value: true });
   expectOtherProcessRefused(f);
 });
+test.skipIf(process.platform === "win32")(
+  "an acknowledgement stays its process's own once its unread start time settles",
+  () => {
+    const f = fixture();
+    const readable = join(f.base, "readable");
+    writeFakeProgram(
+      join(f.base, "ps"),
+      `#!/bin/sh\n[ -e ${JSON.stringify(readable)} ] || exit 2\nexec ${JSON.stringify(Bun.which("ps") ?? "/bin/ps")} "$@"\n`,
+    );
+    const child = Bun.spawnSync(
+      f.args(`${f.source}
+const {ownIdentity}=await import(${JSON.stringify(resolve(import.meta.dir, "../liveness.ts"))});
+if (ownIdentity().start !== "") process.exit(3);
+await Bun.write(${JSON.stringify(readable)}, "1");
+while (ownIdentity().start === "") await Bun.sleep(20);
+console.log(JSON.stringify(acknowledgeFixtureLaunch(${JSON.stringify(f.launch)})));`),
+      {
+        env: {
+          ...process.env,
+          PATH: `${f.base}${delimiter}${process.env.PATH ?? ""}`,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 20000,
+      },
+    );
+    expectSpawnExit(child, 0);
+    const own = JSON.stringify({ ok: true, value: true });
+    expect(child.stdout.toString().trim().split("\n")).toEqual([own, own]);
+  },
+  30000,
+);
 test("an unfinished publication cannot transfer its immutable claim to another process", () => {
   const f = fixture();
   writeFileSync(

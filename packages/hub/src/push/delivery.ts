@@ -33,7 +33,10 @@ import type { SharedPullOpenings } from "../storage/publication.ts";
 import type { PushTransitionKeys } from "../storage/push-seed.ts";
 import { encryptWebPush, validatePushKeys } from "./crypto.ts";
 import {
+  ActiveSends,
   type DeltaScan,
+  DeliveryAbandoned,
+  gatedStores,
   groupByKey,
   drainWithin,
   InFlightTracker,
@@ -43,6 +46,9 @@ import {
   type OpeningsReader,
   newScan,
   openingsReader,
+  pendingRowsForViewer,
+  runBounded,
+  visibleEventsForViewer,
   scanChangedWork,
 } from "./delivery-state.ts";
 import { buildPushPayload, type PushCandidateEvent } from "./events.ts";
@@ -129,8 +135,10 @@ export interface PushDeliveryHandle extends AsyncDisposable {
   cancelViewer(viewer: string): void;
   /** Aborts any in-flight unsent sends for one `subscriptionId` immediately. */
   cancelSubscription(subscriptionId: string): void;
-  /** Stops new sends and waits for dispatched sends to settle; after
-   * `budgetMs`, aborts them as after a deadline. */
+  /** Stops new sends and waits up to `budgetMs` for the worker to settle;
+   * once the budget passes, aborts in-flight sends and returns, and late work
+   * no longer touches either store. Without `budgetMs`, waits for the worker
+   * to settle. */
   stop(budgetMs?: number): Promise<void>;
 }
 
@@ -157,30 +165,6 @@ function checkViewerEligibility(
     return { kind: "defer" };
   }
   return { kind: "ok", viewer };
-}
-
-async function runBounded<T>(
-  items: readonly T[],
-  limit: number,
-  worker: (item: T) => Promise<void>,
-  onError?: () => void,
-): Promise<void> {
-  if (items.length === 0) return;
-  let next = 0;
-  const count = Math.min(limit, items.length);
-  await Promise.all(
-    Array.from({ length: count }, async () => {
-      while (next < items.length) {
-        const item = items[next++];
-        if (item === undefined) continue;
-        try {
-          await worker(item);
-        } catch {
-          onError?.();
-        }
-      }
-    }),
-  );
 }
 
 interface InspectionEnv extends PushWorkScope {
@@ -454,53 +438,6 @@ function buildEncryptedPush(input: {
   };
 }
 
-function visibleEventsForViewer(
-  storage: PushDeliveryStorage,
-  viewer: LiveViewerGrant,
-  byRepo: ReadonlyMap<string, readonly PushCandidateEvent[]>,
-): PushCandidateEvent[] {
-  const result: PushCandidateEvent[] = [];
-  for (const repoId of repositoriesWith(viewer, "work.read")) {
-    const repoEvents = byRepo.get(repoId);
-    if (!repoEvents) continue;
-    for (const event of repoEvents) {
-      if (canSeeEvent(storage, viewer, event)) result.push(event);
-    }
-  }
-  return result;
-}
-
-function pendingRowsForViewer(
-  viewerSubs: readonly StoredPushSubscription[],
-  events: readonly PushCandidateEvent[],
-  nowMs: number,
-): StoredPendingPush[] {
-  const rows: StoredPendingPush[] = [];
-  for (const sub of viewerSubs) {
-    for (const event of events) {
-      if (
-        event.serial <= sub.subscribedSerial ||
-        !sub.eventKinds.includes(event.kind)
-      )
-        continue;
-      rows.push({
-        subscriptionId: sub.subscriptionId,
-        dedupKey: event.dedupKey,
-        workId: event.workId,
-        repoId: event.repoId,
-        kind: event.kind,
-        path: event.path,
-        serial: event.serial,
-        ...(event.requiresHostId !== undefined
-          ? { requiresHostId: event.requiresHostId }
-          : {}),
-        enqueuedAtMs: nowMs,
-      });
-    }
-  }
-  return rows;
-}
-
 /** The transition keys of the events one work item shows at `nowMs`. */
 function pushTransitionKeys(scope: PushWorkScope): PushTransitionKeys {
   return (reads, workId, nowMs) =>
@@ -524,14 +461,17 @@ export function startPushDelivery(
     instanceId,
     dashboardOrigin,
     vapid,
-    storage,
-    store,
+    storage: rawStorage,
+    store: rawStore,
     transport,
     repositories,
     clock,
     frontTermMs,
   } = options;
   const coalesceMs = options.coalesceMs ?? DEFAULT_COALESCE_MS;
+  let abandoned = false;
+  const storage = gatedStores(rawStorage, () => abandoned);
+  const store = gatedStores(rawStore, () => abandoned);
   const grantOf = grantReader(storage, {
     groups: options.groups,
     now: clock.wallMs,
@@ -553,12 +493,26 @@ export function startPushDelivery(
   const seedBoundary = createPushSeed(env);
   const stopping = new AbortController();
   const inFlight = new InFlightTracker();
+  const activeSends = new ActiveSends();
+  const halted = () => stopping.signal.aborted || abandoned;
+  /** Whether the worker may use the stores around one readiness check: not
+   * stopped or abandoned before or after the check, and not cancelled. */
+  const readyFor = async (signal?: AbortSignal): Promise<boolean> => {
+    if (signal?.aborted || halted()) return false;
+    if (!(await storage.ready())) return false;
+    return !signal?.aborted && !halted();
+  };
+  const reportPushDefect = (error: unknown) => {
+    if (!(error instanceof DeliveryAbandoned)) options.onDefect?.("push");
+  };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setInterval> | undefined;
   let running: Promise<void> | undefined;
   let dirty = false;
   let lastSweepAtMs = clock.wallMs();
   let pendingScan: DeltaScan | undefined;
+
+  const gaveUp = Promise.withResolvers<void>();
 
   let refreshReady = true;
 
@@ -679,7 +633,7 @@ export function startPushDelivery(
     // The durable cursor stays put so a restart can read these deltas again.
     dirty = true;
     await yieldTurn();
-    return true;
+    return !stopping.signal.aborted;
   }
 
   async function commitDeltaChanges(
@@ -722,6 +676,7 @@ export function startPushDelivery(
     batch: readonly PushCandidateEvent[],
     openings: OpeningsReader,
   ): Promise<boolean> {
+    if (halted()) return false;
     const built = buildEncryptedPush({
       instanceId,
       dashboardOrigin,
@@ -738,6 +693,7 @@ export function startPushDelivery(
     }
 
     const tracked = inFlight.track(sub.viewer, sub.subscriptionId);
+    const sending = activeSends.add(sub, batch);
     try {
       const outcome = await transport.send({
         endpoint: sub.endpoint,
@@ -746,8 +702,11 @@ export function startPushDelivery(
         topic: built.topic,
         signal: tracked.signal,
         stopBeforeWrite: stopping.signal,
+        onDispatch: () => {
+          sending.dispatched = true;
+        },
         authorizeBeforeWrite: async () => {
-          if (tracked.signal.aborted || !(await storage.ready())) return false;
+          if (!(await readyFor(tracked.signal))) return false;
           const freshSub = store.findById(sub.subscriptionId);
           if (!freshSub || freshSub.version !== sub.version) return false;
           const freshCheck = checkViewerEligibility(
@@ -770,16 +729,20 @@ export function startPushDelivery(
           );
         },
       });
-      settleOutcome({
-        outcome,
-        sub,
-        events: batch,
-        store,
-        nowMs: clock.wallMs(),
-      });
+      if (!sending.settled && !abandoned) {
+        sending.settled = true;
+        settleOutcome({
+          outcome,
+          sub,
+          events: batch,
+          store,
+          nowMs: clock.wallMs(),
+        });
+      }
       if (stopping.signal.aborted) return false;
       return outcome.kind === "delivered" || outcome.kind === "uncertain";
     } finally {
+      activeSends.delete(sending);
       tracked.release();
     }
   }
@@ -788,7 +751,7 @@ export function startPushDelivery(
     subId: string,
     openings: OpeningsReader,
   ): Promise<void> {
-    if (stopping.signal.aborted || !(await storage.ready())) return;
+    if (!(await readyFor())) return;
     const sub = store.findById(subId);
     if (!sub) return;
 
@@ -853,7 +816,7 @@ export function startPushDelivery(
   }
 
   async function drain(): Promise<void> {
-    if (stopping.signal.aborted) return;
+    if (halted()) return;
     try {
       const lastSerial = store.lastSerial();
       if (lastSerial === undefined || store.seed.boundary()) {
@@ -866,9 +829,9 @@ export function startPushDelivery(
           await seed();
           return;
         }
-        await storage.clearPushSeedBoundary();
+        await storage.clearPushSeedBoundary(stopping.signal);
       }
-      if (!(await storage.ready()) || stopping.signal.aborted) return;
+      if (!(await readyFor())) return;
       const nowMs = clock.wallMs();
       const openings = openingsReader(storage);
       if (
@@ -907,8 +870,8 @@ export function startPushDelivery(
         (subId) => deliverOne(subId, openings),
         () => options.onDefect?.("push"),
       );
-    } catch {
-      options.onDefect?.("push");
+    } catch (error) {
+      reportPushDefect(error);
     }
   }
 
@@ -946,8 +909,8 @@ export function startPushDelivery(
   }, RETRY_SWEEP_MS);
   retryTimer.unref?.();
 
-  async function stop(budgetMs?: number): Promise<void> {
-    if (stopping.signal.aborted) return running;
+  function beginStop(): void {
+    if (stopping.signal.aborted) return;
     stopping.abort();
     unsubscribeDecision();
     if (timer !== undefined) {
@@ -958,8 +921,35 @@ export function startPushDelivery(
       clearInterval(retryTimer);
       retryTimer = undefined;
     }
-    if (running === undefined || budgetMs === undefined) return running;
-    await drainWithin(running, budgetMs, () => inFlight.abortAll());
+  }
+
+  function abandon(): void {
+    const nowMs = clock.wallMs();
+    activeSends.settleDispatched((sending) => {
+      try {
+        settleOutcome({
+          // Only the receipt is written; no retry is scheduled.
+          outcome: { kind: "uncertain", retryAtMs: nowMs },
+          sub: sending.sub,
+          events: sending.events,
+          store,
+          nowMs,
+        });
+      } catch {
+        options.onDefect?.("push");
+      }
+    });
+    abandoned = true;
+    inFlight.abortAll();
+    gaveUp.resolve();
+  }
+
+  // Once a bounded call gives the worker up, a call without a budget ends too.
+  async function stop(budgetMs?: number): Promise<void> {
+    beginStop();
+    if (running === undefined || abandoned) return;
+    if (budgetMs === undefined) return Promise.race([running, gaveUp.promise]);
+    await drainWithin(running, budgetMs, abandon);
   }
 
   return {

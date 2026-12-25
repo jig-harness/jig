@@ -125,6 +125,7 @@ export class FleetHealth {
   #retryAt = 0;
   #readAt = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
+  #disposed = false;
 
   constructor(viewer: LiveViewer, hostId?: string) {
     this.#viewer = viewer;
@@ -268,6 +269,7 @@ export class FleetHealth {
   }
 
   dispose(): void {
+    this.#disposed = true;
     this.#signal?.abort();
     this.#signal = undefined;
     this.#healthSignal?.abort();
@@ -641,6 +643,7 @@ export class FleetHealth {
         ? healthFacts(shown, hosts, {
             ...scope,
             live: phase === "live",
+            rows: view?.rows.values() ?? [],
             known: authority?.capabilities.includes("health.read") ?? false,
           })
         : [],
@@ -720,6 +723,7 @@ export class FleetHealth {
   }
 
   #render(): void {
+    if (this.#disposed) return;
     paintAccountBudgets(
       this.#accounts,
       this.#state.view?.health,

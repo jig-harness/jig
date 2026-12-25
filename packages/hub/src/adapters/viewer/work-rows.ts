@@ -244,12 +244,28 @@ function parentFacts(
     : {};
 }
 
+const minute = (atMs: number) =>
+  `${time(atMs).slice(0, 16).replace("T", " ")} UTC`;
+
+/** Health finds an unread pull request by these sentences. */
+function notReadText({ pullJudgment }: WorkItem): string[] {
+  const notRead = pullJudgment?.notRead;
+  if (!notRead) return [];
+  const { sinceMs, nextAtMs } = notRead;
+  return [
+    `Jig has not read the pull request since ${minute(sinceMs)}.`,
+    `The next try is due ${nextAtMs === null ? "soon" : `after ${minute(nextAtMs)}`}.`,
+  ];
+}
+
 function unansweredText(work: WorkItem): string {
   if (work.pullJudgment?.unansweredSinceMs === undefined) return "";
   const at = work.pullJudgment.unansweredAtMs;
-  if (at === undefined) return "The forge gave no answer.";
-  const lastAsked = time(at).slice(0, 16).replace("T", " ");
-  return `The forge gave no answer. Last asked ${lastAsked} UTC.`;
+  return [
+    "The forge gave no answer.",
+    ...(at === undefined ? [] : [`Last asked ${minute(at)}.`]),
+    ...notReadText(work),
+  ].join(" ");
 }
 
 function rowReason(
@@ -282,10 +298,11 @@ function rowReason(
   ];
   const failed = failedReadText(work, nowMs);
   if (timedOut) {
-    const read = failed.length ? failed : [unanswered];
+    const unread = notReadText(work);
+    const read = failed.length || unread.length ? failed : [unanswered];
     return fitted(
       [...repair, ...read, ...context, lastSentence].filter(Boolean),
-      place.join(" "),
+      [...unread, ...place].join(" "),
     );
   }
   return fitted(

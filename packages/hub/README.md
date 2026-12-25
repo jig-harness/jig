@@ -2179,6 +2179,16 @@ once. Jig keeps reading the pull request while it waits. A new head or a
 change in what the forge reports clears the notice. If something still needs
 to finish, its wait starts again.
 
+The hour counts only while Jig reads the pull request. When Jig's request
+budget is spent, GitHub limits it, a read fails or the Hub stands still, the
+round stays with Jig, also across a restart or a restore. Its next full read
+decides. Checks or a reviewer that the read finds unchanged since an hour or
+more before are then reported at once. GitHub works out some facts only when
+asked, such as whether the pull request can be merged, so for these the time
+without a read does not count. After ten minutes without an answer, Work says
+since when the pull request has not been read and when the next try is due.
+Health lists these pull requests, the longest wait first.
+
 Only a member of the organization, a collaborator of the repository or an app
 it installed can ask. What anybody else writes starts no round. The agent may
 see it in a thread that one of them continued.
@@ -4688,7 +4698,9 @@ grant/repository/host re-verification immediately before encryption.
 On a clean shutdown the Hub stops new sends and lets dispatched requests
 settle within their existing deadlines, but for no longer than half of the
 listeners' share of `shutdownMs`. A request still running then is aborted and
-handled as a timeout after dispatch. The Hub records confirmed acceptances
+handled as a timeout after dispatch, and the Hub stops waiting for the
+delivery worker; work it had not finished then cannot touch the delivery store
+or the Hub's storage once they close. The Hub records confirmed acceptances
 before closing the delivery store. Retryable failures keep their backoff.
 If the Hub observes a timeout after dispatch, it treats the send as possibly
 accepted and records it to suppress a retry.

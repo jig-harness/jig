@@ -84,6 +84,12 @@ export function workReadOptions(kind: string): {
 export class PendingWorkRead {
   #removed = new Map<string, Pick<CommittedView, "readPosition">>();
   #overflow: Pick<CommittedView, "readPosition"> | undefined;
+  /** A heartbeat re-read, which leaves the open list as it is. */
+  readonly quiet: boolean;
+
+  constructor(quiet = false) {
+    this.quiet = quiet;
+  }
 
   see(before: CommittedView | undefined, after: CommittedView): void {
     if (before?.rows === after.rows) return;
