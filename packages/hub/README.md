@@ -109,7 +109,10 @@ every entry and payload of the log, and keeps only those after the local
 checkpoint in memory. The rehearsal and the recovery after fencing each
 verify the retained chain. For a log in a file, each of the two reads every
 payload once, in the order in which the file stores them, and then the entries
-of each partition. A lost or changed entry or payload on either side
+of each partition. Up to the end of these two checks, allow the process 200 MiB
+plus 96 bytes for each payload in the log: 640 MiB for 4.8 million payloads,
+where 486 MiB were measured. The entries after the local checkpoint come on
+top. A lost or changed entry or payload on either side
 of the checkpoint refuses the start. A pause or a stopped recovery logs
 `hub.recovery-failure` once, with a closed code, the kind of partition and
 the entry it concerns. The event excludes messages and connection strings. For
