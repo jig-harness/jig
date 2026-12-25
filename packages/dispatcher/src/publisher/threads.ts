@@ -1,7 +1,14 @@
 // Scope: what the publisher says in a pull request's review: one reply to each
 // thread a round answered, and the resolution its owner allows. A reply carries
 // a hidden mark, so that one whose answer was lost is found and never repeated.
-import { person, Unanswered } from "./problem.ts";
+import {
+  GitHubRateLimited,
+  gitHubRateLimit,
+  gitHubWaitMs,
+  person,
+  Unanswered,
+} from "./problem.ts";
+import { currentMs } from "../../../../plugin/shared/time.ts";
 
 const ANSWER_BYTES = 16 << 20;
 const DEADLINE_MS = 20_000;
@@ -47,6 +54,7 @@ export function githubThreads(api: string, repo: string, token: () => string) {
       new Unanswered("GitHub did not answer about the review");
     const bearer = `Bearer ${token()}`;
     let answer: Json;
+    let headers = new Headers();
     try {
       const response = await fetch(url, {
         method: "POST",
@@ -59,15 +67,27 @@ export function githubThreads(api: string, repo: string, token: () => string) {
         redirect: "manual",
         signal: AbortSignal.timeout(DEADLINE_MS),
       });
+      headers = response.headers;
       const text = await response.text();
+      const limited = gitHubRateLimit(
+        response.status,
+        response.headers,
+        text,
+        currentMs,
+      );
+      if (limited) throw limited;
       if (response.status !== 200 || text.length > ANSWER_BYTES)
         throw unanswered();
       answer = object(JSON.parse(text));
-    } catch {
+    } catch (error) {
+      if (error instanceof GitHubRateLimited) throw error;
       throw unanswered();
     }
     const errors = list(answer.errors);
     if (!errors.length) return { data: object(answer.data) };
+    // GitHub refuses a query for its rate limit with an error of this type.
+    if (errors.some(({ type }) => type === "RATE_LIMITED"))
+      throw new GitHubRateLimited(undefined, gitHubWaitMs(headers, currentMs));
     const refused = errors.find(({ type }) => REFUSALS.includes(String(type)));
     if (!refused) throw unanswered();
     return { refused: String(refused.type) };
