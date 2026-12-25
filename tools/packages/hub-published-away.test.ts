@@ -110,11 +110,12 @@ const report = (on: On, lease: Lease) =>
     },
   } as Parameters<RecoveredHubStorage["recordWorkResult"]>[0]);
 
-const HELD = {
+/** The pull request waits for this work's open attempt. */
+const heldBy = (workId: string) => ({
   rounds: [],
-  decision: { kind: "wait", reason: "working" },
-  onHost: [ISSUE],
-};
+  decision: { kind: "wait", reason: "working" } as const,
+  onHost: [workId],
+});
 
 test(
   "it holds back the repair rounds, the host's slot and the next try for an hour, and then ends",
@@ -122,12 +123,12 @@ test(
     await using on = await leftOpen();
     away(on, RESULT_AWAY_MS - 10_000);
     await on.read({}, RED);
-    expect(heldBack(on)).toEqual(HELD);
+    expect(heldBack(on)).toEqual(heldBy(ISSUE));
     expect(retryRefusal(on)).toBe("already-claimed");
     expect(await on.hub.hub.lapseAttempts()).toMatchObject({ value: [] });
 
     await on.hub.restart();
-    expect(heldBack(on)).toEqual(HELD);
+    expect(heldBack(on)).toEqual(heldBy(ISSUE));
     expect(await on.hub.hub.lapseAttempts()).toMatchObject({ value: [] });
 
     away(on, RESULT_AWAY_MS);
@@ -306,16 +307,11 @@ test(
       );
     });
     away(on, RESULT_AWAY_MS, ROUND);
-    const held = {
-      rounds: [],
-      decision: { kind: "wait", reason: "working" },
-      onHost: [ROUND],
-    };
     for (const isRestarted of [false, true]) {
       if (isRestarted) await on.hub.restart();
       else await on.read({}, RED);
       expect(await on.hub.hub.lapseAttempts()).toMatchObject({ value: [] });
-      expect(heldBack(on)).toEqual(held);
+      expect(heldBack(on)).toEqual(heldBy(ROUND));
       expect(cardsOf(on, ROUND)).toEqual([
         expect.objectContaining({ inboxId: `away:${ROUND}:1` }),
       ]);
