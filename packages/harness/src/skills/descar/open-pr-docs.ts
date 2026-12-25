@@ -31,8 +31,10 @@
  *   is read page by page from `repos/{owner}/{repo}/pulls/{number}/files`, in
  *   the repository the pull request's own address names. GitHub lists at most
  *   3,000 files there: a list that stays shorter than the file count aborts
- *   the census rather than scoping against it. The current pull request is
- *   removed first, so its size never matters.
+ *   the census rather than scoping against it. So does a pull request whose
+ *   head, base branch or file count differs once its pages are read: a file
+ *   can move between pages unseen. The current pull request is removed
+ *   first, so its size never matters.
  * - `gh pr list` returns at most `--limit` pull requests. A list that reaches
  *   the limit may have left some out, so it aborts the census instead of
  *   reporting documents as safe that an omitted pull request changes.
@@ -86,6 +88,8 @@ interface OpenPr {
   changedFiles: number;
   files: { path: string }[];
   url?: unknown;
+  headRefOid?: unknown;
+  baseRefName?: unknown;
 }
 
 function real(path: string): string {
@@ -208,6 +212,25 @@ function allFiles(pr: OpenPr, runner: Runner): string[] {
     throw new CensusError(
       `pull request #${pr.number}: GitHub listed ${paths.length} of ${pr.changedFiles} changed files; aborting rather than scoping against an incomplete census. GitHub lists at most 3000 files per pull request: merge, close or split a larger one, otherwise run again (it may have changed while it was read)`,
     );
+  // Pages are separate requests: a change between them can drop a file while
+  // the number of paths still adds up.
+  const now = runner("gh", [
+    "api",
+    "--hostname",
+    host,
+    `repos/${repository}/pulls/${pr.number}`,
+    "--jq",
+    "[.head.sha, .base.ref, .changed_files] | @json",
+  ]);
+  const listed = JSON.stringify([
+    pr.headRefOid,
+    pr.baseRefName,
+    pr.changedFiles,
+  ]);
+  if (now.status !== 0 || now.stdout.trim() !== listed)
+    throw new CensusError(
+      `pull request #${pr.number} changed while its file list was read, or could not be read again; aborting rather than scoping against an incomplete census: run again`,
+    );
   return paths;
 }
 
@@ -226,7 +249,7 @@ export function openPrDocs(
     "--limit",
     String(PR_LIST_LIMIT),
     "--json",
-    "number,changedFiles,files,url",
+    "number,changedFiles,files,url,headRefOid,baseRefName",
   ]);
   if (list.status !== 0)
     throw new CensusError(

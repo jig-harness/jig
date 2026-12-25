@@ -18,6 +18,8 @@ function runner(opts: {
   list?: RunResult;
   top?: RunResult;
   api?: RunResult;
+  /** What the pull request says after its pages were read. */
+  now?: RunResult;
 }): Runner & { calls: string[]; timeouts: (number | undefined)[] } {
   const calls: string[] = [];
   const timeouts: (number | undefined)[] = [];
@@ -26,6 +28,8 @@ function runner(opts: {
     calls.push(`${command} ${args.slice(0, 2).join(" ")}`);
     if (args[0] === "api") {
       calls.push(args.join(" "));
+      if (!args.includes("--paginate"))
+        return opts.now ?? unchanged(opts.list);
       return opts.api ?? err("unexpected gh api call");
     }
     if (command === "git" && args[0] === "rev-parse")
@@ -39,12 +43,23 @@ function runner(opts: {
   return fn;
 }
 
+/** #3 as `list` named it: nothing changed while it was read. */
+function unchanged(list?: RunResult): RunResult {
+  const [first] = JSON.parse(list?.stdout ?? "[]");
+  return ok(`${JSON.stringify(["head-3", "main", first.changedFiles])}\n`);
+}
+
 const pr = (number: number, paths: string[], changedFiles = paths.length) => ({
   number,
   url: `https://github.com/octo/repo/pull/${number}`,
   changedFiles,
+  headRefOid: `head-${number}`,
+  baseRefName: "main",
   files: paths.map((path) => ({ path })),
 });
+
+const state = (head: string, base: string, files: number) =>
+  ok(`${JSON.stringify([head, base, files])}\n`);
 
 describe("open-pr-docs", () => {
   it("lists docs paths changed by other pull requests, unique and sorted", () => {
@@ -139,6 +154,17 @@ describe("open-pr-docs", () => {
   it("aborts when the full file list cannot be read", () => {
     const r = runner({ list: cut(101), api: err("HTTP 502") });
     expect(() => openPrDocs("docs", r)).toThrow(/#3.*HTTP 502/);
+  });
+
+  it.each([
+    ["is pushed to", state("head-new", "main", 101)],
+    ["is retargeted", state("head-3", "other", 101)],
+    ["gains a file", state("head-3", "main", 102)],
+    ["cannot be read again", err("HTTP 502")],
+  ])("aborts when a large pull request %s while it is read", (_, now) => {
+    const api = pages([...source, "src/last.ts"]);
+    const r = runner({ list: cut(101), api, now });
+    expect(() => openPrDocs("docs", r)).toThrow(/#3.*incomplete census/);
   });
 
   it("aborts when a large pull request carries no usable address", () => {

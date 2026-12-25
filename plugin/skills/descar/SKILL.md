@@ -102,8 +102,8 @@ Find these once, at the start:
    It prints the documents under the docs root that other open pull requests
    change, and fails closed: exit 2 means the census could not be taken
    (a `gh` failure or timeout, or a pull request whose full file list GitHub
-   does not give: it stops at 3,000 files), and the pass stops rather than
-   scoping blind. An empty list
+   does not give: it stops at 3,000 files, or one that changes while that
+   list is read), and the pass stops rather than scoping blind. An empty list
    means no other open pull request touches the docs. The script's header
    says how it tells the current pull request from the others.
 
