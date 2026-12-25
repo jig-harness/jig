@@ -12,7 +12,7 @@ import { ingestTokenAlarms, ownerReposMap } from "../../push/token-alarms.ts";
 import {
   type CredentialChange,
   createCredentialRefusals,
-  type GithubRefusals,
+  type SourceRefusals,
 } from "../credential-refusals.ts";
 import { projectLogRecord } from "../../core/log-record.ts";
 import { SOURCE_LOG_EVENTS, sourceCredential } from "../source-log.ts";
@@ -121,54 +121,52 @@ describe("a refused GitHub owner on Health", () => {
   });
 });
 
+const viewer = {
+  principalId: "front:alice@example.com",
+  repositories: ["sample/widgets"],
+  capabilities: ["health.read"],
+} as unknown as LiveViewerGrant;
+const subscription = {
+  subscriptionId: "device-1",
+  eventKinds: ["token-renewal"],
+} as unknown as StoredPushSubscription;
+
+/** The Hub's own incident table, and the notices each pass builds for the device. */
+function alarms(config: SourcesConfig, reader = viewer) {
+  const directory = mkdtempSync(join(tmpdir(), "jig-refused-push-"));
+  const store = new PushStore(join(directory, "push.sqlite"), "hub-1");
+  return {
+    /** One delivery pass: the alerts of the notices it builds for the device. */
+    pass(refusals: SourceRefusals | undefined) {
+      const alerts: unknown[] = [];
+      ingestTokenAlarms({
+        sources: config,
+        subs: [subscription],
+        viewerOf: () => reader,
+        ownerRepos: ownerReposMap(config),
+        nowMs: 5_000,
+        refusals,
+        commit: (states, buildRows, nowMs) =>
+          store.commitTokenAlarms(
+            states,
+            (transitions) => {
+              const rows = buildRows(transitions);
+              alerts.push(...rows.map(({ alert, path }) => ({ alert, path })));
+              return rows;
+            },
+            nowMs,
+          ),
+      });
+      return alerts;
+    },
+    [Symbol.dispose]() {
+      store.close();
+      rmSync(directory, { recursive: true, force: true });
+    },
+  };
+}
+
 describe("a refused GitHub owner through Web Push", () => {
-  const viewer = {
-    principalId: "front:alice@example.com",
-    repositories: ["sample/widgets"],
-    capabilities: ["health.read"],
-  } as unknown as LiveViewerGrant;
-  const subscription = {
-    subscriptionId: "device-1",
-    eventKinds: ["token-renewal"],
-  } as unknown as StoredPushSubscription;
-
-  /** The Hub's own incident table, and the notices each pass builds for the device. */
-  function alarms(config: SourcesConfig) {
-    const directory = mkdtempSync(join(tmpdir(), "jig-refused-push-"));
-    const store = new PushStore(join(directory, "push.sqlite"), "hub-1");
-    return {
-      /** One delivery pass: the alerts of the notices it builds for the device. */
-      pass(refusals: GithubRefusals | undefined) {
-        const alerts: unknown[] = [];
-        ingestTokenAlarms({
-          sources: config,
-          subs: [subscription],
-          viewerOf: () => viewer,
-          ownerRepos: ownerReposMap(config),
-          nowMs: 5_000,
-          refusals,
-          commit: (states, buildRows, nowMs) =>
-            store.commitTokenAlarms(
-              states,
-              (transitions) => {
-                const rows = buildRows(transitions);
-                alerts.push(
-                  ...rows.map(({ alert, path }) => ({ alert, path })),
-                );
-                return rows;
-              },
-              nowMs,
-            ),
-        });
-        return alerts;
-      },
-      [Symbol.dispose]() {
-        store.close();
-        rmSync(directory, { recursive: true, force: true });
-      },
-    };
-  }
-
   test("alarms the owner of the only repository once, and clears once GitHub answers", () => {
     using token = staticToken();
     using push = alarms(oneRepository(token.file));
@@ -211,6 +209,70 @@ describe("a refused GitHub owner through Web Push", () => {
     expect(push.pass(after)).toEqual([]);
     after.of("registry", OWNER)("accepted");
     expect(push.pass(after)).toEqual([{ alert: "clear", path: "/#health" }]);
+  });
+});
+
+describe("a refused tracker key through Web Push", () => {
+  const withLinear = (
+    tokenFile: string,
+    teamRepositories?: Record<string, string>,
+  ): SourcesConfig => {
+    const { github, ...rest } = oneRepository(tokenFile);
+    if (!github) throw new Error("the fixture has a repository");
+    const [widgets] = github.repositories;
+    if (!widgets) throw new Error("the fixture has a repository");
+    return {
+      ...rest,
+      github: {
+        ...github,
+        repositories: [
+          widgets,
+          { ...widgets, name: "gadgets", repositoryId: "102" },
+        ],
+      },
+      linear: {
+        webhookSecretFiles: [],
+        callsPerHour: 500,
+        tokenFile,
+        organizationId: "workspace-1",
+        teamIds: ["team-1"],
+        ...(teamRepositories ? { teamRepositories } : {}),
+      },
+    };
+  };
+
+  test("alarms once, clears once Linear answers, and is silent after a restart until then", () => {
+    using token = staticToken();
+    using push = alarms(withLinear(token.file, { "team-1": "101" }));
+    const refusals = createCredentialRefusals({ nowMs: () => 4_000 });
+    refusals.of("linear")("refused");
+    expect(push.pass(refusals)).toEqual([{ alert: "alarm", path: "/#health" }]);
+    expect(push.pass(refusals)).toEqual([]);
+
+    const restarted = createCredentialRefusals({ nowMs: () => 6_000 });
+    expect(push.pass(restarted)).toEqual([]);
+    restarted.of("linear")("refused");
+    expect(push.pass(restarted)).toEqual([]);
+    restarted.of("linear")("accepted");
+    expect(push.pass(restarted)).toEqual([
+      { alert: "clear", path: "/#health" },
+    ]);
+  });
+
+  test("reaches the viewers of the team's repository, or of any when the team goes to none", () => {
+    using token = staticToken();
+    const refusals = createCredentialRefusals({ nowMs: () => 4_000 });
+    refusals.of("linear")("refused");
+    const other = {
+      ...viewer,
+      repositories: ["sample/gadgets"],
+    } as LiveViewerGrant;
+    using mapped = alarms(withLinear(token.file, { "team-1": "101" }), other);
+    expect(mapped.pass(refusals)).toEqual([]);
+    using unmapped = alarms(withLinear(token.file), other);
+    expect(unmapped.pass(refusals)).toEqual([
+      { alert: "alarm", path: "/#health" },
+    ]);
   });
 });
 

@@ -2179,6 +2179,16 @@ once. Jig keeps reading the pull request while it waits. A new head or a
 change in what the forge reports clears the notice. If something still needs
 to finish, its wait starts again.
 
+The hour counts only while Jig reads the pull request. When Jig's request
+budget is spent, GitHub limits it, a read fails or the Hub stands still, the
+round stays with Jig, also across a restart or a restore. Its next full read
+decides. Checks or a reviewer that the read finds unchanged since an hour or
+more before are then reported at once. GitHub works out some facts only when
+asked, such as whether the pull request can be merged, so for these the time
+without a read does not count. After ten minutes without an answer, Work says
+since when the pull request has not been read and when the next try is due.
+Health lists these pull requests, the longest wait first.
+
 Only a member of the organization, a collaborator of the repository or an app
 it installed can ask. What anybody else writes starts no round. The agent may
 see it in a thread that one of them continued.
@@ -3661,8 +3671,8 @@ enabled on the Hub, viewers with `health.read` for that owner receive one
 lock-screen-safe alarm notice; repeated failures send no duplicate. Once
 renewals succeed again (without restarting the Hub), Health clears and one
 all-clear notice is sent. New Web Push subscriptions include token renewal
-alarms by default; devices enrolled before this release enable "A GitHub token
-renewal fails or recovers" on the Account page.
+alarms by default; devices enrolled before this release enable "A source token
+fails or recovers" on the Account page.
 
 When GitHub answers a read with 401, the Hub counts that owner's token as
 refused until GitHub answers it again; a static personal token counts too, and
@@ -3675,10 +3685,44 @@ and its all-clear. It needs nothing from GitHub, so a Hub whose only repository
 is refused still tells its viewers. A 403 or 404 for one item says nothing
 about the token and raises nothing. The Hub logs `hub.source-credential` once
 when a refusal begins (`state: refused`, `action: replace-token`, the source
-and owner) and once when it ends (`state: answered`). Linear's refused key is
-logged the same way, without a Health entry or a notice. The refusal is kept in
+and owner) and once when it ends (`state: answered`). The refusal is kept in
 memory. After a restart an alarm raised before it neither clears nor repeats
 until GitHub answers again.
+
+The key of a tracker beside GitHub, such as Linear, is told the same way: in the
+log, as `refused` under [Source reads](#source-reads) with what to do, and with
+one alarm and one all-clear through Web Push. They reach viewers with
+`health.read` for a repository that one of the tracker's teams goes to, or for
+any repository when a team goes to none.
+
+### Source reads
+
+Health lists each source the Hub reads, once for each kind of source and
+repository (`sourceReads`, requested with `X-Jig-Source-Reads: 1`):
+
+| State | Meaning |
+| --- | --- |
+| `ok` | The last check and listings came through. Just after a restart it rests on the last whole scan until the first listing ends. |
+| `waiting` | The source was never read whole. |
+| `failing` | The last check or listing did not come through, or the last scan of a source that nothing lists. The Hub tries again by itself. |
+| `refused` | The source refuses the Hub's token or key. The reason says what to replace. |
+
+`readAtMs` is when the source was last read whole: the oldest of its last good
+listings (open issues every 5 minutes, pull requests every 90 seconds), or its
+last whole scan when nothing lists it and after a restart. It stands still while
+the reads fail, so the age grows.
+
+`deliveries` counts the webhook deliveries of the last hour that had an effect,
+with their average and slowest time. A time runs from the receipt stored with
+the delivery until the read that covered it was durable, so a wait over a
+restart counts whole. A delivery that still waits is not counted; the state and
+the age show why. A viewer gets them only with `health.read` for every
+repository that the source's items go to: for a tracker team that goes to
+several, all of them, and for one that goes to none, nobody. The times are kept
+in memory and begin anew with a start.
+Measuring starts no timer and is never waited for, so it cannot hold up a stop.
+The ages and the delivery times are renewed once a minute together, a changed
+state at once.
 
 ### Reviewer health
 

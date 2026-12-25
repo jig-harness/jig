@@ -3,7 +3,7 @@
  * recorded holder by, on synthetic process tables for the rules and on real
  * processes for the probes.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -349,6 +349,199 @@ console.log(JSON.stringify({ dead, alive1, alive2, countBefore, totalCalls: line
         expect(seen.countBefore).toBe(1);
         expect(seen.totalCalls).toBe(2);
         expect(seen.usedPsA).toBe(false);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
+describe("own identity", () => {
+  const liveness = fileURLToPath(new URL("../liveness.ts", import.meta.url));
+  const fileLock = fileURLToPath(new URL("../file-lock.ts", import.meta.url));
+
+  /** A `ps` that fails until `readable` exists, logging every call. */
+  function flakyPs(dir: string): {
+    env: NodeJS.ProcessEnv;
+    readable: string;
+    psLog: string;
+  } {
+    const psLog = join(dir, "ps.log");
+    const readable = join(dir, "readable");
+    const realPs = Bun.which("ps") ?? "/bin/ps";
+    writeFakeProgram(
+      join(dir, "ps"),
+      `#!/bin/sh
+printf '%s\\n' "$*" >> ${JSON.stringify(psLog)}
+if [ ! -e ${JSON.stringify(readable)} ]; then
+  printf 'transient process-table failure\\n' >&2
+  exit 2
+fi
+exec ${JSON.stringify(realPs)} "$@"
+`,
+    );
+    return {
+      env: {
+        ...process.env,
+        PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
+      },
+      readable,
+      psLog,
+    };
+  }
+
+  it.skipIf(process.platform === "win32")(
+    "settles once the process table recovers and keeps knowing its first form",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "jig-liveness-own-"));
+      try {
+        const ps = flakyPs(dir);
+        const child = Bun.spawnSync(
+          [
+            process.execPath,
+            "-e",
+            `
+import { readFileSync, writeFileSync } from "node:fs";
+import { encodeIdentity, isOwnIdentity, ownIdentity } from ${JSON.stringify(liveness)};
+const first = ownIdentity();
+const again = ownIdentity();
+writeFileSync(${JSON.stringify(ps.readable)}, "1");
+const began = performance.now();
+let settled = ownIdentity();
+while (settled.start === "" && performance.now() - began < 10000) settled = ownIdentity();
+const elapsed = performance.now() - began;
+const later = ownIdentity();
+const calls = readFileSync(${JSON.stringify(ps.psLog)}, "utf8").trim().split("\\n").filter(Boolean).length;
+console.log(JSON.stringify({
+  first, again, settled, later, calls, elapsed,
+  ownFirst: isOwnIdentity(encodeIdentity(first)),
+  ownSettled: isOwnIdentity(encodeIdentity(settled)),
+  ownOther: isOwnIdentity(encodeIdentity({ ...settled, pid: settled.pid + 1 })),
+  ownStranger: isOwnIdentity(encodeIdentity({ ...settled, start: "Mon Jan  1 00:00:00 2001" })),
+}));
+`,
+          ],
+          { env: ps.env, stdout: "pipe", stderr: "pipe" },
+        );
+        expectSpawnExit(child, 0);
+        const seen = JSON.parse(child.stdout.toString().trim());
+        expect(seen.first.start).toBe("");
+        expect(seen.again).toEqual(seen.first);
+        expect(seen.settled.start).not.toBe("");
+        expect({ ...seen.settled, start: "" }).toEqual(seen.first);
+        expect(seen.later).toEqual(seen.settled);
+        expect(seen.ownFirst).toBe(true);
+        expect(seen.ownSettled).toBe(true);
+        expect(seen.ownOther).toBe(false);
+        expect(seen.ownStranger).toBe(false);
+        // A second between reads while unsettled, none once settled.
+        expect(seen.calls).toBeLessThanOrEqual(
+          2 + Math.ceil(seen.elapsed / 1000),
+        );
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "does not start a slow process table again on the next call",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "jig-liveness-own-slow-"));
+      try {
+        const psLog = join(dir, "ps.log");
+        writeFakeProgram(
+          join(dir, "ps"),
+          `#!/bin/sh
+printf 'read\\n' >> ${JSON.stringify(psLog)}
+sleep 1.2
+exit 2
+`,
+        );
+        const child = Bun.spawnSync(
+          [
+            process.execPath,
+            "-e",
+            `
+import { ownIdentity } from ${JSON.stringify(liveness)};
+for (let call = 0; call < 3; call++)
+  if (ownIdentity().start !== "") process.exit(3);
+`,
+          ],
+          {
+            env: {
+              ...process.env,
+              PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
+            },
+            stdout: "pipe",
+            stderr: "pipe",
+          },
+        );
+        expectSpawnExit(child, 0);
+        expect(readFileSync(psLog, "utf8")).toBe("read\n");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "a live owner keeps a lock it took while its own start was unread",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "jig-liveness-own-lock-"));
+      try {
+        const ps = flakyPs(dir);
+        const locks = join(dir, "locks");
+        const held = join(dir, "held");
+        const release = join(dir, "release");
+        const owner = Bun.spawn(
+          [
+            process.execPath,
+            "-e",
+            `
+import { existsSync, writeFileSync } from "node:fs";
+import { ownIdentity } from ${JSON.stringify(liveness)};
+import { withFileLock } from ${JSON.stringify(fileLock)};
+if (ownIdentity().start !== "") process.exit(3);
+const taken = await withFileLock("k", async () => {
+  writeFileSync(${JSON.stringify(ps.readable)}, "1");
+  writeFileSync(${JSON.stringify(held)}, "1");
+  const began = performance.now();
+  while (!existsSync(${JSON.stringify(release)}) && performance.now() - began < 30000)
+    await new Promise((done) => setTimeout(done, 20));
+  return ownIdentity().start !== "";
+}, { root: ${JSON.stringify(locks)}, name: "own" });
+process.exit(taken?.value === true ? 0 : 4);
+`,
+          ],
+          { env: ps.env, stdout: "pipe", stderr: "pipe" },
+        );
+        const began = performance.now();
+        while (!(await Bun.file(held).exists())) {
+          if (performance.now() - began > 20000)
+            throw new Error("owner never took the lock");
+          await Bun.sleep(20);
+        }
+        const contender = Bun.spawnSync(
+          [
+            process.execPath,
+            "-e",
+            `
+import { tryFileLockSync, withFileLock } from ${JSON.stringify(fileLock)};
+const quick = tryFileLockSync("k", () => true, { root: ${JSON.stringify(locks)}, name: "own" });
+const waited = await withFileLock("k", async () => true, { root: ${JSON.stringify(locks)}, name: "own", waitMs: 1500 });
+console.log(JSON.stringify({ quick, waited }));
+`,
+          ],
+          { stdout: "pipe", stderr: "pipe" },
+        );
+        await Bun.write(release, "1");
+        expectSpawnExit(contender, 0);
+        expect(JSON.parse(contender.stdout.toString().trim())).toEqual({
+          quick: null,
+          waited: null,
+        });
+        await expectSpawnExited(owner, 0);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
