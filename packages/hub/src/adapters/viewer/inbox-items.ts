@@ -375,27 +375,33 @@ function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   };
 }
 
-/** Whether the attempt still owes a result that only its host can publish. */
-const owesResult = ({ terminal, publication }: Attempt): boolean =>
-  terminal === null && !!publication && publication.state !== "opened";
+/** What an open attempt still owes that only its host can say or do. One that
+ * opened its pull request and owes nothing more is ended by the Hub. */
+function owedByHost(attempt: Attempt): string | undefined {
+  const { terminal, publication, hasUnknownWrite } = attempt;
+  if (terminal !== null || !publication) return undefined;
+  if (publication.state !== "opened") return "an unpublished result";
+  return hasUnknownWrite ? "a write of unknown outcome" : undefined;
+}
 
 /** Whether a person still has to decide about the work. A merged pull request
  * counts while its follow-up is owed. */
 const isUndecided = ({ item, settled, controls }: WorkItem): boolean =>
   !controls.includes("stop") && (!sourceEnd(item) || !!settled?.followup);
 
-/** An unpublished result whose host stayed away. The Hub starts nothing in its
- * place, so a person waits for the host or stops the work. */
+/** An unpublished result, or a write of unknown outcome beside an open pull
+ * request, whose host stayed away. The Hub starts nothing in its place, so a
+ * person waits for the host, stops the work or revokes the host. */
 function awayEntry(
   work: WorkItem,
   repoId: string,
   nowMs: number,
 ): RankedItem | undefined {
   const { attempt } = work;
+  const owed = attempt && owedByHost(attempt);
   if (
-    !attempt ||
+    !owed ||
     nowMs < attempt.leaseExpiresAtMs + RESULT_AWAY_MS ||
-    !owesResult(attempt) ||
     !isUndecided(work)
   )
     return undefined;
@@ -411,9 +417,7 @@ function awayEntry(
         `${work.workId}:${attempt.number}:${attempt.leaseExpiresAtMs}`,
       ),
       category: "budget-exhausted",
-      summary: clipSummary(
-        `Machine away with an unpublished result: ${itemName(work)}`,
-      ),
+      summary: clipSummary(`Machine away with ${owed}: ${itemName(work)}`),
       createdAtMs: attempt.leaseExpiresAtMs,
     },
   };

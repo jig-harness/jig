@@ -426,6 +426,50 @@ test("the Hub itself ends an attempt whose pull request is open, so it has no ca
   expect(await on.next()).toBeUndefined();
 });
 
+test("a write of unknown outcome beside an open pull request reaches a person", async () => {
+  await using on = await issueLine();
+  const { host } = await heldBy(on);
+  storeWork(on.hub, (db) => {
+    const store = (id: string, action: string, status: string, proof: object) =>
+      db.run(
+        `INSERT INTO effect VALUES ('work',?,?,1,?,'forge.write',?,'digest',1,?,?,1)`,
+        [
+          id,
+          on.workId,
+          id.padEnd(32, "0"),
+          JSON.stringify({ action, repo: REPO }),
+          status,
+          JSON.stringify(proof),
+        ],
+      );
+    const applied = { appliedProof: { forgeRecordId: "7" } };
+    store("a1", "pr-open", "confirmed-applied", applied);
+    store("a2", "comment", "possibly-sent", {});
+  });
+  const card = stayAway(on);
+  expect(card.summary).toStartWith(
+    "Machine away with a write of unknown outcome: ",
+  );
+  expect(await on.hub.hub.lapseAttempts()).toMatchObject({ value: [] });
+  expect(cardsOf(on)).toEqual([card]);
+
+  // Its host never returns, so the owner revokes it and decides the write.
+  expect(
+    await on.hub.hub.revokeHost({ hostId: host.hostId }, "decommission"),
+  ).toMatchObject({ ok: true });
+  expect(on.hub.hub.escalatedEffects()).toEqual(["a2"]);
+  storeWork(on.hub, (db) =>
+    db.run(
+      "UPDATE effect SET status='operator-resolved' WHERE reservation='a2'",
+    ),
+  );
+  expect(await on.hub.hub.lapseAttempts()).toMatchObject({
+    value: [{ workId: on.workId }],
+  });
+  expect(attemptOf(on)?.terminal).toBe("published");
+  expect(cardsOf(on).map(({ inboxId }) => inboxId)).not.toContain(card.inboxId);
+});
+
 test("an attempt without a result has no card, however late the Hub ends it", async () => {
   await using on = await pullLine("offerRound");
   assert(await on.next());
