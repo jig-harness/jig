@@ -345,11 +345,15 @@ test.each([
     const changeAtMs =
       hourStartMs + HOUR_MS - 2 * (QUIET_POLL_MS + POLL_MS + PASS_MS);
     // The change comes right after a read of #7, the longest it can wait
-    // for the next one.
+    // for the next one. Reads of #7 are at most a slow poll apart, so one
+    // that never comes fails on the Hub clock, not at the test's time limit.
     while (
       hub.clock.wallMs() < changeAtMs ||
       hub.clock.wallMs() - hub.readAt() > PASS_MS
     ) {
+      expect(hub.clock.wallMs() - changeAtMs).toBeLessThanOrEqual(
+        QUIET_POLL_MS + POLL_MS + PASS_MS,
+      );
       await hub.step();
       expect(hub.due()).toEqual([]);
     }
@@ -365,5 +369,7 @@ test.each([
     // Room is left for deliveries, scans, listings and publication.
     expect(inHour.length).toBeLessThan(CALLS_PER_HOUR / 2);
   },
-  120_000,
+  // Each read of the hour is a durable write: about 5 s a case on a memory
+  // disk, 25 to 45 s on a hosted runner, over 120 s on a busy disk.
+  360_000,
 );
