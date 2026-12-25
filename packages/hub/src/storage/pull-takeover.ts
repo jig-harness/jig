@@ -14,6 +14,7 @@ import { sourceItemOf, workIdOf } from "./work-id.ts";
 
 export const TAKEOVER_FAMILY = "pull-takeover";
 const FAMILY = TAKEOVER_FAMILY;
+export const CONFIGURED_MERGE_ACTOR = "configured-author-merge";
 
 /** What was handed over, as it was then. */
 export interface Takeover {
@@ -151,12 +152,13 @@ function takenThatClose(db: Queries, issue: string): readonly string[] {
   const ref = sourceItemOf(issue);
   if (!ref) return [];
   return itemLinks(db, ref.partition, ref.item)
-    .filter(
-      ({ relation, direction, peer }) =>
-        relation === "closes" &&
-        direction !== "outgoing" &&
-        takeoverOf(db, peer) !== undefined,
-    )
+    .filter(({ relation, direction, peer }) => {
+      if (relation !== "closes" || direction === "outgoing") return false;
+      const takeover = takeoverOf(db, peer);
+      return (
+        takeover !== undefined && takeover.actor !== CONFIGURED_MERGE_ACTOR
+      );
+    })
     .flatMap(({ peer }) => workIdOf(peer) ?? []);
 }
 
@@ -164,7 +166,9 @@ function takenThatClose(db: Queries, issue: string): readonly string[] {
  * are open or were merged. One that was closed is given up. */
 export const coveringPulls = (db: Queries, issue: string): readonly string[] =>
   [
-    ...takenFor(db, issue).map(({ pullId }) => pullId),
+    ...takenFor(db, issue)
+      .filter(({ actor }) => actor !== CONFIGURED_MERGE_ACTOR)
+      .map(({ pullId }) => pullId),
     ...takenThatClose(db, issue),
   ].filter((pullId) => {
     const ref = sourceItemOf(pullId);
