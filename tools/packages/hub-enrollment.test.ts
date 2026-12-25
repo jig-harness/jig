@@ -64,6 +64,39 @@ test("a host that attemptOnHub enrolls joins although the Hub stalled past the d
   expect(on.hub.admin.hosts()[0]?.hostId).toBe(on.enrollment.hostId);
 }, 60_000);
 
+test("attemptOnHub asks no second join once the Hub enrolled its host too late", async () => {
+  using stalled = enrollmentScratch({
+    realTime: true,
+    parent: memoryScratchRoot(),
+  });
+  using anchor = openLocalRecoveryAnchor(
+    join(stalled.directory, "recovery.sqlite"),
+    { instanceId: "hub", partitions: ["directory", "work"] },
+  );
+  let commits = 0;
+  const log: HostedRecoveryLog = {
+    ...anchor,
+    append(entry) {
+      // The join, its approval, then the redemption, which the Hub gives 5 s
+      // and answers late after it enrolled the host.
+      if (commits++ === 2) Bun.sleepSync(5_200);
+      return anchor.append(entry);
+    },
+  };
+  const outcome = await attemptOnHub({
+    realTime: true,
+    recovery: { log, coordinator: anchor },
+  }).then(
+    async (on) => {
+      const hosts = on.hub.admin.hosts().length;
+      await on[Symbol.asyncDispose]();
+      return `enrolled ${hosts} hosts`;
+    },
+    (error: unknown) => String(error),
+  );
+  expect(outcome).toMatch(/enrolled \w+ but answered too late/);
+}, 60_000);
+
 test("a host joins, inspects its status and leaves", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");

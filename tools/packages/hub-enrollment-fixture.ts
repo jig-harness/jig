@@ -97,6 +97,7 @@ import {
   signHostRequest,
   wirePublicKey,
 } from "../../packages/protocol/src/host-proof.ts";
+import { HubFixtureError } from "./hub-server-data.ts";
 import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
 
 const systemNow = () => Temporal.Now.instant().epochMilliseconds;
@@ -700,17 +701,31 @@ export const hello = (previousIncarnation?: string) => ({
 
 /** Join as a person does, who asks again when the Hub was too slow to answer.
  * The Hub commits a join on its own thread, so one slow sync of a busy disk
- * takes the request past its deadline. */
+ * takes the request past its deadline. A Hub that enrolled the host before its
+ * answer came too late is not asked again: that would leave two hosts. */
 export async function joinUntilAnswered(
   host: ReturnType<typeof openHost>,
   asked?: JoinRequest,
 ) {
   const until = performance.now() + 30_000;
+  const active = () =>
+    host.hub.admin
+      .hosts()
+      .filter(({ status }) => status === "active")
+      .map(({ hostId }) => hostId);
   for (;;) {
+    const before = active();
     try {
       return await host.join(asked);
     } catch (error) {
-      if (!waitsItOut(error) || performance.now() >= until) throw error;
+      if (!waitsItOut(error)) throw error;
+      const late = active().filter((hostId) => !before.includes(hostId));
+      if (late.length > 0)
+        throw new HubFixtureError(
+          `The Hub enrolled ${late.join(", ")} but answered too late; a second join would leave two hosts`,
+          { cause: error },
+        );
+      if (performance.now() >= until) throw error;
       await Bun.sleep(250);
     }
   }
@@ -729,6 +744,7 @@ export function openHost(
   );
   return {
     state,
+    hub,
     ...hostLifecycle(state, hostPackage, scratch.clock),
     /** Join and let the administrator approve what the host displays. */
     join: (

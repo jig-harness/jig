@@ -384,25 +384,34 @@ export async function attemptOnHub({
     },
   });
   const host = openHost(scratch, hub);
-  const enrollment = await joinUntilAnswered(
-    host,
-    repositories && {
-      ...request,
-      scope: {
-        ...scope,
-        repositories: repositories.map(({ repoId }) => repoId),
+  const setUp = async () => {
+    const enrollment = await joinUntilAnswered(
+      host,
+      repositories && {
+        ...request,
+        scope: {
+          ...scope,
+          repositories: repositories.map(({ repoId }) => repoId),
+        },
       },
-    },
-  );
-  const lease = await claimed(
-    hub,
-    enrollment,
-    scratch.clock.now(),
-    workId,
-    undefined,
-    forge,
-  );
-  recordProposal(hub, lease);
+    );
+    const lease = await claimed(
+      hub,
+      enrollment,
+      scratch.clock.now(),
+      workId,
+      undefined,
+      forge,
+    );
+    recordProposal(hub, lease);
+    return { enrollment, lease };
+  };
+  const { enrollment, lease } = await setUp().catch(async (error: unknown) => {
+    // A setup that fails hands back nothing to dispose, so it lets go here.
+    await hub[Symbol.asyncDispose]();
+    scratch[Symbol.dispose]();
+    throw error;
+  });
   const directory = join(scratch.directory, "host");
   return {
     scratch,
