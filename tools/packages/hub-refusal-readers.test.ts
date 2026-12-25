@@ -268,11 +268,21 @@ type Readers = Awaited<ReturnType<typeof openReaders>>;
 
 const GENERAL = "one or more that you may not see";
 
+/** All that a reply tells its reader, in lower case. Its two random IDs tell
+ * nothing, and can contain any number by chance. */
+function toldIn(reply: string): string {
+  const { id, meta, ...rest } = JSON.parse(reply);
+  const { traceId, ...others } = meta;
+  expect(id).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+  expect(traceId).toMatch(/^[0-9a-f]{32}$/);
+  return JSON.stringify({ ...rest, meta: others }).toLowerCase();
+}
+
 /** Nothing of the pull request elsewhere is in the reply. */
 function saysNothingOfElsewhere(reply: string) {
   expect(reply).toContain("may still land");
   expect(reply).toContain(GENERAL);
-  const told = reply.toLowerCase();
+  const told = toldIn(reply);
   for (const word of ["elsewhere", OTHER.repositoryId, String(NUMBER)])
     expect(told).not.toContain(word);
   expect(told).not.toMatch(/is open|changed/);
@@ -386,8 +396,9 @@ test("what the reader may see is still named beside the rest", async () => {
   const home = `${REPO}#${HOME_NUMBER} is open`;
   const reply = await on.one.dispatch();
   expect(reply).toContain(`${home}; and ${GENERAL}.`);
-  expect(reply.toLowerCase()).not.toContain("elsewhere");
-  expect(reply).not.toContain(String(NUMBER));
+  const told = toldIn(reply);
+  expect(told).not.toContain("elsewhere");
+  expect(told).not.toContain(String(NUMBER));
   const whole = await on.both.dispatch();
   expect(whole).toContain(home);
   expect(whole).toContain(`${NAMED} is open`);
@@ -484,8 +495,9 @@ test.each(["dispatch", "retry"] as const)(
     });
     const reply = await on.both[kind]();
     expect(reply).toContain('"kind":"error"');
-    expect(reply.toLowerCase()).not.toContain("elsewhere");
-    expect(reply).not.toContain(String(NUMBER));
+    const told = toldIn(reply);
+    expect(told).not.toContain("elsewhere");
+    expect(told).not.toContain(String(NUMBER));
   },
 );
 

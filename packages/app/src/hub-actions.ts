@@ -99,11 +99,13 @@ const quick: Record<
   },
 };
 type Quick = keyof typeof quick;
-/** One quick button, and the hold or the attempt it is about. */
+/** One quick button, and the hold, the attempt or the round it is about. */
 interface Choice {
   readonly verb: Quick;
   readonly hold?: NamedHold;
   readonly attempt?: number;
+  /** What a request for one more round names: the commit shown then. */
+  readonly oneMore?: string;
 }
 
 const releasesOf = ({ holds = [] }: ViewerRowUpdate): readonly Choice[] =>
@@ -183,7 +185,10 @@ const settling = (
 ): readonly Choice[] => {
   if (verb === "retry") return [{ verb }];
   if (verb === "round")
-    return [...(oneMore ? [{ verb: "retry" } as const] : []), { verb: "stop" }];
+    return [
+      ...(oneMore ? [{ verb: "retry", oneMore } as const] : []),
+      { verb: "stop" },
+    ];
   return row
     ? releasesOf(row).filter(({ hold }) => hold?.holdId === holdId)
     : [];
@@ -192,7 +197,8 @@ const settling = (
 const same = (a: Choice | undefined, b: Choice | undefined): boolean =>
   a?.verb === b?.verb &&
   a?.hold?.holdId === b?.hold?.holdId &&
-  a?.attempt === b?.attempt;
+  a?.attempt === b?.attempt &&
+  a?.oneMore === b?.oneMore;
 
 const blocked = ({ blockerKinds = [] }: ViewerRowUpdate): boolean =>
   blockerKinds.includes("stopped") || blockerKinds.includes("hold");
@@ -218,6 +224,8 @@ const NO_ATTEMPT =
   "Jig names no attempt of this work, so there is none to ask this about.";
 const OTHER_ATTEMPT =
   "Another attempt has started since you chose. Choose again.";
+const OTHER_COMMIT =
+  "A new commit was pushed while this question was open, so it closed and nothing was sent.";
 const outcomes: Record<string, string> = {
   recorded: "recorded. Jig has not applied it yet.",
   applied: "applied.",
@@ -267,6 +275,8 @@ export class HubActions {
   readonly #quick = h("div", "quick-actions");
   readonly #quickReason = h("input");
   #asking: Choice | undefined;
+  /** A push closed the question, until another one is opened. */
+  #overtaken = false;
   /** What the last request asked for, which a refusal is about. */
   #asked: Verb | undefined;
   #quickKey = "";
@@ -402,6 +412,7 @@ export class HubActions {
       this.#reason.value = "";
       this.#quickReason.value = "";
       this.#asking = undefined;
+      this.#overtaken = false;
       this.#reasked = false;
     } else if (row?.attempt !== this.#row?.attempt) this.#askAttemptAgain();
   }
@@ -420,12 +431,16 @@ export class HubActions {
     row: ViewerRowUpdate | undefined,
     settles: Settles | undefined,
   ): void {
+    const asked = this.#asking?.oneMore;
+    const pushed = !!asked && !!settles?.oneMore && asked !== settles.oneMore;
+    if (pushed) this.#overtaken = true;
     if (
-      (settles || this.#earlyRetry(row?.workId)) &&
-      row?.evidenceRevision !== this.#row?.evidenceRevision
+      pushed ||
+      ((settles || this.#earlyRetry(row?.workId)) &&
+        row?.evidenceRevision !== this.#row?.evidenceRevision)
     ) {
       this.#asking = undefined;
-      this.#quickReason.value = "";
+      if (!pushed) this.#quickReason.value = "";
     }
   }
 
@@ -507,7 +522,7 @@ export class HubActions {
   }
 
   #ask(
-    { verb, hold, attempt }: Choice,
+    { verb, hold, attempt, oneMore }: Choice,
     reason: string,
     scope: StopScope,
   ): void {
@@ -524,8 +539,7 @@ export class HubActions {
     const named = hold ? { holdId: hold.holdId } : {};
     const onNamedAttempt = attempt === undefined ? {} : { attempt };
     const settles = this.#settles;
-    const expectedInboxId =
-      settles?.verb === "round" ? settles.oneMore : settles?.inboxId;
+    const expectedInboxId = oneMore ?? settles?.inboxId;
     const viewer = this.#viewer;
     const send: Intent["send"] = {
       retry: (signal: AbortSignal) =>
@@ -640,11 +654,13 @@ export class HubActions {
     const early = !this.#settles && this.#earlyRetry(this.#row?.workId);
     this.#paintQuick((live || early) && !this.#task.busy && !waiting, early);
     const { message, busy } = this.#task;
-    const painted = JSON.stringify([live, busy, message, intent]);
+    const overtaken = this.#overtaken;
+    const painted = JSON.stringify([live, busy, message, intent, overtaken]);
     if (painted === this.#painted) return;
     this.#painted = painted;
     const content: HTMLElement[] = [];
     if (message) content.push(h("p", "form-error", message));
+    if (overtaken) content.push(h("p", "", OTHER_COMMIT));
     if (intent) content.push(...this.#describeIntent(intent, live));
     replaceWithFocus(this.#status, ...content);
   }
@@ -691,7 +707,8 @@ export class HubActions {
       this.#roundPress(verb) ?? (verb === "retry" ? retry : undefined);
     const question = (choice: Choice): string =>
       press(choice.verb)?.ask ?? (row ? askText(choice, row) : "");
-    // A question about a hold that is gone is not asked about another.
+    // A question about a hold or a commit that is gone is not asked about
+    // another.
     this.#asking = choices.find((one) => same(one, this.#asking));
     const asking = this.#asking;
     const elsewhere = settles && choices.length === 0;
@@ -732,7 +749,8 @@ export class HubActions {
     };
     const turn = (to: Choice | undefined) => {
       this.#asking = to;
-      this.#paintQuick(ready, early);
+      if (to) this.#overtaken = false;
+      this.#paint();
     };
     if (!asking) {
       replaceWithFocus(
