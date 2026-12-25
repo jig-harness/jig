@@ -73,17 +73,18 @@ export interface PushOpts {
 
 function pushWorkFixture(dir: string, opts: PushOpts): string[] {
   const heldChild = join(dir, "held-child.ts");
-  const heldPid = join(dir, "held-child.pid");
-  const releaseChild = join(dir, "release-child");
+  // The child finds held-child.pid, release-child and survived beside
+  // itself in `dir`, so its text is fixed and no path is written into code.
   if (opts.heldPush)
     writeFileSync(
       heldChild,
       [
         'import { writeFileSync, existsSync } from "node:fs";',
-        `writeFileSync(${JSON.stringify(heldPid)}, String(process.pid));`,
+        'import { join } from "node:path";',
+        'writeFileSync(join(import.meta.dir, "held-child.pid"), String(process.pid));',
         // A surviving child cannot finish until the test releases it after stop.
-        `setInterval(() => { if (existsSync(${JSON.stringify(releaseChild)})) {`,
-        `writeFileSync(${JSON.stringify(join(dir, "survived"))}, ""); process.exit(0);`,
+        'setInterval(() => { if (existsSync(join(import.meta.dir, "release-child"))) {',
+        'writeFileSync(join(import.meta.dir, "survived"), ""); process.exit(0);',
         "} }, 20);",
       ].join("\n"),
     );
