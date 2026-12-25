@@ -78,7 +78,7 @@ function open({ ordered = true, repositories = [BUSY, QUIET] } = {}) {
   let refuse: (
     name: string,
     priority: boolean,
-  ) => ReturnType<typeof unread> | undefined = () => undefined;
+  ) => Awaited<ReturnType<typeof whole.read>> | undefined = () => undefined;
   const whole = createGithubReader({
     forgeId: FORGE,
     repositories,
@@ -376,6 +376,30 @@ test("a scan reads them first before it confirms what is gone", async () => {
     scope: { kind: "pulls" },
   });
   expect(world.asked).toEqual(["quiet#7", "busy#9"]);
+});
+
+test("a scan that also reads the open ones still removes a gone one that had no full read", async () => {
+  const world = open();
+  await busyAndQuiet(world);
+  for (const number of [4, 8, 9]) world.known(BUSY, number);
+  // Nothing lists these three. Two are gone, and one gives no answer.
+  world.refuseWith((name) => {
+    if (name === "busy#4") return unread("deadline-passed");
+    return ["busy#8", "busy#9"].includes(name)
+      ? { ok: true, value: { kind: "absent", authorityGeneration: 1 } }
+      : undefined;
+  });
+  expect(
+    await world.scanner.scan({
+      partition: BUSY.partition,
+      scope: { kind: "pulls" },
+      refreshOpen: new Set(),
+    }),
+  ).toMatchObject({
+    kind: "completed",
+    deleted: [pull(BUSY, 8).target, pull(BUSY, 9).target],
+    kept: [pull(BUSY, 4).target],
+  });
 });
 
 test("the longest wait goes first, whichever repository it is in", async () => {
