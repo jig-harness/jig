@@ -113,6 +113,7 @@ export function createPullLister(options: {
             await refresher.recordSkippedReadiness(
               due.slice(index + batch.length),
               result.reason,
+              result.holdUntilAtMs,
             );
             return { read, holdUntilAtMs: result.holdUntilAtMs, short: true };
           }

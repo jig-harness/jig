@@ -400,6 +400,9 @@ export const withoutTokenRenewals = (reply: HubReply) =>
 export const withoutWebhookRefusals = (reply: HubReply) =>
   withoutHealthField(reply, "webhookRefusals");
 
+export const withoutSourceReads = (reply: HubReply) =>
+  withoutHealthField(reply, "sourceReads");
+
 export const withoutReviewerHealth = (reply: HubReply) =>
   withoutHealthField(
     withoutHealthField(reply, "reviewers"),
