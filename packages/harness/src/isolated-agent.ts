@@ -8,6 +8,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { writeSync } from "node:fs";
 import { isTestPostgres } from "@jig/protocol/contract";
+import { codexArgsFor } from "../../../plugin/shared/agent-harness/codex-effort.ts";
+import { isCodexTool } from "./clients/types.ts";
 import {
   EXPECTED,
   GATEWAY,
@@ -85,7 +87,12 @@ export async function runIsolated(args: readonly string[]): Promise<number> {
       say(unmerged);
       return EXIT.refused;
     }
-    const child = spawn(program, [...given], {
+    // Codex is asked for its version in here: outside, the question alone
+    // would run it with the host's files and network.
+    const fitted = isCodexTool(expected.tool)
+      ? codexArgsFor(program, given)
+      : given;
+    const child = spawn(program, [...fitted], {
       env: { ...process.env, ...postgres?.value.env, HTTPS_PROXY: way.proxy },
       stdio: "inherit",
     });

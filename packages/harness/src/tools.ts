@@ -16,10 +16,7 @@ import {
   claudeAccountRefusal,
 } from "./claude-refusal.ts";
 import { MODEL_PORT } from "./model-gateway.ts";
-import {
-  codexEffort,
-  codexProgramVersion,
-} from "../../../plugin/shared/agent-harness/codex-effort.ts";
+import { codexEffort } from "../../../plugin/shared/agent-harness/codex-effort.ts";
 import {
   OPENCODE_CONFIG_DIR,
   OPENCODE_MODEL_RE,
@@ -52,8 +49,6 @@ interface OrderLaunch {
   readonly timeoutSeconds?: number | undefined;
   /** The managed client's version, for a tool whose command line depends on it; none keeps the spelling every supported version takes. */
   readonly clientVersion?: string | undefined;
-  /** The program the launch runs, for a tool that reads its version when `clientVersion` is none. */
-  readonly program?: string | undefined;
 }
 
 /** A skill's launch, with the person at the terminal or without. */
@@ -326,10 +321,7 @@ const TABLE = {
         ? []
         : codexEffort(
             launch.effort === "max" ? "xhigh" : launch.effort,
-            launch.clientVersion ??
-              (launch.program === undefined
-                ? undefined
-                : codexProgramVersion(launch.program)),
+            launch.clientVersion,
           )),
       "-",
     ],

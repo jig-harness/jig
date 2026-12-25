@@ -59,6 +59,20 @@ function probeEnv(
 }
 
 /**
+ * The path a spawn of `program` from `cwd` runs, resolved before spawning so
+ * the spawn depends on no later PATH lookup (Sonar S4036), or `null` when it
+ * is not on `env`'s `PATH`.
+ */
+function executableOf(
+  program: string,
+  env: Record<string, string | undefined>,
+  cwd: string,
+): string | null {
+  const path = env.PATH ?? env.Path;
+  return Bun.which(program, path === undefined ? { cwd } : { PATH: path, cwd });
+}
+
+/**
  * The version `program` reports for `--version`, or `undefined` when it does
  * not start, fails, takes longer than `VERSION_PROBE_MS`, or prints no
  * version.
@@ -68,7 +82,9 @@ export function codexProgramVersion(
   env: Record<string, string | undefined> = process.env,
   cwd: string = process.cwd(),
 ): string | undefined {
-  const ran = spawnSync(program, ["--version"], {
+  const executable = executableOf(program, env, cwd);
+  if (executable === null) return undefined;
+  const ran = spawnSync(executable, ["--version"], {
     cwd,
     env: probeEnv(env),
     encoding: "utf8",
@@ -94,4 +110,29 @@ export function codexEffort(
   return codexTakesEffort(version)
     ? ["--effort", effort]
     : codexEffortOverride(effort);
+}
+
+/** The effort inside `codexEffortOverride`'s second word. */
+const OVERRIDE_WORD = /^model_reasoning_effort="([^"]*)"$/;
+
+/**
+ * The Codex arguments `args` with an effort override respelled as the
+ * version `program` reports takes it; `args` as they are, with nothing
+ * started, when they hold no override. It runs `program`, so a managed
+ * launch calls it inside the isolation.
+ */
+export function codexArgsFor(
+  program: string,
+  args: readonly string[],
+): readonly string[] {
+  const at = args.findIndex(
+    (word, i) => i > 0 && args[i - 1] === "-c" && OVERRIDE_WORD.test(word),
+  );
+  const effort = OVERRIDE_WORD.exec(args[at] ?? "")?.[1];
+  if (effort === undefined) return args;
+  return [
+    ...args.slice(0, at - 1),
+    ...codexEffort(effort, codexProgramVersion(program)),
+    ...args.slice(at + 1),
+  ];
 }

@@ -144,6 +144,9 @@ describe.skipIf(skipsIsolation("codex"))("a managed Codex", () => {
       "You are the worker of one Jig work order.",
     );
     expect(JSON.stringify(log[0]?.env)).not.toContain(home);
+    // No client version is recorded: the stand-in's own, read inside, decides.
+    const args = log[0]?.args as string[];
+    expect(args[args.indexOf("--effort") + 1]).toBe(CODEX.effort);
     const said = JSON.stringify(log);
     for (const secret of [RENEWAL, "access-token", "an-api-key"])
       expect(said).not.toContain(secret);
