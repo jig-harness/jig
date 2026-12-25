@@ -3,7 +3,7 @@
  * recorded holder by, on synthetic process tables for the rules and on real
  * processes for the probes.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -434,10 +434,51 @@ console.log(JSON.stringify({
         expect(seen.ownSettled).toBe(true);
         expect(seen.ownOther).toBe(false);
         expect(seen.ownStranger).toBe(false);
-        // At most one read a second while unsettled, none once settled.
+        // A second between reads while unsettled, none once settled.
         expect(seen.calls).toBeLessThanOrEqual(
           2 + Math.ceil(seen.elapsed / 1000),
         );
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "does not start a slow process table again on the next call",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "jig-liveness-own-slow-"));
+      try {
+        const psLog = join(dir, "ps.log");
+        writeFakeProgram(
+          join(dir, "ps"),
+          `#!/bin/sh
+printf 'read\\n' >> ${JSON.stringify(psLog)}
+sleep 1.2
+exit 2
+`,
+        );
+        const child = Bun.spawnSync(
+          [
+            process.execPath,
+            "-e",
+            `
+import { ownIdentity } from ${JSON.stringify(liveness)};
+for (let call = 0; call < 3; call++)
+  if (ownIdentity().start !== "") process.exit(3);
+`,
+          ],
+          {
+            env: {
+              ...process.env,
+              PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
+            },
+            stdout: "pipe",
+            stderr: "pipe",
+          },
+        );
+        expectSpawnExit(child, 0);
+        expect(readFileSync(psLog, "utf8")).toBe("read\n");
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
