@@ -24,8 +24,11 @@ type Check = (value: unknown) => boolean;
 
 const text: Check = (value) => typeof value === "string";
 const whole: Check = (value) => Number.isSafeInteger(value);
-const list: Check = Array.isArray;
-const texts: Check = (value) => Array.isArray(value) && value.every(text);
+const listOf =
+  (check: Check): Check =>
+  (value) =>
+    Array.isArray(value) && value.every(check);
+const texts = listOf(text);
 const oneOf =
   (...allowed: readonly unknown[]): Check =>
   (value) =>
@@ -35,11 +38,22 @@ const maybe =
   (value) =>
     value === undefined || check(value);
 
+const either =
+  (one: Check, other: Check): Check =>
+  (value) =>
+    one(value) || other(value);
+const shaped =
+  (fields: Readonly<Record<string, Check>>): Check =>
+  (value) =>
+    typeof value === "object" &&
+    value !== null &&
+    Object.entries(fields).every(([field, check]) =>
+      check((value as Body)[field]),
+    );
+
 /** The fields that a reader of each kind relies on. */
-const FIELDS: Readonly<
-  Record<Exclude<ViewerRowKind, "request">, Readonly<Record<string, Check>>>
-> = {
-  grant: {
+const FIELDS: Readonly<Record<Exclude<ViewerRowKind, "request">, Check>> = {
+  grant: shaped({
     version: oneOf(1),
     status: oneOf("active", "revoked"),
     principalId: text,
@@ -50,14 +64,26 @@ const FIELDS: Readonly<
     expiresAtMs: whole,
     grantRevision: whole,
     signInEndsAtMs: maybe(whole),
-  },
-  profile: {
+  }),
+  profile: shaped({
     version: oneOf(1),
     email: maybe(text),
     displayName: maybe(text),
-  },
-  "group-mapping": { version: oneOf(1), digest: text, grants: list },
-  token: {
+  }),
+  "group-mapping": shaped({
+    version: oneOf(1),
+    digest: text,
+    grants: listOf(
+      shaped({
+        group: text,
+        repositories: either(oneOf("all"), texts),
+        capabilities: texts,
+        fleetScope: oneOf("none", "all"),
+      }),
+    ),
+    source: maybe(shaped({ issuer: text, groupClaim: text })),
+  }),
+  token: shaped({
     tokenClass: text,
     label: text,
     repositories: texts,
@@ -67,17 +93,19 @@ const FIELDS: Readonly<
     grantRevision: whole,
     requestKey: text,
     sessionHash: maybe(text),
-  },
-  session: { signedInAtMs: whole, groups: maybe(texts) },
+    rotation: maybe(
+      shaped({
+        successorId: text,
+        grantRevision: whole,
+        graceEndsAtMs: whole,
+      }),
+    ),
+  }),
+  session: shaped({ signedInAtMs: whole, groups: maybe(texts) }),
 };
 
-function reads(kind: keyof typeof FIELDS, stored: string): boolean {
-  const body = parseStoredJson(stored);
-  if (typeof body !== "object" || body === null) return false;
-  return Object.entries(FIELDS[kind]).every(([field, check]) =>
-    check((body as Body)[field]),
-  );
-}
+const reads = (kind: keyof typeof FIELDS, stored: string): boolean =>
+  FIELDS[kind](parseStoredJson(stored));
 
 function decodes(row: StoredControl): boolean {
   try {

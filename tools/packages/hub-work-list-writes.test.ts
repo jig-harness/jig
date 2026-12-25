@@ -24,6 +24,8 @@ import {
 
 const CHANGES_PER_SECOND = 20;
 const CHANGES = 100;
+/** A writer that lags further behind does not make the load of the profile. */
+const LEAST_CHANGES_PER_SECOND = 15;
 const LIMIT = 50;
 
 interface Item {
@@ -199,9 +201,11 @@ test("each page of work.list is one state of the sources while they change 20 ti
         ...(cursor ? { pageCursor: cursor } : {}),
       }),
     );
+    // A write that has begun may be decided before its promise says so. One
+    // that begins later can't be in this answer.
+    const latest = begun;
     expect(answer.status).toBe(200);
-    // A write that has begun may be decided before its promise says so.
-    while (states.length <= begun && writing) await Bun.sleep(1);
+    while (states.length <= latest && writing) await Bun.sleep(1);
     const page = answer.payload as unknown as Page;
     const got = {
       items: page.items.map(
@@ -215,7 +219,7 @@ test("each page of work.list is one state of the sources while they change 20 ti
       hasMore: page.page.hasMore,
       totalEstimate: page.page.totalEstimate,
     };
-    const held = states.slice(earliest);
+    const held = states.slice(earliest, latest + 1);
     const match = held.find((one) =>
       Bun.deepEquals(pageOf(one, sort, last), got),
     );
@@ -230,6 +234,7 @@ test("each page of work.list is one state of the sources while they change 20 ti
 
   let walks = 0;
   let pagesBesideWrites = 0;
+  let rate = 0;
   try {
     while (writing) {
       const sort = SORTS[walks % SORTS.length] ?? [];
@@ -264,11 +269,12 @@ test("each page of work.list is one state of the sources while they change 20 ti
     }
   } finally {
     writing = false;
-    const rate = await writer;
+    rate = await writer;
     console.log(
       `${rate.toFixed(1)} changes a second, ${walks} walks, ${pagesBesideWrites} pages beside a write`,
     );
   }
   expect(walks).toBeGreaterThanOrEqual(SORTS.length);
   expect(pagesBesideWrites).toBeGreaterThan(0);
+  expect(rate).toBeGreaterThanOrEqual(LEAST_CHANGES_PER_SECOND);
 }, 120_000);

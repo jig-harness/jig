@@ -14,8 +14,15 @@ import { viewerRowReads } from "../../packages/hub/src/storage/viewer-rows.ts";
 import { instance } from "../design/hub-storage-fixture.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { withProgram } from "./hub-program-install.ts";
-import { signIn, terms } from "./hub-viewer-requests.ts";
-import { cliToken, openWork, storeWork } from "./hub-work-fixture.ts";
+import {
+  browser,
+  issue,
+  refreshOf,
+  signIn,
+  terms,
+  tokens,
+} from "./hub-viewer-requests.ts";
+import { openWork, storeWork } from "./hub-work-fixture.ts";
 import { disposableDatabase } from "./postgres-test-database.ts";
 
 const address = process.env.JIG_HUB_POSTGRES_TEST_URL;
@@ -37,6 +44,14 @@ const request = (id: string, actor: string, body: string) =>
   `INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
    VALUES ('work','${id}','topic','hold','${actor}',1,'${body}')`;
 
+const mapping = (grant: string) =>
+  `{"version":1,"digest":"d","grants":[${grant}]}`;
+const GRANT =
+  '{"group":"ops","repositories":"all","capabilities":["work.read"],"fleetScope":"none"}';
+const token = (rotation: string) =>
+  `{"tokenClass":"cli","label":"laptop","repositories":[],"capabilities":[],"createdAtMs":1,"renewedUntilMs":2,"grantRevision":1,"requestKey":"key","rotation":${rotation}}`;
+const ROTATION = '{"successorId":"next","grantRevision":1,"graceEndsAtMs":2}';
+
 /** Rows that a reader can't read, or would misread, and some that it can. */
 const ROWS = [
   // Cut in the middle, of a release to come, and without its repositories.
@@ -48,7 +63,13 @@ const ROWS = [
   event("viewer-profile", "mended", 2, '{"version":1}'),
   event("viewer-profile", "broken", 1, '{"version":1}'),
   event("viewer-profile", "broken", 2, `{"version":1,"email":["${PRIVATE}"]}`),
+  // A list of grants that holds none, and one without its repositories.
+  event("group-grants", "empty", 1, mapping("null")),
+  event("group-grants", "partial", 1, mapping('{"group":"ops"}')),
+  event("group-grants", "whole", 1, mapping(GRANT)),
   credential("token", "viewer-token", '{"label":"laptop"}'),
+  credential("turned", "viewer-token", token('{"successorId":"next"}')),
+  credential("rotated", "viewer-token", token(ROTATION)),
   credential("session", "viewer-session", "null"),
   credential("open", "viewer-session", '{"signedInAtMs":1}'),
   // A host's credential is no viewer's.
@@ -61,8 +82,9 @@ const ROWS = [
 const FOUND = {
   grant: 3,
   profile: 1,
+  "group-mapping": 2,
   session: 1,
-  token: 1,
+  token: 2,
   request: 1,
 };
 const MAPPING = event("group-grants", "oidc", 1, `["${PRIVATE}"]`);
@@ -75,11 +97,34 @@ test("a store that the Hub wrote has no damaged row, and each damaged one counts
     capabilities: ["work.read", "work.operate", "work.merge"],
     forgeLogin: "alice",
   });
-  await cliToken(hub);
+  const alice = await browser(hub);
+  const { payload } = await tokens(hub, alice, "issue", issue("cli"));
+  // The token that a refresh replaced keeps a record of that.
+  const refreshed = await tokens(
+    hub,
+    alice,
+    "refresh",
+    refreshOf(payload.tokenId, "refresh"),
+  );
+  expect(refreshed.status).toBe(200);
   await signIn(hub);
-  await hub.hub.adoptGroupGrants([]);
+  await hub.hub.adoptGroupGrants(
+    [
+      {
+        group: "ops",
+        repositories: "all",
+        capabilities: ["work.read"],
+        fleetScope: "none",
+      },
+    ],
+    { issuer: "https://issuer.example", groupClaim: "groups" },
+  );
   expect(await hub.hub.damagedViewerRows(turn)).toEqual(new Map());
   storeWork(hub, (db) => {
+    const stored = JSON.stringify(
+      db.query("SELECT scope_body FROM credential").all(),
+    );
+    expect(stored).toContain("graceEndsAtMs");
     for (const row of ROWS) db.run(row);
   });
   expect(Object.fromEntries(await hub.hub.damagedViewerRows(turn))).toEqual(
@@ -104,7 +149,7 @@ test.skipIf(!address)(
     for (const row of [...ROWS, MAPPING]) await database.owner.unsafe(row);
     expect(Object.fromEntries(await damagedViewerRows(turn))).toEqual({
       ...FOUND,
-      "group-mapping": 1,
+      "group-mapping": 3,
     });
   },
   60_000,
@@ -202,7 +247,7 @@ test("the installed Hub logs damaged viewer rows after its start, and serves", a
     const output = run("start", overrides, "internal-defect");
     expect(output).not.toContain("private-person");
     expect(output).toContain(
-      '"fields":{"code":"invalid-database","kind":"group-mapping","rows":1}',
+      '"fields":{"code":"invalid-database","kind":"group-mapping","rows":3}',
     );
   });
 }, 60_000);

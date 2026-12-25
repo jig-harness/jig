@@ -192,6 +192,37 @@ test("the first part keeps room for the health it carries", () => {
     expect(jsonBytes(part)).toBeLessThan(MAX_FEED_REPLY_BYTES + 1_000);
 });
 
+test("the largest record leaves room for the longest cursor and the most rounds", () => {
+  const row = rowOf("w", MAX_RECORD_BYTES - 1_000);
+  const parts = split([row]);
+  assert(!("ok" in parts));
+  const counts = Array.from({ length: 20 }, () => Number.MAX_SAFE_INTEGER);
+  const reply = frame("viewer.batch", {
+    ...parts[0],
+    cursor: "c".repeat(4_096),
+    updates: [
+      {
+        ...("row" in row ? row.row : {}),
+        reviewRounds: {
+          count: Number.MAX_SAFE_INTEGER,
+          keptFromMs: Number.MAX_SAFE_INTEGER,
+          newComments: counts,
+          openComments: counts,
+          comments: Number.MAX_SAFE_INTEGER,
+          partial: true,
+          openThreads: Number.MAX_SAFE_INTEGER,
+          openThreadsRound: Number.MAX_SAFE_INTEGER,
+        },
+      },
+    ],
+    scopeDigest: "0".repeat(64),
+    grantRevision: Number.MAX_SAFE_INTEGER,
+    grantExpiresAtMs: Number.MAX_SAFE_INTEGER,
+    serverTimeMs: Number.MAX_SAFE_INTEGER,
+  });
+  expect(jsonBytes(reply) + 1_000).toBeLessThan(LIMIT);
+});
+
 test("a record that no part can carry is refused by name", () => {
   const refusal = {
     ok: false,

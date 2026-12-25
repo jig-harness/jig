@@ -21,8 +21,9 @@ export type Delta =
 /** Updates and removals in one part of a batch, as the contract allows. */
 const MAX_DELTAS = 200;
 /** What one record may take in a part of its own. The rest of the reply that a
- * client accepts is for the cursor, the grant and a row's review rounds. */
-export const MAX_RECORD_BYTES = viewerReplyLimit("viewer.changes") - 65_536;
+ * client accepts is for what is only known when the part is sent: the cursor
+ * (4 KiB at most), the grant and the row's review rounds (under 2 KiB). */
+export const MAX_RECORD_BYTES = viewerReplyLimit("viewer.changes") - 16_384;
 
 /** Cut the changes by count and by size, in their order. The first part keeps
  * room for the `reserved` bytes it also carries. A record too large to share a
