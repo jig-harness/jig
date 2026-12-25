@@ -927,7 +927,8 @@ person, its own card takes that place for viewers who may see it. Stop does not
 settle the write. If the machine never returns, revoke its host: the write then
 waits for [your decision](#decide-an-effect-that-nothing-settles), and once you
 decided it, the Hub ends the attempt. A machine that comes back later finds the
-attempt closed: it can write nothing for it, and its late report changes nothing.
+attempt closed: it can write nothing for it. Its late report does not change how
+the attempt ended, but the usage in it is still counted.
 
 Relay can approve results only while `dashboardApprovalHosts` names every
 active dispatcher host. Until a new host's ID is added there, the results of
