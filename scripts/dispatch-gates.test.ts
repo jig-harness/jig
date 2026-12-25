@@ -1,19 +1,17 @@
 // Acceptance coverage for dispatched gates (#3545, #3366): the package gate
-// (dropped replay obligation, illegal cross-boundary import), the changed-file
-// ratchet (source-size growth) and the audit each fail locally within the stage
-// budget; multi-hop test reach selection (2+ imports) under the cap; bounded
-// parallel workers (> 1 for several files) with a worker-sized test-lock share.
+// (dropped replay obligation, illegal cross-boundary import) fails locally
+// within the stage budget; multi-hop test reach selection (2+ imports) under
+// the cap; bounded parallel workers (> 1 for several files) with a worker-sized
+// test-lock share. The ratchet and the audit are in the quality file beside it.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   closeSync,
   constants,
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readFileSync,
-  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -33,7 +31,6 @@ import {
 } from "../tools/packages/child.ts";
 import {
   commitAll,
-  copyWorkspace,
   scratchWorkspace,
 } from "../tools/packages/scratch-workspace.ts";
 import {
@@ -43,29 +40,21 @@ import {
   dispatchWorkers,
 } from "./dispatch-gates.ts";
 import {
+  cleanLockEnv,
+  DISPATCHED_DRIVE,
+  dispatchWorkspace,
+  LAUNCH,
+  repoRoot,
+  resetToMain,
+  runStageCaptured,
+} from "./dispatch-gates-fixture.ts";
+import {
   boundOutputHolders,
   checkOutputHolderProbe,
   outputHolders,
 } from "./dispatch-output-holders.ts";
 import { dispatchPlan, gateRun, omittedDispatchChecks } from "./gates.ts";
 
-const repoRoot = join(import.meta.dirname, "..");
-const LAUNCH = {
-  JIG_LAUNCH: "20261218T000000Z-deadbeef",
-  JIG_HOME: process.env.JIG_HOME,
-};
-const DISPATCHED_DRIVE = {
-  JIG_LAUNCH: "drive-pr 3355 driver 2",
-  JIG_DISPATCHED_FROM: LAUNCH.JIG_LAUNCH,
-  JIG_HOME: process.env.JIG_HOME,
-};
-// A stage ends rather than waits: 120 s of wall clock. Its CPU time, which a
-// loaded or throttled host does not raise, stays under 60 s, several times the
-// heaviest stage's. #3545's 5 s developer target: JIG_STAGE_BUDGET_MS=5000
-// (whole ms, 1 to 120000). A stage test's limit, 150 s, adds 30 s for git work.
-const STAGE_BUDGET = process.env.JIG_STAGE_BUDGET_MS ?? "120000";
-const STAGE_BUDGET_MS = Number(STAGE_BUDGET);
-const STAGE_CPU_BUDGET_MS = 60_000;
 // The scratch build is a full package build, not the incremental work the
 // stage budgets measure: it outlives Bun's five-second hook deadline under
 // CPU contention. The warm-up gets what the workspace preparation leaves of
@@ -449,16 +438,6 @@ test("a dispatched run's targeted test stage diffs against the base DRIVE_PR_BAS
   expect(named).not.toContain("./tests/shared.test.ts");
 });
 
-function cleanLockEnv(): Record<string, string | undefined> {
-  const out: Record<string, string | undefined> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (v === undefined || /^(CI|RESOURCE_LOCK_BYPASS|LOCK_[A-Z_]+)$/.test(k))
-      continue;
-    out[k] = v;
-  }
-  return out;
-}
-
 function overlapTestSource(mine: string, peer: string): string {
   if (process.platform === "win32")
     return 'import { expect, test } from "bun:test"; test("ok", () => expect(true).toBe(true));\n';
@@ -680,90 +659,13 @@ describe.skipIf(
     "file-system",
     "the scratch workspace links packages and modules as symlinks",
   ),
-)("dispatched package, ratchet and audit checks on a scratch workspace", () => {
+)("dispatched package checks on a scratch workspace", () => {
   let ws: string;
-
-  function resetToMain(branchName: string): void {
-    runGit(ws, ["checkout", "-q", "-f", "main"]);
-    runGit(ws, ["clean", "-fdq"]);
-    runGit(ws, ["checkout", "-q", "-B", branchName]);
-  }
-
-  function runStageCaptured(
-    stage: {
-      command: string[];
-      env?: Record<string, string | undefined>;
-    },
-    stageEnv?: Record<string, string | undefined>,
-  ) {
-    expect(STAGE_BUDGET).toMatch(/^[1-9][0-9]*$/);
-    expect(STAGE_BUDGET_MS).toBeLessThanOrEqual(120_000);
-    const t0 = performance.now();
-    const spawn = Bun.spawnSync([process.execPath, ...stage.command], {
-      cwd: ws,
-      env: stageEnv ?? stage.env ?? process.env,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const elapsedMs = performance.now() - t0;
-    const cpuMs = Number(spawn.resourceUsage.cpuTime.total) / 1_000;
-    const text = `${spawn.stdout.toString()}${spawn.stderr.toString()}`;
-    if (elapsedMs >= STAGE_BUDGET_MS || cpuMs >= STAGE_CPU_BUDGET_MS)
-      console.error(stage.command, { elapsedMs, cpuMs }, text);
-    expect(elapsedMs).toBeLessThan(STAGE_BUDGET_MS);
-    expect(cpuMs).toBeLessThan(STAGE_CPU_BUDGET_MS);
-    return { spawn, text };
-  }
-
-  function growDisplayPastSourceLimit(): void {
-    const displayPath = join(ws, "packages/app/src/display.ts");
-    const original = readFileSync(displayPath, "utf8");
-    const padding = Array.from({ length: 1005 }, (_, i) => `// line ${i}`);
-    writeFileSync(displayPath, `${original}\n${padding.join("\n")}\n`);
-  }
-
-  function runChangedOnlyRatchet(
-    stageEnv?: Record<string, string | undefined>,
-  ) {
-    const run = gateRun(false, undefined, ws, DISPATCHED_DRIVE);
-    expect(run.dispatch).toBe(true);
-    const ratchetStage = run.stages.find(
-      (s) => s.name === "bun run quality --changed-only",
-    );
-    expect(ratchetStage).toBeDefined();
-    if (!ratchetStage || !("command" in ratchetStage))
-      throw new Error("expected changed-only ratchet command stage");
-    return runStageCaptured(ratchetStage, stageEnv);
-  }
 
   beforeAll(
     async () => {
       const startedAt = performance.now();
-      const scratch = realpathSync.native(
-        mkdtempSync(join(tmpdir(), "jig-dispatch-ws-")),
-      );
-      scratchDirs.push(scratch);
-      ws = join(scratch, "ws");
-      mkdirSync(ws);
-      copyWorkspace(repoRoot, ws);
-      // Add the configuration and ratchet wiring a dispatched run reads.
-      cpSync(join(repoRoot, ".config/jig.yaml"), join(ws, ".config/jig.yaml"));
-      cpSync(join(repoRoot, ".fallowrc.jsonc"), join(ws, ".fallowrc.jsonc"));
-      mkdirSync(join(ws, "tools/quality"), { recursive: true });
-      cpSync(
-        join(repoRoot, "tools/quality/ratchet.jsonc"),
-        join(ws, "tools/quality/ratchet.jsonc"),
-      );
-      mkdirSync(join(ws, "scripts"), { recursive: true });
-      for (const script of ["audit.ts", "generate-protocol.ts"])
-        cpSync(join(repoRoot, "scripts", script), join(ws, "scripts", script));
-      symlinkSync(join(repoRoot, "modules"), join(ws, "modules"), "dir");
-      writeFileSync(
-        join(ws, ".git/info/exclude"),
-        `${readFileSync(join(ws, ".git/info/exclude"), "utf8")}/modules\n`,
-      );
-      commitAll(ws, "add dispatched gate config");
-      runGit(ws, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+      ws = dispatchWorkspace((scratch) => scratchDirs.push(scratch));
       // Warm the package build once so subsequent single-package runs measure
       // the real incremental developer loop.
       await warmPackages(
@@ -854,7 +756,7 @@ describe.skipIf(
   );
 
   test("dispatched run on a package change runs the package gate and fails on a dropped replay obligation within the stage budget", async () => {
-    resetToMain("dropped-obligation");
+    resetToMain(ws, "dropped-obligation");
     const mapPath = join(ws, "packages/boundaries.json");
     const doc = JSON.parse(readFileSync(mapPath, "utf8")) as Record<
       string,
@@ -874,13 +776,13 @@ describe.skipIf(
     if (!pkgStage || !("command" in pkgStage))
       throw new Error("expected packages command stage");
 
-    const res = runStageCaptured(pkgStage);
+    const res = runStageCaptured(ws, pkgStage);
     expectSpawnExit(res.spawn, 1, "dropped replay obligation");
     expect(res.text).toContain("[obligation-removed]");
   }, 150_000);
 
   test("dispatched run on a package change fails on an illegal cross-boundary import into plugin code within the stage budget", async () => {
-    resetToMain("illegal-import");
+    resetToMain(ws, "illegal-import");
     const displayPath = join(ws, "packages/app/src/display.ts");
     const original = readFileSync(displayPath, "utf8");
     writeFileSync(
@@ -895,7 +797,7 @@ describe.skipIf(
     if (!pkgStage || !("command" in pkgStage))
       throw new Error("expected packages command stage");
 
-    const res = runStageCaptured(pkgStage);
+    const res = runStageCaptured(ws, pkgStage);
     expectSpawnExit(res.spawn, 1, "illegal cross-boundary import");
     expect(res.text).toContain("packages: selected @jig/app");
     expect(res.text).toContain("plugin/shared/errors.ts");
@@ -903,7 +805,7 @@ describe.skipIf(
   }, 150_000);
 
   test("dispatched package gate catches an uncommitted illegal cross-boundary import", async () => {
-    resetToMain("uncommitted-illegal-import");
+    resetToMain(ws, "uncommitted-illegal-import");
     const displayPath = join(ws, "packages/app/src/display.ts");
     const original = readFileSync(displayPath, "utf8");
     writeFileSync(
@@ -922,79 +824,9 @@ describe.skipIf(
     if (!pkgStage || !("command" in pkgStage))
       throw new Error("expected packages command stage");
 
-    const res = runStageCaptured(pkgStage, cleanLockEnv());
+    const res = runStageCaptured(ws, pkgStage, cleanLockEnv());
     expectSpawnExit(res.spawn, 1, "uncommitted illegal cross-boundary import");
     expect(res.text).toContain("packages: selected @jig/app");
     expect(res.text).toContain("plugin/shared/errors.ts");
-  }, 150_000);
-
-  test("dispatched run fails locally on a source-size breach within the stage budget (#3545, #3366)", async () => {
-    resetToMain("source-size-breach");
-    growDisplayPastSourceLimit();
-    commitAll(ws, "grow display.ts past the source-size limit");
-
-    const res = runChangedOnlyRatchet();
-    expectSpawnExit(res.spawn, 1, "source-size breach");
-    expect(res.text).toContain("source-size excess-lines");
-    expect(res.text).toContain("packages/app/src/display.ts");
-  }, 150_000);
-
-  test("changed-file ratchet catches uncommitted source-size growth", async () => {
-    resetToMain("uncommitted-source-size-breach");
-    growDisplayPastSourceLimit();
-
-    const res = runChangedOnlyRatchet(cleanLockEnv());
-    expectSpawnExit(res.spawn, 1, "uncommitted source-size breach");
-    expect(res.text).toContain("source-size excess-lines");
-    expect(res.text).toContain("packages/app/src/display.ts");
-  }, 150_000);
-
-  test("dispatched drive round fails locally on an audit finding (#3366)", async () => {
-    resetToMain("audit-finding");
-    const displayPath = join(ws, "packages/app/src/display.ts");
-    const branches = Array.from(
-      { length: 30 },
-      (_, i) => `if (value === ${i}) return "${i}";`,
-    ).join("\n");
-    writeFileSync(
-      displayPath,
-      `${readFileSync(displayPath, "utf8")}\nexport function complexDisplay(value: number): string {\n${branches}\nreturn "";\n}\n`,
-    );
-    commitAll(ws, "add a complex display function");
-
-    const run = gateRun(false, undefined, ws, DISPATCHED_DRIVE);
-    expect(run.dispatch).toBe(true);
-    const auditStage = run.stages.find((s) => s.name === "bun run audit");
-    expect(auditStage).toBeDefined();
-    if (!auditStage || !("command" in auditStage))
-      throw new Error("expected audit command stage");
-
-    const res = runStageCaptured(auditStage);
-    expectSpawnExit(res.spawn, 1, "audit finding");
-    expect(res.text).toContain("complexDisplay");
-  }, 150_000);
-
-  test("audit stage catches an uncommitted audit finding", async () => {
-    resetToMain("uncommitted-audit-finding");
-    const displayPath = join(ws, "packages/app/src/display.ts");
-    const branches = Array.from(
-      { length: 30 },
-      (_, i) => `if (value === ${i}) return "${i}";`,
-    ).join("\n");
-    writeFileSync(
-      displayPath,
-      `${readFileSync(displayPath, "utf8")}\nexport function complexDisplay(value: number): string {\n${branches}\nreturn "";\n}\n`,
-    );
-
-    const run = gateRun(false, undefined, ws, DISPATCHED_DRIVE);
-    expect(run.dispatch).toBe(true);
-    const auditStage = run.stages.find((s) => s.name === "bun run audit");
-    expect(auditStage).toBeDefined();
-    if (!auditStage || !("command" in auditStage))
-      throw new Error("expected audit command stage");
-
-    const res = runStageCaptured(auditStage, cleanLockEnv());
-    expectSpawnExit(res.spawn, 1, "uncommitted audit finding");
-    expect(res.text).toContain("complexDisplay");
   }, 150_000);
 });
