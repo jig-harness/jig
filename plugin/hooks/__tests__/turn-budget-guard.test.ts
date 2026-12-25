@@ -897,7 +897,7 @@ test("hooks.json registers the guard before every tool call through the plugin r
   const entry = group.hooks[0] as Entry;
   expect(entry.type).toBe("command");
   expect(entry.timeout).toBeLessThanOrEqual(15);
-  const scripts = ["shared/drive-pass-start.ts", "hooks/turn-budget-guard.ts"];
+  const scripts = ["runtime/drive-pass-start.ts", "hooks/turn-budget-guard.ts"];
   expect(entry.command).toBe(
     `bun ${scripts.map((file) => `"\${CLAUDE_PLUGIN_ROOT}/${file}"`).join(" ")}`,
   );

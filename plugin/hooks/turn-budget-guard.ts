@@ -79,7 +79,7 @@
  *                              <tmpdir>/jig-turn-budget
  *
  * Registered in hooks.json beside this file, which starts it through
- * ../shared/drive-pass-start.ts; tested in __tests__/.
+ * ../runtime/drive-pass-start.ts; tested in __tests__/.
  */
 import { renameWithRetry } from "../shared/rename-with-retry.ts";
 import {

@@ -82,7 +82,7 @@ test("hook registration expands a plugin root with spaces as one Bun argument", 
   });
   expectSpawnExit(result, 0);
   expect(result.stdout.split("\0").filter(Boolean)).toEqual([
-    `${pluginRoot}/shared/drive-pass-start.ts`,
+    `${pluginRoot}/runtime/drive-pass-start.ts`,
     `${pluginRoot}/hooks/turn-budget-guard.ts`,
   ]);
 });

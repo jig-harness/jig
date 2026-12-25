@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { PASS_GUARD_ENV } from "../turn-budget-guard.ts";
-import { PASS_GUARD_ENV as START_PASS_GUARD_ENV } from "../../shared/drive-pass-start.ts";
+import { PASS_GUARD_ENV as START_PASS_GUARD_ENV } from "../../runtime/drive-pass-start.ts";
 
 const source = join(import.meta.dir, "..", "..");
 const REFUSAL =
@@ -44,12 +44,12 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const FILES = [
   "hooks/hooks.json",
   "hooks/turn-budget-guard.ts",
+  "runtime/drive-pass-start.ts",
   "shared/agent-harness/port.ts",
   "shared/drive-pass-graphql.ts",
   "shared/drive-pass-guard.ts",
   "shared/drive-pass-quoting.ts",
   "shared/drive-pass-shell.ts",
-  "shared/drive-pass-start.ts",
   "shared/dropped.ts",
   "shared/errors.ts",
   "shared/guards.ts",
@@ -63,6 +63,7 @@ const FILES = [
 function pluginCopy(): string {
   const root = mkdtempSync(join(scratch, "plugin 100% #"));
   mkdirSync(join(root, "hooks"));
+  mkdirSync(join(root, "runtime"));
   mkdirSync(join(root, "shared", "agent-harness"), { recursive: true });
   for (const file of FILES) copyFileSync(join(source, file), join(root, file));
   return root;
