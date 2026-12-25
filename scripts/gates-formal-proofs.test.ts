@@ -18,14 +18,24 @@ type WorkflowStep = {
   with?: Record<string, unknown>;
 };
 
+// The formal proof job's legs, one per runner, and the condition each step
+// of theirs carries. A step without one runs in every leg.
+const LEGS = ["lean", "models", "faults"];
+const LEAN_LEG = `\${{ matrix.part == 'lean' }}`;
+const MODELS_LEG = `\${{ matrix.part == 'models' }}`;
+const FAULTS_LEG = `\${{ matrix.part == 'faults' }}`;
+const QUINT_LEGS = `\${{ matrix.part != 'lean' }}`;
+
 // The formal proof job and the gate job that waits for it: the workflow's
 // formal-proofs area, its CI hold, and the Lean toolchain it must not skip.
 async function gatesJobs(): Promise<
   Record<
     string,
     {
+      name?: string;
       if?: string;
       needs?: string | string[];
+      strategy?: { "fail-fast"?: boolean; matrix?: Record<string, unknown> };
       outputs?: Record<string, string>;
       steps?: WorkflowStep[];
     }
@@ -49,6 +59,47 @@ test("the formal proof job runs only for the formal-proofs area, under the CI ho
   expect(formal?.if).toBe(
     `\${{ needs.areas.outputs.formal_selected == 'true' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}`,
   );
+});
+
+test("the formal proof job splits over one leg per check, and every step runs in a leg it names", async () => {
+  const formal = (await gatesJobs())["formal-proofs"];
+  expect(formal?.name).toBe(`formal proofs (linux, \${{ matrix.part }})`);
+  // Every leg reports, so one failure does not hide another.
+  expect(formal?.strategy).toEqual({
+    "fail-fast": false,
+    matrix: { part: LEGS },
+  });
+  // A misspelled leg would skip its step while the job stays green.
+  const steps = formal?.steps ?? [];
+  const conditions = steps.map((step) => step.if ?? "");
+  for (const condition of conditions)
+    for (const [, leg] of condition.matchAll(/matrix\.part [!=]= '([^']*)'/g))
+      expect(LEGS).toContain(leg ?? "");
+  const checks = steps.filter((step) =>
+    /^\s*bun (?:run test|tools\/formal\/(?:check|generate)-)/m.test(
+      step.run ?? "",
+    ),
+  );
+  expect(checks.map((step) => [step.name, step.if])).toEqual([
+    ["Verify Lean 4 proofs and vector freshness", LEAN_LEG],
+    ["Test the proof-dependency checks", LEAN_LEG],
+    ["Check the hosted Hub's bounded models", MODELS_LEG],
+    ["Test the bounded-model checker against real faults", FAULTS_LEG],
+  ]);
+  // The setup a check needs runs in its leg.
+  const condition = (name: string) =>
+    steps.find((step) => step.name === name)?.if;
+  for (const name of [
+    "Restore the pinned Lean 4 toolchain",
+    "Fetch pinned Lean 4 toolchain",
+  ])
+    expect(condition(name), name).toBe(LEAN_LEG);
+  for (const name of [
+    "Read pinned Quint and Apalache versions",
+    "Restore the pinned Quint and Apalache tools",
+    "Fetch the pinned Quint Rust evaluator",
+  ])
+    expect(condition(name), name).toBe(QUINT_LEGS);
 });
 
 test("a selected formal proof job must pass, and cannot skip its Lean requirement", async () => {
@@ -155,14 +206,12 @@ test("the Quint and Apalache cache keys on pinned tool versions with restore-key
 
   const versions = steps[versionsIdx];
   expect(versions?.id).toBe("quint-tools");
-  expect(versions?.if).toBeUndefined();
   expect(versions?.run).toBe(
     "bun tools/formal/fetch-quint-evaluator.ts --github-outputs",
   );
 
   const cache = steps[cacheIdx];
   expect(cache?.id).toBe("quint-cache");
-  expect(cache?.if).toBeUndefined();
   expect(cache?.with?.path).toBe("~/.quint");
   expect(cache?.with?.key).toBe(
     `quint-\${{ runner.os }}-\${{ runner.arch }}-\${{ steps.quint-tools.outputs.quint }}-\${{ steps.quint-tools.outputs.apalache }}`,
@@ -172,7 +221,6 @@ test("the Quint and Apalache cache keys on pinned tool versions with restore-key
   );
 
   const fetcher = steps[fetchIdx];
-  expect(fetcher?.if).toBeUndefined();
   expect(fetcher?.run).toBe("bun tools/formal/fetch-quint-evaluator.ts");
   expect(fetcher?.env?.QUINT_CACHE_HIT).toBe(
     `\${{ steps.quint-cache.outputs.cache-hit }}`,
@@ -183,6 +231,8 @@ test("the model run record is uploaded from its hidden directory", async () => {
   const upload = ((await gatesJobs())["formal-proofs"]?.steps ?? []).find(
     (step) => step.with?.name === "hub-model-run-record",
   );
+  // Only this leg writes the record, and it is kept when a check fails.
+  expect(upload?.if).toBe(`\${{ always() && matrix.part == 'models' }}`);
   expect(upload?.with?.path).toBe(".context/hub-models");
   // The uploader skips a dot-prefixed directory unless told to include it.
   expect(upload?.with?.["include-hidden-files"]).toBe(true);

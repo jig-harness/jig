@@ -135,7 +135,7 @@ describe("failed producer jobs", () => {
           failedJob(1, []),
           {
             ...failedJob(1, []),
-            name: "formal proofs (linux)",
+            name: "formal proofs (linux, lean)",
           },
         ]),
         30_000,

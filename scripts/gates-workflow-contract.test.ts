@@ -157,7 +157,7 @@ test("a non-nightly step may attribute audit records only to its own job leg nam
   ).toBe(true);
   for (const producer of [
     GATE_SET_PRODUCER,
-    "formal proofs (linux)",
+    `formal proofs (linux, \${{ matrix.part }})`,
     `packages (linux, \${{ matrix.shard }})`,
   ] as const)
     expect(
@@ -172,6 +172,8 @@ test("a non-nightly step may attribute audit records only to its own job leg nam
     "gates (linux, checks)",
     "gates (linux, tests, 1)",
     "drive-pr suite (linux, 1/4)",
+    "formal proofs (linux)",
+    "formal proofs (linux, lean)",
     `drive-pr suite (linux, \${{ matrix.shard }}/3)`,
     "",
     1,
