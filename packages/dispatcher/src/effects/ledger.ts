@@ -671,7 +671,7 @@ export function effectLedger(options: LedgerOptions) {
     begun: EffectTry,
     isRepeat: boolean,
     signal?: AbortSignal,
-  ): Promise<Asked & { readonly anchorSeq?: number | undefined }> {
+  ): Promise<Asked & { readonly anchorSeq?: number }> {
     let effect = begun;
     try {
       const { reservationId, expiresAtMs } = await hub.reserve(
@@ -692,7 +692,7 @@ export function effectLedger(options: LedgerOptions) {
           effect: journal.move(effect, "not-started", { code: LATE }),
           lapsed: true,
         };
-      return { effect, anchorSeq: lastAnchoredJournalSeq };
+      return { effect, anchorSeq: lastAnchoredJournalSeq ?? 0 };
     } catch (error) {
       return unreserved(effect, error, signal);
     }
