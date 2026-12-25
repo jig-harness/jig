@@ -42,11 +42,54 @@ const ROOT = join(import.meta.dirname, "../..");
 /** Longer than ADOPT_MS (10 s), cooldowns (10 s), fetch timeouts (8 s), and backoff (4 s). */
 const OUTAGE_MS = 12_500;
 const STATE_WAIT_MS = 30_000;
+const OUTAGE_TEST_MS = 60_000;
+const WORKER_OFF_TEST_MS = 45_000;
+/** Room kept inside a test's own limit to report a stall and close the stack. */
+const REPORT_MS = 8_000;
+const SUMMARY_WAIT_MS = 2_000;
+const NAVIGATION_ERROR = /context.*destroyed|navigation|frame was detached/i;
 const PAGE_BUILDS_KEY = "jig-test-page-builds";
 const REQUIRE_WEBKIT = process.env.JIG_REQUIRE_WEBKIT === "1";
 
 let builtDir = "";
 let baseRelay: ReturnType<typeof loadRelay>;
+/** Before Bun's own limit for the running test, so a wait names its step. */
+let testDeadline = Number.POSITIVE_INFINITY;
+
+function withinBudget(
+  limitMs: number,
+  run: () => Promise<void>,
+): () => Promise<void> {
+  return async () => {
+    testDeadline = Date.now() + limitMs - REPORT_MS;
+    try {
+      await run();
+    } finally {
+      testDeadline = Number.POSITIVE_INFINITY;
+    }
+  };
+}
+
+/** A Playwright timeout that ends inside the running test's budget. */
+function budgetMs(limitMs: number): number {
+  return Math.max(1, Math.min(limitMs, testDeadline - Date.now()));
+}
+
+/** Settles with `late` after `ms`, so a pending page promise cannot outlast a wait. */
+async function settleWithin<T>(
+  work: Promise<T>,
+  ms: number,
+): Promise<T | "late"> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((resolve) => {
+    timer = setTimeout(resolve, Math.max(0, ms), "late");
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 beforeAll(async () => {
   await prepareProtocol();
@@ -61,24 +104,51 @@ afterAll(() => {
 
 async function pageBuildSummary(page: Page): Promise<string> {
   try {
-    return await page.evaluate((key) => {
-      const root = document.documentElement;
-      const device = root?.getAttribute("data-device-build") ?? "none";
-      const dashboard = root?.getAttribute("data-dashboard-build") ?? "none";
-      let recorded: unknown;
-      try {
-        const raw = sessionStorage.getItem(key);
-        recorded = raw ? JSON.parse(raw) : undefined;
-      } catch {
-        recorded = undefined;
-      }
-      const shown = `the page shows device build ${device} and dashboard build ${dashboard}`;
-      return Array.isArray(recorded)
-        ? `${shown}; it recorded ${JSON.stringify(recorded)}`
-        : shown;
-    }, PAGE_BUILDS_KEY);
+    const summary = await settleWithin(readPageBuilds(page), SUMMARY_WAIT_MS);
+    return summary === "late"
+      ? `the page build could not be read within ${SUMMARY_WAIT_MS} ms`
+      : summary;
   } catch (error) {
     return `the page build could not be read (${error instanceof Error ? error.message : String(error)})`;
+  }
+}
+
+async function readPageBuilds(page: Page): Promise<string> {
+  return page.evaluate((key) => {
+    const root = document.documentElement;
+    const device = root?.getAttribute("data-device-build") ?? "none";
+    const dashboard = root?.getAttribute("data-dashboard-build") ?? "none";
+    let recorded: unknown;
+    try {
+      const raw = sessionStorage.getItem(key);
+      recorded = raw ? JSON.parse(raw) : undefined;
+    } catch {
+      recorded = undefined;
+    }
+    const shown = `the page shows device build ${device} and dashboard build ${dashboard}`;
+    return Array.isArray(recorded)
+      ? `${shown}; it recorded ${JSON.stringify(recorded)}`
+      : shown;
+  }, PAGE_BUILDS_KEY);
+}
+
+/** One bounded sample: `late` when it did not settle in time, false while navigating. */
+async function observeOnce(
+  page: Page,
+  observe: () => Promise<boolean>,
+  ms: number,
+): Promise<boolean | "late"> {
+  try {
+    return await settleWithin(observe(), ms);
+  } catch (error) {
+    // A navigation can replace the execution context while sampling it.
+    if (
+      page.isClosed() ||
+      !(error instanceof Error) ||
+      !NAVIGATION_ERROR.test(error.message)
+    )
+      throw error;
+    return false;
   }
 }
 
@@ -87,19 +157,10 @@ async function waitForPageState(
   what: string,
   observe: () => Promise<boolean>,
 ): Promise<void> {
-  const deadline = Date.now() + STATE_WAIT_MS;
+  const deadline = Math.min(Date.now() + STATE_WAIT_MS, testDeadline);
   for (;;) {
-    try {
-      if (await observe()) return;
-    } catch (error) {
-      // A navigation can replace the execution context while sampling it.
-      if (page.isClosed()) throw error;
-      if (
-        !(error instanceof Error) ||
-        !/context.*destroyed|navigation|frame was detached/i.test(error.message)
-      )
-        throw error;
-    }
+    const left = deadline - Date.now();
+    if (left > 0 && (await observeOnce(page, observe, left)) === true) return;
     if (Date.now() >= deadline) {
       throw new Error(
         `Timed out waiting for ${what}; ${await pageBuildSummary(page)}`,
@@ -122,13 +183,14 @@ async function recordPageBuilds(page: Page): Promise<void> {
       const deviceBuild = root.getAttribute("data-device-build");
       const dashboardBuild = root.getAttribute("data-dashboard-build");
       if (deviceBuild === null && dashboardBuild === null) return;
-      recorded = true;
       try {
         const raw = sessionStorage.getItem(key);
         const prior: unknown = raw ? JSON.parse(raw) : [];
         const builds: unknown[] = Array.isArray(prior) ? prior : [];
         builds.push({ deviceBuild, dashboardBuild });
         sessionStorage.setItem(key, JSON.stringify(builds));
+        // Only a stored entry counts, so a later lifecycle event retries a refusal.
+        recorded = true;
       } catch {
         // A document leaving the page can be refused storage.
       }
@@ -291,7 +353,7 @@ async function runNewBuildOutage(browser: Browser): Promise<void> {
     step = "the initial dashboard to reach Live";
     await idlePage
       .getByText("Live", { exact: true })
-      .waitFor({ timeout: 20_000 });
+      .waitFor({ timeout: budgetMs(20_000) });
     step = "the initial service worker to activate";
     await waitForActiveWorker(idlePage);
 
@@ -304,7 +366,7 @@ async function runNewBuildOutage(browser: Browser): Promise<void> {
     step = "the second tab to reach Live";
     await busyPage
       .getByText("Live", { exact: true })
-      .waitFor({ timeout: 20_000 });
+      .waitFor({ timeout: budgetMs(20_000) });
     await busyPage.evaluate(() => {
       const dialog = document.createElement("dialog");
       dialog.setAttribute("open", "");
@@ -337,7 +399,7 @@ async function runNewBuildOutage(browser: Browser): Promise<void> {
     step = "the adopted idle tab to reach Live";
     await idlePage
       .getByText("Live", { exact: true })
-      .waitFor({ timeout: 20_000 });
+      .waitFor({ timeout: budgetMs(20_000) });
     step = "the idle tab's adoption reload";
     expect(
       await idlePage.locator("body").getAttribute("data-relay-version"),
@@ -352,7 +414,7 @@ async function runNewBuildOutage(browser: Browser): Promise<void> {
     watchedPage = busyPage;
     await busyPage
       .getByText("Live", { exact: true })
-      .waitFor({ timeout: 20_000 });
+      .waitFor({ timeout: budgetMs(20_000) });
     step = "the busy tab to keep its open dialog and device build";
     expect(
       await busyPage.evaluate(() => ({
@@ -374,14 +436,14 @@ async function runNewBuildOutage(browser: Browser): Promise<void> {
     step = "the idle tab to show the feed down";
     await idlePage
       .getByText("Live", { exact: true })
-      .waitFor({ state: "hidden", timeout: 10_000 });
+      .waitFor({ state: "hidden", timeout: budgetMs(10_000) });
     swRequests = 0;
     helloRequests = 0;
     await serve(sameScratch, nextRelay);
     step = "the idle tab to return to Live on the same build";
     await idlePage
       .getByText("Live", { exact: true })
-      .waitFor({ timeout: 20_000 });
+      .waitFor({ timeout: budgetMs(20_000) });
     step = "the same-build reconnect to request no worker update";
     expect(helloRequests).toBeGreaterThanOrEqual(1);
     await Bun.sleep(1_000);
@@ -470,7 +532,9 @@ async function runWorkerOffOutage(
     step = "the initial dashboard to show";
     await page.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
     step = "the initial dashboard to reach Live";
-    await page.getByText("Live", { exact: true }).waitFor({ timeout: 20_000 });
+    await page
+      .getByText("Live", { exact: true })
+      .waitFor({ timeout: budgetMs(20_000) });
     step = "the initial service worker to activate";
     await waitForActiveWorker(page);
 
@@ -524,7 +588,7 @@ async function runWorkerOffOutage(
         step = "the worker-off network page to attach its relay script";
         await page
           .locator('script[src="./relay.js"]')
-          .waitFor({ state: "attached" });
+          .waitFor({ state: "attached", timeout: budgetMs(STATE_WAIT_MS) });
       }
       step = "the worker-off page's build and load count";
       await page.waitForLoadState("domcontentloaded");
@@ -540,7 +604,7 @@ async function runWorkerOffOutage(
       step = "the dashboard to return to Live after the worker off";
       await page
         .getByText("Live", { exact: true })
-        .waitFor({ timeout: 20_000 });
+        .waitFor({ timeout: budgetMs(20_000) });
       step = "the worker-off recovery to request no worker script";
       expect(swScriptRequests).toBe(0);
       expect(swRequests).toBeLessThanOrEqual(2);
@@ -564,15 +628,15 @@ async function verifyOutageRecovery(browser: Browser): Promise<void> {
 
 test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
   "Chromium adopts a new build or worker kill switch after a Hub outage longer than every adoption limit",
-  async () => {
+  withinBudget(OUTAGE_TEST_MS, async () => {
     const browser = await chromium.launch(browserLaunchOptions());
     try {
       await verifyOutageRecovery(browser);
     } finally {
       await browser.close();
     }
-  },
-  60_000,
+  }),
+  OUTAGE_TEST_MS,
 );
 
 const webkitPath = webkitExecutable();
@@ -581,7 +645,7 @@ test.skipIf(
     (!webkitPath && !REQUIRE_WEBKIT),
 )(
   "WebKit adopts a new build or worker kill switch after a Hub outage longer than every adoption limit",
-  async () => {
+  withinBudget(OUTAGE_TEST_MS, async () => {
     assert(
       webkitPath,
       "JIG_REQUIRE_WEBKIT=1 is set but no Playwright WebKit binary was found",
@@ -592,41 +656,43 @@ test.skipIf(
     } finally {
       await browser.close();
     }
-  },
-  60_000,
+  }),
+  OUTAGE_TEST_MS,
 );
 
-test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
-  "Chromium honors delayed worker-off while the feed stays down",
-  async () => {
-    const browser = await chromium.launch(browserLaunchOptions());
-    try {
-      await runWorkerOffOutage(browser, "without-feed");
-      await runWorkerOffOutage(browser, "with-draft");
-    } finally {
-      await browser.close();
-    }
-  },
-  45_000,
-);
+// One test per run, so each run has the whole limit and a stalled wait can
+// still report its step before Bun ends the test.
+for (const mode of ["without-feed", "with-draft"] as const) {
+  test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
+    `Chromium honors delayed worker-off while the feed stays down (${mode})`,
+    withinBudget(WORKER_OFF_TEST_MS, async () => {
+      const browser = await chromium.launch(browserLaunchOptions());
+      try {
+        await runWorkerOffOutage(browser, mode);
+      } finally {
+        await browser.close();
+      }
+    }),
+    WORKER_OFF_TEST_MS,
+  );
 
-test.skipIf(
-  skipsOnWindows("file-system", "front uses a Unix socket") ||
-    (!webkitPath && !REQUIRE_WEBKIT),
-)(
-  "WebKit honors delayed worker-off while the feed stays down",
-  async () => {
-    assert(
-      webkitPath,
-      "JIG_REQUIRE_WEBKIT=1 is set but no Playwright WebKit binary was found",
-    );
-    const browser = await webkit.launch({ executablePath: webkitPath });
-    try {
-      await runWorkerOffOutage(browser, "without-feed");
-      await runWorkerOffOutage(browser, "with-draft");
-    } finally {
-      await browser.close();
-    }
-  },
-  45_000,
-);
+  test.skipIf(
+    skipsOnWindows("file-system", "front uses a Unix socket") ||
+      (!webkitPath && !REQUIRE_WEBKIT),
+  )(
+    `WebKit honors delayed worker-off while the feed stays down (${mode})`,
+    withinBudget(WORKER_OFF_TEST_MS, async () => {
+      assert(
+        webkitPath,
+        "JIG_REQUIRE_WEBKIT=1 is set but no Playwright WebKit binary was found",
+      );
+      const browser = await webkit.launch({ executablePath: webkitPath });
+      try {
+        await runWorkerOffOutage(browser, mode);
+      } finally {
+        await browser.close();
+      }
+    }),
+    WORKER_OFF_TEST_MS,
+  );
+}
