@@ -8,7 +8,7 @@ import type { Finding } from "../../lib/findings.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { byCodeUnit } from "../../plugin/shared/code-unit-order.ts";
 import { artifactFiles } from "./build-package.ts";
-import { readSnapshot } from "./boundaries.ts";
+import { readSnapshot, TURBO_JSON } from "./boundaries.ts";
 import {
   artifactDigest,
   clearEvidence,
@@ -20,7 +20,13 @@ import {
 import { worktreeSource } from "./git-source.ts";
 import { reconcile } from "./reconcile.ts";
 import type { EvidenceKey } from "./select.ts";
-import { plannedTasks, type RunResult, runTasks } from "./turbo.ts";
+import {
+  plannedTasks,
+  type RunResult,
+  runTasks,
+  turboCommand,
+  turboEnv,
+} from "./turbo.ts";
 
 /** Run the tasks for `packages` (all when undefined) from clear evidence. */
 export async function runFresh(
@@ -43,6 +49,16 @@ export async function runPassing(
     `turbo in ${root}`,
   );
   return ran;
+}
+
+/** Builds every package and runs no other task: what another copy of the same
+ * sources is compared with takes an eighth of a whole run. */
+export function buildArtifacts(root: string): void {
+  const ran = Bun.spawnSync(
+    [...turboCommand(root), "run", "build", `--root-turbo-json=${TURBO_JSON}`],
+    { cwd: root, env: turboEnv() },
+  );
+  expectSpawnExit(ran, 0, `turbo in ${root}`);
 }
 
 /** The tasks of this name that a run restored from the cache. */

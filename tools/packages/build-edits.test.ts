@@ -11,6 +11,7 @@ import { checkoutCopies } from "./scratch-workspace.ts";
 import { selectEvidence } from "./select.ts";
 import {
   artifactDigests,
+  buildArtifacts,
   CONSUMERS,
   reconcileDisk,
   runPassing,
@@ -30,12 +31,12 @@ describe.skipIf(
   /** What a clean build of the unedited copy made, here as in another folder. */
   let base: Record<string, string>;
   beforeAll(async () => {
-    edits = copies.copyOf("edits");
+    edits = copies.copyOf("build-edits").ws;
     head = git(edits, ["rev-parse", "HEAD"]).trim();
     await runPassing(edits);
     base = artifactDigests(edits);
-    const independent = copies.copyOf("clean");
-    await runPassing(independent);
+    const independent = copies.copyOf("build-clean").ws;
+    buildArtifacts(independent);
     expect(base).toEqual(artifactDigests(independent));
   }, SLOW);
   afterAll(copies.remove);

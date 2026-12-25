@@ -8,7 +8,12 @@ import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import { readSnapshot } from "./boundaries.ts";
 import { worktreeSource } from "./git-source.ts";
 import { checkoutCopies } from "./scratch-workspace.ts";
-import { artifactDigests, restored, runPassing } from "./workspace-run.ts";
+import {
+  artifactDigests,
+  buildArtifacts,
+  restored,
+  runPassing,
+} from "./workspace-run.ts";
 
 const SLOW = 240_000;
 
@@ -24,11 +29,11 @@ describe.skipIf(
   test(
     "a plugin release or a harness release leaves every hub-line artifact digest unchanged",
     async () => {
-      const ws = copies.copyOf("releases");
+      const ws = copies.copyOf("build-releases").ws;
       await runPassing(ws);
       const base = artifactDigests(ws);
-      const independent = copies.copyOf("clean");
-      await runPassing(independent);
+      const independent = copies.copyOf("build-clean").ws;
+      buildArtifacts(independent);
       expect(base).toEqual(artifactDigests(independent));
       const map = readSnapshot(worktreeSource(ws)).map;
       const hubLine = Object.values(map.lines)

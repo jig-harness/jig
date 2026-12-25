@@ -276,16 +276,16 @@ export function scratchWorkspace(
   };
 }
 
-/** Copies of this checkout for one test file: `copyOf` makes one and returns
- * its folder, `remove` clears them all. */
+/** Copies of this checkout for one test file: `copyOf` makes one, `remove`
+ * clears them all. */
 export function checkoutCopies() {
+  const checkout = join(import.meta.dirname, "..", "..");
   const scratches: string[] = [];
   return {
-    copyOf(name: string): string {
-      const checkout = join(import.meta.dirname, "..", "..");
-      const { scratch, ws } = scratchWorkspace(checkout, `jig-build-${name}-`);
-      scratches.push(scratch);
-      return ws;
+    copyOf(name: string): ScratchCopy {
+      const copy = scratchWorkspace(checkout, `jig-${name}-`);
+      scratches.push(copy.scratch);
+      return copy;
     },
     remove() {
       for (const scratch of scratches)
