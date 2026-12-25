@@ -3,6 +3,7 @@
 // withholding on grant changes, and compatibility with older clients.
 import { expect, test } from "bun:test";
 import {
+  CYCLE_MEDIAN_HEADER,
   HEALTH_TOTALS_PATH,
   isHealthTotalsReply,
   type HealthTotalsReply,
@@ -104,7 +105,10 @@ test("health.totals returns 7-day and 14-day series with gaps, never zeros, and 
   // Older client hello continues working unchanged.
   expect(await hello(hub, asAlice)).toMatchObject({ status: 200 });
 
-  const askTotals = async (days: 7 | 14, headers = asAlice) => {
+  const askTotals = async (
+    days: 7 | 14,
+    headers: Readonly<Record<string, string>> = asAlice,
+  ) => {
     const res = await fetch(
       `${hub.listeners.feed?.origin}${HEALTH_TOTALS_PATH}`,
       {
@@ -122,6 +126,14 @@ test("health.totals returns 7-day and 14-day series with gaps, never zeros, and 
   const seven = await askTotals(7);
   expect(seven.status).toBe(200);
   expect(isHealthTotalsReply(seven.body)).toBe(true);
+  // A client that does not ask for the median would refuse to read it.
+  expect(seven.body.payload).not.toHaveProperty("cycleMedian");
+  const asking = await askTotals(7, { ...asAlice, [CYCLE_MEDIAN_HEADER]: "1" });
+  expect(isHealthTotalsReply(asking.body)).toBe(true);
+  expect(asking.body.payload.cycleMedian).toEqual({
+    kind: "absent",
+    missing: 2,
+  });
   expect(seven.body.payload.series).toHaveLength(7);
   expect(seven.body.payload.covers).toEqual([REPO_A.repoId, REPO_B.repoId]);
   // Days 0..5 have no evidence => absent gap (never measured 0).

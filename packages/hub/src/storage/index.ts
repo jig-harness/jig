@@ -176,6 +176,7 @@ export type {
   MeasurementReader,
 } from "./measurement/boundary.ts";
 export type { ConfirmedCharge } from "./measurement/charges.ts";
+export type { MedianValue } from "./measurement/cycle-times.ts";
 export type { MeasuredRow } from "./measurement/measured-row.ts";
 export type {
   EvidenceQuery,

@@ -30,6 +30,7 @@ import { type Evidence, fields, newestSql, readEvidence } from "./model.ts";
 import { DAY_MS, horizons } from "./periods.ts";
 import { tokenLines } from "./run-parts.ts";
 import { isDisputed } from "./samples.ts";
+import { medianOf } from "./stats.ts";
 
 type Stage = Exclude<DeliveryStage, "all">;
 
@@ -188,20 +189,9 @@ const totalOf = (uses: readonly AttemptUse[]) =>
   );
 
 function spread(values: readonly number[]): DeliverySpread {
-  if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const middle = sorted.length >> 1;
-  const median =
-    sorted.length % 2 === 1
-      ? (sorted[middle] as number)
-      : Math.round(
-          ((sorted[middle - 1] as number) + (sorted[middle] as number)) / 2,
-        );
-  return {
-    median,
-    min: sorted[0] as number,
-    max: sorted.at(-1) as number,
-  };
+  const median = medianOf(values);
+  if (median === undefined) return null;
+  return { median, min: Math.min(...values), max: Math.max(...values) };
 }
 
 function figuresOf(
