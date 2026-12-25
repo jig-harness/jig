@@ -21,8 +21,9 @@ const BACKUPS = 50;
 // A restore replays every write made after its backup. The writers cannot slow
 // down to shorten that: a backup only meets the race when writes land between
 // its reads of the log. So the log is copied after every second backup, and a
-// backup is restored from the next copy, with the writes that raced it. The
-// first and every tenth are restored from the log that the killed Hub left.
+// backup is restored from the next copy, with the writes that raced it. Of
+// those that succeeded, the first, every tenth after it and the last are
+// restored from the log that the killed Hub left, with all later writes.
 const BACKUPS_PER_LOG = 2;
 const FINAL_LOG_EVERY = 10;
 // Provision, serve, 20 dispatches, 50 concurrent-load backup processes, and up
@@ -151,45 +152,46 @@ test(
                 }
               })();
 
-              // Wait until both partitions are actively writing.
-              const readyAt = performance.now() + 10_000;
-              while (
-                (dirWrites < 5 || workWrites < 5) &&
-                performance.now() < readyAt
-              )
-                await Bun.sleep(20);
-              expect(dirWrites).toBeGreaterThanOrEqual(5);
-              expect(workWrites).toBeGreaterThanOrEqual(5);
+              try {
+                // Wait until both partitions are actively writing.
+                const readyAt = performance.now() + 10_000;
+                while (
+                  (dirWrites < 5 || workWrites < 5) &&
+                  performance.now() < readyAt
+                )
+                  await Bun.sleep(20);
+                expect(dirWrites).toBeGreaterThanOrEqual(5);
+                expect(workWrites).toBeGreaterThanOrEqual(5);
 
-              for (let k = 1; k <= BACKUPS; k++) {
-                const target = join(cwd, `busy-backup-${k}.sqlite`);
-                const copy = join(
-                  cwd,
-                  `log-${Math.ceil(k / BACKUPS_PER_LOG)}.sqlite`,
-                );
-                const isOnFinalLog = k === 1 || k % FINAL_LOG_EVERY === 0;
-                const log = isOnFinalLog ? logPath : copy;
-                const result = await runBeside("backup", { overrides }, [
-                  target,
-                ]);
-                if (result.exitCode === 0) {
-                  expect(existsSync(target)).toBe(true);
-                  succeeded.push({ file: target, log });
-                } else {
-                  expect(result.stderr).toContain("hub-busy");
-                  expect(result.stderr).not.toContain("recovery-unsafe");
-                  expect(result.stderr).not.toContain("Stop the Hub");
-                  expect(result.stderr).not.toContain("main.js restore");
-                  expect(existsSync(target)).toBe(false);
-                  busy.push(result.stderr.trim());
+                for (let k = 1; k <= BACKUPS; k++) {
+                  const target = join(cwd, `busy-backup-${k}.sqlite`);
+                  const log = join(
+                    cwd,
+                    `log-${Math.ceil(k / BACKUPS_PER_LOG)}.sqlite`,
+                  );
+                  const result = await runBeside("backup", { overrides }, [
+                    target,
+                  ]);
+                  if (result.exitCode === 0) {
+                    expect(existsSync(target)).toBe(true);
+                    succeeded.push({ file: target, log });
+                  } else {
+                    expect(result.stderr).toContain("hub-busy");
+                    expect(result.stderr).not.toContain("recovery-unsafe");
+                    expect(result.stderr).not.toContain("Stop the Hub");
+                    expect(result.stderr).not.toContain("main.js restore");
+                    expect(existsSync(target)).toBe(false);
+                    busy.push(result.stderr.trim());
+                  }
+                  if (k % BACKUPS_PER_LOG === 0) {
+                    copyDatabase(logPath, log);
+                    adoptRehearsalCopy(log);
+                  }
                 }
-                if (k % BACKUPS_PER_LOG === 0) {
-                  copyDatabase(logPath, copy);
-                  adoptRehearsalCopy(copy);
-                }
+              } finally {
+                writing = false;
+                await Promise.all([writerHost, writerWork]);
               }
-              writing = false;
-              await Promise.all([writerHost, writerWork]);
             },
             { ...start, crash: true },
           );
@@ -207,7 +209,10 @@ test(
             },
           };
           const epochs = new Map<string, number>();
-          for (const { file, log } of succeeded) {
+          for (const [index, { file, log: copy }] of succeeded.entries()) {
+            const isOnFinalLog =
+              index % FINAL_LOG_EVERY === 0 || index === succeeded.length - 1;
+            const log = isOnFinalLog ? logPath : copy;
             const expectedEpoch = (epochs.get(log) ?? 0) + 1;
             epochs.set(log, expectedEpoch);
             expect(await restoreCopy(file, log, storage)).toBe(expectedEpoch);

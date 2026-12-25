@@ -42,8 +42,9 @@ let light: ScratchCopy;
  */
 function lightWorkspace(): ScratchCopy {
   const copy = scratchWorkspace(root, "jig-check-light-");
-  const check = join(copy.ws, "tools", "packages", "artifact-check.ts");
-  renameSync(check, check.replace(".ts", "-whole.ts"));
+  const tools = join(copy.ws, "tools", "packages");
+  const check = join(tools, "artifact-check.ts");
+  renameSync(check, join(tools, "artifact-check-whole.ts"));
   writeFileSync(
     check,
     `export * from "./artifact-check-whole.ts";\nexport const artifactProblems = (): string[] => [];\n`,
@@ -320,7 +321,7 @@ describe.skipIf(
   test(
     "HEAD at the merge base runs everything under CI and nothing locally",
     () => {
-      const { ws } = light;
+      const { ws } = whole;
       git(ws, ["checkout", "-q", "main"]);
       const ci = checkIn(ws, "true", "--base", "main");
       expectSpawnExit(ci, 0, "CI");

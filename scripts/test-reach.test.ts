@@ -421,3 +421,14 @@ test("Jig's test startup excludes outbound and records modules and stays within 
   ).toEqual([]);
   expect(startup?.length).toBeLessThanOrEqual(52);
 });
+
+test("the scripts a dispatched gate run is tested with reach both of its test files", () => {
+  const root = resolve(import.meta.dir, "..");
+  const { tests } = testReach(
+    ["scripts/audit.ts"],
+    repoFiles(root),
+    fileReader(root),
+  );
+  expect(tests).toContain("scripts/dispatch-gates.test.ts");
+  expect(tests).toContain("scripts/dispatch-gates-quality.test.ts");
+});

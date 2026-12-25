@@ -75,6 +75,11 @@ test("the configured review command accepts Jig's catalog and runs the full gate
   // A plan the reach walk narrows is the same in both too.
   const walked = "packages/harness/src/skills/explain/sheet.ts\r\n\r\n";
   expect(planned(walked)).toEqual(printed(walked));
+  // So is one that asks for a proof review.
+  const proof = "formal/lakefile.toml\n";
+  const proved = printed(proof);
+  expect(proved.reviewSkills).toContain("proof-review");
+  expect(planned(proof)).toEqual(proved);
   expect(plan.areas).toContain("drive-pr");
   expect(plan.reviewSkills).toEqual([]);
   expect(plan.postDeploy).toEqual([]);

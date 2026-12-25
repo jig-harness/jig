@@ -13,13 +13,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { git as runGit } from "../tools/plugin/artifact.ts";
+import { git as runGit } from "../../tools/plugin/artifact.ts";
 import {
   commitAll,
   copyWorkspace,
-} from "../tools/packages/scratch-workspace.ts";
+} from "../../tools/packages/scratch-workspace.ts";
 
-export const repoRoot = join(import.meta.dirname, "..");
+export const repoRoot = join(import.meta.dirname, "..", "..");
 export const LAUNCH = {
   JIG_LAUNCH: "20261218T000000Z-deadbeef",
   JIG_HOME: process.env.JIG_HOME,

@@ -47,7 +47,7 @@ import {
   repoRoot,
   resetToMain,
   runStageCaptured,
-} from "./dispatch-gates-fixture.ts";
+} from "./test-helpers/dispatch-gates-fixture.ts";
 import {
   boundOutputHolders,
   checkOutputHolderProbe,

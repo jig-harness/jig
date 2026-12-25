@@ -13,7 +13,7 @@ import {
   dispatchWorkspace,
   resetToMain,
   runStageCaptured,
-} from "./dispatch-gates-fixture.ts";
+} from "./test-helpers/dispatch-gates-fixture.ts";
 import { gateRun } from "./gates.ts";
 
 const scratchDirs: string[] = [];

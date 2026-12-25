@@ -25,7 +25,7 @@ describe("Claude model choices at launch", () => {
       EXPECTED_CONTEXT_WINDOW: "200000",
     });
     expect(launchedModels(argv)).toEqual(["opus", "opus"]);
-    expect(log).toContain("pass model: opus (");
+    expect(log).toMatch(/(?<!CI repair )pass model: opus \(/);
     expect(log).toContain("CI repair pass model: opus (");
   });
 

@@ -195,5 +195,8 @@ export async function runRedCiDrive(
 
 /** Each pass should hand the same model token to the launcher. */
 export function launchedModels(argv: string[][]): Array<string | undefined> {
-  return argv.map((pass) => pass[pass.indexOf("--model") + 1]);
+  return argv.map((pass) => {
+    const option = pass.indexOf("--model");
+    return option === -1 ? undefined : pass[option + 1];
+  });
 }

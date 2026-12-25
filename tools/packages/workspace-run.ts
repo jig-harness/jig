@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Finding } from "../../lib/findings.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { byCodeUnit } from "../../plugin/shared/code-unit-order.ts";
 import { artifactFiles } from "./build-package.ts";
 import { readSnapshot } from "./boundaries.ts";
 import {
@@ -49,7 +50,7 @@ export const restored = (ran: RunResult, task: string): string[] =>
   Object.entries(ran.cache)
     .filter(([id, status]) => id.endsWith(`#${task}`) && status === "HIT")
     .map(([id]) => id)
-    .sort();
+    .toSorted(byCodeUnit);
 
 /** The packages that build an artifact. The protocol reaches each of them. */
 export const CONSUMERS = [

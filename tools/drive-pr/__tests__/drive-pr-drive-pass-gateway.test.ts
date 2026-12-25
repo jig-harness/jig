@@ -38,7 +38,7 @@ describe("Claude model choices at launch", () => {
         JIG__routing__subagents__ci_repair: '{"claude-code":"sonnet"}',
       });
       expect(launchedModels(argv)).toEqual(["opus", "opus"]);
-      expect(log).toContain("pass model: opus (");
+      expect(log).toMatch(/(?<!CI repair )pass model: opus \(/);
     },
   );
 
@@ -55,7 +55,7 @@ describe("Claude model choices at launch", () => {
     );
     expect(launchedModels(argv)).toEqual(["opus", "opus"]);
     expect(JSON.stringify(argv)).not.toContain(marker);
-    expect(log).toContain("pass model: opus (");
+    expect(log).toMatch(/(?<!CI repair )pass model: opus \(/);
     expect(log).not.toContain(marker);
   });
 

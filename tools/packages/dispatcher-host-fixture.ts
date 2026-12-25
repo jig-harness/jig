@@ -16,7 +16,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import type { Held, Offer } from "../../packages/dispatcher/src/host/slot.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
@@ -234,15 +234,20 @@ async function installedHome(suite: Suite, name: string): Promise<Home> {
   const from = await first;
   const program = from.record().harness.path;
   const home = newHome(suite, name);
-  // A host that is opened again under its name has one already.
+  // A host that is opened again under its name has one already: the record is
+  // written last, so what has one is whole.
   if (existsSync(home.recordFile)) return home;
+  const own = [program, from.recordFile];
   cpSync(from.home, home.home, {
     recursive: true,
-    filter: (source) => source !== program,
+    filter: (source) => !own.includes(source),
   });
-  linkSync(program, program.replace(from.home, home.home));
-  const record = readFileSync(home.recordFile, "utf8");
-  writeFileSync(home.recordFile, record.replaceAll(from.home, home.home));
+  linkSync(program, join(home.home, relative(from.home, program)));
+  const record = readFileSync(from.recordFile, "utf8");
+  writeFileSync(
+    home.recordFile,
+    record.replaceAll(from.home, () => home.home),
+  );
   return home;
 }
 
