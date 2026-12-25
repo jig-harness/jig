@@ -58,6 +58,34 @@ test("a holder whose read went unanswered still says why it holds its place", ()
   );
 });
 
+test("an unread pull request says since when and when the next try is due", () => {
+  const reasonOf = (nextAtMs: number | null) =>
+    rows.rowOf(
+      holder({
+        repair: {
+          rounds: 1,
+          decision: { kind: "wait", reason: "evidence" },
+          place: "read",
+        },
+        pullJudgment: {
+          reasons: [],
+          unansweredSinceMs: 0,
+          unansweredAtMs: 0,
+          notRead: { sinceMs: 60_000, nextAtMs },
+        } as never,
+      }),
+      access,
+      1,
+    )?.reason;
+  const reason = reasonOf(3_600_000);
+  expect(reason).toStartWith(
+    "The forge gave no answer. Last asked 1970-01-01 00:00 UTC. Jig has not read the pull request since 1970-01-01 00:01 UTC. The next try is due after 1970-01-01 01:00 UTC. ",
+  );
+  // The contract's own limit on the text of a row.
+  expect(reason?.length).toBeLessThanOrEqual(256);
+  expect(reasonOf(null)).toContain("The next try is due soon.");
+});
+
 test("a holder keeps its place sentence when its other sentences fill the row", () => {
   const row = rows.rowOf(
     holder({

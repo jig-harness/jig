@@ -86,6 +86,7 @@ export interface SourceRefresher {
   recordSkippedReadiness(
     captures: readonly CapturedTarget[],
     reason: CoverageGapReason,
+    holdUntilAtMs: number | null,
   ): Promise<void>;
   /** Read a target once, if `captured` is still its newest evidence, and keep
    * the answer only while that holds. Undefined when it moved. */
@@ -464,12 +465,17 @@ export function createSourceRefresher(
     if (answer.ok || !waitsForQuota(answer.failure.code))
       return settle(captured, answer, writes);
     // The poll takes this hold, but a delivery can still use the reserve.
-    const { code: reason, holdUntilAtMs } = answer.failure;
-    const atMs = nowMs();
+    const { code: reason } = answer.failure;
+    const holdUntilAtMs = holdFor(
+      reason,
+      answer.failure.holdUntilAtMs,
+      nowMs(),
+    );
     const recorded = await writes.recordReadinessAttempt({
       ...captured,
       atMs: beganAtMs,
       sent: readSent(answer.failure),
+      holdUntilAtMs,
       ...(typeof answer.readinessRequestAtMs === "number"
         ? { askedAtMs: answer.readinessRequestAtMs }
         : {}),
@@ -480,7 +486,7 @@ export function createSourceRefresher(
     return {
       kind: "unread",
       reason,
-      holdUntilAtMs: holdFor(reason, holdUntilAtMs, atMs),
+      holdUntilAtMs,
     };
   }
 
@@ -556,13 +562,18 @@ export function createSourceRefresher(
   return {
     refresh,
     refreshBatch,
-    async recordSkippedReadiness(captures, reason) {
+    async recordSkippedReadiness(captures, reason, holdUntilAtMs) {
       if (!waitsForQuota(reason) && reason !== "breaker-open") return;
       const atMs = nowMs();
       const recorded = await Promise.all(
         together((writes) =>
           captures.map((captured) =>
-            writes.recordReadinessAttempt({ ...captured, atMs, sent: false }),
+            writes.recordReadinessAttempt({
+              ...captured,
+              atMs,
+              sent: false,
+              holdUntilAtMs,
+            }),
           ),
         ),
       );
