@@ -31,7 +31,7 @@ import {
 } from "../../storage/index.ts";
 import { dashboardRosters } from "./dashboard-roster.ts";
 import { dashboardState } from "./dashboard-state.ts";
-import { heldFeedBatches, splitBatch } from "./feed-batch.ts";
+import { heldFeedBatches, resultOf, splitBatch } from "./feed-batch.ts";
 import {
   createFirstHealth,
   healthReader,
@@ -776,18 +776,12 @@ export function createRecoveredFeed({
       inbox.removals,
       inbox.replaced === true,
     );
-    if (parts.length > 1)
-      held.hold(
-        {
-          cursor: sent,
-          principalId: access.principalId,
-          parts,
-          serial: position.serial,
-          untilMs: nowMs + held.lifetimeMs,
-        },
-        nowMs,
-      );
-    return parts[0] ?? reset("cursor-expired", streamSeq);
+    return held.first(parts, {
+      cursor: sent,
+      principalId: access.principalId,
+      serial: position.serial,
+      untilMs: nowMs + held.lifetimeMs,
+    });
   }
 
   const queryOf = (
@@ -983,7 +977,7 @@ export function createRecoveredFeed({
       )
         return succeed(reset("scope-changed", cursor.streamSeq));
       return batchId === undefined
-        ? succeed(
+        ? resultOf(
             changesFrom(cursor, sent, access, allowIcons, readInbox, prepared),
           )
         : held.part(payload, access);
