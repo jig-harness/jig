@@ -883,7 +883,9 @@ active dispatcher host. Until a new host's ID is added there, the results of
 the first host too are approved on the host. A dashboard merge with
 `"identity": "publisher"` stops once a second host is enrolled; it needs the
 App. The [two-host suite](../../tools/packages/hub-several-hosts.test.ts)
-covers the choice, a host killed mid-attempt and the follow-ups.
+covers the choice, a host killed mid-attempt and the follow-ups. The
+[outage walkthroughs](../../tools/packages/host-outage.test.ts) take the network
+of one host, or the Hub, away for ten minutes and count the pull requests.
 
 ### Rolling upgrades
 
