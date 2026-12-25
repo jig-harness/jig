@@ -51,6 +51,7 @@ import {
   readEpicChildFacts,
   readGithubEpicWork,
 } from "./github-epic-work.ts";
+import { withSummaryFindings } from "./github-review-findings.ts";
 import { authorOf, readEarlierLine } from "./github-earlier-line.ts";
 import { configuredMerge, listMergedPulls } from "./github-merged-pulls.ts";
 import { listOpenIssues } from "./github-open-issues.ts";
@@ -373,13 +374,24 @@ async function finishPullFacts(
     };
     answer = ok({ ...answer.value, pullReadiness: readiness });
   }
-  if (!readiness?.points || found.item.state !== "OPEN") return answer;
-  const permission = session.permissions(
-    session.repository.repositoryId,
-    session.pages,
-    number,
+  if (!readiness || found.item.state !== "OPEN") return answer;
+  const permission = (list: "threads" | "answers") =>
+    session.permissions(
+      session.repository.repositoryId,
+      session.pages,
+      number,
+      list,
+    );
+  readiness = await withSummaryFindings(
+    readiness,
+    found.item,
+    read.threads.nodes,
+    read.timeline,
+    permission("answers"),
   );
-  const evidence = await reviewEvidence(read.threads.nodes, permission);
+  const evidence = readiness.points
+    ? await reviewEvidence(read.threads.nodes, permission("threads"))
+    : {};
   return ok({ ...answer.value, pullReadiness: { ...readiness, ...evidence } });
 }
 

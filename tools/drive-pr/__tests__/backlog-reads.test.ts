@@ -5,7 +5,7 @@ import { describe, expect, it } from "bun:test";
 import {
   type BacklogEntry,
   renderedNotBlocking,
-} from "../../../packages/harness/src/skills/drive-pr/lib/backlog.ts";
+} from "../../../plugin/shared/review-summary/backlog.ts";
 
 const entry = (comment: string): BacklogEntry => ({
   fingerprint: "f1",
