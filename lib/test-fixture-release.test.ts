@@ -11,10 +11,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { encodeIdentity, ownIdentity } from "../plugin/shared/liveness.ts";
 import { exclusiveGcLock } from "../packages/harness/src/shared/gc-lock.ts";
 import { expectSpawnExit } from "./test-helpers/expect-spawn-exit.ts";
+import { writeFakeProgram } from "./test-helpers/fake-program.ts";
 import { skipsOnWindows } from "./test-helpers/windows-skip.ts";
 
 const TMPDIR_MODULE = resolve(import.meta.dir, "test-tmpdir.ts");
@@ -290,6 +291,7 @@ process.env.JIG_TEST_FIXTURE_NODE = ${JSON.stringify(randomUUID())};
   );
   expectSpawnExit(run, 0);
   expect(run.stdout).toContain("open");
+  expect(run.stderr).not.toContain("report-only");
   expect(left(m)).toEqual([]);
 }, 60_000);
 
@@ -327,8 +329,35 @@ process.env.JIG_TEST_FIXTURE_NODE = ${JSON.stringify(randomUUID())};
   const run = await ended(child);
   expectSpawnExit(run, 0);
   expect(run.stdout).toContain("open");
+  expect(run.stderr).not.toContain("report-only");
   expect(left(m)).toEqual([]);
 }, 60_000);
+
+test.skipIf(process.platform === "win32")(
+  "a run releases a registration it made before its own start time could be read",
+  async () => {
+    const m = machine();
+    const readable = join(m.base, "readable");
+    writeFakeProgram(
+      join(m.base, "ps"),
+      `#!/bin/sh\n[ -e ${JSON.stringify(readable)} ] || exit 2\nexec ${JSON.stringify(Bun.which("ps") ?? "/bin/ps")} "$@"\n`,
+    );
+    m.env.PATH = `${m.base}${delimiter}${process.env.PATH ?? ""}`;
+    const run = await ended(
+      start(
+        m,
+        `const { ownIdentity } = await import(${JSON.stringify(resolve(import.meta.dir, "../plugin/shared/liveness.ts"))});
+if (ownIdentity().start !== "") process.exit(3);
+writeFileSync(${JSON.stringify(readable)}, "");
+while (ownIdentity().start === "") await Bun.sleep(20);
+scope.release();`,
+      ),
+    );
+    expectSpawnExit(run, 0);
+    expect(left(m)).toEqual([]);
+  },
+  60_000,
+);
 
 /** Large enough that reading it whole takes seconds, which a run must not do under the shared lock. */
 const FULL = 30_000;

@@ -11,7 +11,7 @@ import { errnoCode, failureFields, JigError } from "../plugin/shared/errors.ts";
 import {
   encodeIdentity,
   isAliveSync,
-  ownIdentity,
+  isOwnIdentity,
   type ProcessIdentity,
 } from "../plugin/shared/liveness.ts";
 import { log } from "../plugin/shared/log.ts";
@@ -244,9 +244,8 @@ function releaseFixtureRegistration(
 ): { retired: boolean; closed: boolean } {
   const kept = { retired: false, closed: false };
   const store = dirname(registry);
-  const own = encodeIdentity(ownIdentity());
   const check = (identity: ProcessIdentity) =>
-    encodeIdentity(identity) === own
+    isOwnIdentity(encodeIdentity(identity))
       ? ok({ state: "dead" as const, reason: "this process has ended its run" })
       : isAliveSync(identity);
   try {

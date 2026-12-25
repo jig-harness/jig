@@ -21,6 +21,7 @@ import {
   encodeIdentity,
   judge,
   isAliveSync,
+  isOwnIdentity,
   ownIdentity,
   type ProcessIdentity,
 } from "../../../../plugin/shared/liveness.ts";
@@ -44,6 +45,7 @@ import {
   parseMs,
 } from "../../../../plugin/shared/time.ts";
 import {
+  claimFixtureIdentity,
   type FixtureScope,
   fixtureRegistryLimit,
   type FixtureNameIndex,
@@ -264,11 +266,12 @@ export function acknowledgeFixtureLaunch(
   const acknowledged = admitted(membership.registry, () => {
     const file = nodePath(membership);
     const record = nodeRecord(file);
-    const identity = encodeIdentity(ownIdentity());
     if (record?.state === "opaque") return "opaque" as const;
-    if (record?.state === "registered") return record.identity === identity;
+    if (record?.state === "registered")
+      return isOwnIdentity(record.identity ?? "");
     if (record?.state !== "pending") return false;
-    if (!claimFixtureIdentity(file, identity)) return false;
+    const identity = claimFixtureIdentity(file);
+    if (identity === null) return false;
     publish(file, {
       ...record,
       state: "registered",
@@ -284,16 +287,6 @@ export function acknowledgeFixtureLaunch(
         "fixture-acknowledgement",
         "fixture acknowledgement is invalid or belongs to another process",
       );
-}
-function claimFixtureIdentity(file: string, identity: string): boolean {
-  const claim = file.replace(/\.json$/, ".claim");
-  try {
-    writeFileSync(claim, identity, { flag: "wx", mode: 0o600 });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    return readFileSync(claim, "utf8") === identity;
-  }
-  return true;
 }
 function regular(file: string): boolean {
   const stat = lstatSync(file);
@@ -633,6 +626,11 @@ function retirementVeto(
  */
 type IdentityCheck = (identity: ProcessIdentity) => ReturnType<typeof judge>;
 
+/** Without a start time only this process can still tell that a record is its own. */
+function judgeable(identity: ProcessIdentity): boolean {
+  return identity.start !== "" || isOwnIdentity(encodeIdentity(identity));
+}
+
 function unrecordedWriters(
   scopes: FixtureScope[],
   nodes: NodeRecord[],
@@ -641,7 +639,7 @@ function unrecordedWriters(
   const recorded = new Set(nodes.map((node) => node.identity));
   for (const scope of scopes) {
     if (recorded.has(encodeIdentity(scope.registeredBy))) continue;
-    if (!scope.registeredBy.start)
+    if (!judgeable(scope.registeredBy))
       return {
         state: "unverified",
         reason: "a scope's registering process identity is unreadable",
@@ -664,7 +662,7 @@ function registeredProcesses(
     if (node.state !== "registered") continue;
     const identity =
       typeof node.identity === "string" ? decodeIdentity(node.identity) : null;
-    if (!identity?.start)
+    if (!identity || !judgeable(identity))
       return {
         state: "unverified",
         reason: "fixture process identity is unreadable",
