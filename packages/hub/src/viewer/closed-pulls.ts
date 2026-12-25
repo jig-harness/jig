@@ -20,21 +20,22 @@ export const CARRY_OVER_LATE =
   "the Hub is still recording the last change to this work; try again in a moment";
 
 /** Carry the closed pull requests of this work over, side by side with
- * whatever else does so, since each step may be made twice. `none`: nothing
- * was left to carry, so the decision stands. `late`: the wait ended first. The
- * writes then go on by themselves. */
+ * whatever else does so, since each step may be made twice. False when the
+ * wait ended first; the writes then go on by themselves. Otherwise the caller
+ * decides again, also when nothing was left to carry: something else may have
+ * done it since the refusal. */
 export async function carryClosedPulls(
   hub: ClosedPullHub,
   workId: string,
   start: StartOfWork,
   signal: AbortSignal,
-): Promise<"none" | "carried" | "late"> {
+): Promise<boolean> {
   let step = hub.closedPullStep(workId, start);
-  if (!step) return "none";
+  if (!step) return true;
   let { atMs } = step;
   const bound = AbortSignal.any([signal, AbortSignal.timeout(CARRY_OVER_MS)]);
-  const ended = Promise.withResolvers<"late">();
-  const late = () => ended.resolve("late");
+  const ended = Promise.withResolvers<false>();
+  const late = () => ended.resolve(false);
   if (bound.aborted) late();
   bound.addEventListener("abort", late, { once: true });
   const carried = drainSourceInvalidations(
@@ -52,8 +53,8 @@ export async function carryClosedPulls(
     // A failed step is left to the next drain, and the next decision says what
     // is wrong with the storage.
   ).then(
-    () => "carried" as const,
-    () => "carried" as const,
+    () => true,
+    () => true,
   );
   try {
     return await Promise.race([carried, ended.promise]);

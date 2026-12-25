@@ -280,19 +280,13 @@ export function createRecoveredViewerWorkStore(
         const outcome = await storage.decideViewerWork(identity.key, decision);
         return outcome.ok ? outcome.value : failure(outcome.code);
       };
-      let first = await attempt();
+      const refusal = await attempt();
       const refusedWork = published ?? pullOpen;
-      if (refusedWork === undefined) return first;
+      if (refusedWork === undefined) return refusal;
       // One that closed a moment ago may not be carried over yet.
-      const carried = await carryClosedPulls(
-        storage,
-        refusedWork,
-        "retry",
-        signal,
-      );
-      if (carried === "late")
+      if (!(await carryClosedPulls(storage, refusedWork, "retry", signal)))
         return refuse("hub-busy", asSentence(CARRY_OVER_LATE));
-      if (carried === "carried") first = await attempt();
+      const first = await attempt();
       const workId = pullOpen;
       if (workId === undefined) return first;
       const reader = forViewer(pullReader, access, verifyAccess);

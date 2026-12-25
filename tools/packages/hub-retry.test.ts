@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { strict as assert } from "node:assert";
 import { isWorkGrantedReply } from "../../packages/protocol/src/contract/entry.ts";
 import { canonicalDigest } from "../../packages/protocol/src/effect-journal.ts";
@@ -709,6 +709,25 @@ for (const carried of ["nothing", "half"] as const)
     ).toBe(2);
     expect(remaining(offers)).toBe(0);
   });
+
+test("a retry that is refused just before the Hub finishes carrying the close over is accepted", async () => {
+  const { offers, headers } = await openPublished();
+  await using _ = offers;
+  await storePull(offers, "closed");
+  const { hub } = offers.hub;
+  const decide = hub.decideViewerWork.bind(hub);
+  using decisions = spyOn(hub, "decideViewerWork");
+  decisions.mockImplementationOnce(async (...asked) => {
+    const refusal = await decide(...asked);
+    await drainSourceInvalidations(hub, PULLS, {
+      nowMs: offers.scratch.clock.now,
+    });
+    return refusal;
+  });
+  expect((await retry(offers, headers)).status).toBe(200);
+  expect(decisions).toHaveBeenCalledTimes(2);
+  expect(remaining(offers)).toBe(1);
+});
 
 for (const state of ["open", "merged", "changed since"] as const)
   test(`a retry is refused as before while the newest news of its pull request is: ${state}`, async () => {

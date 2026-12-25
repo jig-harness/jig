@@ -215,9 +215,9 @@ export async function offerObstacleAfterReading(
   if (free.ok) return undefined;
   if (free.code === "already-published" || free.code === "pull-open") {
     const { workId } = work;
-    const carried = await carryClosedPulls(hub, workId, "dispatch", signal);
-    if (carried === "late") return { code: "busy", reason: CARRY_OVER_LATE };
-    if (carried === "carried") free = hub.offerObstacle(work);
+    if (!(await carryClosedPulls(hub, workId, "dispatch", signal)))
+      return { code: "busy", reason: CARRY_OVER_LATE };
+    free = hub.offerObstacle(work);
     if (free.ok) return undefined;
   }
   if (free.code !== "pull-open") return { code: free.code };
