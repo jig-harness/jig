@@ -48,6 +48,10 @@ export interface RefreshOptions extends WorkNotice {
   readonly readers: readonly SourceReader[];
   /** The most reads one refresh makes when the source keeps moving. */
   readonly maxReads?: number;
+  /** Told once a read is durable, with the capture that names the deliveries
+   * it made good. It answers at once and never throws, so no read and no stop
+   * waits for it. */
+  readonly onCovered?: (captured: CapturedTarget) => void;
 }
 
 export type RefreshResult =
@@ -249,6 +253,7 @@ export function createSourceRefresher(
     });
     if (decision.ok) {
       failures.delete(keyOf(captured));
+      options.onCovered?.(captured);
       return { kind: "absent" };
     }
     if (decision.code === "stale-evidence") return undefined;
@@ -316,6 +321,7 @@ export function createSourceRefresher(
     });
     if (decision.ok) {
       failures.delete(keyOf(captured));
+      options.onCovered?.(captured);
       await keepHoldLabels(answer.value);
       return { kind: "refreshed" };
     }
