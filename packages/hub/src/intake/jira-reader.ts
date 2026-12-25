@@ -43,12 +43,12 @@ const LISTED_PER_PAGE = "100";
 const IDS_PER_PAGE = "500";
 
 export const JIRA_PROFILE_PATH = "/rest/api/3/myself";
-/** The reads that no missing issue or project refuses, so a refusal of one is
- * a refusal of the token. */
+const SEARCH_PATH = "/rest/api/3/search/jql";
+/** The paths that no missing issue or project refuses, so a refusal of one is
+ * a refusal of the token. Every search for changes asks both. */
 export const JIRA_SITE_READS: ReadonlySet<string> = new Set([
-  "JigJiraProfile",
-  "JigJiraIssues",
-  "JigJiraInventory",
+  JIRA_PROFILE_PATH,
+  SEARCH_PATH,
 ]);
 
 interface Session {
@@ -134,7 +134,7 @@ async function searchPage(
 ): Promise<ReadOutcome<IssuePage>> {
   const answer = await pages.page({
     operation,
-    path: "/rest/api/3/search/jql",
+    path: SEARCH_PATH,
     query: {
       ...query,
       ...(cursor === null ? {} : { nextPageToken: cursor }),

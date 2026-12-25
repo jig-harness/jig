@@ -270,6 +270,21 @@ test("a claimed Linear pickup cannot replace a fresh read of GitHub provider pol
   expect((await env.feed.poll(served.cursor)).events).toEqual([]);
 });
 
+test("a dispatch from Work offers nothing while the tracker refuses the Hub's other reads", async () => {
+  const { env, workId, seed } = await openLinearDispatch(true);
+  await using _env = env;
+  const payload = { workId, expectedEvidenceRevision: await seed("backlog") };
+  let isReadable = false;
+  Object.assign(env.source.linear ?? {}, { isReadable: () => isReadable });
+  // The tracker still says that this one issue may start.
+  expect(await codeOf(await env.dispatchRequest(payload))).toBe(
+    "dependency-unavailable",
+  );
+  expect((await env.feed.poll(null)).events).toEqual([]);
+  isReadable = true;
+  expect((await env.dispatchRequest(payload)).status).toBe(200);
+});
+
 test.each([true, false])(
   "a mapped Linear issue has one claimable offer (write permission: %s)",
   async (canWrite) => {

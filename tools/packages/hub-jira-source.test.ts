@@ -87,6 +87,15 @@ async function offeredBy({ intake, hub, clock, feed }: World) {
   );
 }
 
+const dispatchOf = ({ hub, clock, intake }: World) =>
+  createDispatch({
+    storage: hub.hub,
+    clock,
+    random: randomBytes,
+    source: intake.issues,
+    inTurn: (run) => run(),
+  });
+
 /** Start the Hub and wait until a whole pass over the project has ended. */
 async function started(world: World) {
   const running = world.intake.start();
@@ -284,7 +293,7 @@ for (const reason of [
 
 test("a person's dispatch by key offers a Jira issue and writes nothing to Jira", async () => {
   await using world = await openJiraHub();
-  const { jira, clock, hub, intake } = world;
+  const { jira, clock } = world;
   jira.put(
     jiraIssue(1, clock.wallMs() - MINUTE, { labels: [] }),
     jiraIssue(2, clock.wallMs() - MINUTE, {
@@ -294,13 +303,7 @@ test("a person's dispatch by key offers a Jira issue and writes nothing to Jira"
   );
   await using _running = await started(world);
   await world.pass(() => itemOf(world, 2) !== undefined);
-  const dispatch = createDispatch({
-    storage: hub.hub,
-    clock,
-    random: randomBytes,
-    source: intake.issues,
-    inTurn: (run) => run(),
-  });
+  const dispatch = dispatchOf(world);
   await expect(dispatch({ key: "PROJ-2" })).rejects.toThrow();
   expect(await dispatch({ key: "PROJ-1" })).toMatchObject({
     workId: workId(1),
@@ -366,6 +369,61 @@ for (const [name, spoil] of Object.entries({
     expect(told).not.toContain(JIRA_TOKEN);
     expect(told).not.toContain(renewed);
   });
+
+for (const refused of ["/rest/api/3/myself", "/rest/api/3/search/jql"])
+  test(`while Jira refuses ${refused}, the answer for one issue offers nothing`, async () => {
+    await using world = await openJiraHub();
+    const { jira, clock, intake } = world;
+    jira.put(
+      jiraIssue(1, clock.wallMs() - MINUTE),
+      jiraIssue(2, clock.wallMs() - MINUTE, { labels: [] }),
+    );
+    await using _running = await started(world);
+    await world.pass(() => [1, 2].every((number) => itemOf(world, number)));
+
+    jira.state.override = ({ path }) =>
+      path === refused ? new Response("{}", { status: 403 }) : undefined;
+    await world.pass(
+      () => degraded(world).includes(`jira:${REPO}`),
+      7 * MINUTE,
+    );
+    // Jira still says that the issue may start.
+    const start = () =>
+      intake.issues?.jira?.startOf?.(
+        PROJECT_ID,
+        "20002",
+        AbortSignal.timeout(5_000),
+      );
+    expect(await start()).toBe("ready");
+    const dispatch = dispatchOf(world);
+    await expect(dispatch({ key: "PROJ-2" })).rejects.toMatchObject({
+      failure: { code: "dependency-unavailable" },
+    });
+    expect(await offeredBy(world)).toEqual([]);
+
+    jira.state.override = undefined;
+    await world.pass(
+      () => !degraded(world).includes(`jira:${REPO}`),
+      20 * MINUTE,
+    );
+    expect(await offeredBy(world)).toEqual([workId(1)]);
+    expect(jira.faults).toEqual([]);
+  });
+
+test("after a start, the answer for one issue offers nothing before Jira answers a search", async () => {
+  await using world = await openJiraHub();
+  const { jira, clock, intake } = world;
+  jira.put(jiraIssue(1, clock.wallMs() - MINUTE));
+  const start = await intake.issues?.jira?.startOf?.(
+    PROJECT_ID,
+    "20001",
+    AbortSignal.timeout(5_000),
+  );
+  expect(start).toBe("ready");
+  expect(intake.issues?.jira?.isReadable?.()).toBe(false);
+  await using _running = await started(world);
+  expect(intake.issues?.jira?.isReadable?.()).toBe(true);
+});
 
 test("an issue that Jira no longer shows is gone, and one it moved to another project is offered no more", async () => {
   await using world = await openJiraHub();

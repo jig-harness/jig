@@ -26,6 +26,7 @@ import {
 import {
   type InTurn,
   type IssueSource,
+  isTrackerReadable,
   issueWork,
   pickupTerms,
   repoName,
@@ -131,6 +132,7 @@ export function dispatchTarget(
       isRouted: team.labelled !== undefined,
       labelIssue: linear.labelIssue,
       startOf: linear.startOf,
+      isReadable: () => isTrackerReadable(linear),
       readOnly: linear.readOnly,
     },
   };
@@ -228,7 +230,9 @@ export async function requireStartable(
 ) {
   if (!linear) return;
   const start = await linear.startOf?.(linear.teamId, linear.issueId, signal);
-  if (start === undefined) throw new RequestRefusal("dependency-unavailable");
+  // A tracker can answer for one issue and still refuse the Hub's other reads.
+  if (start === undefined || !linear.isReadable())
+    throw new RequestRefusal("dependency-unavailable");
   if (start !== "ready") throw new RequestRefusal(START_REFUSALS[start]);
 }
 

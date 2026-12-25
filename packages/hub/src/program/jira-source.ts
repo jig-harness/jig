@@ -44,12 +44,16 @@ const jiraQuotaReset: QuotaReset = (headers) => {
  * Follow whether Jira takes the token in use now. A read of one issue or
  * project is refused with 403 or 404 when only that is gone, so it settles
  * nothing. A token that Jira has not answered yet counts as unread: it can have
- * ended while the Hub was down, and a new one can be a wrong one.
+ * ended while the Hub was down, and a new one can be a wrong one. Jira can also
+ * refuse the reads of the whole site and still answer for one issue, so each of
+ * those has to be answered since the start and since its last refusal.
  */
 function followAccess(authorization: () => string | undefined) {
   let taken: string | undefined;
+  const unanswered = new Set(JIRA_SITE_READS);
   return {
-    isReadable: () => taken !== undefined && taken === authorization(),
+    isReadable: () =>
+      unanswered.size === 0 && taken !== undefined && taken === authorization(),
     onCredential(verdict: CredentialVerdict, sent: string) {
       taken = verdict === "accepted" ? sent : undefined;
     },
@@ -57,12 +61,13 @@ function followAccess(authorization: () => string | undefined) {
       (send: SourceTransport<RestPage>): SourceTransport<RestPage> =>
       async (call) => {
         const answer = await send(call);
-        if (
+        if (answer.kind === "success") unanswered.delete(call.path);
+        else if (
           answer.kind === "refused" &&
           answer.code === "access-missing" &&
-          JIRA_SITE_READS.has(call.operation)
+          JIRA_SITE_READS.has(call.path)
         )
-          taken = undefined;
+          unanswered.add(call.path);
         return answer;
       },
   };
