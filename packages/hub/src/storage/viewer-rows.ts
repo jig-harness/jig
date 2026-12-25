@@ -2,7 +2,18 @@
 // release writes them: grants, profiles, the group mapping, tokens, sessions
 // and work requests. It tells their kind and number and nothing they hold.
 import { sql } from "drizzle-orm/sql";
-import { HubStorageError, type Queries, readQuery } from "./connection.ts";
+import type { GroupGrant } from "../core/viewer/group-access.ts";
+import {
+  isWorkIdentities,
+  type LiveViewerGrant,
+  type ViewerTokenRecord,
+} from "../core/viewer/ports.ts";
+import {
+  HubStorageError,
+  type Queries,
+  readQuery,
+  storedInteger,
+} from "./connection.ts";
 import { parseStoredJson } from "./records.ts";
 import { decodeRequest, type StoredControl } from "./viewer-request.ts";
 
@@ -29,6 +40,11 @@ const listOf =
   (value) =>
     Array.isArray(value) && value.every(check);
 const texts = listOf(text);
+const textsByName: Check = (value) =>
+  typeof value === "object" &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Object.values(value).every(text);
 const oneOf =
   (...allowed: readonly unknown[]): Check =>
   (value) =>
@@ -42,18 +58,39 @@ const either =
   (one: Check, other: Check): Check =>
   (value) =>
     one(value) || other(value);
+/** An object with these fields. `Field` names all that the record has, so that
+ * a field added to it doesn't compile until it is checked here. */
 const shaped =
-  (fields: Readonly<Record<string, Check>>): Check =>
+  <Field extends string>(fields: Readonly<Record<Field, Check>>): Check =>
   (value) =>
     typeof value === "object" &&
     value !== null &&
-    Object.entries(fields).every(([field, check]) =>
+    Object.entries<Check>(fields).every(([field, check]) =>
       check((value as Body)[field]),
     );
 
+type GrantField =
+  | Exclude<keyof LiveViewerGrant, "scopeDigest" | "parts">
+  | "version"
+  | "status"
+  | "signInEndsAtMs";
+/** The rest of a token stands in columns of its own. */
+type TokenField =
+  | Exclude<
+      keyof ViewerTokenRecord,
+      | "tokenId"
+      | "secretHash"
+      | "principalId"
+      | "expiresAtMs"
+      | "revokedAtMs"
+      | "clientCorrelationId"
+      | "predecessorId"
+    >
+  | "requestKey";
+
 /** The fields that a reader of each kind relies on. */
 const FIELDS: Readonly<Record<Exclude<ViewerRowKind, "request">, Check>> = {
-  grant: shaped({
+  grant: shaped<GrantField>({
     version: oneOf(1),
     status: oneOf("active", "revoked"),
     principalId: text,
@@ -64,6 +101,10 @@ const FIELDS: Readonly<Record<Exclude<ViewerRowKind, "request">, Check>> = {
     expiresAtMs: whole,
     grantRevision: whole,
     signInEndsAtMs: maybe(whole),
+    unchangedSince: maybe(whole),
+    workIdentities: maybe(isWorkIdentities),
+    forgeLogin: maybe(text),
+    forgeLogins: maybe(textsByName),
   }),
   profile: shaped({
     version: oneOf(1),
@@ -74,7 +115,7 @@ const FIELDS: Readonly<Record<Exclude<ViewerRowKind, "request">, Check>> = {
     version: oneOf(1),
     digest: text,
     grants: listOf(
-      shaped({
+      shaped<keyof GroupGrant>({
         group: text,
         repositories: either(oneOf("all"), texts),
         capabilities: texts,
@@ -83,7 +124,7 @@ const FIELDS: Readonly<Record<Exclude<ViewerRowKind, "request">, Check>> = {
     ),
     source: maybe(shaped({ issuer: text, groupClaim: text })),
   }),
-  token: shaped({
+  token: shaped<TokenField>({
     tokenClass: text,
     label: text,
     repositories: texts,
@@ -94,7 +135,7 @@ const FIELDS: Readonly<Record<Exclude<ViewerRowKind, "request">, Check>> = {
     requestKey: text,
     sessionHash: maybe(text),
     rotation: maybe(
-      shaped({
+      shaped<keyof NonNullable<ViewerTokenRecord["rotation"]>>({
         successorId: text,
         grantRevision: whole,
         graceEndsAtMs: whole,
@@ -107,9 +148,9 @@ const FIELDS: Readonly<Record<Exclude<ViewerRowKind, "request">, Check>> = {
 const reads = (kind: keyof typeof FIELDS, stored: string): boolean =>
   FIELDS[kind](parseStoredJson(stored));
 
-function decodes(row: StoredControl): boolean {
+function succeeds(decode: () => unknown): boolean {
   try {
-    decodeRequest(row, 0);
+    decode();
     return true;
   } catch (error) {
     if (error instanceof HubStorageError) return false;
@@ -138,19 +179,32 @@ const events =
       )
       .map(({ id, body }) => ({ id, kind, intact: reads(kind, body) }));
 
+interface StoredCredential {
+  readonly id: string;
+  readonly kind: string;
+  readonly body: string;
+  readonly expires_ms: bigint;
+  readonly revoked_ms: bigint | null;
+}
+
 const credentials =
   (db: Queries): ReadPage =>
   (after) =>
     db
-      .all<{ id: string; kind: string; body: string }>(
-        sql`SELECT credential_id AS id,kind,scope_body AS body FROM credential
+      .all<StoredCredential>(
+        sql`SELECT credential_id AS id,kind,scope_body AS body,expires_ms,revoked_ms FROM credential
           WHERE p='directory' AND credential_id>${after}
             AND kind IN ('viewer-token','viewer-session')
           ORDER BY credential_id LIMIT ${PAGE_ROWS}`,
       )
-      .map(({ id, kind: stored, body }) => {
+      .map(({ id, kind: stored, body, expires_ms, revoked_ms }) => {
         const kind = stored === "viewer-token" ? "token" : "session";
-        return { id, kind, intact: reads(kind, body) };
+        const times = () => {
+          storedInteger(expires_ms, "credential.expires_ms");
+          if (revoked_ms !== null)
+            storedInteger(revoked_ms, "credential.revoked_ms");
+        };
+        return { id, kind, intact: reads(kind, body) && succeeds(times) };
       });
 
 const requests =
@@ -165,7 +219,7 @@ const requests =
       .map((row) => ({
         id: row.request_id,
         kind: "request",
-        intact: decodes(row),
+        intact: succeeds(() => decodeRequest(row, 0)),
       }));
 
 export function viewerRowReads(read: Queries) {

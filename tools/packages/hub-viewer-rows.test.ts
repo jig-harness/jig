@@ -37,15 +37,17 @@ const event = (
 ) =>
   `INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
    VALUES ('directory','${family}','${entity}',${revision},'${PRIVATE}',1,'${body}')`;
-const credential = (id: string, kind: string, body: string) =>
+const credential = (id: string, kind: string, body: string, endsAtMs = 9) =>
   `INSERT INTO credential(p,credential_id,subject,secret_hash,kind,scope_body,expires_ms)
-   VALUES ('directory','${id}','${PRIVATE}','hash-${id}','${kind}','${body}',9)`;
+   VALUES ('directory','${id}','${PRIVATE}','hash-${id}','${kind}','${body}',${endsAtMs})`;
 const request = (id: string, actor: string, body: string) =>
   `INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
    VALUES ('work','${id}','topic','hold','${actor}',1,'${body}')`;
 
-const mapping = (grant: string) =>
-  `{"version":1,"digest":"d","grants":[${grant}]}`;
+const grant = (accounts: string) =>
+  `{"version":1,"status":"active","principalId":"p","principalKind":"human","repositories":[],"capabilities":[],"fleetScope":"none","expiresAtMs":1,"grantRevision":1,${accounts}}`;
+const mapping = (group: string) =>
+  `{"version":1,"digest":"d","grants":[${group}]}`;
 const GRANT =
   '{"group":"ops","repositories":"all","capabilities":["work.read"],"fleetScope":"none"}';
 const token = (rotation: string) =>
@@ -58,6 +60,10 @@ const ROWS = [
   event("viewer", "cut", 1, `{"version":1,"email":"${PRIVATE}`),
   event("viewer", "later", 1, '{"version":2}'),
   event("viewer", "short", 1, '{"version":1,"status":"active"}'),
+  // Whole but for the accounts of the person.
+  event("viewer", "accounts", 1, grant('"workIdentities":42')),
+  event("viewer", "logins", 1, grant('"forgeLogins":{"sample":7}')),
+  event("viewer", "known", 1, grant('"forgeLogins":{"sample":"alice"}')),
   // Only the newest record of a person counts.
   event("viewer-profile", "mended", 1, PRIVATE),
   event("viewer-profile", "mended", 2, '{"version":1}'),
@@ -71,6 +77,8 @@ const ROWS = [
   credential("turned", "viewer-token", token('{"successorId":"next"}')),
   credential("rotated", "viewer-token", token(ROTATION)),
   credential("session", "viewer-session", "null"),
+  // Its end is no time.
+  credential("endless", "viewer-session", '{"signedInAtMs":1}', -1),
   credential("open", "viewer-session", '{"signedInAtMs":1}'),
   // A host's credential is no viewer's.
   credential("host", "host", PRIVATE),
@@ -80,10 +88,10 @@ const ROWS = [
   request("own", "hub", '{"attempt":1}'),
 ];
 const FOUND = {
-  grant: 3,
+  grant: 5,
   profile: 1,
   "group-mapping": 2,
-  session: 1,
+  session: 2,
   token: 2,
   request: 1,
 };

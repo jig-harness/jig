@@ -245,6 +245,13 @@ test("a viewer whose change holds such a record reads the name of the refusal", 
     frame("viewer.snapshot", { views: ["work"] }),
   );
   const { cursor } = payload as unknown as ViewerSnapshotReply["payload"];
+  const commandLine = client(hub, await cliToken(hub));
+  expect((await commandLine.hello()).ok).toBe(true);
+  const own = await commandLine.call(
+    "viewer.snapshot",
+    frame("viewer.snapshot", { views: ["work"] }),
+  );
+  assert(own.ok);
   await keepIssue(hub, ISSUE, scratch.clock.now(), { title: "Renamed" });
   // No source may report such a title, so it is stored past the checks.
   storeWork(hub, (db) => {
@@ -261,8 +268,12 @@ test("a viewer whose change holds such a record reads the name of the refusal", 
     reason: "One record of this update is larger than a reply can carry.",
   });
   // The command line's own client passes the name on.
-  const called = await client(hub, await cliToken(hub)).call("viewer.changes", {
-    cursor,
-  } as never);
-  expect(called.ok).toBe(false);
+  const called = await commandLine.call(
+    "viewer.changes",
+    frame("viewer.changes", { cursor: own.reply.payload.cursor }),
+  );
+  expect(called).toMatchObject({
+    ok: false,
+    error: { payload: { code: "payload-too-large" } },
+  });
 });
