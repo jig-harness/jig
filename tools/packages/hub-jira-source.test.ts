@@ -321,6 +321,12 @@ for (const [name, spoil] of Object.entries({
   "is refused": ({ jira }: World) => {
     jira.state.token = "another-token";
   },
+  "may no longer read the site": ({ jira }: World) => {
+    jira.state.override = ({ authorization }) =>
+      authorization === `Bearer ${JIRA_TOKEN}`
+        ? new Response("{}", { status: 403 })
+        : undefined;
+  },
 }))
   test(`while its token ${name}, Jira shows in the health and offers nothing new, until the file holds a new one`, async () => {
     await using world = await openJiraHub();
