@@ -28,3 +28,23 @@ export function addInvalidation(
     sql`INSERT INTO invalidation (p,target,watermark,delta) VALUES (${partition},${target},${watermark},${delta})`,
   );
 }
+
+export const trustedDelta = (alias: string) =>
+  sql.raw(
+    `CASE WHEN json_valid(${alias}.delta) THEN json_extract(${alias}.delta,'$.trust') END`,
+  );
+
+/** Whether a change that some event brought to this target waits for a trusted
+ * read, as `pendingSourceRefreshes` finds it. */
+export const hasUnconfirmedDelivery = (
+  db: Queries,
+  { partition, target }: SourceTarget,
+) =>
+  !!first(
+    db,
+    sql`SELECT 1 FROM invalidation AS k WHERE k.p=${partition} AND k.target=${target}
+      AND k.watermark>COALESCE((SELECT t.watermark FROM invalidation AS t
+        WHERE t.p=k.p AND t.target=k.target AND ${trustedDelta("t")}='trusted'
+        ORDER BY t.watermark DESC LIMIT 1),0)
+      AND json_extract(k.delta,'$.kind') IS NOT 'mergeability' LIMIT 1`,
+  );

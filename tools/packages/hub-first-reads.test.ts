@@ -44,6 +44,8 @@ const pull = ({ partition }: Repository, number: number) => ({
 });
 const headOf = (number: number) => number.toString(16).padStart(40, "a");
 const HOUR_MS = 3_600_000;
+/** The failed reads that these tests ask for. */
+const EXPECTED = new Set(["deadline-passed", "invalid-reply"]);
 
 const opened: Disposable[] = [];
 afterEach(() => {
@@ -64,6 +66,10 @@ function open({ ordered = true, repositories = [BUSY, QUIET] } = {}) {
   const governed = createHarness({ capacity: 1_000 });
   const nowMs = governed.clock.wallMs;
   const asked: string[] = [];
+  /** The first reads that the reserve was asked for. */
+  const reserved: string[] = [];
+  /** The pull requests that the forge cannot judge yet. */
+  const vague = new Set<string>();
   let looks = 0;
   let gate: Promise<void> | undefined;
   const served = new Set(repositories.map(({ partition }) => partition));
@@ -93,6 +99,9 @@ function open({ ordered = true, repositories = [BUSY, QUIET] } = {}) {
         pullData({
           number,
           isDraft: true,
+          mergeable: vague.has(`${known.name}#${number}`)
+            ? "UNKNOWN"
+            : "MERGEABLE",
           author: { __typename: "User", databaseId: 9, login: "robot" },
           url: `https://forge.example/example-owner/${known.name}/pull/${number}`,
           headRefOid: headOf(number),
@@ -134,6 +143,7 @@ function open({ ordered = true, repositories = [BUSY, QUIET] } = {}) {
       const name = `${nameOf(target.partition)}#${numberOf(target.target)}`;
       const refusal = refuse(name, priority !== undefined);
       asked.push(refusal ? `${name} refused` : name);
+      if (priority) reserved.push(name);
       if (name.startsWith("quiet")) await gate;
       return refusal ?? (await whole.read(target, signal, priority));
     },
@@ -145,6 +155,7 @@ function open({ ordered = true, repositories = [BUSY, QUIET] } = {}) {
       asked.push(
         ...names.map((name, at) => (refusals[at] ? `${name} refused` : name)),
       );
+      if (names.some((name) => name.startsWith("quiet"))) await gate;
       const answers = await whole.readPulls(repositoryId, targets, signal);
       return answers.map((answer, at) => refusals[at] ?? answer);
     },
@@ -153,7 +164,7 @@ function open({ ordered = true, repositories = [BUSY, QUIET] } = {}) {
     storage,
     nowMs,
     onDefect: ({ cause }: { cause: string }) => {
-      if (cause !== "deadline-passed") throw new Error(cause);
+      if (!EXPECTED.has(cause)) throw new Error(cause);
     },
   };
   const refresher = createSourceRefresher({ ...notice, readers: [reader] });
@@ -203,6 +214,8 @@ function open({ ordered = true, repositories = [BUSY, QUIET] } = {}) {
     storage,
     db,
     asked,
+    reserved,
+    vague,
     served,
     waiting,
     scanner,
@@ -232,6 +245,31 @@ function open({ ordered = true, repositories = [BUSY, QUIET] } = {}) {
         holdUntilAtMs: null,
       });
       expect(noted).toMatchObject({ ok: true });
+    },
+    /** The Hub itself opened this one, which is decided in `work`. */
+    openedByHub(at: Repository, number: number, atMs = nowMs()) {
+      db.run("PRAGMA foreign_keys=OFF");
+      db.run(
+        `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,
+          effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
+        VALUES ('work','r','opening',1,?,'forge.write',?,'d',1,'confirmed-applied',?,?)`,
+        [
+          "a".repeat(32),
+          JSON.stringify({ action: "pr-open", repo: slugOf(at) }),
+          JSON.stringify({ appliedProof: { forgeRecordId: String(number) } }),
+          atMs,
+        ],
+      );
+      db.run(
+        "INSERT INTO partition_head VALUES ('work','work',1,NULL,NULL) ON CONFLICT(p) DO UPDATE SET applied_seq=applied_seq+1",
+      );
+    },
+    /** Another loop's read of this one, which ends with `until`. */
+    async readElsewhere(at: Repository, number: number, until: Promise<void>) {
+      await refresher.refreshBatch([pull(at, number)], async (idle) => {
+        await until;
+        return whole.readPulls(at.repositoryId, idle, signal);
+      });
     },
     /** Read it in full, and let its next poll become due. */
     async read(at: Repository, ...numbers: number[]) {
@@ -295,7 +333,7 @@ test("without the order the busy repository spends it on second reads", async ()
 test("the poll of a busy repository reads the first reads of the others before its own second ones", async () => {
   const world = open();
   await busyAndQuiet(world);
-  balance(world, 1, false);
+  balance(world, 1);
   expect(await world.poll(BUSY)).toMatchObject({ read: 0, short: true });
   expect(world.asked[0]).toBe("quiet#7");
   expect(world.waiting(QUIET)).toEqual([]);
@@ -337,11 +375,171 @@ test("only a delivery's pull request takes the reserve", async () => {
   await busyAndQuiet(world);
   world.known(QUIET, 8, world.nowMs() - HOUR_MS);
   await world.pending(BUSY);
-  expect(world.asked).toEqual(["quiet#7", "busy#1", "busy#2", "busy#3"]);
-  // The other one waits for a read that its background share pays for.
-  await world.clock.advance(6 * 60_000);
+  expect(world.asked).toEqual([
+    "quiet#8",
+    "quiet#7",
+    "busy#1",
+    "busy#2",
+    "busy#3",
+  ]);
+  expect(world.reserved).toEqual(["quiet#7", "busy#1", "busy#2", "busy#3"]);
+});
+
+test("a failed read that no delivery follows takes no reserve", async () => {
+  const world = open();
+  await busyAndQuiet(world);
+  world.known(QUIET, 8);
+  world.refuseWith((name) =>
+    name === "quiet#8" ? unread("invalid-reply") : undefined,
+  );
+  await world.poll(QUIET);
+  world.asked.length = 0;
+  world.reserved.length = 0;
+  world.refuseWith(() => undefined);
+  await world.clock.advance(HOUR_MS);
+  deliver(world.storage, pull(BUSY, 1));
+  await world.pending(BUSY);
+  expect(world.asked.slice(0, 2)).toEqual(["quiet#8", "busy#1"]);
+  expect(world.reserved).not.toContain("quiet#8");
+});
+
+test("a delivery behind five hundred others still takes the reserve", async () => {
+  const world = open();
+  for (let number = 1_001; number <= 1_501; number += 1)
+    deliver(world.storage, {
+      partition: QUIET.partition,
+      target: JSON.stringify(["issue", "example", String(number)]),
+    });
+  await busyAndQuiet(world);
+  await world.pending(BUSY);
+  expect(world.reserved[0]).toBe("quiet#7");
+});
+
+test("a first read that comes up during a pass goes before its next second read", async () => {
+  const world = open();
+  await busyAndQuiet(world);
+  world.refuseWith((name) => {
+    if (name === "busy#1") {
+      world.known(QUIET, 8);
+      deliver(world.storage, pull(QUIET, 8));
+    }
+    return undefined;
+  });
+  await world.pending(BUSY);
+  expect(world.asked).toEqual([
+    "quiet#7",
+    "busy#1",
+    "quiet#8",
+    "busy#2",
+    "busy#3",
+  ]);
+});
+
+test("a delivery's second read waits for a first read of the background share", async () => {
+  const world = open();
+  await busyAndQuiet(world);
+  await world.poll(QUIET);
+  world.known(QUIET, 8);
+  world.asked.length = 0;
+  const answer = Promise.withResolvers<void>();
+  world.holdQuiet(answer.promise);
+  const poll = world.poll(BUSY);
+  while (world.asked.length === 0) await Bun.sleep(0);
+  const pass = world.pending(BUSY);
+  for (let turn = 0; turn < 20; turn += 1) await Bun.sleep(0);
+  expect(world.asked).toEqual(["quiet#8"]);
+  answer.resolve();
+  await Promise.all([poll, pass]);
+});
+
+test("a read that lacks a part is not yet the full read", async () => {
+  const world = open();
+  await busyAndQuiet(world);
+  world.vague.add("quiet#7");
+  await world.poll(QUIET);
+  deliver(world.storage, pull(QUIET, 7));
+  expect(world.waiting(QUIET)).toHaveLength(1);
+  // It goes ahead again later, not at once.
+  world.asked.length = 0;
+  await world.pending(BUSY);
+  expect(world.asked[0]).toBe("busy#1");
+  world.vague.clear();
+  await world.clock.advance(4 * 60_000);
+  deliver(world.storage, pull(BUSY, 1));
+  world.asked.length = 0;
+  await world.pending(BUSY);
+  expect(world.asked).toEqual(["quiet#7", "busy#1"]);
+  expect(world.waiting(QUIET)).toEqual([]);
+});
+
+test("one request for many leaves no longer wait behind", async () => {
+  const world = open();
+  const start = world.nowMs();
+  await world.clock.advance(HOUR_MS);
+  world.known(BUSY, 1, start + 10_000);
+  world.known(QUIET, 9, start + 20_000);
+  world.known(BUSY, 2, start + 30_000);
+  world.known(BUSY, 3, start + 40_000);
   await world.poll(BUSY);
-  expect(world.asked[4]).toBe("quiet#8");
+  expect(world.asked).toEqual(["busy#1", "quiet#9", "busy#2", "busy#3"]);
+});
+
+test("a long backlog is read in turns, and no second read comes between", async () => {
+  const world = open();
+  await busyAndQuiet(world);
+  for (let number = 10; number < 60; number += 1) world.known(QUIET, number);
+  await world.pending(BUSY);
+  // The pass ends with its turn, so what else it has to read can go on.
+  expect(world.asked.length).toBeGreaterThanOrEqual(20);
+  expect(world.asked.length).toBeLessThan(30);
+  expect(world.asked.filter((name) => name.startsWith("busy"))).toEqual([]);
+  await world.pending(BUSY);
+  await world.pending(BUSY);
+  expect(world.asked.findIndex((name) => name.startsWith("busy"))).toBe(51);
+  expect(world.asked.slice(51)).toEqual(["busy#1", "busy#2", "busy#3"]);
+});
+
+test("the poll and the scan read a long backlog whole before a second read", async () => {
+  for (const loop of ["poll", "scan"]) {
+    const world = open();
+    await busyAndQuiet(world);
+    for (let number = 10; number < 60; number += 1) world.known(QUIET, number);
+    if (loop === "poll") await world.poll(BUSY);
+    else
+      await world.scanner.scan({
+        partition: BUSY.partition,
+        scope: { kind: "pulls" },
+        readOpen: true,
+      });
+    expect(world.asked.findIndex((name) => name.startsWith("busy"))).toBe(51);
+    expect(world.asked).toHaveLength(54);
+  }
+});
+
+test("a pass that puts its pull requests off still reads the rest", async () => {
+  const world = open();
+  await busyAndQuiet(world);
+  for (let number = 10; number < 60; number += 1) world.known(QUIET, number);
+  const commit = {
+    partition: BUSY.partition,
+    target: JSON.stringify(["commit", "c".repeat(40)]),
+  };
+  deliver(world.storage, commit);
+  world.refuseWith((name) =>
+    name.startsWith("busy#c") ? unread("deadline-passed") : undefined,
+  );
+  const pass = await world.pending(BUSY);
+  expect(pass.map(({ target }) => target)).toEqual([commit.target]);
+});
+
+test("the wait counts from the earliest fact that is known", async () => {
+  const world = open();
+  const start = world.nowMs();
+  await world.clock.advance(HOUR_MS);
+  world.known(QUIET, 7, start);
+  // The Hub's own opening of it was confirmed only later.
+  world.openedByHub(QUIET, 7, start + 60_000);
+  expect(world.waiting(QUIET)).toMatchObject([{ sinceMs: start }]);
 });
 
 test("a spent reserve holds no first read back from its own background share", async () => {
@@ -392,22 +590,35 @@ test("a pull request that cannot be read lets the others go on", async () => {
   expect(world.asked).toEqual(["busy#1", "busy#2", "busy#3"]);
 });
 
-test("the next turn begins with another one than the last that failed", async () => {
+test("a turn goes on after one that cannot be read, and ends when nothing answers", async () => {
   const world = open();
   await busyAndQuiet(world);
-  world.known(QUIET, 8);
-  deliver(world.storage, pull(QUIET, 8));
+  for (const number of [8, 9, 10, 11, 12]) {
+    await world.clock.advance(1_000);
+    world.known(QUIET, number);
+    deliver(world.storage, pull(QUIET, number));
+  }
   world.refuseWith((name) =>
     name === "quiet#7" ? unread("deadline-passed") : undefined,
   );
   await world.pending(BUSY);
-  expect(world.asked).toContain("quiet#7 refused");
-  expect(world.asked).not.toContain("quiet#8");
-  world.asked.length = 0;
-  await world.clock.advance(90_000);
-  deliver(world.storage, pull(BUSY, 1));
-  await world.pending(BUSY);
-  expect(world.asked).toEqual(["quiet#8", "busy#1"]);
+  expect(world.asked.slice(0, 3)).toEqual([
+    "quiet#7 refused",
+    "quiet#8",
+    "quiet#9",
+  ]);
+
+  const down = open();
+  await busyAndQuiet(down);
+  for (const number of [8, 9, 10, 11, 12]) {
+    down.known(QUIET, number);
+    deliver(down.storage, pull(QUIET, number));
+  }
+  down.refuseWith((name) =>
+    name.startsWith("quiet") ? unread("deadline-passed") : undefined,
+  );
+  await down.pending(BUSY);
+  expect(down.asked.filter((name) => name.startsWith("quiet"))).toHaveLength(3);
 });
 
 test("a spent share leaves the turn to the next repository", async () => {
@@ -421,7 +632,12 @@ test("a spent share leaves the turn to the next repository", async () => {
       : undefined,
   );
   await world.poll(BUSY);
-  expect(world.asked.slice(0, 2)).toEqual(["quiet#7 refused", "third#9"]);
+  // The reserve refuses it, then its repository's own share.
+  expect(world.asked.slice(0, 3)).toEqual([
+    "quiet#7 refused",
+    "quiet#7 refused",
+    "third#9",
+  ]);
 });
 
 test("loops that come together wait for the same first read", async () => {
@@ -437,8 +653,31 @@ test("loops that come together wait for the same first read", async () => {
   await Promise.all(passes);
   expect(world.asked.filter((name) => name === "quiet#7")).toHaveLength(1);
   expect(world.asked).toContain("busy#3");
-  // One look at the two repositories serves both passes.
-  expect(world.looks()).toBe(2);
+  // A repository is looked at again only when something was decided in it.
+  expect(world.looks()).toBeLessThan(12);
+});
+
+test("a pull request that the Hub just opened goes first at once", async () => {
+  const world = open();
+  await busyAndQuiet(world);
+  await world.pending(BUSY);
+  world.asked.length = 0;
+  world.openedByHub(QUIET, 9);
+  deliver(world.storage, pull(BUSY, 1));
+  await world.pending(BUSY);
+  expect(world.asked).toEqual(["quiet#9", "busy#1"]);
+});
+
+test("a first read that another loop does already is not asked for twice", async () => {
+  const world = open();
+  await busyAndQuiet(world);
+  const answer = Promise.withResolvers<void>();
+  const other = world.readElsewhere(QUIET, 7, answer.promise);
+  await world.poll(BUSY);
+  expect(world.asked).toEqual(["busy#1", "busy#2", "busy#3"]);
+  answer.resolve();
+  await other;
+  expect(world.waiting(QUIET)).toEqual([]);
 });
 
 test("a repository that is not bound here, or has another owner, is not read", async () => {

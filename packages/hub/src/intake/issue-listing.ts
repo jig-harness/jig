@@ -12,7 +12,7 @@ import { PULL_POLL_LIMIT } from "../storage/pull-readiness.ts";
 import { type OnDefect, reportReadFailure } from "./defect.ts";
 import type { ListedIssues } from "./github-reader.ts";
 import type { ReadHold, ReadOutcome } from "./read.ts";
-import type { ReadFirst } from "./first-reads.ts";
+import { type ReadFirst, readAllFirst } from "./read-first.ts";
 import type { SourceRefresher } from "./refresh.ts";
 import type { StoragePort } from "./storage-port.ts";
 import { PULL_BATCH_SIZE } from "./github-pull-batch.ts";
@@ -96,8 +96,8 @@ export function createPullLister(options: {
     done: Set<string>,
     signal: AbortSignal,
   ) {
-    const read = await options.readFirst?.(partition, "background", signal);
-    for (const target of read ?? []) done.add(target);
+    for (const read of await readAllFirst(options.readFirst, partition, signal))
+      done.add(read);
     return next.filter(({ target }) => !done.has(target));
   }
 

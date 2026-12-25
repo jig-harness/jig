@@ -35,6 +35,7 @@ import {
   takeoverOfWork,
 } from "./pull-takeover.ts";
 import { appendEvent, decidingRevision, latestEvent } from "./source-events.ts";
+import { hasUnconfirmedDelivery } from "./source-fence.ts";
 import { pullItem } from "./source-facts.ts";
 import {
   noteReadinessAttempt,
@@ -475,7 +476,7 @@ function openingWork(
     .map(({ work_id }) => work_id);
 }
 
-/** A due pull, and when its last full read was, or null when it had none. */
+/** A due pull, and when it was last read, or null when it never was. */
 interface DuePull extends CapturedTarget {
   readonly number: string;
   readonly readAtMs: number | null;
@@ -486,10 +487,23 @@ interface DuePull extends CapturedTarget {
  * one. */
 export interface FirstRead extends CapturedTarget {
   readonly sinceMs: number;
+  /** Whether a delivery made it due, one that no read has confirmed yet. */
+  readonly delivered: boolean;
 }
 
-/** Since when each of these pulls waits: its opening, its takeover or the first
- * try to read it. One without any of them has only just appeared. */
+/** Whether some read of this pull found all that its verdict needs. A read
+ * that lacks a part is on record too, and says so. */
+const hadFullRead = (db: Queries, { partition, target }: SourceTarget) =>
+  !!first(
+    db,
+    sql`SELECT 1 FROM event_record WHERE p=${partition} AND entity=${target}
+      AND family=${FAMILY} AND NOT EXISTS (SELECT 1
+        FROM json_each(body,'$.verdict.reasons') WHERE value='evidence')
+      ORDER BY revision DESC LIMIT 1`,
+  );
+
+/** Since when each of these pulls waits: the earliest of its opening, its
+ * takeover and the first try to read it. One without any of them has only just appeared. */
 function waitingSince(
   db: Queries,
   partition: string,
@@ -513,7 +527,12 @@ function waitingSince(
         WHERE p=${partition} AND entity=${target}
           AND family IN (${TAKEOVER_FAMILY},${READINESS_ATTEMPT},'coverage-gap')`,
     )?.at;
-    return Math.min(nowMs, Number(opened.get(number) ?? noted ?? nowMs));
+    return Math.min(
+      nowMs,
+      ...[opened.get(number), noted].flatMap((at) =>
+        at == null ? [] : [Number(at)],
+      ),
+    );
   };
 }
 
@@ -631,7 +650,7 @@ export function pullReadinessOperations(db: Queries) {
       );
     },
 
-    /** The due pulls that never had a full read. */
+    /** The due pulls that never had a full read, and what made them due. */
     firstPullReads(
       partition: string,
       repo: string,
@@ -640,13 +659,16 @@ export function pullReadinessOperations(db: Queries) {
     ): readonly FirstRead[] {
       return readQuery(() => {
         const unread = duePulls(db, partition, repo, nowMs, authors, -1).filter(
-          ({ readAtMs, isClosed }) => readAtMs === null && !isClosed,
+          (pull) =>
+            !pull.isClosed &&
+            (pull.readAtMs === null || !hadFullRead(db, pull)),
         );
         if (unread.length === 0) return [];
         const since = waitingSince(db, partition, repo, nowMs);
         return unread.map((pull) => ({
           ...capturedOf(pull),
           sinceMs: since(pull),
+          delivered: hasUnconfirmedDelivery(db, pull),
         }));
       });
     },

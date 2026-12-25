@@ -11,7 +11,7 @@ import type {
 } from "../storage/index.ts";
 import { faultKind, reportReadFailure } from "./defect.ts";
 import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
-import type { ReadFirst } from "./first-reads.ts";
+import type { ReadFirst } from "./read-first.ts";
 import {
   readSent,
   type ReadOutcome,
@@ -120,7 +120,7 @@ export interface SourceRefresher {
 
 const MAX_READS = 3;
 /** The storage's largest page of pending targets. */
-export const PENDING_PAGE = 500;
+const PENDING_PAGE = 500;
 /** The longest a target waits before it is read again, whatever was named. */
 const MAX_HOLD_MS = 3_600_000;
 
@@ -570,19 +570,25 @@ export function createSourceRefresher(
     };
   }
 
-  /** Let what waits for its first full read go before this pull. Answers
-   * whether the pull itself was among them. */
-  async function isReadFirst(
-    pending: SourceTarget,
-    priority: "repair" | undefined,
-    done: Set<string>,
-    { readFirst, signal }: Parameters<SourceRefresher["refreshPending"]>[1],
-  ): Promise<boolean> {
-    if (!readFirst || parseTarget(pending)?.kind !== "pull") return false;
-    const lane = priority ? "reserve" : "background";
-    for (const read of await readFirst(pending.partition, lane, signal))
-      done.add(read);
-    return done.has(pending.target);
+  /** Let what waits for its first full read go before the pulls of one pass.
+   * Answers whether a target is not to be read now: it was among them, or it
+   * is a pull and others still wait. The rest of the pass goes on, and the
+   * next one takes the next turn. */
+  function yieldingTo({
+    readFirst,
+    signal,
+  }: Parameters<SourceRefresher["refreshPending"]>[1]) {
+    const done = new Set<string>();
+    let waits = false;
+    return async (pending: SourceTarget): Promise<boolean> => {
+      if (!readFirst || parseTarget(pending)?.kind !== "pull") return false;
+      if (!waits && !done.has(pending.target)) {
+        const { read, more } = await readFirst(pending.partition, signal);
+        for (const target of read) done.add(target);
+        waits = more;
+      }
+      return waits || done.has(pending.target);
+    };
   }
 
   return {
@@ -620,7 +626,7 @@ export function createSourceRefresher(
       const { limit, signal } = pass;
       const results: RefreshPass[number][] = [];
       const spent = new Set<string>();
-      const done = new Set<string>();
+      const yields = yieldingTo(pass);
       // Collect the whole due set before reading any target, so a read that
       // records an attempt or a gap does not shift a later page under us.
       const now = nowMs();
@@ -647,7 +653,7 @@ export function createSourceRefresher(
         // It would only meet the same spent quota as the one before it.
         if (spent.has(quota)) continue;
         const pending = { partition, target };
-        if (await isReadFirst(pending, priority, done, pass)) continue;
+        if (await yields(pending)) continue;
         const result = await refresh(pending, signal, priority);
         results.push({ ...pending, result });
         if (isSpent(result)) spent.add(quota);

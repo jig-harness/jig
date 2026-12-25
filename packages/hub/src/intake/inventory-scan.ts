@@ -13,7 +13,7 @@ import type {
 import { inventoryTarget } from "../storage/index.ts";
 import { reportReadFailure } from "./defect.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
-import type { ReadFirst } from "./first-reads.ts";
+import { type ReadFirst, readAllFirst } from "./read-first.ts";
 import { ENDS_PASS } from "./issue-listing.ts";
 import type { ReadOutcome, SourceReader, TargetAnswer } from "./read.ts";
 import type { RefreshStorage, SourceRefresher } from "./refresh.ts";
@@ -164,8 +164,8 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     { partition, scope, signal }: ScanRequest,
     refreshed: Set<string>,
   ): Promise<void> {
-    if (scope.kind !== "pulls" || !options.readFirst) return;
-    for (const read of await options.readFirst(partition, "background", signal))
+    if (scope.kind !== "pulls") return;
+    for (const read of await readAllFirst(options.readFirst, partition, signal))
       refreshed.add(read);
   }
 

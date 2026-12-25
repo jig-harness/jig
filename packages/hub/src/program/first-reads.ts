@@ -18,7 +18,7 @@ export function firstReadsOf(
   > & {
     readonly storage: Pick<
       RecoveredHubStorage,
-      "firstPullReads" | "pendingSourceRefreshes"
+      "firstPullReads" | "partitionHead"
     >;
   },
 ): ReadFirst | undefined {

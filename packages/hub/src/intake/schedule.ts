@@ -13,7 +13,7 @@ import {
 } from "./base-mergeability.ts";
 import type { ConfiguredSource, ScanTarget } from "./bound-scope.ts";
 import { faultKind, type OnDefect } from "./defect.ts";
-import type { ReadFirst } from "./first-reads.ts";
+import type { ReadFirst } from "./read-first.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
 import type {
   EnumeratedScan,

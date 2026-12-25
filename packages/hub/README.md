@@ -2907,10 +2907,14 @@ the Hub reads only the other.
   individual queries.
   Repositories of one owner share that owner's allowance. So before the Hub
   reads a managed pull request again, those of the owner that never had a full
-  read get theirs, in whichever repository they are, the longest wait first.
+  read get theirs, in whichever repository they are, the longest wait first. A
+  read that lacks a part of the verdict is not a full one.
   Each is still charged to its own repository's share, or to the reserve when a
-  delivery made it due. A pull request that cannot be read waits before its
-  next turn and holds up no other.
+  delivery made it due. Such a turn begins at most about 20 reads. While others
+  still wait, the delivery pass goes on with what is not a pull request, and
+  its pull requests follow in a later pass. One that gets no full read waits
+  1.5 minutes times two for each try, at most an hour, before it goes ahead
+  again, and holds up no other.
   An individual pull that still fails after one repeat waits before its next
   poll while its neighbors continue. An outage that any other read meets
   holds these reads too. A stand-in reading 40 unchanged open

@@ -613,33 +613,51 @@ test.skipIf(!address)(
         ] as const)
           tx.run(sql`INSERT INTO source_item(p,item,source_kind,source_state,repo,pr_number,family_revision,evidence_rev,presence,author)
             VALUES (${p},${pull(number)},'pull',${state},'1',${number},'{}',1,'{}','robot')`);
-        // The Hub opened 9 itself and has no row of it. 2 was tried, 3 read.
+        // The Hub opened 9 itself and has no row of it. 2 was tried and
+        // read in part, 3 was read in full before a read in part.
         order(tx, "opening");
         tx.run(sql`INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,granted_ms)
           VALUES ('work','opening',1,'runner','boot',1,'lease',1,1)`);
         tx.run(sql`INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
           VALUES ('work','r','opening',1,${"a".repeat(32)},'forge.write','{"action":"pr-open","repo":"A/b"}','d',1,
             'confirmed-applied','{"appliedProof":{"forgeRecordId":"9"}}',500)`);
-        for (const [revision, family, number, atMs] of [
-          [1, "readiness-attempt", 2, 300],
-          [2, "readiness-attempt", 2, 400],
-          [3, "pull-readiness", 3, 200],
+        const lacking = '{"verdict":{"reasons":["evidence","draft"]}}';
+        for (const [revision, family, number, atMs, body] of [
+          [1, "readiness-attempt", 2, 300, "{}"],
+          [2, "readiness-attempt", 2, 400, "{}"],
+          [3, "pull-readiness", 3, 200, '{"verdict":{"reasons":["draft"]}}'],
+          [4, "pull-readiness", 3, 250, lacking],
+          [5, "pull-readiness", 2, 450, lacking],
         ] as const)
           tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
-            VALUES (${p},${family},${pull(number)},${revision},${pull(number)},${atMs},'{}')`);
+            VALUES (${p},${family},${pull(number)},${revision},${pull(number)},${atMs},${body})`);
+        // Every delivery to 2 was read. One to 9 was not.
+        for (const [number, watermark, delta] of [
+          [2, 1, "{}"],
+          [2, 2, '{"trust":"trusted"}'],
+          [2, 3, '{"kind":"mergeability"}'],
+          [9, 1, "{}"],
+          [9, 2, '{"kind":"mergeability"}'],
+        ] as const) {
+          tx.run(sql`INSERT INTO source_fence(p,target,latest) VALUES (${p},${pull(number)},${watermark})
+            ON CONFLICT(p,target) DO UPDATE SET latest=excluded.latest`);
+          tx.run(
+            sql`INSERT INTO invalidation(p,target,watermark,delta) VALUES (${p},${pull(number)},${watermark},${delta})`,
+          );
+        }
         return accepted;
       });
       return pullReadinessOperations(db)
         .firstPullReads(p, "a/b", 1_000, ["robot"])
-        .map(({ target, sinceMs }) => [target, sinceMs])
+        .map(({ target, sinceMs, delivered }) => [target, sinceMs, delivered])
         .sort();
     };
     const lite = drizzle(sqlite);
     const want = read(gatedWriter(lite), lite);
     expect(want).toEqual([
-      [pull(1), 1_000],
-      [pull(2), 300],
-      [pull(9), 500],
+      [pull(1), 1_000, false],
+      [pull(2), 300, false],
+      [pull(9), 500, true],
     ]);
     expect(read(pg.mutate, pg.db)).toEqual(want);
   },
