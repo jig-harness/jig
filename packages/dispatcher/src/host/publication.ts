@@ -64,7 +64,7 @@ const EXIT_LOOK_MS = 1_000;
 
 type Recovery = Omit<
   Finished,
-  "answer" | "files" | "executionMeta" | "measured"
+  "answer" | "files" | "executionMeta" | "measured" | "description"
 >;
 type Held = Pick<Recovery, "offer" | "grant">;
 /** Publishes what an earlier process left, and says how the lease ends when
@@ -558,6 +558,7 @@ export function hostEffects(
         grant,
         executionMeta,
         measured,
+        description,
         files,
         signal,
         obstacle,
@@ -583,6 +584,7 @@ export function hostEffects(
               proposal: answer.proposal,
               ...(executionMeta ? { executionMeta } : {}),
               measured,
+              ...(description === undefined ? {} : { description }),
               files,
               lease: () => grant,
               obstacle,
