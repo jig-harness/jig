@@ -1,6 +1,6 @@
 // Real builds after a release in a scratch copy of the workspace: a new plugin
 // or harness version leaves every hub-line artifact alone.
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../plugin/artifact.ts";
@@ -18,23 +18,29 @@ describe.skipIf(
     "the scratch workspace links its packages as symlinks",
   ),
 )("built workspace", () => {
-  let copy: ScratchCopy;
-  beforeAll(() => {
-    copy = scratchWorkspace(
+  const copies: ScratchCopy[] = [];
+  const copyOf = (name: string) => {
+    const copy = scratchWorkspace(
       join(import.meta.dirname, "..", ".."),
-      "jig-build-releases-",
+      `jig-build-${name}-`,
     );
-  });
+    copies.push(copy);
+    return copy.ws;
+  };
   afterAll(() => {
-    if (copy) rmSync(copy.scratch, { recursive: true, force: true });
+    for (const { scratch } of copies)
+      rmSync(scratch, { recursive: true, force: true });
   });
 
   test(
     "a plugin release or a harness release leaves every hub-line artifact digest unchanged",
     async () => {
-      const { ws } = copy;
+      const ws = copyOf("releases");
       await runPassing(ws);
       const base = artifactDigests(ws);
+      const independent = copyOf("clean");
+      await runPassing(independent);
+      expect(base).toEqual(artifactDigests(independent));
       const map = readSnapshot(worktreeSource(ws)).map;
       const hubLine = Object.values(map.lines)
         .filter((line) => line.packages.includes("@jig/hub"))

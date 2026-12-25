@@ -1,6 +1,7 @@
 // Real builds in scratch copies of the workspace (the checkout is never
 // written): a clean, a cached and a second-directory build are byte for byte
-// equal, and evidence that is missing, stale or skipped fails while every task
+// equal, an app-only edit leaves the harness artifact alone and runs only the
+// app, and evidence that is missing, stale or skipped fails while every task
 // that ran passed.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
@@ -13,8 +14,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { git } from "../plugin/artifact.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
+import { readSnapshot } from "./boundaries.ts";
+import { inputDigest } from "./evidence.ts";
+import { changesSince, revisionSource, worktreeSource } from "./git-source.ts";
 import { copyWorkspace } from "./scratch-workspace.ts";
+import { selectEvidence } from "./select.ts";
 import {
   allRequired,
   artifactBytes,
@@ -32,6 +38,8 @@ const SLOW = 240_000;
 let scratch: string;
 let first: string;
 let second: string;
+/** The commit that `first` holds. */
+let head: string;
 
 describe.skipIf(
   skipsOnWindows(
@@ -43,10 +51,9 @@ describe.skipIf(
     scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-build-")));
     first = join(scratch, "first");
     second = join(scratch, "nested", "deeper", "second");
-    for (const dir of [first, second]) {
-      mkdirSync(dir, { recursive: true });
-      copyWorkspace(root, dir);
-    }
+    for (const dir of [first, second]) mkdirSync(dir, { recursive: true });
+    head = copyWorkspace(root, first);
+    copyWorkspace(root, second);
   });
   afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -83,6 +90,55 @@ describe.skipIf(
       expect(restored(await runPassing(second), "build")).toEqual([]);
       expect(artifactBytes(second)).toEqual(clean);
       expect(artifactDigests(second)).toEqual(artifactDigests(first));
+    },
+    SLOW,
+  );
+
+  test(
+    "an app-only edit leaves the harness artifact digest unchanged",
+    async () => {
+      // Still the build of the base inputs, as an independent one makes it.
+      const edits = first;
+      const before = artifactDigests(edits);
+      expect(before).toEqual(artifactDigests(second));
+      const harnessInputs = inputDigest(edits, "@jig/harness");
+      const display = join(edits, "packages", "app", "src", "display.ts");
+      writeFileSync(
+        display,
+        readFileSync(display, "utf8").replace("Dashboard", "Overview"),
+      );
+      const selection = selectEvidence({
+        base: readSnapshot(revisionSource(edits, head)),
+        candidate: readSnapshot(worktreeSource(edits)),
+        changes: changesSince(edits, head),
+      });
+      expect(selection.packages).toEqual(["@jig/app"]);
+      // The unfiltered run proves the harness build came from the cache.
+      const whole = await runPassing(edits);
+      const after = artifactDigests(edits);
+      expect(after["@jig/harness"]).toBe(before["@jig/harness"]);
+      expect(after["@jig/app"]).not.toBe(before["@jig/app"]);
+      expect(inputDigest(edits, "@jig/harness")).toBe(harnessInputs);
+      expect(restored(whole, "build")).toContain("@jig/harness#build");
+      expect(restored(whole, "build")).not.toContain("@jig/app#build");
+      // The filtered runner plans and completes only the selected package's
+      // tasks (and its generate dependency), not the rest of the workspace.
+      const filtered = await runPassing(edits, selection.packages);
+      expect(
+        Object.keys(filtered.cache)
+          .filter((id) => id.endsWith("#build"))
+          .sort(),
+      ).toEqual(["@jig/app#build"]);
+      expect(Object.keys(evidenceById(edits)).sort()).toEqual([
+        "@jig/app#build",
+        "@jig/app#install-test",
+        "@jig/app#typecheck",
+        "@jig/protocol#generate",
+      ]);
+      expect(
+        await reconcileDisk(edits, selection.required, selection.packages),
+      ).toEqual([]);
+      git(edits, ["checkout", "-q", "--", "."]);
     },
     SLOW,
   );
