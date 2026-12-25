@@ -107,7 +107,9 @@ the whole start's milliseconds once the listeners are reported; a step is
 logged whether or not it crossed the loop-stall threshold. Each start verifies
 every entry and payload of the log, and keeps only those after the local
 checkpoint in memory. The rehearsal and the recovery after fencing each
-verify the retained chain. A lost or changed entry or payload on either side
+verify the retained chain. For a log in a file, each of the two reads every
+payload once, in the order in which the file stores them, and then the entries
+of each partition. A lost or changed entry or payload on either side
 of the checkpoint refuses the start. A pause or a stopped recovery logs
 `hub.recovery-failure` once, with a closed code, the kind of partition and
 the entry it concerns. The event excludes messages and connection strings. For
@@ -730,7 +732,7 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `hosts-busy` | With several hosts, each host that may serve the repository has no free room for the work's stage; or each one reported that none of its runners can start an agent. |
 | `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
 | `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
-| `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. |
+| `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. After a merge, a person may [resume the rest](#after-the-merge). |
 | `pull-open` | A pull request that GitHub says closes the issue is open or a draft, or changed since the Hub read it. The Hub reads up to four changed ones again first, so the rest, and any that could not be read, still hold the issue back. The refusal names them, as many as fit, and counts the others. |
 | `source-unread`, `stale-evidence` | GitHub gave no usable answer, or the issue changed during each of three reads. |
 
@@ -2408,8 +2410,14 @@ Jig never merges. The Hub reads each pull request that one of its attempts
 opened or that was [handed over](#take-over-a-pull-request), also after it was
 down, and records once how it ended:
 
-- **Merged.** The issue is settled with the merge commit and is never offered
-  again for that work. A later revert does not change that.
+- **Merged.** The issue is settled with the merge commit, and nothing offers it
+  again by itself. A later revert does not change that. If the issue is still
+  open once the follow-up below is done or was left to a person,
+  Work says that the rest is still open and keeps the issue on the dashboard. A
+  person may then grant one more attempt with **Resume the rest** in Work or
+  `jig hub work retry`. It starts by a dispatch, or by itself if the issue has
+  the pickup label. A service token cannot grant it. After the merge of a pull
+  request that was handed over, a person dispatches the issue.
 - **Closed without a merge.** Nothing more happens by itself. A person may grant
   another attempt with `jig hub work retry`, and then dispatch the issue again.
 
@@ -5094,10 +5102,11 @@ A hold or stop blocks new claims and offers for the work and invalidates its
 pending offers. A hold with `holdUntilAtMs` stops blocking once the Hub clock
 reaches that time, and `request.show` then answers `expired`. A stop blocks
 the whole work until a person releases it, whether its scope is an attempt, a
-drive or a stage. It does not yet follow the work to a replacement work ID, so
-an offer under another ID is not blocked. The host hears of either when it
-renews the lease of a running attempt, once a minute: the Hub does not send the
-`work.stopped` signal yet. A stop then ends the agent or the waiting
+drive or a stage. Another work ID does not clear it: a hold or stop of an issue
+also blocks the repair rounds and the follow-up of a pull request that the Hub
+opened for the issue or that was handed over for it. The host hears of either
+when it renews the lease of a running attempt, once a minute: the Hub does not
+send the `work.stopped` signal yet. A stop then ends the agent or the waiting
 publication. A hold keeps the lease: the agent finishes, and the publisher
 waits and goes on after the release. A release clears the holds and stops
 recorded for that work.

@@ -70,6 +70,7 @@ test("the manifest keeps the measured shards and the cases each half runs", () =
   expect(files["after-merge"]).toEqual([
     "tools/packages/after-merge.test.ts",
     "tools/packages/hub-postgres-store.test.ts",
+    "tools/packages/hub-postgres-storage-3.test.ts",
   ]);
   const halves = (name: string) =>
     planPackageHalves(
@@ -88,7 +89,7 @@ test("the manifest keeps the measured shards and the cases each half runs", () =
     "a follow-up killed at every step after its agent files, comments and closes once (consume)",
   ];
   expect(halves("after-merge")).toEqual([
-    [{ only: afterMerge }],
+    [{ only: afterMerge }, ["tools/packages/hub-postgres-storage-3.test.ts"]],
     [{ "all but": afterMerge }, ["tools/packages/hub-postgres-store.test.ts"]],
   ]);
   const repairRounds = [
@@ -97,30 +98,28 @@ test("the manifest keeps the measured shards and the cases each half runs", () =
     "a conflict merge against an older base starts another round when the base still conflicts",
     "repair the original base after changing the setting and refuse a retargeted pull",
   ];
-  // The storage tests' second run is the longest of its shard, beside the
-  // walkthroughs of an outage, and `program` has no room for it.
-  const storage = "tools/packages/hub-postgres-storage.test.ts";
-  const planned = withDiscoveredPackageTests(
-    PACKAGE_SHARDS,
-    discoverPostgresPackageTests(ROOT),
-  );
-  const runs = planned.flatMap(({ name, phases }) =>
-    planPackageHalves(phases)
-      .filter((half) => half.some((batch) => batch.files.includes(storage)))
-      .map((half) => [name, half.flatMap((batch) => batch.files)]),
-  );
-  expect(runs).toEqual([
-    [
-      "hub-postgres",
-      [
-        storage,
-        "tools/packages/hub-postgres-program.test.ts",
-        "tools/packages/hub-postgres-schema.test.ts",
-      ],
-    ],
-  ]);
   expect(halves("repair-rounds")).toEqual([
     [{ only: repairRounds }],
     [{ "all but": repairRounds }],
   ]);
+});
+
+test("each part of the storage tests has a shard to itself, and the longest shard has none", () => {
+  const parts = withDiscoveredPackageTests(
+    PACKAGE_SHARDS,
+    discoverPostgresPackageTests(ROOT),
+  ).flatMap(({ name, phases }) =>
+    phases
+      .flatMap((phase) => phase.files)
+      .filter((file) => /\/hub-postgres-storage-\d+\.test\.ts$/.test(file))
+      .map((file) => [name, file]),
+  );
+  expect(parts).toEqual(
+    ["first-run", "repair-base", "after-merge", "program", "hub-postgres"].map(
+      (name, n) => [
+        name,
+        `tools/packages/hub-postgres-storage-${n + 1}.test.ts`,
+      ],
+    ),
+  );
 });

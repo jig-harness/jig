@@ -456,6 +456,13 @@ const openingEffects = (db: Queries) =>
     return found;
   });
 
+const isWorkOf = (ids: readonly string[]) =>
+  sql`e.work_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+
+/** Alone, the work leads to its effects by an index. */
+const opensForWork = (ids: readonly string[]) =>
+  sql`${openedPullEffect} AND ${isWorkOf(ids)}`;
+
 /** Matches the effects that opened one of these pull requests, or any for this
  * work. */
 function opensAmong(
@@ -464,12 +471,10 @@ function opensAmong(
   numbers: readonly string[],
 ) {
   if (!db.pinned) {
-    const forWork = sql`e.work_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
-    // Alone, the work leads to its effects by an index.
     return numbers.length
-      ? sql`${openedPullEffect} AND (${forWork}
+      ? sql`${openedPullEffect} AND (${isWorkOf(ids)}
           OR ${openedPullNumber} IN (SELECT value FROM json_each(${JSON.stringify(numbers)})))`
-      : sql`${openedPullEffect} AND ${forWork}`;
+      : opensForWork(ids);
   }
   const effects = openingEffects(db);
   const rows = [...ids, ...numbers].flatMap((key) => effects.get(key) ?? []);
@@ -595,6 +600,13 @@ export const openedByWork = (
 
 /** The most rows that a read which gives way takes in one statement. */
 export const READ_PART = 500;
+
+/** The same pulls, found by the index of the work. A pinned reader walks the
+ * effects once for `openedByWork`, which a few works are not worth. */
+export const openedByIndex = (
+  db: Queries,
+  workIds: readonly string[],
+): readonly OpenedPull[] => openedPullsBy(db, opensForWork(workIds));
 
 interface OpeningRow {
   readonly work_id: string;

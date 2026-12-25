@@ -40,7 +40,7 @@ import type { DriveRound } from "../drives/round.ts";
 import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
 import { type Followup, followupStands, issueControls } from "./followup.ts";
 import { linkedPullOpen } from "./linked-pulls.ts";
-import { coveredByTakeover } from "./pull-takeover.ts";
+import { takeoverInTheWay } from "./merged-rest.ts";
 import { pullRepositoryId, repoHoldLabels } from "./repo-hold-labels.ts";
 import { retrySlotObstacle } from "./retry.ts";
 import {
@@ -586,7 +586,7 @@ export function offerStands(
     }
   }
   return (
-    !coveredByTakeover(tx, workId) &&
+    !takeoverInTheWay(tx, workId, nowMs, automatic === true) &&
     !linkedPullOpen(tx, workId) &&
     !pickupTypeMoved(tx, inputs, automatic) &&
     inputs.every((position) =>
@@ -675,7 +675,8 @@ export function decideWorkClaim(
   if (body.automatic && pickupBlocked(tx, body.inputs))
     return refuse("stale-evidence");
   // The pull request of an earlier attempt may have been merged since.
-  if (retrySlotObstacle(tx, offer.work_id)) return refuse("stale-evidence");
+  if (retrySlotObstacle(tx, offer.work_id, input.nowMs))
+    return refuse("stale-evidence");
   return claim(
     tx,
     input,

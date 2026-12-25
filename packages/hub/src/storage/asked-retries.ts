@@ -17,6 +17,7 @@ import { blockingControls } from "./controls-in-force.ts";
 import { followupState } from "./followup.ts";
 import { lacks } from "./item-facts.ts";
 import { linkedPullsInTheWay } from "./linked-pulls.ts";
+import { takeoverInTheWay } from "./merged-rest.ts";
 import { coveredByTakeover } from "./pull-takeover.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
@@ -89,17 +90,24 @@ function overtakenBy(
   db: Queries,
   workId: string,
   isOpen: boolean,
+  nowMs: number,
 ): Overtaken | undefined {
   if (!workId.startsWith("issue:")) return undefined;
   if (!isOpen) return "closed";
   // One that was not read since its last change may be closed by now.
   if (linkedPullsInTheWay(db, workId).some(({ current }) => current))
     return "pull-open";
-  return coveredByTakeover(db, workId) ||
-    retryPublicationObstacle(db, workId)?.merged
+  // After a merge, the retry can be for the rest of the issue.
+  return takeoverInTheWay(db, workId, nowMs, false) ||
+    retryPublicationObstacle(db, workId, nowMs)?.merged
     ? "published"
     : undefined;
 }
+
+/** Whether only a person's dispatch starts this work, because a pull request
+ * that was handed over covers it. */
+const needsDispatch = (db: Queries, workId: string): boolean =>
+  workId.startsWith("issue:") && coveredByTakeover(db, workId);
 
 /** Whether the retry could start now if a machine took it. */
 function canStart(
@@ -112,7 +120,8 @@ function canStart(
   const issue = sourceIssue(db, workId);
   return (
     !issue?.held &&
-    !overtakenBy(db, workId, !issue?.closed) &&
+    !overtakenBy(db, workId, !issue?.closed, nowMs) &&
+    !needsDispatch(db, workId) &&
     !blockingControls(db, workId, target, nowMs).length
   );
 }
@@ -149,10 +158,12 @@ export function askedRetryField(
   db: Queries,
   workId: string,
   isOpen: boolean,
-  remaining: number | undefined,
-  newest: { readonly terminal: unknown } | undefined,
+  nowMs: number,
+  ordered: { readonly order: { readonly remaining: number } } | undefined,
+  newest: { readonly attempt: { readonly terminal: unknown } } | undefined,
 ): { readonly askedRetry?: AskedRetryView } {
-  if (remaining !== 1 || !newest || newest.terminal === null) return {};
+  if (ordered?.order.remaining !== 1 || !newest) return {};
+  if (newest.attempt.terminal === null) return {};
   if (lacks(db, workId, "retry")) return {};
   const row = first<AskedRow>(
     db,
@@ -164,7 +175,8 @@ export function askedRetryField(
     db,
     sql`${waitRows} AND entity=${workId} AND revision=${attempt}`,
   );
-  const overtaken = overtakenBy(db, workId, isOpen);
+  const overtaken = overtakenBy(db, workId, isOpen, nowMs);
+  if (!overtaken && needsDispatch(db, workId)) return {};
   return {
     askedRetry: {
       askedAtMs,

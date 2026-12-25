@@ -78,6 +78,31 @@ export function settledText({ settled }: WorkItem): string[] {
   ];
 }
 
+/** Whether a pull request that ended is the newest thing that happened to this
+ * work. A later attempt that ended without one says more. */
+export const isSettled = ({ settled }: WorkItem): boolean =>
+  settled !== undefined && !settled.earlier;
+
+/** What is left of an issue whose pull request ended while it stayed open. The
+ * dashboard offers what a person can do by these two sentences. */
+export function restText(work: WorkItem): string[] {
+  const { item, attempt, settled, order } = work;
+  if (
+    item.kind !== "issue" ||
+    !work.open ||
+    !settled ||
+    attempt?.terminal === null ||
+    work.offeredUntilMs !== undefined
+  )
+    return [];
+  if (settled.granted) return ["Another attempt is available."];
+  // A later attempt that its host gave back unspent leaves the rest open too.
+  return (isSettled(work) || (order?.remaining ?? 0) > 0) &&
+    (settled.followup === "done" || settled.followup === "person")
+    ? ["The rest of the issue is still open."]
+    : [];
+}
+
 /** What Work says of each reason that a repair round does not start for. A
  * reason that is new here also needs its recovery in "When work stops" of the
  * Hub's README. */
@@ -252,7 +277,8 @@ function idleState(
   if (readiness) return readiness === "ready" ? "ready-to-merge" : readiness;
   if (controls.includes("hold")) return "waiting";
   if (work.offeredUntilMs !== undefined) return "queued";
-  if (work.settled?.settlement.outcome === "merged") return "waiting";
+  if (isSettled(work) && work.settled?.settlement.outcome === "merged")
+    return "waiting";
   if (hostVisible && isPublished(work)) return "waiting";
   return order?.remaining === 0 || order?.baseRefusal ? "blocked" : "waiting";
 }

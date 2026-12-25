@@ -121,12 +121,12 @@ U+FDD2 after it. The connection exchanges them on the way in and out, so every
 text comes back as it was. Such a text sorts elsewhere than in SQLite, which no
 statement of the Hub relies on.
 
-`tools/packages/hub-postgres-storage.test.ts` runs the storage tests of the
-SQLite file once more on PostgreSQL. A test that is about the file itself,
-SQLite's driver or its query plan is left out there. Like every
-`hub-postgres-*.test.ts`, it needs a server made for tests, with its address in
-`JIG_HUB_POSTGRES_TEST_URL`; without the address it is skipped, and the run
-still passes.
+The numbered `tools/packages/hub-postgres-storage-*.test.ts` run the storage
+tests of the SQLite file once more on PostgreSQL, each a part of them. A test
+that is about the file itself, SQLite's driver or its query plan is left out
+there. Like every `hub-postgres-*.test.ts`, they need a server made for tests,
+with its address in `JIG_HUB_POSTGRES_TEST_URL`; without the address they are
+skipped, and the run still passes.
 
 - **A recovery is tried first.** What the log holds beyond the database is
   written in one transaction and undone, and only then the log's fence moves. A
