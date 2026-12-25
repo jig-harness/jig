@@ -120,6 +120,7 @@ jobs:
       matrix: ${{ steps.resolve.outputs.matrix }}
       formal_selected: ${{ steps.proof-routing.outputs.required == 'true' || contains(steps.resolve.outputs.areas, '"formal-proofs"') }}
       scope_base: ${{ steps.scope.outputs.base }}
+      test_timings: ${{ steps.pin-timings.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -183,6 +184,41 @@ jobs:
           else
             echo "generated-file checks all run: the base's push runs could not be read"
           fi
+      # The sharded test legs cut their files by how long each file took on
+      # main (scripts/test-timings.ts), so that the legs end together. Which
+      # files a leg takes depends on the timings, so every leg of a run must
+      # read the same ones, or a file could run in no leg. This job therefore
+      # picks them once, before any leg starts, and hands them over as an
+      # artifact, by its id: a re-run of failed jobs keeps this job's outputs,
+      # so its legs read what the legs before them read, and a re-run of all
+      # jobs picks again for all of them. A leg that cannot fetch what it was
+      # promised fails. When nothing could be picked the output is empty and
+      # every leg splits by file count, so no step here fails the job.
+      - name: Restore the newest test timings
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          path: ${{ runner.temp }}/test-timings
+          key: test-timings-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            test-timings-
+      - name: Make every platform's timings readable
+        id: check-timings
+        continue-on-error: true
+        run: bun scripts/test-timings.ts pin "$RUNNER_TEMP/test-timings"
+      - name: Hand every test leg of this run the same timings
+        id: pin-timings
+        if: steps.check-timings.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          name: test-timings
+          path: ${{ runner.temp }}/test-timings
+          if-no-files-found: error
+          # A run can be re-run for 30 days.
+          retention-days: 30
 
   gate-set:
     name: gates (linux, ${{ matrix.part }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})
@@ -265,6 +301,12 @@ jobs:
       # both need strace.
       - name: Install strace for the generated-file read audit
         run: command -v strace || bash .github/scripts/apt-install-ubuntu.sh strace
+      - name: Fetch this run's test timings (if they are gone, re-run all jobs)
+        if: ${{ matrix.shard && needs.areas.outputs.test_timings }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.areas.outputs.test_timings }}
+          path: ${{ runner.temp }}/test-timings
       - name: Run gate set
         env:
           # The leg's part of the gate set, and for a tests leg its share of
@@ -280,6 +322,10 @@ jobs:
           JIG_REQUIRE_CONFINEMENT: "1"
           JIG_GATES_TEST_SHARD: ${{ matrix.shard }}
           JIG_GATES_TEST_PATHS: ${{ matrix.paths }}
+          # The times the shard is cut by, the same for every leg, and the
+          # report that refreshes them (the refresh-test-timings job).
+          JIG_TEST_TIMINGS: ${{ matrix.shard && needs.areas.outputs.test_timings && format('{0}/test-timings/linux.json', runner.temp) || '' }}
+          JIG_TEST_JUNIT_COPY: ${{ matrix.shard && format('{0}/test-report.xml', runner.temp) || '' }}
           # The drive-pr-suite, procedures-suite and website steps run the
           # separate suites; the packages job below runs `bun run packages`.
           JIG_GATES_SKIP_SEPARATE_SUITES: "1"
@@ -356,6 +402,13 @@ jobs:
           path: ${{ runner.temp }}/selection-audit-results
           if-no-files-found: ignore
           retention-days: 7
+      - name: Keep this shard's report for the test timings
+        if: ${{ matrix.shard && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-report-gate-set-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/test-report.xml
+          retention-days: 7
 
   drive-pr-suite:
     name: drive-pr suite (linux, ${{ matrix.shard }}/4)
@@ -386,8 +439,16 @@ jobs:
             bun-${{ runner.os }}-
       - name: Install locked dependencies, scripts off
         run: bun install --frozen-lockfile --ignore-scripts
+      - name: Fetch this run's test timings (if they are gone, re-run all jobs)
+        if: ${{ needs.areas.outputs.test_timings }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.areas.outputs.test_timings }}
+          path: ${{ runner.temp }}/test-timings
       - name: Run this shard of the drive-pr suite
         env:
+          JIG_TEST_TIMINGS: ${{ needs.areas.outputs.test_timings && format('{0}/test-timings/linux.json', runner.temp) || '' }}
+          JIG_TEST_JUNIT_COPY: ${{ runner.temp }}/test-report.xml
           JIG_SELECTION_AUDIT_RESULTS: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && format('{0}/selection-audit-results', runner.temp) || '' }}
           JIG_SELECTION_AUDIT_PRODUCER: drive-pr suite (linux, ${{ matrix.shard }}/4)
         run: bun run test --shard=${{ matrix.shard }}/4 ./tools/drive-pr/
@@ -398,6 +459,13 @@ jobs:
           name: selection-audit-results-drive-pr-${{ matrix.shard }}
           path: ${{ runner.temp }}/selection-audit-results
           if-no-files-found: ignore
+          retention-days: 7
+      - name: Keep this shard's report for the test timings
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-report-drive-pr-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test-report.xml
           retention-days: 7
 
   procedures-suite:
@@ -990,6 +1058,47 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           JIG_SELECTION_AUDIT_DOWNLOAD: ${{ steps.download.outcome }}
         run: bun scripts/selection-audit/audit.ts --mode main --results "$RUNNER_TEMP/selection-audit-results"
+
+  # After a full run on main whose test legs all passed, blend the times they
+  # took into Linux's test timings, which the areas job hands to the legs of
+  # later runs. A pull request's run reads the timings and never writes them.
+  # Old timings only make the legs less even, so a failure here shows on the
+  # job and leaves the run as it is.
+  refresh-test-timings:
+    name: refresh test timings
+    needs: [gate-set, drive-pr-suite]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - name: Download the test legs' reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-report-*
+          path: ${{ runner.temp }}/test-reports
+      # The newest ones rather than this run's: a push that ended meanwhile has
+      # added its times, and the nightly run those of macOS and Windows.
+      - name: Restore the newest test timings
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          path: ${{ runner.temp }}/test-timings
+          key: test-timings-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            test-timings-
+      - name: Blend in this run's times
+        run: bun scripts/test-timings.ts refresh "$RUNNER_TEMP/test-timings" linux "$RUNNER_TEMP/test-reports"
+      - name: Keep the refreshed timings
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/test-timings
+          key: test-timings-${{ github.run_id }}-${{ github.run_attempt }}
 
   # Says on this run's page which red test jobs fit a slow hosted runner
   # (scripts/slow-runner/classify.ts) and keeps the verdict as an artifact, so

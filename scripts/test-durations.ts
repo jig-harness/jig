@@ -283,6 +283,32 @@ export function extractFileDurations(
   return { files };
 }
 
+/** Repo-relative test files with `/` separators, each with its milliseconds. */
+export type Timings = ReadonlyMap<string, number>;
+
+const isTime = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
+
+/** The map at `path` in the format of Bun's `--timings`, or why it cannot be read. */
+export function readTimings(
+  path: string,
+): { timings: Timings } | { problem: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    return { problem: error instanceof Error ? error.message : String(error) };
+  }
+  if (!isRecord(parsed) || parsed.version !== 1 || !isRecord(parsed.files))
+    return { problem: 'it is not { "version": 1, "files": { … } }' };
+  const timings = new Map<string, number>();
+  for (const [file, time] of Object.entries(parsed.files)) {
+    if (!isTime(time)) return { problem: `${file} has no time` };
+    timings.set(file, time);
+  }
+  return { timings };
+}
+
 export interface DurationEvaluation {
   /** Every file sorted slowest-first. */
   sorted: FileDuration[];

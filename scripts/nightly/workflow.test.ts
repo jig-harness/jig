@@ -15,9 +15,21 @@ const workflow = load(
 ) as { jobs: Record<string, Record<string, unknown>> };
 const steps = (job: Record<string, unknown>) =>
   (job.steps as unknown[]).filter(isRecord);
-const testJobs = Object.entries(workflow.jobs).filter(
+const otherJobs = Object.entries(workflow.jobs).filter(
   ([id]) => id !== "report",
 );
+/** The jobs that pick and refresh the test timings, which run no test. */
+const TIMING_JOBS = ["test-timings", "refresh-test-timings"];
+const testJobs = otherJobs.filter(([id]) => !TIMING_JOBS.includes(id));
+
+test("the jobs that only handle the test timings run no test", () => {
+  for (const id of TIMING_JOBS)
+    expect(
+      steps(workflow.jobs[id] ?? {}).flatMap(({ run }) => run ?? []),
+    ).toEqual([
+      expect.stringMatching(/^(?:bun scripts\/test-timings\.ts .*\n?)+$/),
+    ]);
+});
 
 test("each job names itself to its results as GitHub names it", () => {
   for (const [, job] of testJobs)
@@ -83,7 +95,7 @@ test("the report job installs dependencies before it tests the reporter", () => 
 test("the report waits for every other job, and reports only main's runs", () => {
   const report = workflow.jobs.report ?? {};
   expect([...(report.needs as string[])].sort()).toEqual(
-    testJobs.map(([id]) => id).sort(),
+    otherJobs.map(([id]) => id).sort(),
   );
   expect(report.if).toBe(
     `\${{ !cancelled() && github.ref == 'refs/heads/main' }}`,

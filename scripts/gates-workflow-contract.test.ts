@@ -6,6 +6,7 @@ import { load } from "../lib/vendor/js-yaml.mjs";
 import {
   DRIVE_PR_AREA,
   GATE_SET_MATRIX,
+  NIGHTLY_TIMINGS_JOB,
   NIGHTLY_TRIGGERS,
   nightlyEnvAllowed,
   nightlyMatrixPlatforms,
@@ -813,6 +814,7 @@ test("every suite the gate job leaves out runs in a CI job of its own or a selec
         workflowRunsSuite(nightly, job, dir, {
           on: NIGHTLY_TRIGGERS,
           nightly: true,
+          needs: NIGHTLY_TIMINGS_JOB,
         }),
       ).toBe(true);
       expect(nightly.jobs[job]?.["runs-on"]).toContain(platform);

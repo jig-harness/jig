@@ -32,6 +32,7 @@ import { availableParallelism } from "node:os";
 import {
   copyFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   opendirSync,
   readFileSync,
@@ -39,8 +40,9 @@ import {
   statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { cli } from "../lib/cli.ts";
+import { couldNotCheck } from "../lib/findings.ts";
 import { withoutPassEnv } from "../lib/test-env.ts";
 import { swallow } from "../plugin/shared/errors.ts";
 import { main as withResourceLock } from "../plugin/shared/resource-lock.ts";
@@ -65,6 +67,7 @@ import {
 } from "./selection-audit/failure-record.ts";
 import {
   checkTestDurations,
+  readTimings,
   shouldCheckDurations,
   withoutDurationEnv,
 } from "./test-durations.ts";
@@ -78,7 +81,10 @@ export const TEST_ARGS = ["test", "--timeout", String(TEST_TIMEOUT_MS)];
 /** How long one run waits for another worktree's run, in seconds. */
 export const DEFAULT_LOCK_TIMEOUT = "3600";
 
-/** Optional per-file duration JSON path(s) (comma-separated) for balanced sharding and scheduling. */
+/**
+ * Optional per-file duration JSON path(s) (comma-separated) for balanced
+ * sharding and scheduling. A sharded run refuses one it cannot read.
+ */
 export const TIMINGS_ENV = "JIG_TEST_TIMINGS";
 
 /** Set to "1" alongside JIG_TEST_TIMINGS to write measured timings back to the first timings file. */
@@ -196,6 +202,33 @@ export function effectiveWorkers(
   return count;
 }
 
+/** The timing maps `env` names. */
+const timingsPaths = (env: Record<string, string | undefined>): string[] =>
+  (env[TIMINGS_ENV] ?? "")
+    .split(",")
+    .map((path) => path.trim())
+    .filter(Boolean);
+
+/**
+ * Why a sharded run may not start: it was given a map it cannot read. The
+ * other shards of its run are cut by that map, and Bun reads a missing one as
+ * none, so this shard's files would no longer be the ones the others leave.
+ */
+export function unreadableTimings(
+  extra: readonly string[],
+  env: Record<string, string | undefined>,
+): string | null {
+  const { options } = parseTestArgs(extra);
+  if (!optionGiven(options, "--shard") || optionGiven(options, "--timings"))
+    return null;
+  for (const path of timingsPaths(env)) {
+    const read = readTimings(path);
+    if ("problem" in read)
+      return `${TIMINGS_ENV} names ${path}, which cannot be read (${read.problem}). The other shards of this run are cut by it, so running this one without it could leave test files that no shard runs. Re-run all jobs of the workflow run, not only the failed ones.`;
+  }
+  return null;
+}
+
 /** `--timings` / `--update-timings` flags derived from `env` when not already set in `extra`. */
 export function timingsArgs(
   extra: readonly string[],
@@ -212,13 +245,7 @@ export function timingsArgs(
       "bun run test refuses --update-timings with --shard: shards share the timing input",
     );
   const hasTimings = optionGiven(options, "--timings");
-  const raw = env[TIMINGS_ENV]?.trim() ?? "";
-  const files = raw
-    ? raw
-        .split(",")
-        .map((p) => p.trim())
-        .filter(Boolean)
-    : [];
+  const files = timingsPaths(env);
   const args: string[] = [];
   if (!hasTimings) for (const file of files) args.push(`--timings=${file}`);
   // A sharded run rewrites the timing input every invocation, so a later
@@ -386,7 +413,9 @@ export function lockEnv(
       withoutPassEnv(withoutDurationEnv(withoutNightlyEnv(env))),
     ),
   );
-  delete scrubbed[JUNIT_COPY_ENV];
+  // A test that starts a sharded run of its own must not cut it by CI's map.
+  for (const name of [JUNIT_COPY_ENV, TIMINGS_ENV, UPDATE_TIMINGS_ENV])
+    delete scrubbed[name];
   return {
     // Scrub before Bun starts: its implicit child environment retains
     // startup values even after a test preload deletes process.env keys.
@@ -493,9 +522,18 @@ function readTail(path: string): string {
   }
 }
 
+/** Copies a run's report, when it wrote one, to where its caller asked for it. */
+function keepReport(report: string, copyTo: string | undefined): void {
+  if (!copyTo || !existsSync(report)) return;
+  mkdirSync(dirname(copyTo), { recursive: true });
+  copyFileSync(report, copyTo);
+}
+
 if (import.meta.main)
   cli(async () => {
     const extra = process.argv.slice(2);
+    const unreadable = unreadableTimings(extra, process.env);
+    if (unreadable !== null) return couldNotCheck("test-timings", unreadable);
     // A fresh report per invocation cannot borrow another shard's results.
     // Keep it outside discovery and remove it even when the suite fails.
     const work = mkdtempSync(join(tmpdir(), "jig-test-report-"));
@@ -538,8 +576,7 @@ if (import.meta.main)
         localFileSelection(extra, nightly),
       );
     } finally {
-      const copyTo = process.env[JUNIT_COPY_ENV]?.trim();
-      if (copyTo && existsSync(report)) copyFileSync(report, copyTo);
+      keepReport(report, process.env[JUNIT_COPY_ENV]?.trim());
       rmSync(work, { recursive: true, force: true });
     }
   });

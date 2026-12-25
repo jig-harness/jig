@@ -21,7 +21,8 @@ export type SuiteContract = {
 
 // On pull requests the drive-pr and procedures suites run when their area is
 // affected, the CI hold is off and the event is not another label's, after the
-// job that resolves the areas; every night they run unconditionally.
+// job that resolves the areas; every night they run unconditionally, the
+// drive-pr suite after the job that picks its test timings.
 // The procedures suite's confined checks need bubblewrap's user-namespace
 // profile and a user service manager started before any test runs, so its
 // pull-request job must also run the exact setup step ahead of the suite.
@@ -50,6 +51,8 @@ const PR_PROCEDURES_SUITE: SuiteContract = {
 // (scripts/area-validation.ts), which always holds the checks leg.
 export const GATE_SET_MATRIX = `\${{ fromJSON(needs.areas.outputs.matrix) }}`;
 export const WEBSITE_STEP = `\${{ !cancelled() && contains(needs.areas.outputs.areas, '"website"') && matrix.part == 'checks' }}`;
+/** The nightly job that picks the test timings, which every sharded suite waits for. */
+export const NIGHTLY_TIMINGS_JOB = "test-timings";
 const PR_WEBSITE_SUITE: SuiteContract = {
   needs: "areas",
   if: `\${{ ${NOT_HELD} && ${NOT_A_MIRROR} }}`,
@@ -115,7 +118,7 @@ export function suiteRunner(
       : ["procedures-suite", { on, nightly: true, runsOn: "macos-latest" }];
   return workflow === "gates.yml"
     ? ["drive-pr-suite", { ...PR_SUITE, on }]
-    : ["drive-pr-suite", { on, nightly: true }];
+    : ["drive-pr-suite", { on, nightly: true, needs: NIGHTLY_TIMINGS_JOB }];
 }
 // Pull requests list the hold label's events beside the default types.
 export const PR_TRIGGERS = {
@@ -142,6 +145,13 @@ const NIGHTLY_ENV: Record<"job" | "step", Record<string, RegExp>> = {
   step: {
     JIG_NIGHTLY_BASELINE: /^\.config\/nightly-baseline\.yaml$/,
     JIG_NIGHTLY_RESULTS: /^\$\{\{ runner\.temp \}\}\/nightly-results$/,
+    // Which files a shard runs follows the timings, so they may only be the
+    // ones every leg of the run reads; the report's copy changes nothing.
+    // scripts/test-timings-workflow.test.ts holds each sharded leg to them.
+    JIG_TEST_TIMINGS:
+      /^\$\{\{ needs\.test-timings\.outputs\.artifact && format\('\{0\}\/test-timings\/(?:macos|windows)\.json', runner\.temp\) \|\| '' \}\}$/,
+    JIG_TEST_JUNIT_COPY:
+      /^\$\{\{ runner\.temp \}\}\/nightly-results\/timings\/(?:macos|windows)\/drive-pr-\$\{\{ matrix\.shard \}\}\.xml$/,
   },
 };
 // Failure recording for the selection audit (scripts/selection-audit/) and the
@@ -149,8 +159,12 @@ const NIGHTLY_ENV: Record<"job" | "step", Record<string, RegExp>> = {
 // request and a push to main, and never alters a suite's exit status. Only a
 // non-nightly step may set either; the expression never fires in a nightly.
 // The producer is the job's own readable name, so a record is attributed to
-// the matrix leg that wrote it.
-const AUDIT_STEP_ENV: Record<string, RegExp> = {
+// the matrix leg that wrote it. The test timings and the report's copy are as
+// in the nightly's allowlist above.
+const PR_STEP_ENV: Record<string, RegExp> = {
+  JIG_TEST_TIMINGS:
+    /^\$\{\{ needs\.areas\.outputs\.test_timings && format\('\{0\}\/test-timings\/linux\.json', runner\.temp\) \|\| '' \}\}$/,
+  JIG_TEST_JUNIT_COPY: /^\$\{\{ runner\.temp \}\}\/test-report\.xml$/,
   JIG_SELECTION_AUDIT_RESULTS:
     /^\$\{\{ \(github\.event_name == 'pull_request' \|\| github\.ref == 'refs\/heads\/main'\) && format\('\{0\}\/selection-audit-results', runner\.temp\) \|\| '' \}\}$/,
   JIG_SELECTION_AUDIT_PRODUCER:
@@ -174,7 +188,7 @@ export function nightlyEnvAllowed(
         : {}
       : nightly
         ? NIGHTLY_ENV.step
-        : AUDIT_STEP_ENV;
+        : PR_STEP_ENV;
   const allowed = { ...base, ...extra };
   if (Object.keys(allowed).length === 0)
     return Object.keys(record).length === 0;
