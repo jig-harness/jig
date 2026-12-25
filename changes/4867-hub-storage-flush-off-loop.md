@@ -6,7 +6,10 @@
   flushes beside its loop. What is safe stays the same: a decision is answered
   only after all three flushes, in the same order, and one of the log or the
   database that fails pauses the Hub. A wait above 100 ms is logged as
-  `hub.storage-wait` with the name of the flush, no longer as a loop stall. A request that finds
-  its lane full while the Hub writes waits its turn instead of getting
-  `hub-busy`. Folding a full log still holds the loop for a moment.
-  **Consumer action:** none.
+  `hub.storage-wait` with the name of the flush, no longer as a loop stall. A
+  request that finds its lane full while the Hub writes waits its turn instead
+  of getting `hub-busy`. Lease renewals go to the disk before other requests,
+  and deliveries that wait together share one flush. A delivery that arrived
+  whole is kept even if its sender hung up. Folding a full log still holds the
+  loop for a moment, and the first page of a long list still waits for the
+  write under way. **Consumer action:** none.

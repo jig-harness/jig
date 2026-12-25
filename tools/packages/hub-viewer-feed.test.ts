@@ -505,14 +505,10 @@ test("a grant that is revoked while a held poll waits to read again ends the pol
   await using hub = await openWork(scratch);
   const { cursor } = await snapshot(hub);
   const held = askChanges(hub, { cursor, waitMs: 20_000 });
-  // Two decisions that tell this viewer nothing: the poll checks the grant and
-  // then waits until its last read is long enough ago.
-  for (const id of [1, 2]) {
+  // Two decisions that tell this viewer nothing: the poll then waits to read.
+  for (const viewer of ["front:bob1@example.com", "front:bob2@example.com"]) {
     await Bun.sleep(100);
-    await hub.admin.allowViewer({
-      ...terms,
-      viewer: `front:bob${id}@example.com`,
-    });
+    await hub.admin.allowViewer({ ...terms, viewer });
   }
   await Bun.sleep(10);
   await hub.admin.revokeViewer({ viewer: ALICE, actor: "operator" });

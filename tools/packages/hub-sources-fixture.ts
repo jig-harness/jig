@@ -108,11 +108,11 @@ export const issueDelivery = (
     { secret: SECRETS.github[0], deliveryId: `delivery-issue-${updatedAt}` },
   );
 
-/** Events of one issue, a second apart, each with a text of one MiB. */
+/** At most 60 events of one issue, a second apart, each with a text of one MiB. */
 export const longIssueDeliveries = (count: number) =>
   Array.from({ length: count }, (_, n) =>
     issueDelivery(
-      new Date(1_800_000_000_000 + n * 1000).toISOString(),
+      `2026-12-16T11:00:${String(n).padStart(2, "0")}Z`,
       12,
       "x".repeat(1024 * 1024),
     ),
