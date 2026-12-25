@@ -490,7 +490,7 @@ async function serve(
         ...cacheUseHandler({
           ...views,
           repositories,
-          boundRepositories: nativeRepositories,
+          boundRepositories: workRepositories,
         }),
         ...workRoundsHandler(views),
         ...workDiffHandler({ ...views, workDiff }),

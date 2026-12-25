@@ -91,7 +91,9 @@ export function cacheUseHandler({
       );
       const nowMs = now();
       const figures = withheld ? undefined : await read(request.signal);
-      // Access can end and a record can go while the read gives way.
+      // Another Hub can take over, access can end and a record can go while the
+      // read gives way.
+      await checkAuthority(hub, request.signal);
       viewerValue(viewers.verifyAccess(viewer));
       if (figures && isPurged(figures)) throw new RequestRefusal("hub-busy");
       const shown =

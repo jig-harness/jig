@@ -5,7 +5,12 @@ import {
   type ViewerAccess,
   type ViewerResult,
 } from "../../core/viewer/ports.ts";
+import {
+  nativeViewerRepositories,
+  viewerRepositories,
+} from "../../program/connectors-config.ts";
 import type { HubRequest } from "../../server/types.ts";
+import { repoPartition } from "../../storage/records.ts";
 import { type CacheUseOptions, cacheUseHandler } from "../cache-use.ts";
 
 const NOON = 1_800_000_000_000;
@@ -47,6 +52,8 @@ const request: HubRequest = {
 function counted(
   verifyAccess: () => ViewerResult<undefined>,
   repositories: readonly string[] = [],
+  boundRepositories: CacheUseOptions["boundRepositories"] = [],
+  ready = async () => true,
 ) {
   const clock = { ms: NOON };
   const seen = { reads: 0, purges: 0 };
@@ -68,17 +75,21 @@ function counted(
   };
   const { "health.caching": read } = cacheUseHandler({
     hub: {
-      ready: async () => true,
+      ready,
       readViewer,
       feedPurgeChanged: ({ purges }: { purges: number }) =>
         purges !== seen.purges,
     },
     viewers: { verifyAccess },
     repositories: [],
-    boundRepositories: [],
+    boundRepositories,
     now: () => clock.ms,
   } as unknown as CacheUseOptions);
-  return { read: async () => read(request), clock, seen };
+  return {
+    read: async (asked = request) => read(asked),
+    clock,
+    seen,
+  };
 }
 
 test("viewers who ask together share one read, which is kept for a minute", async () => {
@@ -126,4 +137,66 @@ test("figures resting on work outside the grant are withheld", async () => {
   expect(await read()).toMatchObject({
     message: { payload: { withheld: true, models: [] } },
   });
+});
+
+test("a hub that another one replaces while the figures are read tells none", async () => {
+  let checks = 0;
+  const { read, seen } = counted(
+    () => succeed(undefined),
+    [],
+    [],
+    async () => ++checks === 1,
+  );
+  expect(
+    await read().then(
+      () => "told",
+      () => "refused",
+    ),
+  ).toBe("refused");
+  expect(seen.reads).toBe(1);
+});
+
+test("work of a connector's repository is shown to a viewer who has that repository", async () => {
+  const native = [{ repositoryId: "1001", repoId: "sample/widgets" }];
+  const connector = {
+    sourceInstanceId: "forge.example",
+    repositoryId: "2001",
+    name: "sample/private",
+    formerNames: [],
+  };
+  const bound = viewerRepositories(
+    { repositories: [connector], snapshotKeys: [] },
+    native,
+  );
+  const restsOn = ["2001", repoPartition("forge.example", "2001")];
+  const asked = (repositories: readonly string[]): HubRequest => ({
+    ...request,
+    principal: {
+      kind: "front",
+      id: "viewer",
+      capabilities: operator.capabilities,
+      session: {
+        access: { ...operator, repositories: [...repositories] },
+        authenticatedAtMs: NOON,
+      },
+    },
+  });
+  const withheld = async (
+    boundRepositories: CacheUseOptions["boundRepositories"],
+    granted: readonly string[],
+  ) => {
+    const { read } = counted(
+      () => succeed(undefined),
+      restsOn,
+      boundRepositories,
+    );
+    const { message } = await read(asked(granted));
+    return (message as { payload: { withheld: boolean } }).payload.withheld;
+  };
+  expect(await withheld(bound, ["sample/private"])).toBe(false);
+  expect(await withheld(bound, ["sample/widgets"])).toBe(true);
+  // The Hub's own bindings alone do not name it.
+  expect(
+    await withheld(nativeViewerRepositories(native), ["sample/private"]),
+  ).toBe(true);
 });

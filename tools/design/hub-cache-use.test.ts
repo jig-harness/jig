@@ -143,12 +143,33 @@ test("a run counts once, under the model it used most, with what it stated", asy
     "repository",
   ]);
 
-  // The read gives way after each line, of a proposal too.
+  // One model stated in two lines counts by their sum.
+  const split = deliveryOf("issue:forge:repository:22", "repository", "e");
+  await m.startAttempt(split, 1, [ALPHA.issue]);
+  expect(
+    await m.report(
+      split,
+      asResult({
+        runEvidence: runOf("run:e"),
+        usage: usageOf(
+          line("other", 100, 0),
+          line("split", 60, 0),
+          line("split", 0, 60),
+        ),
+      }),
+    ),
+  ).toMatchObject({ ok: true });
+  expect((await cacheUse(m)).models.map(({ model }) => model)).toEqual([
+    "large",
+    "split",
+  ]);
+
+  // The read gives way after each line, of a proposal too, and after each run.
   const pauses = await m.hub.readViewer(
     () => m.clock.ms,
     async (storage) => [...storage.cacheUse()].length,
   );
-  expect(pauses).toBe(6);
+  expect(pauses).toBe(6 + 3 + 3 + 1);
 
   m.clock.ms = NOON + 8 * DAY;
   expect((await cacheUse(m)).models).toEqual([]);

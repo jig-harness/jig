@@ -62,13 +62,22 @@ const freshOf = (line: LineRow) =>
   storedInteger(line.input_tokens, "input_tokens") +
   count(line.cache_write, "cache_write");
 
-/** One run, under the model that got most of its input. */
+const totalOf = (lines: readonly LineRow[], pick: (line: LineRow) => number) =>
+  lines.reduce((total, line) => total + pick(line), 0);
+const inputOfLines = (lines: readonly LineRow[]) =>
+  totalOf(lines, readOf) + totalOf(lines, freshOf);
+
+/** One run, under the model that got most of its input. A report may state one
+ * model in several lines. */
 function runOf(lines: readonly LineRow[]) {
-  const sum = (pick: (line: LineRow) => number) =>
-    lines.reduce((total, line) => total + pick(line), 0);
-  const most = lines.reduce((best, line) =>
-    readOf(line) + freshOf(line) > readOf(best) + freshOf(best) ? line : best,
-  );
+  const sum = (pick: (line: LineRow) => number) => totalOf(lines, pick);
+  const [most] = [
+    ...Map.groupBy(lines, ({ provider, model }) =>
+      JSON.stringify([provider, model]),
+    ).values(),
+  ].reduce((best, one) =>
+    inputOfLines(one) > inputOfLines(best) ? one : best,
+  ) as [LineRow];
   return {
     provider: most.provider,
     model: most.model,
@@ -110,7 +119,8 @@ function figuresOf(runs: readonly ReturnType<typeof runOf>[]): ModelCaching {
 const inputOf = ({ cachedTokens, freshTokens }: ModelCaching) =>
   cachedTokens + freshTokens;
 
-/** Gives way after each row, so a busy week never holds the Hub's loop. */
+/** Gives way after each row and each run, so a busy week never holds the Hub's
+ * loop. */
 export function* readCacheUse(
   tx: Queries,
   readRows: WorkReadRows,
@@ -138,7 +148,11 @@ export function* readCacheUse(
     }
     yield;
   }
-  const runs = linesOfRuns(lines).map(runOf);
+  const runs: ReturnType<typeof runOf>[] = [];
+  for (const run of linesOfRuns(lines)) {
+    runs.push(runOf(run));
+    yield;
+  }
   const models = [
     ...Map.groupBy(runs, ({ provider, model }) =>
       JSON.stringify([provider, model]),
