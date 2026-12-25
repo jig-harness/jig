@@ -50,15 +50,24 @@ export interface RunCommits {
  * the commit stands, and both then wait for the disk, so a stop that is killed
  * while it waits has recorded its end. */
 export async function endRun<T>(
-  run: RunCommits,
+  run: Pick<RunCommits, "commitServing">,
   record: (commits: number) => Promise<T>,
 ): Promise<T> {
   const recorded = Promise.withResolvers<T>();
-  const [, ended] = await Promise.all([
-    run.commitServing((commits) => recorded.resolve(record(commits)), true),
+  const commit = run.commitServing(
+    (commits) => recorded.resolve(record(commits)),
+    true,
+  );
+  // A commit that left nothing has no number to record.
+  commit.catch(recorded.reject);
+  // The caller closes both files next, so neither may still flush.
+  const [committed, ended] = await Promise.allSettled([
+    commit,
     recorded.promise,
   ]);
-  return ended;
+  if (committed.status === "rejected") throw committed.reason;
+  if (ended.status === "rejected") throw ended.reason;
+  return ended.value;
 }
 
 export interface RecoveryStore {
