@@ -386,8 +386,13 @@ function priorResult(
 export function resultOperations(
   mutate: RecoveryMutation,
   now: () => number,
-  spendCaps: SpendCaps = new Map(),
-  pickupLabels: readonly string[] = [],
+  {
+    spendCaps = new Map(),
+    pickupLabels = [],
+  }: {
+    readonly spendCaps?: SpendCaps | undefined;
+    readonly pickupLabels?: readonly string[] | undefined;
+  },
 ) {
   return {
     /**

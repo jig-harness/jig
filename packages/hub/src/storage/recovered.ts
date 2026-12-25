@@ -786,12 +786,7 @@ export async function recoverStorage(
       Object.assign(
         claimOperations(writer.mutate, read, now, held, config),
         offerOperations(writer.mutate, read, now, held, config),
-        resultOperations(
-          writer.mutate,
-          now,
-          config.spendCaps,
-          config.pickupLabels,
-        ),
+        resultOperations(writer.mutate, now, config),
         Object.assign(
           pickupOperations(writer.mutate, read, now),
           roundOfferOperations(writer.mutate, read, now, held),
