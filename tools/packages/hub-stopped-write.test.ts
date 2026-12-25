@@ -254,8 +254,15 @@ test(
     );
     const ids = () => cardsOf(on, [host.hostId]).map((card) => card.inboxId);
     expect(ids()).toEqual([`away:${on.workId}:1`]);
+    // Whoever sees the whole fleet also sees the write of a revoked machine.
+    expect(
+      await on.hub.hub.revokeHost({ hostId: host.hostId }, "decommission"),
+    ).toMatchObject({ ok: true });
+    const fleet = () => cardsOf(on, ["another"]).map((card) => card.category);
+    expect(fleet()).toEqual(["escalated-effect"]);
     settleWrite(on);
     expect(ids()).toEqual([`exhausted:${on.workId}:1`]);
+    expect(fleet()).toEqual(["budget-exhausted"]);
   },
   SLOW,
 );

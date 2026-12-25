@@ -590,6 +590,7 @@ function exhaustedEntry(
   work: WorkItem,
   repoId: string,
   hostVisible: boolean,
+  writeVisible: boolean,
 ): RankedItem | undefined {
   const { attempt } = work;
   const eligible =
@@ -600,8 +601,9 @@ function exhaustedEntry(
     attempt.terminal !== null &&
     !isSettled(work) &&
     work.order?.remaining === 0 &&
+    !(hostVisible && isPublished(work)) &&
     // The Hub refuses a retry while the outcome of a write is unknown.
-    !(hostVisible && (isPublished(work) || attempt.hasUnknownWrite));
+    !(writeVisible && attempt.hasUnknownWrite);
   if (!eligible) return undefined;
   const inboxId = retryInboxId(work.workId, attempt.number);
   return {
@@ -759,7 +761,13 @@ export function createInboxItems({
         : awayEntry(work, repoId, hostVisible, nowMs),
       mergeReadyEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       humanMergeBlockerEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
-      exhaustedEntry(work, repoId, hostVisible),
+      exhaustedEntry(
+        work,
+        repoId,
+        hostVisible,
+        // The write of a revoked host is seen by whoever sees the whole fleet.
+        hostVisible || escalatedWork.has(work.workId),
+      ),
     ].filter((entry): entry is RankedItem => entry !== undefined);
   }
 
