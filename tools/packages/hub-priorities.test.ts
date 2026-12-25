@@ -709,11 +709,11 @@ test("an unlabelled dispatched issue comes back after a host stop past an unallo
   expect(offered).not.toContain(46);
 });
 
-test("only a host stop that returned this attempt's try bypasses an unallocated hold", async () => {
+test("only a try that came back by itself bypasses an unallocated hold", async () => {
   await using hub = await openPriorities(file(REPOSITORY_RECORD));
   const held = `repositories:\n  ${REPO}: { unallocated: hold }\n`;
   await hub.send({ record: INDIVIDUAL, weights: held });
-  // Non-shutdown release that returns pickup budget.
+  // The Hub itself gives this try back.
   await hub.put(46, {});
   await releaseAttempt(hub, 46, "lease-46", "source-ineligible");
   // Terminal shutdown-unrelated release followed by an operator retry slot.
@@ -767,8 +767,8 @@ test("only a host stop that returned this attempt's try bypasses an unallocated 
   await grantRetry(hub, 49, secondShutdown.attempt);
 
   await hub.restart();
-  expect(await hub.offered()).toEqual([]);
-  for (const number of [46, 47, 48, 49])
+  expect(await hub.offered()).toEqual([46]);
+  for (const number of [47, 48, 49])
     expect(hub.reasons(number)).toMatchObject([{ code: "unallocated-held" }]);
 });
 
