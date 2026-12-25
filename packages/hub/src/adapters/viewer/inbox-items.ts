@@ -77,6 +77,8 @@ export type InboxStorage = Pick<
   | "dashboardUnfinishedWork"
 >;
 
+type Attempt = NonNullable<WorkItem["attempt"]>;
+
 interface RankedItem {
   readonly rank: number;
   readonly item: ViewerInboxItem;
@@ -282,25 +284,28 @@ function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   };
 }
 
-/** A result that only its host can publish, once that host stayed away. The Hub
- * starts nothing in its place, so a person waits for the host or stops the
- * work. A merged pull request counts while its follow-up is still owed. */
+/** Whether the attempt still owes a result that only its host can publish. */
+const owesResult = ({ terminal, publication }: Attempt): boolean =>
+  terminal === null && !!publication && publication.state !== "opened";
+
+/** Whether a person still has to decide about the work. A merged pull request
+ * counts while its follow-up is owed. */
+const isUndecided = ({ item, settled, controls }: WorkItem): boolean =>
+  !controls.includes("stop") && (!sourceEnd(item) || !!settled?.followup);
+
+/** An unpublished result whose host stayed away. The Hub starts nothing in its
+ * place, so a person waits for the host or stops the work. */
 function awayEntry(
   work: WorkItem,
   repoId: string,
   nowMs: number,
-  hasEscalatedCard: boolean,
 ): RankedItem | undefined {
-  const { attempt, item } = work;
-  const publication = attempt?.publication;
+  const { attempt } = work;
   if (
-    attempt?.terminal !== null ||
-    !publication ||
-    publication.state === "opened" ||
+    !attempt ||
     nowMs < attempt.leaseExpiresAtMs + RESULT_AWAY_MS ||
-    work.controls.includes("stop") ||
-    (sourceEnd(item) && !work.settled?.followup) ||
-    hasEscalatedCard
+    !owesResult(attempt) ||
+    !isUndecided(work)
   )
     return undefined;
   const inboxId = inboxSubjectId("away", `${work.workId}:${attempt.number}`);
@@ -493,6 +498,12 @@ function exhaustedEntry(
   };
 }
 
+/** Work that already has a card about a write with an unknown outcome. */
+interface Escalated {
+  readonly escalatedMerges: ReadonlySet<string>;
+  readonly escalatedWork: ReadonlySet<string>;
+}
+
 type ManagedPullRoster = ReturnType<
   InboxStorage["dashboardUnfinishedWork"]
 >["managedPulls"];
@@ -604,8 +615,7 @@ export function createInboxItems({
     repoId: string,
     access: ViewerAccess,
     nowMs: number,
-    escalatedMerges: ReadonlySet<string>,
-    escalatedWork: ReadonlySet<string>,
+    { escalatedMerges, escalatedWork }: Escalated,
   ): RankedItem[] {
     const { attempt } = work;
     const hostVisible =
@@ -620,7 +630,10 @@ export function createInboxItems({
       questionEntry(work, repoId),
       roundEntry(work, repoId),
       followupEntry(work, repoId),
-      awayEntry(work, repoId, nowMs, escalatedWork.has(work.workId)),
+      // The card of a write with an unknown outcome comes first.
+      escalatedWork.has(work.workId)
+        ? undefined
+        : awayEntry(work, repoId, nowMs),
       mergeReadyEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       humanMergeBlockerEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       exhaustedEntry(work, repoId, hostVisible),
@@ -644,6 +657,7 @@ export function createInboxItems({
     const escalatedWork = new Set(entries.map(({ item }) => item.workId));
     const merges = yield* escalatedMergeEntries(repositoryIds, works);
     entries.push(...merges.entries);
+    const escalated = { escalatedMerges: merges.pullIds, escalatedWork };
     const stored = keepCandidates
       ? storage.dashboardUnfinishedWork(
           repositoryIds,
@@ -664,16 +678,7 @@ export function createInboxItems({
       const work = loadWork(works, repositoryIds, workId);
       const repoId = work && repoOf(work);
       if (!work || !repoId) continue;
-      entries.push(
-        ...workEntries(
-          work,
-          repoId,
-          access,
-          nowMs,
-          merges.pullIds,
-          escalatedWork,
-        ),
-      );
+      entries.push(...workEntries(work, repoId, access, nowMs, escalated));
     }
     // The Inbox caps cards for a reply. All their subjects still need rows.
     if (keepCandidates)

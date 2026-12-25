@@ -30,6 +30,12 @@ const reviewKind = (summary: string): Kind =>
       ? "approval"
       : "merge-decision";
 
+const HANDED_OFF = ["refused", "round", "away", "followup-manual"] as const;
+
+const handedOffKind = (inboxId: string): Kind =>
+  HANDED_OFF.find((kind) => inboxId.startsWith(`${kind}:`)) ??
+  (inboxId.startsWith("followup") ? "followup" : "exhausted");
+
 export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
   switch (category) {
     case "needs-decision":
@@ -46,11 +52,7 @@ export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
     case "merge-ready":
       return "merge-ready";
     case "budget-exhausted":
-      if (inboxId.startsWith("refused:")) return "refused";
-      if (inboxId.startsWith("round:")) return "round";
-      if (inboxId.startsWith("away:")) return "away";
-      if (inboxId.startsWith("followup-manual:")) return "followup-manual";
-      return inboxId.startsWith("followup") ? "followup" : "exhausted";
+      return handedOffKind(inboxId);
   }
 }
 
