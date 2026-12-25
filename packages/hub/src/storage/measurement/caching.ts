@@ -2,13 +2,15 @@
 // prompt cache, by the model a run used most. Only reports that name their run
 // count, for only they state input without its cached part, and a run that
 // reported twice counts once. A count nobody stated is left out, never zero.
+// Work whose repositories are not all known counts for nobody, and the answer
+// names the repositories it rests on, for the reader to be checked against.
 import { MAX_CACHING_MODELS, type ModelCaching } from "@jig/protocol/cache-use";
 import { sql } from "drizzle-orm/sql";
 import { type Queries, storedInteger } from "../connection.ts";
 import type { WorkReadRows } from "../work-read-rows.ts";
-import { boundaryReader } from "./boundary.ts";
+import { boundaryReader, union } from "./boundary.ts";
 import { isPurged, purgedSince } from "./erased.ts";
-import { countedSql, newestSql } from "./model.ts";
+import { countedSql, newestSql, storedBoundary } from "./model.ts";
 import { DAY_MS } from "./periods.ts";
 
 const WINDOW_MS = 7 * DAY_MS;
@@ -18,6 +20,7 @@ interface LineRow {
   readonly attempt_no: bigint;
   readonly is_terminal: bigint;
   readonly at_ms: bigint;
+  readonly boundary: string | null;
   readonly calls: bigint | null;
   readonly misses: bigint | null;
   readonly provider: string;
@@ -29,7 +32,7 @@ interface LineRow {
 
 const reportedLines = (readRows: WorkReadRows, sinceMs: number) =>
   readRows<LineRow>(sql`SELECT o.work_id,o.attempt_no,
-      json_extract(o.event_id,'$[3]')='terminal' AS is_terminal,${countedSql} AS at_ms,
+      json_extract(o.event_id,'$[3]')='terminal' AS is_terminal,${countedSql} AS at_ms,o.boundary,
       json_extract(o.details,'$.usage.modelCalls') AS calls,
       json_extract(o.details,'$.usage.cacheMisses') AS misses,
       t.provider,t.model,t.input_tokens,t.cache_read,t.cache_write
@@ -116,17 +119,26 @@ export function* readCacheUse(
   const sinceMs = Math.max(0, nowMs - WINDOW_MS);
   const boundaries = boundaryReader(tx);
   const hasPurges = purgedSince(tx, sinceMs);
-  const isErased = ({ work_id: workId, at_ms: atMs }: LineRow) => {
-    if (!hasPurges) return false;
-    const boundary = boundaries.ofInputs(workId);
-    return boundary.length === 0 || isPurged(tx, boundary, Number(atMs));
-  };
+  /** As the work had them when the line was recorded, and as they are now. */
+  const restsOn = ({ work_id: workId, boundary }: LineRow) =>
+    union([
+      boundaries.ofWork({ workId, boundary: storedBoundary(boundary) }),
+      boundaries.qualifiedInputs(workId),
+    ]);
   const lines: LineRow[] = [];
+  const repositories = new Set<string>();
   for (const line of reportedLines(readRows, sinceMs)) {
-    lines.push(line);
+    const boundary = restsOn(line);
+    const isCounted =
+      boundary.length > 0 &&
+      !(hasPurges && isPurged(tx, boundary, Number(line.at_ms)));
+    if (isCounted) {
+      lines.push(line);
+      for (const name of boundary) repositories.add(name);
+    }
     yield;
   }
-  const runs = linesOfRuns(lines.filter((line) => !isErased(line))).map(runOf);
+  const runs = linesOfRuns(lines).map(runOf);
   const models = [
     ...Map.groupBy(runs, ({ provider, model }) =>
       JSON.stringify([provider, model]),
@@ -135,6 +147,7 @@ export function* readCacheUse(
     .map(figuresOf)
     .sort((a, b) => inputOf(b) - inputOf(a));
   return {
+    repositories: [...repositories],
     sinceMs,
     models: models.slice(0, MAX_CACHING_MODELS),
     modelsLeftOut: Math.max(0, models.length - MAX_CACHING_MODELS),

@@ -56,6 +56,7 @@ test("a run counts once, under the model it used most, with what it stated", asy
   const m = await startedHub(f);
   using _hub = m.hub;
   expect(await cacheUse(m)).toEqual({
+    repositories: [],
     sinceMs: NOON - 7 * DAY,
     models: [],
     modelsLeftOut: 0,
@@ -132,6 +133,14 @@ test("a run counts once, under the model it used most, with what it stated", asy
       losingRuns: 1,
       losses: 2,
     },
+  ]);
+
+  // The repositories a reader must see: by ID and by work partition.
+  expect([...(await cacheUse(m)).repositories].sort()).toEqual([
+    "other",
+    'repo:["forge","other"]',
+    'repo:["forge","repository"]',
+    "repository",
   ]);
 
   // The read gives way after each line, of a proposal too.

@@ -487,7 +487,11 @@ async function serve(
         ...healthStallHandler({ ...views, worst: loopStalls.worst }),
         ...deliveredUsageHandler(views),
         ...healthUseHandler({ ...views, repositories }),
-        ...cacheUseHandler({ ...views, repositories }),
+        ...cacheUseHandler({
+          ...views,
+          repositories,
+          boundRepositories: nativeRepositories,
+        }),
         ...workRoundsHandler(views),
         ...workDiffHandler({ ...views, workDiff }),
         ...prioritiesStatusHandler({

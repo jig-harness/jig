@@ -44,27 +44,38 @@ const request: HubRequest = {
 };
 
 /** A hub that admits one reader at a time, and counts what it reads. */
-function counted(verifyAccess: () => ViewerResult<undefined>) {
+function counted(
+  verifyAccess: () => ViewerResult<undefined>,
+  repositories: readonly string[] = [],
+) {
   const clock = { ms: NOON };
-  const seen = { reads: 0 };
+  const seen = { reads: 0, purges: 0 };
   function* cacheUse() {
     seen.reads += 1;
     yield;
-    return { sinceMs: NOON - 1, models: [], modelsLeftOut: 0 };
+    return { repositories, sinceMs: NOON - 1, models: [], modelsLeftOut: 0 };
   }
   let last: Promise<unknown> = Promise.resolve();
   const readViewer = (
     _at: unknown,
     run: (storage: object, turn: () => Promise<void>) => Promise<unknown>,
   ) => {
-    const mine = last.then(() => run({ cacheUse }, () => Promise.resolve()));
+    const feedPosition = () => ({ purges: seen.purges });
+    const storage = { cacheUse, feedPosition };
+    const mine = last.then(() => run(storage, () => Promise.resolve()));
     last = mine;
     return mine;
   };
   const { "health.caching": read } = cacheUseHandler({
-    hub: { ready: async () => true, readViewer },
+    hub: {
+      ready: async () => true,
+      readViewer,
+      feedPurgeChanged: ({ purges }: { purges: number }) =>
+        purges !== seen.purges,
+    },
     viewers: { verifyAccess },
     repositories: [],
+    boundRepositories: [],
     now: () => clock.ms,
   } as unknown as CacheUseOptions);
   return { read: async () => read(request), clock, seen };
@@ -100,4 +111,19 @@ test("a viewer whose access ends while the figures are read gets none", async ()
     ),
   ).toBe("refused");
   expect(seen.reads).toBe(1);
+});
+
+test("figures are read again once a purge ended measurements", async () => {
+  const { read, seen } = counted(() => succeed(undefined));
+  await read();
+  seen.purges += 1;
+  await read();
+  expect(seen.reads).toBe(2);
+});
+
+test("figures resting on work outside the grant are withheld", async () => {
+  const { read } = counted(() => succeed(undefined), ["removed-repository"]);
+  expect(await read()).toMatchObject({
+    message: { payload: { withheld: true, models: [] } },
+  });
 });

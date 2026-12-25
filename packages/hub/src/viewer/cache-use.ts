@@ -1,7 +1,8 @@
 // Scope: the viewer read for how much input came from the prompt cache
 // (`health.caching`). Only for a viewer who sees the whole fleet, and withheld
-// from one who misses a repository the Hub serves, since the figures cover all
-// work. They are read at most once a minute, whoever asks.
+// from one who misses a repository the Hub serves or the figures rest on, since
+// they cover all work. They are read at most once a minute, whoever asks, and
+// again once a purge ended measurements of those repositories.
 import type { HealthCachingRequest } from "@jig/protocol/cache-use";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import { wholeFleetAccess } from "../core/viewer/access.ts";
@@ -10,20 +11,26 @@ import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler } from "../server/types.ts";
+import type { FeedPosition } from "../storage/feed.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import type { readCacheUse } from "../storage/measurement/caching.ts";
 import { sliceWorkRead } from "../storage/work-read-rows.ts";
 import { checkAuthority } from "./recovery-authority.ts";
-import { coversAllRepositories } from "./repository-scope.ts";
+import { coversAllRepositories, seesBoundary } from "./repository-scope.ts";
 
 const FRESH_MS = 60_000;
 
 type Iterated<T> = T extends Generator<unknown, infer Value> ? Value : never;
 
 export interface CacheUseOptions {
-  readonly hub: Pick<RecoveredHubStorage, "ready" | "readViewer">;
+  readonly hub: Pick<
+    RecoveredHubStorage,
+    "ready" | "readViewer" | "feedPurgeChanged"
+  >;
   readonly viewers: Pick<ViewerSessions, "verifyAccess">;
   readonly repositories: readonly BoundRepository[];
+  /** The bindings that work of a repository is read under. */
+  readonly boundRepositories: readonly BoundRepository[];
   readonly now: () => number;
 }
 
@@ -31,15 +38,28 @@ export function cacheUseHandler({
   hub,
   viewers,
   repositories,
+  boundRepositories,
   now,
 }: CacheUseOptions): Readonly<Record<"health.caching", HubHandler>> {
   type Kept = {
     readonly atMs: number;
     readonly use: Iterated<ReturnType<typeof readCacheUse>>;
+    /** Where the figures were read, and the repositories a purge may end. */
+    readonly position: FeedPosition;
+    readonly ids: readonly string[];
   };
   let kept: Kept | undefined;
+  const boundIds = boundRepositories.flatMap(({ repositoryId, repoId }) => [
+    repositoryId,
+    repoId,
+  ]);
+  const isPurged = ({ position, ids }: Kept) =>
+    hub.feedPurgeChanged(position, ids);
   const isFresh = (one: Kept | undefined, nowMs: number): one is Kept =>
-    one !== undefined && nowMs >= one.atMs && nowMs - one.atMs < FRESH_MS;
+    one !== undefined &&
+    nowMs >= one.atMs &&
+    nowMs - one.atMs < FRESH_MS &&
+    !isPurged(one);
   const read = async (signal: AbortSignal | undefined): Promise<Kept> => {
     if (isFresh(kept, now())) return kept;
     return hub.readViewer(
@@ -49,7 +69,9 @@ export function cacheUseHandler({
         const atMs = now();
         if (isFresh(kept, atMs)) return kept;
         const use = await sliceWorkRead(storage.cacheUse(), turn);
-        kept = { atMs, use };
+        const ids = [...use.repositories, ...boundIds];
+        const position = storage.feedPosition(atMs, ids);
+        kept = { atMs, use, position, ids };
         return kept;
       },
       signal,
@@ -68,14 +90,25 @@ export function cacheUseHandler({
         access.repositories,
       );
       const nowMs = now();
-      const { atMs, use } = withheld
-        ? {
-            atMs: nowMs,
-            use: { sinceMs: nowMs, models: [], modelsLeftOut: 0 },
-          }
-        : await read(request.signal);
-      // Access can end while the read gives way.
+      const figures = withheld ? undefined : await read(request.signal);
+      // Access can end and a record can go while the read gives way.
       viewerValue(viewers.verifyAccess(viewer));
+      if (figures && isPurged(figures)) throw new RequestRefusal("hub-busy");
+      const shown =
+        figures &&
+        seesBoundary(
+          boundRepositories,
+          access.repositories,
+          figures.use.repositories,
+        )
+          ? figures
+          : undefined;
+      const atMs = shown?.atMs ?? nowMs;
+      const use = shown?.use ?? {
+        sinceMs: nowMs,
+        models: [],
+        modelsLeftOut: 0,
+      };
       return {
         status: 200,
         message: {
@@ -88,7 +121,7 @@ export function cacheUseHandler({
             grantExpiresAtMs: access.grantExpiresAtMs,
             scopeDigest: access.scopeDigest,
             serverTimeMs: atMs,
-            withheld,
+            withheld: !shown,
             sinceMs: use.sinceMs,
             models: use.models,
             modelsLeftOut: use.modelsLeftOut,

@@ -62,8 +62,8 @@ const PAYLOAD = closed({
   scopeDigest: digest,
   serverTimeMs: safeInt(0),
   sinceMs: safeInt(0),
-  /** True when the viewer misses a repository the Hub serves: the figures
-   * cover all work, so none is given. */
+  /** True when the viewer misses a repository the Hub serves or one the
+   * figures rest on: they cover all work, so none is given. */
   withheld: bool,
   /** Most input first. */
   models: listOf(MODEL, 0, MAX_CACHING_MODELS),
