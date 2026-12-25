@@ -38,6 +38,7 @@ const SECONDS: Readonly<Record<string, number>> = {
   "measurement-scope": 39,
   "spend-cap": 35,
   "approval-reads": 35,
+  "returned-dispatch": 32,
   "measurement-lineage": 32,
   outbound: 27,
   clock: 26,
