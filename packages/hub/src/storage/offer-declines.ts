@@ -5,6 +5,7 @@ import {
 } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
+import { lacks } from "./item-facts.ts";
 import { latestHostSample } from "./host.ts";
 import {
   type HostStage,
@@ -432,6 +433,7 @@ export function lastDecline(
   workId: string,
   nowMs: number,
 ): DeclineReason | undefined {
+  if (lacks(db, workId, "decline")) return undefined;
   const [row] = declines(db, workId, 1);
   return row && offerStands(db, workId, decodeOffer(row.payload), nowMs)
     ? (parseStoredJson(row.body) as Decline).reason

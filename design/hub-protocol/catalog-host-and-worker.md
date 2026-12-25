@@ -68,6 +68,13 @@ option and the note. `decidedBy` and `withinOrder` say that a person decided and
 that the order stays as wide as it was. Work with an answer is offered to no
 host that does not say `questions: true`.
 
+A dispatcher that also carries the questions of follow-ups says so with
+`followupQuestions: true`, under the same rule for an older Hub. Only then can
+the offer of a `followup` target say `mayAsk: true` or hold `answers`, and an
+answered follow-up is offered to no other host. A follow-up asks at most twice
+in all, and its answers stay in later offers when a try fails. Repair rounds
+ask nothing.
+
 ### `OP-HOST-02` — `host.ack` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -179,8 +186,9 @@ fails it or holds control or direction characters. A question that it takes
 closes the attempt, gives back the try and holds the work until a person answers
 (`OP-VIEW-22`) or the issue changes or closes. Any other question closes the
 attempt as `failed` and keeps its words: from a host that does not pass the
-isolation check of `OP-VIEW-19`, the third in a row, for work other than an
-issue, or after a publication began.
+isolation check of `OP-VIEW-19`, the third in a row (of a follow-up: the third), for work other than an
+issue or the follow-up of a merge, or after a publication began. A follow-up's
+question does not end with its issue.
 
 A dispatcher that has seen the Hub accept the new status fields can include
 `executionMeta.place` in a proposal. It chooses the result payload before
@@ -612,7 +620,8 @@ A dispatcher can add `questions: true` to its request to learn whether the
 harness lets an agent ask a person. A harness that does answers with
 `questions: true`, and only to a request that has it. A harness of an older
 release refuses the request with `invalid-request`. The dispatcher then says
-nothing of questions in `OP-HOST-01`.
+nothing of questions in `OP-HOST-01`. `followupQuestions: true` asks the same
+of the agent of a follow-up, in a request of its own.
 
 ### `OP-WORK-02` — `pickup.execute` (`v: 1`)
 
@@ -733,6 +742,10 @@ of occurrences does not imply resolution or approval.
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
 - **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
+
+`mayAsk` and `answers` follow the rules of `OP-WORK-02`. An order with
+`mayAsk: true` can end with `followup.asked`, which carries `question` and
+nothing else. No arm is settled and nothing is published by that attempt.
 
 ### `OP-WORK-07` — `owner.duty` (`v: 1`)
 

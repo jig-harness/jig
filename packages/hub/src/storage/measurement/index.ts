@@ -18,6 +18,7 @@ import {
 import { runOutOperations } from "../run-out.ts";
 import type { RecoveryMutation, RecoveryPurge } from "../recovered.ts";
 import { repoPartition } from "../records.ts";
+import { completeWorkRead } from "../work-read-rows.ts";
 import type { BoundRepository, MeasurementReader } from "./boundary.ts";
 import {
   chargeUpkeep,
@@ -25,7 +26,6 @@ import {
   type ConfirmedCharge,
   foldCharge,
 } from "./charges.ts";
-import { readCacheUse } from "./caching.ts";
 import { readDeliveredUsage } from "./delivered.ts";
 import { purgeObject } from "./erased.ts";
 import {
@@ -222,8 +222,9 @@ function reading(read: Queries, clock: () => number) {
       workIds: readonly string[],
     ) => readQuery(() => rowRoundsVisibility(read, reader, workIds, clock())),
     deliveredUsage: (reader: MeasurementReader, days: 7 | 14) =>
-      readQuery(() => readDeliveredUsage(read, reader, days, clock())),
-    cacheUse: () => readQuery(() => readCacheUse(read, clock())),
+      readQuery(() =>
+        completeWorkRead(readDeliveredUsage(read, reader, days, clock())),
+      ),
   };
 }
 

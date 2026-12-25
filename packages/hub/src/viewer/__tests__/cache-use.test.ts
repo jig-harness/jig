@@ -1,0 +1,103 @@
+import { expect, test } from "bun:test";
+import { CACHE_USE_PATH } from "@jig/protocol/cache-use";
+import {
+  succeed,
+  type ViewerAccess,
+  type ViewerResult,
+} from "../../core/viewer/ports.ts";
+import type { HubRequest } from "../../server/types.ts";
+import { type CacheUseOptions, cacheUseHandler } from "../cache-use.ts";
+
+const NOON = 1_800_000_000_000;
+const operator: ViewerAccess = {
+  instanceId: "hub",
+  principalId: "viewer",
+  principalKind: "human",
+  audience: "browser",
+  grantRevision: 7,
+  grantExpiresAtMs: NOON + 3_600_000,
+  scopeDigest: `sha256:${"a".repeat(64)}`,
+  repositories: [],
+  capabilities: ["work.read", "health.read"],
+  fleetScope: "all",
+  teamIds: [],
+  visibleHostIds: [],
+};
+const request: HubRequest = {
+  instanceId: "hub",
+  listener: "feed",
+  method: "POST",
+  path: CACHE_USE_PATH,
+  remoteAddress: "127.0.0.1",
+  principal: {
+    kind: "front",
+    id: "viewer",
+    capabilities: operator.capabilities,
+    session: { access: operator, authenticatedAtMs: NOON },
+  },
+  deadlineAtMs: NOON + 100,
+  signal: new AbortController().signal,
+  query: "",
+  recoveryEpoch: 1,
+  message: { kind: "health.caching", v: 1, id: "ask", payload: {} },
+  rawBody: new Uint8Array(),
+};
+
+/** A hub that admits one reader at a time, and counts what it reads. */
+function counted(verifyAccess: () => ViewerResult<undefined>) {
+  const clock = { ms: NOON };
+  const seen = { reads: 0 };
+  function* cacheUse() {
+    seen.reads += 1;
+    yield;
+    return { sinceMs: NOON - 1, models: [], modelsLeftOut: 0 };
+  }
+  let last: Promise<unknown> = Promise.resolve();
+  const readViewer = (
+    _at: unknown,
+    run: (storage: object, turn: () => Promise<void>) => Promise<unknown>,
+  ) => {
+    const mine = last.then(() => run({ cacheUse }, () => Promise.resolve()));
+    last = mine;
+    return mine;
+  };
+  const { "health.caching": read } = cacheUseHandler({
+    hub: { ready: async () => true, readViewer },
+    viewers: { verifyAccess },
+    repositories: [],
+    now: () => clock.ms,
+  } as unknown as CacheUseOptions);
+  return { read: async () => read(request), clock, seen };
+}
+
+test("viewers who ask together share one read, which is kept for a minute", async () => {
+  const { read, clock, seen } = counted(() => succeed(undefined));
+  await Promise.all([read(), read(), read()]);
+  expect(seen.reads).toBe(1);
+  clock.ms = NOON + 59_999;
+  expect(await read()).toMatchObject({
+    message: { payload: { serverTimeMs: NOON } },
+  });
+  expect(seen.reads).toBe(1);
+  clock.ms = NOON + 60_000;
+  expect(await read()).toMatchObject({
+    message: { payload: { serverTimeMs: NOON + 60_000 } },
+  });
+  expect(seen.reads).toBe(2);
+});
+
+test("a viewer whose access ends while the figures are read gets none", async () => {
+  let checks = 0;
+  const { read, seen } = counted(() =>
+    ++checks === 1
+      ? succeed(undefined)
+      : { ok: false, code: "grant-changed", reason: "ended" },
+  );
+  expect(
+    await read().then(
+      () => "told",
+      () => "refused",
+    ),
+  ).toBe("refused");
+  expect(seen.reads).toBe(1);
+});

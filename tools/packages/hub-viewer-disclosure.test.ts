@@ -116,6 +116,8 @@ const TOLD: Readonly<Record<string, string>> = {
   "merge.withdraw 0": UNSERVED,
   "inbox.list 0": "200 repository,message",
   "inbox.post 0": "200",
+  "write.check 0": "200 repository",
+  "write.settle 0": "503 dependency-unavailable",
   "request.show 0": UNSERVED,
   "receipt.get 0": UNSERVED,
   "thread.get 0": UNSERVED,

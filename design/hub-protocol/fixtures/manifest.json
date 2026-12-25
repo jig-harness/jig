@@ -2213,6 +2213,50 @@
         "additionalProperties"
       ],
       "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "accepted/harness-handshake-followup-questions.json",
+      "schemaRef": "worker.schema.json#/$defs/harnessHandshakeRequest",
+      "expect": "accept",
+      "description": "A dispatcher asks whether the harness lets the agent of a follow-up ask a person"
+    },
+    {
+      "path": "accepted/host-feed-followup-questions.json",
+      "schemaRef": "host.schema.json#/$defs/hostFeedRequest",
+      "expect": "accept",
+      "description": "A feed request says that the host carries the questions of follow-ups"
+    },
+    {
+      "path": "accepted/followup-order-answered.json",
+      "schemaRef": "worker.schema.json#/$defs/followupExecuteOrder",
+      "expect": "accept",
+      "description": "A follow-up order carries a person's answer and lets the agent ask again"
+    },
+    {
+      "path": "accepted/followup-asked.json",
+      "schemaRef": "worker.schema.json#/$defs/followupAskedReply",
+      "expect": "accept",
+      "description": "A follow-up ends with a question for a person"
+    },
+    {
+      "path": "rejected/followup-order-answered-by-agent.json",
+      "schemaRef": "worker.schema.json#/$defs/followupExecuteOrder",
+      "expect": "reject",
+      "description": "Rejects an answer to a follow-up that no person gave",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/answers/0/decidedBy"
+    },
+    {
+      "path": "rejected/followup-asked-with-verdict.json",
+      "schemaRef": "worker.schema.json#/$defs/followupAskedReply",
+      "expect": "reject",
+      "description": "Rejects a question that comes with a verdict",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload"
     }
   ]
 }

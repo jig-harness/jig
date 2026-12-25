@@ -5,6 +5,7 @@
 import { MAX_CACHING_MODELS, type ModelCaching } from "@jig/protocol/cache-use";
 import { sql } from "drizzle-orm/sql";
 import { type Queries, storedInteger } from "../connection.ts";
+import type { WorkReadRows } from "../work-read-rows.ts";
 import { boundaryReader } from "./boundary.ts";
 import { isPurged, purgedSince } from "./erased.ts";
 import { countedSql, newestSql } from "./model.ts";
@@ -26,8 +27,8 @@ interface LineRow {
   readonly cache_write: bigint | null;
 }
 
-const reportedLines = (tx: Queries, sinceMs: number) =>
-  tx.all<LineRow>(sql`SELECT o.work_id,o.attempt_no,
+const reportedLines = (readRows: WorkReadRows, sinceMs: number) =>
+  readRows<LineRow>(sql`SELECT o.work_id,o.attempt_no,
       json_extract(o.event_id,'$[3]')='terminal' AS is_terminal,${countedSql} AS at_ms,
       json_extract(o.details,'$.usage.modelCalls') AS calls,
       json_extract(o.details,'$.usage.cacheMisses') AS misses,
@@ -106,7 +107,12 @@ function figuresOf(runs: readonly ReturnType<typeof runOf>[]): ModelCaching {
 const inputOf = ({ cachedTokens, freshTokens }: ModelCaching) =>
   cachedTokens + freshTokens;
 
-export function readCacheUse(tx: Queries, nowMs: number) {
+/** Gives way after each row, so a busy week never holds the Hub's loop. */
+export function* readCacheUse(
+  tx: Queries,
+  readRows: WorkReadRows,
+  nowMs: number,
+) {
   const sinceMs = Math.max(0, nowMs - WINDOW_MS);
   const boundaries = boundaryReader(tx);
   const hasPurges = purgedSince(tx, sinceMs);
@@ -115,9 +121,12 @@ export function readCacheUse(tx: Queries, nowMs: number) {
     const boundary = boundaries.ofInputs(workId);
     return boundary.length === 0 || isPurged(tx, boundary, Number(atMs));
   };
-  const runs = linesOfRuns(
-    reportedLines(tx, sinceMs).filter((row) => !isErased(row)),
-  ).map(runOf);
+  const lines: LineRow[] = [];
+  for (const line of reportedLines(readRows, sinceMs)) {
+    lines.push(line);
+    yield;
+  }
+  const runs = linesOfRuns(lines.filter((line) => !isErased(line))).map(runOf);
   const models = [
     ...Map.groupBy(runs, ({ provider, model }) =>
       JSON.stringify([provider, model]),

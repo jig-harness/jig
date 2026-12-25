@@ -3,6 +3,7 @@
 // counted once, a count nobody stated left out, and nothing told to a viewer
 // of a part of the fleet or of the repositories.
 import { expect, test } from "bun:test";
+import { sliceWorkRead } from "../../packages/hub/src/storage/work-read-rows.ts";
 import {
   CACHE_USE_PATH,
   type HealthCachingReply,
@@ -44,11 +45,17 @@ const line = (
     ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
   });
 
+const cacheUse = ({ hub, clock }: MeasuredHub) =>
+  hub.readViewer(
+    () => clock.ms,
+    (storage, turn) => sliceWorkRead(storage.cacheUse(), turn),
+  );
+
 test("a run counts once, under the model it used most, with what it stated", async () => {
   using f = recoveryFixture();
   const m = await startedHub(f);
   using _hub = m.hub;
-  expect(m.hub.cacheUse()).toEqual({
+  expect(await cacheUse(m)).toEqual({
     sinceMs: NOON - 7 * DAY,
     models: [],
     modelsLeftOut: 0,
@@ -110,7 +117,7 @@ test("a run counts once, under the model it used most, with what it stated", asy
     ),
   ).toMatchObject({ ok: true });
 
-  expect(m.hub.cacheUse().models).toEqual([
+  expect((await cacheUse(m)).models).toEqual([
     {
       provider: "anthropic",
       model: "large",
@@ -127,8 +134,15 @@ test("a run counts once, under the model it used most, with what it stated", asy
     },
   ]);
 
+  // The read gives way after each line, of a proposal too.
+  const pauses = await m.hub.readViewer(
+    () => m.clock.ms,
+    async (storage) => [...storage.cacheUse()].length,
+  );
+  expect(pauses).toBe(6);
+
   m.clock.ms = NOON + 8 * DAY;
-  expect(m.hub.cacheUse().models).toEqual([]);
+  expect((await cacheUse(m)).models).toEqual([]);
 });
 
 test("health.caching answers a viewer of the whole fleet and withholds from one who misses a repository", async () => {

@@ -11,13 +11,17 @@ import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
+import type { readCacheUse } from "../storage/measurement/caching.ts";
+import { sliceWorkRead } from "../storage/work-read-rows.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 import { coversAllRepositories } from "./repository-scope.ts";
 
 const FRESH_MS = 60_000;
 
+type Iterated<T> = T extends Generator<unknown, infer Value> ? Value : never;
+
 export interface CacheUseOptions {
-  readonly hub: Pick<RecoveredHubStorage, "ready" | "cacheUse">;
+  readonly hub: Pick<RecoveredHubStorage, "ready" | "readViewer">;
   readonly viewers: Pick<ViewerSessions, "verifyAccess">;
   readonly repositories: readonly BoundRepository[];
   readonly now: () => number;
@@ -31,13 +35,25 @@ export function cacheUseHandler({
 }: CacheUseOptions): Readonly<Record<"health.caching", HubHandler>> {
   type Kept = {
     readonly atMs: number;
-    readonly use: ReturnType<typeof hub.cacheUse>;
+    readonly use: Iterated<ReturnType<typeof readCacheUse>>;
   };
   let kept: Kept | undefined;
-  const read = (nowMs: number): Kept => {
-    if (!kept || nowMs < kept.atMs || nowMs - kept.atMs >= FRESH_MS)
-      kept = { atMs: nowMs, use: hub.cacheUse() };
-    return kept;
+  const isFresh = (one: Kept | undefined, nowMs: number): one is Kept =>
+    one !== undefined && nowMs >= one.atMs && nowMs - one.atMs < FRESH_MS;
+  const read = async (signal: AbortSignal | undefined): Promise<Kept> => {
+    if (isFresh(kept, now())) return kept;
+    return hub.readViewer(
+      now,
+      async (storage, turn) => {
+        // Readers take turns, so the one before may have read it meanwhile.
+        const atMs = now();
+        if (isFresh(kept, atMs)) return kept;
+        const use = await sliceWorkRead(storage.cacheUse(), turn);
+        kept = { atMs, use };
+        return kept;
+      },
+      signal,
+    );
   };
   return {
     async "health.caching"(request) {
@@ -57,7 +73,9 @@ export function cacheUseHandler({
             atMs: nowMs,
             use: { sinceMs: nowMs, models: [], modelsLeftOut: 0 },
           }
-        : read(nowMs);
+        : await read(request.signal);
+      // Access can end while the read gives way.
+      viewerValue(viewers.verifyAccess(viewer));
       return {
         status: 200,
         message: {

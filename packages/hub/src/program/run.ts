@@ -20,7 +20,13 @@ import {
   viewerRepositories,
 } from "./connectors-config.ts";
 import { createDispatch } from "./dispatch.ts";
-import { checked, checkedAsync, diagnostic, Refusal } from "./failure.ts";
+import {
+  atStep,
+  checked,
+  checkedAsync,
+  diagnostic,
+  Refusal,
+} from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
 import {
   githubCloseLabelsFor,
@@ -37,6 +43,9 @@ import {
 } from "./adoptions.ts";
 import { startFollowups } from "./followups.ts";
 import { startLapses } from "./lapses.ts";
+import { logUnknownWrites, startUnknownWrites } from "./unknown-writes.ts";
+import { unknownWrites } from "../effects/unknown-writes.ts";
+import { writeActions } from "../viewer/write-actions.ts";
 import { startInboxUpkeep } from "./inbox-upkeep.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { RUN_OUT_LOG_EVENTS, startRunOutWatch } from "./run-out-watch.ts";
@@ -56,6 +65,7 @@ import {
   armShutdownDeadline,
   listenerDrainMs,
   reportShutdownDeadline,
+  stopStep,
 } from "./shutdown.ts";
 import { connectPriorities } from "./priorities-command.ts";
 import { createTakeOver } from "./take-over.ts";
@@ -109,6 +119,12 @@ function viewerPickupLabels(source: IssueSource | undefined): string[] {
   );
 }
 
+/** How long each opening of the database waits for a program that is closing
+ * it. A slow disk can keep it at that for seconds, and nothing is served yet.
+ * A lock that stays ends the start at the first wait. No signal handler is
+ * installed before the listeners, so a stop ends a start that waits at once. */
+const START_WAIT_MS = 10_000;
+
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
 async function requireProvisioned(storage: Config["storage"]) {
@@ -119,41 +135,6 @@ async function requireProvisioned(storage: Config["storage"]) {
     throw new Refusal("unprovisioned-database");
   // Refuse a foreign or damaged database before the anchor's fence moves.
   await checkedAsync("storage-unavailable", database.verify);
-}
-
-type DisposableResource = {
-  [Symbol.dispose]?: () => void;
-  [Symbol.asyncDispose]?: () => unknown;
-};
-
-// Mark the disposal that is running, so a shutdown deadline can name it.
-function stopStep(
-  track: (step: string) => void,
-  step: string,
-  resource: DisposableResource,
-): AsyncDisposable;
-function stopStep(
-  track: (step: string) => void,
-  step: string,
-  resource: DisposableResource | undefined,
-): AsyncDisposable | undefined;
-function stopStep(
-  track: (step: string) => void,
-  step: string,
-  resource: DisposableResource | undefined,
-): AsyncDisposable | undefined {
-  if (resource === undefined) return undefined;
-  return {
-    async [Symbol.asyncDispose]() {
-      track(step);
-      const asyncDispose = resource[Symbol.asyncDispose];
-      if (asyncDispose !== undefined) {
-        await asyncDispose.call(resource);
-        return;
-      }
-      resource[Symbol.dispose]?.call(resource);
-    },
-  };
 }
 
 // One deadline over the whole stop (listeners, storage, and logger flush),
@@ -256,8 +237,8 @@ async function serve(
   startup: StartupLog,
 ) {
   const track = (step: string) => shutdown.step(step);
-  const { storage, server, expectedManifestDigest, expectedPackageDigest } =
-    config;
+  const { server, expectedManifestDigest, expectedPackageDigest } = config;
+  const storage = { ...config.storage, openWaitMs: START_WAIT_MS };
   await startup.step("startup.verify", () =>
     observeLoopPass("startup.verify", () => requireProvisioned(storage)),
   );
@@ -413,6 +394,7 @@ async function serve(
     repoIcons,
     workDiff,
     releases,
+    forge,
   } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
   let pushDelivery: PushDeliveryHandle | undefined;
@@ -439,7 +421,7 @@ async function serve(
     now: clock.wallMs,
     oidc: provider?.access,
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
-    ...(intake?.forge ? { forge: intake.forge } : {}),
+    ...(forge ? { forge } : {}),
     followupThreads,
     githubParking: githubParkingFor(issueSource),
     githubCloseLabels: githubCloseLabelsFor(issueSource),
@@ -527,6 +509,7 @@ async function serve(
           verifiedHosts: identityOptions.dashboardApprovalHosts,
           generation: identityOptions.instance.generation,
         }),
+        ...writeActions({ ...views, repositoryOf, forge }),
         ...answerActions({
           ...views,
           repositoryOf,
@@ -742,6 +725,18 @@ async function serve(
       }),
     ),
   );
+  await using _unknownWrites = stopStep(
+    track,
+    "shutdown.stop-unknown-writes",
+    await startup.step("startup.unknown-writes", () =>
+      startUnknownWrites({
+        storage: authority,
+        writes: unknownWrites({ hub: authority, forge, now: clock.wallMs }),
+        clock,
+        ...logUnknownWrites(logger),
+      }),
+    ),
+  );
   await using _inboxUpkeep = stopStep(
     track,
     "shutdown.stop-inbox-upkeep",
@@ -901,6 +896,7 @@ export async function run(command: "start" | "provision", args: string[]) {
           rows: "finite",
           bytes: "finite",
         },
+        "hub.storage-wait": { name: "identifier", milliseconds: "finite" },
         ...WEBHOOK_LOG_EVENTS,
         ...SIGN_IN_LOG_EVENTS,
         ...RUN_OUT_LOG_EVENTS,
@@ -916,12 +912,14 @@ export async function run(command: "start" | "provision", args: string[]) {
               "followups",
               "adoptions",
               "lapses",
+              "unknown-writes",
               "push",
             ],
           },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
         ...ADOPTION_LOG_EVENTS,
+        "hub.unknown-write-found": { reservationId: "identifier" },
         "hub.attempt-lapsed": {
           hostId: "identifier",
           attempt: "finite",
@@ -955,6 +953,7 @@ export async function run(command: "start" | "provision", args: string[]) {
       clock,
       log: (input) => logger.log(input),
       sinceMs: startedAtMs,
+      refused: atStep,
     });
     startup.record("startup.config", startedAtMs);
     if (!loaded.ok) {
@@ -975,6 +974,12 @@ export async function run(command: "start" | "provision", args: string[]) {
           logger.log({
             level: "warn",
             event: "hub.loop-stall",
+            fields: { ...fields },
+          }),
+        emitWait: (fields) =>
+          logger.log({
+            level: "warn",
+            event: "hub.storage-wait",
             fields: { ...fields },
           }),
       });

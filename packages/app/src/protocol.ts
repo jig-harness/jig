@@ -65,6 +65,13 @@ import {
   type WorkRoundsRequest,
 } from "@jig/protocol/work-rounds";
 import {
+  WRITE_ROUTES,
+  type WriteCheckReply,
+  type WriteCheckRequest,
+  type WriteSettleReply,
+  type WriteSettleRequest,
+} from "@jig/protocol/write-check";
+import {
   ROLLOUT_STATUS_ROUTE,
   type RolloutStatusReply,
   type RolloutStatusRequest,
@@ -120,6 +127,14 @@ export type ViewerCalls = BrowserCalls & {
   "work.rounds": {
     request: WorkRoundsRequest;
     reply: WorkRoundsReply | ErrorEnvelope;
+  };
+  "write.check": {
+    request: WriteCheckRequest;
+    reply: WriteCheckReply | ErrorEnvelope;
+  };
+  "write.settle": {
+    request: WriteSettleRequest;
+    reply: WriteSettleReply | ErrorEnvelope;
   };
   "push.config": {
     request: PushConfigRequest;
@@ -198,6 +213,8 @@ export type Mutation =
   | "merge.withdraw"
   | "work.publication.decide"
   | "work.answer"
+  | "write.check"
+  | "write.settle"
   | "work.retry"
   | "work.hold"
   | "work.release"
@@ -234,6 +251,9 @@ const limits: Record<
   "work.publication.show": [2_000, 1_048_576],
   "work.publication.decide": [5_000, 16_384],
   "work.answer": [5_000, 16_384],
+  // The Hub asks GitHub before it answers either of these.
+  "write.check": [15_000, 16_384],
+  "write.settle": [15_000, 16_384],
   "work.dispatch": [10_000, 16_384],
   "host.capacity": [2_000, 1_048_576],
   "receipt.get": [2_000, 524_288],
@@ -422,6 +442,8 @@ function withExtensions({
       [WORK_ROUNDS_ROUTE.name]: extend(WORK_ROUNDS_ROUTE),
       [PRIORITIES_STATUS_ROUTE.name]: extend(PRIORITIES_STATUS_ROUTE),
       [INBOX_LIST_ROUTE.name]: extend(INBOX_LIST_ROUTE),
+      "write.check": extend(WRITE_ROUTES["write.check"]),
+      "write.settle": extend(WRITE_ROUTES["write.settle"]),
       "push.config": extend(PUSH_ROUTES["push.config"]),
       "push.subscribe": extend(PUSH_ROUTES["push.subscribe"]),
       "push.unsubscribe": extend(PUSH_ROUTES["push.unsubscribe"]),

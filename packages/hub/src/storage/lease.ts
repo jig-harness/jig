@@ -1,3 +1,4 @@
+import type { GatheredMutation } from "./gathered-decisions.ts";
 import { sql } from "drizzle-orm/sql";
 import { recordAttemptContact } from "./attempt-contact.ts";
 import {
@@ -399,12 +400,17 @@ function checkLease({ leaseId, workId, attempt }: HeldLease) {
   safeInteger(attempt, "leased attempt", 1);
 }
 
-export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
+export function leaseOperations(
+  mutate: RecoveryMutation,
+  now: () => number,
+  /** Renewals that wait for the writer together are one decision. */
+  gathered: GatheredMutation,
+) {
   return {
     /** Extend each lease that may go on. One that may not never affects another. */
     renewLeases(request: LeaseRenewal) {
       request.leases.forEach(checkLease);
-      return mutate("work", ["directory"], (tx) => {
+      return gathered("work", ["directory"], (tx) => {
         const input = decidedNow(request, now);
         const value = input.leases.map((held) => renewed(tx, input, held));
         const extended = value.some(

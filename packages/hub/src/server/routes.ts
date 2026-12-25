@@ -30,6 +30,7 @@ import {
 } from "@jig/protocol/inbox-post";
 import { PRIORITIES_STATUS_ROUTE } from "@jig/protocol/priorities-status";
 import { WORK_DIFF_ROUTE } from "@jig/protocol/work-diff";
+import { WRITE_ROUTES } from "@jig/protocol/write-check";
 import { WORK_ROUNDS_ROUTE } from "@jig/protocol/work-rounds";
 import { ROLLOUT_STATUS_ROUTE } from "@jig/protocol/rolling-upgrade-viewer";
 import { PUSH_ROUTES } from "@jig/protocol/web-push";
@@ -182,6 +183,10 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
     routes: { [WORK_DIFF_ROUTE.name]: WORK_DIFF_ROUTE },
   });
   mountBinding(tables, "browser", {
+    name: "write-check",
+    routes: WRITE_ROUTES,
+  });
+  mountBinding(tables, "browser", {
     name: "health-stall",
     routes: { [HEALTH_STALL_ROUTE.name]: HEALTH_STALL_ROUTE },
   });
@@ -290,8 +295,15 @@ export function browserWrite(
   );
 }
 
+const WRITE_PATHS: ReadonlySet<string> = new Set(
+  Object.values(WRITE_ROUTES).flatMap(({ endpoints }) =>
+    endpoints.map(({ path }) => path),
+  ),
+);
+
 export function bodyLimit(listener: HubListener, path: string): number {
   if (listener === "webhooks") return 25 * 1024 * 1024;
+  if (WRITE_PATHS.has(path)) return 8 * 1024;
   switch (path) {
     case INBOX_POST_PATH:
       return MAX_INBOX_POST_BYTES;

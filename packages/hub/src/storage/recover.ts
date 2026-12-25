@@ -415,6 +415,8 @@ async function collectReplay(
   const anchorHeads = new Map<string, RecoveryCheckpoint>();
   let latest: SerialPosition = { serial: 0, opId: null };
   const seenSerials = new Set<number>();
+  // Anew for each pass: damage since the one before must stop this one.
+  const checked = await log.checkPayloads();
   for (const position of heads) {
     place.at(position.partition, position.checkpoint.seq);
     const tail = required(
@@ -423,6 +425,7 @@ async function collectReplay(
         partition: position.partition,
         localHead: position.checkpoint,
         includeLocalEntry: true,
+        checked,
       }),
     );
     verifyChain(
@@ -745,8 +748,8 @@ export type OpenRecoveryStore = (
 export const openSqliteStore =
   (config: ListenerStorageConfig): OpenRecoveryStore =>
   (fence, reason) => {
-    const { databasePath } = config;
-    const files = inspectDatabase(databasePath);
+    const { databasePath, openWaitMs } = config;
+    const files = inspectDatabase(databasePath, openWaitMs);
     if (files.foreignLog) {
       if (reason === "reconcile") throw new RecoveryStopped("restore-required");
       admitAlone(databasePath, files.backup);
