@@ -476,10 +476,12 @@ and its own pattern file.
 every review thread resolved, and forbids force-pushes and deleting the
 branch. It requires nothing more: no approving review and
 no up-to-date branch, which would cost a pull, a push and a full CI run on
-every open pull request at each merge. Only the `jig-release` GitHub App,
-which pushes the release commit after a merge
-([ADR-0004](docs/adr/ADR-0004-change-notes-released-after-the-merge.md)),
-and repository administrators may bypass it.
+every open pull request at each merge. Only the `jig-release` GitHub App may
+bypass it, to push the release commit after a merge
+([ADR-0004](docs/adr/ADR-0004-change-notes-released-after-the-merge.md)).
+Repository administrators may not: every required check has to be green for
+them too. The ruleset itself says who may bypass it; the policy below does not
+name administrators.
 The intended policy lives in `.config/external-preconditions.yaml`.
 `.github/workflows/external-preconditions.yml` checks it daily under the
 release App identity with a token limited to Contents read and Administration
