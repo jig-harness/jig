@@ -33,6 +33,7 @@ import {
 import { parseDeclaredUnanchored } from "../../../../plugin/shared/review-summary/unanchored.ts";
 import { reviewerProfile } from "../../../../plugin/shared/reviewer-profiles.ts";
 import type { ReviewPermission } from "./github-review-permission.ts";
+import { saysMoreThanRecord } from "./github-review-prose.ts";
 import {
   currentSummaries,
   isReviewer,
@@ -344,11 +345,14 @@ function inReview(
     return inCodeRabbitFormat(summary, policy, anchors);
   const { body } = summary;
   // The reviewer writes no such comment in its own words, only its record.
-  const isKnown = /<!--\s*ai-review-backlog/i.test(body)
+  const hasRecord = /<!--\s*ai-review-backlog/i.test(body);
+  const isKnown = hasRecord
     ? endsInRecord(body, policy, head)
     : parseBodyFindings(body).length > 0;
   if (!isKnown)
     throw new Unreadable("The review has a text of no known format");
+  if (hasRecord && saysMoreThanRecord(body))
+    throw new Unreadable("The review's words say more than its record");
   return inJigFormat(summary, policy, anchors, head);
 }
 
