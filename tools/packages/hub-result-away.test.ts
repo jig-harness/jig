@@ -452,6 +452,12 @@ test("a write of unknown outcome beside an open pull request reaches a person", 
   );
   expect(await on.hub.hub.lapseAttempts()).toMatchObject({ value: [] });
   expect(cardsOf(on)).toEqual([card]);
+  // Closing the issue settles neither the write nor the attempt.
+  await on.change(12, { state: "CLOSED" });
+  expect(on.hub.hub.workItem(on.workId, [String(REPO_ID)])?.item.state).toBe(
+    "closed",
+  );
+  expect(cardsOf(on).map(({ inboxId }) => inboxId)).toEqual([card.inboxId]);
 
   // Its host never returns, so the owner revokes it and decides the write.
   expect(

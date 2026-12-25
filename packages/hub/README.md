@@ -910,7 +910,9 @@ If its machine goes away before it reports the end, the pull request gets no
 repair round until the Hub ends the attempt as `published`, an hour after its
 lease ended, and logs `hub.attempt-lapsed`. You need not stop the work. While
 another write of the attempt has an unknown outcome, it stays open, and after
-that hour one Inbox card says that its machine is away. If the machine never
+that hour one Inbox card says that its machine is away, also when the issue was
+closed meanwhile. Once the write itself waits for a person, its own card takes
+that place for viewers who may see it. If the machine never
 returns, revoke its host: the write then waits for
 [your decision](#decide-an-effect-that-nothing-settles), and once you decided it,
 the Hub ends the attempt. A machine that comes back later finds the

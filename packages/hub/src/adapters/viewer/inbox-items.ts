@@ -385,9 +385,11 @@ function owedByHost(attempt: Attempt): string | undefined {
 }
 
 /** Whether a person still has to decide about the work. A merged pull request
- * counts while its follow-up is owed. */
-const isUndecided = ({ item, settled, controls }: WorkItem): boolean =>
-  !controls.includes("stop") && (!sourceEnd(item) || !!settled?.followup);
+ * counts while its follow-up is owed. An unknown write counts also after its
+ * issue was closed, because it keeps the open pull request waiting. */
+const isUndecided = ({ item, settled, controls, attempt }: WorkItem): boolean =>
+  !controls.includes("stop") &&
+  (!sourceEnd(item) || !!settled?.followup || !!attempt?.hasUnknownWrite);
 
 /** An unpublished result, or a write of unknown outcome beside an open pull
  * request, whose host stayed away. The Hub starts nothing in its place, so a
