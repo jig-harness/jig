@@ -46,18 +46,23 @@ import {
 import {
   type FixtureScope,
   fixtureRegistryLimit,
-  RACY_NS,
-  type StoreWitness,
-  storeWitness,
   type FixtureNameIndex,
   recordFixtureNameChange,
   removeFixtureRegistration,
   removeIsolatedRegistrations,
   scopeName,
   testFixtureRegistryRoot,
-  visitFixtureRegistryNames,
   withFixtureNameIndex,
 } from "./fixture-registry-index.ts";
+
+import {
+  type CachedFixtureEnclosure,
+  type FixtureEnclosureIndex,
+  RACY_NS,
+  readFixtureEnclosure,
+  storeWitness,
+  unreadFixtureEnclosure,
+} from "./fixture-enclosure.ts";
 
 export {
   type FixtureScope,
@@ -208,7 +213,7 @@ function makeFixtureRoom(
   const enclosing = () =>
     (enclosure ??= readable
       ? fixtureEnclosureIndex(store, deadline)
-      : { roots: new Map(), held: new Map(), complete: false });
+      : unreadFixtureEnclosure());
   const unproven: string[] = [];
   for (const name of names) {
     if (performance.now() >= deadline) break;
@@ -423,7 +428,6 @@ export interface FixtureRegistryPage {
 /** A page holds a full store of the default limit, so one run reaches what a day of test runs added. */
 const PAGE_REGISTRIES = 100_000;
 const PAGE_MS = 120_000;
-const ENCLOSURE_MS = 30_000;
 type PageEntry =
   | { kind: "registration"; registration: FixtureRegistration }
   | { kind: "malformed"; reason: string }
@@ -520,74 +524,38 @@ export function fixtureRootGone(root: string): boolean {
     return false;
   }
 }
-/** Every registered root and the registrations holding it, read once for a proof batch. */
-export interface FixtureEnclosureIndex {
-  roots: Map<string, Set<string>>;
-  /** The roots each registration holds, so retiring one touches only those. */
-  held: Map<string, Set<string>>;
-  /** False when a folder could not be read as a registration, so some root is unknown. */
-  complete: boolean;
-}
 /**
  * Read the roots every registration holds without the strict inventory's
  * count ceiling and all-or-nothing rejection, so a store larger than one
- * strict read can still show which roots enclose which. A folder that is not
- * a readable registration, or a read past its time bound, leaves the index
- * incomplete rather than guessing.
+ * strict read can still show which roots enclose which.
  */
 function fixtureEnclosureIndex(
   store = testFixtureRegistryRoot(),
-  deadline = performance.now() + ENCLOSURE_MS,
+  deadline?: number,
+  previous?: FixtureEnclosureIndex,
 ): FixtureEnclosureIndex {
-  const index: FixtureEnclosureIndex = {
-    roots: new Map(),
-    held: new Map(),
-    complete: true,
+  const read = (registry: string): string[] | "vanished" | null => {
+    const entry = pageEntry(registry);
+    if (entry.kind === "vanished") return entry.kind;
+    return entry.kind === "registration"
+      ? entry.registration.scopes.map((scope) => resolve(scope.root))
+      : null;
   };
-  try {
-    const complete = visitFixtureRegistryNames(store, (name) => {
-      if (performance.now() > deadline) return false;
-      const registry = join(store, name);
-      const entry = pageEntry(registry);
-      if (entry.kind === "malformed") index.complete = false;
-      if (entry.kind !== "registration") return true;
-      for (const scope of entry.registration.scopes) {
-        const root = resolve(scope.root);
-        const holders = index.roots.get(root) ?? new Set<string>();
-        holders.add(registry);
-        index.roots.set(root, holders);
-        const own = index.held.get(registry) ?? new Set<string>();
-        own.add(root);
-        index.held.set(registry, own);
-      }
-      return true;
-    });
-    index.complete &&= complete;
-  } catch (error) {
-    log.warn("Cannot inspect fixture registration enclosure", {
-      store,
-      ...failureFields(error),
-    });
-    index.complete = false;
-  }
-  return index;
+  return readFixtureEnclosure(store, read, deadline, previous);
 }
 /**
- * An enclosure index reused across batches only while the store is provably
+ * An enclosure index reused across batches while the store is provably
  * unchanged: the same entry count and no folder changed since the read, with
- * a guard against a change landing in the clock's last tick before it.
+ * a guard against a change landing in the clock's last tick before it. In a
+ * store other processes write to, only the folders that changed are read again.
  */
 export function cachedFixtureEnclosure(
   store: string,
-  previous?: {
-    index: FixtureEnclosureIndex;
-    witness: StoreWitness | null;
-    at: bigint;
-  },
-): { index: FixtureEnclosureIndex; witness: StoreWitness | null; at: bigint } {
+  previous?: CachedFixtureEnclosure,
+): CachedFixtureEnclosure {
   const witness = storeWitness(store);
   if (
-    previous &&
+    previous?.index.complete &&
     witness &&
     previous.witness &&
     witness.entries === previous.witness.entries &&
@@ -596,34 +564,8 @@ export function cachedFixtureEnclosure(
   )
     return previous;
   const at = BigInt(currentMs()) * 1_000_000n;
-  return { index: fixtureEnclosureIndex(store), witness, at };
-}
-/**
- * Account for registrations the caller itself just removed, so the next
- * batch's witness still matches without reading the index again. Removing a
- * folder moves no other folder's change time, and the cached newest time only
- * ever bounds from above, so an external addition still shows as a newer one.
- */
-export function withoutRetired(
-  cached: ReturnType<typeof cachedFixtureEnclosure>,
-  retired: string[],
-): ReturnType<typeof cachedFixtureEnclosure> {
-  const gone = new Set(retired);
-  for (const registry of gone) {
-    for (const root of cached.index.held.get(registry) ?? []) {
-      const holders = cached.index.roots.get(root);
-      holders?.delete(registry);
-      if (holders?.size === 0) cached.index.roots.delete(root);
-    }
-    cached.index.held.delete(registry);
-  }
-  return {
-    ...cached,
-    witness: cached.witness && {
-      ...cached.witness,
-      entries: cached.witness.entries - gone.size,
-    },
-  };
+  const index = fixtureEnclosureIndex(store, undefined, previous?.index);
+  return { index, witness, at };
 }
 /**
  * Whether a scope that still counts this registration's unknown launches

@@ -437,7 +437,9 @@ without listing the earlier pages again. A report leaves this position
 unchanged. An unreadable registration gets an `unverified` receipt line.
 Removing a root that still exists requires a complete read of the registry
 within the scratch proof's scan budget. An opaque launch can still require
-an enclosure check across the store to decide whether it can be retired.
+an enclosure check across the store to decide whether it can be retired. That
+check reads the store once, before the first lock, and afterwards reads only
+the folders that changed.
 
 A registration whose every root is gone has nothing left to remove, so it is
 retired on lighter evidence than a root: every registered process has exited

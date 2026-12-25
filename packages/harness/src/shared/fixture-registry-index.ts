@@ -488,37 +488,3 @@ export function retiredFixtureRemainders(
   });
   return found;
 }
-
-/** How long reading every registration folder's change time may take. */
-const WITNESS_MS = 30_000;
-/** What the store looked like when an index was read: entry count and newest registration-folder change. */
-export interface StoreWitness {
-  entries: number;
-  newestNs: bigint;
-}
-export const RACY_NS = 2_000_000_000n;
-/** Null when the store cannot be summarized inside its time bound. Scope files land by atomic rename, so adding one moves its folder's change time. */
-export function storeWitness(store: string): StoreWitness | null {
-  try {
-    const deadline = performance.now() + WITNESS_MS;
-    let newestNs = 0n;
-    let entries = 0;
-    const complete = visitFixtureRegistryNames(store, (name) => {
-      if (performance.now() > deadline) return false;
-      entries++;
-      const stat = lstatSync(join(store, name), {
-        bigint: true,
-        throwIfNoEntry: false,
-      });
-      if (stat && stat.mtimeNs > newestNs) newestNs = stat.mtimeNs;
-      return true;
-    });
-    return complete ? { entries, newestNs } : null;
-  } catch (error) {
-    swallow(
-      error,
-      "an unreadable store has no witness, so its index is read again",
-    );
-    return null;
-  }
-}

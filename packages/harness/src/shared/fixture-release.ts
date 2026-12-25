@@ -11,6 +11,10 @@ import {
 import { log } from "../../../../plugin/shared/log.ts";
 import { ok } from "../../../../plugin/shared/outcome.ts";
 import {
+  type FixtureEnclosureIndex,
+  unreadFixtureEnclosure,
+} from "./fixture-enclosure.ts";
+import {
   recordFixtureNameChange,
   removeFixtureRegistration,
   removeIsolatedRegistrations,
@@ -20,7 +24,6 @@ import {
 } from "./fixture-registry-index.ts";
 import { exclusiveFixtureGcLock, retryFixtureGcAdmission } from "./gc-lock.ts";
 import {
-  type FixtureEnclosureIndex,
   fixtureLockRoot,
   type FixtureMembership,
   fixtureRegistryScopes,
@@ -53,11 +56,7 @@ function registeredAround(
       .flatMap((root) => ancestors(resolve(root)))
       .map((directory) => [scopeName(directory), directory]),
   );
-  const around: FixtureEnclosureIndex = {
-    roots: new Map(),
-    held: new Map(),
-    complete: true,
-  };
+  const around = unreadFixtureEnclosure();
   const holds = (registry: string): void => {
     for (const entry of readdirSync(registry)) {
       const root = wanted.get(SCOPE_NAME.exec(entry)?.[0] ?? "");
