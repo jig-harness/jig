@@ -158,6 +158,41 @@ test("the shim names the cause and the fix when a guard fails to import in-proce
   rmSync(directory, { recursive: true, force: true });
 });
 
+test("a guard that throws while it runs in-process is not reported as unimportable nor run again", () => {
+  // Run again as a command, the guard would find standard input already
+  // read; this one then refuses with 2, as the real guard does in a drive pass.
+  const { directory, shim, pointer } = installed();
+  const guard = join(directory, "throwing-guard.ts");
+  writeFileSync(
+    guard,
+    [
+      "export async function runGuard(): Promise<number> {",
+      "  const payload = await Bun.stdin.text();",
+      '  process.stdout.write("in-process:" + payload + ";");',
+      '  throw new Error("guard broke");',
+      "}",
+      "if (import.meta.main) {",
+      "  const payload = await Bun.stdin.text();",
+      '  process.stdout.write("command:" + payload + ";");',
+      '  process.exitCode = payload === "" ? 2 : 0;',
+      "}",
+    ].join("\n"),
+  );
+  pointAt(directory, pointer, guard);
+  const result = runShim(shim, "payload");
+  const stderr = result.stderr.toString();
+  try {
+    expect(result.stdout.toString()).toBe("in-process:payload;");
+    expect(stderr).not.toContain("cannot import");
+    expect(stderr).toContain(`${guard} failed while it ran`);
+    expect(stderr).toContain("guard broke");
+    expect(stderr).toContain("jig doctor");
+    expectSpawnExit(result, 1);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("the shim shows why it cannot read a guard and still tries it as a command", () => {
   const { directory, shim, pointer } = installed();
   // A directory in the guard's place reads deterministically as unreadable
