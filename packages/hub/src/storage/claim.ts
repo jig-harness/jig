@@ -234,7 +234,8 @@ export function claimOperations(
             return endOfferForProviderPolicy(tx, input, providerRefusal);
           }
           if (expiresAtMs <= nowMs) return refuse("lease-unavailable");
-          if (retrySlotObstacle(tx, workId)) return refuse("work-unavailable");
+          if (retrySlotObstacle(tx, workId, nowMs))
+            return refuse("work-unavailable");
           const decided = decideWorkClaim(tx, input, held, namesSource);
           if (!decided.ok) return decided;
           const value: WorkClaimReceipt = {

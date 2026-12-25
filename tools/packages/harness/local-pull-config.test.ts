@@ -65,7 +65,7 @@ const admit =
     ok: true,
     value: {
       github: estate.github(),
-      registries: [],
+      stated: estate.stated(),
       ...(env === undefined ? {} : { env }),
     },
   });

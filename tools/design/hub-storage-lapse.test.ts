@@ -89,7 +89,11 @@ test("an attempt whose host went away is ended once, after the grace", async () 
   expect(await hub.lapseAttempts()).toMatchObject({ ok: true, value: [] });
   // Nor does it keep a person from asking for another try.
   expect(
-    retryPublicationObstacle(drizzle({ client: f.db }), "work-order"),
+    retryPublicationObstacle(
+      drizzle({ client: f.db }),
+      "work-order",
+      LEASE_END + LAPSE_GRACE_MS,
+    ),
   ).toBeUndefined();
   // The host that held it learns that it is over.
   expect(await renew(hub, LEASE_END + LAPSE_GRACE_MS)).toMatchObject({

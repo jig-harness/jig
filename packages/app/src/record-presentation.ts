@@ -290,6 +290,8 @@ export function pullFacts(row: PullFacts, size = true): HTMLElement {
   function fact(text: string, style = "") {
     list.append(h("li", style, text));
   }
+  const counted = (value: number, one: string, many: string) =>
+    `${value} ${value === 1 ? one : many}`;
   if (row.isDraft) fact("Draft");
   if (row.author) fact(`By ${row.author}`);
   if (row.requestedReviewers?.length)
@@ -297,14 +299,16 @@ export function pullFacts(row: PullFacts, size = true): HTMLElement {
   if (row.mergeableState) fact(`Mergeability ${row.mergeableState}`);
   if (row.ciStatus)
     fact(`Checks ${row.ciStatus}`, row.ciStatus === "failed" ? "bad" : "");
-  if (row.commentCount !== undefined) fact(`${row.commentCount} comments`);
+  if (row.commentCount !== undefined)
+    fact(counted(row.commentCount, "comment", "comments"));
   if (row.unresolvedThreadCount !== undefined)
     fact(`${row.unresolvedThreadCount} unresolved`);
   if (size && row.additions !== undefined)
     fact(`+${row.additions}`, "good mono");
   if (size && row.deletions !== undefined)
     fact(`−${row.deletions}`, "bad mono");
-  if (row.changedFiles !== undefined) fact(`${row.changedFiles} files`);
+  if (row.changedFiles !== undefined)
+    fact(counted(row.changedFiles, "file", "files"));
   list.hidden = list.childElementCount === 0;
   return list;
 }

@@ -35,7 +35,7 @@ import {
   repoHoldLabels,
   sourceIneligibleUntil,
 } from "./repo-hold-labels.ts";
-import { hasRetrySlot } from "./retry.ts";
+import { hasRetrySlot } from "./retry-slot.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { eventBody } from "./source-events.ts";
 import { readsClosed } from "./source-facts.ts";
