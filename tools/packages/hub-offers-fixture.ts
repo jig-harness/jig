@@ -81,18 +81,23 @@ export function feedOf(
   }
   return {
     ask,
-    /** A long poll that the Hub holds by now: admitted, and nothing to answer.
-     * Admission waits for the disk, so no fixed time can stand for it. */
+    /** A long poll that the Hub holds by now. It looks again only for a poll it
+     * admitted, had nothing for and let wait. Admission waits for the disk, so
+     * no fixed time can stand for that. */
     async hold(cursor: string | null) {
       const look = hub.hub.feedAsked;
       using looks = spyOn(hub.hub, "feedAsked");
-      const looked = Promise.withResolvers<void>();
+      const waiting = Promise.withResolvers<void>();
       looks.mockImplementation((...asked) => {
-        looked.resolve();
+        if (looks.mock.calls.length > 1) waiting.resolve();
         return look(...asked);
       });
       const answer = ask(cursor, { waitMs: 30_000 });
-      await Promise.race([looked.promise, answer]);
+      const early = answer.then(({ status }) => {
+        throw new HubFixtureError(`the poll was not held: ${status}`);
+      });
+      await Promise.race([waiting.promise, early]);
+      early.catch(() => undefined);
       return { answer };
     },
     async poll(cursor: string | null, more?: object): Promise<Served> {
