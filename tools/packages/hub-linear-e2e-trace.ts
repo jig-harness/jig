@@ -1,13 +1,14 @@
 // Scope: what the Hub, the host and its publisher last did in the Linear test
 // world, told on stderr when a test comes near its limit. A test that is cut off
-// there shows nothing else of where it stood still. Only names, states and times
-// are told, never a request's content.
+// there shows nothing else of where it stood still. No request's content is told.
+// A reason can be free text, cut short: this world holds only made-up values.
 import { join } from "node:path";
 import { openPublications } from "../../packages/dispatcher/src/publisher/publications.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
 import { isRecord } from "../../plugin/shared/guards.ts";
 
 const LAST = 15;
+const LONGEST = 200;
 
 const textOf = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -24,7 +25,7 @@ function eventIn(line: string): string {
     if (isRecord(raw))
       return ["event", "attempt", "effectKind", "for", "state", "reason"]
         .filter((name) => raw[name] !== undefined)
-        .map((name) => `${name}=${String(raw[name])}`)
+        .map((name) => `${name}=${String(raw[name]).slice(0, LONGEST)}`)
         .join(" ");
   } catch {
     // Not a log line.
@@ -39,7 +40,7 @@ export function openTrace(stateDir: string) {
   const hubLines: string[] = [];
   const hostLines: string[] = [];
   const open = new Map<object, string>();
-  let step = "the test's own start";
+  let step = "the test world opens";
   let stepAt = startedAt;
 
   function add(lines: string[], line: string) {
@@ -63,7 +64,7 @@ export function openTrace(stateDir: string) {
         ({ prepared, approved, waiting }) =>
           `attempt ${prepared.attempt}: approved=${approved} ` +
           (waiting
-            ? `waits for ${waiting.for}: ${waiting.reason}`
+            ? `waits for ${waiting.for}: ${waiting.reason.slice(0, LONGEST)}`
             : "waits for nothing"),
       );
 

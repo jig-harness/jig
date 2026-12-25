@@ -147,7 +147,15 @@ async function enrollHostDirect(
   });
 }
 
-export async function openE2eWorld(approval: boolean) {
+/** `tellAtMs`: when to tell where the test stands, counted from here. */
+export async function openE2eWorld(
+  approval: boolean,
+  tellAtMs: readonly number[] = [],
+) {
+  const scratch = enrollmentScratch({ realTime: true });
+  const stateDir = join(scratch.directory, "host");
+  const trace = openTrace(stateDir);
+  const told = trace.tellAt(...tellAtMs);
   const dir = mkdtempSync(join(tmpdir(), "jig-linear-full-"));
   const linear = startStandInLinearServer();
   const forge = openForge(join(dir, "forge"), REPO, GH_TOKEN);
@@ -173,9 +181,6 @@ export async function openE2eWorld(approval: boolean) {
   });
   const secrets = readSourceSecrets(parsedSources);
 
-  const scratch = enrollmentScratch({ realTime: true });
-  const stateDir = join(scratch.directory, "host");
-  const trace = openTrace(stateDir);
   const hub = await openHub(scratch, INSTANCE, {
     watched: trace.watched,
     repositories: [{ repositoryId: REPO_ID, repoId: REPO }],
@@ -400,6 +405,7 @@ export async function openE2eWorld(approval: boolean) {
     await decide("release", workId, hold.requestId);
   }
 
+  trace.enter("the test starts");
   return {
     dir,
     linear,
@@ -434,6 +440,7 @@ export async function openE2eWorld(approval: boolean) {
       ]);
     },
     async [Symbol.asyncDispose]() {
+      told[Symbol.dispose]();
       await linear[Symbol.asyncDispose]();
       forge.stop();
       await apis[Symbol.asyncDispose]();
@@ -444,7 +451,11 @@ export async function openE2eWorld(approval: boolean) {
   };
 }
 
-function approveWaitingLine(line: string, approveIn: string, trace?: Trace) {
+export function approveWaitingLine(
+  line: string,
+  approveIn: string,
+  trace?: Trace,
+) {
   try {
     const raw: unknown = JSON.parse(line);
     const parsed = isRecord(raw) ? raw : {};
@@ -508,7 +519,7 @@ export async function runChildHost(
   })();
   const stderrPromise = new Response(child.stderr).text();
   const exitCode = await child.exited;
-  trace?.enter(`${name} ended with ${exitCode}, its output is read`);
+  trace?.enter(`${name} ended with ${exitCode}, its output is still read`);
   await reader;
   const stderr = await stderrPromise;
   trace?.enter(`the test goes on after ${name}`);

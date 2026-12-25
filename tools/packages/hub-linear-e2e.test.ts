@@ -861,8 +861,7 @@ describe("Linear end-to-end host lifecycle", () => {
   );
 
   test("a SIGKILL at each write (claim state, claim assign, push, PR open, settle comment, settle state) executes every write once", async () => {
-    await using world = await openE2eWorld(true);
-    using _told = world.trace.tellAt(60_000, 110_000);
+    await using world = await openE2eWorld(true, [60_000, 110_000]);
     const issue = makeLinearIssue("lin-42", {
       identifier: "ENG-42",
       title: "Crash-safe Linear work",
