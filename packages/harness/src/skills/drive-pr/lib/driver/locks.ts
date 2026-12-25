@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   isAliveSync,
-  lockIdentity,
+  ownIdentity,
 } from "../../../../../../../plugin/shared/liveness.ts";
 import { fail } from "../../../../../../../plugin/shared/drive/cli.ts";
 import {
@@ -171,7 +171,9 @@ function takeLock(lock: DriveLock, seen: LockRow | null): boolean {
     taken = takeLockRow(driveDb(lock.stateDir), lock.name, seen, {
       token: nonce,
       label: lock.label ?? "drive.ts",
-      holder: lockIdentity(),
+      // With its creation time on Windows too, which tells this driver from a
+      // later process at its pid once the heartbeat has aged out.
+      holder: ownIdentity(),
       detail: lock.diag === undefined ? null : JSON.stringify(lock.diag),
     });
   } catch (error) {

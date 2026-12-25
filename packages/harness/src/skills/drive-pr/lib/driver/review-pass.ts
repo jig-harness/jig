@@ -197,20 +197,18 @@ type DispatchedPass = Exclude<
 async function stopPassTasks(
   context: DriveRoundContext,
   round: number,
-  baseEnv: NodeJS.ProcessEnv,
   pass: DispatchedPass,
   scan: boolean,
 ): Promise<number | "continue" | null> {
-  if (!scan) return null;
+  if (!scan) {
+    pass.guard[Symbol.dispose]();
+    return null;
+  }
   return await restartAfterPendingTasks(
     context,
     round,
-    baseEnv,
-    pass.passHandle?.pid,
-    pass.passStartTicks,
-    pass.ancestors,
-    pass.passCgroup,
-    pass.passCgroupNamespace,
+    pass.pending,
+    pass.guard,
   );
 }
 
@@ -272,7 +270,6 @@ export async function runReviewPassPhase(
   const pending = await stopPassTasks(
     context,
     round,
-    baseEnv,
     dispatchReviewPassResult,
     disposition.kind === "ok" || pushHeld,
   );

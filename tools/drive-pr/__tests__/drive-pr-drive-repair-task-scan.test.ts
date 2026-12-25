@@ -26,16 +26,18 @@ const conflictFixture = {
 
 const writer = join(import.meta.dir, "drive-pr-push-held-finish-fixtures.ts");
 
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Whether the drive ended `pid`; one it left is ended here, so no test leaks it. */
 async function endedByDriver(pid: number): Promise<boolean> {
-  const gone = await pollUntil(() => {
-    try {
-      process.kill(pid, 0);
-      return false;
-    } catch {
-      return true;
-    }
-  }, 200);
+  const gone = await pollUntil(() => !isRunning(pid), 200);
   if (!gone) {
     try {
       process.kill(pid, "SIGKILL");
@@ -131,6 +133,55 @@ it.skipIf(process.platform !== "linux")(
     expect(r.stderr).toContain("left 1 process(es) it started still running");
     const bgPid = Number(readFileSync(join(dir, "bg-pid"), "utf8").trim());
     expect(await endedByDriver(bgPid)).toBe(true);
+  },
+  120_000,
+);
+
+it.skipIf(process.platform !== "linux").each(["repair", "review"] as const)(
+  "a stop signal while a %s pass's leftovers are still being looked for does not release its locks",
+  async (kind) => {
+    const name = `scan-stop-${kind}`;
+    const tree = trackedTree(name);
+    const { dir, stateDir } = writeFixture(
+      kind === "repair"
+        ? conflictFixture
+        : { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }] },
+      tree,
+    );
+    const left = join(dir, "pass-left");
+    // The leftover ignores SIGTERM, so ending it takes the driver a while.
+    const args = [
+      "--no-head-sync",
+      "--",
+      "sh",
+      "-c",
+      [
+        ": pass for 999",
+        'F="$DRIVE_PR_FIXTURES"',
+        `setsid sh -c 'trap "" TERM; echo $$ > "$0"; while :; do sleep 0.1; done' "$F/bg-pid" </dev/null >/dev/null 2>&1 &`,
+        'i=0; while [ ! -s "$F/bg-pid" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done',
+        ': > "$F/pass-left"',
+        "exit 0",
+      ].join("\n"),
+    ];
+    const proc = spawnDriveIn(dir, stateDir, args, tree, {
+      env: { DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "1" },
+    });
+    expect(await pollUntil(() => existsSync(left), 1200)).toBe(true);
+    const bgPid = Number(readFileSync(join(dir, "bg-pid"), "utf8").trim());
+    // The driver has seen the pass end and waits out the leftover's grace.
+    await Bun.sleep(1_000);
+    proc.kill("SIGTERM");
+    const [stderr, exitCode] = await Promise.all([
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    const alive = isRunning(bgPid);
+    await endedByDriver(bgPid);
+    expectSpawnExit({ exitCode, stdout: null, stderr }, 143);
+    expect(stderr).toContain("stopping the active pass");
+    // The locks went only after the leftover did.
+    expect(alive).toBe(false);
   },
   120_000,
 );

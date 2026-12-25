@@ -26,7 +26,10 @@ import {
 } from "../../../../../../plugin/shared/agent-harness/index.ts";
 import {
   isAliveSync,
+  judge,
+  type Liveness,
   type ProcessIdentity,
+  processRow,
   SESSION_LEASE_MIN,
   sameHost,
   thisHost,
@@ -385,19 +388,35 @@ export function claimLive(
 }
 
 /**
+ * `isAliveSync`, reading the holder's creation time on Windows too: a
+ * PowerShell start that only an aged lock is worth.
+ */
+function judgeAgedHolder(claim: ProcessIdentity): Liveness {
+  if (process.platform !== "win32") return isAliveSync(claim);
+  const row = processRow(claim.pid);
+  // A pid that answers but is not listed is a table that cannot be trusted.
+  if (row === "absent")
+    return judge(claim, pidAlive(claim.pid, "") ? null : []);
+  return judge(claim, row === null ? null : [row]);
+}
+
+/**
  * Whether the holder one lock row records is alive: judged by its recorded
- * identity first, then by `claimLive`. The drive's admission and the host's
+ * identity first, then by `claimLive`. Once the heartbeat has aged out, its
+ * creation time is read on Windows too, and a recorded one that cannot be
+ * read now keeps the lock: it does not show another process. The drive's admission and the host's
  * listing share it, so neither calls a lock live that the other would take.
  */
 export function recordedHolderLive(
   claim: ProcessIdentity & { platform: string; renewedAt: string },
 ): boolean {
-  const verdict = isAliveSync(claim);
-  if (verdict.ok && verdict.value.state === "dead") return false;
   const age = currentMs() - parseMs(claim.renewedAt);
+  const verdict =
+    age > heartbeatStaleMs() ? judgeAgedHolder(claim) : isAliveSync(claim);
+  if (verdict.ok && verdict.value.state === "dead") return false;
   return claimLive({
     ...claim,
     ageMs: Number.isFinite(age) ? age : null,
-    identified: verdict.ok,
+    identified: verdict.ok || verdict.failure.code === "unreadable",
   });
 }

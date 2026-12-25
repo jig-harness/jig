@@ -463,7 +463,7 @@ function processRowAsync(
  * One process's row, read alone: `"absent"` when the table answered and has
  * no such process, `null` when it cannot be read.
  */
-function processRow(
+export function processRow(
   pid: number,
   timeoutMs = PROBE_TIMEOUT_MS,
 ): ProcessRow | "absent" | null {

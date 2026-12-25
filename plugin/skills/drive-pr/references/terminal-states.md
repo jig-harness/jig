@@ -866,9 +866,10 @@ creation identities and POSIX process groups survive parent loss. Recovery
 requires a readable local process table, no unfinished or uncertain launch,
 and no surviving observed or registered work. Sampling retires identities only
 when the shared liveness judge confirms death, and groups only when no live
-member remains. Timezone-shifted creation times stay uncertain. Windows locks
-omit creation time; their nonce, acquisition time and driver PID bind the
-separately captured driver identity. It reserves the original PR
+member remains. Timezone-shifted creation times stay uncertain. A driver lock
+carries the creation time on Windows too, unless it could not be read; then its
+nonce, acquisition time and driver PID bind the separately captured driver
+identity. It reserves the original PR
 lock and commits the released witness in the same transaction, so a successor
 cannot be replaced. Forge retries reserve the slot again. A temporary recovery
 label binds its exact recorded acquisition; only a confirmed-dead recovery
@@ -1041,7 +1042,8 @@ minutes) reads stale when its recorded process identity could not be verified.
 When the recorded identity is confirmed alive (same boot and start time), a
 recycled pid is ruled out and the lock stays live regardless of its heartbeat:
 a driver keeping its locks while it retries recording an unwitnessed pass
-cannot have them recovered beneath it even when its heartbeat writes fail. The
+cannot have them recovered beneath it even when its heartbeat writes fail. A
+recorded start time that cannot be read again keeps the lock as well. The
 timer, not the round boundary, is the mechanism: refreshing once per round
 made a claim only as fresh as the round was short, and a round that runs an
 agent pass, the full gate suite and a remote test box can outlast the window

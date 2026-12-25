@@ -15,9 +15,8 @@ import {
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { lockIdentity, thisHost } from "../../../plugin/shared/liveness.ts";
+import { ownIdentity, thisHost } from "../../../plugin/shared/liveness.ts";
 import { currentMs, isoFromMs } from "../../../plugin/shared/time.ts";
-import { byPlatform } from "../../../lib/test-helpers/windows-skip.ts";
 import {
   claimLive,
   heartbeatStaleMs,
@@ -80,7 +79,7 @@ describe("a driver lock's live holder", () => {
   });
 
   it("the listing reads a live holder matching its recorded identity as live past the heartbeat window", () => {
-    const identity = lockIdentity();
+    const identity = ownIdentity();
     const host = thisHost();
     putLock(stateDir, "pr-drive-90", {
       pid: process.pid,
@@ -90,12 +89,7 @@ describe("a driver lock's live holder", () => {
       start: identity.start,
       renewedAt: isoFromMs(currentMs() - heartbeatStaleMs() - 60_000),
     });
-    expect(readLock(stateDir, "pr", "90").state).toBe(
-      byPlatform(
-        "Windows does not read a creation time in the quick liveness check",
-        { windows: "stale", posix: "live" },
-      ),
-    );
+    expect(readLock(stateDir, "pr", "90").state).toBe("live");
   });
 });
 
@@ -230,6 +224,71 @@ it.skipIf(process.platform !== "linux")(
     );
     allowDetail();
     expect(lockHeld(locks.worktree)).toBe(true);
+  },
+  120_000,
+);
+
+it
+  .skipIf(process.platform !== "linux")
+  .each(["processes end", "driver is stopped"] as const)(
+  "keeps a review pass's driver alive while its pass can be neither recorded nor witnessed gone, until %s",
+  async (ending) => {
+    const name = `review-unrecorded-${ending.replaceAll(" ", "-")}`;
+    const procRoot = unreadableProc(name);
+    const tree = trackedTree(name);
+    const { dir, stateDir } = writeFixture(
+      { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }] },
+      tree,
+    );
+    const ready = join(tmpRoot, `${name}-ready`);
+    const args = [
+      "--no-head-sync",
+      "--max-rounds",
+      "2",
+      "--",
+      "sh",
+      "-c",
+      `: pass for 999; n=0; while [ ! -e '${ready}' ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; exit 0`,
+    ];
+    const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
+    const allowWrites = refuseWrites(
+      stateDir,
+      "locks",
+      { name: locks.pr.name },
+      ["detail"],
+    );
+    const running = runDriveIn(dir, stateDir, args, tree, {
+      env: { DRIVE_PR_PROC_ROOT: procRoot },
+    });
+    const row = await pollUntil(
+      () => lockRow(stateDir, locks.pr.name) ?? undefined,
+      1200,
+    );
+    if (row === undefined) throw new Error("the drive never took its lock");
+    mkdirSync(join(stateDir, `pending-pass-${row.token}.json.${row.pid}.tmp`));
+    writeFileSync(ready, "");
+    const log = join(stateDir, "drive-pr-999.log");
+    await pollUntil(
+      () =>
+        existsSync(log) &&
+        /Staying alive|NOT releasing/.test(readFileSync(log, "utf8")),
+      1600,
+    );
+    expect(readFileSync(log, "utf8")).toContain(
+      "Staying alive and keeping the locks",
+    );
+    if (ending === "processes end")
+      rmSync(join(procRoot, String(UNREADABLE_PID)), { recursive: true });
+    else process.kill(row.pid, "SIGTERM");
+    const ended = await running;
+    allowWrites();
+    const stopped = ending === "driver is stopped";
+    expectSpawnExit({ ...ended, stdout: null }, stopped ? 143 : 6);
+    expect(ended.stderr).toContain(
+      stopped ? "NOT releasing the locks" : "They are gone now.",
+    );
+    expect(lockHeld(locks.worktree)).toBe(stopped);
+    expect(lockHeld(locks.pr)).toBe(stopped);
   },
   120_000,
 );

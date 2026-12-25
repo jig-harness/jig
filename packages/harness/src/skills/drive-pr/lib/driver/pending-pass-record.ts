@@ -191,6 +191,22 @@ export function rememberPendingPass(
   return writeFallback(held, record);
 }
 
+/** Drop the record of a pass that was witnessed gone after all. */
+export function forgetPendingPass(held: readonly DriveLock[]): void {
+  for (const lock of held) {
+    removeFallbackPendingPass(lock);
+    try {
+      const drive = driveDb(lock.stateDir);
+      drive.db.run(
+        "UPDATE locks SET detail = json_remove(detail, '$.pendingPass') WHERE clone = ? AND name = ? AND token = ?",
+        [drive.clone, lock.name, lock.nonce ?? ""],
+      );
+    } catch (error) {
+      swallow(error, "the settled pass stays recorded until its lock goes");
+    }
+  }
+}
+
 /** Recheck in the original host and PID namespace; only a clean scan permits replacement. */
 export async function pendingPassFault(
   row: LockRow,

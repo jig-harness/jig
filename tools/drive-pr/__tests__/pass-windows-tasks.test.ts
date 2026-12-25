@@ -1,7 +1,7 @@
 /**
  * drive-pr suite: on Windows, what a pass left running is found in the
- * process tree followed from its spawn, ended by identity, and called gone
- * only when nothing that may be the pass's is left.
+ * process tree followed from its spawn, never ended by the driver, and called
+ * gone only when nothing that may be the pass's is left.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -10,10 +10,10 @@ import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { run } from "../../../plugin/shared/drive/proc.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
+import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import {
   forgetWindowsPass,
   scanWindowsPass,
-  stopWindowsPass,
   trackWindowsPass,
 } from "../../../packages/harness/src/skills/drive-pr/lib/driver/pass-windows-tasks.ts";
 import {
@@ -52,9 +52,9 @@ const pids = (left: WindowsPassLeft) => ({
   uncertain: left.uncertain.map((r) => r.pid).sort((a, b) => a - b),
 });
 
-function follow() {
+function follow(undatedBefore?: ReadonlySet<string>) {
   let exited: number | null = null;
-  const tree = followWindowsPass(ROOT, T0, () => exited);
+  const tree = followWindowsPass(ROOT, T0, () => exited, undatedBefore);
   return {
     exit: (seconds: number) => {
       exited = ms(seconds);
@@ -166,10 +166,70 @@ describe("the process tree of a Windows pass", () => {
       tasks: [],
       uncertain: [102, 103],
     });
-    expect(pass.see(6, [row(102, 101, 2.5), row(400, 1, null)])).toEqual({
+    expect(pass.see(6, [row(102, 101, 2.5)])).toEqual({
       tasks: [],
       uncertain: [102],
     });
+  });
+
+  it("withholds the answer for an undated orphan whose creator no look saw", () => {
+    const pass = follow();
+    pass.see(2, [root]);
+    // A helper came and went between the looks and left 300 without a date.
+    pass.exit(5);
+    expect(pass.see(6, [row(300, 299, null)])).toEqual({
+      tasks: [],
+      uncertain: [300],
+    });
+    // With the pass gone, a later one cannot be its.
+    pass.see(8, []);
+    expect(pass.see(10, [row(301, 299, null)])).toEqual({
+      tasks: [],
+      uncertain: [],
+    });
+  });
+
+  it("rules out an undated process that another one is seen to have started", () => {
+    const pass = follow(new Set(["4:3"]));
+    const launcher = row(60, 1, -30, "explorer.exe");
+    // 4 was undated before the pass; 61 has a creator older than the pass.
+    const older = [row(4, 3, null), row(61, 60, null), launcher];
+    pass.see(2, [root, ...older]);
+    // Both stay ruled out when 61's creator has gone.
+    expect(pass.see(4, [root, row(4, 3, null), row(61, 60, null)])).toEqual({
+      tasks: [ROOT],
+      uncertain: [],
+    });
+  });
+
+  it("does not carry an undated process's owner to the next one at its pid", () => {
+    const pass = follow(new Set(["4:3"]));
+    pass.see(2, [root, row(4, 3, null)]);
+    pass.exit(5);
+    expect(pass.see(6, [row(4, ROOT, 4)])).toEqual({
+      tasks: [4],
+      uncertain: [],
+    });
+  });
+
+  it("does not carry it to another undated process there either", () => {
+    const pass = follow(new Set(["4:3"]));
+    pass.see(2, [root, row(4, 3, null)]);
+    pass.exit(5);
+    expect(pass.see(6, [row(4, ROOT, null)])).toEqual({
+      tasks: [],
+      uncertain: [4],
+    });
+  });
+
+  it("does not trust a creator that got its pid while the pass ran", () => {
+    const pass = follow();
+    pass.see(2, [root, row(101, ROOT, 1)]);
+    // 101 ended and a stranger took its pid: either can have started 200.
+    expect(
+      pass.see(6, [root, driver, row(101, 50, 5), row(200, 101, null)])
+        .uncertain,
+    ).toContain(200);
   });
 
   it("sees a parent link that a younger process at the parent's pid hides", () => {
@@ -191,75 +251,30 @@ describe("the process tree of a Windows pass", () => {
   });
 });
 
-describe("scanning and stopping a Windows pass", () => {
+describe("scanning a Windows pass", () => {
   afterEach(forgetWindowsPass);
-  const quiet = { pause: async () => undefined };
   /** The pass spawned just now, its root gone, `rows` left. */
-  function leftovers(): {
-    now: (seconds: number) => string;
-    clock: () => number;
-  } {
+  function leftovers(): { now: (seconds: number) => string } {
     const spawned = Date.now() - 10_000;
     trackWindowsPass(ROOT, spawned, () => spawned + 5_000);
     return {
-      clock: () => (Date.now() - spawned) / 1000,
       now: (seconds) =>
         new Date(spawned + seconds * 1000).toISOString().replace("Z", "0000Z"),
     };
   }
 
-  it("ends a process that a leftover starts while it is being stopped", async () => {
-    const { now, clock } = leftovers();
-    const live = new Map([[101, { ...row(101, ROOT, 0), start: now(1) }]]);
-    const killed: number[] = [];
-    let reads = 0;
-    const stopped = await stopWindowsPass(ROOT, {
-      ...quiet,
-      table: async () => {
-        // The scan has listed 101 alone; the check before its kill sees 102.
-        if (++reads === 2) {
-          await Bun.sleep(20);
-          live.set(102, { ...row(102, 101, 0), start: now(clock()) });
-        }
-        return [...live.values()];
-      },
-      kill: (pid) => {
-        killed.push(pid);
-        live.delete(pid);
-      },
-    });
-    expect({ stopped, killed }).toEqual({ stopped: null, killed: [101, 102] });
-  });
-
-  it("ends only the pass's own and says which others it cannot rule out", async () => {
-    const { now } = leftovers();
-    const stray = { ...row(300, 299, 0, "C:\\t\\stray.exe -x"), start: now(4) };
-    const killed: number[] = [];
-    const deps = {
-      ...quiet,
-      timeoutMs: 50,
-      table: async () => [stray],
-      kill: (pid: number) => killed.push(pid),
-    };
-    const unknown =
-      "possible pass processes could not be ruled out: pid 300 (stray.exe)";
-    expect(await scanWindowsPass(ROOT, deps)).toEqual({ unknown });
-    expect(await stopWindowsPass(ROOT, deps)).toEqual({ unknown });
-    expect(killed).toEqual([]);
-  });
-
-  it("does not call a task gone that outlives its kill, nor an unread table clear", async () => {
+  it("lists the pass's own and says which others it cannot rule out", async () => {
     const { now } = leftovers();
     const task = { ...row(101, ROOT, 0), start: now(1) };
-    expect(
-      await stopWindowsPass(ROOT, {
-        ...quiet,
-        timeoutMs: 50,
-        table: async () => [task],
-        kill: () => undefined,
-      }),
-    ).toBe("they could not be witnessed gone after termination");
-    expect(await scanWindowsPass(ROOT, { table: async () => null })).toEqual({
+    const stray = { ...row(300, 299, 0, "C:\\t\\stray.exe -x"), start: now(4) };
+    expect(await scanWindowsPass(ROOT, async () => [task])).toEqual({
+      tasks: [task],
+    });
+    expect(await scanWindowsPass(ROOT, async () => [task, stray])).toEqual({
+      unknown:
+        "possible pass processes could not be ruled out: pid 300 (stray.exe)",
+    });
+    expect(await scanWindowsPass(ROOT, async () => null)).toEqual({
       unknown: "the process listing failed",
     });
   });
@@ -316,12 +331,14 @@ function onWindows(body: string[]): unknown {
 const AS_WINDOWS =
   'Object.defineProperty(process, "platform", { value: "win32" });';
 
-it.skipIf(process.platform === "win32")(
-  "scans, stops and retains a repair pass on Windows through its followed tree",
+it.skipIf(skipsOnWindows("git-bash", "the fixture is a POSIX shell program"))(
+  "waits for what a pass left on Windows and never signals it",
   () => {
     expect(
       onWindows([
         'const held = await import(lib + "/driver/held-pass-tasks.ts");',
+        'const { driverRuntime } = await import(lib + "/driver/runtime.ts");',
+        'const { acquire, inspectLock } = await import(lib + "/driver/locks.ts");',
         'const windows = await import(lib + "/driver/pass-windows-tasks.ts");',
         AS_WINDOWS,
         "const pass = { token: '', pgid: 7, start: undefined };",
@@ -330,29 +347,46 @@ it.skipIf(process.platform === "win32")(
         "const unspawned = await held.stopHeldPassTasks({ ...pass, pgid: undefined }, 'ci-repair');",
         "const spawned = Date.now();",
         "windows.trackWindowsPass(7, spawned, () => spawned + 60_000);",
-        // One leftover, listed until it is ended.
+        // One leftover, listed until the test ends it.
         "const system = await Bun.file('table.json').text();",
-        "const task = { ProcessId: 2147483000, ParentProcessId: 7, CreationDate: new Date(spawned).toISOString().replace('Z', '0000Z'), CommandLine: 'helper' };",
-        "await Bun.write('table.json', JSON.stringify([...JSON.parse(system), task]));",
+        "const dated = (pid, ppid, ms) => ({ ProcessId: pid, ParentProcessId: ppid, CreationDate: new Date(ms).toISOString().replace('Z', '0000Z'), CommandLine: 'helper' });",
+        "const list = (...rows) => Bun.write('table.json', JSON.stringify([...JSON.parse(system), dated(process.pid, 1, spawned - 60_000), ...rows]));",
+        "await list(dated(2147483000, 7, spawned));",
+        "const locks = ['pr-drive-9', 'pr-drive-worktree-x'].map((name) => ({ stateDir: process.cwd() + '/state/clone', name, what: name }));",
+        "for (const lock of locks) acquire(lock, '9');",
+        "const recorded = () => locks.map((l) => inspectLock(l.stateDir, l.name).pendingPassReason);",
+        "const dates = locks.map((l) => inspectLock(l.stateDir, l.name).start === dated(1, 1, spawned - 60_000).CreationDate);",
         "const killed = [];",
-        "process.kill = (pid) => { killed.push(pid); require('node:fs').writeFileSync('table.json', system); return true; };",
-        "const clear = await held.stopHeldPassTasks(pass, 'conflict-resolve');",
-        // Nothing can be recorded without locks, so only the witness ends the wait.
-        "const retained = await held.retainHeldPass([], pass, 'unwitnessed');",
-        "console.log(JSON.stringify({ unobserved, unspawned, clear, killed, retained }));",
+        "process.kill = (pid) => { killed.push(pid); return true; };",
+        "const left = await held.stopHeldPassTasks(pass, 'conflict-resolve');",
+        "let settled = false;",
+        // Recorded or not, only the witness ends the wait on Windows.
+        "const retaining = held.retainHeldPass(locks, pass, 'unwitnessed').then((r) => { settled = true; return r; });",
+        "await Bun.sleep(1500);",
+        "const waited = !settled && recorded();",
+        "const stopped = await driverRuntime.activePass.stop();",
+        // The leftover ends and a stranger gets its pid.
+        "await list(dated(2147483000, 1, Date.now()));",
+        "const retained = await retaining;",
+        "console.log(JSON.stringify({ unobserved, unspawned, dates, left, waited, stopped, killed, retained, after: recorded() }));",
       ]),
     ).toEqual({
       unobserved: "the pass's process tree was not observed while it ran",
       unspawned: null,
-      clear: null,
-      killed: [2147483000],
+      left: "the driver ends no process on Windows; end them there",
+      // The holder's creation date tells a later process at its pid apart.
+      dates: [true, true],
+      waited: ["unwitnessed", "unwitnessed"],
+      stopped: false,
+      killed: [],
       retained: "gone",
+      after: [null, null],
     });
   },
   70_000,
 );
 
-it.skipIf(process.platform === "win32")(
+it.skipIf(skipsOnWindows("git-bash", "the fixture is a POSIX shell program"))(
   "follows a pass from its spawn on a Windows host",
   () => {
     expect(
@@ -361,6 +395,9 @@ it.skipIf(process.platform === "win32")(
         'const windows = await import(lib + "/driver/pass-windows-tasks.ts");',
         "let pid;",
         AS_WINDOWS,
+        // An undated process that outlived its creator before the drive began.
+        "await Bun.write('table.json', JSON.stringify([{ ProcessId: 4, ParentProcessId: 3, CreationDate: null, CommandLine: null }]));",
+        "await observation.startDriverObservation(process.cwd(), '9', 'now', null, 'nonce');",
         "const result = await observation.runObservedPass([process.execPath, '-e', ''], { onSpawn: (handle) => { pid = handle.pid; } });",
         "const scan = await windows.scanWindowsPass(pid);",
         "console.log(JSON.stringify({ code: result.code, scan }));",
@@ -370,7 +407,7 @@ it.skipIf(process.platform === "win32")(
   70_000,
 );
 
-it.skipIf(process.platform === "win32")(
+it.skipIf(skipsOnWindows("git-bash", "the fixture is a POSIX shell program"))(
   "notes the pass's own exit although a leftover keeps its output open",
   async () => {
     let leaderExitedMs: (() => number | null) | undefined;
@@ -393,4 +430,37 @@ it.skipIf(process.platform === "win32")(
     expect(settledMs - (leaderExitedMs?.() ?? settledMs)).toBeGreaterThan(500);
   },
   30_000,
+);
+
+it.skipIf(skipsOnWindows("git-bash", "the fixture is a POSIX shell program"))(
+  "judges an aged Windows lock by its holder's creation date",
+  () => {
+    expect(
+      onWindows([
+        'const { recordedHolderLive } = await import(lib + "/claim.ts");',
+        `const { lockIdentity, ownIdentity } = await import(${JSON.stringify(join(import.meta.dir, "../../../plugin/shared/liveness.ts"))});`,
+        AS_WINDOWS,
+        "const list = (start) => Bun.write('table.json', JSON.stringify([{ ProcessId: process.pid, ParentProcessId: 1, CreationDate: start, CommandLine: 'bun' }]));",
+        "await list('2026-01-01T00:00:00.0000000Z');",
+        "const own = ownIdentity();",
+        "const aged = new Date(Date.now() - 8 * 86_400_000).toISOString();",
+        "const live = (start) => recordedHolderLive({ ...own, start, platform: 'win32', renewedAt: aged });",
+        "const holder = live(own.start);",
+        // The same pid, held by a process created at another time.
+        "const reused = live('2025-12-31T23:59:00.0000000Z');",
+        "const undated = live('');",
+        "await Bun.write('table.json', 'unreadable');",
+        "const unread = live('2025-12-31T23:58:00.0000000Z');",
+        "console.log(JSON.stringify({ start: own.start, quick: lockIdentity().start, holder, reused, undated, unread }));",
+      ]),
+    ).toEqual({
+      start: "2026-01-01T00:00:00.0000000Z",
+      quick: "",
+      holder: true,
+      reused: false,
+      undated: false,
+      unread: true,
+    });
+  },
+  70_000,
 );

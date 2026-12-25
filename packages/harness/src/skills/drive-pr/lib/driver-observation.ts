@@ -24,6 +24,7 @@ import { inspectLock, prLockName } from "./driver/locks.ts";
 import { reserveDeadDriver } from "./driver-recovery.ts";
 import {
   forgetWindowsPass,
+  noteUndatedProcesses,
   observeWindowsPass,
   trackWindowsPass,
 } from "./driver/pass-windows-tasks.ts";
@@ -77,6 +78,7 @@ export async function startDriverObservation(
   nonce: string,
 ): Promise<void> {
   active = null;
+  if (process.platform === "win32") await noteUndatedProcesses();
   const identity = await captureIdentity();
   // An unreadable driver identity allows ordinary work, but never crash recovery.
   if (!identity.ok) {

@@ -20,7 +20,7 @@ import {
   rootedOutsidePass,
   statOf,
 } from "./pass-ancestry.ts";
-import { scanWindowsPass, stopWindowsPass } from "./pass-windows-tasks.ts";
+import { scanWindowsPass } from "./pass-windows-tasks.ts";
 
 /**
  * The variable that carries a review pass's token to everything it starts.
@@ -134,20 +134,50 @@ function ownedByUs(dir: string): boolean {
   }
 }
 
+/** The passes whose process group a complete listing showed empty. */
+const emptiedGroups = new WeakSet<PendingPass>();
+
 /**
- * Whether the live process at `dir` carries `entry` in its environment or
- * is in process group `pgid`. An unreadable process of this user could
- * carry the token if it started at or after the pass.
+ * The process group that still is the pass's own. A group's number stays
+ * taken while it has a member, its leader gone or not; after that the system
+ * may hand it to a stranger. So it is the pass's no longer once it was seen
+ * empty, or once its leader is a process that started at another time.
+ */
+function ownGroup(pass: PendingPass): { pgid?: number } | { unknown: string } {
+  const { pgid } = pass;
+  if (pgid === undefined || emptiedGroups.has(pass)) return {};
+  const leader = candidateStat(`${procRoot()}/${pgid}`);
+  if (leader === null) return { pgid };
+  const ticks =
+    typeof leader === "string" ? undefined : comparableTicks(leader.start);
+  if (ticks === undefined || pass.start === undefined)
+    return {
+      unknown: `pid ${pgid}: it cannot be told whether the pass's own process holds it`,
+    };
+  return ticks === pass.start ? { pgid } : {};
+}
+
+/** What a look through `/proc` matches a process against. */
+interface Look {
+  pass: PendingPass;
+  /** The pass's token as an environment entry; `null` when it has none. */
+  entry: string | null;
+  /** The process group while it is the pass's own (`ownGroup`). */
+  pgid: number | undefined;
+  /** The pass's cgroup, when this process can compare it. */
+  cgroup: string | undefined;
+}
+
+/**
+ * Whether the live process at `dir` carries the pass's token in its
+ * environment or is in the pass's process group. An unreadable process of
+ * this user could carry the token if it started at or after the pass.
  */
 function carries(
   dir: string,
-  entry: string | null,
-  pgid: number | undefined,
-  passStart: number | undefined,
-  ancestors: number[] | undefined,
-  cgroup: string | undefined,
+  stat: ReturnType<typeof candidateStat>,
+  { pass, entry, pgid, cgroup }: Look,
 ): Carried {
-  const stat = candidateStat(dir);
   if (stat === null) return { kind: "no" };
   if (typeof stat === "string")
     return ownedByUs(dir) ? { kind: "unknown", reason: stat } : { kind: "no" };
@@ -159,15 +189,16 @@ function carries(
   if (environ === null) return { kind: "no" };
   if (typeof environ !== "string")
     return ownedByUs(dir) &&
-      couldDescend(stat.start, passStart) &&
+      couldDescend(stat.start, pass.start) &&
       !(
-        passStart !== undefined &&
-        ancestors !== undefined &&
+        pass.start !== undefined &&
+        pass.ancestors !== undefined &&
         rootedOutsidePass(procRoot(), dir, stat, {
-          start: passStart,
-          ancestors,
+          start: pass.start,
+          ancestors: pass.ancestors,
           entry,
-          pgid,
+          // The number it had, also once the group is empty.
+          pgid: pass.pgid,
           cgroup,
         })
       )
@@ -221,19 +252,33 @@ function procCommand(dir: string): string {
   );
 }
 
+/** What to look for, and why the pass's process group cannot be judged. */
+function lookFor(pass: PendingPass): { look: Look; uninspected: string[] } {
+  const { cgroupNamespace, token } = pass;
+  const comparable =
+    cgroupNamespace !== undefined &&
+    cgroupNamespace === currentCgroupNamespace();
+  const group = ownGroup(pass);
+  const unknown = "unknown" in group;
+  return {
+    look: {
+      pass,
+      entry: token === "" ? null : `${PASS_TOKEN_VARIABLE}=${token}`,
+      pgid: unknown ? undefined : group.pgid,
+      cgroup: comparable ? pass.cgroup : undefined,
+    },
+    uninspected: unknown ? [group.unknown] : [],
+  };
+}
+
 /**
- * The live processes carrying `token` in their environment or in process
- * group `pgid`, read from `/proc`, with the reasons a process of this user
+ * The live processes carrying the pass's token in their environment or in its
+ * process group, read from `/proc`, with the reasons a process of this user
  * could not be inspected; `null` when `/proc` cannot be listed.
  */
-function pendingTasksLinux({
-  token,
-  pgid,
-  start,
-  ancestors,
-  cgroup,
-  cgroupNamespace,
-}: PendingPass): { tasks: PendingTask[]; uninspected: string[] } | null {
+function pendingTasksLinux(
+  pass: PendingPass,
+): { tasks: PendingTask[]; uninspected: string[] } | null {
   let entries: string[];
   try {
     entries = readdirSync(procRoot());
@@ -241,19 +286,16 @@ function pendingTasksLinux({
     swallow(err, "the process list could not be read from /proc");
     return null;
   }
-  const comparableCgroup =
-    cgroupNamespace !== undefined &&
-    cgroupNamespace === currentCgroupNamespace()
-      ? cgroup
-      : undefined;
-  const entry = token === "" ? null : `${PASS_TOKEN_VARIABLE}=${token}`;
   const tasks: PendingTask[] = [];
-  const uninspected: string[] = [];
+  const { look, uninspected } = lookFor(pass);
+  const stats: ReturnType<typeof candidateStat>[] = [];
   for (const name of entries) {
     const pid = /^[0-9]+$/.test(name) ? Number.parseInt(name, 10) : null;
     if (pid === null || pid === process.pid) continue;
     const dir = `${procRoot()}/${name}`;
-    const found = carries(dir, entry, pgid, start, ancestors, comparableCgroup);
+    const stat = candidateStat(dir);
+    stats.push(stat);
+    const found = carries(dir, stat, look);
     if (found.kind === "yes")
       tasks.push({
         pid,
@@ -266,6 +308,9 @@ function pendingTasksLinux({
         `pid ${pid} (${procCommand(dir) || "program unreadable"}): ${found.reason}`,
       );
   }
+  const inGroup = (stat: ReturnType<typeof candidateStat>): boolean =>
+    typeof stat === "string" || stat?.pgrp === look.pgid;
+  if (look.pgid !== undefined && !stats.some(inGroup)) emptiedGroups.add(pass);
   return { tasks, uninspected };
 }
 
@@ -293,17 +338,23 @@ async function scanPendingTasks(pass: PendingPass): Promise<PendingScan> {
     };
   if (pgid === undefined)
     return { unknown: "the pass had no process group to check" };
-  const rows = await processTable();
+  return groupTasks(pgid, await processTable());
+}
+
+/** What `ps` lists in process group `pgid`, where no `/proc` shows more. */
+function groupTasks(pgid: number, rows: ProcessRow[] | null): PendingScan {
   if (rows === null) return { unknown: "the process listing (ps) failed" };
-  const tasks = rows
-    .filter(
-      (row) =>
-        row.pgid === pgid &&
-        row.pid !== process.pid &&
-        !row.stat.startsWith("Z"),
-    )
-    .map(taskOf);
-  return { tasks };
+  const group = rows.filter(
+    (row) =>
+      row.pgid === pgid && row.pid !== process.pid && !row.stat.startsWith("Z"),
+  );
+  // The pass's own process has ended, and this host kept no start time of it
+  // that would tell it from a stranger that got its pid.
+  if (group.some((row) => row.pid === pgid))
+    return {
+      unknown: `pid ${pgid}: it cannot be told whether the pass's own process holds it`,
+    };
+  return { tasks: group.map(taskOf) };
 }
 
 function taskOf(row: ProcessRow): PendingTask {
@@ -413,13 +464,19 @@ function signalOf(pid: number, sig: NodeJS.Signals): string | null {
  * usual grace, each to every process found carrying the token or in the
  * group at that moment, and to the group itself. `null` once a scan finds
  * none left; otherwise why they could not be witnessed gone, which the caller
- * treats as still running. Windows has neither signal nor group: there each
- * leftover is ended by its creation identity (`stopWindowsPass`).
+ * treats as still running. On Windows nothing is ended, only looked for
+ * (`pass-windows-tasks.ts`).
  */
 export async function stopPendingTasks(
   pass: PendingPass,
 ): Promise<string | { unknown: string } | null> {
-  if (process.platform === "win32") return stopWindowsPass(pass.pgid);
+  if (process.platform === "win32") {
+    const scan = await scanPendingTasks(pass);
+    if ("unknown" in scan) return scan;
+    return scan.tasks.length === 0
+      ? null
+      : "the driver ends no process on Windows; end them there";
+  }
   const refused: string[] = [];
   for (const [sig, waitMs] of STOP_STEPS) {
     const left = await signalAndWait(pass, sig, waitMs, refused);
