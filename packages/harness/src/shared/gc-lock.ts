@@ -147,6 +147,10 @@ function namedPid(name: string): number | null {
 /** A Worker has its own set even when its process id matches this isolate's. */
 const heldReaderTokens = new Set<string>();
 class GcAdmissionBusy extends GcError {}
+/** Whether scratch admission was refused only because another process held it. */
+export function gcAdmissionBusy(error: unknown): boolean {
+  return error instanceof GcAdmissionBusy;
+}
 class StaleScratchCollector extends GcError {}
 
 export function sharedGcLock(kind: string, root = gcLockRoot()): () => void {
@@ -450,8 +454,9 @@ const FIXTURE_ADMISSION_POLL_MS = 20;
 /** Retry a fixture admission only after its attempt has released every lock. */
 export function retryFixtureGcAdmission<T>(
   admit: () => Outcome<T>,
+  waitMs = FIXTURE_ADMISSION_WAIT_MS,
 ): Outcome<T> {
-  const deadline = performance.now() + FIXTURE_ADMISSION_WAIT_MS;
+  const deadline = performance.now() + waitMs;
   for (;;) {
     const result = admit();
     if (result.ok) return result;

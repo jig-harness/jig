@@ -202,8 +202,8 @@ const SINGLE_COPY: Record<
     body: "Open Jig Health to see what is waiting.",
   },
   "token-renewal": {
-    title: "GitHub token renewal alarm",
-    body: "Open Jig Health to check token renewal.",
+    title: "Source token alarm",
+    body: "Open Jig Health to see which token needs attention.",
   },
 };
 
@@ -229,7 +229,7 @@ function burstTitle(kind: PushEventKind, count: number): string {
     case "reviewer-silent":
       return `${count} reviewers stopped reporting`;
     case "token-renewal":
-      return `${count} GitHub token renewals need attention`;
+      return `${count} source tokens need attention`;
   }
 }
 
@@ -250,8 +250,8 @@ function singlePushPayload(
   const clear = first.kind === "token-renewal" && first.alert === "clear";
   const copy = clear
     ? {
-        title: "GitHub token renewal recovered",
-        body: "GitHub token renewal is working again.",
+        title: "Source token recovered",
+        body: "The token works again.",
       }
     : SINGLE_COPY[first.kind];
   return {
@@ -277,7 +277,7 @@ function burstPushPayload(
   const isToken = sameKind && kind === "token-renewal";
   const allClear = isToken && events.every((event) => event.alert === "clear");
   const title = allClear
-    ? `${events.length} GitHub token renewals recovered`
+    ? `${events.length} source tokens recovered`
     : sameKind
       ? burstTitle(kind, events.length)
       : `${events.length} items need your attention`;
@@ -289,9 +289,7 @@ function burstPushPayload(
     v: 1,
     kind,
     title,
-    body: allClear
-      ? "GitHub token renewal is working again."
-      : "Open Jig to review them.",
+    body: allClear ? "The token works again." : "Open Jig to review them.",
     tag: opaqueTag(instanceId, summaryKey),
     path: sameKind ? BURST_PATH[kind] : "/#work",
     ...(isToken ? { alert: allClear ? "clear" : "alarm" } : {}),

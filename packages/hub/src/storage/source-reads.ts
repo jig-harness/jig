@@ -917,6 +917,7 @@ export function sourceReadOperations<Result>(
             atMs: observedAtMs,
             askedAtMs,
             failed: true,
+            nextAtMs: holdUntilAtMs,
           });
         if (repeated) return recorded ? changed : unchanged;
         withholdPullReadiness(tx, target);
@@ -938,6 +939,8 @@ export function sourceReadOperations<Result>(
         readonly atMs: number;
         readonly sent: boolean;
         readonly askedAtMs?: number;
+        /** When the next read is due, or null when nothing holds it. */
+        readonly holdUntilAtMs?: number | null;
       },
     ): Result {
       const captured = checkedCapture(input);
@@ -945,6 +948,8 @@ export function sourceReadOperations<Result>(
       if (typeof input.sent !== "boolean") invalid("invalid readiness attempt");
       if (input.askedAtMs !== undefined)
         safeInteger(input.askedAtMs, "readiness request time");
+      const nextAtMs = input.holdUntilAtMs ?? null;
+      if (nextAtMs !== null) safeInteger(nextAtMs, "retry time");
       return mutate(captured.partition, [], (tx) => {
         if (latestWatermark(tx, captured) !== captured.watermark)
           return refuse("stale-evidence");
@@ -952,6 +957,7 @@ export function sourceReadOperations<Result>(
           atMs,
           askedAtMs: input.askedAtMs ?? (input.sent ? atMs : null),
           failed: true,
+          nextAtMs,
         })
           ? changed
           : unchanged;

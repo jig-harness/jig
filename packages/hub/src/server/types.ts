@@ -240,6 +240,8 @@ export interface HubRequest extends HubRateLimitRequest {
   /** Asks for the refused webhooks of the last hour in Health. */
   readonly webhookRefusals?: boolean;
   readonly reviewerHealth?: boolean;
+  /** Asks for how the reads of each source are in Health. */
+  readonly sourceReads?: boolean;
   readonly mergeWaitReason?: boolean;
   /** Asks for the failed checks and unread facts a merge control names. */
   readonly mergeBlockers?: boolean;
