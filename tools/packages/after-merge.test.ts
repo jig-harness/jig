@@ -18,6 +18,7 @@ import {
 import { skipsIsolation } from "./harness/isolated-host.ts";
 import {
   agentEvent,
+  isSleeping,
   planAgent,
   signalIsolatedAgent,
   USAGE_LINE,
@@ -500,6 +501,57 @@ test.skipIf(isSkipped)(
         expect(world.attempts(pullId(44))).toEqual(["completed"]);
       });
     });
+  },
+  SLOW,
+);
+
+test.skipIf(isSkipped)(
+  "a follow-up whose agent never answers ends at its deadline, and the next one writes once",
+  async () => {
+    await withMerges(
+      async (world, serve) => {
+        const { tracker } = world;
+        // The shortest time that a host's owner can give an agent.
+        const file = join(world.cwd, "host.json");
+        const host = JSON.parse(readFileSync(file, "utf8"));
+        for (const runner of host.runners) runner.minutes = 1;
+        writeFileSync(file, JSON.stringify(host));
+        await serve(async () => {
+          expect(await world.publish(12)).toBe(41);
+          const mergeSha = tracker.merge(41, "squash");
+          planFollowup(mergeSha, 12, { stays: true });
+          await world.told(41, "was merged as");
+          const { sleep } = await agentEvent(suite, "staying");
+          // Only the next agent answers.
+          planFollowup(mergeSha, 12);
+          expect(world.attempts(pullId(41))).toEqual([null]);
+          await eventually(
+            "the end of the first follow-up",
+            () => world.attempts(pullId(41))[0] === "failed",
+            120_000,
+          );
+          expect(isSleeping(sleep)).toBe(false);
+          expect(tracker.writes).toBe(0);
+          await world.event("released", pullId(41), 2);
+          expect(world.attempts(pullId(41))).toEqual(["failed", "completed"]);
+          expect(world.effects(pullId(41))).toEqual([
+            "1 launch settled",
+            "2 launch settled",
+            "2 tracker.write confirmed-applied",
+            "2 tracker.write confirmed-applied",
+            "2 tracker.write confirmed-applied",
+          ]);
+          expect(tracker.issue(12)).toEqual({
+            state: "closed",
+            comments: ["Merged for #12."],
+          });
+          expect(tracker.filed()).toEqual([FILED]);
+          expect(tracker.writes).toBe(3);
+        });
+      },
+      "main",
+      {},
+    );
   },
   SLOW,
 );

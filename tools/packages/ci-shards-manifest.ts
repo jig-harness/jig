@@ -9,7 +9,7 @@
  * - `repair-rounds`: `tools/packages/repair-rounds.test.ts`
  * - `repair-base`: `tools/packages/repair-base.test.ts` and the owners' first run
  * - `after-merge`: `tools/packages/after-merge.test.ts` and the PostgreSQL
- *   store's cases (~485s of tests)
+ *   store's cases (~575s of tests)
  * - `program`: the remaining walkthroughs, retry cases and checkpoint tests
  *   (~445s of tests), and every other PostgreSQL test file that no shard names
  * - `hub-postgres`: the Hub's database in PostgreSQL. It holds every
@@ -144,6 +144,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "settle a merge once and follow it up, also when nobody told the Hub",
             "a merge into the managed base ends its issue, and one into another base settles nothing",
             "write nothing twice when the host dies, and nothing after a stop or a revert",
+            "a follow-up whose agent never answers ends at its deadline, and the next one writes once",
             "a follow-up killed at every step after its agent files, comments and closes once (reserve)",
             "a follow-up killed at every step after its agent files, comments and closes once (consume)",
             "an upgrade writes a follow-up that waited for approval once, and a reopened issue stays open",
