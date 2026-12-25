@@ -2,6 +2,7 @@ import { browser } from "@jig/protocol/bindings/browser";
 import { AccountCard, ProfileMenu } from "./account.ts";
 import { Activity } from "./activity.ts";
 import { CommandTokens } from "./command-tokens.ts";
+import { CompanySignIn } from "./company-sign-in.ts";
 import { ConnectionWord, type Said } from "./connection-word.ts";
 import { CredentialVault } from "./credential-vault.ts";
 import { CredentialsView } from "./credentials-view.ts";
@@ -25,7 +26,7 @@ import { deviceUnlock } from "./local-unlock.ts";
 import { mergeDeadline, mergeStatus } from "./merge-evidence.ts";
 import { SearchPalette } from "./palette.ts";
 import { PersonalWrites } from "./personal-write.ts";
-import { ViewerProtocol } from "./protocol.ts";
+import { endSession, ViewerProtocol } from "./protocol.ts";
 import { endDevicePush, PushVisits } from "./push-device.ts";
 import { PushSettings } from "./push-settings.ts";
 import { QueueView } from "./queue-view.ts";
@@ -124,6 +125,9 @@ function listText({ view }: LiveState): string {
   return `${part} Updated every few seconds. Search, Merge, Inbox, Queue and Health appear once Jig serves its live feeds.`;
 }
 
+const NOTICES_GO_ON =
+  "You are signed out. Notices could not be ended on this device. Block them in the browser’s settings for this site.";
+
 export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const storage = browserStorage();
   const viewer =
@@ -166,7 +170,16 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     await push?.recheck();
     return ended;
   };
-  const profile = new ProfileMenu(themeControl(signal), endDevice);
+  const company = new CompanySignIn();
+  const session = {
+    end: endSession,
+    left(noticesEnded: boolean) {
+      if (noticesEnded) return location.reload();
+      viewer.reauthenticate();
+      company.tell(NOTICES_GO_ON);
+    },
+  };
+  const profile = new ProfileMenu(themeControl(signal), endDevice, session);
   const apple = /Mac|iPhone|iPad/.test(navigator.platform);
   const frame = new Frame(profile.root, apple ? "⌘ K" : "Ctrl K");
   const { find } = frame;
@@ -209,6 +222,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     allWork,
     h("div", "page-heading", h("div", "", title, guidance), quick.root, action),
     condition,
+    company.root,
     cover,
     grid,
     epics,
@@ -354,7 +368,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
         storage,
         globalThis.navigator?.locks,
       );
-      const card = new AccountCard(endDevice);
+      const card = new AccountCard(endDevice, session);
       const device = new DeviceKeep(storage, () => viewer.forgetDevice());
       refresh = () => {
         card.update(state);
@@ -555,6 +569,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       filled ||= view !== undefined;
     }
     coverContent(covered, connection.mark === "quiet", shown);
+    company.update(state, route.section === "account");
   }
 
   /** Beside its list an item scrolls on its own, and the next starts at its top. */
@@ -779,6 +794,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     unsubscribeAnswers();
     vault.close();
     badge.dispose();
+    company.dispose();
     word.dispose();
     visits.dispose();
     content?.dispose();

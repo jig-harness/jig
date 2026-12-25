@@ -35,7 +35,7 @@ export const LAPSED = "released:lease-lapsed";
 /** How an attempt on an issue ended whose host opened its pull request and went
  * away before it reported the end. */
 export const PUBLISHED = "published";
-export const SHUTDOWN_TRY_RETURNED = "shutdown-try-returned";
+const SHUTDOWN_TRY_RETURNED = "shutdown-try-returned";
 const UNSETTLED =
   "status IN ('possibly-started','running','possibly-sent','escalated')";
 /** An `effect` that keeps its work from going on: one that may still act, or

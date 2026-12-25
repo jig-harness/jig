@@ -38,9 +38,11 @@ import {
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
 import {
   asSentence,
+  forViewer,
   obstacleOf,
   offerObstacleAfterReading,
   pullReaderOf,
+  type RefusalReader,
 } from "./linked-pulls.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
@@ -143,7 +145,9 @@ const routeRefused = (refusal: RouteRefusal) =>
   );
 
 /** The target by the labels that the issue has now. Labels that changed since
- * the last read may name another repository, so it is read again first. */
+ * the last read may name another repository, so it is read again first.
+ * `requireVisible` refuses a repository that the reader may not see, before
+ * anything is said of the labels that lead there. */
 export async function routedTarget(
   hub: Pick<
     RecoveredHubStorage,
@@ -151,21 +155,19 @@ export async function routedTarget(
   >,
   source: IssueSource,
   target: DispatchTarget,
+  reader: RefusalReader,
   signal: AbortSignal,
+  requireVisible: (repo: string) => void,
 ): Promise<DispatchTarget> {
   if (!target.linear?.isRouted) return target;
   const { work, source: read } = target.issue;
   // Reading it again would end an offer or an attempt that rests on it.
-  const obstacle = await offerObstacleAfterReading(
-    hub,
-    pullReaderOf(source),
-    work,
-    signal,
-  );
+  const obstacle = await offerObstacleAfterReading(hub, reader, work, signal);
   if (obstacle) throw mapDispatchRefusal(obstacle.code, obstacle.reason);
   await ensureFresh(hub, source, read, signal);
   const routed = dispatchTarget(work.workId, source, hub);
   if (!routed) throw new RequestRefusal("not-found");
+  requireVisible(repoName(routed.repository));
   if (routed.refusal) throw routeRefused(routed.refusal);
   return routed;
 }
@@ -447,14 +449,26 @@ export function workDispatchActions(
           request.signal,
           AbortSignal.timeout(READ_MS),
         ]);
-        const target = await routedTarget(hub, source, known, signal);
+        const reader = forViewer(
+          pullReaderOf(source),
+          access,
+          viewers.verifyAccess,
+        );
+        const target = await routedTarget(
+          hub,
+          source,
+          known,
+          reader,
+          signal,
+          requireVisible,
+        );
         const { repository, number, issue, label } = target;
         const repo = repoName(repository);
         requireVisible(repo);
         await boundTarget(source, target);
         const obstacle = await offerObstacleAfterReading(
           hub,
-          pullReaderOf(source),
+          reader,
           issue.work,
           signal,
         );
@@ -518,7 +532,7 @@ export function workDispatchActions(
           const { code, reason } = obstacleOf(
             decision.code,
             hub,
-            pullReaderOf(source),
+            reader,
             issue.work.workId,
           );
           throw mapDispatchRefusal(code, reason);

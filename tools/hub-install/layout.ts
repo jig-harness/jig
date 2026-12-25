@@ -60,7 +60,9 @@ export interface HubInstallPaths {
   readonly signingKey: string;
   readonly frontSecret: string;
   readonly webhookSecret: string;
+  readonly oidcClientSecret: string;
   readonly feedSocket: string;
+  readonly authSocket: string;
   readonly frontSocket: string;
   readonly hubUnit: string;
   readonly frontUnit: string;
@@ -109,7 +111,9 @@ export function pathsOf(layout: HubInstallLayout): HubInstallPaths {
     signingKey: join(layout.hubHome, "hub-signing-key.pem"),
     frontSecret: join(layout.hubHome, "front-secret"),
     webhookSecret: join(layout.hubHome, "webhook-secret"),
+    oidcClientSecret: join(layout.hubHome, "oidc-client-secret"),
     feedSocket: join(layout.runDir, "feed.sock"),
+    authSocket: join(layout.runDir, "auth.sock"),
     frontSocket: join(layout.runDir, "front.sock"),
     hubUnit: join(layout.systemdDir, "jig-hub.service"),
     frontUnit: join(layout.systemdDir, "jig-front.service"),

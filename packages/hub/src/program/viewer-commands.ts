@@ -138,6 +138,7 @@ export const viewerCommands: Readonly<
   Record<string, (operations: Administration, input: Input) => unknown>
 > = {
   viewers: (operations) => operations.viewers(),
+  "sign-in": (operations) => operations.signIn(),
   allow: (operations, input) =>
     operations.allowViewer({
       ...allowedScope(input),

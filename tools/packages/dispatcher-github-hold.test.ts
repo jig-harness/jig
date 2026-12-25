@@ -312,10 +312,10 @@ describe("GitHub pre-launch issue read", () => {
       "ops:hold",
     ],
     [
-      "configured CI hold",
-      { labels: [{ name: "ready-for-hub" }, { name: "checks:held" }] },
+      "configured CI hold in another case",
+      { labels: [{ name: "ready-for-hub" }, { name: "Checks:Held" }] },
       ["jig:hold", "ops:hold", "checks:held"],
-      "checks:held",
+      "Checks:Held",
     ],
   ])(
     "refuses an issue carrying %s with IssueIneligible",
@@ -333,8 +333,6 @@ describe("GitHub pre-launch issue read", () => {
       "a label the repository does not hold on",
       { labels: [{ name: "ops:hold" }, { name: "holder" }] },
     ],
-    // GitHub's labels are compared as the Hub compares them.
-    ["a hold label in another case", { labels: [{ name: "Jig:Hold" }] }],
   ])("may start on an open issue with %s", async (_case, edit) => {
     expect(await readWith(edit)).toMatchObject({ state: "open" });
   });

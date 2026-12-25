@@ -4,17 +4,24 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
-import type { SQL } from "drizzle-orm/sql";
+import { type SQL, sql } from "drizzle-orm/sql";
 import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import type { Queries } from "../../packages/hub/src/storage/connection.ts";
 import { blockingControls } from "../../packages/hub/src/storage/controls-in-force.ts";
 import { itemFacts } from "../../packages/hub/src/storage/item-facts.ts";
-import { managedPullsOf } from "../../packages/hub/src/storage/publication.ts";
+import {
+  answeredPoints,
+  managedPullsOf,
+} from "../../packages/hub/src/storage/publication.ts";
 import { readMergeWish } from "../../packages/hub/src/storage/merge-wish-rows.ts";
 import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import { lastSourceIneligibleAt } from "../../packages/hub/src/storage/repo-hold-labels.ts";
 import { completeWorkRead } from "../../packages/hub/src/storage/work-read-rows.ts";
-import { workItemOperations } from "../../packages/hub/src/storage/work-items.ts";
+import { scanWork } from "../../packages/hub/src/storage/viewer-read.ts";
+import {
+  type WorkItem,
+  workItemOperations,
+} from "../../packages/hub/src/storage/work-items.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import { openWork, storeWork } from "./hub-work-fixture.ts";
 
@@ -379,6 +386,76 @@ function seedRecords(hub: TestHub, seed: number) {
       FROM effect AS e JOIN work_order AS o ON o.p=e.p AND o.work_id=e.work_id
       WHERE json_extract(e.target_body,'$.action')='pr-open' AND o.target<>o.work_id
       LIMIT 3`);
+    // Drawn by themselves, so that the records above stay as they are.
+    const later = draws(seed + 9_000);
+    for (const { id, workId, no, target } of db
+      .query<{ id: string; workId: string; no: number; target: string }, []>(
+        `SELECT a.rowid AS id,a.work_id AS workId,a.attempt_no AS no,w.target
+          FROM attempt AS a JOIN work_order AS w USING (p,work_id)
+          WHERE a.attempt_no=(SELECT max(attempt_no) FROM attempt WHERE work_id=a.work_id)
+          ORDER BY a.work_id`,
+      )
+      .all()) {
+      if (later.chance(2)) {
+        db.run(
+          "UPDATE work_order SET remaining=1 WHERE p='work' AND work_id=?",
+          [workId],
+        );
+        db.run("INSERT INTO control_request VALUES ('work',?,?,?,?,1,?,?)", [
+          `retry-${id}`,
+          workId,
+          "retry",
+          "person",
+          JSON.stringify({
+            attempt: no,
+            byPerson: true,
+            recordedAtMs: NOW - 1_000,
+          }),
+          later.chance(4) ? "applied" : null,
+        ]);
+      }
+      if (later.chance(2)) {
+        const offerId = `declined-${id}`;
+        const at = all.findIndex((item) => item.id === workId);
+        const own = all[at];
+        db.run(
+          "INSERT INTO offer VALUES ('work',?,?,'boot',?,1,2,'declined',?,?)",
+          [
+            offerId,
+            HOST,
+            workId,
+            NOW - 1,
+            JSON.stringify({
+              version: 1,
+              inputs: [
+                { partition: own?.p, target: own?.item, watermark: at + 100 },
+              ],
+              targets: [
+                {
+                  kind: "branch",
+                  id: '["github.com","1001","refs/heads/jig/one"]',
+                },
+              ],
+            }),
+          ],
+        );
+        event(
+          { p: "work", item: offerId },
+          "offer-decline",
+          { reason: "no-capacity", sampleSeq: 1, slots: 1, held: 1, walls: [] },
+          later.chance(4) ? target : workId,
+        );
+      }
+      if (later.chance(2))
+        effect(
+          workId,
+          no,
+          "forge.write",
+          { action: "reply-thread", threadId: "thread", threadRevision: 2 },
+          later.of(["confirmed-applied", "possibly-sent"]),
+          {},
+        );
+    }
     event({ p: "work", item: "1002" }, "repo-hold-labels", {
       holdLabels: ["bug"],
     });
@@ -514,7 +591,18 @@ test("items read together are the items read one by one", async () => {
           blockingControls(db, id, target, NOW),
           lastSourceIneligibleAt(db, id),
           readMergeWish(db, id),
+          [...answeredPoints(db, id)],
         ];
+        meet("answered", answeredPoints(plain, id).size);
+        // A row says it only while the offer would stand, so ask for the record.
+        const declined = plain.all(
+          sql`SELECT 1 FROM event_record WHERE family='offer-decline' AND binding=${id}`,
+        ).length;
+        expect([id, itemFacts(pinned)?.work.get(id)?.decline]).toEqual([
+          id,
+          declined > 0,
+        ]);
+        meet("decline", declined);
         meet("wish", readMergeWish(plain, id));
         expect([id, others(pinned)]).toEqual([id, others(plain)]);
       }
@@ -544,6 +632,7 @@ test("items read together are the items read one by one", async () => {
           meet("attempt", work.attempt);
           meet("order", work.order);
           meet("offer", work.offeredTo);
+          meet("asked retry", work.askedRetry);
           meet("controls", work.controls.length);
           meet("refusal", work.refusalHold);
           meet("repair", work.repair);
@@ -585,9 +674,12 @@ test("items read together are the items read one by one", async () => {
   // Every kind of record was met, or the comparison would prove nothing of it.
   expect([...met.keys()].sort()).toEqual(
     [
+      "answered",
+      "asked retry",
       "attempt",
       "base",
       "controls",
+      "decline",
       "gap",
       "handed over",
       "links",
@@ -605,6 +697,42 @@ test("items read together are the items read one by one", async () => {
       "wish",
     ].sort(),
   );
+}, 60_000);
+
+test("a list that reads ahead shows what one that asks item by item shows", async () => {
+  for (const seed of [6, 77, 808]) {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    seedRecords(hub, seed);
+    using db = new Database(hub.config.databasePath, {
+      readonly: true,
+      strict: true,
+      safeIntegers: true,
+    });
+    db.run("BEGIN");
+    const plain = drizzle(db);
+    const list = async (db: Queries, repositories: readonly string[]) => {
+      const items: WorkItem[] = [];
+      const fields = await scanWork(
+        workItemOperations(db, () => NOW),
+        () => Promise.resolve(),
+        [repositories, 200, 0],
+        (found) => items.push(...found),
+      );
+      return { fields, items };
+    };
+    for (const repositories of [REPOS, ["1001"], [], ["1002"], REPOS]) {
+      const one = await list(plain, repositories);
+      const pinned = {
+        all: plain.all.bind(plain),
+        run: plain.run.bind(plain),
+        pinned: new Map<string, unknown>(),
+      };
+      expect(await list(pinned, repositories)).toEqual(one);
+      expect(itemFacts(pinned)?.prepared.size ?? 0).toBe(one.items.length);
+      expect(one.items.length > 20).toBe(repositories.length > 0);
+    }
+  }
 }, 60_000);
 
 test("one read keeps the facts of a bounded number of items", async () => {

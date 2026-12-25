@@ -68,7 +68,7 @@ export interface PassRequest {
   hostArgs?: readonly string[];
   /** The directory the pass works in, for a harness that names it on its command line; none names the directory it starts in. */
   cwd?: string | null;
-  /** The version of the program the pass runs (`0.180.0`), for a harness whose command line depends on it; none keeps the spelling every supported version takes. */
+  /** The version of the program the pass runs (`0.180.0`), for a harness whose command line depends on it; none reads it from the program's `--version`, and `null` keeps the spelling every supported version takes. */
   programVersion?: string | null;
 }
 
