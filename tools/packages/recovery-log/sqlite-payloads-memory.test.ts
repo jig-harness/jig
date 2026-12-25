@@ -21,10 +21,10 @@ function payloads(count: number): Database {
   return db;
 }
 
-test("the sweep takes 32 bytes for each payload, in blocks that it never copies", async () => {
+test("the sweep keeps its digests in whole blocks of 32 bytes for each payload, without a buffer beside them", async () => {
   using db = payloads(blockRows + 2);
   let taken = 0;
-  const { alloc, concat } = Buffer;
+  const { alloc, allocUnsafe, concat, from } = Buffer;
   using _alloc = spyOn(Buffer, "alloc").mockImplementation((size: number) => {
     taken += size;
     return alloc(size);
@@ -34,6 +34,17 @@ test("the sweep takes 32 bytes for each payload, in blocks that it never copies"
     taken += joined.length;
     return joined;
   });
+  using _unsafe = spyOn(Buffer, "allocUnsafe").mockImplementation((size) => {
+    taken += size;
+    return allocUnsafe(size);
+  });
+  using _from = spyOn(Buffer, "from").mockImplementation(((
+    ...source: Parameters<typeof from>
+  ) => {
+    const copy = from(...source);
+    taken += copy.length;
+    return copy;
+  }) as typeof from);
   const checked = await checkPayloads(db);
   expect(taken).toBe(2 * blockBytes);
   // Both sides of the place where the second block begins.
