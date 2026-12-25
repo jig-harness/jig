@@ -401,7 +401,7 @@ describe("the generator refuses", () => {
     const bareFrame = {
       ...registry,
       sharedFrames: registry.sharedFrames.map((f, i) =>
-        i === frameIndex ? { ...f, schemaRef: undefined } : f,
+        i === frameIndex ? ({ ...f, schemaRef: undefined } as never) : f,
       ),
     };
     expect(contractProblems(DOCUMENTS, bareFrame).join("\n")).toContain(
