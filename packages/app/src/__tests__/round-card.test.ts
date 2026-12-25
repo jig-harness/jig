@@ -145,6 +145,74 @@ test("one more round asks first, then names the commit and attempt shown", async
   view.dispose();
 });
 
+// A push gives the card a new request name alone: its ID holds the attempt and
+// the reason, and its row gets no new revision without an offer.
+test.each([
+  ["Repair limit reached — needs a person", "round-limit"],
+  ["Two repair rounds made no progress", "no-progress"],
+  [
+    "Machines find it held or closed, Jig does not — needs a person",
+    "refused-at-source",
+  ],
+])(
+  "%s: a question about one commit asks nothing for the next one",
+  async (lead, reason) => {
+    const card = {
+      ...stopped,
+      inboxId: `round:${pull.workId}:2:${reason}`,
+      summary: `${lead}: PR #7 · Export report`,
+    };
+    const next = ONE_MORE.replace("a".repeat(40), "b".repeat(40));
+    const { view, press, sent, set } = await inbox(OPERATE, card, row);
+    const click = (label: string) =>
+      [...view.detail.querySelectorAll("button")]
+        .find(({ textContent }) => textContent === label)
+        ?.click();
+    await press("One more round");
+    const why = view.detail.querySelector("input");
+    if (why) why.value = "The last commit was nearly right";
+    const send = [...view.detail.querySelectorAll("button")].find(
+      ({ textContent }) => textContent === "Ask for one round",
+    );
+    expect(send).toBeDefined();
+    set([{ ...card, occurrenceId: next }], row);
+    send?.click();
+    click("Ask for one round");
+    await Bun.sleep(0);
+    expect(sent).toEqual([]);
+    expect(buttons(view.detail)).toEqual(["One more round", "Stop here"]);
+    const said = () => view.detail.querySelector("[role=status]")?.textContent;
+    expect(said()).toContain("A new commit was pushed");
+    // Asked again, the question is about the commit the card shows now.
+    await press("One more round");
+    expect(said()).toBe("");
+    expect(view.detail.querySelector("input")?.value).toBe(
+      "The last commit was nearly right",
+    );
+    await press("Ask for one round");
+    await until(() => sent.length > 0);
+    expect(sent).toEqual([
+      ["work.retry", expect.objectContaining({ expectedInboxId: next })],
+    ]);
+    view.dispose();
+  },
+);
+
+test("a push that also changes the row says why the question closed", async () => {
+  const { view, press, sent, set } = await inbox(OPERATE, stopped, row);
+  await press("One more round");
+  const why = view.detail.querySelector("input");
+  if (why) why.value = "Nearly right";
+  const next = ONE_MORE.replace("a".repeat(40), "b".repeat(40));
+  set([{ ...stopped, occurrenceId: next }], { ...row, evidenceRevision: 2 });
+  expect(buttons(view.detail)).toEqual(["One more round", "Stop here"]);
+  expect(view.detail.textContent).toContain("A new commit was pushed");
+  expect(sent).toEqual([]);
+  await press("One more round");
+  expect(view.detail.querySelector("input")?.value).toBe("Nearly right");
+  view.dispose();
+});
+
 test("stop here stops the whole drive", async () => {
   const { view, press, sent } = await inbox(OPERATE, stopped, row);
   await press("Stop here");
@@ -157,6 +225,17 @@ test("stop here stops the whole drive", async () => {
       expect.objectContaining({ workId: pull.workId, scope: "drive" }),
     ],
   ]);
+  view.dispose();
+});
+
+test("a question about a stop stays open when a new commit comes", async () => {
+  const { view, press, sent, set } = await inbox(OPERATE, stopped, row);
+  await press("Stop here");
+  set([{ ...stopped, occurrenceId: `${ONE_MORE}:next` }], row);
+  expect(view.detail.textContent).not.toContain("A new commit was pushed");
+  await press("Stop the rounds");
+  await until(() => sent.length > 0);
+  expect(sent.map(([kind]) => kind)).toEqual(["work.stop"]);
   view.dispose();
 });
 
