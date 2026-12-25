@@ -3,10 +3,10 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
-import { codexArgsFor } from "../../../plugin/shared/agent-harness/codex-effort.ts";
+import { codexProgramVersion } from "../../../plugin/shared/agent-harness/codex-effort.ts";
 import { orderArgs, TOOLS } from "../../../packages/harness/src/tools.ts";
 
-// Codex 0.180.0 added `--effort` and warns on the older
+// Codex 0.180.0 added `codex exec --effort` and warns on the older
 // `-c model_reasoning_effort=…`; 0.159.0 to 0.179.0 refuse `--effort` (#4915).
 const launch = {
   model: "gpt-6.2-sol",
@@ -71,38 +71,9 @@ test("an older, pre-release or unknown Codex keeps the -c override it accepts", 
   }
 });
 
-test("the arguments of an isolated Codex are respelled as its executable's version takes them", () => {
-  const dir = mkdtempSync(join(tmpdir(), "jig-codex-effort-"));
-  try {
-    const program = (said: string) =>
-      writeFakeProgram(
-        join(dir, "codex"),
-        `#!/bin/sh\nif [ "$1" = --version ]; then echo "${said}"; exit 0; fi\nexit 1\n`,
-      );
-    const order = (more: Partial<Parameters<typeof TOOLS.codex.order>[0]>) =>
-      TOOLS.codex.order({ ...launch, effort: "max", ...more });
-    // Guidance that quotes the override is text, not the launch's effort.
-    const guidance = '-c model_reasoning_effort="low"';
-    const unversioned = order({ guidance });
-    expect(legacy(unversioned)).toEqual(['model_reasoning_effort="xhigh"']);
-    expect(codexArgsFor(program("codex-cli 0.180.0"), unversioned)).toEqual(
-      order({ guidance, clientVersion: "0.180.0" }),
-    );
-    for (const said of [
-      "codex-cli 0.179.0",
-      "codex-cli 0.180.0-alpha.1",
-      "no version",
-    ])
-      expect(codexArgsFor(program(said), unversioned)).toEqual(unversioned);
-    expect(codexArgsFor(join(dir, "missing"), unversioned)).toEqual(
-      unversioned,
-    );
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("a Codex whose arguments hold no effort override is not asked for its version", () => {
+test("a version probe on Windows asks the program nothing and keeps the -c override", () => {
+  // Windows has no unreadable stand-in for CODEX_HOME, and a probe without one
+  // would let Codex read the account directory under the user's home.
   const dir = mkdtempSync(join(tmpdir(), "jig-codex-effort-"));
   try {
     const ran = join(dir, "ran");
@@ -110,11 +81,10 @@ test("a Codex whose arguments hold no effort override is not asked for its versi
       join(dir, "codex"),
       `#!/bin/sh\n: > '${ran}'\necho "codex-cli 0.180.0"\n`,
     );
-    for (const argv of [
-      TOOLS.codex.order({ ...launch, effort: undefined }),
-      TOOLS.codex.order({ ...launch, effort: "low", clientVersion: "0.180.0" }),
-    ])
-      expect(codexArgsFor(program, argv)).toEqual(argv);
+    const env = { PATH: process.env.PATH };
+    expect(codexProgramVersion(program, env, dir, "linux")).toBe("0.180.0");
+    rmSync(ran, { force: true });
+    expect(codexProgramVersion(program, env, dir, "win32")).toBeUndefined();
     expect(existsSync(ran)).toBe(false);
   } finally {
     rmSync(dir, { recursive: true, force: true });

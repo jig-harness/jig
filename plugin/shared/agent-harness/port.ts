@@ -78,8 +78,6 @@ export interface InteractiveRequest {
   model?: string | null;
   effort?: string | null;
   sessionId?: string | null;
-  /** The version of the program the session runs (`0.180.0`), for a harness whose command line depends on it; none reads it from the program's `--version`, and `null` keeps the spelling every supported version takes. */
-  programVersion?: string | null;
 }
 
 /** The facts a transcript is found from. */

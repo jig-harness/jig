@@ -16,7 +16,7 @@ import {
   claudeAccountRefusal,
 } from "./claude-refusal.ts";
 import { MODEL_PORT } from "./model-gateway.ts";
-import { codexEffort } from "../../../plugin/shared/agent-harness/codex-effort.ts";
+import { codexExecEffort } from "../../../plugin/shared/agent-harness/codex-effort.ts";
 import {
   OPENCODE_CONFIG_DIR,
   OPENCODE_MODEL_RE,
@@ -319,7 +319,7 @@ const TABLE = {
       launch.model,
       ...(launch.effort === undefined
         ? []
-        : codexEffort(
+        : codexExecEffort(
             launch.effort === "max" ? "xhigh" : launch.effort,
             launch.clientVersion,
           )),
