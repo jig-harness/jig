@@ -25,10 +25,12 @@ import {
 } from "../../storage/index.ts";
 import {
   asSentence,
+  forViewer,
   pullOpenReason,
   type PullReader,
   type PullsInTheWay,
   pullsAfterReading,
+  type RefusalReader,
 } from "../../viewer/linked-pulls.ts";
 
 export interface RecoveredViewerWorkOptions {
@@ -39,8 +41,8 @@ export interface RecoveredViewerWorkOptions {
   /** The repository a work item belongs to, or undefined when none is known. */
   repositoryOf(workId: string): string | undefined;
   /** Reads a pull request in the way of a retry again when its state may be
-   * out of date, and names it. Without it a retry is refused on what the Hub
-   * last read, and the refusal names no repository. */
+   * out of date, and names it to a viewer who may see it. Without it a retry
+   * is refused on what the Hub last read, and the refusal names nothing. */
   pullReader?: PullReader | undefined;
 }
 
@@ -87,7 +89,7 @@ function failure(code: StorageRefusal): ViewerFailure {
     case "attempts-exhausted":
       return refuse(
         "budget-exhausted",
-        "The Hub itself decides on the repair rounds of a pull request.",
+        "The Hub itself decides on the repair rounds of a pull request. Once they stopped, a person can ask for one more on its Inbox card.",
       );
     case "hold-ended":
       return refuse(
@@ -122,7 +124,7 @@ const NO_PULL_READER: PullReader = { nameOf: () => undefined };
 
 const pullOpenRefusal = (
   inTheWay: PullsInTheWay,
-  reader: PullReader,
+  reader: RefusalReader,
 ): ViewerFailure =>
   refuse("budget-exhausted", asSentence(pullOpenReason(inTheWay, reader)));
 
@@ -272,21 +274,16 @@ export function createRecoveredViewerWorkStore(
       const first = await attempt();
       const workId = pullOpen;
       if (workId === undefined) return first;
+      const reader = forViewer(pullReader, access, verifyAccess);
       // A pull request read before its last change may have closed since.
-      const inTheWay = await pullsAfterReading(
-        storage,
-        pullReader,
-        workId,
-        signal,
-      );
-      if (inTheWay.pulls.length > 0)
-        return pullOpenRefusal(inTheWay, pullReader);
+      const inTheWay = await pullsAfterReading(storage, reader, workId, signal);
+      if (inTheWay.pulls.length > 0) return pullOpenRefusal(inTheWay, reader);
       const second = await attempt();
       return pullOpen === undefined
         ? second
         : pullOpenRefusal(
             { pulls: storage.linkedPullsInTheWay(pullOpen), unread: [] },
-            pullReader,
+            reader,
           );
     },
     findRequest(requestId: string, signal: AbortSignal) {

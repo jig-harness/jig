@@ -4,6 +4,7 @@
 import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { words } from "./dom.ts";
 import { asksHub, issueOf } from "./hub-question.ts";
+import { isUnread, roundNext, roundsStopped } from "./round-card.ts";
 
 /** Each kind of item, told apart by its category, its ID and its summary. */
 type Kind =
@@ -68,7 +69,12 @@ interface Words {
 const lowerFirst = (text: string) =>
   `${text.slice(0, 1).toLowerCase()}${text.slice(1)}`;
 
-const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
+const texts: Readonly<
+  Record<Exclude<Kind, "question" | "round">, Words> & {
+    /** Its other words depend on the item: round-card.ts. */
+    round: Pick<Words, "label" | "ask">;
+  }
+> = {
   "unknown-merge": {
     label: "Unknown merge",
     ask: (name) => `Did ${name} merge?`,
@@ -84,8 +90,8 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
   "unknown-write": {
     label: "Unknown write",
     ask: (name, lead) => `Did the ${lowerFirst(lead)} for ${name} arrive?`,
-    why: "Jig could not confirm whether this write succeeded.",
-    next: "Check the destination on GitHub or your tracker before resolving it on the hub with resolve-effect.",
+    why: "The connection ended before Jig heard whether this write succeeded. Until that is settled, Jig holds this work and sends nothing twice.",
+    next: "Jig looks at the destination again and shows you what is there. Your answer is recorded with your name. If it did not arrive, Jig may offer the same write to a machine once more.",
   },
   publication: {
     label: "Needs approval",
@@ -131,8 +137,6 @@ const texts: Readonly<Record<Exclude<Kind, "question">, Words>> = {
   round: {
     label: "Repair handed off",
     ask: (name) => `Take over ${name}?`,
-    why: "Automatic repair rounds stopped for this pull request.",
-    next: "Open it in Work to inspect the latest rounds and take over.",
   },
   away: {
     label: "Machine away",
@@ -210,6 +214,8 @@ export function titleOf(item: ViewerInboxItem): string {
   if (kind === "question")
     return item.decision?.framing.call.question ?? item.summary;
   const read = parts(item.summary);
+  if (read && isUnread(item))
+    return `Read ${read.title ? `“${read.title}”` : read.ref} again?`;
   return read
     ? texts[kind].ask(read.title ? `“${read.title}”` : read.ref, read.lead)
     : item.summary;
@@ -219,6 +225,7 @@ const LABEL_MAX = 60;
 
 export function labelOf(item: ViewerInboxItem): string {
   const kind = kindOf(item);
+  if (kind === "round" && isUnread(item)) return "Not fully read from GitHub";
   if (kind !== "question") return texts[kind].label;
   const label = words(item.decision?.framing.class ?? "Decision");
   // An agent may name the kind of its question as it likes.
@@ -237,6 +244,7 @@ export function refOf(item: ViewerInboxItem): string | undefined {
 
 export function whyOf(item: ViewerInboxItem): string | undefined {
   const kind = kindOf(item);
+  if (kind === "round") return roundsStopped(item);
   return kind === "question"
     ? item.decision?.framing.call.why
     : texts[kind].why;
@@ -246,6 +254,7 @@ export function whyOf(item: ViewerInboxItem): string | undefined {
 export function nextOf(item: ViewerInboxItem): string {
   const kind = kindOf(item);
   if (kind === "question") return "Open the source to settle this one.";
+  if (kind === "round") return roundNext(item);
   // Only an issue's own result opens a pull request.
   return kind === "publication" && item.workId.startsWith("pull:")
     ? ROUND_NEXT

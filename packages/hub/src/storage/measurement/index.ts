@@ -15,8 +15,10 @@ import {
   storedInteger,
   unchanged,
 } from "../connection.ts";
+import { runOutOperations } from "../run-out.ts";
 import type { RecoveryMutation, RecoveryPurge } from "../recovered.ts";
 import { repoPartition } from "../records.ts";
+import { completeWorkRead } from "../work-read-rows.ts";
 import type { BoundRepository, MeasurementReader } from "./boundary.ts";
 import {
   chargeUpkeep,
@@ -220,7 +222,9 @@ function reading(read: Queries, clock: () => number) {
       workIds: readonly string[],
     ) => readQuery(() => rowRoundsVisibility(read, reader, workIds, clock())),
     deliveredUsage: (reader: MeasurementReader, days: 7 | 14) =>
-      readQuery(() => readDeliveredUsage(read, reader, days, clock())),
+      readQuery(() =>
+        completeWorkRead(readDeliveredUsage(read, reader, days, clock())),
+      ),
   };
 }
 
@@ -235,6 +239,6 @@ export function measurementOperations(
   return Object.assign(
     recording(mutate, clock),
     upkeep(mutate, read, purge, clock, cycles),
-    reading(read, clock),
+    Object.assign(reading(read, clock), runOutOperations(mutate, read, clock)),
   );
 }

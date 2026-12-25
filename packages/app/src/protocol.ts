@@ -60,6 +60,13 @@ import {
   type WorkRoundsRequest,
 } from "@jig/protocol/work-rounds";
 import {
+  WRITE_ROUTES,
+  type WriteCheckReply,
+  type WriteCheckRequest,
+  type WriteSettleReply,
+  type WriteSettleRequest,
+} from "@jig/protocol/write-check";
+import {
   ROLLOUT_STATUS_ROUTE,
   type RolloutStatusReply,
   type RolloutStatusRequest,
@@ -111,6 +118,14 @@ export type ViewerCalls = BrowserCalls & {
   "work.rounds": {
     request: WorkRoundsRequest;
     reply: WorkRoundsReply | ErrorEnvelope;
+  };
+  "write.check": {
+    request: WriteCheckRequest;
+    reply: WriteCheckReply | ErrorEnvelope;
+  };
+  "write.settle": {
+    request: WriteSettleRequest;
+    reply: WriteSettleReply | ErrorEnvelope;
   };
   "push.config": {
     request: PushConfigRequest;
@@ -188,6 +203,8 @@ export type Mutation =
   | "merge.withdraw"
   | "work.publication.decide"
   | "work.answer"
+  | "write.check"
+  | "write.settle"
   | "work.retry"
   | "work.hold"
   | "work.release"
@@ -224,6 +241,9 @@ const limits: Record<
   "work.publication.show": [2_000, 1_048_576],
   "work.publication.decide": [5_000, 16_384],
   "work.answer": [5_000, 16_384],
+  // The Hub asks GitHub before it answers either of these.
+  "write.check": [15_000, 16_384],
+  "write.settle": [15_000, 16_384],
   "work.dispatch": [10_000, 16_384],
   "host.capacity": [2_000, 1_048_576],
   "receipt.get": [2_000, 524_288],
@@ -300,6 +320,37 @@ async function send(
   return response;
 }
 
+/** Ends this browser's own session in the Hub. It is over as well when the Hub
+ * no longer knew it, and the front then takes the cookie away. */
+export async function endSession(): Promise<boolean> {
+  const signal = AbortSignal.timeout(5_000);
+  const token = await readSessionToken(signal);
+  const { ok, status } = await fetch("/auth/logout", {
+    method: "POST",
+    credentials: "same-origin",
+    redirect: "manual",
+    cache: "no-store",
+    headers: token === undefined ? {} : { "x-jig-csrf": token },
+    signal,
+  });
+  return ok || status === 401;
+}
+
+/** The synchronizer token of the session this browser holds, if it has one. */
+async function readSessionToken(
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  const response = await fetch("/auth/me", {
+    credentials: "same-origin",
+    redirect: "manual",
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) return undefined;
+  const { csrfToken } = Object(JSON.parse(await boundedBody(response, 16_384)));
+  return typeof csrfToken === "string" ? csrfToken : undefined;
+}
+
 export async function boundedBody(
   response: Response,
   limit: number,
@@ -333,7 +384,9 @@ function refusalOf(answer: ErrorEnvelope, unauthorized: boolean): ViewerError {
   const { meta, payload } = answer;
   const Failure = inconclusive.has(payload.code) ? ViewerError : ViewerRefusal;
   return new Failure(
-    unauthorized ? "unauthorized" : payload.code,
+    unauthorized && payload.code !== "csrf-failed"
+      ? "unauthorized"
+      : payload.code,
     meta?.traceId ?? payload.traceId,
     payload.retryMs ?? meta?.retryMs ?? undefined,
   );
@@ -377,6 +430,8 @@ function withExtensions({
       [WORK_ROUNDS_ROUTE.name]: extend(WORK_ROUNDS_ROUTE),
       [PRIORITIES_STATUS_ROUTE.name]: extend(PRIORITIES_STATUS_ROUTE),
       [INBOX_LIST_ROUTE.name]: extend(INBOX_LIST_ROUTE),
+      "write.check": extend(WRITE_ROUTES["write.check"]),
+      "write.settle": extend(WRITE_ROUTES["write.settle"]),
       "push.config": extend(PUSH_ROUTES["push.config"]),
       "push.subscribe": extend(PUSH_ROUTES["push.subscribe"]),
       "push.unsubscribe": extend(PUSH_ROUTES["push.unsubscribe"]),
@@ -398,13 +453,18 @@ export interface ViewerReadOptions {
 
 export class ViewerProtocol {
   #activeWork = false;
+  /** Set once the Hub asked for it: a session signs its reads too. */
+  #sessionToken: string | undefined;
   readonly #transport: ViewerTransport;
+  readonly #readToken: typeof readSessionToken;
   readonly #binding: AudienceBinding<ViewerCalls>;
 
   constructor(
     binding: AudienceBinding<BrowserCalls>,
     transport: ViewerTransport = send,
+    readToken = readSessionToken,
   ) {
+    this.#readToken = readToken;
     this.#binding = withExtensions(binding);
     this.#transport = transport;
   }
@@ -448,6 +508,9 @@ export class ViewerProtocol {
       this.#activeWork = headers.get(ACTIVE_WORK_HEADER) === "1";
   }
 
+  /** Ask the Hub, as whoever the browser is to it. The page cannot see its own
+   * session, so it learns of one, or of another one, when a read is refused for
+   * want of the session's token. A write is never sent twice. */
   async read<N extends Route>(
     kind: N,
     payload: ViewerCalls[N]["request"]["payload"],
@@ -457,8 +520,35 @@ export class ViewerProtocol {
     onHeaders?: (headers: Headers) => void,
     askMergeAgain = false,
   ): Promise<Reply<N> & { viewPosition?: ReadPosition }> {
-    const [timeoutMs, responseBytes] = limits[kind];
-    const id = `r-${randomHex(16)}`;
+    const ask = (sessionToken?: string) =>
+      this.#ask(kind, payload, capabilities, signal, {
+        csrfToken,
+        sessionToken,
+        onHeaders,
+        askMergeAgain,
+      });
+    if (csrfToken !== undefined) return await ask();
+    try {
+      return await ask(this.#sessionToken);
+    } catch (error) {
+      if (!(error instanceof ViewerError) || error.code !== "csrf-failed")
+        throw error;
+      const token = await this.#readToken(
+        AbortSignal.any([signal, AbortSignal.timeout(limits[kind][0])]),
+      );
+      if (token === undefined) throw error;
+      this.#sessionToken = token;
+      return await ask(token);
+    }
+  }
+
+  /** What this page understands of an answer, and the token that signs the
+   * request. */
+  #headers(
+    kind: Route,
+    token: string | undefined,
+    askMergeAgain: boolean | undefined,
+  ): Headers {
     const headers = new Headers({
       accept: acceptOf(kind),
       ...this.#requestProfile(kind),
@@ -494,7 +584,26 @@ export class ViewerProtocol {
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });
     if (askMergeAgain) headers.set("x-jig-merge-ask-again", "1");
-    if (csrfToken !== undefined) headers.set("x-jig-csrf", csrfToken);
+    if (token !== undefined) headers.set("x-jig-csrf", token);
+    return headers;
+  }
+
+  async #ask<N extends Route>(
+    kind: N,
+    payload: ViewerCalls[N]["request"]["payload"],
+    capabilities: readonly string[],
+    signal: AbortSignal,
+    {
+      csrfToken,
+      sessionToken,
+      onHeaders,
+      askMergeAgain,
+    }: ViewerReadOptions & { readonly sessionToken: string | undefined },
+  ): Promise<Reply<N> & { viewPosition?: ReadPosition }> {
+    const [timeoutMs, responseBytes] = limits[kind];
+    const id = `r-${randomHex(16)}`;
+    const token = csrfToken ?? sessionToken;
+    const headers = this.#headers(kind, token, askMergeAgain);
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     let status: number | undefined;
     let answerHeaders: Headers | undefined;

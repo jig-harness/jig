@@ -37,6 +37,7 @@
     "./priorities-status": "./src/priorities-status.ts",
     "./inbox-post": "./src/inbox-post.ts",
     "./work-diff": "./src/work-diff.ts",
+    "./write-check": "./src/write-check.ts",
     "./work-rounds": "./src/work-rounds.ts",
     "./web-push": "./src/web-push.ts",
     "./bindings/browser": "./src/bindings/browser.ts",

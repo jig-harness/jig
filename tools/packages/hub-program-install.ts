@@ -163,8 +163,9 @@ export async function withProgram(check: (hub: Program) => Promise<void>) {
 interface ServeOptions {
   /** Configuration fields that differ for this start. */
   readonly overrides?: object;
-  /** A module the program loads first, to stand in for the network. */
-  readonly preload?: string;
+  /** A module, or modules, the program loads first, to stand in for the
+   * network or inject a fault. */
+  readonly preload?: string | readonly string[];
   readonly env?: Record<string, string>;
   /** End the program without a chance to finish anything. */
   readonly crash?: boolean;
@@ -172,6 +173,8 @@ interface ServeOptions {
     child: Pick<Bun.Subprocess, "exited" | "signalCode">,
     stderr: Promise<string>,
   ) => Promise<void>;
+  /** How long the start may take, for a case whose start itself has to wait. */
+  readonly startMs?: number;
 }
 
 interface LogRow {
@@ -250,20 +253,26 @@ async function install(
   function command(
     action: string,
     overrides: object = {},
-    preload?: string,
+    preload?: string | readonly string[],
     args: readonly string[] = [],
   ) {
     writeFileSync(
       join(cwd, "config.json"),
       JSON.stringify({ ...config, ...overrides }),
     );
+    const preloads =
+      preload === undefined
+        ? []
+        : typeof preload === "string"
+          ? [preload]
+          : preload;
     return [
       process.execPath,
       "--no-install",
       "--no-env-file",
       ...clock.preload,
       ...signIn.preload,
-      ...(preload === undefined ? [] : ["--preload", preload]),
+      ...preloads.flatMap((path) => ["--preload", path]),
       "hub/main.js",
       action,
       "config.json",
@@ -359,7 +368,7 @@ async function install(
         readProgramLine(child.stdout),
         errors,
         "Hub start before listeners",
-        10_000,
+        options.startMs ?? 10_000,
       );
       const { listeners, keyFingerprint } = JSON.parse(stdout);
       expect(keyFingerprint).toBe(hubKeyFingerprint);

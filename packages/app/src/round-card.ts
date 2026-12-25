@@ -1,0 +1,89 @@
+// Scope: the Inbox card of a pull request whose repair rounds stopped: why they
+// stopped, in words, and what a person can ask for there.
+import type { ViewerInboxItem } from "@jig/protocol/contract";
+
+/** What a request for one more round names. The Hub sends it as the item's
+ * occurrence only while one more round could start. */
+export const oneMoreRoundOf = ({
+  occurrenceId,
+}: ViewerInboxItem): string | undefined =>
+  occurrenceId?.startsWith("one-more-round:") ? occurrenceId : undefined;
+
+/** Why the rounds stopped, by how the item's summary begins. */
+const STOPPED: readonly (readonly [string, string])[] = [
+  [
+    "Two repair rounds made no progress",
+    "The repair rounds stopped because two in a row left the commit as it was.",
+  ],
+  [
+    "Repair limit reached",
+    "The repair rounds stopped because this pull request used all the rounds it gets.",
+  ],
+  [
+    "Machines find it held or closed",
+    "The repair rounds stopped because machines keep finding this pull request held or closed on GitHub, but Jig does not.",
+  ],
+  [
+    "The checks did not finish in time",
+    "The repair rounds stopped because the checks of this commit did not finish in time.",
+  ],
+  [
+    "The reviewer did not report in time",
+    "The repair rounds stopped because the reviewer of this commit did not report in time.",
+  ],
+  [
+    "The failed check is outside the pull request's change",
+    "The repair rounds stopped because the failed check is outside this pull request's change and did not run again in time.",
+  ],
+  [
+    "A machine refused this head and base as moved",
+    "The repair rounds stopped because a machine found that this commit or its base had moved, and neither changed in time.",
+  ],
+  [
+    "Jig did not get enough evidence in time",
+    "Jig could not read enough of this pull request from GitHub in time, so it cannot tell whether a repair is needed. The rounds stopped for that reason, not because a repair failed.",
+  ],
+];
+const NO_REASON = "The repair rounds stopped, and Jig recorded no reason.";
+
+/** Since when Jig could not read enough, where that is the reason. */
+const UNREAD =
+  /^Jig could not read enough of it from GitHub since (\d{4}-\d\d-\d\d)T(\d\d:\d\d)[\d:.]*Z/;
+const unreadSince = ({ summary }: ViewerInboxItem): string | undefined => {
+  const [, day, minute] = UNREAD.exec(summary) ?? [];
+  return day && `${day} ${minute} UTC`;
+};
+
+export const isUnread = (item: ViewerInboxItem): boolean =>
+  unreadSince(item) !== undefined;
+
+export function roundsStopped(item: ViewerInboxItem): string {
+  const since = unreadSince(item);
+  if (since)
+    return `Jig could not read enough of this pull request from GitHub since ${since}, so it cannot tell whether a repair is needed. The rounds stopped for that reason, not because a repair failed.`;
+  return (
+    STOPPED.find(([start]) => item.summary.startsWith(start))?.[1] ?? NO_REASON
+  );
+}
+
+const STOP_NEXT =
+  "Stop here ends the rounds until a person releases the stop in Work.";
+
+export const roundNext = (item: ViewerInboxItem): string =>
+  oneMoreRoundOf(item)
+    ? `One more round makes Jig read the pull request from GitHub again and, if this commit still needs a repair, offer exactly one more round. ${STOP_NEXT}`
+    : `Jig cannot start another round as things stand. A new commit or a finished check may change that. ${STOP_NEXT}`;
+
+/** The two presses of this card, in the words of `HubActions`. */
+export const ROUND_PRESSES = {
+  retry: {
+    open: "One more round",
+    ask: "Ask Jig for exactly one more repair round for this commit? It reads the pull request from GitHub first, and starts no round if nothing needs a repair.",
+    send: "Ask for one round",
+  },
+  stop: {
+    open: "Stop here",
+    ask: "Stop here? Jig starts no more work on this pull request and does not merge it until a person releases the stop in Work.",
+    send: "Stop the rounds",
+  },
+} as const;

@@ -120,6 +120,7 @@ test("a complete scan deletes only the rows a direct read confirmed absent", () 
     complete: false,
     completedAtMs: null,
     settling: null,
+    rest: null,
   });
   expect(store.recordInventoryPage(page(1, ["a"]))).toEqual(accepted);
   expect(candidates(store)).toEqual([]);
@@ -671,4 +672,101 @@ test("a late claim cannot bring back an item a read confirmed absent", () => {
     issueRead({ itemId: "b" }, "repository"),
   ]);
   expect(row()).toMatchObject({ repositoryId: "repository" });
+});
+
+const resumable = { ...start, resumable: true };
+const unfinished = (store: HubStorage, nowMs = 12_000) =>
+  store.unfinishedInventoryScan(start.partition, start.scope, nowMs);
+const rest = (after: string | null) =>
+  ({ step: "scope", cursor: null, after }) as const;
+
+test("an interrupted scan goes on under a new boundary with its first baseline", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  seed(store, ["a", "b", "gone"]);
+  expect(store.startInventoryScan(resumable)).toEqual(accepted);
+  expect(unfinished(store)).toMatchObject({ rest: rest(null), next: null });
+  expect(
+    store.recordInventoryPage(page(1, ["a"], { next: "cursor-2" })),
+  ).toEqual(accepted);
+  expect(unfinished(store)).toMatchObject({
+    scan: { scanBoundaryId: "boundary", pagesReceived: 1, complete: false },
+    next: "cursor-2",
+  });
+  const first = store.inventoryScan(start.partition, "boundary");
+  // Known only since the scan began, so the scan cannot miss it.
+  seed(store, ["later"]);
+  const renewal = {
+    partition: start.partition,
+    scanBoundaryId: "boundary",
+    renewedBoundaryId: "renewed",
+    nowMs: expiresAtMs,
+  };
+  expect(store.renewInventoryScan(renewal)).toEqual(accepted);
+  expect(store.renewInventoryScan(renewal)).toEqual(
+    refused("revision-conflict"),
+  );
+  expect(unfinished(store, expiresAtMs)).toMatchObject({
+    scan: {
+      scanBoundaryId: "renewed",
+      baselineEvidenceRevision: first?.baselineEvidenceRevision,
+      expiresAtMs: expiresAtMs + 15 * 60_000,
+      pagesReceived: 1,
+    },
+    next: "cursor-2",
+  });
+  // The first boundary has ended for good.
+  expect(
+    store.recordInventoryPage({ ...last(2, []), nowMs: expiresAtMs }),
+  ).toEqual(refused("scan-boundary-expired"));
+  const renewed = { scanBoundaryId: "renewed", nowMs: expiresAtMs };
+  expect(store.recordInventoryPage({ ...last(2, ["b"]), ...renewed })).toEqual(
+    accepted,
+  );
+  expect(marks(store)).toEqual([
+    [key("a"), "current"],
+    [key("b"), "current"],
+    [key("gone"), "stale-unverified"],
+    [key("later"), "current"],
+  ]);
+  const ends = { partition: start.partition, ...renewed };
+  expect(store.recordInventoryRest({ ...ends, rest: rest("a") })).toEqual(
+    accepted,
+  );
+  expect(unfinished(store, expiresAtMs)).toMatchObject({
+    scan: { complete: true },
+    rest: rest("a"),
+  });
+  expect(
+    store.recordInventoryRest({ ...ends, rest: null, done: true }),
+  ).toEqual(accepted);
+  expect(unfinished(store, expiresAtMs)).toBeUndefined();
+  // Nothing brings the place of a scan back that is done.
+  expect(store.recordInventoryRest({ ...ends, rest: rest("a") })).toEqual(
+    refused("revision-conflict"),
+  );
+});
+
+test("only the last resumable scan of a scope goes on, and for a day", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  expect(store.startInventoryScan(start)).toEqual(accepted);
+  expect(unfinished(store)).toBeUndefined();
+  for (const scanBoundaryId of ["one", "two"])
+    expect(store.startInventoryScan({ ...resumable, scanBoundaryId })).toEqual(
+      accepted,
+    );
+  expect(unfinished(store)?.scan.scanBoundaryId).toBe("two");
+  expect(store.inventoryScan(start.partition, "one")?.rest).toBeNull();
+  const scope: InventoryScope = { kind: "issues", namespace: "other" };
+  expect(
+    store.unfinishedInventoryScan(start.partition, scope, 12_000),
+  ).toBeUndefined();
+  const day = 24 * 3_600_000;
+  expect(unfinished(store, start.nowMs + day - 1)).toBeDefined();
+  expect(unfinished(store, start.nowMs + day)).toBeUndefined();
+  // A page without the place of the next one, as an older Hub keeps it.
+  const two = { ...page(1, ["a"]), scanBoundaryId: "two" };
+  expect(store.recordInventoryPage(two)).toEqual(accepted);
+  expect(unfinished(store)).toBeUndefined();
 });

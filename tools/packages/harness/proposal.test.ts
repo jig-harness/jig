@@ -39,7 +39,11 @@ import {
   type ReviewEvidence,
   reviewTargets,
 } from "../../../packages/harness/src/review.ts";
-import { toolFor, TOOLS } from "../../../packages/harness/src/tools.ts";
+import {
+  isolatedTool,
+  toolFor,
+  TOOLS,
+} from "../../../packages/harness/src/tools.ts";
 
 const reasonOf = (outcome: Outcome<unknown>): string =>
   outcome.ok ? "accepted" : `${outcome.code}: ${outcome.reason}`;
@@ -527,12 +531,39 @@ describe("an agent tool", () => {
     expect(TOOLS["claude-code"].order(launch)).toContain("--strict-mcp-config");
   });
 
+  test("offers Claude Code no tool or skill that its order may not use", () => {
+    const words = TOOLS["claude-code"].order({
+      model: "claude-a",
+      effort: undefined,
+      workspace: "/w",
+      outputDir: "/o",
+      pluginRoot: "/p",
+    });
+    const after = (flag: string) => words[words.indexOf(flag) + 1];
+    expect(after("--tools")).toStartWith("Bash,Edit,");
+    expect(after("--allowed-tools")).toBe(after("--tools"));
+    expect(isolatedTool("claude-code")?.settings).toMatchObject({
+      CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: "1",
+      CLAUDE_CODE_PROMPT_CACHE_TTL: "5m",
+    });
+  });
+
+  test("counts what Codex read from the cache once", () => {
+    const used = (input: number, cached: number) =>
+      TOOLS.codex.usage(
+        `{"type":"turn.completed","usage":{"input_tokens":${input},"cached_input_tokens":${cached},"output_tokens":2}}\n`,
+        "gpt-6",
+      );
+    expect(used(9, 4)).toMatchObject([{ input: 5, cacheRead: 4 }]);
+    expect(used(4, 9)).toMatchObject([{ input: 0, cacheRead: 9 }]);
+  });
+
   test("reports its tokens, or none are claimed", () => {
     const codex = `{"type":"turn.started"}\n{"type":"turn.completed","usage":{"input_tokens":9,"cached_input_tokens":4,"output_tokens":2}}\n`;
     expect(TOOLS.codex.usage(codex, "gpt-6")).toEqual([
       {
         model: "gpt-6",
-        input: 9,
+        input: 5,
         output: 2,
         cacheRead: 4,
         cacheWrite: undefined,

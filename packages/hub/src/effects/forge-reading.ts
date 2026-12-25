@@ -6,7 +6,8 @@ import type { GitHubApi } from "../adapters/source-bindings/github-calls.ts";
 import type { AppliedProof } from "../storage/effect-outcomes.ts";
 import { opensPullRequest } from "../storage/effects.ts";
 
-export type ForgeReader = Pick<GitHubApi, "rest">;
+export type ForgeReader = Pick<GitHubApi, "rest"> &
+  Partial<Pick<GitHubApi, "graphql">>;
 
 const READ_MS = 15_000;
 

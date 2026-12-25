@@ -30,6 +30,13 @@ export interface WorkRows {
   /** A refusal hold that the Hub placed and nobody has lifted. */
   readonly refusalHold: boolean;
   readonly ineligible: boolean;
+  readonly pendingOffer: boolean;
+  /** A host declined an offer of it. */
+  readonly decline: boolean;
+  /** A retry that no decision has settled. */
+  readonly retry: boolean;
+  /** A write to its pull request, such as a reply to a review thread. */
+  readonly forgeWrite: boolean;
 }
 
 /** The effects that opened a pull request. */
