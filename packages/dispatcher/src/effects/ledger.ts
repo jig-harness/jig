@@ -694,7 +694,7 @@ export function effectLedger(options: LedgerOptions) {
         };
       return { effect, anchorSeq: lastAnchoredJournalSeq ?? 0 };
     } catch (error) {
-      return unreserved(effect, error, signal);
+      return unreserved(effect, error, isRepeat, signal);
     }
   }
 
@@ -702,13 +702,18 @@ export function effectLedger(options: LedgerOptions) {
   function unreserved(
     effect: EffectTry,
     error: unknown,
+    isRepeat: boolean,
     signal?: AbortSignal,
   ): Asked {
     const code = hubCode(error);
     if (!(error instanceof HubRefusal)) return { effect };
-    if (effect.step === "reserving" && code === LATE && !signal)
-      // The reservation may be stored. The try stays open until its key says.
-      return { effect: journal.move(effect, "reserving", { code }) };
+    if (effect.step === "reserving" && (isRepeat || code === LATE) && !signal)
+      // The reservation may be stored, also when the hub refuses to look for
+      // it now. The try stays open until its key says.
+      return {
+        effect: journal.move(effect, "reserving", { code }),
+        refusal: error,
+      };
     return effect.step === "reserving" || signal || PASSING.has(code)
       ? {
           effect: journal.move(effect, "not-started", { code }),
@@ -791,8 +796,12 @@ export function effectLedger(options: LedgerOptions) {
     const { expiresAtMs, effect, refusal } = asked;
     if (expiresAtMs !== undefined) return { effect, expiresAtMs };
     // The same write asks again with the same key.
-    if (slot !== "launch" && effect.step === "reserving" && effect.code)
-      return { ended: outcome(effect) };
+    if (
+      slot !== "launch" &&
+      effect.step === "reserving" &&
+      PASSING.has(effect.code ?? "")
+    )
+      return { ended: explained(outcome(effect), refusal) };
     return {
       ended: explained(outcome(await close(effect, signal)), refusal),
     };

@@ -159,6 +159,22 @@ function slowed(
   };
 }
 
+/** The Hub, which refuses the reservation it is asked for after the late one,
+ * before it looks whether it has stored it. */
+function refusing({ on }: Claimed, code: string) {
+  const store = on.hub.hub as unknown as {
+    reserveEffect: (...asked: unknown[]) => unknown;
+  };
+  const answers = store.reserveEffect;
+  let asked = 0;
+  store.reserveEffect = (...parts) => {
+    asked += 1;
+    return asked === 2
+      ? { ok: false, code, status: 409 }
+      : answers.apply(store, parts);
+  };
+}
+
 /** Every reservation of the attempt for this kind of effect, as the Hub has it. */
 const reserved = ({ on, lease, effect }: Claimed) => {
   let found: unknown[] = [];
@@ -232,6 +248,39 @@ for (const [kind, open] of KINDS) {
       step: "applied",
       reported: true,
     });
+  });
+
+  test.each([
+    ["busy", ["confirmed-applied"]],
+    ["quarantine-active", ["confirmed-applied"]],
+    ["grant-stale", ["abandoned", "confirmed-applied"]],
+  ])(
+    `a ${kind} keeps the late reservation in mind when the Hub refuses the next request as %s`,
+    async (code, reservations) => {
+      const claimed = await open();
+      await using _on = claimed.on;
+      slowed(claimed, [true]);
+      refusing(claimed, code);
+      using ledger = claimed.open();
+      const sent: string[] = [];
+      expect(await carried(claimed, ledger, sent)).toEqual(claimed.applied);
+      expect(sent).toHaveLength(1);
+      expect(reserved(claimed)).toEqual(reservations);
+    },
+  );
+
+  test(`a ${kind} ends for a person, with its late reservation given back, when the Hub then forbids it`, async () => {
+    const claimed = await open();
+    await using _on = claimed.on;
+    slowed(claimed, [true]);
+    refusing(claimed, "effect-forbidden");
+    using ledger = claimed.open();
+    const sent: string[] = [];
+    await expect(carried(claimed, ledger, sent)).rejects.toThrow(
+      "effect-forbidden",
+    );
+    expect(sent).toEqual([]);
+    expect(reserved(claimed)).toEqual(["abandoned"]);
   });
 
   test(`a ${kind} whose reservation lapsed before it was asked for again reserves anew`, async () => {
