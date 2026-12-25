@@ -788,15 +788,11 @@ test("a large change comes in parts of one moment and survives a restart between
   expect(await secondOf(oldest)).toEqual(gone);
   const [kept = first] = newer;
   expect((await secondOf(kept)).status).toBe(200);
-  // Expire the feed inside the read so the artificial serial does not race
-  // the coordinator's independent proof or a background decision.
-  const workLeftSince = hub.hub.workLeftSince;
-  hub.hub.workLeftSince = (...args) => {
-    storeWork(hub, (db) =>
-      db.run("UPDATE recovery_position SET serial=serial+20001"),
-    );
-    return workLeftSince(...args);
-  };
+  // The feed expires inside the read: this many decisions later, it no longer
+  // reaches back. Nothing here writes, so no decision of the Hub is in the way.
+  const { workLeftSince } = hub.hub;
+  hub.hub.workLeftSince = (serial, repositoryIds) =>
+    workLeftSince(serial - 20_001, repositoryIds);
   expect(await secondOf(kept)).toEqual(gone);
 });
 
