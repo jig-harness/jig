@@ -85,7 +85,12 @@ export function nextPage(
     workId,
     ...(part && !ended ? { part } : {}),
     ...(part && ended
-      ? { part: { ...part, earlier: part.earlier + total }, ended }
+      ? {
+          part: { ...part, earlier: part.earlier + total },
+          ended,
+          // An older Hub finds no kept page here, rather than the list's end.
+          watermark: 0,
+        }
       : {}),
   };
 }

@@ -6,6 +6,8 @@ import { expect, test } from "bun:test";
 import { SnapshotAssembly } from "../../packages/app/src/viewer-state.ts";
 import { runWatch } from "../../packages/harness/src/hub/watch.ts";
 import { createRecoveredFeed } from "../../packages/hub/src/adapters/viewer/recovered-feed.ts";
+import { viewerCursors } from "../../packages/hub/src/adapters/viewer/cursor.ts";
+import type { PageCursor } from "../../packages/hub/src/adapters/viewer/feed-cursors.ts";
 import { dashboardRosters } from "../../packages/hub/src/adapters/viewer/dashboard-roster.ts";
 import { createRecoveredWorkList } from "../../packages/hub/src/adapters/viewer/recovered-work-list.ts";
 import { snapshotPart } from "../../packages/hub/src/adapters/viewer/snapshot-parts.ts";
@@ -456,6 +458,66 @@ test("a dashboard of any size keeps the members its next part needs", () => {
   expect(rosters.get(rosters.remember(members))?.size).toBe(64_001);
   const next = rosters.remember(["next"]);
   expect(rosters.get(next)?.size).toBe(1);
+});
+
+test("a dashboard loads to its end while the members of other readers change", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const now = scratch.clock.now();
+  seed(hub, now, 10_000, 22_000);
+  const parted = partedFeed(hub, scratch, 10_000);
+  const options = { activeWork: true, limit: 200 };
+  const access = { ...reader, activeWork: true };
+  let { cursor } = await pageOf(parted, null, options);
+  let joined = 0;
+  const { view } = await whole(parted, options, async (page) => {
+    // Each change gives the other reader another set of 12,000 members.
+    if (page % 7) return;
+    joined++;
+    await keepIssue(hub, issueId(90_000 + joined), now + joined, {
+      assignee: "alice",
+      assignees: ["alice"],
+      workflowState: "queued",
+    });
+    const prepared = await parted.feed.prepareChanges(
+      { cursor },
+      access,
+      new AbortController().signal,
+    );
+    const batch = parted.feed.changes(
+      { cursor },
+      access,
+      false,
+      undefined,
+      prepared,
+    );
+    assert(batch.ok && batch.value.cursor);
+    expect(ids(batch.value.updates)).toEqual([issueId(90_000 + joined)]);
+    cursor = batch.value.cursor;
+  });
+  expect(joined).toBeGreaterThan(6);
+  expect(view.rows.size).toBeGreaterThan(12_000);
+}, 60_000);
+
+test("a Hub that knows no parts refuses the cursor between two of them", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  seed(hub, scratch.clock.now(), 100, 105);
+  const parted = partedFeed(hub, scratch, 3);
+  let { nextCursor } = (await pageOf(parted, null, { limit: 1 })).page;
+  while (nextCursor && !parted.feed.startsPart(nextCursor))
+    ({ nextCursor } = (await pageOf(parted, nextCursor, { limit: 1 })).page);
+  assert(nextCursor);
+  // An older Hub reads neither field, and would find the list at its end.
+  const cursors = viewerCursors(new Uint8Array(32));
+  const opened = cursors.open("viewer.snapshot", nextCursor);
+  assert(opened.ok);
+  const older = { ...(opened.value as PageCursor) };
+  Reflect.deleteProperty(older, "part");
+  Reflect.deleteProperty(older, "ended");
+  expect(
+    await parted.ask(cursors.seal("viewer.snapshot", older), { limit: 1 }),
+  ).toMatchObject({ ok: false, code: "cursor-invalid" });
 });
 
 test("the list goes on in the order of its first page", async () => {

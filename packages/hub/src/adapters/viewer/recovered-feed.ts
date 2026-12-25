@@ -303,6 +303,8 @@ export function createRecoveredFeed({
       ...found.part,
       root: { watermark: streamSeq, position, inboxStamp, healthStamp },
     };
+    // The next part needs the members, whatever other readers store meanwhile.
+    if (part && found.roster) rosters.get(found.roster);
     const next = nextPage(
       { owner, watermark, roster: found.roster },
       rows.at(-1),
