@@ -38,8 +38,8 @@ export type Origin = {
 type Option = ViewerDecision["framing"]["call"]["options"][number];
 
 /** Urgency order for Inbox action items: escalated writes, waiting
- * publications, handed-off rounds/follow-ups, merge-ready, human-blocked
- * merges, then remaining exhausted work. */
+ * publications, handed-off rounds/follow-ups and machines away, merge-ready,
+ * human-blocked merges, then remaining exhausted work. */
 export function inboxRank({ category, inboxId }: ViewerInboxItem): number {
   switch (category) {
     case "escalated-effect":
@@ -47,7 +47,7 @@ export function inboxRank({ category, inboxId }: ViewerInboxItem): number {
     case "review-ready":
       return inboxId.startsWith("pull-review:") ? 4 : 1;
     case "budget-exhausted":
-      return /^(round|refused):|^followup/.test(inboxId) ? 2 : 5;
+      return /^(round|refused|away):|^followup/.test(inboxId) ? 2 : 5;
     case "merge-ready":
       return 3;
     case "needs-decision":

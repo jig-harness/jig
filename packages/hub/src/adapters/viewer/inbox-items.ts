@@ -1,14 +1,15 @@
 // Scope: Inbox items derived from recorded Hub state, ordered by urgency for a
 // person: escalated writes, publications waiting for approval, rounds and
-// follow-ups handed to a person, merge-ready pull requests, then remaining
-// exhausted work. Every item stays strictly within the viewer's repositories
-// and visible hosts.
+// follow-ups handed to a person beside results whose machine stays away,
+// merge-ready pull requests, then remaining exhausted work. Every item stays
+// strictly within the viewer's repositories and visible hosts.
 import { fleetScopeOn, hostsOn } from "../../core/viewer/access.ts";
 import { createHash } from "node:crypto";
 import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { RoundDecision } from "../../drives/round.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
+import { RESULT_AWAY_MS } from "../../storage/lapse.ts";
 import { prepareFrom } from "../../storage/prepare-items.ts";
 import { sharedCheckKey } from "../../storage/standing-waits.ts";
 import type { ReadTurn } from "../../storage/viewer-read.ts";
@@ -33,6 +34,7 @@ import {
   isLiveAttempt,
   isOpenPull,
   readinessOf,
+  sourceEnd,
 } from "./merge-facts.ts";
 import { boundedQuestions, questionItem } from "./question-card.ts";
 import type { WorkRepository } from "../../storage/work-repositories.ts";
@@ -75,6 +77,8 @@ export type InboxStorage = Pick<
   | "inboxCandidateWorkIds"
   | "dashboardUnfinishedWork"
 >;
+
+type Attempt = NonNullable<WorkItem["attempt"]>;
 
 interface RankedItem {
   readonly rank: number;
@@ -371,6 +375,50 @@ function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   };
 }
 
+/** Whether the attempt still owes a result that only its host can publish. */
+const owesResult = ({ terminal, publication }: Attempt): boolean =>
+  terminal === null && !!publication && publication.state !== "opened";
+
+/** Whether a person still has to decide about the work. A merged pull request
+ * counts while its follow-up is owed. */
+const isUndecided = ({ item, settled, controls }: WorkItem): boolean =>
+  !controls.includes("stop") && (!sourceEnd(item) || !!settled?.followup);
+
+/** An unpublished result whose host stayed away. The Hub starts nothing in its
+ * place, so a person waits for the host or stops the work. */
+function awayEntry(
+  work: WorkItem,
+  repoId: string,
+  nowMs: number,
+): RankedItem | undefined {
+  const { attempt } = work;
+  if (
+    !attempt ||
+    nowMs < attempt.leaseExpiresAtMs + RESULT_AWAY_MS ||
+    !owesResult(attempt) ||
+    !isUndecided(work)
+  )
+    return undefined;
+  const inboxId = inboxSubjectId("away", `${work.workId}:${attempt.number}`);
+  return {
+    rank: 2,
+    item: {
+      inboxId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: inboxSubjectId(
+        "away",
+        `${work.workId}:${attempt.number}:${attempt.leaseExpiresAtMs}`,
+      ),
+      category: "budget-exhausted",
+      summary: clipSummary(
+        `Machine away with an unpublished result: ${itemName(work)}`,
+      ),
+      createdAtMs: attempt.leaseExpiresAtMs,
+    },
+  };
+}
+
 const AUTO_OR_HELD_REASONS = new Set([
   "hold",
   "stop",
@@ -541,6 +589,14 @@ function exhaustedEntry(
   };
 }
 
+/** Work for which this viewer already has a card about a write with an unknown
+ * outcome. One who may not see the write's host has none, and still learns that
+ * the machine is away. */
+interface Escalated {
+  readonly escalatedMerges: ReadonlySet<string>;
+  readonly escalatedWork: ReadonlySet<string>;
+}
+
 type ManagedPullRoster = ReturnType<
   InboxStorage["dashboardUnfinishedWork"]
 >["managedPulls"];
@@ -652,7 +708,7 @@ export function createInboxItems({
     repoId: string,
     access: ViewerAccess,
     nowMs: number,
-    escalatedMerges: ReadonlySet<string>,
+    { escalatedMerges, escalatedWork }: Escalated,
   ): RankedItem[] {
     const { attempt } = work;
     const hostVisible =
@@ -667,6 +723,10 @@ export function createInboxItems({
       questionEntry(work, repoId),
       ...roundEntries(work, repoId),
       followupEntry(work, repoId),
+      // The card of a write with an unknown outcome comes first.
+      escalatedWork.has(work.workId)
+        ? undefined
+        : awayEntry(work, repoId, nowMs),
       mergeReadyEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       humanMergeBlockerEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       exhaustedEntry(work, repoId, hostVisible),
@@ -687,8 +747,10 @@ export function createInboxItems({
     const found: RankedItem[] = [
       ...(yield* escalatedEffectEntries(access, repositoryIds, works)),
     ];
+    const escalatedWork = new Set(found.map(({ item }) => item.workId));
     const merges = yield* escalatedMergeEntries(repositoryIds, works);
     found.push(...merges.entries);
+    const escalated = { escalatedMerges: merges.pullIds, escalatedWork };
     const stored = keepCandidates
       ? storage.dashboardUnfinishedWork(
           repositoryIds,
@@ -709,7 +771,7 @@ export function createInboxItems({
       const work = loadWork(works, repositoryIds, workId);
       const repoId = work && repoOf(work);
       if (!work || !repoId) continue;
-      found.push(...workEntries(work, repoId, access, nowMs, merges.pullIds));
+      found.push(...workEntries(work, repoId, access, nowMs, escalated));
     }
     // The Inbox caps cards for a reply. All their subjects still need rows.
     if (keepCandidates)
