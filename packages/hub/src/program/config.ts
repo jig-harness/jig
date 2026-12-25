@@ -13,6 +13,7 @@ import {
   isOrigin,
 } from "../server/startup.ts";
 import type { HubAddress, HubListener } from "../server/types.ts";
+import { readRunOutLeads } from "./run-out-watch.ts";
 import { readSpendCaps } from "./spend-caps.ts";
 import { sourceInstanceClaimKeysOption } from "./claim-keys.ts";
 import { ConfigurationError, exact, path } from "./fields.ts";
@@ -161,6 +162,7 @@ function splitFields(value: unknown) {
     rollout,
     sourceInstanceClaimKeys,
     spendCaps,
+    runOutWarning,
     oidc,
     ...input
   } = value as Record<string, unknown>;
@@ -199,6 +201,7 @@ function splitFields(value: unknown) {
       sources ? configuredSubjects(sources) : [],
     ),
     spendCaps: readSpendCaps(spendCaps),
+    runOutLeads: readRunOutLeads(runOutWarning),
     oidc: readOidc(oidc, input),
     trustsFront,
   };
@@ -248,6 +251,7 @@ function readBase(value: unknown) {
     rollout,
     sourceInstanceClaimKeys,
     spendCaps,
+    runOutLeads,
     oidc,
   } = splitFields(value);
   exact(input, [
@@ -325,6 +329,7 @@ function readBase(value: unknown) {
     dashboardApprovalHosts,
     agentQuestions,
     pushFrontTermDays,
+    runOutLeads,
     rollout,
     oidc,
     connectors,

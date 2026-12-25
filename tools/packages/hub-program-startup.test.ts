@@ -126,6 +126,7 @@ test("a start logs every step and the whole start before its listeners", async (
       "startup.followups",
       "startup.lapses",
       "startup.inbox-upkeep",
+      "startup.run-out-watch",
       "startup.measurement-upkeep",
       "startup.push",
     ]);
