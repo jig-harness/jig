@@ -126,16 +126,16 @@ export interface Candidates {
   floorStopped: boolean;
   /**
    * True when the REST floor refused the closing re-read of page 1: PRs
-   * updated while the walk ran may be missing. With `floorStopped` false the
-   * walk itself reached its end.
+   * updated while the walk ran may be missing, or kept as the walk read them.
+   * With `floorStopped` false the walk itself reached its end.
    */
   rereadStopped?: boolean;
 }
 
 /**
  * What a listing did not read, one sentence per bound the report must name.
- * A walk the floor stopped is the wider gap, so it is named alone even when
- * the closing re-read was refused too.
+ * A stopped walk and a refused closing re-read are separate gaps: the first
+ * leaves out the oldest PRs, the second the newest updates.
  */
 export function listingGaps(c: Candidates, limit: number): string[] {
   const gaps: string[] = [];
@@ -148,9 +148,10 @@ export function listingGaps(c: Candidates, limit: number): string[] {
     gaps.push(
       "the shared REST budget reached the floor reserved for the other agents during the PR listing, so pull requests deeper in the update-ordered list were not read and every figure is a lower bound",
     );
-  } else if (c.rereadStopped) {
+  }
+  if (c.rereadStopped) {
     gaps.push(
-      "the shared REST budget reached the floor reserved for the other agents before the PR listing's closing re-read, so pull requests updated during the listing may be missing and every figure is a lower bound",
+      "the shared REST budget reached the floor reserved for the other agents before the PR listing's closing re-read, so pull requests updated during the listing may be missing or out of date and every figure is a lower bound",
     );
   }
   return gaps;

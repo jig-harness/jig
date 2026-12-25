@@ -504,24 +504,23 @@ test("a run reports a listing the floor stopped as a prefix, and reads nothing f
 const WALK_STOPPED_GAP =
   "the shared REST budget reached the floor reserved for the other agents during the PR listing, so pull requests deeper in the update-ordered list were not read and every figure is a lower bound";
 const REREAD_STOPPED_GAP =
-  "the shared REST budget reached the floor reserved for the other agents before the PR listing's closing re-read, so pull requests updated during the listing may be missing and every figure is a lower bound";
+  "the shared REST budget reached the floor reserved for the other agents before the PR listing's closing re-read, so pull requests updated during the listing may be missing or out of date and every figure is a lower bound";
 
 test.each([
-  ["the walk", { floorStopped: true }, WALK_STOPPED_GAP],
-  // A walk the floor stopped is the wider gap: it is the one reported.
+  ["the walk", { floorStopped: true }, [WALK_STOPPED_GAP]],
   [
     "the walk and then the closing re-read",
     { floorStopped: true, rereadStopped: true },
-    WALK_STOPPED_GAP,
+    [WALK_STOPPED_GAP, REREAD_STOPPED_GAP],
   ],
   [
     "only the closing re-read",
     { floorStopped: false, rereadStopped: true },
-    REREAD_STOPPED_GAP,
+    [REREAD_STOPPED_GAP],
   ],
 ])(
-  "a listing gap names the read the floor stopped: %s",
-  async (_name, stopped, gap) => {
+  "a listing gap names each read the floor stopped: %s",
+  async (_name, stopped, expected) => {
     const { report } = await runFleetHealth(
       OPTS,
       runDeps([listing(1)], {
@@ -532,7 +531,9 @@ test.each([
         }),
       }),
     );
-    expect(report.gaps.filter((g) => g.includes("PR listing"))).toEqual([gap]);
+    expect(report.gaps.filter((g) => g.includes("PR listing"))).toEqual(
+      expected,
+    );
   },
 );
 
