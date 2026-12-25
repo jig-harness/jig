@@ -24,12 +24,14 @@ export interface SettledPull {
   readonly followupUntilMs?: number;
 }
 
-interface PullState {
+export interface PullState {
   readonly autoMergeUntilMs?: number;
   readonly baseChanged?: true;
   /** Neither opened by an attempt of the Hub nor handed over to it. A read
    * with shared openings serves notifications, which do not say it. */
   readonly outside?: true;
+  /** Started repair rounds, measured only for a pull request opened here, and
+   * the repositories that the hosts named. */
   readonly repairRounds?: {
     readonly count: number;
     readonly repoIds: readonly string[];
