@@ -507,3 +507,26 @@ describe("a projected record", () => {
     for (const canary of canaries) expect(line).not.toContain(canary);
   });
 });
+
+test("a work ID is kept whole, also one of UUIDs, and nothing else is", () => {
+  const uuid = "0a1b2c3d-1111-4222-8333-444455556666";
+  const logged = (workId: string) =>
+    projectLogRecord(
+      { level: "warn", event: "hub.sample", fields: { workId } },
+      1,
+      { "hub.sample": { workId: "work-id" } },
+    ).entry?.fields.workId;
+  for (const workId of [
+    "issue:github.com:1001:12",
+    "pull:github.com:1001:7",
+    `issue:linear:${uuid}:${uuid}`,
+  ])
+    expect(logged(workId)).toBe(workId);
+  for (const workId of [
+    "issue:github.com:1001",
+    "a sentence about an issue",
+    `issue:linear:${uuid}:${"a1".repeat(20)}`,
+    `issue:linear:${"a.".repeat(100)}:12`,
+  ])
+    expect(logged(workId)).toBeUndefined();
+});
