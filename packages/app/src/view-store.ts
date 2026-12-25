@@ -115,6 +115,17 @@ const sameScope = (a: KeptScope, b: KeptScope) =>
   a.grantRevision === b.grantRevision &&
   a.scopeDigest === b.scopeDigest;
 
+/** Whether two maps hold the same entries, absent matching only absent. */
+const sameMap = <K, V>(
+  a: ReadonlyMap<K, V> | undefined,
+  b: ReadonlyMap<K, V> | undefined,
+): boolean => {
+  if (a === b) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const [key, value] of a) if (b.get(key) !== value) return false;
+  return true;
+};
+
 function randomId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(12)), (n) =>
     n.toString(16).padStart(2, "0"),
@@ -403,7 +414,9 @@ export class ViewStore {
     if (
       last?.work === kept.work &&
       last?.view.cursor === kept.view.cursor &&
-      last.view.rows === kept.view.rows
+      last.view.rows === kept.view.rows &&
+      sameMap(last.view.repoIcons, kept.view.repoIcons) &&
+      sameMap(last.view.repoIconsAt, kept.view.repoIconsAt)
     )
       return;
     this.#pending = kept;

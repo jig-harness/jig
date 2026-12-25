@@ -561,3 +561,37 @@ test("kept icons come back, a carried one with its time and none carried for a d
   expect(older?.view.repoIcons?.get("example/app")).toBe(uri);
   expect(older?.view.repoIconsAt).toBeUndefined();
 });
+
+test("a kept list writes changed icons and their carried times when only they moved", async () => {
+  const uri = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>', "utf8").toString("base64")}`;
+  const other = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><title>other</title></svg>', "utf8").toString("base64")}`;
+  const base = viewOf(rowsOf(1));
+  // A replaced icon is kept even when the rows and cursor did not move.
+  const replaced = memoryRecords();
+  const page = store(replaced.records);
+  page.keep(keptOf({ ...base, repoIcons: new Map([["example/app", uri]]) }));
+  await page.flush();
+  page.keep(keptOf({ ...base, repoIcons: new Map([["example/app", other]]) }));
+  await page.flush();
+  expect(
+    (await store(replaced.records).load())?.view.repoIcons?.get("example/app"),
+  ).toBe(other);
+
+  // An icon the Hub leaves out keeps the time from which it may stand.
+  const carried = memoryRecords();
+  const first = store(carried.records);
+  const icons = new Map([["example/app", uri]]);
+  first.keep(keptOf({ ...base, repoIcons: icons }));
+  await first.flush();
+  first.keep(
+    keptOf({
+      ...base,
+      repoIcons: icons,
+      repoIconsAt: new Map([["example/app", NOW]]),
+    }),
+  );
+  await first.flush();
+  const later = await store(carried.records, NOW + DAY).load();
+  expect(later?.view.cursor).toBe("feed-start");
+  expect(later?.view.repoIcons?.get("example/app")).toBeUndefined();
+});
