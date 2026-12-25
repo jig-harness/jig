@@ -29,6 +29,7 @@ import {
   isPublished,
   isSettled,
   ROUND_WAIT_EXPIRED,
+  time,
 } from "./attempt-facts.ts";
 import {
   inConflict,
@@ -303,8 +304,12 @@ function withSharedCards(entries: readonly RankedItem[]): RankedItem[] {
 
 type ExpiredWait = Extract<RoundDecision, { readonly reason: "wait-expired" }>;
 
-/** Which wait ended without a change, and the checks it waited for. */
-function expiredText(expired: ExpiredWait): string {
+/** Which wait ended without a change, and the checks it waited for. A pull
+ * request that Jig could not read says nothing about its repairs, so its card
+ * says since when. */
+function expiredText({ repair }: WorkItem, expired: ExpiredWait): string {
+  if (expired.waitingFor === "evidence" && repair?.waitSinceMs !== undefined)
+    return `Jig could not read enough of it from GitHub since ${time(repair.waitSinceMs)} — needs a person`;
   const checks = "checks" in expired ? expired.checks : [];
   const names = checks.map(({ name }) => quoted(name)).join(", ");
   return `${ROUND_WAIT_EXPIRED[expired.waitingFor]}${names ? ` (${names})` : ""} — needs a person`;
@@ -315,7 +320,11 @@ const isBaseRed = (decision: RoundDecision): decision is SharedWait =>
   decision.waitingFor === "base-red" &&
   decision.checks.length > 0;
 
-function roundEntries(work: WorkItem, repoId: string): RankedItem[] {
+function roundEntries(
+  work: WorkItem,
+  repoId: string,
+  hostVisible: boolean,
+): RankedItem[] {
   const decision = work.repair?.decision;
   if (!work.open || decision?.kind !== "person") return [];
   if (isBaseRed(decision)) return baseRedEntries(work, repoId, decision);
@@ -331,7 +340,7 @@ function roundEntries(work: WorkItem, repoId: string): RankedItem[] {
   );
   const summary =
     decision.reason === "wait-expired"
-      ? expiredText(decision)
+      ? expiredText(work, decision)
       : ROUND_HANDOFFS[decision.reason];
   return [
     {
@@ -340,9 +349,12 @@ function roundEntries(work: WorkItem, repoId: string): RankedItem[] {
         inboxId,
         workId: work.workId,
         repoId,
-        occurrenceId: inboxId,
+        // A request for one more round names this, so without it the card asks
+        // for none.
+        occurrenceId: work.repair?.oneMoreRound ?? inboxId,
         category: "budget-exhausted",
         summary: clipSummary(`${summary}: ${itemName(work)}`),
+        ...attemptDeclineOf(work, hostVisible),
         createdAtMs: expired?.deadlineAtMs ?? Math.max(0, work.changedAtMs),
       },
     },
@@ -722,7 +734,7 @@ export function createInboxItems({
       publicationEntry(work, repoId, hostVisible, nowMs),
       refusalHoldEntry(work, repoId),
       questionEntry(work, repoId),
-      ...roundEntries(work, repoId),
+      ...roundEntries(work, repoId, hostVisible),
       followupEntry(work, repoId),
       // The card of a write with an unknown outcome comes first.
       escalatedWork.has(work.workId)

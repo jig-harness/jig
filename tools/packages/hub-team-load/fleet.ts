@@ -120,22 +120,27 @@ function hostOn(
     { reconnects = false } = {},
   ) {
     const enrollment = state.current();
-    const send = signedBy(
-      enrollment,
-      { ...enrollment, hubUrl: new URL(hubUrl).origin },
-      clock,
-      path,
-      { ...frame(kind, payload), id: crypto.randomUUID() },
-      {
-        "x-jig-recovery-epoch": String(enrollment.recoveryEpoch),
-        "x-jig-authority-generation": String(enrollment.authorityGeneration),
-      },
-      {
-        keepalive: !reconnects,
-        signal: AbortSignal.timeout(ANSWER_WITHIN_MS),
-      },
-    );
-    return (await send()) as {
+    const pin = { ...enrollment, hubUrl: new URL(hubUrl).origin };
+    const message = { ...frame(kind, payload), id: crypto.randomUUID() };
+    const send = (newConnection: boolean) => {
+      const sign = signedBy(
+        enrollment,
+        pin,
+        clock,
+        path,
+        message,
+        {
+          "x-jig-recovery-epoch": String(enrollment.recoveryEpoch),
+          "x-jig-authority-generation": String(enrollment.authorityGeneration),
+        },
+        {
+          keepalive: !reconnects && !newConnection,
+          signal: AbortSignal.timeout(ANSWER_WITHIN_MS),
+        },
+      );
+      return sign();
+    };
+    return (await retryReset(send)) as {
       status: number;
       kind: string;
       payload: Record<string, unknown>;
@@ -207,6 +212,32 @@ function hostOn(
 }
 
 export type LoadHost = Awaited<ReturnType<typeof joinHost>>;
+
+const RESET_CODES = new Set(["ECONNRESET", "EPIPE", "ECONNABORTED"]);
+
+function isConnectionReset(error: unknown): boolean {
+  for (let cause: unknown = error, depth = 0; depth < 3; depth += 1) {
+    if (typeof cause !== "object" || cause === null) return false;
+    const code = (cause as { code?: unknown }).code;
+    if (typeof code === "string" && RESET_CODES.has(code)) return true;
+    cause = (cause as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/** A reset connection is tried once more on a new connection, with a fresh
+ * signature. Every host request can be sent again; the ones that write carry
+ * an idempotency key, and renewal only extends the same leases. */
+export async function retryReset<Value>(
+  send: (newConnection: boolean) => Promise<Value>,
+): Promise<Value> {
+  try {
+    return await send(false);
+  } catch (error) {
+    if (!isConnectionReset(error)) throw error;
+    return await send(true);
+  }
+}
 
 const OFFERED_WITHIN_MS = 45_000;
 

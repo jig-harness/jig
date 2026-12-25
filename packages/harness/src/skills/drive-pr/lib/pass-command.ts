@@ -58,6 +58,28 @@ export const NO_BACKGROUND_TASKS: Readonly<Record<string, string>> = {
   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
 };
 
+/** The variables by which a person chooses how long Claude Code's prompt cache lasts. */
+const CACHE_CHOICES = [
+  "CLAUDE_CODE_PROMPT_CACHE_TTL",
+  "ENABLE_PROMPT_CACHING_1H",
+  "FORCE_PROMPT_CACHING_5M",
+] as const;
+
+/**
+ * The setting that keeps a Claude Code pass's prompt cache for an hour. A pass
+ * waits on gates and pushes for longer than the five minutes that an API key
+ * or usage credits get, and would then write its whole context again. A
+ * subscription has the hour already. A person's own choice in `env` stays, and
+ * an endpoint of another provider may not know the longer cache.
+ */
+export function hourCache(
+  env: Readonly<Record<string, string | undefined>>,
+): Readonly<Record<string, string>> {
+  return env.ANTHROPIC_BASE_URL || CACHE_CHOICES.some((name) => env[name])
+    ? {}
+    : { CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" };
+}
+
 /**
  * A skill's invocation as `vendor` takes it in a prompt: Claude Code's
  * slash command as written; for Codex, the skill named, then the same

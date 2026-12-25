@@ -305,8 +305,27 @@ interface MergeProof extends SourceItemRef {
   readonly taken: bigint;
 }
 
-/** The managed pulls of every listed repository in one statement. Finding the
- * openings reads every effect, so it is done once for all of them. */
+/** Matches a merged pull request whose follow-up is over: one of its attempts
+ * was a follow-up and completed, and none is open. `followupState` says "done"
+ * for each of these. Nearly every pull request of a hub's history is one, so
+ * the statement that finds the managed pulls leaves them out. One that no
+ * proven opening effect leads to, such as one that was handed over, stays in. */
+const followedUp = sql`(typeof(i.number)='text'
+  AND json_extract(i.settlement,'$.version')=1
+  AND EXISTS (SELECT 1 FROM effect AS e CROSS JOIN attempt AS a
+      ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
+    WHERE e.rowid=i.opener AND json_extract(e.target_body,'$.repo')<>'')
+  AND NOT EXISTS (SELECT 1 FROM attempt AS a
+    WHERE a.p='work' AND a.work_id=i.work_id AND a.terminal IS NULL)
+  AND EXISTS (SELECT 1 FROM attempt AS a
+      CROSS JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
+      CROSS JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+    WHERE a.p='work' AND a.work_id=i.work_id
+      AND a.terminal='completed' AND json_extract(o.payload,'$.followup') IS NOT NULL))`;
+
+/** The managed pulls of every listed repository in one statement, without those
+ * whose follow-up is over. Finding the openings reads every effect, so it is
+ * done once for all of them. */
 export function managedProofs(
   tx: Queries,
   repositoryIds: readonly WorkRepository[],
@@ -328,23 +347,30 @@ export function managedProofs(
   return tx.all<MergeProof>(sql`
     WITH scopes AS MATERIALIZED (${scopes}),
     managed AS MATERIALIZED (
-      SELECT p,forge,repo,number FROM (${openingsIn(sql`SELECT * FROM scopes`)})
-      UNION
-      SELECT s.p,s.forge,s.repo,CAST(json_extract(t.entity,'$[1]') AS TEXT)
-        FROM scopes AS s CROSS JOIN event_record AS t ON t.p=s.p AND t.family=${TAKEOVER}
+      SELECT p,forge,repo,number,MAX(opener) AS opener FROM (
+        SELECT p,forge,repo,number,effect AS opener FROM (${openingsIn(sql`SELECT * FROM scopes`)})
+        UNION ALL
+        SELECT s.p,s.forge,s.repo,CAST(json_extract(t.entity,'$[1]') AS TEXT),NULL
+          FROM scopes AS s CROSS JOIN event_record AS t ON t.p=s.p AND t.family=${TAKEOVER}
+      ) GROUP BY p,forge,repo,number
+    ),
+    found AS MATERIALIZED (
+      SELECT m.*,i.item,i.pr_number,i.source_state,
+        'pull:' || m.forge || ':' || m.repo || ':' || i.pr_number AS work_id,
+        ${storedSettlementBody} AS settlement
+      FROM managed AS m
+      CROSS JOIN source_item AS i ON i.p=m.p AND i.repo=m.repo
+        AND i.pr_number=CAST(m.number AS INTEGER)
+        AND CAST(i.pr_number AS TEXT)=CAST(m.number AS TEXT)
     )
-    SELECT i.p AS partition,i.item,${storedSettlementBody} AS settlement,
-      ${storedReadinessBody} AS readiness,
+    SELECT i.p AS partition,i.item,i.settlement,${storedReadinessBody} AS readiness,
       CAST(i.pr_number AS TEXT) IN (SELECT CAST(json_extract(entity,'$[1]') AS TEXT)
-        FROM event_record WHERE p=m.p AND family=${TAKEOVER}) AS taken,
-      EXISTS (SELECT 1 FROM attempt a WHERE a.p='work'
-        AND a.work_id='pull:' || m.forge || ':' || m.repo || ':' || i.pr_number) AS attempted
-    FROM managed AS m
-    CROSS JOIN source_item AS i ON i.p=m.p AND i.repo=m.repo
-      AND i.pr_number=CAST(m.number AS INTEGER)
-      AND CAST(i.pr_number AS TEXT)=CAST(m.number AS TEXT)
-    WHERE i.source_state IS NOT 'closed' OR json_extract(${storedSettlementBody},'$.outcome')='merged'
-    ORDER BY m.p,m.forge,m.repo,m.number
+        FROM event_record WHERE p=i.p AND family=${TAKEOVER}) AS taken,
+      EXISTS (SELECT 1 FROM attempt a WHERE a.p='work' AND a.work_id=i.work_id) AS attempted
+    FROM found AS i
+    WHERE CASE WHEN json_extract(i.settlement,'$.outcome')='merged'
+      THEN NOT ${followedUp} ELSE i.source_state IS NOT 'closed' END
+    ORDER BY i.p,i.forge,i.repo,i.number
   `);
 }
 

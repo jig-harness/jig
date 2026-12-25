@@ -15,12 +15,14 @@ import {
 } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { followupState } from "./followup.ts";
+import { lacks } from "./item-facts.ts";
 import { linkedPullsInTheWay } from "./linked-pulls.ts";
 import { takeoverInTheWay } from "./merged-rest.ts";
 import { coveredByTakeover } from "./pull-takeover.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { retryPublicationObstacle, sourceIssue } from "./retry.ts";
+import { type RetryPulls, retryPulls } from "./retry-pulls.ts";
 
 /** Since when a retry waits for a machine, one record while it does. */
 const MACHINE_WAIT = "retry-machine-wait";
@@ -52,7 +54,7 @@ export const passOfRetry = ({
 export type Overtaken = "closed" | "pull-open" | "published";
 
 /** What Work shows of an unused retry. */
-export interface AskedRetryView {
+export interface AskedRetryView extends RetryPulls {
   readonly askedAtMs: number;
   /** Set while no machine can take it. */
   readonly waitingSinceMs?: number;
@@ -162,6 +164,7 @@ export function askedRetryField(
 ): { readonly askedRetry?: AskedRetryView } {
   if (ordered?.order.remaining !== 1 || !newest) return {};
   if (newest.attempt.terminal === null) return {};
+  if (lacks(db, workId, "retry")) return {};
   const row = first<AskedRow>(
     db,
     sql`${unused} AND r.target=${workId} ${grouped}`,
@@ -179,6 +182,7 @@ export function askedRetryField(
       askedAtMs,
       ...(wait ? { waitingSinceMs: decodedWait(wait).sinceMs } : {}),
       ...(overtaken ? { overtaken } : {}),
+      ...retryPulls(db, workId),
     },
   };
 }

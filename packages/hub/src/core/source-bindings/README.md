@@ -106,9 +106,13 @@ layout is corrupt.
 
 Every verification asks for the branch's protection and its head again; the
 core answers nothing from a cache. An adapter may keep the content of a commit,
-which the commit's ID fixes. When the branch head carries a checkpoint, the reader
-verifies the snapshot and walks only the commits after its `atCommit`. Without
-a checkpoint, it walks the first-parent chain back to the root.
+which the commit's ID fixes. A batch verification (`verifyMany`) asks for the
+protection, the head, its checkpoint and the namespace declaration once and
+verifies each subject's own history against that one head, four at a time, so
+checking several sources of a registry costs one shared read instead of one
+full pass each. When the branch head carries a checkpoint, the reader verifies
+the snapshot and walks only the commits after its `atCommit`. Without a
+checkpoint, it walks the first-parent chain back to the root.
 
 Each segment is bounded at 10,000 distinct commits. Binding changes, including
 imports that add several commits at once, reserve the final 100 commits for
@@ -253,12 +257,15 @@ the class first (`history-disputed: …`). Every verification bounds each read t
 5,000 ms and the whole pass to 15,000 ms, checked on the injected clock; a read
 that fails transiently is tried once more, and a write never is. A
 verification given a stop signal is refused (`stopped: …`) as soon as the
-signal aborts, also while a read has not settled; it reads nothing more.
+signal aborts, also while a read has not settled; it reads nothing more. A
+batch verification is one pass too: its subjects share the one per-read and
+total deadline, and a subject the deadline does not reach is refused.
 
 | Operation | What it does | Refuses |
 | --- | --- | --- |
 | `covers` | Says whether this registry holds a subject, from its location alone, with no read. | Returns `false` instead. |
 | `verify` | Proves one subject's binding from the latest verifiable checkpoint (or root) to head. | 403 on any failure listed above. |
+| `verifyMany` | Proves a list of subjects in one pass of the registry's head, reading four of their histories at a time, and returns each result or refusal in the input's order. | 403 on any failure listed above, per subject; a registry-level failure answers every in-scope subject alike. |
 | `inspectTrackerEnrollment` | Reads the verified tracker history before a registry writer enrolls it. Returns null when no record exists. | 403 when the history or registry cannot be verified. |
 | `activate` | Records a managed binding at the next generation. A writer may create the first tracker record in its configured registry using the same conditional update. | 403 with unresolved sends, under a never-enrolled declaration, or when a repository's binding cannot be verified. 409 when already managed, the generation is stale, or a rival won. |
 | `transfer` | Moves a drained binding to another instance (the same one to advance a generation). | 403 with an unresolved send, without a drain or from an instance not bound; 409 on a stale expected generation. |

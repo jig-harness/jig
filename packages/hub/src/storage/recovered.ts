@@ -28,7 +28,7 @@ import {
   type ListenerStorageConfig,
   type Mutate,
   type Queries,
-  orderedPartitions,
+  lockedHead,
   readHead,
   refuse,
   readQuery,
@@ -70,6 +70,7 @@ import {
 } from "./hosts.ts";
 import { joinOperations } from "./joins.ts";
 import { cycleUpkeep } from "./measurement/cycle-upkeep.ts";
+import { forgetDays } from "./measurement/day-pages.ts";
 import { measurementOperations } from "./measurement/index.ts";
 import { modelPerformanceOperations } from "./measurement/model-performance.ts";
 import { purgedThrough } from "./purged.ts";
@@ -149,7 +150,7 @@ import { giveBackOperations, giveBackReads } from "./source-give-back.ts";
 import { sourceOperations } from "./source.ts";
 import { repairTrackerAssignees } from "./tracker-assignees.ts";
 import { deliveryRepairOperations } from "./delivery-repair.ts";
-import { viewerOperations } from "./viewers.ts";
+import { namedViewerOperations } from "./issuer-names.ts";
 import { workOperations } from "./work.ts";
 import { workItemOperations } from "./work-items.ts";
 import { snapshotWork } from "./snapshot-work.ts";
@@ -315,13 +316,6 @@ function coordinatorWriter(
     }
   }
 
-  function lockedHead(partition: string, alsoLock: readonly string[]) {
-    for (const key of orderedPartitions([partition, ...alsoLock])) {
-      if (!readHead(db, key)) return undefined;
-    }
-    return readHead(db, partition);
-  }
-
   /** `discarded` counts the row changes that `decide` made and undid. */
   const decision = <Result extends Decision>(
     partition: string,
@@ -331,7 +325,7 @@ function coordinatorWriter(
     discarded: () => bigint,
   ) =>
     write(async (position, beginDurableWrite) => {
-      const local = lockedHead(partition, alsoLock);
+      const local = lockedHead(db, partition, alsoLock);
       if (!local) return refuse("missing-partition");
       const previous = checkpoint(local);
       const opId = randomUUID();
@@ -532,6 +526,7 @@ function coordinatorWriter(
       applyPurgeMarkers(db, [marker]);
       file.commit();
       cycles.reset();
+      forgetDays(db);
       for (const decided of listeners) decided();
       return changed;
     });
@@ -824,7 +819,7 @@ export async function recoverStorage(
       joinOperations(writer.mutate, read, fence.recoveryEpoch, now),
       Object.assign(
         enrolledHostOperations(writer.mutate, read, fence.recoveryEpoch, now),
-        viewerOperations(writer.mutate, read, now),
+        namedViewerOperations(writer.mutate, read, now),
       ),
       Object.assign(
         workItemOperations(read, now, undefined, served),
